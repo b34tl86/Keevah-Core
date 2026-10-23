@@ -294,7 +294,9 @@ async def synthesize_announcement(connect: Connector, model: str, text: str, tim
                     continue
                 if content.model_turn and content.model_turn.parts:
                     chunks.extend(p.inline_data.data for p in content.model_turn.parts if p.inline_data and p.inline_data.data)
-                if content.turn_complete:
+                # Native-audio models send turn_complete only after the audio's playback time has
+                # elapsed; generation_complete means every chunk has already been delivered.
+                if content.generation_complete or content.turn_complete:
                     return
 
         await asyncio.wait_for(collect(), timeout)
