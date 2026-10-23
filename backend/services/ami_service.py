@@ -67,7 +67,9 @@ class AmiClient:
                 pass
             self._writer = None
 
-    async def action(self, name: str, **fields: str) -> dict[str, str]:
+    async def action(self, name: str, *, _timeout: float | None = None, **fields: str) -> dict[str, str]:
+        """Send an action and wait for its reply. `_timeout` overrides the client timeout (e.g. a ringing Originate)."""
+        timeout = self.timeout if _timeout is None else _timeout
         action_id = f"ng-{next(self._ids)}"
         message = {"Action": name, "ActionID": action_id, **{k: str(v) for k, v in fields.items()}}
         if any(c in k or c in v for k, v in message.items() for c in "\r\n"):
@@ -76,7 +78,7 @@ class AmiClient:
         await self._writer.drain()
 
         while True:
-            reply = await asyncio.wait_for(self._read_message(), self.timeout)
+            reply = await asyncio.wait_for(self._read_message(), timeout)
             if reply is None:
                 raise AmiError("AMI connection closed")
             if reply.get("ActionID") != action_id or "Response" not in reply:

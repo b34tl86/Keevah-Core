@@ -4,10 +4,14 @@
 ;
 ; Call flow
 ;   PBX (Grandstream / Yeastar) --SIP--> [from-<tenant>]
-;     AGI(FastAGI)   the telephony service registers the call and sets CALL_UUID
+;     AGI(FastAGI)   the telephony service registers the call and sets CALL_UUID / FALLBACK_EXT
 ;     AudioSocket()  caller audio <-> telephony service <-> Gemini Live (the AI answers)
-;   Warm transfer:   the telephony service AMI-Redirects the caller into [ai-transfer]
-;                    with AI_WHISPER set; the agent hears the whisper, then both are bridged.
+;   Warm transfer:   while the caller stays with the AI (hearing ringback), the telephony service
+;                    AMI-Originates the agent's extension into [ai-agent-leg]. When the agent answers
+;                    they hear the whisper, then Bridge() pulls the caller in. No answer: the AI is
+;                    still on the line and takes a message.
+;
+; Patterns use _X! (one or more digits) so single-digit extensions such as operator "0" work.
 
 [globals]
 NG_FASTAGI=agi://127.0.0.1:4573/session
@@ -15,17 +19,18 @@ NG_AUDIOSOCKET=127.0.0.1:9092
 
 ; -------------------------------------------------------------------------------------------
 ; One context per tenant. TENANT_ID is the organisation's ID in the dashboard (Organisations).
-; TENANT_TRUNK is the PJSIP endpoint for that tenant's PBX (see pjsip.conf.example).
+; TENANT_TRUNK is the PJSIP endpoint for that tenant's PBX (see pjsip.conf.example); it is passed
+; to the telephony service so it knows how to ring agents.
 ; FALLBACK_EXT is a default: the AGI step replaces it with the dashboard's "Fallback extension",
 ; so this value only matters when the telephony service is unreachable.
 ; -------------------------------------------------------------------------------------------
 [from-acme]
-exten => _X.,1,NoOp(NextGen AI receptionist: ${CALLERID(all)} -> ${EXTEN})
+exten => _X!,1,NoOp(NextGen AI receptionist: ${CALLERID(all)} -> ${EXTEN})
  same => n,Set(TENANT_ID=1)
  same => n,Set(TENANT_TRUNK=acme-pbx)
  same => n,Set(FALLBACK_EXT=100)
  same => n,Answer()
- same => n,AGI(${NG_FASTAGI},${TENANT_ID})
+ same => n,AGI(${NG_FASTAGI},${TENANT_ID},${TENANT_TRUNK})
  same => n,GotoIf($["${CALL_UUID}" = ""]?fallback)
  same => n,AudioSocket(${CALL_UUID},${NG_AUDIOSOCKET})
  same => n,Hangup()
@@ -36,19 +41,20 @@ exten => _X.,1,NoOp(NextGen AI receptionist: ${CALLERID(all)} -> ${EXTEN})
 ; Copy [from-acme] for each additional tenant, e.g. [from-globex] with TENANT_ID=2.
 
 ; -------------------------------------------------------------------------------------------
-; Warm-transfer target. Exten = the department extension on the tenant's PBX.
-; m  = music on hold for the caller while the agent's phone rings
-; U  = run [ai-whisper] on the agent's channel before connecting (plays AI_WHISPER)
+; Agent leg of a warm transfer. Runs on the AGENT's channel once they answer.
+; AI_WHISPER and AI_CALLER_CHANNEL are set by the telephony service's AMI Originate.
+; -------------------------------------------------------------------------------------------
+[ai-agent-leg]
+exten => s,1,NoOp(Warm transfer: agent answered for ${AI_CALLER_CHANNEL})
+ same => n,ExecIf($["${AI_WHISPER}" != ""]?Playback(${AI_WHISPER}):Playback(beep))
+ same => n,Bridge(${AI_CALLER_CHANNEL})
+ same => n,Hangup()
+
+; -------------------------------------------------------------------------------------------
+; Blind fallback, used only when the AI itself is unavailable (Gemini down, service restart).
+; The caller is AMI-Redirected here with EXTEN = the fallback extension.
 ; -------------------------------------------------------------------------------------------
 [ai-transfer]
-exten => _X.,1,NoOp(Warm transfer of ${CALLERID(num)} to ${EXTEN})
- same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},25,mU(ai-whisper^${AI_WHISPER}))
- same => n,GotoIf($["${DIALSTATUS}" = "ANSWER"]?done)
- same => n,NoOp(${EXTEN} did not answer (${DIALSTATUS}); trying ${FALLBACK_EXT})
- same => n,GotoIf($["${EXTEN}" = "${FALLBACK_EXT}"]?done)
- same => n,Dial(PJSIP/${FALLBACK_EXT}@${TENANT_TRUNK},25,m)
- same => n(done),Hangup()
-
-[ai-whisper]
-exten => s,1,ExecIf($["${ARG1}" != ""]?Playback(${ARG1}):Playback(beep))
- same => n,Return()
+exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
+ same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},30,m)
+ same => n,Hangup()

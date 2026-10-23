@@ -1,12 +1,17 @@
-"""Warm (attended) transfer on the local Asterisk.
+"""Warm (attended) transfer on the local Asterisk, as in spec §6.4.
 
 1. prepare_whisper(): speak "AI receptionist transferring John from Acme..." with Gemini and save it
    as an 8 kHz .sln file Asterisk can Playback().
-2. redirect(): AMI Setvar AI_WHISPER on the caller channel, then AMI Redirect it to the
-   `ai-transfer` dialplan context, which Dials the extension and plays the whisper to the
-   agent (Dial U() subroutine) before bridging. See asterisk/extensions.conf.example.
+2. connect_agent(): synchronous AMI Originate of PJSIP/<ext>@<trunk> into [ai-agent-leg] while the
+   caller stays with the AI. Asterisk replies only once the agent answers (or the ring times out).
+   On answer, [ai-agent-leg] plays the whisper to the agent and Bridge()s the waiting caller in,
+   which closes the caller's AudioSocket. If nobody answers, the caller is still with the AI.
+3. redirect(): blind AMI Redirect into [ai-transfer], used only when the AI itself is unavailable.
+See asterisk/extensions.conf.example.
 """
+import asyncio
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -17,17 +22,22 @@ from telephony.audio import ASTERISK_RATE, GEMINI_OUTPUT_RATE, Resampler
 
 log = logging.getLogger(__name__)
 
-TRANSFER_CONTEXT = "ai-transfer"
+FALLBACK_CONTEXT = "ai-transfer"
+AGENT_LEG_CONTEXT = "ai-agent-leg"
 WHISPER_MAX_AGE_SECONDS = 3600
+# Values travel in an AMI "Variable: a=b,c=d" header, so commas and spaces are refused too.
+_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_./@:+\-]{1,128}$")
+_EXTENSION = re.compile(r"^[0-9]{1,15}$")
 
 
 class AsteriskTransferer:
     def __init__(self, ami_factory: Callable[[], AmiClient], synthesize: Callable[[str], Awaitable[bytes]],
-                 sound_dir: Path, context: str = TRANSFER_CONTEXT) -> None:
+                 sound_dir: Path, *, ring_timeout: int = 25) -> None:
         self._ami = ami_factory
         self._synthesize = synthesize
         self.sound_dir = Path(sound_dir)
-        self.context = context
+        self.ring_timeout = ring_timeout
+        self._closing: set[asyncio.Task] = set()
 
     async def prepare_whisper(self, call_uuid: str, text: str) -> str | None:
         name = str(uuid.UUID(call_uuid))  # never let anything else into a file name
@@ -41,19 +51,56 @@ class AsteriskTransferer:
         target.with_suffix(".sln").write_bytes(pcm_8k)
         return str(target)  # Playback() takes the path without its extension
 
-    async def redirect(self, channel: str, extension: str, whisper: str | None) -> bool:
-        if not channel:
-            log.error("Cannot transfer: Asterisk did not report the caller's channel")
+    async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
+                            caller_label: str, on_answered: Callable[[], None]) -> bool:
+        values = [caller_channel, trunk] + ([whisper] if whisper else [])
+        if not _EXTENSION.match(extension) or not all(v and _SAFE_TOKEN.match(v) for v in values):
+            log.error("Refusing to ring %r via %r for %r: unsafe or missing value", extension, trunk, caller_channel)
+            return False
+        label = "".join(c for c in caller_label if c.isalnum() or c in " .'-+")[:40]
+        ami = self._ami()
+        try:
+            await ami.__aenter__()
+        except (AmiError, OSError, TimeoutError):
+            log.exception("AMI unavailable; cannot ring %s", extension)
+            return False
+        try:
+            await ami.action(
+                "Originate",
+                _timeout=self.ring_timeout + 10,
+                Channel=f"PJSIP/{extension}@{trunk}",
+                Context=AGENT_LEG_CONTEXT, Exten="s", Priority="1",
+                Timeout=str(self.ring_timeout * 1000),
+                CallerID=f'"AI: {label}"',
+                Variable=f"AI_WHISPER={whisper or ''},AI_CALLER_CHANNEL={caller_channel}",
+            )
+        except (AmiError, OSError, TimeoutError):
+            log.info("Extension %s did not answer the warm transfer", extension)
+            answered = False
+        else:
+            on_answered()  # before any other await: Asterisk is about to pull the caller away
+            answered = True
+        finally:
+            self._close_later(ami)
+        return answered
+
+    async def redirect(self, channel: str, extension: str) -> bool:
+        if not channel or not _EXTENSION.match(extension):
+            log.error("Cannot redirect %r to %r", channel, extension)
             return False
         try:
             async with self._ami() as ami:
-                await ami.action("Setvar", Channel=channel, Variable="AI_WHISPER", Value=whisper or "")
-                await ami.action("Redirect", Channel=channel, Context=self.context, Exten=extension, Priority="1")
+                await ami.action("Redirect", Channel=channel, Context=FALLBACK_CONTEXT, Exten=extension, Priority="1")
         except (AmiError, OSError, TimeoutError):
             log.exception("AMI redirect of %s to %s failed", channel, extension)
             return False
-        log.info("Redirected %s to %s,%s", channel, self.context, extension)
+        log.info("Redirected %s to %s,%s", channel, FALLBACK_CONTEXT, extension)
         return True
+
+    def _close_later(self, ami: AmiClient) -> None:
+        task = asyncio.create_task(ami.__aexit__(None, None, None))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
 
     def _remove_stale(self) -> None:
         cutoff = time.time() - WHISPER_MAX_AGE_SECONDS
