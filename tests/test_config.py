@@ -25,6 +25,7 @@ def test_settings_loads_required_fields(monkeypatch):
     # Models a new install can use today; the old gemini-2.0 defaults are retired (verified 2026-10-23).
     assert s.gemini_live_model == "gemini-3.8-live"
     assert s.gemini_summary_model == "gemini-3.5-flash"
+    assert s.gemini_summary_fallback_model == "gemini-3.1-flash-lite"  # used when the main one is busy
     assert s.is_production is False
 
 

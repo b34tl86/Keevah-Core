@@ -140,8 +140,11 @@ async def check_gemini() -> list[Check]:
 
     client = genai.Client(api_key=settings.gemini_api_key)
     results = []
-    for name, label, model in (("gemini_live_model", "Live voice model", settings.gemini_live_model),
-                               ("gemini_summary_model", "Summary model", settings.gemini_summary_model)):
+    models = [("gemini_live_model", "Live voice model", settings.gemini_live_model),
+              ("gemini_summary_model", "Summary model", settings.gemini_summary_model)]
+    if settings.gemini_summary_fallback_model:
+        models.append(("gemini_summary_fallback_model", "Backup summary model", settings.gemini_summary_fallback_model))
+    for name, label, model in models:
         try:
             await asyncio.wait_for(client.aio.models.get(model=model), 15)
             results.append(Check(name, label, "ok", f"{model} is available"))
