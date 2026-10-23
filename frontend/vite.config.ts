@@ -1,0 +1,37 @@
+/// <reference types="vitest/config" />
+import path from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+// FastAPI serves the built files from frontend/dist on the same origin, so the session
+// cookies, CSRF cookie and SSE stream work unchanged. In dev, Vite proxies to it instead.
+const BACKEND = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: { "@": path.resolve(__dirname, "src") },
+  },
+  server: {
+    port: 5173,
+    proxy: {
+      "/api": { target: BACKEND, changeOrigin: false },
+      "/auth": { target: BACKEND, changeOrigin: false },
+    },
+  },
+  build: {
+    outDir: "dist",
+    target: "es2022",
+    sourcemap: false,
+    // The CSP allows only same-origin scripts; the preload polyfill would be an inline script.
+    modulePreload: { polyfill: false },
+  },
+  test: {
+    environment: "jsdom",
+    globals: true,
+    setupFiles: ["./src/test/setup.ts"],
+    css: false,
+    restoreMocks: true,
+  },
+});

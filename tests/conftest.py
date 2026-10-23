@@ -20,6 +20,28 @@ from backend.database import Base, get_engine  # noqa: E402
 from backend.models import Tenant  # noqa: E402
 
 
+SPA_INDEX = "<!doctype html><title>Keevah</title><div id=root></div>"
+
+
+@pytest.fixture(scope="session")
+def spa_build(tmp_path_factory):
+    """A stand-in for frontend/dist, so the suite never needs Node or a real build."""
+    dist = tmp_path_factory.mktemp("dist")
+    (dist / "assets").mkdir()
+    (dist / "index.html").write_text(SPA_INDEX)
+    (dist / "favicon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    (dist / "theme-init.js").write_text("// theme")
+    (dist / "assets" / "index-abc123.js").write_text("console.log('app')")
+    return dist
+
+
+@pytest.fixture(autouse=True)
+def _serve_stub_spa(spa_build, monkeypatch):
+    import backend.spa
+
+    monkeypatch.setattr(backend.spa, "DIST_DIR", spa_build)
+
+
 @pytest.fixture(autouse=True)
 def _reset_rate_limits():
     from backend.middleware.rate_limit import limiter
@@ -108,14 +130,15 @@ def client(app):
 
 
 def login(client, email, password=DEFAULT_PASSWORD):
-    csrf = client.get("/login").cookies.get("csrf_token") or client.cookies.get("csrf_token")
+    # Any response sets the CSRF cookie when it's missing; /auth/me is cheap and needs no build.
+    csrf = client.get("/auth/me").cookies.get("csrf_token") or client.cookies.get("csrf_token")
     return client.post("/auth/login", json={"email": email, "password": password}, headers={"X-CSRF-Token": csrf})
 
 
 def csrf_headers(client) -> dict:
     token = client.cookies.get("csrf_token")
     if not token:
-        client.get("/login")
+        client.get("/auth/me")
         token = client.cookies.get("csrf_token")
     return {"X-CSRF-Token": token}
 

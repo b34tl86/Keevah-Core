@@ -11,17 +11,6 @@ ACCESS_COOKIE = "access_token"
 REFRESH_COOKIE = "refresh_token"
 
 
-class LoginRedirect(Exception):
-    """Raised by page dependencies; main.py turns it into a redirect to /login."""
-
-    def __init__(self, next_path: str = "/") -> None:
-        self.next_path = next_path
-
-
-class PageForbidden(Exception):
-    """Raised by page dependencies; main.py renders the HTML 403 page."""
-
-
 def get_db() -> Iterator[Session]:
     yield from get_session()
 
@@ -63,22 +52,6 @@ def require_role(roles: list[str]) -> Callable[..., User]:
     def dependency(user: User = Depends(get_current_user)) -> User:
         if user.role.value not in roles:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
-        return user
-
-    return dependency
-
-
-def get_page_user(request: Request, db: Session = Depends(get_db)) -> User:
-    try:
-        return get_current_user(request, db)
-    except HTTPException:
-        raise LoginRedirect(request.url.path) from None
-
-
-def require_page_role(roles: list[str]) -> Callable[..., User]:
-    def dependency(user: User = Depends(get_page_user)) -> User:
-        if user.role.value not in roles:
-            raise PageForbidden()
         return user
 
     return dependency

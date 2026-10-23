@@ -82,3 +82,12 @@ def test_security_headers_present():
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["X-Frame-Options"] == "DENY"
     assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+
+
+def test_csp_allows_only_same_origin_scripts(client):
+    csp = client.get("/login").headers["Content-Security-Policy"]
+    directives = dict(part.strip().split(" ", 1) for part in csp.split(";") if part.strip())
+    assert directives["script-src"] == "'self'"  # no CDN, no inline scripts
+    assert "cdn.tailwindcss.com" not in csp
+    assert directives["object-src"] == "'none'"
+    assert directives["frame-ancestors"] == "'none'"

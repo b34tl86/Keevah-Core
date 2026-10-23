@@ -1,0 +1,128 @@
+"""Super-admin System page: real health checks (never assumed) and the sign-in security policy."""
+import asyncio
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from backend.models import AuditEvent
+from backend.services import system_status
+from tests.conftest import login
+
+H = {"X-CSRF-Token": "test-csrf-token"}
+VERSION = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+
+
+def _check(body, name):
+    return next(c for c in body["checks"] if c["name"] == name)
+
+
+def test_system_pages_are_super_admin_only(admin_client, viewer_client, client):
+    for path in ("/api/system/status", "/api/system/security-policy"):
+        assert admin_client.get(path).status_code == 403
+        assert viewer_client.get(path).status_code == 403
+        assert client.get(path).status_code == 401
+    assert admin_client.post("/api/system/checks/gemini", headers=H).status_code == 403
+
+
+def test_status_reports_version_environment_and_local_checks(super_admin_client):
+    body = super_admin_client.get("/api/system/status").json()
+    assert body["version"] == VERSION and body["environment"] == "development"
+    names = {c["name"] for c in body["checks"]}
+    assert names == {"database", "disk", "telephony", "failed_ingest", "whisper_dir", "live_calls"}
+    assert _check(body, "database")["status"] == "ok"
+    for check in body["checks"]:
+        assert check["status"] in {"ok", "warning", "error", "not_configured"}
+        assert check["label"] and check["detail"]
+
+
+def test_telephony_is_ok_only_when_the_service_answers_its_health_check(super_admin_client, monkeypatch):
+    from backend.config import settings
+    from telephony.fastagi import serve_fastagi
+
+    async def never_called(env):
+        raise AssertionError("a health check must not register a call")
+
+    loop = asyncio.new_event_loop()
+    server = loop.run_until_complete(serve_fastagi("127.0.0.1", 0, never_called))
+    monkeypatch.setattr(settings, "fastagi_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "fastagi_port", server.sockets[0].getsockname()[1])
+
+    import threading
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        assert _check(super_admin_client.get("/api/system/status").json(), "telephony")["status"] == "ok"
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(2)
+        server.close()
+
+    # Nothing listening any more: reported as down, not assumed fine.
+    assert _check(super_admin_client.get("/api/system/status").json(), "telephony")["status"] == "error"
+
+
+def test_call_records_waiting_for_replay_are_a_warning(super_admin_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(system_status, "FAILED_INGEST_DIR", tmp_path)
+    assert _check(super_admin_client.get("/api/system/status").json(), "failed_ingest")["status"] == "ok"
+    (tmp_path / "abc.json.enc").write_bytes(b"x")
+    check = _check(super_admin_client.get("/api/system/status").json(), "failed_ingest")
+    assert check["status"] == "warning" and "1 call record" in check["detail"]
+
+
+def test_status_never_contains_secrets(super_admin_client):
+    from backend.config import settings
+
+    text = super_admin_client.get("/api/system/status").text
+    for secret in (settings.gemini_api_key, settings.jwt_secret_key, settings.internal_api_secret,
+                   settings.db_encrypt_key):
+        assert secret not in text
+
+
+def test_external_checks_run_on_demand(super_admin_client, monkeypatch):
+    async def fake_gemini():
+        return [system_status.Check("gemini_live_model", "Live voice model", "ok", "gemini-3.8-live is available")]
+
+    monkeypatch.setattr(system_status, "check_gemini", fake_gemini)
+    body = super_admin_client.post("/api/system/checks/gemini", headers=H).json()
+    assert body["checks"][0]["status"] == "ok"
+
+
+def test_asterisk_check_reports_not_configured_without_credentials(super_admin_client, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "asterisk_ami_username", "")
+    check = super_admin_client.post("/api/system/checks/asterisk", headers=H).json()["checks"][0]
+    assert check["status"] == "not_configured"
+
+
+def test_security_policy_defaults_update_and_audit(super_admin_client, db):
+    assert super_admin_client.get("/api/system/security-policy").json() == {
+        "lockout_threshold": 10, "lockout_minutes": 15}
+    resp = super_admin_client.put("/api/system/security-policy", json={"lockout_threshold": 5, "lockout_minutes": 30},
+                                  headers=H)
+    assert resp.status_code == 200
+    assert super_admin_client.get("/api/system/security-policy").json() == {"lockout_threshold": 5, "lockout_minutes": 30}
+    db.expire_all()
+    (event,) = db.query(AuditEvent).filter_by(action="settings.security_policy_updated").all()
+    assert event.details == {"before": {"lockout_threshold": 10, "lockout_minutes": 15},
+                             "after": {"lockout_threshold": 5, "lockout_minutes": 30}}
+
+
+@pytest.mark.parametrize("body", [{"lockout_threshold": 1, "lockout_minutes": 15},
+                                  {"lockout_threshold": 10, "lockout_minutes": 0},
+                                  {"lockout_threshold": "10", "lockout_minutes": 15},
+                                  {"lockout_threshold": 10}, {"lockout_threshold": 10, "lockout_minutes": 15, "x": 1}])
+def test_invalid_security_policies_are_rejected(super_admin_client, body):
+    assert super_admin_client.put("/api/system/security-policy", json=body, headers=H).status_code == 422
+
+
+def test_a_new_policy_applies_to_the_next_sign_in(super_admin_client, client, admin, monkeypatch):
+    from backend.middleware.rate_limit import limiter
+
+    super_admin_client.put("/api/system/security-policy", json={"lockout_threshold": 3, "lockout_minutes": 15},
+                           headers=H)
+    monkeypatch.setattr(limiter, "enabled", False)
+    for _ in range(3):
+        login(client, admin.email, "Wrong!Password1")
+    assert login(client, admin.email).status_code == 429

@@ -41,6 +41,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             build_system_instruction(config["ai_persona_prompt"], config["tenant_name"], departments,
                                      caller_number=config.get("caller_number")),
             build_tools(departments),
+            voice=config.get("ai_voice") or "Aoede",
         )
 
     async def synthesize(text: str) -> bytes:

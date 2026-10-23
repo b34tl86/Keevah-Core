@@ -1,0 +1,202 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Design tokens. Hex values on purpose: src/test/contrast.test.ts parses this file and
+ * asserts WCAG AA for every text/background pair in both themes. Change a colour, run the tests.
+ *
+ * Tone pairs (--tone-*-bg / --tone-*-fg) drive status badges: call outcomes and roles.
+ */
+:root {
+  color-scheme: light;
+
+  --background: #f6f7f9;
+  --foreground: #0f1729;
+  --card: #ffffff;
+  --card-foreground: #0f1729;
+  --popover: #ffffff;
+  --popover-foreground: #0f1729;
+  --primary: #4f46e5;
+  --primary-foreground: #ffffff;
+  --secondary: #eceff4;
+  --secondary-foreground: #0f1729;
+  --muted: #eceff4;
+  --muted-foreground: #556072;
+  --accent: #eceff4;
+  --accent-foreground: #0f1729;
+  --destructive: #c81e1e;
+  --border: #e1e5eb;
+  --input: #7d8697;
+  --ring: #5b54e8;
+  --radius: 0.625rem;
+
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1d2638;
+  --sidebar-primary: #4f46e5;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eef0fb;
+  --sidebar-accent-foreground: #23206e;
+  --sidebar-border: #e1e5eb;
+  --sidebar-ring: #5b54e8;
+
+  --tone-success-bg: #e3f5eb;
+  --tone-success-fg: #0d6136;
+  --tone-info-bg: #e2effb;
+  --tone-info-fg: #0b5394;
+  --tone-warning-bg: #fcf1d8;
+  --tone-warning-fg: #7f4a00;
+  --tone-danger-bg: #fde8e8;
+  --tone-danger-fg: #a61b1b;
+  --tone-violet-bg: #f1e9fd;
+  --tone-violet-fg: #6127b3;
+  --tone-indigo-bg: #eaecfd;
+  --tone-indigo-fg: #3a35b0;
+  --tone-neutral-bg: #eceff4;
+  --tone-neutral-fg: #434e60;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #0a0e18;
+  --foreground: #e7eaf0;
+  --card: #111725;
+  --card-foreground: #e7eaf0;
+  --popover: #151c2c;
+  --popover-foreground: #e7eaf0;
+  --primary: #8b92fb;
+  --primary-foreground: #0a0e18;
+  --secondary: #1b2234;
+  --secondary-foreground: #e7eaf0;
+  --muted: #1b2234;
+  --muted-foreground: #9da6b8;
+  --accent: #1d2538;
+  --accent-foreground: #e7eaf0;
+  --destructive: #f87171;
+  --border: #222a3c;
+  --input: #5f6a82;
+  --ring: #8b92fb;
+
+  --sidebar: #0d1220;
+  --sidebar-foreground: #d5dae4;
+  --sidebar-primary: #8b92fb;
+  --sidebar-primary-foreground: #0a0e18;
+  --sidebar-accent: #1b2236;
+  --sidebar-accent-foreground: #e7eaf0;
+  --sidebar-border: #1d2435;
+  --sidebar-ring: #8b92fb;
+
+  --tone-success-bg: #0e2a1e;
+  --tone-success-fg: #6fe0a5;
+  --tone-info-bg: #0c2236;
+  --tone-info-fg: #82c5f7;
+  --tone-warning-bg: #2c2009;
+  --tone-warning-fg: #f5c063;
+  --tone-danger-bg: #331319;
+  --tone-danger-fg: #fca5ae;
+  --tone-violet-bg: #231640;
+  --tone-violet-fg: #c7aafc;
+  --tone-indigo-bg: #1a1d48;
+  --tone-indigo-fg: #aab3fc;
+  --tone-neutral-bg: #1b2234;
+  --tone-neutral-fg: #bcc3d1;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-heading: var(--font-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-tone-success-bg: var(--tone-success-bg);
+  --color-tone-success-fg: var(--tone-success-fg);
+  --color-tone-info-bg: var(--tone-info-bg);
+  --color-tone-info-fg: var(--tone-info-fg);
+  --color-tone-warning-bg: var(--tone-warning-bg);
+  --color-tone-warning-fg: var(--tone-warning-fg);
+  --color-tone-danger-bg: var(--tone-danger-bg);
+  --color-tone-danger-fg: var(--tone-danger-fg);
+  --color-tone-violet-bg: var(--tone-violet-bg);
+  --color-tone-violet-fg: var(--tone-violet-fg);
+  --color-tone-indigo-bg: var(--tone-indigo-bg);
+  --color-tone-indigo-fg: var(--tone-indigo-fg);
+  --color-tone-neutral-bg: var(--tone-neutral-bg);
+  --color-tone-neutral-fg: var(--tone-neutral-fg);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  /* Links and other plain focusables get the same ring as shadcn controls. */
+  a:focus-visible,
+  summary:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
+  /* Route changes move focus to <main>; it should not draw a ring around the page. */
+  main:focus-visible {
+    outline: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

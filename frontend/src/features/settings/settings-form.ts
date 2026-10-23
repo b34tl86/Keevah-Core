@@ -1,0 +1,324 @@
+// Form model for the Reception settings page: values, validation (mirrors
+// backend/schemas/tenant.py + common.py), the PUT payload and server-error mapping.
+import type { Path } from "react-hook-form";
+import { z } from "zod";
+import type { FieldErrors } from "@/lib/errors";
+import type { Tenant, TenantUpdate } from "@/types/api";
+
+export const PROMPT_MAX = 20_000;
+export const MAX_DEPARTMENTS = 50;
+export const SUPPORTED_VOICES = ["Aoede", "Charon", "Fenrir", "Kore", "Puck"] as const;
+export type SupportedVoice = (typeof SUPPORTED_VOICES)[number];
+
+// Same patterns as backend/schemas/common.py.
+const HOSTNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.\-:]{0,253}[A-Za-z0-9])?$/;
+const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const EXTENSION_RE = /^[0-9]{1,15}$/;
+const DEPARTMENT_RE = /^[a-z][a-z0-9_]{0,49}$/;
+
+/** In-page sections, in page order: the cards' ids and the section nav. */
+export const SECTIONS = [
+  { id: "organisation", label: "Organisation" },
+  { id: "pbx", label: "PBX connection" },
+  { id: "receptionist", label: "AI receptionist" },
+  { id: "notifications", label: "Email notifications" },
+  { id: "departments", label: "Departments" },
+] as const;
+export type SectionId = (typeof SECTIONS)[number]["id"];
+
+/** The fields "Test saved connection" depends on. */
+export const PBX_FIELDS = ["pbx_host", "pbx_port", "ami_username", "ami_password"] as const;
+export const SMTP_FIELDS = [
+  "smtp_host",
+  "smtp_port",
+  "smtp_username",
+  "smtp_password",
+  "smtp_from_email",
+  "smtp_use_tls",
+] as const;
+
+const numberFormat = new Intl.NumberFormat("en-GB");
+export const formatCount = (n: number) => numberFormat.format(n);
+
+/** Characters as the backend counts them (Python len(): code points, not UTF-16 units). */
+export const charCount = (value: string) => Array.from(value).length;
+
+/** "  Sales Team " -> "sales_team". */
+export function normaliseDepartmentName(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, "_");
+}
+
+type DepartmentRow = { name: string; extension: string };
+
+export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim();
+
+const isPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
+
+const departmentRows = z
+  .array(z.object({ name: z.string(), extension: z.string() }))
+  .superRefine((rows, ctx) => {
+    const seen = new Set<string>();
+    let filled = 0;
+    rows.forEach((row, i) => {
+      if (isBlankRow(row)) return; // ignored on save
+      filled += 1;
+      const name = normaliseDepartmentName(row.name);
+      const extension = row.extension.trim();
+      if (!name) {
+        ctx.addIssue({ code: "custom", path: [i, "name"], message: "Enter a department name." });
+      } else if (!DEPARTMENT_RE.test(name)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "name"],
+          message: "Start with a letter, then use only a–z, 0–9 and _ (up to 50 characters).",
+        });
+      } else if (seen.has(name)) {
+        ctx.addIssue({ code: "custom", path: [i, "name"], message: `"${name}" is already in the list. Use each name once.` });
+      }
+      if (name) seen.add(name);
+      if (!extension) {
+        ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Enter an extension." });
+      } else if (!EXTENSION_RE.test(extension)) {
+        ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Use digits only, up to 15." });
+      }
+    });
+    if (filled > MAX_DEPARTMENTS) {
+      ctx.addIssue({ code: "custom", message: `You can add up to ${MAX_DEPARTMENTS} departments.` });
+    }
+  });
+
+/** Admins can't edit name/subdomain, so those are only validated for super admins. */
+export function makeSchema(isSuper: boolean) {
+  const name = isSuper
+    ? z.string().trim().min(1, "Enter the organisation name.").max(200, "Keep the name to 200 characters or fewer.")
+    : z.string();
+  const subdomain = isSuper
+    ? z
+        .string()
+        .trim()
+        .min(1, "Enter a subdomain.")
+        .max(63, "Keep the subdomain to 63 characters or fewer.")
+        .regex(SUBDOMAIN_RE, "Use lowercase letters, digits and hyphens, starting and ending with a letter or digit.")
+    : z.string();
+
+  return z.object({
+    name,
+    subdomain,
+    is_active: z.boolean(),
+    pbx_host: z
+      .string()
+      .trim()
+      .min(1, "Enter the PBX host name or IP address.")
+      .max(255, "Keep the host to 255 characters or fewer.")
+      .regex(HOSTNAME_RE, "Enter a host name or IP address, such as 192.168.1.10 or pbx.example.com."),
+    pbx_port: z.string().trim().min(1, "Enter the AMI port.").refine(isPort, "Enter a port from 1 to 65535."),
+    ami_username: z
+      .string()
+      .trim()
+      .min(1, "Enter the AMI username.")
+      .max(100, "Keep the username to 100 characters or fewer."),
+    ami_password: z.string().max(256, "Keep the password to 256 characters or fewer."),
+    ai_persona_prompt: z
+      .string()
+      .refine((v) => v.trim().length > 0, "Describe how the receptionist should answer calls.")
+      .refine(
+        (v) => charCount(v) <= PROMPT_MAX,
+        `Shorten the instructions to ${formatCount(PROMPT_MAX)} characters or fewer.`,
+      ),
+    ai_voice: z.enum(SUPPORTED_VOICES),
+    ai_fallback_extension: z
+      .string()
+      .trim()
+      .min(1, "Enter the fallback extension.")
+      .regex(EXTENSION_RE, "Use digits only, up to 15."),
+    notification_email: z
+      .string()
+      .trim()
+      .refine((v) => !v || z.string().email().safeParse(v).success, "Enter a valid email address."),
+    email_trigger: z.enum(["all", "action_required"]),
+    smtp_host: z
+      .string()
+      .trim()
+      .max(255, "Keep the host to 255 characters or fewer.")
+      .refine((v) => !v || HOSTNAME_RE.test(v), "Enter a host name or IP address."),
+    smtp_port: z.string().trim().refine((v) => !v || isPort(v), "Enter a port from 1 to 65535."),
+    smtp_username: z.string().trim().max(255, "Keep the username to 255 characters or fewer."),
+    smtp_password: z.string().max(256, "Keep the password to 256 characters or fewer."),
+    smtp_from_email: z
+      .string()
+      .trim()
+      .refine((v) => !v || z.string().email().safeParse(v).success, "Enter a valid email address."),
+    smtp_use_tls: z.boolean(),
+    departments: departmentRows,
+  });
+}
+
+export type SettingsValues = z.input<ReturnType<typeof makeSchema>>;
+export type SettingsPath = Path<SettingsValues>;
+
+/** Server values -> form values. The password is write-only, so it always starts blank. */
+export function valuesFrom(tenant: Tenant): SettingsValues {
+  return {
+    name: tenant.name,
+    subdomain: tenant.subdomain,
+    is_active: tenant.is_active,
+    pbx_host: tenant.pbx_host,
+    pbx_port: String(tenant.pbx_port),
+    ami_username: tenant.ami_username,
+    ami_password: "",
+    ai_persona_prompt: tenant.ai_persona_prompt,
+    ai_voice: (tenant.ai_voice as SupportedVoice) || "Aoede",
+    ai_fallback_extension: tenant.ai_fallback_extension,
+    notification_email: tenant.notification_email ?? "",
+    email_trigger: tenant.email_trigger ?? "all",
+    smtp_host: tenant.smtp_host ?? "",
+    smtp_port: tenant.smtp_port ? String(tenant.smtp_port) : "",
+    smtp_username: tenant.smtp_username ?? "",
+    smtp_password: "",
+    smtp_from_email: tenant.smtp_from_email ?? "",
+    smtp_use_tls: tenant.smtp_use_tls ?? true,
+    departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) => ({ name, extension })),
+  };
+}
+
+export function departmentsDict(rows: DepartmentRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    if (isBlankRow(row)) continue;
+    out[normaliseDepartmentName(row.name)] = row.extension.trim();
+  }
+  return out;
+}
+
+/**
+ * The PUT body. Admins never send name/subdomain/is_active (the API answers 403), and a blank
+ * password means "keep the current one", so it's left out.
+ */
+export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUpdate {
+  const body: TenantUpdate = {
+    pbx_host: values.pbx_host.trim(),
+    pbx_port: Number(values.pbx_port.trim()),
+    ami_username: values.ami_username.trim(),
+    ai_persona_prompt: values.ai_persona_prompt,
+    ai_voice: values.ai_voice,
+    ai_fallback_extension: values.ai_fallback_extension.trim(),
+    notification_email: values.notification_email?.trim() || null,
+    email_trigger: values.email_trigger,
+    smtp_host: values.smtp_host?.trim() || null,
+    smtp_port: values.smtp_port?.trim() ? Number(values.smtp_port.trim()) : null,
+    smtp_username: values.smtp_username?.trim() || null,
+    smtp_from_email: values.smtp_from_email?.trim() || null,
+    smtp_use_tls: values.smtp_use_tls,
+    department_extensions: departmentsDict(values.departments),
+  };
+  if (values.ami_password) body.ami_password = values.ami_password;
+  if (values.smtp_password) body.smtp_password = values.smtp_password;
+  if (isSuper) {
+    body.name = values.name.trim();
+    body.subdomain = values.subdomain.trim().toLowerCase();
+    body.is_active = values.is_active;
+  }
+  return body;
+}
+
+// Fields a 422 can point at directly, in page order (used to focus the first one).
+const DIRECT_FIELDS = [
+  "name",
+  "subdomain",
+  "pbx_host",
+  "pbx_port",
+  "ami_username",
+  "ami_password",
+  "ai_persona_prompt",
+  "ai_voice",
+  "ai_fallback_extension",
+  "notification_email",
+  "email_trigger",
+  "smtp_host",
+  "smtp_port",
+  "smtp_username",
+  "smtp_password",
+  "smtp_from_email",
+] as const satisfies readonly SettingsPath[];
+const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active"]);
+const FIELD_LABELS: Record<string, string> = {
+  name: "Organisation name",
+  subdomain: "Subdomain",
+  is_active: "Organisation is active",
+  pbx_host: "PBX host",
+  pbx_port: "AMI port",
+  ami_username: "AMI username",
+  ami_password: "AMI password",
+  ai_persona_prompt: "Persona & instructions",
+  ai_voice: "Receptionist voice",
+  ai_fallback_extension: "Fallback extension",
+  notification_email: "Notification email",
+  email_trigger: "When to send email",
+  smtp_host: "SMTP host",
+  smtp_port: "SMTP port",
+  smtp_username: "SMTP username",
+  smtp_password: "SMTP password",
+  smtp_from_email: "From email address",
+  department_extensions: "Departments",
+};
+const DEPT_PREFIX = "department_extensions.";
+const KEY_SUFFIX = ".[key]"; // pydantic's loc for an invalid dict key
+const DEPT_ORDER = 100;
+
+export interface ServerFieldError {
+  path: SettingsPath;
+  message: string;
+}
+
+/**
+ * FastAPI 422 field errors (already keyed "pbx_port", "department_extensions.billing", …) -> form
+ * paths, sorted in page order. Department errors land on the row with that name: the extension
+ * for a bad value, the name for a bad key. Anything that can't be placed is returned in `other`.
+ */
+export function resolveServerErrors(
+  fieldErrors: FieldErrors,
+  values: SettingsValues,
+  isSuper: boolean,
+): { fields: ServerFieldError[]; other: string[] } {
+  const placed: Array<ServerFieldError & { order: number }> = [];
+  const other: string[] = [];
+
+  for (const [key, message] of Object.entries(fieldErrors)) {
+    if (key === "department_extensions") {
+      placed.push({ path: "departments", message, order: DEPT_ORDER - 1 });
+      continue;
+    }
+    if (key.startsWith(DEPT_PREFIX)) {
+      let name = key.slice(DEPT_PREFIX.length);
+      const badKey = name.endsWith(KEY_SUFFIX);
+      if (badKey) name = name.slice(0, -KEY_SUFFIX.length);
+      const index = values.departments.findIndex(
+        (row) => !isBlankRow(row) && normaliseDepartmentName(row.name) === name,
+      );
+      if (index >= 0) {
+        const path: SettingsPath = badKey ? `departments.${index}.name` : `departments.${index}.extension`;
+        placed.push({ path, message, order: DEPT_ORDER + index * 2 + (badKey ? 0 : 1) });
+      } else {
+        other.push(`Department ${name}: ${message}`);
+      }
+      continue;
+    }
+    const order = (DIRECT_FIELDS as readonly string[]).indexOf(key);
+    const field = DIRECT_FIELDS[order];
+    if (field && (isSuper || !SUPER_ONLY.has(field))) {
+      placed.push({ path: field, message, order });
+      continue;
+    }
+    const label = FIELD_LABELS[key];
+    other.push(label ? `${label}: ${message}` : message);
+  }
+
+  placed.sort((a, b) => a.order - b.order);
+  return { fields: placed.map(({ path, message }) => ({ path, message })), other };
+}
+
+/** aria-describedby from optional ids; undefined when there are none. */
+export function describedBy(...ids: Array<string | false | null | undefined>): string | undefined {
+  const list = ids.filter(Boolean);
+  return list.length ? list.join(" ") : undefined;
+}

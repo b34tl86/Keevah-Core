@@ -3,11 +3,13 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
 
 MAX_ENV_LINES = 200
 READ_TIMEOUT = 5.0
+HEALTH_PATH = "/health"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:@+\-]{0,200}$")
 
@@ -40,11 +42,14 @@ async def _read_env(reader: asyncio.StreamReader) -> dict[str, str]:
 async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, register: Registrar) -> None:
     try:
         env = await _read_env(reader)
-        try:
-            variables = await register(env)
-        except Exception:
-            log.exception("FastAGI registration failed; leaving call to the dialplan fallback")
-            variables = {}
+        if urlparse(env.get("agi_request", "")).path == HEALTH_PATH:
+            variables = {"KEEVAH_HEALTH": "ok"}  # liveness probe from the backend; not a call
+        else:
+            try:
+                variables = await register(env)
+            except Exception:
+                log.exception("FastAGI registration failed; leaving call to the dialplan fallback")
+                variables = {}
         for name, value in variables.items():
             # Values go into an AGI command line: refuse anything that could break out of it.
             if not _SAFE_NAME.match(name) or not _SAFE_VALUE.match(value):

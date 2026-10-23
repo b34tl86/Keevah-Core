@@ -1,0 +1,28 @@
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { api, toQueryString } from "@/lib/api";
+import type { CallLogDetail, CallLogFilters, CallLogPage } from "@/types/api";
+
+export const CALL_LOGS_PAGE_SIZE = 25;
+
+export const callLogKeys = {
+  all: ["call-logs"] as const,
+  list: (filters: CallLogFilters, page: number, pageSize: number) => ["call-logs", "list", filters, page, pageSize] as const,
+  detail: (id: number | string) => ["call-logs", "detail", String(id)] as const,
+};
+
+export const callLogsQuery = (filters: CallLogFilters, page = 1, pageSize = CALL_LOGS_PAGE_SIZE) =>
+  queryOptions({
+    queryKey: callLogKeys.list(filters, page, pageSize),
+    queryFn: ({ signal }) => api.get<CallLogPage>("/api/call-logs", { ...filters, page, page_size: pageSize }, signal),
+    placeholderData: keepPreviousData,
+  });
+
+export const callLogQuery = (id: number | string) =>
+  queryOptions({
+    queryKey: callLogKeys.detail(id),
+    queryFn: ({ signal }) => api.get<CallLogDetail>(`/api/call-logs/${encodeURIComponent(String(id))}`, undefined, signal),
+    staleTime: 5 * 60_000, // a finished call doesn't change
+  });
+
+/** CSV download link for the current filters. Admin+ only (the endpoint enforces it). */
+export const exportUrl = (filters: CallLogFilters) => `/api/call-logs/export${toQueryString({ ...filters })}`;

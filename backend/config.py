@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # behind Nginx so proxied requests carry the real client IP and are refused).
     internal_allowed_clients: list[str] = ["127.0.0.1", "::1"]
 
-    database_url: str = "sqlite:///./nextgen.db"
+    database_url: str = "sqlite:///./keevah.db"
     environment: Literal["development", "production"] = "development"
     backend_url: str = "http://127.0.0.1:8000"
 
@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     audiosocket_host: str = "127.0.0.1"
     audiosocket_port: int = 9092
     whisper_sound_dir: str = "/var/lib/asterisk/sounds/ai-whisper"
+
+    # Global SMTP defaults (used if tenant does not configure custom SMTP server)
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
 
     @property
     def is_production(self) -> bool:

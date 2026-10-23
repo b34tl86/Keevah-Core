@@ -1,0 +1,241 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { useSearchParams } from "react-router";
+import { describe, expect, it } from "vitest";
+import { formatDate } from "@/lib/format";
+import { server } from "@/test/msw";
+import { makeMe, makeTenant, renderRoutes } from "@/test/render";
+import type { Tenant } from "@/types/api";
+import { DEFAULT_PERSONA, slugify } from "./tenant-form";
+import { TenantsPage } from "./TenantsPage";
+
+const tenants: Tenant[] = [
+  makeTenant(),
+  makeTenant({
+    id: 8,
+    name: "Globex",
+    subdomain: "globex",
+    pbx_host: "pbx.globex.test",
+    department_extensions: {},
+    is_active: false,
+    created_at: "2026-08-15T12:00:00",
+  }),
+];
+
+function SettingsMarker() {
+  const [params] = useSearchParams();
+  return <p>Settings for tenant {params.get("tenant_id")}</p>;
+}
+
+function renderTenants() {
+  return renderRoutes(
+    [
+      { path: "/tenants", element: <TenantsPage /> },
+      { path: "/settings", element: <SettingsMarker /> },
+    ],
+    { path: "/tenants", me: makeMe("super_admin") },
+  );
+}
+
+function mockList(list: Tenant[] = tenants) {
+  server.use(http.get("/api/tenants", () => HttpResponse.json(list)));
+}
+
+async function fillRequired(dialog: HTMLElement, user: ReturnType<typeof renderTenants>["user"]) {
+  await user.type(within(dialog).getByLabelText("Name"), "Wayne Enterprises Ltd.");
+  await user.type(within(dialog).getByLabelText("PBX host / IP"), "10.1.2.3");
+  await user.type(within(dialog).getByLabelText("AMI username"), "receptionist");
+  await user.type(within(dialog).getByLabelText("AMI password"), "s3cret!");
+}
+
+describe("TenantsPage", () => {
+  it("lists organisations with their PBX, departments, status and a Configure link", async () => {
+    mockList();
+    renderTenants();
+    const table = await screen.findByRole("table", { name: "Organisations" });
+
+    const acme = within(table).getByRole("row", { name: /Acme Corp/ });
+    expect(within(acme).getByText("acme")).toBeInTheDocument();
+    expect(within(acme).getByText("10.0.0.5:5038")).toBeInTheDocument();
+    expect(within(acme).getByText("2")).toBeInTheDocument();
+    expect(within(acme).getByText("Active")).toBeInTheDocument();
+    expect(within(acme).getByText(formatDate("2026-09-01T09:00:00"))).toBeInTheDocument();
+    expect(within(acme).getByRole("link", { name: "Configure Acme Corp" })).toHaveAttribute(
+      "href",
+      "/settings?tenant_id=7",
+    );
+
+    const globex = within(table).getByRole("row", { name: /Globex/ });
+    expect(within(globex).getByText("Inactive")).toBeInTheDocument();
+    expect(within(globex).getByRole("link", { name: "Configure Globex" })).toHaveAttribute(
+      "href",
+      "/settings?tenant_id=8",
+    );
+  });
+
+  it("searches by PBX host and sorts by created date", async () => {
+    mockList();
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+
+    await user.type(screen.getByRole("searchbox", { name: "Search organisations" }), "globex.test");
+    expect(screen.queryByRole("row", { name: /Acme Corp/ })).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 2 organisations")).toBeInTheDocument();
+    await user.clear(screen.getByRole("searchbox", { name: "Search organisations" }));
+
+    const created = screen.getByRole("columnheader", { name: /Created/ });
+    await user.click(within(created).getByRole("button"));
+    expect(created).toHaveAttribute("aria-sort", "ascending");
+    const firstRow = screen.getAllByRole("row")[1];
+    expect(firstRow).toHaveTextContent("Globex");
+  });
+
+  it("offers to create the first organisation when there are none", async () => {
+    mockList([]);
+    const { user } = renderTenants();
+    expect(await screen.findByText("No organisations yet")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create the first organisation" }));
+    expect(await screen.findByRole("dialog", { name: "New organisation" })).toBeInTheDocument();
+  });
+});
+
+describe("NewTenantDialog", () => {
+  it("posts the payload with an auto-suggested subdomain and opens the new organisation's settings", async () => {
+    mockList();
+    let body: unknown;
+    server.use(
+      http.post("/api/tenants", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(makeTenant({ id: 42, name: "Wayne Enterprises Ltd." }), { status: 201 });
+      }),
+    );
+    const { user, router } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+    expect(within(dialog).getByRole("group", { name: "Organisation" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "PBX connection" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Receptionist" })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("AMI port")).toHaveValue(5038);
+    expect(within(dialog).getByLabelText("Fallback extension")).toHaveValue("0");
+    expect(within(dialog).getByText(`${DEFAULT_PERSONA.length} / 20,000`)).toBeInTheDocument();
+
+    await fillRequired(dialog, user);
+    expect(within(dialog).getByLabelText("Subdomain")).toHaveValue("wayne-enterprises-ltd");
+    await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
+
+    expect(await screen.findByText("Settings for tenant 42")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.search).toBe("?tenant_id=42");
+    expect(screen.getByText("Organisation created. Add its departments next.")).toBeInTheDocument();
+    expect(body).toEqual({
+      name: "Wayne Enterprises Ltd.",
+      subdomain: "wayne-enterprises-ltd",
+      pbx_host: "10.1.2.3",
+      pbx_port: 5038,
+      ami_username: "receptionist",
+      ami_password: "s3cret!",
+      ai_persona_prompt: DEFAULT_PERSONA,
+      ai_fallback_extension: "0",
+      department_extensions: {},
+    });
+  });
+
+  it("lower-cases a typed subdomain and stops following the name once edited", async () => {
+    mockList();
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+
+    const name = within(dialog).getByLabelText("Name");
+    const subdomain = within(dialog).getByLabelText("Subdomain");
+    await user.type(name, "Acme");
+    expect(subdomain).toHaveValue("acme");
+    await user.clear(subdomain);
+    await user.type(subdomain, "My-Acme");
+    expect(subdomain).toHaveValue("my-acme");
+    await user.type(name, " Holdings");
+    expect(subdomain).toHaveValue("my-acme");
+  });
+
+  it("blocks invalid fields client-side, mirroring the backend patterns", async () => {
+    mockList();
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+
+    await fillRequired(dialog, user);
+    const subdomain = within(dialog).getByLabelText("Subdomain");
+    await user.clear(subdomain);
+    await user.type(subdomain, "-bad-");
+    const port = within(dialog).getByLabelText("AMI port");
+    await user.clear(port);
+    await user.type(port, "70000");
+    const extension = within(dialog).getByLabelText("Fallback extension");
+    await user.clear(extension);
+    await user.type(extension, "12a");
+    await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
+
+    expect(
+      await within(dialog).findByText(
+        "Use lowercase letters, digits and hyphens, and start and end with a letter or digit.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Enter a port between 1 and 65535.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Use digits only, up to 15.")).toBeInTheDocument();
+    expect(subdomain).toHaveFocus();
+  });
+
+  it("shows a taken subdomain (409) on the subdomain field", async () => {
+    mockList();
+    server.use(http.post("/api/tenants", () => HttpResponse.json({ detail: "Subdomain already in use" }, { status: 409 })));
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+
+    await fillRequired(dialog, user);
+    await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
+
+    expect(await within(dialog).findByText("That subdomain is already in use.")).toBeInTheDocument();
+    const subdomain = within(dialog).getByLabelText("Subdomain");
+    expect(subdomain).toHaveAttribute("aria-invalid", "true");
+    expect(subdomain).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "New organisation" })).toBeInTheDocument());
+  });
+
+  it("maps 422 field errors onto the form", async () => {
+    mockList();
+    server.use(
+      http.post("/api/tenants", () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "pbx_host"], msg: "String should match pattern", type: "string_pattern_mismatch" }] },
+          { status: 422 },
+        ),
+      ),
+    );
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+
+    await fillRequired(dialog, user);
+    await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
+
+    expect(await within(dialog).findByText("String should match pattern")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("PBX host / IP")).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByLabelText("PBX host / IP")).toHaveFocus();
+  });
+});
+
+describe("slugify", () => {
+  it("makes a valid subdomain from a name", () => {
+    expect(slugify("  Café Zürich & Co. ")).toBe("cafe-zurich-co");
+    expect(slugify("---")).toBe("");
+    expect(slugify("a".repeat(70))).toHaveLength(63);
+    expect(slugify(`${"a".repeat(62)} b`)).toBe("a".repeat(62));
+  });
+});

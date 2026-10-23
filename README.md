@@ -1,6 +1,6 @@
-# NextGen Receptionist
+# Keevah
 
-An AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then warm-transfers them to the right department or takes a message. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard.
+Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then warm-transfers them to the right department or takes a message. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard.
 
 ---
 
@@ -36,17 +36,17 @@ If Gemini can't be reached, at the start of a call or mid-call, the caller is se
 ## Repository layout
 
 ```
-backend/          FastAPI app: auth, RBAC, REST API, dashboard pages, internal API for telephony
+backend/          FastAPI app: auth, RBAC, REST API, internal API for telephony
   models/         SQLAlchemy models (Tenant, User, CallLog, Transcript); transcripts/summaries encrypted
-  routers/        auth, tenants, users, call_logs, dashboard (pages + SSE), internal
+  routers/        auth, tenants, users, call_logs, dashboard (metrics + SSE), internal
   services/       auth (JWT/bcrypt), crypto (Fernet), call service, live-call registry, AMI client
   middleware/     CSRF (double-submit cookie), rate limiting, security headers
-  templates/      Jinja2 + Tailwind dark-mode UI
+  spa.py          serves the built dashboard (frontend/dist) on the same origin as the API
+frontend/         Admin dashboard: React + Vite + TypeScript, shadcn/ui + Tailwind CSS, light/dark themes
 telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call session, warm transfer
 asterisk/         extensions.conf / pjsip.conf / manager.conf examples
-static/js/        Dashboard JavaScript (no inline scripts; CSP-friendly)
 scripts/          seed_db.py, replay_failed_ingest.py, run.sh, run.ps1
-tests/            pytest suite (~200 tests)
+tests/            pytest suite (backend + telephony); frontend tests live next to the code in frontend/src
 docs/superpowers/ design spec and implementation plan
 ```
 
@@ -56,6 +56,7 @@ docs/superpowers/ design spec and implementation plan
 - A Google Gemini API key with access to a Live (real-time audio) model.
 - For real calls: a Linux server running **Asterisk 20 LTS or newer** with `app_audiosocket`, `res_agi` and `res_pjsip` (all standard), on a network that can reach the PBX over SIP/RTP.
 - A Grandstream UCM or Yeastar S-Series PBX on which you can create an extension and an inbound route.
+- **Node.js 20.19 or newer** (with npm) to build the dashboard. It's needed at build time only; nothing runs on Node in production.
 
 The dashboard and API run on Windows, macOS or Linux. Asterisk, and therefore live calls, needs Linux.
 
@@ -80,9 +81,11 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 # 3. Create the database and the super-admin
 python -m scripts.seed_db
 
-# 4. Run the backend and the telephony service
+# 4. Build the dashboard, then run the backend and the telephony service
 ./scripts/run.sh                         # Windows: powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 ```
+
+`run.sh` builds the dashboard into `frontend/dist` (`npm ci && npm run build`) whenever it's missing or older than its sources, so the first start takes a minute. To build by hand: `cd frontend && npm ci && npm run build`.
 
 Open <http://127.0.0.1:8000>, sign in as the super-admin, then:
 
@@ -91,6 +94,24 @@ Open <http://127.0.0.1:8000>, sign in as the super-admin, then:
 3. **Users → Add user.** Create the organisation's admin and any viewers.
 
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
+
+### Working on the dashboard
+
+The dashboard is a React single-page app in [frontend/](frontend/). FastAPI serves the built files, so in production everything is one origin and one process. For development, run the backend and Vite side by side; Vite proxies `/api` and `/auth` (including the live SSE stream) to the backend, so cookies and CSRF work exactly as in production:
+
+```bash
+SKIP_FRONTEND_BUILD=1 ./scripts/run.sh   # terminal 1: backend + telephony on :8000
+cd frontend && npm run dev               # terminal 2: dashboard with hot reload on http://localhost:5173
+```
+
+| Command (in `frontend/`) | What it does |
+|---|---|
+| `npm run dev` | Dev server with hot reload |
+| `npm test` | Vitest + Testing Library + MSW (components, API client, session handling, WCAG contrast of the colour tokens) |
+| `npm run build` | Type-check, build to `dist/`, then fail if the JS budget (200 KB gzip first load, 80 KB per page) is exceeded or `index.html` contains an inline script |
+| `npm run lint` | oxlint |
+
+Colours are design tokens in [frontend/src/index.css](frontend/src/index.css); a test checks every text/background pair against WCAG AA in both themes. Components come from [shadcn/ui](https://ui.shadcn.com) (`npx shadcn@latest add <name>`).
 
 ---
 
@@ -117,7 +138,7 @@ Then create the whisper directory, which the telephony service writes and Asteri
 
 ```bash
 sudo mkdir -p /var/lib/asterisk/sounds/ai-whisper
-sudo chown nextgen:asterisk /var/lib/asterisk/sounds/ai-whisper && sudo chmod 2770 /var/lib/asterisk/sounds/ai-whisper
+sudo chown keevah:asterisk /var/lib/asterisk/sounds/ai-whisper && sudo chmod 2770 /var/lib/asterisk/sounds/ai-whisper
 asterisk -rx "core reload"
 ```
 
@@ -156,7 +177,7 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `DB_ENCRYPT_KEY` | Fernet key for transcripts, summaries, action items, voicemail text and PBX passwords |
 | `INTERNAL_API_SECRET` | ≥ 16 characters; shared by the telephony service and the backend's `/internal` API |
 | `INTERNAL_ALLOWED_CLIENTS` | Addresses allowed to call `/internal` (default `["127.0.0.1","::1"]`) |
-| `DATABASE_URL` | Default `sqlite:///./nextgen.db` |
+| `DATABASE_URL` | Default `sqlite:///./keevah.db` |
 | `ENVIRONMENT` | `development` or `production`. Production adds the `Secure` cookie flag and HSTS, and turns off `/docs`. |
 | `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
@@ -184,7 +205,7 @@ In the dashboard, open the organisation's settings and press **Test connection**
 - **Input validation:** Pydantic v2 strict models that reject unknown fields. Extensions are digits only, because they become Asterisk dial targets. The AGI and AMI layers refuse line breaks or quote characters in values.
 - **Data at rest:** transcripts, AI summaries, action items, voicemail messages and PBX passwords are Fernet-encrypted in SQLite. Foreign keys are enforced and WAL mode is on.
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
-- **Browser hardening:** a strict Content-Security-Policy with no inline scripts, `X-Frame-Options: DENY` and `nosniff`. All caller-supplied text is HTML-escaped and rendered with `textContent`. CSV exports neutralise cells that start like spreadsheet formulas.
+- **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas.
 - **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
 - **SSRF:** the PBX connection test refuses loopback, link-local (cloud metadata), unspecified and multicast addresses. It connects to the IP it checked, so DNS rebinding can't swap the target, and it never echoes what a remote service sends.
 
@@ -224,18 +245,18 @@ server {
 }
 ```
 
-3. Example systemd units. Create a matching `nextgen-telephony.service` with `ExecStart=... -m telephony.server` and `After=asterisk.service`.
+3. Example systemd units. Create a matching `keevah-telephony.service` with `ExecStart=... -m telephony.server` and `After=asterisk.service`.
 
 ```ini
-# /etc/systemd/system/nextgen-backend.service
+# /etc/systemd/system/keevah-backend.service
 [Unit]
-Description=NextGen Receptionist backend
+Description=Keevah backend
 After=network.target
 
 [Service]
-User=nextgen
-WorkingDirectory=/opt/nextgenreceptionist
-ExecStart=/opt/nextgenreceptionist/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+User=keevah
+WorkingDirectory=/opt/keevah
+ExecStart=/opt/keevah/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=always
 NoNewPrivileges=true
 PrivateTmp=true
@@ -251,16 +272,8 @@ WantedBy=multi-user.target
 - [ ] `SUPER_ADMIN_PASSWORD` removed from `.env` after the first sign-in
 - [ ] Ports 4573, 9092, 5038 and 8000 firewalled to loopback; only 443 (dashboard) and SIP/RTP to the PBX are open
 - [ ] Backend runs with **one** worker. The live-call registry is held in memory.
-- [ ] Tailwind built locally instead of the Play CDN (below)
-- [ ] Database backups (`sqlite3 nextgen.db ".backup nextgen-$(date +%F).db"`)
-
-**Tailwind for production.** The templates load the Tailwind Play CDN, which is meant for development. To switch, build a stylesheet with the Tailwind v3 CLI using content globs `backend/templates/**/*.html` and `static/js/**/*.js`:
-
-```bash
-npx tailwindcss@3 -o static/css/app.css --minify --content "backend/templates/**/*.html,static/js/**/*.js"
-```
-
-Then, in `base.html`, `login.html` and `error.html`, replace the CDN `<script>` with `<link rel="stylesheet" href="/static/css/app.css">`. Remove `https://cdn.tailwindcss.com` and `'unsafe-inline'` from the CSP in `backend/middleware/security_headers.py`.
+- [ ] Dashboard built on the server (`run.sh` does it) or built in CI and `frontend/dist` copied alongside the code
+- [ ] Database backups (`sqlite3 keevah.db ".backup keevah-$(date +%F).db"`)
 
 ## Operations
 
@@ -275,10 +288,11 @@ Then, in `base.html`, `login.html` and `error.html`, replace the CDN `<script>` 
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q
+pytest -q                                # backend + telephony
+cd frontend && npm ci && npm test        # dashboard
 ```
 
-The suite covers authentication and session revocation, CSRF, rate limits, RBAC and tenant isolation, encryption at rest, the API and pages, and SSE. On the telephony side it covers the AudioSocket and FastAGI protocols, resampling, the Gemini bridge (against the SDK's real message types), the full call session (pacing, barge-in, every tool, warm transfer, fallbacks, dead-lettering) and the AMI client (against a fake AMI server).
+The suite covers authentication and session revocation, CSRF, rate limits, RBAC and tenant isolation, encryption at rest, the API, serving the dashboard (and keeping unknown API paths JSON 404s), and SSE. The dashboard tests cover the API client (CSRF, one shared session refresh, timeouts, field errors), route guards, every page against a mocked API, and colour contrast. On the telephony side it covers the AudioSocket and FastAGI protocols, resampling, the Gemini bridge (against the SDK's real message types), the full call session (pacing, barge-in, every tool, warm transfer, fallbacks, dead-lettering) and the AMI client (against a fake AMI server).
 
 ## Troubleshooting
 

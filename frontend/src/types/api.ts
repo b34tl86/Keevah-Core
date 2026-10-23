@@ -1,0 +1,190 @@
+// Shapes returned by the FastAPI backend (backend/schemas/*). Hand-written: the API is small.
+// Timestamps are naive-UTC ISO strings; parse them with lib/format.ts parseUtc().
+
+export type Role = "super_admin" | "admin" | "viewer";
+export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned";
+export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
+export type Speaker = "ai" | "caller";
+
+/** GET /auth/me */
+export interface Me {
+  id: number;
+  email: string;
+  full_name: string;
+  role: Role;
+  tenant_id: number | null;
+  tenant_name: string | null;
+}
+
+/** GET /api/metrics */
+export interface Metrics {
+  calls_today: number;
+  active_calls: number;
+  avg_duration_seconds: number;
+  transfer_rate: number;
+}
+
+/** SSE /api/events/calls and GET /api/live-calls. Fields fill in as the call goes on. */
+export interface LiveCall {
+  call_uuid: string;
+  tenant_id: number;
+  caller_id?: string | null;
+  caller_name?: string | null;
+  caller_company?: string | null;
+  intent?: string | null;
+  department?: string | null;
+  status?: LiveStatus | null;
+  started_at?: string | null;
+}
+
+/** CallLogOut */
+export interface CallLog {
+  id: number;
+  tenant_id: number;
+  call_uuid: string | null;
+  caller_id: string;
+  caller_name: string | null;
+  caller_company: string | null;
+  reference_number: string | null;
+  intent_detected: string | null;
+  disposition: Disposition;
+  duration_seconds: number;
+  started_at: string;
+  ended_at: string | null;
+  transferred_to_extension: string | null;
+  transfer_warm: boolean;
+  created_at: string;
+}
+
+export interface TranscriptEntry {
+  speaker: Speaker;
+  text: string;
+  timestamp_ms: number;
+}
+
+/** CallLogDetail */
+export interface CallLogDetail extends CallLog {
+  ai_summary: string | null;
+  action_items: string[] | null;
+  callback_number: string | null;
+  voicemail_message: string | null;
+  transcripts: TranscriptEntry[];
+}
+
+export interface CallLogPage {
+  items: CallLog[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+/** Query parameters accepted by GET /api/call-logs (and /export). */
+export interface CallLogFilters {
+  q?: string;
+  disposition?: Disposition;
+  date_from?: string;
+  date_to?: string;
+  caller_id?: string;
+  caller_name?: string;
+  caller_company?: string;
+  reference_number?: string;
+  tenant_id?: number;
+}
+
+/** UserOut */
+export interface User {
+  id: number;
+  tenant_id: number | null;
+  email: string;
+  full_name: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface UserCreate {
+  email: string;
+  password: string;
+  full_name: string;
+  role: Role;
+  tenant_id?: number | null;
+}
+
+export interface UserUpdate {
+  full_name?: string;
+  role?: Role;
+  is_active?: boolean;
+  password?: string;
+}
+
+/** TenantOut. The AMI and SMTP passwords are write-only and never returned. */
+export interface Tenant {
+  id: number;
+  name: string;
+  subdomain: string;
+  pbx_host: string;
+  pbx_port: number;
+  ami_username: string;
+  ai_persona_prompt: string;
+  ai_voice: string;
+  ai_fallback_extension: string;
+  department_extensions: Record<string, string>;
+  notification_email?: string | null;
+  email_trigger?: "all" | "action_required";
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_username?: string | null;
+  smtp_from_email?: string | null;
+  smtp_use_tls?: boolean;
+  has_smtp_password?: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface TenantCreate {
+  name: string;
+  subdomain: string;
+  pbx_host: string;
+  pbx_port: number;
+  ami_username: string;
+  ami_password: string;
+  ai_persona_prompt: string;
+  ai_voice?: string;
+  ai_fallback_extension: string;
+  department_extensions: Record<string, string>;
+  notification_email?: string | null;
+  email_trigger?: "all" | "action_required";
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_username?: string | null;
+  smtp_password?: string;
+  smtp_from_email?: string | null;
+  smtp_use_tls?: boolean;
+}
+
+export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "smtp_password">> & {
+  ami_password?: string;
+  smtp_password?: string;
+  is_active?: boolean;
+};
+
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  gender: string;
+  tone: string;
+  description: string;
+}
+
+/** POST /api/tenants/{id}/test-pbx */
+export interface PbxTestResult {
+  ok: boolean;
+  detail: string;
+}
+
+/** POST /api/tenants/{id}/test-smtp */
+export interface SmtpTestResult {
+  ok: boolean;
+  detail: string;
+}

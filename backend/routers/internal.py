@@ -1,7 +1,7 @@
 """Endpoints for the local telephony service. Never expose /internal through the reverse proxy."""
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -11,6 +11,7 @@ from backend.models import Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import LiveCallUpdate, TelephonyConfig
 from backend.services.call_service import ingest_call
+from backend.services.email_service import send_call_summary_job
 from backend.services.live_calls import registry
 
 
@@ -39,6 +40,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
     tenant = _active_tenant(db, tenant_id)
     return TelephonyConfig(
         tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
+        ai_voice=tenant.ai_voice or "Aoede",
         ai_fallback_extension=tenant.ai_fallback_extension,
         department_extensions=tenant.department_extensions or {},
     )
@@ -59,11 +61,20 @@ def live_call_update(body: LiveCallUpdate, request: Request):
 
 @router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)
 @limiter.exempt
-def ingest(tenant_id: int, body: CallLogIngest, request: Request, response: Response, db: Session = Depends(get_db)):
+def ingest(
+    tenant_id: int,
+    body: CallLogIngest,
+    request: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     _active_tenant(db, tenant_id)
     log, created = ingest_call(db, tenant_id, body)
     if not created:
         response.status_code = status.HTTP_200_OK
+    else:
+        background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
     if body.call_uuid:
         registry.end(body.call_uuid)
     return log

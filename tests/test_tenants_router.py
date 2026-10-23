@@ -51,6 +51,26 @@ def test_viewer_cannot_read_tenant_settings(viewer_client, tenant):
     assert viewer_client.get(f"/api/tenants/{tenant.id}").status_code == 403
 
 
+def test_tenant_voice_selection_and_preview(admin_client, tenant):
+    # Admin updates tenant voice to Charon
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_voice": "Charon"}, headers=H)
+    assert resp.status_code == 200
+    assert resp.json()["ai_voice"] == "Charon"
+
+    # List voices
+    voices_resp = admin_client.get("/api/voices")
+    assert voices_resp.status_code == 200
+    voice_ids = [v["id"] for v in voices_resp.json()]
+    assert "Aoede" in voice_ids
+    assert "Charon" in voice_ids
+
+    # Voice preview audio
+    preview_resp = admin_client.get("/api/voices/Charon/preview")
+    assert preview_resp.status_code == 200
+    assert preview_resp.headers["content-type"] == "audio/wav"
+    assert len(preview_resp.content) > 44  # Valid WAV with header
+
+
 def test_admin_updates_own_persona_and_pbx(admin_client, db, tenant):
     resp = admin_client.put(
         f"/api/tenants/{tenant.id}",
@@ -103,3 +123,47 @@ def test_deactivating_tenant_locks_out_its_users(super_admin_client, admin_clien
     assert admin_client.get("/auth/me").status_code == 200
     assert super_admin_client.delete(f"/api/tenants/{tenant.id}", headers=H).status_code == 204
     assert admin_client.get("/auth/me").status_code == 401
+
+
+def test_tenant_email_and_smtp_configuration(admin_client, db, tenant, monkeypatch):
+    # Configure notification email and SMTP settings
+    payload = {
+        "notification_email": "reception-leads@example.com",
+        "email_trigger": "action_required",
+        "smtp_host": "smtp.mailgun.org",
+        "smtp_port": 587,
+        "smtp_username": "postmaster@example.com",
+        "smtp_password": "super-smtp-password",
+        "smtp_from_email": "reception@example.com",
+        "smtp_use_tls": True,
+    }
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json=payload, headers=H)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["notification_email"] == "reception-leads@example.com"
+    assert data["email_trigger"] == "action_required"
+    assert data["smtp_host"] == "smtp.mailgun.org"
+    assert data["has_smtp_password"] is True
+    assert "smtp_password" not in data
+
+    # Verify password is encrypted in database
+    db.expire_all()
+    stored = db.get(Tenant, tenant.id)
+    assert stored.smtp_password_enc is not None
+    assert decrypt_value(stored.smtp_password_enc) == "super-smtp-password"
+
+    # Test /test-smtp endpoint with mocked connection
+    from backend.services import email_service
+
+    async def fake_test_smtp(t, recipient=None):
+        return True, "Mock connection succeeded"
+
+    monkeypatch.setattr(email_service, "test_smtp_connection", fake_test_smtp)
+    test_resp = admin_client.post(f"/api/tenants/{tenant.id}/test-smtp", headers=H)
+    assert test_resp.status_code == 200
+    assert test_resp.json() == {"ok": True, "detail": "Mock connection succeeded"}
+
+    # Test clearing notification email
+    clear_resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"notification_email": None}, headers=H)
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["notification_email"] is None

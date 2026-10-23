@@ -46,6 +46,45 @@ engine = get_engine(settings.database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def run_migrations(eng: Engine) -> None:
+    """Run lightweight schema migrations for SQLite."""
+    from sqlalchemy import text
+
+    with eng.connect() as conn:
+        result = conn.execute(text("PRAGMA table_info(tenants)")).fetchall()
+        cols = {row[1] for row in result}
+        if not cols:
+            return
+
+        if "ai_voice" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN ai_voice VARCHAR(50) DEFAULT 'Aoede'"))
+            conn.commit()
+        if "notification_email" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN notification_email VARCHAR(254)"))
+            conn.commit()
+        if "email_trigger" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN email_trigger VARCHAR(32) DEFAULT 'all'"))
+            conn.commit()
+        if "smtp_host" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_host VARCHAR(255)"))
+            conn.commit()
+        if "smtp_port" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_port INTEGER"))
+            conn.commit()
+        if "smtp_username" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_username VARCHAR(255)"))
+            conn.commit()
+        if "smtp_password_enc" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_password_enc TEXT"))
+            conn.commit()
+        if "smtp_from_email" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_from_email VARCHAR(254)"))
+            conn.commit()
+        if "smtp_use_tls" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_use_tls BOOLEAN DEFAULT 1"))
+            conn.commit()
+
+
 def get_session() -> Iterator[Session]:
     db = SessionLocal()
     try:

@@ -11,7 +11,7 @@ from telephony.warm_transfer import AsteriskTransferer
 class FakeAmi:
     """Speaks enough AMI to exercise the client: banner, Login, Ping, Setvar, Redirect, Logoff."""
 
-    def __init__(self, username="nextgen", secret="ami-pass", banner="Asterisk Call Manager/7.0.3", fail=(), delays=None):
+    def __init__(self, username="keevah", secret="ami-pass", banner="Asterisk Call Manager/7.0.3", fail=(), delays=None):
         self.username, self.secret, self.banner, self.fail = username, secret, banner, set(fail)
         self.delays = delays or {}
         self.actions: list[dict] = []
@@ -68,13 +68,13 @@ async def ami():
 
 
 async def test_check_ami_success(ami):
-    ok, detail = await check_ami("127.0.0.1", ami.port, "nextgen", "ami-pass", allow_loopback=True)
+    ok, detail = await check_ami("127.0.0.1", ami.port, "keevah", "ami-pass", allow_loopback=True)
     assert ok is True and "authenticated" in detail.lower()
     assert [a["Action"] for a in ami.actions] == ["Login", "Ping", "Logoff"]
 
 
 async def test_check_ami_bad_credentials(ami):
-    ok, detail = await check_ami("127.0.0.1", ami.port, "nextgen", "wrong", allow_loopback=True)
+    ok, detail = await check_ami("127.0.0.1", ami.port, "keevah", "wrong", allow_loopback=True)
     assert ok is False and detail == "Authentication failed"
 
 
@@ -112,7 +112,7 @@ async def test_check_ami_refuses_blocked_target():
 
 
 async def test_action_refuses_header_injection(ami):
-    async with AmiClient("127.0.0.1", ami.port, "nextgen", "ami-pass") as client:
+    async with AmiClient("127.0.0.1", ami.port, "keevah", "ami-pass") as client:
         with pytest.raises(AmiError):
             await client.action("Setvar", Channel="PJSIP/x", Variable="A", Value="v\r\nAction: Originate")
     assert not any(a.get("Action") == "Originate" for a in ami.actions)
@@ -123,7 +123,7 @@ def transferer_for(ami, tmp_path, synthesize=None, client_timeout=5.0, ring_time
         return b"\x10\x00" * 7200  # 0.3 s at 24 kHz
 
     return AsteriskTransferer(
-        lambda: AmiClient("127.0.0.1", ami.port, "nextgen", "ami-pass", timeout=client_timeout),
+        lambda: AmiClient("127.0.0.1", ami.port, "keevah", "ami-pass", timeout=client_timeout),
         synthesize or default_synth, Path(tmp_path), ring_timeout=ring_timeout,
     )
 

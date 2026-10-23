@@ -1,4 +1,4 @@
-; NextGen Receptionist - AMI user on the LOCAL Asterisk, used for warm transfers (Originate) and fallback redirects.
+; Keevah - AMI user on the LOCAL Asterisk, used for warm transfers (Originate) and fallback redirects.
 ; Copy into /etc/asterisk/manager.conf and match ASTERISK_AMI_USERNAME / ASTERISK_AMI_SECRET in .env.
 ; Then: asterisk -rx "manager reload"
 
@@ -7,7 +7,7 @@ enabled = yes
 port = 5038
 bindaddr = 127.0.0.1
 
-[nextgen]
+[keevah]
 secret = CHANGE_ME_LOCAL_AMI_SECRET
 deny = 0.0.0.0/0.0.0.0
 permit = 127.0.0.1/255.255.255.255
