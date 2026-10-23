@@ -18,6 +18,14 @@ from backend.database import Base, get_engine  # noqa: E402
 from backend.models import Tenant  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    from backend.middleware.rate_limit import limiter
+
+    limiter.reset()
+    yield
+
+
 @pytest.fixture
 def engine():
     eng = get_engine("sqlite://")
