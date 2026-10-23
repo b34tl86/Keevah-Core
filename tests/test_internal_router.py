@@ -102,6 +102,26 @@ def test_live_update_tracked_until_ingest(client, tenant):
     assert registry.active(tenant.id) == []
 
 
+def test_ingest_triggers_email_notification_job(client, tenant, monkeypatch):
+    import uuid
+    from unittest.mock import MagicMock
+    from backend.routers import internal as internal_router
+
+    mock_job = MagicMock()
+    monkeypatch.setattr(internal_router, "send_call_summary_job", mock_job)
+
+    random_uuid = str(uuid.uuid4())
+    resp = client.post(
+        f"/internal/calls/ingest?tenant_id={tenant.id}",
+        json=_ingest_payload(call_uuid=random_uuid),
+        headers=SECRET,
+    )
+    assert resp.status_code == 201, resp.json()
+    assert mock_job.called
+    assert mock_job.call_args[0][0] == tenant.id
+    assert mock_job.call_args[0][1] == resp.json()["id"]
+
+
 def test_live_ended_status_clears_the_call(client, tenant):
     """Review I9: the dashboard must clear a call even when its record never reached ingest."""
     client.post("/internal/calls/live", json={"call_uuid": UUID, "tenant_id": tenant.id, "status": "in_progress"},

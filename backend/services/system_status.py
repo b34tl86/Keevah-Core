@@ -1,0 +1,163 @@
+"""Health checks for the super-admin System page. Every status comes from a real check; nothing is assumed.
+
+Local checks are cheap and run on every page load. Checks that call an outside service (Gemini, the
+local Asterisk manager) run only when a super-admin asks, because they take seconds and use quota.
+"""
+import asyncio
+import os
+import shutil
+import time
+import tomllib
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Literal
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from backend.config import settings
+from backend.services.ami_service import check_ami
+from backend.services.live_calls import registry
+
+PROJECT_DIR = Path(__file__).resolve().parents[2]
+# Written by the telephony service when the backend can't take a call record (telephony/server.py).
+FAILED_INGEST_DIR = PROJECT_DIR / "logs" / "failed_ingest"
+LOW_DISK_BYTES = 1024**3
+PROBE_TIMEOUT = 2.0
+
+Status = Literal["ok", "warning", "error", "not_configured"]
+
+
+@dataclass
+class Check:
+    name: str
+    label: str
+    status: Status
+    detail: str
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def app_version() -> str:
+    try:
+        return tomllib.loads((PROJECT_DIR / "pyproject.toml").read_text())["project"]["version"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return "unknown"
+
+
+def _database_file() -> Path | None:
+    url = settings.database_url
+    if not url.startswith("sqlite:///") or url.endswith(":memory:"):
+        return None
+    return Path(url.removeprefix("sqlite:///"))
+
+
+def _size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def check_database(db: Session) -> Check:
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:  # noqa: BLE001 - any failure here means the database is unusable
+        return Check("database", "Database", "error", f"Query failed: {type(exc).__name__}")
+    path = _database_file()
+    if path is None:
+        return Check("database", "Database", "ok", "Responding (not a local SQLite file)")
+    files = [p for p in (path, Path(f"{path}-wal")) if p.exists()]
+    return Check("database", "Database", "ok", f"Responding; {_size(sum(p.stat().st_size for p in files))} on disk")
+
+
+def check_disk() -> Check:
+    path = _database_file()
+    folder = path.parent if path is not None else PROJECT_DIR
+    usage = shutil.disk_usage(folder if folder.exists() else PROJECT_DIR)
+    detail = f"{_size(usage.free)} free of {_size(usage.total)}"
+    return Check("disk", "Disk space", "warning" if usage.free < LOW_DISK_BYTES else "ok", detail)
+
+
+async def check_telephony() -> Check:
+    """Ask the telephony service's FastAGI listener for its health answer (a real exchange, not a port scan)."""
+    host, port = settings.fastagi_host, settings.fastagi_port
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), PROBE_TIMEOUT)
+    except (OSError, TimeoutError):
+        return Check("telephony", "Telephony service", "error", f"Not reachable on {host}:{port}; calls go to the fallback")
+    try:
+        writer.write(f"agi_network: yes\nagi_request: agi://{host}:{port}/health\n\n".encode())
+        await writer.drain()
+        line = await asyncio.wait_for(reader.readline(), PROBE_TIMEOUT)
+        writer.write(b"200 result=1\n")
+        await writer.drain()
+    except (OSError, TimeoutError):
+        line = b""
+    finally:
+        writer.close()
+    if line.startswith(b'SET VARIABLE KEEVAH_HEALTH "ok"'):
+        return Check("telephony", "Telephony service", "ok", f"Answering on {host}:{port}")
+    return Check("telephony", "Telephony service", "error", f"Something on {host}:{port} did not answer the health check")
+
+
+def check_failed_ingest() -> Check:
+    files = list(FAILED_INGEST_DIR.glob("*.json.enc")) if FAILED_INGEST_DIR.is_dir() else []
+    if not files:
+        return Check("failed_ingest", "Unsaved call records", "ok", "None waiting")
+    hours = (time.time() - min(f.stat().st_mtime for f in files)) / 3600
+    count = f"{len(files)} call record{'s' if len(files) != 1 else ''}"
+    return Check("failed_ingest", "Unsaved call records", "warning",
+                 f"{count} waiting, oldest {hours:.0f} h; run python -m scripts.replay_failed_ingest")
+
+
+def check_whisper_dir() -> Check:
+    path = Path(settings.whisper_sound_dir)
+    if path.is_dir():
+        ok = os.access(path, os.W_OK)
+        return Check("whisper_dir", "Transfer announcements folder", "ok" if ok else "error",
+                     "Writable" if ok else "Not writable: agents will hear a beep instead of the announcement")
+    parent_ok = os.access(path.parent, os.W_OK) if path.parent.is_dir() else False
+    return Check("whisper_dir", "Transfer announcements folder", "ok" if parent_ok else "warning",
+                 "Will be created on the first transfer" if parent_ok else "Missing, and its parent folder isn't writable")
+
+
+def check_live_calls() -> Check:
+    count = len(registry.active(None))
+    return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
+
+
+async def local_checks(db: Session) -> list[Check]:
+    return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
+            check_live_calls()]
+
+
+async def check_gemini() -> list[Check]:
+    """Confirm the API key works and both configured models exist (models.get; no audio session is opened)."""
+    from google import genai
+
+    client = genai.Client(api_key=settings.gemini_api_key)
+    results = []
+    for name, label, model in (("gemini_live_model", "Live voice model", settings.gemini_live_model),
+                               ("gemini_summary_model", "Summary model", settings.gemini_summary_model)):
+        try:
+            await asyncio.wait_for(client.aio.models.get(model=model), 15)
+            results.append(Check(name, label, "ok", f"{model} is available"))
+        except TimeoutError:
+            results.append(Check(name, label, "error", f"Gemini didn't answer within 15 s for {model}"))
+        except Exception as exc:  # noqa: BLE001 - report the provider's status code, never its message body
+            code = getattr(exc, "code", None) or type(exc).__name__
+            hint = " (retired or not available to this key)" if code == 404 else ""
+            results.append(Check(name, label, "error", f"{model}: {code}{hint}"))
+    return results
+
+
+async def check_asterisk() -> list[Check]:
+    if not settings.asterisk_ami_username:
+        return [Check("asterisk_ami", "Local Asterisk manager", "not_configured",
+                      "ASTERISK_AMI_USERNAME isn't set; warm transfers can't ring agents")]
+    ok, detail = await check_ami(settings.asterisk_ami_host, settings.asterisk_ami_port,
+                                 settings.asterisk_ami_username, settings.asterisk_ami_secret, allow_loopback=True)
+    return [Check("asterisk_ami", "Local Asterisk manager", "ok" if ok else "error", detail)]

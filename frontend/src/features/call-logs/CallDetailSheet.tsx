@@ -1,0 +1,288 @@
+import { useQuery } from "@tanstack/react-query";
+import { LinkIcon, SearchXIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
+import { toast } from "sonner";
+import { cn } from "cn";
+import { useUser } from "@/auth/auth";
+import { DispositionBadge } from "@/components/common/badges";
+import { ErrorState } from "@/components/common/states";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useTenantNames } from "@/features/tenants/api";
+import { isStatus } from "@/lib/errors";
+import { formatClock, formatDateTime, formatDuration, humanize } from "@/lib/format";
+import { isSuper } from "@/lib/roles";
+import type { CallLogDetail, TranscriptEntry } from "@/types/api";
+import { callLogQuery } from "./api";
+import type { CallLogsOutletContext } from "./CallLogsPage";
+
+const isCallId = (value: string) => /^\d{1,12}$/.test(value);
+
+/**
+ * /call-logs/:callId. The sheet is open for as long as this route is mounted; closing it (✕, Esc,
+ * the overlay) navigates back to the list with its filters. Deep links work: the list loads behind.
+ */
+export function CallDetailRoute() {
+  const { callId = "" } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const outlet = useOutletContext<CallLogsOutletContext | undefined>();
+  const close = () => navigate({ pathname: "/call-logs", search: location.search });
+
+  return (
+    <Sheet open onOpenChange={(open) => !open && close()}>
+      <SheetContent
+        side="right"
+        className="w-full gap-0 sm:max-w-2xl"
+        // There's no trigger to return to; the row that opened this call is the natural place.
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          outlet?.returnFocus(callId);
+        }}
+        // Clicking a toast (e.g. "Link copied") isn't a reason to close the call.
+        onInteractOutside={(e) => {
+          if (e.target instanceof Element && e.target.closest("[data-sonner-toaster]")) e.preventDefault();
+        }}
+      >
+        <CallDetail callId={callId} onClose={close} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function CallDetail({ callId, onClose }: { callId: string; onClose: () => void }) {
+  const valid = isCallId(callId);
+  const detail = useQuery({ ...callLogQuery(callId), enabled: valid });
+
+  if (!valid || isStatus(detail.error, 404)) return <CallNotFound onClose={onClose} />;
+  if (detail.isError) {
+    return (
+      <>
+        <SheetHeader className="sr-only">
+          <SheetTitle>Call details</SheetTitle>
+          <SheetDescription>This call couldn't be loaded.</SheetDescription>
+        </SheetHeader>
+        <ErrorState
+          error={detail.error}
+          title="Couldn't load this call"
+          onRetry={() => void detail.refetch()}
+          className="flex-1"
+        />
+      </>
+    );
+  }
+  if (detail.isPending) return <CallDetailSkeleton />;
+  return <CallDetailView call={detail.data} />;
+}
+
+function CallNotFound({ onClose }: { onClose: () => void }) {
+  return (
+    <Empty className="flex-1 py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <SearchXIcon aria-hidden="true" />
+        </EmptyMedia>
+        <SheetTitle>Call not found</SheetTitle>
+        <SheetDescription>This call doesn't exist, or you don't have access to it.</SheetDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button variant="outline" onClick={onClose}>
+          Back to call logs
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+function CallDetailSkeleton() {
+  return (
+    <div aria-busy="true" className="flex min-h-0 flex-1 flex-col">
+      <SheetHeader className="border-b pr-12">
+        <SheetTitle className="sr-only">Loading call details</SheetTitle>
+        <SheetDescription className="sr-only">Loading…</SheetDescription>
+        <div aria-hidden="true" className="space-y-2">
+          <Skeleton className="h-6 w-48" />
+          <Skeleton className="h-4 w-64" />
+        </div>
+      </SheetHeader>
+      <div aria-hidden="true" className="space-y-6 p-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="space-y-1.5">
+              <Skeleton className="h-3 w-16" />
+              <Skeleton className="h-4 w-24" />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-4/5" />
+        </div>
+        <div className="space-y-3">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-14 w-3/4" />
+          <Skeleton className="ml-auto h-14 w-2/3" />
+          <Skeleton className="h-14 w-3/4" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CallDetailView({ call }: { call: CallLogDetail }) {
+  const user = useUser();
+  const tenantNames = useTenantNames();
+  const subtitle = [call.caller_company, call.caller_id].filter(Boolean).join(" · ");
+  const actionItems = call.action_items?.filter((item) => item.trim()) ?? [];
+
+  const meta: Array<{ label: string; value: ReactNode; mono?: boolean }> = [
+    { label: "Started", value: `${formatDateTime(call.started_at)} UTC`, mono: true },
+    { label: "Duration", value: formatDuration(call.duration_seconds), mono: true },
+    ...(isSuper(user.role) ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
+    { label: "Reference", value: call.reference_number || "—", mono: Boolean(call.reference_number) },
+    { label: "Reason", value: humanize(call.intent_detected) },
+    {
+      label: "Transferred to",
+      value: call.transferred_to_extension ? (
+        <>
+          <span className="font-mono tabular-nums">{call.transferred_to_extension}</span>
+          {call.transfer_warm && <span className="ml-1 text-muted-foreground">(warm)</span>}
+        </>
+      ) : (
+        "—"
+      ),
+    },
+    { label: "Callback number", value: call.callback_number || "—", mono: Boolean(call.callback_number) },
+  ];
+
+  return (
+    <>
+      <SheetHeader className="gap-1 border-b pr-12">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
+          <DispositionBadge value={call.disposition} />
+        </div>
+        <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
+        <div className="pt-2">
+          <CopyLinkButton />
+        </div>
+      </SheetHeader>
+
+      {/* Focusable so keyboard users can scroll a long transcript. */}
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Call details"
+        className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4"
+      >
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border p-3 sm:grid-cols-3">
+          {meta.map((item) => (
+            <div key={item.label} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{item.label}</dt>
+              <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "font-mono tabular-nums")}>
+                {item.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+
+        <DetailSection title="AI summary">
+          {call.ai_summary ? (
+            <p className="leading-relaxed whitespace-pre-line">{call.ai_summary}</p>
+          ) : (
+            <p className="text-muted-foreground">No summary was generated for this call.</p>
+          )}
+        </DetailSection>
+
+        {actionItems.length > 0 && (
+          <DetailSection title="Action items">
+            <ul className="list-disc space-y-1 pl-5">
+              {actionItems.map((item, i) => (
+                <li key={i}>{item}</li>
+              ))}
+            </ul>
+          </DetailSection>
+        )}
+
+        {call.voicemail_message && (
+          <DetailSection title="Message left">
+            <blockquote className="rounded-lg border border-tone-warning-border bg-tone-warning-bg px-3 py-2 leading-relaxed whitespace-pre-line text-tone-warning-fg">
+              {call.voicemail_message}
+            </blockquote>
+          </DetailSection>
+        )}
+
+        <DetailSection title="Transcript">
+          {call.transcripts.length ? (
+            <ol className="space-y-3">
+              {call.transcripts.map((turn, i) => (
+                <TranscriptTurn key={i} turn={turn} />
+              ))}
+            </ol>
+          ) : (
+            <p className="text-muted-foreground">No transcript was recorded.</p>
+          )}
+        </DetailSection>
+      </div>
+    </>
+  );
+}
+
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function TranscriptTurn({ turn }: { turn: TranscriptEntry }) {
+  const ai = turn.speaker === "ai";
+  return (
+    <li className={cn("flex", ai ? "justify-start" : "justify-end")}>
+      <div className={cn("max-w-[85%] min-w-0 rounded-lg px-3 py-2", ai ? "bg-muted" : "bg-primary/10")}>
+        <p className="mb-0.5 text-xs font-medium text-muted-foreground">
+          {ai ? "AI receptionist" : "Caller"} · {formatClock(turn.timestamp_ms / 1000)}
+        </p>
+        <p className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
+      </div>
+    </li>
+  );
+}
+
+function CopyLinkButton() {
+  const location = useLocation();
+  const href = useHref({ pathname: location.pathname, search: location.search });
+  // Toasts sit outside the modal, which hides them from screen readers; announce here as well.
+  const [announcement, setAnnouncement] = useState("");
+
+  const copy = async () => {
+    const url = new URL(href, window.location.origin).href;
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(url);
+      toast.success("Link copied");
+      setAnnouncement("Link copied");
+    } catch {
+      toast.error("Couldn't copy the link. Copy it from the address bar instead.");
+      setAnnouncement("Couldn't copy the link.");
+    }
+  };
+
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => void copy()}>
+        <LinkIcon data-icon="inline-start" aria-hidden="true" />
+        Copy link
+      </Button>
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+    </>
+  );
+}

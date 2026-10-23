@@ -1,13 +1,19 @@
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-# The Tailwind Play CDN injects a <style> element at runtime, hence 'unsafe-inline' for styles only.
+# The dashboard is a locally built React app (frontend/dist): scripts only from this origin,
+# and no inline scripts (the theme pre-paint script is an external file).
+# style-src keeps 'unsafe-inline' for <style> elements injected at runtime by Radix (scroll lock)
+# and sonner (toasts). Style injection can't run code, and img/connect/font stay 'self', so there
+# is no channel to exfiltrate through CSS. A nonce would need per-request HTML templating.
 CSP = (
     "default-src 'self'; "
-    "script-src 'self' https://cdn.tailwindcss.com; "
+    "script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "
+    "font-src 'self'; "
     "connect-src 'self'; "
+    "object-src 'none'; "
     "frame-ancestors 'none'; "
     "base-uri 'self'; "
     "form-action 'self'"

@@ -1,0 +1,602 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { RouteObject } from "react-router";
+import { toast } from "sonner";
+import { server } from "@/test/msw";
+import { makeMe, makeTenant, renderRoutes } from "@/test/render";
+import type { Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
+import { SettingsPage } from "./SettingsPage";
+
+const routes: RouteObject[] = [
+  { path: "/settings", element: <SettingsPage /> },
+  { path: "/tenants", element: <p>Organisations page</p> },
+  { path: "/", element: <p>Overview page</p> },
+];
+
+const SAVED = "Settings saved. New calls use them immediately.";
+
+// Sonner keeps toasts in a module-level store and replays active ones to the next <Toaster>.
+afterEach(() => {
+  toast.dismiss();
+});
+
+/** Registers every endpoint the page can call. PUT bodies are recorded in `puts`. */
+function mockTenantApi({
+  tenant = makeTenant(),
+  get,
+  put,
+  testPbx,
+  testSmtp,
+}: {
+  tenant?: Tenant;
+  get?: () => Response;
+  put?: (body: TenantUpdate) => Response;
+  testPbx?: () => Response;
+  testSmtp?: () => Response;
+} = {}) {
+  const puts: TenantUpdate[] = [];
+  const gets: string[] = [];
+  server.use(
+    http.get("/api/tenants/:id", ({ params }) => {
+      gets.push(String(params.id));
+      return get ? get() : HttpResponse.json(tenant);
+    }),
+    http.put("/api/tenants/:id", async ({ request }) => {
+      const body = (await request.json()) as TenantUpdate;
+      puts.push(body);
+      if (put) return put(body);
+      const { ami_password: _password, ...changes } = body;
+      return HttpResponse.json({ ...tenant, ...changes });
+    }),
+    http.post("/api/tenants/:id/test-pbx", () =>
+      testPbx ? testPbx() : HttpResponse.json<PbxTestResult>({ ok: true, detail: "Pong" }),
+    ),
+    http.post("/api/tenants/:id/test-smtp", () =>
+      testSmtp ? testSmtp() : HttpResponse.json<SmtpTestResult>({ ok: true, detail: "SMTP connected" }),
+    ),
+  );
+  return { puts, gets };
+}
+
+function renderSettings({ me = makeMe("admin"), path }: { me?: Me; path?: string } = {}) {
+  const defaultPath = me.role === "super_admin" ? "/settings?tenant_id=7" : "/settings";
+  return renderRoutes(routes, { me, path: path ?? defaultPath });
+}
+
+const saveButton = () => screen.getByRole("button", { name: "Save changes" });
+
+describe("SettingsPage: which organisation", () => {
+  it("shows an admin their organisation read-only, with no active checkbox", async () => {
+    const { gets } = mockTenantApi();
+    renderSettings();
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Acme Corp" })).toBeInTheDocument();
+    expect(gets).toEqual(["7"]);
+    const org = screen.getByRole("region", { name: "Organisation" });
+    expect(within(org).getByText("Acme Corp")).toBeInTheDocument();
+    expect(within(org).getByText("acme")).toBeInTheDocument();
+    expect(within(org).getByText("Contact a platform administrator to rename your organisation.")).toBeInTheDocument();
+    expect(within(org).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Organisation is active" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Organisations" })).not.toBeInTheDocument();
+  });
+
+  it("gives a super admin editable fields, the active checkbox and a way back", async () => {
+    const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
+    renderSettings({ me: makeMe("super_admin"), path: "/settings?tenant_id=9" });
+
+    expect(await screen.findByLabelText("Organisation name")).toHaveValue("Globex");
+    expect(gets).toEqual(["9"]);
+    expect(screen.getByLabelText("Subdomain")).toHaveValue("acme");
+    expect(screen.getByRole("checkbox", { name: "Organisation is active" })).toBeChecked();
+    expect(screen.getByRole("link", { name: "Organisations" })).toHaveAttribute("href", "/tenants");
+    expect(screen.getByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
+  });
+
+  it.each(["/settings", "/settings?tenant_id=abc", "/settings?tenant_id=0", "/settings?tenant_id=-3"])(
+    "sends a super admin at %s to Organisations",
+    async (path) => {
+      renderSettings({ me: makeMe("super_admin"), path });
+      expect(await screen.findByText("Organisations page")).toBeInTheDocument();
+    },
+  );
+
+  it("shows not found with a link back to Organisations for a missing organisation", async () => {
+    mockTenantApi({ get: () => HttpResponse.json({ detail: "Tenant not found" }, { status: 404 }) });
+    renderSettings({ me: makeMe("super_admin"), path: "/settings?tenant_id=99" });
+
+    expect(await screen.findByText("Organisation not found")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to organisations" })).toHaveAttribute("href", "/tenants");
+  });
+
+  it("links an admin back to the overview when their organisation can't be loaded", async () => {
+    mockTenantApi({ get: () => HttpResponse.json({ detail: "Tenant not found" }, { status: 404 }) });
+    renderSettings();
+
+    expect(await screen.findByRole("link", { name: "Back to overview" })).toHaveAttribute("href", "/");
+  });
+
+  it("lists the four sections in the in-page nav", async () => {
+    mockTenantApi();
+    renderSettings();
+
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Organisation", "#organisation"],
+      ["PBX connection", "#pbx"],
+      ["AI receptionist", "#receptionist"],
+      ["Email notifications", "#notifications"],
+      ["Departments", "#departments"],
+    ]);
+    for (const link of links) {
+      expect(document.getElementById(link.getAttribute("href")!.slice(1))).toBeInTheDocument();
+    }
+  });
+});
+
+describe("SettingsPage: saving", () => {
+  it("never sends an admin's name, subdomain or status, nor a blank password", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const host = await screen.findByLabelText("PBX host / IP");
+    await user.clear(host);
+    await user.type(host, " pbx.acme.test ");
+    await user.click(saveButton());
+
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({
+      pbx_host: "pbx.acme.test",
+      pbx_port: 5038,
+      ami_username: "aiuser",
+      ai_persona_prompt: "You are the receptionist for Acme Corp.",
+      ai_voice: "Aoede",
+      ai_fallback_extension: "100",
+      notification_email: null,
+      email_trigger: "all",
+      smtp_host: null,
+      smtp_port: null,
+      smtp_username: null,
+      smtp_from_email: null,
+      smtp_use_tls: true,
+      department_extensions: { billing: "1001", support: "1002" },
+    });
+    for (const key of ["name", "subdomain", "is_active", "ami_password", "smtp_password"])
+      expect(puts[0]).not.toHaveProperty(key);
+  });
+
+  it("sends a typed password, then clears the field after saving", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const password = await screen.findByLabelText("AMI password");
+    expect(password).toHaveAttribute("placeholder", "Leave blank to keep the current password");
+    await user.type(password, "s3cret pass");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ ami_password: "s3cret pass" });
+    expect(password).toHaveValue("");
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("sends a super admin's organisation fields, lowercasing the subdomain as it's typed", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const subdomain = await screen.findByLabelText("Subdomain");
+    await user.clear(subdomain);
+    await user.type(subdomain, "Acme-HQ");
+    expect(subdomain).toHaveValue("acme-hq");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ name: "Acme Corp", subdomain: "acme-hq", is_active: true });
+  });
+
+  it("shows the save bar only while there are changes, and Discard restores the saved values", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+
+    const prompt = await screen.findByLabelText("Persona & instructions");
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+
+    await user.type(prompt, " Be brief.");
+    await user.click(screen.getByRole("button", { name: "Remove billing" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+    expect(screen.getByText("You have unsaved changes")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(prompt).toHaveValue("You are the receptionist for Acme Corp.");
+    expect(screen.getAllByRole("textbox", { name: "Department name" }).map((i) => (i as HTMLInputElement).value)).toEqual([
+      "billing",
+      "support",
+    ]);
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Reception settings" })).toHaveFocus();
+  });
+
+  it("shows a 422 for pbx_port under the port field and focuses it", async () => {
+    mockTenantApi({
+      put: () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "pbx_port"], msg: "Input should be less than or equal to 65535", type: "x" }] },
+          { status: 422 },
+        ),
+    });
+    const { user } = renderSettings();
+
+    const port = await screen.findByLabelText("AMI port");
+    await user.clear(port);
+    await user.type(port, "7777");
+    await user.click(saveButton());
+
+    expect(await screen.findByText("Input should be less than or equal to 65535")).toBeInTheDocument();
+    expect(port).toHaveAttribute("aria-invalid", "true");
+    expect(port).toHaveAccessibleDescription(/less than or equal to 65535/);
+    expect(port).toHaveFocus();
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+  });
+
+  it("puts a 422 for a department on that row's extension", async () => {
+    mockTenantApi({
+      put: () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "department_extensions", "support"], msg: "String should match pattern", type: "x" }] },
+          { status: 422 },
+        ),
+    });
+    const { user } = renderSettings();
+
+    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.click(saveButton());
+
+    const extension = screen.getAllByRole("textbox", { name: "Extension" })[1]!;
+    await waitFor(() => expect(extension).toHaveAccessibleDescription("String should match pattern"));
+    expect(extension).toHaveFocus();
+  });
+
+  it("shows a subdomain conflict (409) on the subdomain field", async () => {
+    mockTenantApi({ put: () => HttpResponse.json({ detail: "Subdomain already in use" }, { status: 409 }) });
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const subdomain = await screen.findByLabelText("Subdomain");
+    await user.clear(subdomain);
+    await user.type(subdomain, "globex");
+    await user.click(saveButton());
+
+    expect(await screen.findByText("That subdomain is already in use.")).toBeInTheDocument();
+    expect(subdomain).toHaveAttribute("aria-invalid", "true");
+    expect(subdomain).toHaveFocus();
+  });
+
+  it("shows any other failure at the top of the form and keeps the edits", async () => {
+    mockTenantApi({ put: () => HttpResponse.json({}, { status: 500 }) });
+    const { user } = renderSettings();
+
+    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.click(saveButton());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your changes weren't saved");
+    expect(alert).toHaveTextContent("The server hit a problem. Try again in a moment.");
+    expect(screen.getByLabelText("Fallback extension")).toHaveValue("1001");
+    expect(screen.getByText("You have unsaved changes")).toBeInTheDocument();
+  });
+
+  it("blocks the save on client-side errors and focuses the first one", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const host = await screen.findByLabelText("PBX host / IP");
+    await user.clear(host);
+    await user.type(screen.getByLabelText("Fallback extension"), "x");
+    await user.click(saveButton());
+
+    expect(await screen.findByText("Enter the PBX host name or IP address.")).toBeInTheDocument();
+    expect(screen.getByText("Use digits only, up to 15.")).toBeInTheDocument();
+    expect(host).toHaveFocus();
+    expect(puts).toHaveLength(0);
+  });
+
+  it("asks before leaving with unsaved changes", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    await user.type(await screen.findByLabelText("AMI username"), "2");
+    await user.click(screen.getByRole("link", { name: "Organisations" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+
+    expect(screen.getByLabelText("AMI username")).toHaveValue("aiuser2");
+    expect(screen.queryByText("Organisations page")).not.toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: organisation status", () => {
+  it("asks before deactivating; Cancel keeps it active", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const active = await screen.findByRole("checkbox", { name: "Organisation is active" });
+    expect(active).toHaveAccessibleDescription("Inactive organisations can't sign in or take calls.");
+    await user.click(active);
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Deactivate Acme Corp?" });
+    expect(dialog).toHaveTextContent("Everyone in this organisation is signed out");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(active).toBeChecked();
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("unticks and saves is_active: false once confirmed", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const active = await screen.findByRole("checkbox", { name: "Organisation is active" });
+    await user.click(active);
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Deactivate" }));
+    expect(active).not.toBeChecked();
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ is_active: false });
+  });
+});
+
+describe("SettingsPage: PBX connection test", () => {
+  it("is disabled while PBX fields have unsaved edits, and enabled when clean", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+
+    const test = await screen.findByRole("button", { name: "Test saved connection" });
+    expect(test).toBeEnabled();
+    expect(test).toHaveAccessibleDescription("Tests the settings last saved, not unsaved edits.");
+
+    await user.type(screen.getByLabelText("PBX host / IP"), "1");
+    expect(test).toBeDisabled();
+    expect(test).toHaveAccessibleDescription(/Save your changes first to test them\./);
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(test).toBeEnabled();
+
+    // Edits outside the PBX card don't block the test.
+    await user.type(screen.getByLabelText("Fallback extension"), "1");
+    expect(test).toBeEnabled();
+  });
+
+  it("announces success and failure results", async () => {
+    let result: PbxTestResult = { ok: true, detail: "Pong" };
+    mockTenantApi({ testPbx: () => HttpResponse.json(result) });
+    const { user } = renderSettings();
+
+    const test = await screen.findByRole("button", { name: "Test saved connection" });
+    await user.click(test);
+    const ok = await screen.findByText("Connected — AMI login and ping succeeded.");
+    expect(ok.closest("[role=status]")).toBeInTheDocument();
+
+    result = { ok: false, detail: "Authentication failed" };
+    await user.click(test);
+    const failed = await screen.findByText("Connection failed: Authentication failed");
+    expect(failed.closest("[role=status]")).toBeInTheDocument();
+    expect(screen.queryByText("Connected — AMI login and ping succeeded.")).not.toBeInTheDocument();
+  });
+
+  it("explains the rate limit on a 429", async () => {
+    mockTenantApi({ testPbx: () => HttpResponse.json({ detail: "Rate limit exceeded" }, { status: 429 }) });
+    const { user } = renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Test saved connection" }));
+    expect(await screen.findByText("Too many tests. Wait a minute and try again.")).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: departments", () => {
+  it("normalises a new department name on blur and focuses the new row", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Add department" }));
+    const name = screen.getAllByRole("textbox", { name: "Department name" })[2]!;
+    expect(name).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Remove department 3" })).toBeInTheDocument();
+
+    await user.type(name, "  Sales Team ");
+    await user.tab();
+    expect(name).toHaveValue("sales_team");
+    await user.type(screen.getAllByRole("textbox", { name: "Extension" })[2]!, "1003");
+    expect(screen.getByRole("button", { name: "Remove sales_team" })).toBeInTheDocument();
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_extensions).toEqual({ billing: "1001", support: "1002", sales_team: "1003" });
+  });
+
+  it("blocks saving a duplicate name with an error on the duplicate row", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Add department" }));
+    const name = screen.getAllByRole("textbox", { name: "Department name" })[2]!;
+    await user.type(name, "Billing");
+    await user.type(screen.getAllByRole("textbox", { name: "Extension" })[2]!, "1003");
+    await user.click(saveButton());
+
+    expect(await screen.findByText('"billing" is already in the list. Use each name once.')).toBeInTheDocument();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAccessibleDescription(/already in the list/);
+    expect(name).toHaveFocus();
+    expect(screen.getAllByRole("textbox", { name: "Department name" })[0]).toHaveAttribute("aria-invalid", "false");
+    expect(puts).toHaveLength(0);
+  });
+
+  it("ignores fully blank rows when saving", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Add department" }));
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_extensions).toEqual({ billing: "1001", support: "1002" });
+    expect(screen.getAllByRole("textbox", { name: "Department name" })).toHaveLength(2);
+  });
+
+  it("asks before removing a saved department but not a new blank row", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Add department" }));
+    await user.click(screen.getByRole("button", { name: "Remove department 3" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("textbox", { name: "Department name" })).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Remove billing" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove billing?" });
+    expect(dialog).toHaveTextContent("Callers asking for billing will go to the fallback extension.");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getAllByRole("textbox", { name: "Department name" })).toHaveLength(2);
+  });
+
+  it("shows the empty state when there are no departments", async () => {
+    mockTenantApi({ tenant: makeTenant({ department_extensions: {} }) });
+    renderSettings();
+
+    expect(
+      await screen.findByText("No departments yet. Callers who ask for a team go to the fallback extension."),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Add department at 50 rows", async () => {
+    const fifty = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`team_${i}`, String(1000 + i)]));
+    mockTenantApi({ tenant: makeTenant({ department_extensions: fifty }) });
+    renderSettings();
+
+    const add = await screen.findByRole("button", { name: "Add department" });
+    expect(add).toBeDisabled();
+    expect(add).toHaveAccessibleDescription("You've reached the limit of 50 departments.");
+  });
+});
+
+describe("SettingsPage: persona prompt", () => {
+  it("counts characters and flags the limit in words", async () => {
+    mockTenantApi({ tenant: makeTenant({ ai_persona_prompt: "Hello" }) });
+    const { user } = renderSettings();
+
+    const prompt = await screen.findByLabelText("Persona & instructions");
+    expect(prompt).toHaveAccessibleDescription(/5 \/ 20,000 characters/);
+
+    await user.click(prompt);
+    await user.paste("x".repeat(20_000));
+    expect(prompt).toHaveAccessibleDescription(/20,005 \/ 20,000 characters \(5 over the limit\)/);
+
+    await user.tab();
+    expect(await screen.findByText("Shorten the instructions to 20,000 characters or fewer.")).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: voice selection", () => {
+  it("shows all 5 voice options with the current voice selected", async () => {
+    mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
+    renderSettings();
+
+    const aoedeRadio = await screen.findByRole("radio", { name: /Aoede/i });
+    expect(aoedeRadio).toBeInTheDocument();
+    expect(aoedeRadio).toHaveAttribute("aria-checked", "true");
+
+    const charonRadio = screen.getByRole("radio", { name: /Charon/i });
+    expect(charonRadio).toBeInTheDocument();
+    expect(charonRadio).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("selects a new voice and includes it in the saved payload", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
+    const { user } = renderSettings();
+
+    const charonRadio = await screen.findByRole("radio", { name: /Charon/i });
+    await user.click(charonRadio);
+    expect(charonRadio).toHaveAttribute("aria-checked", "true");
+
+    await user.click(saveButton());
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.ai_voice).toBe("Charon");
+  });
+
+  it("toggles voice sample preview on button click", async () => {
+    mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
+    const { user } = renderSettings();
+
+    const previewBtn = await screen.findByRole("button", { name: "Listen to Aoede" });
+    expect(previewBtn).toBeInTheDocument();
+
+    await user.click(previewBtn);
+    expect(await screen.findByRole("button", { name: "Stop preview for Aoede" })).toBeInTheDocument();
+
+    const stopBtn = screen.getByRole("button", { name: "Stop preview for Aoede" });
+    await user.click(stopBtn);
+    expect(await screen.findByRole("button", { name: "Listen to Aoede" })).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: email notifications and SMTP", () => {
+  it("renders notification email and trigger options", async () => {
+    mockTenantApi({
+      tenant: makeTenant({
+        notification_email: "leads@acme.com",
+        email_trigger: "action_required",
+      }),
+    });
+    renderSettings();
+
+    const emailInput = await screen.findByLabelText("Call notification email");
+    expect(emailInput).toHaveValue("leads@acme.com");
+
+    const actionRadio = screen.getByRole("radio", { name: /Only follow-ups/i });
+    expect(actionRadio).toHaveAttribute("aria-checked", "true");
+
+    const allRadio = screen.getByRole("radio", { name: /All completed calls/i });
+    expect(allRadio).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("updates notification settings and sends them in save payload", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const emailInput = await screen.findByLabelText("Call notification email");
+    await user.type(emailInput, "alerts@acme.com");
+
+    const actionRadio = screen.getByRole("radio", { name: /Only follow-ups/i });
+    await user.click(actionRadio);
+
+    const smtpHost = screen.getByLabelText("SMTP host / server");
+    await user.type(smtpHost, "smtp.example.com");
+
+    await user.click(saveButton());
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.notification_email).toBe("alerts@acme.com");
+    expect(puts[0]?.email_trigger).toBe("action_required");
+    expect(puts[0]?.smtp_host).toBe("smtp.example.com");
+  });
+
+  it("runs the test SMTP connection check", async () => {
+    mockTenantApi({
+      tenant: makeTenant({
+        smtp_host: "smtp.example.com",
+        notification_email: "test@acme.com",
+      }),
+      testSmtp: () => HttpResponse.json({ ok: true, detail: "SMTP connected successfully" }),
+    });
+    const { user } = renderSettings();
+
+    const testBtn = await screen.findByRole("button", { name: "Test SMTP connection" });
+    expect(testBtn).toBeInTheDocument();
+    await user.click(testBtn);
+
+    expect(await screen.findByText("SMTP connected successfully")).toBeInTheDocument();
+  });
+});

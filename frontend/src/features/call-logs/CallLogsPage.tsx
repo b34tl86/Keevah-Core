@@ -1,0 +1,340 @@
+import { useQuery } from "@tanstack/react-query";
+import { DownloadIcon, PhoneOffIcon, SearchXIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { Link, Outlet, useParams } from "react-router";
+import { cn } from "cn";
+import { useUser } from "@/auth/auth";
+import { DispositionBadge } from "@/components/common/badges";
+import { PageHeader } from "@/components/common/PageHeader";
+import { Pagination } from "@/components/common/Pagination";
+import { EmptyState, ErrorState } from "@/components/common/states";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useTenantNames } from "@/features/tenants/api";
+import { formatDateTime, formatDuration, humanize, pluralize } from "@/lib/format";
+import { isAdmin, isSuper } from "@/lib/roles";
+import type { CallLog } from "@/types/api";
+import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
+import { FilterBar } from "./FilterBar";
+import { FilterChips } from "./FilterChips";
+import { useCallLogFilters } from "./useCallLogFilters";
+
+/** Handed to the :callId child route (the detail sheet) through <Outlet context>. */
+export interface CallLogsOutletContext {
+  /** Put focus back on the row that opened the sheet, if it's on screen. */
+  returnFocus: (callId: string) => void;
+}
+
+const RESULTS_HEADING_ID = "call-results-heading";
+const SKELETON_ROWS = 8;
+// Low-priority columns drop out on narrow screens; the table also scrolls sideways.
+const COL = {
+  first: "pl-(--card-spacing)",
+  org: "hidden md:table-cell",
+  lgOnly: "hidden lg:table-cell",
+  last: "pr-(--card-spacing) text-right",
+};
+
+export function CallLogsPage() {
+  const user = useUser();
+  const { callId } = useParams();
+  const { filters, page, search, setFilters, setPage, clearAll, activeCount, canFilterTenant } = useCallLogFilters();
+  const tenantNames = useTenantNames();
+  const list = useQuery(callLogsQuery(filters, page));
+  const resultsRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const showOrg = isSuper(user.role);
+  const hasFilters = activeCount > 0;
+  const settled = list.data && !list.isPlaceholderData ? list.data : undefined;
+
+  // A ?page= past the end (an old bookmark, or calls removed since): go to the last real page.
+  const lastPage = settled ? Math.max(1, Math.ceil(settled.total / CALL_LOGS_PAGE_SIZE)) : null;
+  const outOfRange = lastPage !== null && page > lastPage;
+  useEffect(() => {
+    if (outOfRange && lastPage !== null) setPage(lastPage, { replace: true });
+  }, [outOfRange, lastPage, setPage]);
+
+  const focusResults = useCallback(() => headingRef.current?.focus(), []);
+  const goToPage = (next: number) => {
+    setPage(next);
+    resultsRef.current?.scrollIntoView({ block: "start" });
+  };
+  const clearFilters = () => {
+    clearAll();
+    focusResults(); // the button that was clicked is about to disappear
+  };
+
+  const outletContext = useMemo<CallLogsOutletContext>(
+    () => ({
+      returnFocus: (id) => {
+        const links = resultsRef.current?.querySelectorAll<HTMLAnchorElement>("a[data-call-id]") ?? [];
+        Array.from(links)
+          .find((a) => a.dataset.callId === id)
+          ?.focus();
+      },
+    }),
+    [],
+  );
+
+  // Empty while a new page or filter loads, so the same count is announced again once it settles.
+  let announcement = "";
+  if (list.isPending) announcement = "Loading calls…";
+  else if (settled) announcement = settled.total ? `${pluralize(settled.total, "call")} found` : "No calls found";
+
+  let body;
+  if (list.isPending || outOfRange) {
+    body = <CallLogTable showOrg={showOrg} />;
+  } else if (list.isError) {
+    body = <ErrorState error={list.error} title="Couldn't load calls" onRetry={() => void list.refetch()} />;
+  } else if (list.data.items.length === 0) {
+    body = hasFilters ? (
+      <EmptyState
+        icon={SearchXIcon}
+        title="No calls match these filters"
+        description="Try a broader search or a wider date range."
+        action={
+          <Button variant="outline" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        }
+      />
+    ) : (
+      <EmptyState
+        icon={PhoneOffIcon}
+        title="No calls yet"
+        description="Once the PBX routes calls to the AI receptionist they'll be listed here."
+      />
+    );
+  } else {
+    body = (
+      <CallLogTable
+        rows={list.data.items}
+        showOrg={showOrg}
+        tenantNames={tenantNames}
+        activeId={callId}
+        linkSearch={search}
+        busy={list.isPlaceholderData}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Call logs"
+        description="Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in UTC."
+        actions={
+          isAdmin(user.role) ? (
+            <Button variant="outline" asChild>
+              <a href={exportUrl(filters)} download>
+                <DownloadIcon data-icon="inline-start" aria-hidden="true" />
+                Export CSV
+              </a>
+            </Button>
+          ) : undefined
+        }
+      />
+
+      <div className="space-y-3">
+        <FilterBar filters={filters} canFilterTenant={canFilterTenant} onChange={setFilters} />
+        <FilterChips
+          filters={filters}
+          tenantNames={tenantNames}
+          onRemove={(key) => setFilters({ [key]: undefined })}
+          onClearAll={clearAll}
+          onEmptied={focusResults}
+        />
+      </div>
+
+      <section ref={resultsRef} aria-labelledby={RESULTS_HEADING_ID} className="scroll-mt-20">
+        <Card className="gap-0">
+          <CardHeader className="border-b">
+            <CardTitle>
+              <h2 id={RESULTS_HEADING_ID} ref={headingRef} tabIndex={-1}>
+                {list.data ? pluralize(list.data.total, "call") : "Calls"}
+              </h2>
+            </CardTitle>
+            <CardDescription>{hasFilters ? "Matching your filters, newest first." : "Newest first."}</CardDescription>
+            <CardAction className="self-center">
+              {list.isFetching && !list.isPending && (
+                <Spinner className="text-muted-foreground" aria-label="Updating results" />
+              )}
+            </CardAction>
+          </CardHeader>
+          {/* Announces the outcome of a search or filter change (WCAG 4.1.3). */}
+          <p role="status" className="sr-only">
+            {announcement}
+          </p>
+          <CardContent className="px-0">{body}</CardContent>
+          {/* Stays put (with the previous total) while the next page loads, so focus isn't lost. */}
+          {list.data && list.data.total > 0 && !list.isError && !outOfRange && (
+            <div className="border-t px-(--card-spacing) pt-(--card-spacing)">
+              <Pagination page={page} pageSize={CALL_LOGS_PAGE_SIZE} total={list.data.total} onPageChange={goToPage} />
+            </div>
+          )}
+        </Card>
+      </section>
+
+      <Outlet context={outletContext} />
+    </div>
+  );
+}
+
+function CallLogTable({
+  rows,
+  showOrg,
+  tenantNames,
+  activeId,
+  linkSearch = "",
+  busy = false,
+}: {
+  /** Omitted while the first page loads: renders skeleton rows. */
+  rows?: CallLog[];
+  showOrg: boolean;
+  tenantNames?: Map<number, string>;
+  activeId?: string;
+  linkSearch?: string;
+  busy?: boolean;
+}) {
+  const loading = rows === undefined;
+  return (
+    <Table
+      aria-labelledby={RESULTS_HEADING_ID}
+      aria-busy={loading || busy || undefined}
+      className={cn("transition-opacity", busy && "opacity-60")}
+    >
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead scope="col" className={COL.first} aria-sort="descending">
+            Started
+          </TableHead>
+          <TableHead scope="col">Caller</TableHead>
+          {showOrg && (
+            <TableHead scope="col" className={COL.org}>
+              Organisation
+            </TableHead>
+          )}
+          <TableHead scope="col" className={COL.lgOnly}>
+            Reference
+          </TableHead>
+          <TableHead scope="col" className={COL.lgOnly}>
+            Intent
+          </TableHead>
+          <TableHead scope="col">Outcome</TableHead>
+          <TableHead scope="col">Transferred to</TableHead>
+          <TableHead scope="col" className={COL.last}>
+            Duration
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      {loading ? (
+        <TableBody aria-hidden="true">
+          {Array.from({ length: SKELETON_ROWS }, (_, i) => (
+            <TableRow key={i} className="hover:bg-transparent">
+              <TableCell className={COL.first}>
+                <Skeleton className="h-4 w-32" />
+              </TableCell>
+              <TableCell>
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="mt-1.5 h-3 w-40" />
+              </TableCell>
+              {showOrg && (
+                <TableCell className={COL.org}>
+                  <Skeleton className="h-4 w-24" />
+                </TableCell>
+              )}
+              <TableCell className={COL.lgOnly}>
+                <Skeleton className="h-4 w-16" />
+              </TableCell>
+              <TableCell className={COL.lgOnly}>
+                <Skeleton className="h-4 w-24" />
+              </TableCell>
+              <TableCell>
+                <Skeleton className="h-5 w-20 rounded-full" />
+              </TableCell>
+              <TableCell>
+                <Skeleton className="h-4 w-10" />
+              </TableCell>
+              <TableCell className={COL.last}>
+                <Skeleton className="ml-auto h-4 w-12" />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      ) : (
+        <TableBody>
+          {rows.map((log) => (
+            <CallLogRow
+              key={log.id}
+              log={log}
+              showOrg={showOrg}
+              orgName={tenantNames?.get(log.tenant_id)}
+              active={activeId === String(log.id)}
+              linkSearch={linkSearch}
+            />
+          ))}
+        </TableBody>
+      )}
+    </Table>
+  );
+}
+
+function CallLogRow({
+  log,
+  showOrg,
+  orgName,
+  active,
+  linkSearch,
+}: {
+  log: CallLog;
+  showOrg: boolean;
+  orgName?: string;
+  active: boolean;
+  linkSearch: string;
+}) {
+  const sub = [log.caller_company, log.caller_id].filter(Boolean).join(" · ");
+  return (
+    <TableRow
+      aria-current={active ? "true" : undefined}
+      data-state={active ? "selected" : undefined}
+      className="relative focus-within:bg-muted/50"
+    >
+      <TableCell className={cn(COL.first, "font-mono text-muted-foreground tabular-nums")}>
+        {formatDateTime(log.started_at)}
+      </TableCell>
+      <TableCell className="max-w-64">
+        {/* Stretched link: the whole row opens the call; the ring is drawn on the row-sized ::after. */}
+        <Link
+          to={`/call-logs/${log.id}${linkSearch}`}
+          data-call-id={log.id}
+          className="block truncate font-medium after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+        >
+          {log.caller_name || "Unknown caller"}
+        </Link>
+        {sub && <span className="block truncate text-xs text-muted-foreground">{sub}</span>}
+      </TableCell>
+      {showOrg && <TableCell className={cn(COL.org, "text-muted-foreground")}>{orgName ?? "—"}</TableCell>}
+      <TableCell className={cn(COL.lgOnly, "font-mono text-xs")}>{log.reference_number || "—"}</TableCell>
+      <TableCell className={cn(COL.lgOnly, "max-w-48 truncate")}>{humanize(log.intent_detected)}</TableCell>
+      <TableCell>
+        <DispositionBadge value={log.disposition} />
+      </TableCell>
+      <TableCell className="font-mono tabular-nums">
+        {log.transferred_to_extension ? (
+          <>
+            {log.transferred_to_extension}
+            {log.transfer_warm && <span className="ml-1 font-sans text-xs text-muted-foreground">(warm)</span>}
+          </>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </TableCell>
+      <TableCell className={cn(COL.last, "font-mono text-muted-foreground tabular-nums")}>
+        {formatDuration(log.duration_seconds)}
+      </TableCell>
+    </TableRow>
+  );
+}

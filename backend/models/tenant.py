@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, String, Text
+from sqlalchemy import Boolean, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base, utcnow
@@ -17,7 +17,23 @@ class Tenant(Base):
     ami_username: Mapped[str] = mapped_column(String(100))
     ami_password_enc: Mapped[str] = mapped_column(Text)
     ai_persona_prompt: Mapped[str] = mapped_column(Text)
+    ai_voice: Mapped[str] = mapped_column(String(50), default="Aoede")
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+
+    # Email notifications & SMTP
+    notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    email_trigger: Mapped[str] = mapped_column(String(32), default="all")  # "all" | "action_required"
+    smtp_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    smtp_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    smtp_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    smtp_password_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    smtp_from_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True)
+
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    @property
+    def has_smtp_password(self) -> bool:
+        return bool(self.smtp_password_enc)

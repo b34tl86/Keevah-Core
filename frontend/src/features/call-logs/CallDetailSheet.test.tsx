@@ -1,0 +1,182 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import type { RouteObject } from "react-router";
+import { makeCallLog, makeCallLogDetail, makeMe, renderRoutes } from "@/test/render";
+import type { Me } from "@/types/api";
+import { CallDetailRoute } from "./CallDetailSheet";
+import { CallLogsPage } from "./CallLogsPage";
+import { listItemTexts, mockCallLogDetail, mockCallLogList, mockTenants } from "./test-utils";
+
+const routes: RouteObject[] = [
+  { path: "/call-logs", element: <CallLogsPage />, children: [{ path: ":callId", element: <CallDetailRoute /> }] },
+];
+const renderCallLogs = (path: string, me?: Me) => renderRoutes(routes, { path, me });
+const section = (dialog: HTMLElement, title: string) =>
+  within(dialog).getByRole("heading", { level: 3, name: title }).parentElement!;
+
+describe("CallDetailRoute", () => {
+  it("opens from a deep link, with the list loading behind it", async () => {
+    const listRequests = mockCallLogList();
+    const detailIds = mockCallLogDetail();
+    renderCallLogs("/call-logs/101");
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(detailIds).toEqual(["101"]);
+    expect(dialog).toHaveAccessibleDescription("Wong Trading · +971501234567");
+    expect(within(dialog).getByText("Completed")).toBeInTheDocument();
+
+    const meta = within(dialog).getByText("Started").closest("dl")!;
+    const terms = Array.from(meta.querySelectorAll("dt"), (dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    expect(terms).toEqual([
+      ["Started", "23 Oct 2026, 10:02 UTC"],
+      ["Duration", "3m 12s"],
+      ["Reference", "INV-221"],
+      ["Reason", "Billing dispute"],
+      ["Transferred to", "—"],
+      ["Callback number", "+971501234567"],
+    ]);
+
+    expect(within(section(dialog, "AI summary")).getByText(/Caller disputed invoice INV-221/)).toBeInTheDocument();
+    expect(listItemTexts(within(section(dialog, "Action items")).getByRole("list"))).toEqual([
+      "Call Alice back before 5pm",
+    ]);
+    expect(within(dialog).queryByRole("heading", { name: "Message left" })).not.toBeInTheDocument();
+
+    const turns = within(within(section(dialog, "Transcript")).getByRole("list")).getAllByRole("listitem");
+    expect(turns).toHaveLength(2);
+    expect(within(turns[0]!).getByText("AI receptionist · 0:00")).toBeInTheDocument();
+    expect(within(turns[0]!).getByText("Good morning, Acme Corp, how can I help?")).toBeInTheDocument();
+    expect(within(turns[1]!).getByText("Caller · 0:03")).toBeInTheDocument();
+
+    // The list rendered behind the sheet.
+    expect(await screen.findByRole("link", { name: "Alice Wong", hidden: true })).toBeInTheDocument();
+    expect(listRequests.length).toBeGreaterThan(0);
+  });
+
+  it("shows the message left, a warm transfer and the organisation for super admins", async () => {
+    mockCallLogList([makeCallLog({ tenant_id: 8 })]);
+    mockTenants();
+    mockCallLogDetail(
+      makeCallLogDetail({
+        tenant_id: 8,
+        disposition: "voicemail",
+        transferred_to_extension: "1001",
+        transfer_warm: true,
+        voicemail_message: "Please call me back about the invoice.",
+        action_items: [],
+      }),
+    );
+    renderCallLogs("/call-logs/101", makeMe("super_admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(section(dialog, "Message left")).getByText("Please call me back about the invoice.").tagName).toBe(
+      "BLOCKQUOTE",
+    );
+    expect(within(dialog).queryByRole("heading", { name: "Action items" })).not.toBeInTheDocument();
+    expect(within(dialog).getByText("(warm)")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Globex")).toBeInTheDocument();
+  });
+
+  it("falls back when there's no summary, transcript or caller name", async () => {
+    mockCallLogList();
+    mockCallLogDetail(
+      makeCallLogDetail({ caller_name: null, caller_company: null, ai_summary: null, action_items: null, transcripts: [] }),
+    );
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Unknown caller" });
+    expect(dialog).toHaveAccessibleDescription("+971501234567");
+    expect(within(dialog).getByText("No summary was generated for this call.")).toBeInTheDocument();
+    expect(within(dialog).getByText("No transcript was recorded.")).toBeInTheDocument();
+  });
+
+  it("renders caller-supplied text as text", async () => {
+    mockCallLogList();
+    mockCallLogDetail(
+      makeCallLogDetail({
+        caller_name: "<script>alert(1)</script>",
+        ai_summary: "<b>bold</b>",
+        transcripts: [{ speaker: "caller", text: '<img src="x" onerror="alert(1)">', timestamp_ms: 0 }],
+      }),
+    );
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "<script>alert(1)</script>" });
+    expect(within(dialog).getByText("<b>bold</b>")).toBeInTheDocument();
+    expect(within(dialog).getByText('<img src="x" onerror="alert(1)">')).toBeInTheDocument();
+    expect(document.querySelector("script, img, b")).toBeNull();
+  });
+
+  it("says so when the call doesn't exist or isn't the user's", async () => {
+    mockCallLogList();
+    mockCallLogDetail({ status: 404, detail: "Call log not found" });
+    const { user, router } = renderCallLogs("/call-logs/999?q=acme");
+    const dialog = await screen.findByRole("dialog", { name: "Call not found" });
+    expect(within(dialog).getByText("This call doesn't exist, or you don't have access to it.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Back to call logs" }));
+    expect(router.state.location.pathname).toBe("/call-logs");
+    expect(router.state.location.search).toBe("?q=acme");
+  });
+
+  it("treats a non-numeric id as not found without asking the API", async () => {
+    mockCallLogList();
+    // No detail handler: an unexpected request would fail the test.
+    renderCallLogs("/call-logs/not-a-call");
+    expect(await screen.findByRole("dialog", { name: "Call not found" })).toBeInTheDocument();
+  });
+
+  it("offers a retry when the call fails to load", async () => {
+    mockCallLogList();
+    mockCallLogDetail({ status: 500, detail: "Database unavailable" });
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Call details" });
+    expect(within(dialog).getByText("Database unavailable")).toBeInTheDocument();
+    mockCallLogDetail();
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("dialog", { name: "Alice Wong" })).toBeInTheDocument();
+  });
+
+  it("closes back to the list with the filters kept", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const { user, router } = renderCallLogs("/call-logs/101?disposition=completed&q=alice");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(router.state.location.pathname).toBe("/call-logs");
+    expect(router.state.location.search).toBe("?disposition=completed&q=alice");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("searchbox", { name: "Search calls" })).toHaveValue("alice");
+  });
+
+  it("closes on Escape and returns focus to the row that opened it", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const { user, router } = renderCallLogs("/call-logs?q=alice");
+    const row = await screen.findByRole("link", { name: "Alice Wong" });
+    await user.click(row);
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.keyboard("{Escape}");
+    expect(router.state.location.pathname).toBe("/call-logs");
+    expect(router.state.location.search).toBe("?q=alice");
+    await waitFor(() => expect(screen.getByRole("link", { name: "Alice Wong" })).toHaveFocus());
+  });
+
+  it("copies a link to the call", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const { user } = renderCallLogs("/call-logs/101?q=alice");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/call-logs/101?q=alice`);
+    await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Link copied"));
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Link copied");
+  });
+
+  it("reports a clipboard failure", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    await user.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Couldn't copy the link"),
+    );
+  });
+});

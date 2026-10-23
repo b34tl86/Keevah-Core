@@ -1,10 +1,11 @@
 import csv
+import dataclasses
 import io
 from collections.abc import Iterator
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BeforeValidator
 from sqlalchemy.orm import Session
@@ -13,7 +14,13 @@ from backend.database import utcnow
 from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, require_role
 from backend.models import CallLog, Disposition, User
 from backend.schemas.call_log import CallLogDetail, CallLogOut, CallLogPage
-from backend.services.call_service import CallLogFilters, get_call_log, list_call_logs, scoped_query
+from backend.services import audit_service
+from backend.services.call_service import (
+    CallLogFilters,
+    get_call_log,
+    list_call_logs,
+    scoped_query,
+)
 
 router = APIRouter(prefix="/api/call-logs", tags=["call-logs"])
 
@@ -80,6 +87,7 @@ def _csv_lines(rows: list[list[str]]) -> Iterator[str]:
 
 @router.get("/export")
 def export_logs(
+    request: Request,
     filters: CallLogFilters = Depends(call_log_filters),
     db: Session = Depends(get_db),
     user: User = Depends(require_role(ADMIN_ROLES)),
@@ -87,6 +95,11 @@ def export_logs(
     logs = db.scalars(scoped_query(user, filters).order_by(CallLog.started_at.desc()).limit(EXPORT_ROW_LIMIT)).all()
     # Materialise (and decrypt) before the session closes; the response streams afterwards.
     rows = [[_csv_safe(getattr(log, col)) for col in CSV_COLUMNS] for log in logs]
+    # Exports take customer data out of the system, so record who exported what.
+    used = {k: getattr(v, "value", v) for k, v in dataclasses.asdict(filters).items() if v is not None}
+    audit_service.record(db, "call_logs.exported", actor=user, request=request, details={
+        "rows": len(rows), "filters": {k: v.isoformat() if isinstance(v, date) else v for k, v in used.items()}})
+    db.commit()
     filename = f"call-logs-{utcnow():%Y%m%d-%H%M%S}.csv"
     return StreamingResponse(
         _csv_lines(rows), media_type="text/csv; charset=utf-8",

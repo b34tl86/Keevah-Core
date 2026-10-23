@@ -11,16 +11,24 @@ def _set_cookie_headers(resp, name):
     return [h for h in resp.headers.get_list("set-cookie") if h.startswith(f"{name}=")]
 
 
-def test_login_page_renders_and_sets_csrf_cookie(client):
+def test_login_page_is_served_by_the_dashboard_and_sets_csrf_cookie(client):
     resp = client.get("/login")
     assert resp.status_code == 200
-    assert "Sign in" in resp.text
+    assert resp.headers["content-type"].startswith("text/html")
+    assert '<div id=root>' in resp.text
     assert resp.cookies.get("csrf_token")
 
 
-def test_pages_declare_a_favicon_that_exists(client):
-    assert 'rel="icon" href="/static/favicon.svg"' in client.get("/login").text
-    assert client.get("/static/favicon.svg").status_code == 200
+def test_favicon_is_served_from_the_dashboard_build(client):
+    assert client.get("/favicon.svg").status_code == 200
+
+
+def test_me_includes_the_organisation_name(admin_client, viewer_client, super_admin_client, tenant):
+    for c in (admin_client, viewer_client):
+        body = c.get("/auth/me").json()
+        assert body["tenant_id"] == tenant.id and body["tenant_name"] == "Test Corp"
+    body = super_admin_client.get("/auth/me").json()
+    assert body["role"] == "super_admin" and body["tenant_id"] is None and body["tenant_name"] is None
 
 
 def test_login_success_sets_httponly_strict_cookies(client, admin):

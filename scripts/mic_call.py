@@ -22,7 +22,7 @@ from telephony.audio import ASTERISK_RATE, FRAME_BYTES, Resampler
 from telephony.audiosocket import KIND_AUDIO, KIND_HANGUP, KIND_UUID, encode_frame, read_frame
 
 TEST_TRUNK = "mic-test"
-TEST_CHANNEL = "Local/mic-test@nextgen-mic"
+TEST_CHANNEL = "Local/mic-test@keevah-mic"
 _SET_VARIABLE = re.compile(r'^SET VARIABLE (\w+) "(.*)"$')
 
 

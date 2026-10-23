@@ -7,12 +7,13 @@ import sys
 
 from backend import models  # noqa: F401  (registers tables on Base.metadata)
 from backend.config import settings
-from backend.database import Base, SessionLocal, engine
+from backend.database import Base, SessionLocal, engine, run_migrations
 from backend.services.bootstrap import seed_super_admin
 
 
 def main() -> int:
     Base.metadata.create_all(engine)
+    run_migrations(engine)
     print("Database tables are ready.")
 
     if not settings.super_admin_email or not settings.super_admin_password:

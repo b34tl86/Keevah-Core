@@ -33,8 +33,13 @@ def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_ro
 def create_tenant(
     body: TenantCreate, db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))
 ):
-    data = body.model_dump(exclude={"ami_password"})
-    tenant = Tenant(**data, ami_password_enc=encrypt_value(body.ami_password))
+    data = body.model_dump(exclude={"ami_password", "smtp_password"})
+    smtp_pw_enc = encrypt_value(body.smtp_password) if body.smtp_password else None
+    tenant = Tenant(
+        **data,
+        ami_password_enc=encrypt_value(body.ami_password),
+        smtp_password_enc=smtp_pw_enc,
+    )
     db.add(tenant)
     try:
         db.commit()
@@ -50,6 +55,9 @@ def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depen
     return get_tenant_in_scope(db, user, tenant_id)
 
 
+NULLABLE_FIELDS = {"notification_email", "smtp_host", "smtp_port", "smtp_username", "smtp_from_email"}
+
+
 @router.put("/{tenant_id}", response_model=TenantOut)
 def update_tenant(
     tenant_id: int, body: TenantUpdate,
@@ -61,8 +69,15 @@ def update_tenant(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super-admin can change name, subdomain or status")
     if "ami_password" in changes:
         tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
+    if "smtp_password" in changes:
+        smtp_pw = changes.pop("smtp_password")
+        if smtp_pw:
+            tenant.smtp_password_enc = encrypt_value(smtp_pw)
+        elif smtp_pw == "":
+            tenant.smtp_password_enc = None
+
     for field, value in changes.items():
-        if value is None:
+        if value is None and field not in NULLABLE_FIELDS:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be null")
         setattr(tenant, field, value)
     try:
@@ -86,6 +101,18 @@ async def test_pbx_connection(
     except InvalidToken:
         return {"ok": False, "detail": "The stored AMI password could not be decrypted. Enter it again and save."}
     ok, detail = await check_ami(tenant.pbx_host, tenant.pbx_port, tenant.ami_username, secret)
+    return {"ok": ok, "detail": detail}
+
+
+@router.post("/{tenant_id}/test-smtp")
+@limiter.limit(PBX_TEST_LIMIT)
+async def test_smtp_endpoint(
+    tenant_id: int, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+):
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    from backend.services.email_service import test_smtp_connection
+    ok, detail = await test_smtp_connection(tenant)
     return {"ok": ok, "detail": detail}
 
 

@@ -1,0 +1,129 @@
+// Test helpers: render a route tree with every app provider, as a chosen user.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
+import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router";
+import { AuthProvider, ME_KEY } from "@/auth/auth";
+import { ConfirmProvider } from "@/components/common/confirm";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { CallLog, CallLogDetail, Me, Role, Tenant, User } from "@/types/api";
+
+export function makeMe(role: Role = "admin", overrides: Partial<Me> = {}): Me {
+  return {
+    id: 1,
+    email: `${role}@example.com`,
+    full_name: role === "super_admin" ? "Sam Super" : role === "admin" ? "Ada Admin" : "Vic Viewer",
+    role,
+    tenant_id: role === "super_admin" ? null : 7,
+    tenant_name: role === "super_admin" ? null : "Acme Corp",
+    ...overrides,
+  };
+}
+
+export function makeCallLog(overrides: Partial<CallLog> = {}): CallLog {
+  return {
+    id: 101,
+    tenant_id: 7,
+    call_uuid: "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60",
+    caller_id: "+971501234567",
+    caller_name: "Alice Wong",
+    caller_company: "Wong Trading",
+    reference_number: "INV-221",
+    intent_detected: "billing_dispute",
+    disposition: "completed",
+    duration_seconds: 192,
+    started_at: "2026-10-23T10:02:00",
+    ended_at: "2026-10-23T10:05:12",
+    transferred_to_extension: null,
+    transfer_warm: false,
+    created_at: "2026-10-23T10:05:20",
+    ...overrides,
+  };
+}
+
+export function makeCallLogDetail(overrides: Partial<CallLogDetail> = {}): CallLogDetail {
+  return {
+    ...makeCallLog(),
+    ai_summary: "Caller disputed invoice INV-221 and asked for a callback.",
+    action_items: ["Call Alice back before 5pm"],
+    callback_number: "+971501234567",
+    voicemail_message: null,
+    transcripts: [
+      { speaker: "ai", text: "Good morning, Acme Corp, how can I help?", timestamp_ms: 0 },
+      { speaker: "caller", text: "Hi, I have a question about my invoice.", timestamp_ms: 3500 },
+    ],
+    ...overrides,
+  };
+}
+
+export function makeUser(overrides: Partial<User> = {}): User {
+  return {
+    id: 2,
+    tenant_id: 7,
+    email: "vic@example.com",
+    full_name: "Vic Viewer",
+    role: "viewer",
+    is_active: true,
+    created_at: "2026-10-01T09:00:00",
+    last_login_at: "2026-10-22T08:30:00",
+    ...overrides,
+  };
+}
+
+export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
+  return {
+    id: 7,
+    name: "Acme Corp",
+    subdomain: "acme",
+    pbx_host: "10.0.0.5",
+    pbx_port: 5038,
+    ami_username: "aiuser",
+    ai_persona_prompt: "You are the receptionist for Acme Corp.",
+    ai_voice: "Aoede",
+    ai_fallback_extension: "100",
+    department_extensions: { billing: "1001", support: "1002" },
+    notification_email: null,
+    email_trigger: "all",
+    smtp_host: null,
+    smtp_port: null,
+    smtp_username: null,
+    smtp_from_email: null,
+    smtp_use_tls: true,
+    has_smtp_password: false,
+    is_active: true,
+    created_at: "2026-09-01T09:00:00",
+    ...overrides,
+  };
+}
+
+export function renderRoutes(
+  routes: RouteObject[],
+  { path = "/", me = makeMe() }: { path?: string; me?: Me | null } = {},
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+  });
+  queryClient.setQueryData(ME_KEY, me);
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <TooltipProvider>
+          <ConfirmProvider>
+            <RouterProvider router={router} />
+            <Toaster />
+          </ConfirmProvider>
+        </TooltipProvider>
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+  return { ...utils, router, queryClient, user: userEvent.setup() };
+}
+
+/** Render a single page element at `path` (no shell). */
+export function renderPage(element: ReactElement, options: { path?: string; route?: string; me?: Me | null } = {}) {
+  const { route = "*", ...rest } = options;
+  return renderRoutes([{ path: route, element }, { path: "/login", element: <p>Login page</p> }], rest);
+}

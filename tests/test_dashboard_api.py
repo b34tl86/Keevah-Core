@@ -20,27 +20,6 @@ def _clear_registry():
     registry.clear()
 
 
-def test_dashboard_redirects_unauthenticated(client):
-    resp = client.get("/", follow_redirects=False)
-    assert resp.status_code == 303
-    assert resp.headers["location"] == "/login?next=/"
-
-
-def test_dashboard_renders_kpis_and_recent_calls(admin_client, db, tenant):
-    make_call_log(db, tenant, caller_name="Recent Caller", started_at=utcnow())
-    resp = admin_client.get("/")
-    assert resp.status_code == 200
-    for label in ("Calls today", "Active now", "Avg duration", "Transfer rate", "Recent Caller"):
-        assert label in resp.text
-
-
-def test_dashboard_escapes_caller_supplied_text(admin_client, db, tenant):
-    make_call_log(db, tenant, caller_name="<script>alert(1)</script>", started_at=utcnow())
-    text = admin_client.get("/").text
-    assert "<script>alert(1)</script>" not in text
-    assert "&lt;script&gt;" in text
-
-
 def test_metrics_endpoint_scoped_to_tenant(admin_client, db, tenant):
     now = utcnow()
     make_call_log(db, tenant, started_at=now, duration_seconds=60)
@@ -131,22 +110,13 @@ async def test_registry_fans_out_only_to_matching_tenant():
     assert all_sub.queue.qsize() == 1
 
 
-def test_call_logs_page_renders_server_side_with_search(viewer_client, db, tenant):
-    make_call_log(db, tenant, caller_name="Alice Match")
-    make_call_log(db, tenant, caller_name="Bob Other")
-    text = viewer_client.get("/call-logs?q=alice").text
-    assert "Alice Match" in text and "Bob Other" not in text
-    assert "/api/call-logs/export" not in text  # viewers cannot export
-
-
-def test_call_logs_search_form_tolerates_blank_fields(viewer_client, db, tenant):
-    # A browser submits every form field, empty ones included.
+def test_call_logs_search_tolerates_blank_fields(viewer_client, db, tenant):
+    # The dashboard's filter form can send every field, empty ones included.
     make_call_log(db, tenant, caller_name="Alice Match")
     make_call_log(db, tenant, caller_name="Bob Other")
     blank = "disposition=&date_from=&date_to=&caller_id=&caller_name=&caller_company=&reference_number=&tenant_id="
-    resp = viewer_client.get(f"/call-logs?q=alice&{blank}")
-    assert resp.status_code == 200
-    assert "Alice Match" in resp.text and "Bob Other" not in resp.text
+    body = viewer_client.get(f"/api/call-logs?q=alice&{blank}").json()
+    assert [item["caller_name"] for item in body["items"]] == ["Alice Match"]
     assert viewer_client.get(f"/api/call-logs?{blank}").json()["total"] == 2
 
 
@@ -154,43 +124,16 @@ def test_call_logs_invalid_date_still_rejected(viewer_client):
     assert viewer_client.get("/api/call-logs?date_from=not-a-date").status_code == 422
 
 
-def test_call_logs_page_shows_export_for_admin(admin_client):
-    assert "/api/call-logs/export" in admin_client.get("/call-logs").text
+def test_call_log_list_and_detail_return_caller_text_verbatim(admin_client, db, tenant):
+    # JSON carries the raw text; the React app renders it as text nodes (never as HTML).
+    log = make_call_log(db, tenant, caller_name="<script>alert(1)</script>")
+    assert admin_client.get("/api/call-logs").json()["items"][0]["caller_name"] == "<script>alert(1)</script>"
+    assert admin_client.get(f"/api/call-logs/{log.id}").json()["caller_name"] == "<script>alert(1)</script>"
 
 
-@pytest.mark.parametrize("path", ["/users", "/settings"])
-def test_admin_pages_forbidden_for_viewer(viewer_client, path):
-    resp = viewer_client.get(path)
-    assert resp.status_code == 403
-    assert "permission" in resp.text.lower()
-
-
-def test_settings_page_shows_own_tenant_without_secret(admin_client, db, tenant):
+def test_tenant_api_never_returns_the_ami_secret(admin_client, db, tenant):
     tenant.ami_password_enc = "gAAAA-ciphertext-marker"
     db.commit()
-    text = admin_client.get("/settings").text
-    assert "You are a receptionist." in text
-    assert "gAAAA-ciphertext-marker" not in text
-
-
-@pytest.mark.parametrize("path", ["/settings", "/users"])
-def test_form_field_attributes_render_unescaped(admin_client, path):
-    text = admin_client.get(path).text
-    assert "&#34;" not in text  # escaped quotes inside a tag break every attribute after them
-    assert 'maxlength="200"' in text
-
-
-def test_super_admin_settings_requires_tenant(super_admin_client, tenant):
-    resp = super_admin_client.get("/settings", follow_redirects=False)
-    assert resp.status_code == 303 and resp.headers["location"] == "/tenants"
-    assert super_admin_client.get(f"/settings?tenant_id={tenant.id}").status_code == 200
-
-
-def test_tenants_page_super_admin_only(super_admin_client, admin_client, tenant):
-    assert "Test Corp" in super_admin_client.get("/tenants").text
-    assert admin_client.get("/tenants").status_code == 403
-
-
-def test_users_page_lists_tenant_users(admin_client, admin, viewer):
-    text = admin_client.get("/users").text
-    assert admin.email in text and viewer.email in text
+    resp = admin_client.get(f"/api/tenants/{tenant.id}")
+    assert resp.status_code == 200
+    assert "ami_password" not in resp.json() and "gAAAA-ciphertext-marker" not in resp.text

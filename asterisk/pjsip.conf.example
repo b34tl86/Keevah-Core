@@ -1,4 +1,4 @@
-; NextGen Receptionist - PJSIP trunk to a tenant's Grandstream UCM or Yeastar S-Series PBX.
+; Keevah - PJSIP trunk to a tenant's Grandstream UCM or Yeastar S-Series PBX.
 ;
 ; The AI server registers to the PBX as an ordinary SIP extension (8000 below). The PBX's
 ; inbound route sends calls to extension 8000; warm transfers dial other extensions through

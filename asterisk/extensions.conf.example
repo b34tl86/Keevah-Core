@@ -1,4 +1,4 @@
-; NextGen Receptionist - Asterisk dialplan (Asterisk 20 LTS or newer; needs app_audiosocket + res_agi)
+; Keevah - Asterisk dialplan (Asterisk 20 LTS or newer; needs app_audiosocket + res_agi)
 ;
 ; Copy into /etc/asterisk/extensions.conf (or #include this file), then: asterisk -rx "dialplan reload"
 ;
@@ -25,7 +25,7 @@ NG_AUDIOSOCKET=127.0.0.1:9092
 ; so this value only matters when the telephony service is unreachable.
 ; -------------------------------------------------------------------------------------------
 [from-acme]
-exten => _X!,1,NoOp(NextGen AI receptionist: ${CALLERID(all)} -> ${EXTEN})
+exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
  same => n,Set(TENANT_ID=1)
  same => n,Set(TENANT_TRUNK=acme-pbx)
  same => n,Set(FALLBACK_EXT=100)

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -6,8 +6,14 @@ from sqlalchemy.orm import Session
 from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import Tenant, User, UserRole
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
+from backend.services import audit_service
 from backend.services.auth_service import hash_password
 from backend.services.session_service import revoke_all_sessions
+
+
+def _audit(db: Session, action: str, actor: User, target: User, request: Request, **details) -> None:
+    audit_service.record(db, action, actor=actor, request=request, tenant_id=target.tenant_id,
+                         target_type="user", target_id=target.id, details={"email": target.email, **details})
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -44,7 +50,10 @@ def list_users(
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_user(body: UserCreate, db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES))):
+def create_user(
+    body: UserCreate, request: Request,
+    db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
+):
     tenant_id = body.tenant_id
     if not _is_super(actor):
         if body.role == UserRole.super_admin:
@@ -70,6 +79,8 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), actor: User = D
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
+    _audit(db, "user.created", actor, user, request, role=user.role.value)
+    db.commit()
     db.refresh(user)
     return user
 
@@ -81,7 +92,7 @@ def get_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(
 
 @router.put("/{user_id}", response_model=UserOut)
 def update_user(
-    user_id: int, body: UserUpdate,
+    user_id: int, body: UserUpdate, request: Request,
     db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
 ):
     target = _get_user_in_scope(db, actor, user_id)
@@ -89,31 +100,46 @@ def update_user(
 
     if target.id == actor.id and ("role" in changes or "is_active" in changes):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot change your own role or status")
+    if target.id == actor.id and changes.get("password") is not None:
+        # Your own password needs your current one (POST /auth/password), so a borrowed session can't reset it.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Change your own password from My account")
     if "role" in changes and not _is_super(actor) and changes["role"] == UserRole.super_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins cannot grant super-admin")
     if "role" in changes and (changes["role"] == UserRole.super_admin) != (target.tenant_id is None):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Super-admin role and tenant membership are exclusive")
 
+    changed: dict[str, list] = {}
     for field in ("full_name", "role"):
-        if changes.get(field) is not None:
-            setattr(target, field, changes[field])
+        if changes.get(field) is not None and changes[field] != getattr(target, field):
+            before, after = getattr(target, field), changes[field]
+            changed[field] = [getattr(before, "value", before), getattr(after, "value", after)]
+            setattr(target, field, after)
+    if changed:
+        _audit(db, "user.updated", actor, target, request, changes=changed)
     if changes.get("password") is not None:
         target.hashed_password = hash_password(changes["password"])
         _revoke_sessions(db, target)
+        _audit(db, "user.password_reset", actor, target, request)
     if changes.get("is_active") is not None and changes["is_active"] != target.is_active:
         target.is_active = changes["is_active"]
         _revoke_sessions(db, target)
+        _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
     db.commit()
     db.refresh(target)
     return target
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def deprovision_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES))):
+def deprovision_user(
+    user_id: int, request: Request,
+    db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
+):
     target = _get_user_in_scope(db, actor, user_id)
     if target.id == actor.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot deprovision your own account")
-    target.is_active = False
-    _revoke_sessions(db, target)
+    if target.is_active:
+        target.is_active = False
+        _revoke_sessions(db, target)
+        _audit(db, "user.deactivated", actor, target, request)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

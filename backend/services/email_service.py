@@ -1,0 +1,375 @@
+import asyncio
+from dataclasses import dataclass
+from email.message import EmailMessage
+import html
+import logging
+import smtplib
+import socket
+import ssl
+from typing import Any
+
+from cryptography.fernet import InvalidToken
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from backend.config import settings
+from backend.database import SessionLocal
+from backend.models import CallLog, Disposition, Tenant
+from backend.services.crypto import decrypt_value
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class SmtpConfig:
+    host: str
+    port: int
+    username: str | None
+    password: str | None
+    from_email: str
+    use_tls: bool
+
+
+def resolve_smtp_config(tenant: Tenant) -> SmtpConfig | None:
+    """Resolve effective SMTP config: tenant-specific if configured, otherwise global settings fallback."""
+    if tenant.smtp_host and tenant.smtp_host.strip():
+        host = tenant.smtp_host.strip()
+        port = tenant.smtp_port or 587
+        username = tenant.smtp_username.strip() if tenant.smtp_username else None
+        password = None
+        if tenant.smtp_password_enc:
+            try:
+                password = decrypt_value(tenant.smtp_password_enc)
+            except InvalidToken:
+                log.warning("Could not decrypt tenant %s stored SMTP password", tenant.id)
+
+        from_email = (
+            tenant.smtp_from_email.strip()
+            if tenant.smtp_from_email and tenant.smtp_from_email.strip()
+            else (tenant.notification_email or f"reception@{tenant.subdomain}.local")
+        )
+        return SmtpConfig(
+            host=host,
+            port=port,
+            username=username,
+            password=password,
+            from_email=from_email,
+            use_tls=bool(tenant.smtp_use_tls),
+        )
+
+    # Global fallback
+    if settings.smtp_host and settings.smtp_host.strip():
+        from_email = (
+            settings.smtp_from_email.strip()
+            if settings.smtp_from_email and settings.smtp_from_email.strip()
+            else f"no-reply@{tenant.subdomain}.keevah.ai"
+        )
+        return SmtpConfig(
+            host=settings.smtp_host.strip(),
+            port=settings.smtp_port,
+            username=settings.smtp_username.strip() if settings.smtp_username else None,
+            password=settings.smtp_password,
+            from_email=from_email,
+            use_tls=bool(settings.smtp_use_tls),
+        )
+
+    return None
+
+
+def _sync_send_email(
+    config: SmtpConfig,
+    to_email: str,
+    subject: str,
+    text_content: str,
+    html_content: str,
+    timeout: int = 12,
+) -> tuple[bool, str]:
+    """Synchronously send an email using Python's standard smtplib."""
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = config.from_email
+    msg["To"] = to_email
+    msg.set_content(text_content)
+    msg.add_alternative(html_content, subtype="html")
+
+    try:
+        context = ssl.create_default_context()
+        if config.port == 465:
+            # Direct SSL
+            with smtplib.SMTP_SSL(config.host, config.port, context=context, timeout=timeout) as server:
+                if config.username and config.password:
+                    server.login(config.username, config.password)
+                server.send_message(msg)
+        else:
+            # Standard SMTP with STARTTLS if enabled
+            with smtplib.SMTP(config.host, config.port, timeout=timeout) as server:
+                if config.use_tls:
+                    server.starttls(context=context)
+                if config.username and config.password:
+                    server.login(config.username, config.password)
+                server.send_message(msg)
+        return True, "Email sent successfully"
+    except smtplib.SMTPAuthenticationError as exc:
+        return False, f"Authentication failed: {exc.smtp_error.decode(errors='replace') if isinstance(exc.smtp_error, bytes) else exc.smtp_error}"
+    except (smtplib.SMTPConnectError, socket.timeout, TimeoutError) as exc:
+        return False, f"Connection to {config.host}:{config.port} timed out or failed: {exc}"
+    except smtplib.SMTPException as exc:
+        return False, f"SMTP error: {exc}"
+    except OSError as exc:
+        return False, f"Network error connecting to {config.host}:{config.port} ({exc})"
+    except Exception as exc:
+        return False, f"Unexpected error sending email: {exc}"
+
+
+async def send_email(
+    config: SmtpConfig,
+    to_email: str,
+    subject: str,
+    text_content: str,
+    html_content: str,
+) -> tuple[bool, str]:
+    """Asynchronously send email in thread pool."""
+    return await asyncio.to_thread(
+        _sync_send_email, config, to_email, subject, text_content, html_content
+    )
+
+
+def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
+    """Generate (subject, plain_text, html) for a finished call."""
+    caller_disp = log.caller_name or "Unknown caller"
+    if log.caller_company:
+        caller_disp += f" ({log.caller_company})"
+    caller_phone = log.caller_id or "Anonymous"
+
+    disposition_map = {
+        Disposition.completed: "Completed",
+        Disposition.transferred: f"Transferred (Ext {log.transferred_to_extension or 'Unknown'})",
+        Disposition.voicemail: "Voicemail recorded",
+        Disposition.abandoned: "Caller hung up",
+    }
+    disp_text = disposition_map.get(log.disposition, str(log.disposition))
+
+    subject = f"[{tenant.name}] Call from {caller_phone} ({caller_disp}) - {disp_text}"
+
+    # Plain text version
+    lines = [
+        f"KEEVAH AI RECEPTIONIST CALL SUMMARY",
+        f"Organisation: {tenant.name}",
+        f"Caller: {caller_disp} <{caller_phone}>",
+        f"Started: {log.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') if log.started_at else 'N/A'}",
+        f"Duration: {log.duration_seconds}s",
+        f"Disposition: {disp_text}",
+    ]
+    if log.reference_number:
+        lines.append(f"Reference Number: {log.reference_number}")
+    if log.intent_detected:
+        lines.append(f"Detected Intent: {log.intent_detected}")
+    if log.callback_number:
+        lines.append(f"Callback Number: {log.callback_number}")
+
+    lines.append("")
+    lines.append("--- AI SUMMARY ---")
+    lines.append(log.ai_summary or "No summary available.")
+
+    if log.action_items:
+        lines.append("")
+        lines.append("--- ACTION ITEMS ---")
+        for item in log.action_items:
+            lines.append(f"• {item}")
+
+    if log.voicemail_message:
+        lines.append("")
+        lines.append("--- VOICEMAIL MESSAGE ---")
+        lines.append(log.voicemail_message)
+
+    if log.transcripts:
+        lines.append("")
+        lines.append("--- CONVERSATION TRANSCRIPT ---")
+        for t in log.transcripts:
+            speaker_label = "AI" if str(t.speaker).endswith("ai") else "Caller"
+            lines.append(f"[{speaker_label}] {t.text}")
+
+    plain_text = "\n".join(lines)
+
+    # HTML version with elegant, email-client friendly styling
+    action_items_html = ""
+    if log.action_items:
+        items_li = "".join(f"<li style='margin-bottom: 6px;'>{html.escape(str(item))}</li>" for item in log.action_items)
+        action_items_html = f"""
+        <div style="margin-top: 20px; padding: 14px 16px; background: #fefce8; border-left: 4px solid #eab308; border-radius: 6px;">
+            <h3 style="margin: 0 0 8px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; color: #854d0e;">Action Items</h3>
+            <ul style="margin: 0; padding-left: 18px; color: #713f12; font-size: 14px; line-height: 1.5;">{items_li}</ul>
+        </div>
+        """
+
+    voicemail_html = ""
+    if log.voicemail_message:
+        voicemail_html = f"""
+        <div style="margin-top: 20px; padding: 14px 16px; background: #eff6ff; border-left: 4px solid #3b82f6; border-radius: 6px;">
+            <h3 style="margin: 0 0 8px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; color: #1e40af;">Voicemail Message</h3>
+            <p style="margin: 0; color: #1e3a8a; font-size: 14px; line-height: 1.5; font-style: italic;">&ldquo;{html.escape(log.voicemail_message)}&rdquo;</p>
+        </div>
+        """
+
+    transcripts_html = ""
+    if log.transcripts:
+        dialog_rows = []
+        for t in log.transcripts:
+            is_ai = str(t.speaker).endswith("ai")
+            speaker_badge = (
+                "<span style='display:inline-block; padding: 2px 6px; font-size: 11px; font-weight: 600; background: #e0e7ff; color: #3730a3; border-radius: 4px; margin-right: 8px;'>AI</span>"
+                if is_ai
+                else "<span style='display:inline-block; padding: 2px 6px; font-size: 11px; font-weight: 600; background: #f3f4f6; color: #374151; border-radius: 4px; margin-right: 8px;'>Caller</span>"
+            )
+            dialog_rows.append(
+                f"<div style='margin-bottom: 8px; font-size: 13px; line-height: 1.5;'>{speaker_badge}<span style='color: #1f2937;'>{html.escape(t.text)}</span></div>"
+            )
+        dialog_content = "".join(dialog_rows)
+        transcripts_html = f"""
+        <div style="margin-top: 24px; border-top: 1px solid #e5e7eb; pt-16; padding-top: 16px;">
+            <h3 style="margin: 0 0 12px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280;">Full Conversation Transcript</h3>
+            <div style="background: #fafafa; border: 1px solid #f3f4f6; border-radius: 8px; padding: 14px;">{dialog_content}</div>
+        </div>
+        """
+
+    html_content = f"""
+    <!DOCTYPE html>
+    <html>
+    <head><meta charset="utf-8"></head>
+    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
+        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+            <tr>
+                <td style="padding: 20px 24px; background: #0f172a; color: #ffffff;">
+                    <div style="font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #94a3b8;">Keevah AI Receptionist</div>
+                    <div style="font-size: 18px; font-weight: 700; margin-top: 4px;">{html.escape(tenant.name)}</div>
+                </td>
+            </tr>
+            <tr>
+                <td style="padding: 24px;">
+                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 20px; font-size: 14px; border-collapse: collapse;">
+                        <tr>
+                            <td style="padding: 6px 0; color: #6b7280; width: 140px;">Caller:</td>
+                            <td style="padding: 6px 0; font-weight: 600; color: #111827;">{html.escape(caller_disp)} <span style="font-weight: normal; color: #6b7280;">({html.escape(caller_phone)})</span></td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px 0; color: #6b7280;">Disposition:</td>
+                            <td style="padding: 6px 0; font-weight: 600; color: #111827;">{html.escape(disp_text)}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px 0; color: #6b7280;">Time:</td>
+                            <td style="padding: 6px 0; color: #374151;">{log.started_at.strftime('%b %d, %Y at %H:%M UTC') if log.started_at else 'N/A'} ({log.duration_seconds}s)</td>
+                        </tr>
+                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Reference #:</td><td style='padding: 6px 0; font-family: monospace; color: #111827;'>{html.escape(log.reference_number)}</td></tr>" if log.reference_number else ""}
+                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Intent:</td><td style='padding: 6px 0; color: #374151;'>{html.escape(log.intent_detected)}</td></tr>" if log.intent_detected else ""}
+                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Callback:</td><td style='padding: 6px 0; font-weight: 600; color: #111827;'>{html.escape(log.callback_number)}</td></tr>" if log.callback_number else ""}
+                    </table>
+
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px;">
+                        <h3 style="margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #475569;">Summary</h3>
+                        <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #1e293b;">{html.escape(log.ai_summary or "No summary available.")}</p>
+                    </div>
+
+                    {action_items_html}
+                    {voicemail_html}
+                    {transcripts_html}
+                </td>
+            </tr>
+            <tr>
+                <td style="padding: 16px 24px; background: #f8fafc; border-top: 1px solid #e5e7eb; font-size: 12px; color: #94a3b8; text-align: center;">
+                    Sent automatically by Keevah AI Receptionist for {html.escape(tenant.name)}.
+                </td>
+            </tr>
+        </table>
+    </body>
+    </html>
+    """
+
+    return subject, plain_text, html_content
+
+
+def should_send_email_for_call(trigger: str, log: CallLog) -> bool:
+    """Determine if call log matches notification trigger criteria."""
+    if trigger == "action_required":
+        return bool(
+            log.disposition in (Disposition.voicemail, Disposition.abandoned)
+            or log.voicemail_message
+            or (log.action_items and len(log.action_items) > 0)
+        )
+    return True
+
+
+def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = None) -> None:
+    """Background task to send a call summary email."""
+    session_factory = (lambda: Session(db_engine)) if db_engine is not None else SessionLocal
+    with session_factory() as db:
+        tenant = db.get(Tenant, tenant_id)
+        if not tenant or not tenant.notification_email:
+            return
+
+        call_log = db.scalar(
+            select(CallLog)
+            .options(selectinload(CallLog.transcripts))
+            .where(CallLog.id == call_log_id)
+        )
+        if not call_log:
+            return
+
+        trigger = tenant.email_trigger or "all"
+        if not should_send_email_for_call(trigger, call_log):
+            log.info("Call %s skipped email notification (trigger=%s)", call_log_id, trigger)
+            return
+
+        config = resolve_smtp_config(tenant)
+        if not config:
+            log.warning("Notification email configured for tenant %s but no SMTP server is available", tenant_id)
+            return
+
+        subject, plain_text, html_content = format_call_email(tenant, call_log)
+        ok, msg = _sync_send_email(config, tenant.notification_email, subject, plain_text, html_content)
+        if ok:
+            log.info("Sent call summary email for call %s to %s", call_log_id, tenant.notification_email)
+        else:
+            log.error("Failed to send call summary email for call %s to %s: %s", call_log_id, tenant.notification_email, msg)
+
+
+async def test_smtp_connection(tenant: Tenant, test_recipient: str | None = None) -> tuple[bool, str]:
+    """Test SMTP connection and optionally send a test message."""
+    config = resolve_smtp_config(tenant)
+    if not config:
+        return False, "No SMTP server configured. Configure an SMTP server or set system SMTP in .env."
+
+    # Try connection and optional test send
+    recipient = test_recipient or tenant.notification_email
+    if recipient:
+        subject = f"[{tenant.name}] Test notification from Keevah AI Receptionist"
+        text = f"This is a test notification confirming that email notifications and SMTP settings for {tenant.name} are working correctly."
+        html_msg = f"""
+        <div style="font-family: sans-serif; padding: 20px; max-width: 500px; border: 1px solid #e5e7eb; border-radius: 8px;">
+            <h2 style="color: #0f172a; margin-top: 0;">SMTP Test Successful</h2>
+            <p style="color: #334155; line-height: 1.5;">This confirms that your SMTP server configuration for <strong>{html.escape(tenant.name)}</strong> is working properly and can dispatch emails.</p>
+            <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">Sent via {html.escape(config.host)}:{config.port}</p>
+        </div>
+        """
+        return await send_email(config, recipient, subject, text, html_msg)
+
+    # Just test connection & auth without sending an email
+    def _test_connect() -> tuple[bool, str]:
+        try:
+            context = ssl.create_default_context()
+            if config.port == 465:
+                with smtplib.SMTP_SSL(config.host, config.port, context=context, timeout=10) as s:
+                    if config.username and config.password:
+                        s.login(config.username, config.password)
+            else:
+                with smtplib.SMTP(config.host, config.port, timeout=10) as s:
+                    if config.use_tls:
+                        s.starttls(context=context)
+                    if config.username and config.password:
+                        s.login(config.username, config.password)
+            return True, f"Successfully connected to SMTP server {config.host}:{config.port}"
+        except smtplib.SMTPAuthenticationError as exc:
+            return False, f"Authentication failed: {exc.smtp_error.decode(errors='replace') if isinstance(exc.smtp_error, bytes) else exc.smtp_error}"
+        except Exception as exc:
+            return False, f"Connection failed: {exc}"
+
+    return await asyncio.to_thread(_test_connect)

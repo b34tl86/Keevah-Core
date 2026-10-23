@@ -11,6 +11,7 @@ class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
     ai_persona_prompt: str
+    ai_voice: str = "Aoede"
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 
