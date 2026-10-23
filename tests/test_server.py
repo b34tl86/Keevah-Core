@@ -14,6 +14,11 @@ def test_build_service_wires_real_components():
     assert service.dead_letter_dir.name == "failed_ingest"
 
 
+def test_bridge_factory_tells_the_ai_the_callers_number():
+    bridge = build_service().bridge_factory({**CONFIG, "caller_number": "+971501234567"})
+    assert "+971501234567" in bridge.system_instruction
+
+
 def test_bridge_factory_builds_tenant_specific_session():
     bridge = build_service().bridge_factory(CONFIG)
     assert isinstance(bridge, GeminiLiveBridge)

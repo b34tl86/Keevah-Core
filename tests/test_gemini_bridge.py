@@ -165,6 +165,30 @@ def test_system_instruction_adds_rules_departments_and_injection_guard():
     assert "ignore" in text.lower() and "instructions" in text.lower()
 
 
+def test_system_instruction_never_ends_the_call_before_the_caller_is_done():
+    text = build_system_instruction("Be warm.", "Acme Corp", {}).lower()
+    assert "anything else" in text
+    assert "only call `end_call` after the caller confirms" in text
+    assert "say goodbye and call `end_call`" not in text  # the old rule hung up straight after a message
+
+
+def test_system_instruction_reads_numbers_back_digit_by_digit_until_confirmed():
+    text = build_system_instruction("Be warm.", "Acme Corp", {}).lower()
+    assert "digit by digit" in text
+    assert "until they confirm" in text
+
+
+def test_system_instruction_offers_the_callers_own_number_for_callbacks():
+    assert "+971 50 123 4567" in build_system_instruction("x", "Acme", {}, caller_number="+971 50 123 4567")
+    assert "mic-test" not in build_system_instruction("x", "Acme", {}, caller_number="mic-test")
+    assert "unknown" not in build_system_instruction("x", "Acme", {}, caller_number="unknown").lower()
+
+
+def test_message_tool_can_be_called_again_to_correct_details():
+    decl = next(d for d in build_tools({})[0]["function_declarations"] if d["name"] == "leave_voicemail_note")
+    assert "again" in decl["description"].lower()
+
+
 def _decl_names(tools):
     return {d["name"] for d in tools[0]["function_declarations"]}
 

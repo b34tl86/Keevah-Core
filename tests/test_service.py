@@ -86,6 +86,7 @@ async def test_audiosocket_connection_runs_registered_call_end_to_end():
 
     (config, _bridge), = bridges
     assert config["tenant_name"] == "Acme"
+    assert config["caller_number"] == "+15550009999"  # so the AI can offer it for callbacks
     ((tenant_id, payload),) = backend.ingested
     assert tenant_id == 3 and payload["call_uuid"] == call_uuid
     assert call_uuid not in service.pending
