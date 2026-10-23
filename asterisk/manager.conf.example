@@ -1,4 +1,4 @@
-; NextGen Receptionist - AMI user on the LOCAL Asterisk, used only for warm-transfer redirects.
+; NextGen Receptionist - AMI user on the LOCAL Asterisk, used for warm transfers (Originate) and fallback redirects.
 ; Copy into /etc/asterisk/manager.conf and match ASTERISK_AMI_USERNAME / ASTERISK_AMI_SECRET in .env.
 ; Then: asterisk -rx "manager reload"
 
@@ -11,6 +11,6 @@ bindaddr = 127.0.0.1
 secret = CHANGE_ME_LOCAL_AMI_SECRET
 deny = 0.0.0.0/0.0.0.0
 permit = 127.0.0.1/255.255.255.255
-; Setvar and Redirect need the "call" class
+; Redirect needs "call"; Originate (ringing the agent) needs "originate"
 read = call
-write = call
+write = call,originate

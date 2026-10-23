@@ -22,16 +22,16 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
 ```
 
 1. The PBX routes an inbound call to the AI server's Asterisk, which registers to the PBX as an ordinary extension (for example 8000).
-2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>)`. The telephony service fetches that tenant's persona, departments and fallback extension from the backend and returns a `CALL_UUID`.
+2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>,<trunk>)`. The telephony service fetches that tenant's persona, departments and fallback extension from the backend and returns a `CALL_UUID`.
 3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. When the caller talks over the AI, queued speech is dropped.
 4. Gemini calls tools as the conversation goes:
    - `collect_caller_info` updates the dashboard's live view.
-   - `request_warm_transfer(department)` synthesises a whisper ("AI receptionist transferring John Doe from Acme, regarding a disputed invoice"). It then uses the local Asterisk's AMI to redirect the caller into `[ai-transfer]`. That context rings the department's extension with music on hold for the caller, plays the whisper to the agent, then bridges the two. If nobody answers, the call goes to the fallback extension.
+   - `request_warm_transfer(department)` synthesises a whisper ("AI receptionist transferring John Doe from Acme, regarding a disputed invoice"). It then rings the department's extension through the local Asterisk's AMI. The caller stays on the line with the AI and hears ringback. When the agent answers, `[ai-agent-leg]` plays them the whisper and bridges the caller in. If nobody answers, the caller is still with the AI, which apologises and takes a message.
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 5. When the call ends, the service generates a summary and action items with a regular Gemini model and posts the call record to the backend. If the backend is unreachable, the record is saved to `logs/failed_ingest/` for replay.
 
-If Gemini can't be reached, at the start of a call or mid-call, the caller is sent to the tenant's fallback extension. If the telephony service itself is down, the dialplan sends calls to the fallback extension directly.
+If Gemini can't be reached, at the start of a call or mid-call, the caller is sent to the tenant's fallback extension. If the telephony service itself is down, the dialplan sends calls to the fallback extension directly. When the service is stopped or restarted, calls in progress get 20 seconds to finish. Any still running after that are handed to the fallback extension, and their records are still saved.
 
 ## Repository layout
 
@@ -109,9 +109,9 @@ Copy the examples in [asterisk/](asterisk/) into `/etc/asterisk/` and replace th
 
 | File | What to set |
 |---|---|
-| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1`. |
+| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1` and `write = call,originate`. |
 | [pjsip.conf.example](asterisk/pjsip.conf.example) | Per tenant: PBX IP, the AI extension number (8000) and its SIP password. |
-| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` and a default `FALLBACK_EXT`. |
+| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-agent-leg]` and `[ai-transfer]` as they are. |
 
 Then create the whisper directory, which the telephony service writes and Asterisk reads:
 
@@ -177,7 +177,7 @@ In the dashboard, open the organisation's settings and press **Test connection**
 
 ## Security model
 
-- **Sessions:** JWT access token (15 min) and refresh token (7 days, scoped to `/auth`), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Refresh tokens rotate on every use; replaying an old one revokes every session for that user. Logging out, changing a password or deactivating a user invalidates existing tokens immediately.
+- **Sessions:** JWT access token (15 min) and refresh token (7 days, scoped to `/auth`), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. Changing a password or deactivating a user ends every session immediately. The live dashboard stream re-checks the session every 15 seconds.
 - **CSRF:** double-submit cookie. Every POST, PUT or DELETE must send an `X-CSRF-Token` header that matches the `csrf_token` cookie.
 - **Rate limits:** login 5/min, refresh 10/min, PBX connection test 10/min, everything else 200/min per client IP. Limited responses return `429` with `Retry-After`.
 - **Passwords:** bcrypt with cost 12. At least 12 characters with mixed case, a digit and a symbol. Login responses don't reveal whether an email exists.
@@ -268,7 +268,7 @@ Then, in `base.html`, `login.html` and `error.html`, replace the CDN `<script>` 
 |---|---|
 | Telephony logs (rotating) | `logs/telephony.log` |
 | Backend logs | uvicorn stdout (journald under systemd) |
-| Call records the backend could not accept | `logs/failed_ingest/*.json`. Replay with `python -m scripts.replay_failed_ingest`. |
+| Call records the backend could not accept | `logs/failed_ingest/*.json.enc`, encrypted with `DB_ENCRYPT_KEY`. Replay with `python -m scripts.replay_failed_ingest` using the same `.env`. |
 | Whisper prompts (cleaned after 1 h) | `WHISPER_SOUND_DIR` |
 
 ## Running the tests
@@ -286,7 +286,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 |---|---|
 | Caller hears ringing, then the fallback extension | Is the telephony service running? Look for `FastAGI registration failed` or `No telephony config` in `logs/telephony.log`. Does `TENANT_ID` in the dialplan match an active organisation? |
 | Call connects but there's silence | `GEMINI_LIVE_MODEL` must be a Live model your key can use. Look for `could not start the Gemini session` in the log. |
-| Warm transfer goes straight to the fallback extension | Local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call`. Check that the department's extension exists on the PBX. |
+| Warm transfer never rings the agent (the AI says nobody answered) | Local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call,originate`. Check that the AGI line passes `${TENANT_TRUNK}` and that the department's extension exists on the PBX. |
 | Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
