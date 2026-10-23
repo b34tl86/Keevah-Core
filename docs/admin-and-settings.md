@@ -138,7 +138,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 
 ## 8. Still missing, most important first
 
-1. **Organisation changes aren't audited yet.** The tenant settings code is being changed by the other session. It should call `audit_service.record(db, "tenant.updated", ...)`.
+1. ~~Organisation changes aren't audited~~. Done: changes, connection tests and deactivation are now recorded.
 2. **No data retention.** Call records and transcripts (personal data) are kept forever, and there is no scheduler to purge them. This needs a per-organisation retention setting and a daily job.
 3. **Times are UTC only**, including "calls today". This needs an organisation time zone (and optionally a per-user one).
 4. **No two-step sign-in and no password reset by email.** Email sending is arriving with the notifications work, which makes reset emails possible next.
