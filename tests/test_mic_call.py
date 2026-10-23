@@ -80,3 +80,27 @@ async def test_stream_call_hangs_up_when_asked_to_stop():
     server.close()
     await server.wait_closed()
     assert got[0] == KIND_UUID and got[-1] == KIND_HANGUP
+
+
+# --- Echo guard: laptop speakers feed Keevah's voice back into the built-in mic ---------------
+
+def test_echo_guard_mutes_the_mic_while_keevah_is_audible_and_for_a_short_tail():
+    from scripts.mic_call import EchoGuard
+
+    guard = EchoGuard(tail=0.3)
+    frame = b"\x01\x02" * 160
+    assert guard.filter(frame, now=10.0) == frame  # nothing played yet
+    guard.played(True, now=10.0)
+    assert guard.filter(frame, now=10.1) == bytes(len(frame))  # Keevah talking: send silence
+    guard.played(False, now=10.2)  # output went quiet; the room's echo still lingers
+    assert guard.filter(frame, now=10.25) == bytes(len(frame))
+    assert guard.filter(frame, now=10.35) == frame  # tail over: the caller is heard again
+
+
+def test_speakers_are_told_apart_from_headphones_by_device_name():
+    from scripts.mic_call import uses_speakers
+
+    assert uses_speakers("MacBook Air Speakers") and uses_speakers("Built-in Output")
+    assert not uses_speakers("External Headphones")
+    assert not uses_speakers("AirPods Pro")
+    assert not uses_speakers("Jabra Evolve2 65")
