@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     # Google retires models; the System page's "Check Gemini models" confirms these still work.
     gemini_live_model: str = "gemini-3.8-live"
     gemini_summary_model: str = "gemini-3.5-flash"
+    # Tried when the summary model is busy, retired or slow; empty means retry the main model.
+    gemini_summary_fallback_model: str = "gemini-3.1-flash-lite"
 
     jwt_secret_key: str = Field(min_length=32)
     db_encrypt_key: str

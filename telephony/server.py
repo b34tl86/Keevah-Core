@@ -51,7 +51,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
         synthesize, Path(cfg.whisper_sound_dir),
     )
-    generate = gemini_generator(cfg.gemini_api_key, cfg.gemini_summary_model)
+    generate = gemini_generator(cfg.gemini_api_key, cfg.gemini_summary_model, cfg.gemini_summary_fallback_model or None)
 
     async def summarizer(transcripts: list[dict], info: dict):
         return await summarize_call(generate, transcripts, info)
