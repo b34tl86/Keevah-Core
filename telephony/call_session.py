@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -10,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
+from backend.services.crypto import encrypt_value
 from telephony.audio import ASTERISK_RATE, FRAME_BYTES, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE, Resampler, ringback_pcm
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
@@ -17,6 +19,7 @@ from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
 log = logging.getLogger(__name__)
 
 Summarizer = Callable[[list[dict], dict], Awaitable[tuple[str | None, list[str]]]]
+DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
 
 
 class Transferer(Protocol):
@@ -119,7 +122,7 @@ class CallSession:
         self._t0 = time.monotonic()
         await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
         try:
-            await self.bridge.connect()
+            await asyncio.wait_for(self.bridge.connect(), self.timing.connect_timeout)
         except Exception:
             log.exception("Call %s: could not start the Gemini session", self.ctx.call_uuid)
             self._end_reason = "connect_failed"
@@ -179,7 +182,8 @@ class CallSession:
                 self._end_reason = self._end_reason or "caller_hangup"
                 return
             elif kind == KIND_DTMF:
-                log.info("Call %s: DTMF %r ignored", self.ctx.call_uuid, payload)
+                # Digits may be PINs or card numbers: never log them.
+                log.debug("Call %s: DTMF digit ignored", self.ctx.call_uuid)
 
     async def _receive_model_audio(self) -> None:
         resampler = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE)
@@ -409,10 +413,14 @@ class CallSession:
             for t in (getattr(self.bridge, "transcripts", None) or [])[:5000]
         ]
         try:
-            summary, action_items = await self.summarizer(transcripts, self.info)
+            summary, action_items = await asyncio.wait_for(
+                self.summarizer(transcripts, self.info), self.timing.summary_timeout)
         except Exception:
-            log.exception("Call %s: summarizer failed", self.ctx.call_uuid)
+            log.exception("Call %s: summary unavailable; storing the call without it", self.ctx.call_uuid)
             summary, action_items = None, []
+        # Clamp to the ingest schema: one oversized item would otherwise get the whole record rejected.
+        summary = summary[:20000] if summary else None
+        action_items = [str(i).strip()[:500] for i in (action_items or []) if str(i).strip()][:50]
 
         payload = {
             "call_uuid": self.ctx.call_uuid,
@@ -433,8 +441,11 @@ class CallSession:
             "voicemail_message": self.voicemail_message,
             "transcripts": transcripts,
         }
-        if not await self.backend.ingest(self.ctx.tenant_id, payload):
-            self._dead_letter(payload)
+        try:
+            if not await self.backend.ingest(self.ctx.tenant_id, payload):
+                self._dead_letter(payload)
+        finally:
+            await self._live(status="ended")  # clears the dashboard even if the record was not accepted
         log.info("Call %s finished: %s after %ss (%s)", self.ctx.call_uuid, payload["disposition"], duration, self._end_reason)
         return payload
 
@@ -443,6 +454,9 @@ class CallSession:
             log.error("Call %s record could not be stored and was lost", self.ctx.call_uuid)
             return
         self.dead_letter_dir.mkdir(parents=True, exist_ok=True)
-        path = self.dead_letter_dir / f"{self.ctx.call_uuid}.json"
-        path.write_text(json.dumps({"tenant_id": self.ctx.tenant_id, "payload": payload}, indent=2), encoding="utf-8")
-        log.error("Call %s record saved to %s for replay", self.ctx.call_uuid, path)
+        path = self.dead_letter_dir / f"{self.ctx.call_uuid}{DEAD_LETTER_SUFFIX}"
+        sealed = encrypt_value(json.dumps({"tenant_id": self.ctx.tenant_id, "payload": payload}))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(sealed)
+        log.error("Call %s record saved (encrypted) to %s for replay", self.ctx.call_uuid, path)

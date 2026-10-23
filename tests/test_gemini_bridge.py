@@ -203,6 +203,14 @@ async def test_summarize_call_parses_structured_output():
     assert items == ["Email invoice 42"]
 
 
+async def test_summarize_call_clamps_items_to_the_ingest_schema():
+    async def generate(prompt: str) -> str:
+        return json.dumps({"summary": "ok", "action_items": ["y" * 900] * 80})
+
+    _summary, items = await summarize_call(generate, [{"speaker": "caller", "text": "hi"}], {})
+    assert len(items) == 50 and all(len(i) == 500 for i in items)
+
+
 async def test_summarize_call_failure_is_non_fatal():
     async def generate(prompt: str) -> str:
         raise RuntimeError("quota exceeded")

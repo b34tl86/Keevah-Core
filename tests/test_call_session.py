@@ -1,12 +1,14 @@
 import asyncio
 import json
+import logging
 import struct
 from datetime import datetime
 
 import pytest
 
 from backend.schemas.call_log import CallLogIngest
-from telephony.audiosocket import KIND_AUDIO, KIND_HANGUP, encode_frame
+from backend.services.crypto import decrypt_value
+from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_HANGUP, encode_frame
 from telephony.call_session import CallContext, CallSession, Timing
 from telephony.gemini_audio_bridge import INTERRUPTED, ToolCall
 
@@ -17,8 +19,9 @@ FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, 
 
 
 class FakeBridge:
-    def __init__(self, fail_connect=False):
+    def __init__(self, fail_connect=False, hang_connect=False):
         self.fail_connect = fail_connect
+        self.hang_connect = hang_connect
         self.audio_out: asyncio.Queue = asyncio.Queue()
         self.tool_calls: asyncio.Queue = asyncio.Queue()
         self.sent_audio, self.tool_results, self.notes = [], [], []
@@ -28,6 +31,8 @@ class FakeBridge:
     async def connect(self, greet=True):
         if self.fail_connect:
             raise ConnectionError("Gemini unreachable")
+        if self.hang_connect:
+            await asyncio.Event().wait()
 
     async def send_audio(self, pcm):
         self.sent_audio.append(pcm)
@@ -141,7 +146,7 @@ async def summarizer(transcripts, info):
     return ("Caller asked about billing.", ["Send invoice copy"]) if transcripts else (None, [])
 
 
-def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None):
+def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summarize=None):
     ctx = CallContext(
         call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL, trunk="acme-pbx",
         config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
@@ -152,7 +157,7 @@ def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None):
     writer = FakeWriter()
     session = CallSession(
         ctx, bridge or FakeBridge(), reader, writer, backend or FakeBackend(), transferer or FakeTransferer(),
-        summarizer, timing=FAST, dead_letter_dir=dead_letter_dir,
+        summarize or summarizer, timing=FAST, dead_letter_dir=dead_letter_dir,
     )
     return session, reader, writer
 
@@ -403,12 +408,64 @@ async def test_bridge_dying_mid_call_falls_back_to_operator():
     assert payload["disposition"] == "transferred"
 
 
-async def test_failed_ingest_is_dead_lettered(tmp_path):
-    session, reader, _ = build(backend=FakeBackend(ingest_ok=False), dead_letter_dir=tmp_path)
+async def test_failed_ingest_is_dead_lettered_encrypted(tmp_path):
+    """Review I8: dead letters hold transcripts, so they must not bypass encryption at rest."""
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "my account number is 4242", "timestamp_ms": 0}]
+    session, reader, _ = build(bridge, backend=FakeBackend(ingest_ok=False), dead_letter_dir=tmp_path)
     hang_up(reader)
     payload = await asyncio.wait_for(session.run(), 3)
-    saved = json.loads((tmp_path / f"{UUID}.json").read_text())
-    assert saved["tenant_id"] == 7 and saved["payload"] == payload
+    (path,) = tmp_path.iterdir()
+    raw = path.read_text()
+    assert "4242" not in raw and "caller" not in raw
+    assert json.loads(decrypt_value(raw)) == {"tenant_id": 7, "payload": payload}
+
+
+async def test_hung_gemini_connect_falls_back_to_operator():
+    """Review I3: a stalled Gemini connect must not leave the caller in silence."""
+    transferer = FakeTransferer()
+    session, _reader, _ = build(FakeBridge(hang_connect=True), transferer=transferer)
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert transferer.redirects == [(CHANNEL, "100")]
+    assert payload["disposition"] == "transferred"
+
+
+async def test_hung_summary_still_stores_the_call():
+    async def hanging(transcripts, info):
+        await asyncio.Event().wait()
+
+    backend = FakeBackend()
+    session, reader, _ = build(backend=backend, summarize=hanging)
+    hang_up(reader)
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert backend.ingested and payload["ai_summary"] is None
+
+
+async def test_live_view_told_call_ended_even_when_ingest_fails(tmp_path):
+    """Review I9: otherwise a phantom 'active call' lingers on the dashboard."""
+    backend = FakeBackend(ingest_ok=False)
+    session, reader, _ = build(backend=backend, dead_letter_dir=tmp_path)
+    hang_up(reader)
+    await asyncio.wait_for(session.run(), 3)
+    assert backend.live[-1]["status"] == "ended"
+
+
+async def test_overlong_summary_output_still_fits_the_ingest_schema():
+    async def verbose(transcripts, info):
+        return "S" * 30000, ["x" * 900] * 80
+
+    session, reader, _ = build(summarize=verbose)
+    hang_up(reader)
+    assert_valid_ingest(await asyncio.wait_for(session.run(), 3))
+
+
+async def test_dtmf_digits_are_never_logged(caplog):
+    session, reader, _ = build()
+    reader.feed_data(encode_frame(KIND_DTMF, b"7"))
+    hang_up(reader)
+    with caplog.at_level(logging.DEBUG):
+        await asyncio.wait_for(session.run(), 3)
+    assert "b'7'" not in caplog.text
 
 
 @pytest.mark.parametrize("caller_id", ["", "unknown"])
