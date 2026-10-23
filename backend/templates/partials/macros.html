@@ -33,10 +33,11 @@
 </div>
 {%- endmacro %}
 
-{% macro field(label, name, value="", type="text", hint="", required=false, attrs="", readonly=false) -%}
+{# attrs: dict of extra input attributes; xmlattr escapes each value correctly. #}
+{% macro field(label, name, value="", type="text", hint="", required=false, attrs={}, readonly=false) -%}
 <div>
   <label for="f-{{ name }}" class="mb-1.5 block text-sm font-medium text-slate-300">{{ label }}</label>
-  <input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" {{ 'required' if required }} {{ 'readonly' if readonly }} {{ attrs }}
+  <input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}"{{ ' required' if required }}{{ ' readonly' if readonly }}{{ attrs|xmlattr }}
          class="block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm placeholder-slate-500 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400/40 read-only:text-slate-500">
   {% if hint %}<p class="mt-1 text-xs text-slate-500">{{ hint }}</p>{% endif %}
 </div>

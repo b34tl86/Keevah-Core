@@ -2,9 +2,11 @@ import csv
 import io
 from collections.abc import Iterator
 from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BeforeValidator
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
@@ -23,16 +25,24 @@ CSV_COLUMNS = [
 ]
 
 
+def _blank_to_none(value):
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+# HTML forms submit every field; an empty date/select/number means "not filtered", not "invalid".
+Blankable = BeforeValidator(_blank_to_none)
+
+
 def call_log_filters(
     q: str | None = Query(None, max_length=200),
     caller_id: str | None = Query(None, max_length=64),
     caller_name: str | None = Query(None, max_length=200),
     caller_company: str | None = Query(None, max_length=200),
     reference_number: str | None = Query(None, max_length=100),
-    disposition: Disposition | None = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    tenant_id: int | None = None,
+    disposition: Annotated[Disposition | None, Blankable] = None,
+    date_from: Annotated[date | None, Blankable] = None,
+    date_to: Annotated[date | None, Blankable] = None,
+    tenant_id: Annotated[int | None, Blankable] = None,
 ) -> CallLogFilters:
     return CallLogFilters(q, caller_id, caller_name, caller_company, reference_number,
                           disposition, date_from, date_to, tenant_id)

@@ -109,6 +109,21 @@ def test_call_logs_page_renders_server_side_with_search(viewer_client, db, tenan
     assert "/api/call-logs/export" not in text  # viewers cannot export
 
 
+def test_call_logs_search_form_tolerates_blank_fields(viewer_client, db, tenant):
+    # A browser submits every form field, empty ones included.
+    make_call_log(db, tenant, caller_name="Alice Match")
+    make_call_log(db, tenant, caller_name="Bob Other")
+    blank = "disposition=&date_from=&date_to=&caller_id=&caller_name=&caller_company=&reference_number=&tenant_id="
+    resp = viewer_client.get(f"/call-logs?q=alice&{blank}")
+    assert resp.status_code == 200
+    assert "Alice Match" in resp.text and "Bob Other" not in resp.text
+    assert viewer_client.get(f"/api/call-logs?{blank}").json()["total"] == 2
+
+
+def test_call_logs_invalid_date_still_rejected(viewer_client):
+    assert viewer_client.get("/api/call-logs?date_from=not-a-date").status_code == 422
+
+
 def test_call_logs_page_shows_export_for_admin(admin_client):
     assert "/api/call-logs/export" in admin_client.get("/call-logs").text
 
@@ -126,6 +141,13 @@ def test_settings_page_shows_own_tenant_without_secret(admin_client, db, tenant)
     text = admin_client.get("/settings").text
     assert "You are a receptionist." in text
     assert "gAAAA-ciphertext-marker" not in text
+
+
+@pytest.mark.parametrize("path", ["/settings", "/users"])
+def test_form_field_attributes_render_unescaped(admin_client, path):
+    text = admin_client.get(path).text
+    assert "&#34;" not in text  # escaped quotes inside a tag break every attribute after them
+    assert 'maxlength="200"' in text
 
 
 def test_super_admin_settings_requires_tenant(super_admin_client, tenant):

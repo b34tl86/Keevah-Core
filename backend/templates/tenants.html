@@ -46,13 +46,13 @@
   <form id="tenant-form" class="space-y-4 p-6" novalidate>
     <h2 id="tenant-dialog-title" class="text-base font-semibold">New organisation</h2>
     <div class="grid gap-4 sm:grid-cols-2">
-      {{ field("Name", "name", required=true, attrs='maxlength="200"') }}
-      {{ field("Subdomain", "subdomain", required=true, attrs='maxlength="63" pattern="[a-z0-9-]+"', hint="Lowercase letters, digits, hyphens.") }}
-      {{ field("PBX host / IP", "pbx_host", required=true, attrs='maxlength="255"') }}
-      {{ field("AMI port", "pbx_port", "5038", type="number", required=true, attrs='min="1" max="65535"') }}
-      {{ field("AMI username", "ami_username", required=true, attrs='maxlength="100" autocomplete="off"') }}
-      {{ field("AMI password", "ami_password", type="password", required=true, attrs='maxlength="256" autocomplete="new-password"') }}
-      {{ field("Fallback extension", "ai_fallback_extension", "0", required=true, attrs='inputmode="numeric" maxlength="15"') }}
+      {{ field("Name", "name", required=true, attrs={"maxlength": "200"}) }}
+      {{ field("Subdomain", "subdomain", required=true, attrs={"maxlength": "63", "pattern": "[a-z0-9-]+"}, hint="Lowercase letters, digits, hyphens.") }}
+      {{ field("PBX host / IP", "pbx_host", required=true, attrs={"maxlength": "255"}) }}
+      {{ field("AMI port", "pbx_port", "5038", type="number", required=true, attrs={"min": "1", "max": "65535"}) }}
+      {{ field("AMI username", "ami_username", required=true, attrs={"maxlength": "100", "autocomplete": "off"}) }}
+      {{ field("AMI password", "ami_password", type="password", required=true, attrs={"maxlength": "256", "autocomplete": "new-password"}) }}
+      {{ field("Fallback extension", "ai_fallback_extension", "0", required=true, attrs={"inputmode": "numeric", "maxlength": "15"}) }}
     </div>
     <div>
       <label for="f-ai_persona_prompt" class="mb-1.5 block text-sm font-medium text-slate-300">Persona &amp; instructions</label>

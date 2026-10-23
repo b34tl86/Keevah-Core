@@ -4,10 +4,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   const form = document.getElementById("login-form");
   const errorBox = document.getElementById("login-error");
   const submit = document.getElementById("login-submit");
-  const next = NG.safeNext(new URLSearchParams(window.location.search).get("next"));
+  const params = new URLSearchParams(window.location.search);
+  const next = NG.safeNext(params.get("next"));
 
-  // A still-valid refresh token means the access token merely expired: skip the form.
-  if (NG.getCookie("csrf_token") && (await NG.refreshSession())) {
+  // Bounced here from a page (?next=): the access token may merely have expired, so try the
+  // refresh token before showing the form. Not after an explicit sign-out (no ?next=).
+  if (params.has("next") && (await NG.refreshSession())) {
     window.location.replace(next);
     return;
   }
