@@ -25,6 +25,7 @@ class TenantCreate(BaseModel):
     ami_password: AmiSecret
     ai_persona_prompt: Prompt
     ai_voice: VoiceName = "Aoede"
+    noise_reduction: bool = True
     ai_fallback_extension: Extension
     department_extensions: Departments = Field(default_factory=dict)
 
@@ -60,6 +61,7 @@ class TenantUpdate(BaseModel):
     ami_password: AmiSecret | None = None
     ai_persona_prompt: Prompt | None = None
     ai_voice: VoiceName | None = None
+    noise_reduction: bool | None = None
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
 
@@ -95,6 +97,7 @@ class TenantOut(BaseModel):
     ami_username: str
     ai_persona_prompt: str
     ai_voice: str = "Aoede"
+    noise_reduction: bool = True
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 

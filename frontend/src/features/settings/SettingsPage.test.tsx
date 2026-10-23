@@ -162,6 +162,7 @@ describe("SettingsPage: saving", () => {
       ami_username: "aiuser",
       ai_persona_prompt: "You are the receptionist for Acme Corp.",
       ai_voice: "Aoede",
+      noise_reduction: true,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -174,6 +175,19 @@ describe("SettingsPage: saving", () => {
     });
     for (const key of ["name", "subdomain", "is_active", "ami_password", "smtp_password"])
       expect(puts[0]).not.toHaveProperty(key);
+  });
+
+  it("lets an admin switch background-noise reduction off and saves it", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("checkbox", { name: "Reduce background noise on callers' audio" });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ noise_reduction: false });
   });
 
   it("sends a typed password, then clears the field after saving", async () => {

@@ -5,6 +5,7 @@ import math
 import struct
 from datetime import datetime
 
+import numpy as np
 import pytest
 
 from backend.schemas.call_log import CallLogIngest
@@ -177,6 +178,8 @@ async def test_caller_audio_upsampled_and_forwarded_then_abandoned():
     bridge = FakeBridge()
     backend = FakeBackend()
     session, reader, _ = build(bridge, backend=backend)
+    # Frame-for-frame forwarding; noise reduction regroups audio into 16 ms blocks (tested separately).
+    session.ctx.config["noise_reduction"] = False
     for _ in range(3):
         reader.feed_data(encode_frame(KIND_AUDIO, b"\x00\x01" * 160))
     hang_up(reader)
@@ -561,3 +564,24 @@ async def test_missing_caller_id_recorded_as_unknown(caller_id):
     session.ctx.caller_id = caller_id
     hang_up(reader)
     assert (await asyncio.wait_for(session.run(), 3))["caller_id"] == "unknown"
+
+
+async def _gemini_hears(noise: bytes, noise_reduction: bool | None) -> np.ndarray:
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    if noise_reduction is not None:
+        session.ctx.config["noise_reduction"] = noise_reduction
+    for i in range(0, len(noise), 320):
+        reader.feed_data(encode_frame(KIND_AUDIO, noise[i:i + 320]))
+    hang_up(reader)
+    await asyncio.wait_for(session.run(), 5)
+    return np.frombuffer(b"".join(bridge.sent_audio), "<i2").astype(np.float64)
+
+
+async def test_background_noise_is_turned_down_before_gemini_hears_it():
+    noise = np.random.default_rng(0).normal(0, 800, 8000 * 3).astype("<i2").tobytes()
+    on = await _gemini_hears(noise, None)  # on unless the organisation turns it off
+    off = await _gemini_hears(noise, False)
+    settled = slice(16000 * 2, None)  # after the first two seconds, at Gemini's 16 kHz
+    reduction_db = 20 * np.log10(np.sqrt(np.mean(on[settled] ** 2)) / np.sqrt(np.mean(off[settled] ** 2)))
+    assert reduction_db < -8

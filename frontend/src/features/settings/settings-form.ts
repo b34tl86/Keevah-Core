@@ -126,6 +126,7 @@ export function makeSchema(isSuper: boolean) {
         `Shorten the instructions to ${formatCount(PROMPT_MAX)} characters or fewer.`,
       ),
     ai_voice: z.enum(SUPPORTED_VOICES),
+    noise_reduction: z.boolean(),
     ai_fallback_extension: z
       .string()
       .trim()
@@ -168,6 +169,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ami_password: "",
     ai_persona_prompt: tenant.ai_persona_prompt,
     ai_voice: (tenant.ai_voice as SupportedVoice) || "Aoede",
+    noise_reduction: tenant.noise_reduction ?? true,
     ai_fallback_extension: tenant.ai_fallback_extension,
     notification_email: tenant.notification_email ?? "",
     email_trigger: tenant.email_trigger ?? "all",
@@ -201,6 +203,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     ami_username: values.ami_username.trim(),
     ai_persona_prompt: values.ai_persona_prompt,
     ai_voice: values.ai_voice,
+    noise_reduction: values.noise_reduction,
     ai_fallback_extension: values.ai_fallback_extension.trim(),
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
@@ -231,6 +234,7 @@ const DIRECT_FIELDS = [
   "ami_password",
   "ai_persona_prompt",
   "ai_voice",
+  "noise_reduction",
   "ai_fallback_extension",
   "notification_email",
   "email_trigger",
@@ -251,6 +255,7 @@ const FIELD_LABELS: Record<string, string> = {
   ami_password: "AMI password",
   ai_persona_prompt: "Persona & instructions",
   ai_voice: "Receptionist voice",
+  noise_reduction: "Reduce background noise",
   ai_fallback_extension: "Fallback extension",
   notification_email: "Notification email",
   email_trigger: "When to send email",

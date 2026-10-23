@@ -4,6 +4,7 @@ import { useWatch, type Control, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -62,6 +63,8 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           <FieldError id="ai-voice-error">{errors.ai_voice?.message}</FieldError>
         </Field>
 
+        <NoiseReductionField form={form} />
+
         <Field data-invalid={!!errors.ai_fallback_extension} className="max-w-xs">
           <FieldLabel htmlFor="ai-fallback">Fallback extension</FieldLabel>
           <Input
@@ -81,6 +84,30 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
         </Field>
       </FieldGroup>
     </SettingsSection>
+  );
+}
+
+function NoiseReductionField({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "noise_reduction" }) ?? true;
+  return (
+    <Field orientation="horizontal" className="items-start gap-3">
+      <Checkbox
+        id="noise-reduction"
+        className="mt-0.5"
+        checked={on}
+        aria-describedby="noise-reduction-description"
+        onCheckedChange={(checked) => form.setValue("noise_reduction", checked === true, { shouldDirty: true })}
+      />
+      <div className="grid gap-1">
+        <FieldLabel htmlFor="noise-reduction" className="cursor-pointer">
+          Reduce background noise on callers' audio
+        </FieldLabel>
+        <FieldDescription id="noise-reduction-description">
+          Recommended. Steady sounds like air conditioning or a hissy line are turned down before the receptionist
+          listens, so it understands callers better. Applies from the next call.
+        </FieldDescription>
+      </div>
+    </Field>
   );
 }
 

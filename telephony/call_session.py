@@ -24,6 +24,7 @@ from telephony.audio import (
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
+from telephony.noise import NoiseSuppressor
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +190,9 @@ class CallSession:
 
     async def _pump_inbound(self) -> None:
         resampler = Resampler(ASTERISK_RATE, GEMINI_INPUT_RATE)
+        # Steady background noise (air conditioning, line hiss) made Gemini mishear callers, even as other
+        # languages; turning it down helps. On unless the organisation switched it off.
+        denoiser = NoiseSuppressor() if self.ctx.config.get("noise_reduction", True) else None
         while True:
             try:
                 frame = await asyncio.wait_for(read_frame(self.reader), self.timing.read_timeout)
@@ -199,7 +203,11 @@ class CallSession:
                 return
             kind, payload = frame
             if kind == KIND_AUDIO:
-                await self.bridge.send_audio(resampler.convert(self._gate_echo(payload)))
+                audio = self._gate_echo(payload)
+                if denoiser is not None:
+                    audio = denoiser.process(audio)  # works in 16 ms blocks, so a frame can yield nothing yet
+                if audio:
+                    await self.bridge.send_audio(resampler.convert(audio))
             elif kind == KIND_ERROR:
                 log.error("Call %s: AudioSocket error frame %r", self.ctx.call_uuid, payload)
                 self._end_reason = self._end_reason or "caller_hangup"
