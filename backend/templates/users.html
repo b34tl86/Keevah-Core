@@ -55,8 +55,8 @@
 <dialog id="user-dialog" class="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-0 text-slate-100 backdrop:bg-black/60" aria-labelledby="user-dialog-title">
   <form id="user-form" class="space-y-4 p-6" novalidate>
     <h2 id="user-dialog-title" class="text-base font-semibold">Add user</h2>
-    {{ field("Full name", "full_name", required=true, attrs='maxlength="200" autocomplete="off"') }}
-    {{ field("Work email", "email", type="email", required=true, attrs='maxlength="254" autocomplete="off"') }}
+    {{ field("Full name", "full_name", required=true, attrs={"maxlength": "200", "autocomplete": "off"}) }}
+    {{ field("Work email", "email", type="email", required=true, attrs={"maxlength": "254", "autocomplete": "off"}) }}
     <div>
       <label for="f-role" class="mb-1.5 block text-sm font-medium text-slate-300">Role</label>
       <select id="f-role" name="role" class="block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400/40">
@@ -73,7 +73,7 @@
       </select>
     </div>
     {% endif %}
-    {{ field("Password", "password", type="password", attrs='autocomplete="new-password" maxlength="256"', hint="At least 12 characters with upper and lower case, a digit and a symbol. Leave blank when editing to keep the current password.") }}
+    {{ field("Password", "password", type="password", attrs={"autocomplete": "new-password", "maxlength": "256"}, hint="At least 12 characters with upper and lower case, a digit and a symbol. Leave blank when editing to keep the current password.") }}
     <p data-form-error role="alert" class="hidden rounded-md bg-rose-500/10 px-3 py-2 text-sm text-rose-300 ring-1 ring-rose-500/30"></p>
     <div class="flex justify-end gap-2 pt-2">
       <button type="button" data-close-dialog class="rounded-lg px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800">Cancel</button>

@@ -13,6 +13,11 @@ def test_login_page_renders_and_sets_csrf_cookie(client):
     assert resp.cookies.get("csrf_token")
 
 
+def test_pages_declare_a_favicon_that_exists(client):
+    assert 'rel="icon" href="/static/favicon.svg"' in client.get("/login").text
+    assert client.get("/static/favicon.svg").status_code == 200
+
+
 def test_login_success_sets_httponly_strict_cookies(client, admin):
     resp = login(client, admin.email)
     assert resp.status_code == 200
