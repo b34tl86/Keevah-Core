@@ -1,0 +1,22 @@
+from telephony.gemini_audio_bridge import GeminiLiveBridge
+from telephony.server import build_service
+from telephony.service import TelephonyService
+from telephony.warm_transfer import AsteriskTransferer
+
+CONFIG = {"tenant_id": 1, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.",
+          "ai_fallback_extension": "100", "department_extensions": {"billing": "1001"}}
+
+
+def test_build_service_wires_real_components():
+    service = build_service()
+    assert isinstance(service, TelephonyService)
+    assert isinstance(service.transferer, AsteriskTransferer)
+    assert service.dead_letter_dir.name == "failed_ingest"
+
+
+def test_bridge_factory_builds_tenant_specific_session():
+    bridge = build_service().bridge_factory(CONFIG)
+    assert isinstance(bridge, GeminiLiveBridge)
+    assert "Acme" in bridge.system_instruction and "billing" in bridge.system_instruction
+    names = {d["name"] for d in bridge.tools[0]["function_declarations"]}
+    assert "request_warm_transfer" in names

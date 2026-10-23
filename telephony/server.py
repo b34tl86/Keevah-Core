@@ -1,0 +1,85 @@
+"""Telephony service entry point:  python -m telephony.server
+
+Listens (loopback only) for Asterisk:
+  FastAGI     FASTAGI_HOST:FASTAGI_PORT          call registration
+  AudioSocket AUDIOSOCKET_HOST:AUDIOSOCKET_PORT  bidirectional call audio
+"""
+import asyncio
+import logging
+import sys
+from contextlib import suppress
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from backend.config import Settings, settings
+from backend.services.ami_service import AmiClient
+from telephony.backend_client import BackendClient
+from telephony.gemini_audio_bridge import (
+    GeminiLiveBridge,
+    build_system_instruction,
+    build_tools,
+    gemini_connector,
+    synthesize_announcement,
+)
+from telephony.service import TelephonyService
+from telephony.summary import gemini_generator, summarize_call
+from telephony.warm_transfer import AsteriskTransferer
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+LOG_DIR = PROJECT_DIR / "logs"
+log = logging.getLogger("telephony")
+
+
+def build_service(cfg: Settings = settings) -> TelephonyService:
+    connector = gemini_connector(cfg.gemini_api_key)
+
+    def bridge_factory(config: dict) -> GeminiLiveBridge:
+        departments = config.get("department_extensions") or {}
+        return GeminiLiveBridge(
+            connector, cfg.gemini_live_model,
+            build_system_instruction(config["ai_persona_prompt"], config["tenant_name"], departments),
+            build_tools(departments),
+        )
+
+    async def synthesize(text: str) -> bytes:
+        return await synthesize_announcement(connector, cfg.gemini_live_model, text)
+
+    transferer = AsteriskTransferer(
+        lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
+        synthesize, Path(cfg.whisper_sound_dir),
+    )
+    generate = gemini_generator(cfg.gemini_api_key, cfg.gemini_summary_model)
+
+    async def summarizer(transcripts: list[dict], info: dict):
+        return await summarize_call(generate, transcripts, info)
+
+    return TelephonyService(
+        BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
+        dead_letter_dir=LOG_DIR / "failed_ingest",
+    )
+
+
+def configure_logging() -> None:
+    LOG_DIR.mkdir(exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    file_handler = RotatingFileHandler(LOG_DIR / "telephony.log", maxBytes=10_000_000, backupCount=5, encoding="utf-8")
+    console = logging.StreamHandler(sys.stderr)
+    for handler in (file_handler, console):
+        handler.setFormatter(fmt)
+    logging.basicConfig(level=logging.INFO, handlers=[file_handler, console])
+
+
+async def main() -> None:
+    configure_logging()
+    service = build_service()
+    servers = await service.start(settings.fastagi_host, settings.fastagi_port,
+                                  settings.audiosocket_host, settings.audiosocket_port)
+    log.info("FastAGI on %s:%s, AudioSocket on %s:%s, backend %s, model %s",
+             settings.fastagi_host, settings.fastagi_port, settings.audiosocket_host, settings.audiosocket_port,
+             settings.backend_url, settings.gemini_live_model)
+    await asyncio.gather(*(server.serve_forever() for server in servers))
+
+
+if __name__ == "__main__":
+    with suppress(KeyboardInterrupt):
+        asyncio.run(main())

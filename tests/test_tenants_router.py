@@ -76,6 +76,29 @@ def test_admin_cannot_update_other_tenant(admin_client, db):
     assert resp.status_code == 404
 
 
+def test_test_pbx_uses_decrypted_credentials(admin_client, db, tenant, monkeypatch):
+    from backend.routers import tenants as tenants_router
+    from backend.services.crypto import encrypt_value
+
+    tenant.pbx_host, tenant.ami_password_enc = "10.0.0.5", encrypt_value("real-ami-pass")
+    db.commit()
+    seen = {}
+
+    async def fake_check(host, port, username, secret, **_):
+        seen.update(host=host, port=port, username=username, secret=secret)
+        return True, "Connected and authenticated"
+
+    monkeypatch.setattr(tenants_router, "check_ami", fake_check)
+    resp = admin_client.post(f"/api/tenants/{tenant.id}/test-pbx", headers=H)
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True, "detail": "Connected and authenticated"}
+    assert seen == {"host": "10.0.0.5", "port": 5038, "username": "ami", "secret": "real-ami-pass"}
+
+
+def test_test_pbx_forbidden_for_viewer(viewer_client, tenant):
+    assert viewer_client.post(f"/api/tenants/{tenant.id}/test-pbx", headers=H).status_code == 403
+
+
 def test_deactivating_tenant_locks_out_its_users(super_admin_client, admin_client, tenant):
     assert admin_client.get("/auth/me").status_code == 200
     assert super_admin_client.delete(f"/api/tenants/{tenant.id}", headers=H).status_code == 204
