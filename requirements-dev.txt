@@ -2,3 +2,4 @@
 pytest>=8.0
 pytest-asyncio>=0.24
 freezegun>=1.5
+httpx2>=2.16  # starlette>=1.x TestClient transport
