@@ -193,6 +193,18 @@ async def test_synthesize_announcement_collects_audio_until_turn_complete():
     assert "Call from John at Acme." in json.dumps(turn, default=str)
 
 
+async def test_synthesize_announcement_returns_at_generation_complete():
+    """Native-audio models send turn_complete only after the audio's playback time; don't wait for it."""
+    class SlowTurnSession(FakeSession):
+        async def receive(self):  # like the SDK: keeps waiting until turn_complete, which comes much later
+            yield audio_msg(b"\x01\x00")
+            yield content_msg(generation_complete=True)
+            await asyncio.Event().wait()
+
+    pcm = await synthesize_announcement(connector_for(SlowTurnSession([])), "test-live-model", "Call from John.", timeout=1)
+    assert pcm == b"\x01\x00"
+
+
 async def test_summarize_call_parses_structured_output():
     async def generate(prompt: str) -> str:
         assert "Hi, I need my invoice" in prompt
