@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import struct
 from datetime import datetime
 
@@ -197,6 +198,51 @@ async def test_model_audio_paced_into_320_byte_frames():
     frames = writer.frames()
     assert frames and all(kind == KIND_AUDIO and len(p) == 320 for kind, p in frames)
     assert 2 <= len(frames) <= 4
+
+
+def tone(dbfs: float, ms: int = 20, rate: int = 8000) -> bytes:
+    amplitude = 32767 * 10 ** (dbfs / 20) * (2 ** 0.5)
+    n = rate * ms // 1000
+    return struct.pack(f"<{n}h", *(int(amplitude * math.sin(2 * math.pi * 440 * i / rate)) for i in range(n)))
+
+
+async def _talk_over_ai(caller_dbfs: float) -> FakeBridge:
+    """AI speaks a loud passage while the caller line carries audio at `caller_dbfs`."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.audio_out.put_nowait(tone(-20, ms=600, rate=24000))  # AI voice, 0.6 s
+    await asyncio.sleep(0.05)  # playback has started
+    for _ in range(10):
+        reader.feed_data(encode_frame(KIND_AUDIO, tone(caller_dbfs)))
+        await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+    return bridge
+
+
+async def test_echo_of_the_ai_voice_is_not_sent_to_gemini():
+    """Headset/speakerphone leak (~15 dB below the AI) made the AI interrupt and answer itself."""
+    bridge = await _talk_over_ai(caller_dbfs=-36)
+    assert bridge.sent_audio and all(not any(chunk) for chunk in bridge.sent_audio)
+
+
+async def test_caller_speaking_over_the_ai_still_barges_in():
+    bridge = await _talk_over_ai(caller_dbfs=-18)
+    assert sum(1 for chunk in bridge.sent_audio if any(chunk)) >= 8
+
+
+async def test_quiet_caller_audio_passes_when_the_ai_is_silent():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    for _ in range(5):
+        reader.feed_data(encode_frame(KIND_AUDIO, tone(-40)))
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+    assert all(any(chunk) for chunk in bridge.sent_audio)
 
 
 async def test_barge_in_drops_queued_playback():
