@@ -5,9 +5,10 @@ to the running telephony service, so the real call flow runs end to end (Gemini,
 transcript, summary). Warm transfers can't ring a real phone here, so the AI will report that nobody
 answered and offer to take a message.
 
-Usage (backend + telephony running via scripts/run.ps1):
-    python -m scripts.mic_call [--tenant 1]
-Needs `pip install sounddevice` (included in requirements-dev.txt). Use a headset to avoid echo.
+Usage (backend + telephony running via scripts/run.sh or scripts/run.ps1):
+    python -m scripts.mic_call [--tenant 1] [--echo-guard auto|on|off]
+Needs `pip install sounddevice` (included in requirements-dev.txt). Headphones give the most realistic
+call; on laptop speakers the mic is muted while the receptionist speaks (see EchoGuard).
 """
 import argparse
 import asyncio
@@ -24,6 +25,35 @@ from telephony.audiosocket import KIND_AUDIO, KIND_HANGUP, KIND_UUID, encode_fra
 TEST_TRUNK = "mic-test"
 TEST_CHANNEL = "Local/mic-test@keevah-mic"
 _SET_VARIABLE = re.compile(r'^SET VARIABLE (\w+) "(.*)"$')
+# Speaker-to-mic delay measured on a MacBook Air is ~0.1 s; the rest covers the room's echo.
+ECHO_TAIL = 0.35
+
+
+class EchoGuard:
+    """Sends silence instead of the mic while Keevah is audible, plus a short tail.
+
+    Laptop speakers feed Keevah's voice straight back into the built-in mic. Gemini takes that as the
+    caller talking over it: it stops mid-sentence, transcribes the echo as random words ("Ciao", "R")
+    and starts its answer again. Phones and headsets cancel this echo themselves. The trade-off: with
+    the guard on you can't interrupt Keevah while it's speaking.
+    """
+
+    def __init__(self, tail: float = ECHO_TAIL) -> None:
+        self.tail = tail
+        self._audible_until = 0.0
+
+    def played(self, has_audio: bool, now: float) -> None:
+        if has_audio:
+            self._audible_until = now + self.tail
+
+    def filter(self, frame: bytes, now: float) -> bytes:
+        return bytes(len(frame)) if now < self._audible_until else frame
+
+
+def uses_speakers(output_device: str) -> bool:
+    """Built-in speakers (echo) as opposed to headphones or a headset (no echo)."""
+    name = output_device.lower()
+    return "speaker" in name or "built-in output" in name
 
 
 async def register_call(host: str, port: int, *, tenant_id: int, trunk: str, caller_id: str) -> str | None:
@@ -92,11 +122,13 @@ def _offer(queue: asyncio.Queue, frame: bytes) -> None:
 class HeadsetAudio:
     """Default input/output device, converted to and from 8 kHz phone audio."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, mic_frames: asyncio.Queue) -> None:
+    def __init__(self, loop: asyncio.AbstractEventLoop, mic_frames: asyncio.Queue,
+                 echo_guard: EchoGuard | None = None) -> None:
         import sounddevice as sd
 
         in_rate = int(sd.query_devices(kind="input")["default_samplerate"])
         out_rate = int(sd.query_devices(kind="output")["default_samplerate"])
+        self._echo_guard = echo_guard
         self._to_phone = Resampler(in_rate, ASTERISK_RATE)
         self._from_phone = Resampler(ASTERISK_RATE, out_rate)
         self._loop, self._mic_frames = loop, mic_frames
@@ -113,6 +145,8 @@ class HeadsetAudio:
         while len(self._pending) >= FRAME_BYTES:
             frame = bytes(self._pending[:FRAME_BYTES])
             del self._pending[:FRAME_BYTES]
+            if self._echo_guard is not None:
+                frame = self._echo_guard.filter(frame, time.monotonic())
             self._loop.call_soon_threadsafe(_offer, self._mic_frames, frame)
 
     def _on_speaker(self, outdata, _frames, _time, _status) -> None:
@@ -120,6 +154,8 @@ class HeadsetAudio:
         with self._lock:
             chunk = bytes(self._speaker[:need])
             del self._speaker[:need]
+        if self._echo_guard is not None:
+            self._echo_guard.played(bool(chunk), time.monotonic())
         outdata[:] = chunk.ljust(need, b"\x00")
 
     def play(self, pcm_8k: bytes) -> None:
@@ -138,14 +174,18 @@ class HeadsetAudio:
             stream.close()
 
 
-async def _run(tenant_id: int, caller_id: str) -> int:
+async def _run(tenant_id: int, caller_id: str, echo_guard_mode: str = "auto") -> int:
+    import sounddevice as sd
+
     from backend.config import settings
 
+    output_device = sd.query_devices(kind="output")["name"]
+    guard_on = echo_guard_mode == "on" or (echo_guard_mode == "auto" and uses_speakers(output_device))
     try:
         call_uuid = await register_call(settings.fastagi_host, settings.fastagi_port,
                                         tenant_id=tenant_id, trunk=TEST_TRUNK, caller_id=caller_id)
     except OSError:
-        print("Can't reach the telephony service. Start it first: scripts\\run.ps1", file=sys.stderr)
+        print("Can't reach the telephony service. Start it first: ./scripts/run.sh", file=sys.stderr)
         return 1
     if not call_uuid:
         print(f"The telephony service refused the call. Does organisation {tenant_id} exist and is it active?",
@@ -158,10 +198,14 @@ async def _run(tenant_id: int, caller_id: str) -> int:
     # Enter hangs up; a daemon thread so a call the AI ends doesn't wait for a key press.
     threading.Thread(target=lambda: (sys.stdin.readline(), loop.call_soon_threadsafe(stop.set)), daemon=True).start()
 
-    print("Connected. Speak into your headset; the receptionist will greet you.")
+    print("Connected. The receptionist will greet you.")
+    if guard_on:
+        print(f"Playing through {output_device}: your mic is muted while Keevah speaks, so its own voice doesn't")
+        print("reach it as an interruption. Wait for it to finish before you talk. With headphones you can")
+        print("interrupt it like on a real phone (or force this with --echo-guard on/off).")
     print(f"Watch it live on the dashboard: {settings.backend_url}/")
     print("Press Enter to hang up.\n")
-    with HeadsetAudio(loop, mic_frames) as audio:
+    with HeadsetAudio(loop, mic_frames, EchoGuard() if guard_on else None) as audio:
         ended_by = await stream_call(settings.audiosocket_host, settings.audiosocket_port, call_uuid,
                                      mic_frames, audio.play, stop)
     print(f"Call ended by {ended_by}. The transcript and AI summary appear under Call logs in a few seconds.")
@@ -172,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tenant", type=int, default=1, help="organisation ID from the dashboard (default 1)")
     parser.add_argument("--caller-id", default="mic-test", help="caller number shown in the dashboard")
+    parser.add_argument("--echo-guard", choices=["auto", "on", "off"], default="auto",
+                        help="mute the mic while Keevah speaks (auto: only when playing through laptop speakers)")
     args = parser.parse_args(argv)
     try:
         import sounddevice  # noqa: F401
@@ -179,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Install the audio package first:  pip install sounddevice", file=sys.stderr)
         return 1
     try:
-        return asyncio.run(_run(args.tenant, args.caller_id))
+        return asyncio.run(_run(args.tenant, args.caller_id, args.echo_guard))
     except KeyboardInterrupt:
         print("\nHung up.")
         return 0
