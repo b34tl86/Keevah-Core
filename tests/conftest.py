@@ -11,6 +11,7 @@ os.environ.setdefault("DB_ENCRYPT_KEY", Fernet.generate_key().decode())
 os.environ.setdefault("INTERNAL_API_SECRET", "test-internal-secret-123")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("ENVIRONMENT", "development")
+os.environ.setdefault("INTERNAL_ALLOWED_CLIENTS", '["127.0.0.1", "::1", "testclient"]')
 
 import pytest  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
@@ -134,6 +135,25 @@ def authenticate(client, user):
     set_cookie(client, "access_token", create_access_token({"sub": str(user.id), "ver": user.session_version}))
     set_cookie(client, "csrf_token", "test-csrf-token")
     return client
+
+
+def make_call_log(db, tenant, **overrides):
+    from datetime import datetime
+
+    from backend.models import CallLog, Disposition
+
+    fields = {
+        "caller_id": "+15550001111", "caller_name": "John Smith", "caller_company": "Globex",
+        "reference_number": "INV-1001", "intent_detected": "billing_inquiry",
+        "disposition": Disposition.completed, "duration_seconds": 90,
+        "started_at": datetime(2026, 10, 20, 9, 30), "ai_summary": "Asked about an invoice.",
+        **overrides,
+    }
+    log = CallLog(tenant_id=tenant.id, **fields)
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return log
 
 
 @pytest.fixture

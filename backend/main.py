@@ -12,7 +12,7 @@ from backend.dependencies import LoginRedirect
 from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
-from backend.routers import auth, tenants, users
+from backend.routers import auth, call_logs, internal, tenants, users
 from backend.web import STATIC_DIR
 
 
@@ -45,6 +45,8 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(tenants.router)
     app.include_router(users.router)
+    app.include_router(call_logs.router)
+    app.include_router(internal.router)
     return app
 
 
