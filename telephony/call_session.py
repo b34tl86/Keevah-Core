@@ -1,0 +1,389 @@
+"""One phone call: AudioSocket audio <-> Gemini Live, tool handling, warm transfer, and the final call record."""
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Protocol
+
+from telephony.audio import ASTERISK_RATE, FRAME_BYTES, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE, Resampler
+from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
+from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
+
+log = logging.getLogger(__name__)
+
+Summarizer = Callable[[list[dict], dict], Awaitable[tuple[str | None, list[str]]]]
+
+
+class Transferer(Protocol):
+    async def prepare_whisper(self, call_uuid: str, text: str) -> str | None: ...
+    async def redirect(self, channel: str, extension: str, whisper: str | None) -> bool: ...
+
+
+class Backend(Protocol):
+    async def post_live(self, update: dict) -> None: ...
+    async def ingest(self, tenant_id: int, payload: dict) -> bool: ...
+
+
+@dataclass
+class CallContext:
+    call_uuid: str
+    tenant_id: int
+    caller_id: str
+    channel: str
+    config: dict  # backend TelephonyConfig
+    started_at: datetime  # naive UTC
+
+
+@dataclass(frozen=True)
+class Timing:
+    frame_interval: float = 0.02      # AudioSocket frame cadence (20 ms)
+    speech_start_timeout: float = 2.5  # how long to wait for the AI to start its hold message
+    drain_idle: float = 0.6           # silence that means the AI has finished speaking
+    drain_max: float = 8.0
+    max_call: float = 30 * 60
+    read_timeout: float = 30.0        # Asterisk sends audio every 20 ms; silence this long = dead socket
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _clean(value, max_len: int) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(str(value).split())[:max_len]
+    return text or None
+
+
+def build_whisper_text(info: dict, reason: str | None, urgent: bool) -> str:
+    who = info.get("caller_name") or "a caller"
+    if info.get("caller_company"):
+        who += f" from {info['caller_company']}"
+    about = reason or (info.get("intent") or "a general enquiry").replace("_", " ")
+    text = f"{'Urgent call. ' if urgent else ''}AI receptionist transferring {who}, regarding {about}."
+    if info.get("reference_number"):
+        text += f" Reference {info['reference_number']}."
+    return text
+
+
+class CallSession:
+    def __init__(self, ctx: CallContext, bridge, reader: asyncio.StreamReader, writer, backend: Backend,
+                 transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
+                 dead_letter_dir: Path | None = None) -> None:
+        self.ctx = ctx
+        self.bridge = bridge
+        self.reader = reader
+        self.writer = writer
+        self.backend = backend
+        self.transferer = transferer
+        self.summarizer = summarizer
+        self.timing = timing
+        self.dead_letter_dir = dead_letter_dir
+
+        self.info: dict[str, str] = {}
+        self.voicemail_message: str | None = None
+        self.callback_number: str | None = None
+        self.transferred_to: str | None = None
+        self.transfer_warm = False
+
+        self._end_reason: str | None = None
+        self._outbuf = bytearray()
+        self._last_model_audio = 0.0
+        self._tasks: list[asyncio.Task] = []
+        self._t0 = time.monotonic()
+
+    # ------------------------------------------------------------ lifecycle
+
+    async def run(self) -> dict:
+        self._t0 = time.monotonic()
+        await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
+        try:
+            await self.bridge.connect()
+        except Exception:
+            log.exception("Call %s: could not start the Gemini session", self.ctx.call_uuid)
+            self._end_reason = "connect_failed"
+        else:
+            await self._converse()
+
+        if self._end_reason in ("connect_failed", "bridge_closed"):
+            await self._fallback_transfer()
+        await self._teardown()
+        return await self._finish()
+
+    async def _converse(self) -> None:
+        await self._live(status="in_progress")
+        inbound = asyncio.create_task(self._pump_inbound(), name="inbound")
+        model_audio = asyncio.create_task(self._receive_model_audio(), name="model-audio")
+        tools = asyncio.create_task(self._handle_tools(), name="tools")
+        pacer = asyncio.create_task(self._pace_outbound(), name="pacer")
+        self._tasks = [inbound, model_audio, tools, pacer]
+        done, _ = await asyncio.wait([inbound, model_audio, tools], timeout=self.timing.max_call,
+                                     return_when=asyncio.FIRST_COMPLETED)
+        if not done:
+            log.warning("Call %s hit the maximum duration", self.ctx.call_uuid)
+            self._end_reason = "max_duration"
+        for task in done:
+            if task.exception() is not None:
+                log.error("Call %s: %s task failed", self.ctx.call_uuid, task.get_name(), exc_info=task.exception())
+                self._end_reason = self._end_reason or "error"
+
+    async def _teardown(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        with suppress(Exception):
+            await self.bridge.close()
+        self.writer.close()
+        with suppress(Exception):
+            await self.writer.wait_closed()
+
+    # ------------------------------------------------------------ audio
+
+    async def _pump_inbound(self) -> None:
+        resampler = Resampler(ASTERISK_RATE, GEMINI_INPUT_RATE)
+        while True:
+            try:
+                frame = await asyncio.wait_for(read_frame(self.reader), self.timing.read_timeout)
+            except TimeoutError:
+                frame = None
+            if frame is None or frame[0] == KIND_HANGUP:
+                self._end_reason = self._end_reason or "caller_hangup"
+                return
+            kind, payload = frame
+            if kind == KIND_AUDIO:
+                await self.bridge.send_audio(resampler.convert(payload))
+            elif kind == KIND_ERROR:
+                log.error("Call %s: AudioSocket error frame %r", self.ctx.call_uuid, payload)
+                self._end_reason = self._end_reason or "caller_hangup"
+                return
+            elif kind == KIND_DTMF:
+                log.info("Call %s: DTMF %r ignored", self.ctx.call_uuid, payload)
+
+    async def _receive_model_audio(self) -> None:
+        resampler = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE)
+        while True:
+            item = await self.bridge.recv_audio()
+            if item is None:
+                self._end_reason = self._end_reason or "bridge_closed"
+                return
+            if item is INTERRUPTED:
+                self._outbuf.clear()  # caller barged in: stop talking over them
+                continue
+            self._outbuf.extend(resampler.convert(item))
+            self._last_model_audio = time.monotonic()
+
+    async def _pace_outbound(self) -> None:
+        loop = asyncio.get_running_loop()
+        next_tick = loop.time()
+        partial_ticks = 0
+        while True:
+            next_tick += self.timing.frame_interval
+            delay = next_tick - loop.time()
+            if delay < -0.1:
+                next_tick, delay = loop.time(), 0.0  # fell behind: resync instead of bursting
+            await asyncio.sleep(max(0.0, delay))
+            if len(self._outbuf) >= FRAME_BYTES:
+                frame = bytes(self._outbuf[:FRAME_BYTES])
+                del self._outbuf[:FRAME_BYTES]
+                partial_ticks = 0
+            elif self._outbuf:
+                partial_ticks += 1
+                if partial_ticks < 2:
+                    continue  # more audio is probably on its way
+                frame = bytes(self._outbuf).ljust(FRAME_BYTES, b"\x00")
+                self._outbuf.clear()
+                partial_ticks = 0
+            else:
+                continue
+            try:
+                self.writer.write(encode_frame(KIND_AUDIO, frame))
+                await self.writer.drain()
+            except ConnectionError:
+                return
+
+    async def _drain(self, wait_for_speech: bool) -> None:
+        """Wait until the AI has finished what it is saying."""
+        start = time.monotonic()
+        if wait_for_speech:
+            while self._last_model_audio < start and time.monotonic() - start < self.timing.speech_start_timeout:
+                await asyncio.sleep(0.01)
+        while time.monotonic() - start < self.timing.drain_max:
+            if not self._outbuf and time.monotonic() - self._last_model_audio >= self.timing.drain_idle:
+                return
+            await asyncio.sleep(0.01)
+
+    # ------------------------------------------------------------ tools
+
+    async def _handle_tools(self) -> None:
+        handlers = {
+            "collect_caller_info": self._on_collect_info,
+            "request_warm_transfer": self._on_transfer,
+            "leave_voicemail_note": self._on_voicemail,
+            "end_call": self._on_end_call,
+        }
+        while True:
+            call = await self.bridge.get_tool_call()
+            if call is None:
+                return
+            handler = handlers.get(call.name)
+            if handler is None:
+                await self.bridge.send_tool_result(call, {"error": f"Unknown tool {call.name}"})
+                continue
+            try:
+                if await handler(call):
+                    return
+            except Exception:
+                log.exception("Call %s: tool %s failed", self.ctx.call_uuid, call.name)
+                with suppress(Exception):
+                    await self.bridge.send_tool_result(call, {"error": "The system could not complete that action."})
+
+    async def _on_collect_info(self, call: ToolCall) -> bool:
+        args = call.args
+        for key, limit in (("caller_name", 200), ("caller_company", 200), ("reference_number", 100)):
+            value = _clean(args.get(key), limit)
+            if value:
+                self.info[key] = value
+        intent = _clean(args.get("intent"), 50)
+        if intent:
+            self.info["intent"] = intent if intent in INTENTS else "other"
+        await self.bridge.send_tool_result(call, {"recorded": True})
+        await self._live(caller_name=self.info.get("caller_name"), caller_company=self.info.get("caller_company"),
+                         intent=self.info.get("intent"))
+        return False
+
+    async def _on_voicemail(self, call: ToolCall) -> bool:
+        self.voicemail_message = _clean(call.args.get("message"), 20000)
+        self.callback_number = _clean(call.args.get("callback_number"), 64)
+        await self.bridge.send_tool_result(call, {
+            "saved": True,
+            "next_step": "Tell the caller their message will be passed on, say goodbye, then call end_call.",
+        })
+        await self._live(status="voicemail")
+        return False
+
+    async def _on_end_call(self, call: ToolCall) -> bool:
+        await self.bridge.send_tool_result(call, {"ok": True})
+        await self._live(status="ending")
+        await self._drain(wait_for_speech=False)  # let the goodbye finish playing
+        self._end_reason = "end_call"
+        return True
+
+    async def _on_transfer(self, call: ToolCall) -> bool:
+        departments: dict[str, str] = self.ctx.config.get("department_extensions") or {}
+        department = _clean(call.args.get("department"), 50)
+        extension = departments.get(department or "")
+        if not extension:
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": f"Unknown department. Available: {', '.join(sorted(departments)) or 'none'}.",
+            })
+            return False
+
+        reason = _clean(call.args.get("reason"), 200)
+        whisper = asyncio.create_task(self.transferer.prepare_whisper(
+            self.ctx.call_uuid, build_whisper_text(self.info, reason, call.args.get("urgency") == "urgent")))
+        await self.bridge.send_tool_result(call, {
+            "transferring": True,
+            "instructions": "Tell the caller in one short sentence that you are connecting them now, then stop speaking.",
+        })
+        await self._live(status="transferring", department=department)
+        await self._drain(wait_for_speech=True)
+        try:
+            whisper_file = await whisper
+        except Exception:
+            log.exception("Call %s: whisper synthesis failed; transferring without it", self.ctx.call_uuid)
+            whisper_file = None
+
+        if await self.transferer.redirect(self.ctx.channel, extension, whisper_file):
+            self.transferred_to = extension
+            self.transfer_warm = True
+            self._end_reason = "transferred"
+            return True
+
+        await self._live(status="in_progress")
+        await self.bridge.notify(
+            f"[System notice: the transfer to {department} could not be completed because nobody is available "
+            "right now. Apologise briefly and offer to take a message.]"
+        )
+        return False
+
+    async def _fallback_transfer(self) -> None:
+        extension = self.ctx.config.get("ai_fallback_extension")
+        if not extension:
+            return
+        try:
+            if await self.transferer.redirect(self.ctx.channel, extension, None):
+                self.transferred_to = extension
+                self.transfer_warm = False
+                log.warning("Call %s sent to fallback extension %s", self.ctx.call_uuid, extension)
+        except Exception:
+            log.exception("Call %s: fallback transfer failed", self.ctx.call_uuid)
+
+    # ------------------------------------------------------------ reporting
+
+    def _caller_id(self) -> str:
+        raw = (self.ctx.caller_id or "").strip()
+        return raw[:64] if raw and raw.lower() != "unknown" else "unknown"
+
+    async def _live(self, **fields) -> None:
+        update = {k: v for k, v in fields.items() if v is not None}
+        await self.backend.post_live({"call_uuid": self.ctx.call_uuid, "tenant_id": self.ctx.tenant_id, **update})
+
+    def _disposition(self, transcripts: list[dict]) -> str:
+        if self.transferred_to:
+            return "transferred"
+        if self.voicemail_message:
+            return "voicemail"
+        if self.info or any(t["speaker"] == "caller" for t in transcripts):
+            return "completed"
+        return "abandoned"
+
+    async def _finish(self) -> dict:
+        duration = int(time.monotonic() - self._t0)
+        transcripts = [
+            {"speaker": t["speaker"], "text": t["text"][:10000], "timestamp_ms": max(0, int(t["timestamp_ms"]))}
+            for t in (getattr(self.bridge, "transcripts", None) or [])[:5000]
+        ]
+        try:
+            summary, action_items = await self.summarizer(transcripts, self.info)
+        except Exception:
+            log.exception("Call %s: summarizer failed", self.ctx.call_uuid)
+            summary, action_items = None, []
+
+        payload = {
+            "call_uuid": self.ctx.call_uuid,
+            "caller_id": self._caller_id(),
+            "caller_name": self.info.get("caller_name"),
+            "caller_company": self.info.get("caller_company"),
+            "reference_number": self.info.get("reference_number"),
+            "intent_detected": self.info.get("intent"),
+            "disposition": self._disposition(transcripts),
+            "duration_seconds": duration,
+            "started_at": self.ctx.started_at.isoformat(),
+            "ended_at": _utcnow().isoformat(),
+            "transferred_to_extension": self.transferred_to,
+            "transfer_warm": self.transfer_warm,
+            "ai_summary": summary,
+            "action_items": action_items or None,
+            "callback_number": self.callback_number,
+            "voicemail_message": self.voicemail_message,
+            "transcripts": transcripts,
+        }
+        if not await self.backend.ingest(self.ctx.tenant_id, payload):
+            self._dead_letter(payload)
+        log.info("Call %s finished: %s after %ss (%s)", self.ctx.call_uuid, payload["disposition"], duration, self._end_reason)
+        return payload
+
+    def _dead_letter(self, payload: dict) -> None:
+        if self.dead_letter_dir is None:
+            log.error("Call %s record could not be stored and was lost", self.ctx.call_uuid)
+            return
+        self.dead_letter_dir.mkdir(parents=True, exist_ok=True)
+        path = self.dead_letter_dir / f"{self.ctx.call_uuid}.json"
+        path.write_text(json.dumps({"tenant_id": self.ctx.tenant_id, "payload": payload}, indent=2), encoding="utf-8")
+        log.error("Call %s record saved to %s for replay", self.ctx.call_uuid, path)

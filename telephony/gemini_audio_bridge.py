@@ -201,6 +201,12 @@ class GeminiLiveBridge:
             function_responses=[types.FunctionResponse(id=call.id, name=call.name, response=result)]
         )
 
+    async def notify(self, text: str) -> None:
+        """Inject a system notice as a text turn (e.g. a failed transfer) so the model reacts to it."""
+        if self.closed:
+            return
+        await self._session.send_client_content(turns={"role": "user", "parts": [{"text": text}]}, turn_complete=True)
+
     async def wait_closed(self) -> None:
         await self._closed.wait()
 

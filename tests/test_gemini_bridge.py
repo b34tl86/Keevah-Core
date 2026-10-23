@@ -135,6 +135,14 @@ async def test_transcription_fragments_merge_by_speaker():
     assert all(isinstance(t["timestamp_ms"], int) and t["timestamp_ms"] >= 0 for t in bridge.transcripts)
 
 
+async def test_notify_sends_a_text_turn():
+    session = FakeSession([])
+    bridge = await make_bridge(session)
+    await bridge.notify("[System: transfer failed]")
+    assert "[System: transfer failed]" in json.dumps(session.client_content[-1])
+    await bridge.close()
+
+
 async def test_server_ending_session_drains_queues():
     bridge = await make_bridge(FakeSession([], end_when_exhausted=True))
     assert await bridge.recv_audio() is None

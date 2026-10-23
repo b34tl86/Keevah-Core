@@ -1,0 +1,58 @@
+"""HTTP client for the backend's /internal API (loopback only, shared-secret authenticated)."""
+import asyncio
+import logging
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+
+class BackendClient:
+    def __init__(self, base_url: str, secret: str, *, http: httpx.AsyncClient | None = None,
+                 retries: int = 4, backoff: float = 0.5) -> None:
+        self._http = http or httpx.AsyncClient(base_url=base_url, timeout=httpx.Timeout(5.0))
+        self._headers = {"X-Internal-Secret": secret}
+        self._retries = retries
+        self._backoff = backoff
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def get_config(self, tenant_id: int) -> dict | None:
+        try:
+            resp = await self._http.get(f"/internal/config/{tenant_id}", headers=self._headers)
+        except httpx.HTTPError:
+            log.exception("Backend unreachable fetching config for tenant %s", tenant_id)
+            return None
+        if resp.status_code != 200:
+            log.error("No telephony config for tenant %s (HTTP %s)", tenant_id, resp.status_code)
+            return None
+        return resp.json()
+
+    async def post_live(self, update: dict) -> None:
+        """Dashboard live-state update. Best effort: never let it disturb the call."""
+        try:
+            resp = await self._http.post("/internal/calls/live", json=update, headers=self._headers, timeout=2.0)
+            if resp.status_code >= 400:
+                log.warning("Live update rejected (HTTP %s): %s", resp.status_code, resp.text[:200])
+        except httpx.HTTPError:
+            log.warning("Live update not delivered", exc_info=True)
+
+    async def ingest(self, tenant_id: int, payload: dict) -> bool:
+        for attempt in range(1, self._retries + 1):
+            try:
+                resp = await self._http.post(
+                    "/internal/calls/ingest", params={"tenant_id": tenant_id}, json=payload, headers=self._headers
+                )
+            except httpx.HTTPError:
+                log.warning("Ingest attempt %d/%d failed", attempt, self._retries, exc_info=True)
+            else:
+                if resp.status_code < 300:
+                    return True
+                if resp.status_code < 500:
+                    log.error("Ingest rejected (HTTP %s): %s", resp.status_code, resp.text[:500])
+                    return False
+                log.warning("Ingest attempt %d/%d got HTTP %s", attempt, self._retries, resp.status_code)
+            if attempt < self._retries:
+                await asyncio.sleep(self._backoff * 2 ** (attempt - 1))
+        return False
