@@ -171,8 +171,8 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | Variable | Purpose |
 |---|---|
 | `GEMINI_API_KEY` | Google Gemini API key |
-| `GEMINI_LIVE_MODEL` | Live (voice) model. The default `gemini-2.0-flash-live-001` may be retired, so set a current Live model from Google's model list. |
-| `GEMINI_SUMMARY_MODEL` | Model for post-call summaries (default `gemini-2.0-flash`) |
+| `GEMINI_LIVE_MODEL` | Live (voice) model (default `gemini-3.8-live`). Google retires models: after setting up, run **System → Check Gemini models** in the dashboard. |
+| `GEMINI_SUMMARY_MODEL` | Model for post-call summaries (default `gemini-3.5-flash`) |
 | `JWT_SECRET_KEY` | ≥ 32 random characters; signs session tokens |
 | `DB_ENCRYPT_KEY` | Fernet key for transcripts, summaries, action items, voicemail text and PBX passwords |
 | `INTERNAL_API_SECRET` | ≥ 16 characters; shared by the telephony service and the backend's `/internal` API |

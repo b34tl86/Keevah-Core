@@ -22,7 +22,9 @@ def test_settings_loads_required_fields(monkeypatch):
     s = Settings(_env_file=None)
     assert s.gemini_api_key == "test-key"
     assert s.environment == "development"
-    assert s.gemini_live_model == "gemini-2.0-flash-live-001"
+    # Models a new install can use today; the old gemini-2.0 defaults are retired (verified 2026-10-23).
+    assert s.gemini_live_model == "gemini-3.8-live"
+    assert s.gemini_summary_model == "gemini-3.5-flash"
     assert s.is_production is False
 
 

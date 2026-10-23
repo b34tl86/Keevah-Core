@@ -8,8 +8,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     gemini_api_key: str
-    gemini_live_model: str = "gemini-2.0-flash-live-001"
-    gemini_summary_model: str = "gemini-2.0-flash"
+    # Google retires models; the System page's "Check Gemini models" confirms these still work.
+    gemini_live_model: str = "gemini-3.8-live"
+    gemini_summary_model: str = "gemini-3.5-flash"
 
     jwt_secret_key: str = Field(min_length=32)
     db_encrypt_key: str
