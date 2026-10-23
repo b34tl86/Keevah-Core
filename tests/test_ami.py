@@ -11,8 +11,9 @@ from telephony.warm_transfer import AsteriskTransferer
 class FakeAmi:
     """Speaks enough AMI to exercise the client: banner, Login, Ping, Setvar, Redirect, Logoff."""
 
-    def __init__(self, username="nextgen", secret="ami-pass", banner="Asterisk Call Manager/7.0.3", fail=()):
+    def __init__(self, username="nextgen", secret="ami-pass", banner="Asterisk Call Manager/7.0.3", fail=(), delays=None):
         self.username, self.secret, self.banner, self.fail = username, secret, banner, set(fail)
+        self.delays = delays or {}
         self.actions: list[dict] = []
         self.server = None
 
@@ -37,6 +38,7 @@ class FakeAmi:
                     break
                 self.actions.append(msg)
                 action, aid = msg.get("Action"), msg.get("ActionID", "")
+                await asyncio.sleep(self.delays.get(action, 0))  # e.g. a synchronous Originate ringing
                 # An unsolicited event first: the client must skip it.
                 writer.write(b"Event: FullyBooted\r\nPrivilege: system,all\r\n\r\n")
                 if action == "Login":
@@ -116,33 +118,76 @@ async def test_action_refuses_header_injection(ami):
     assert not any(a.get("Action") == "Originate" for a in ami.actions)
 
 
-def transferer_for(ami, tmp_path, synthesize=None):
+def transferer_for(ami, tmp_path, synthesize=None, client_timeout=5.0, ring_timeout=25):
     async def default_synth(text):
         return b"\x10\x00" * 7200  # 0.3 s at 24 kHz
 
     return AsteriskTransferer(
-        lambda: AmiClient("127.0.0.1", ami.port, "nextgen", "ami-pass"),
-        synthesize or default_synth, Path(tmp_path),
+        lambda: AmiClient("127.0.0.1", ami.port, "nextgen", "ami-pass", timeout=client_timeout),
+        synthesize or default_synth, Path(tmp_path), ring_timeout=ring_timeout,
     )
 
 
-async def test_redirect_sets_whisper_then_redirects_to_transfer_context(ami, tmp_path):
-    transferer = transferer_for(ami, tmp_path)
-    assert await transferer.redirect("PJSIP/acme-0001", "1001", "/sounds/ai-whisper/abc") is True
-    setvar, redirect = [a for a in ami.actions if a["Action"] in ("Setvar", "Redirect")]
-    assert (setvar["Channel"], setvar["Variable"], setvar["Value"]) == ("PJSIP/acme-0001", "AI_WHISPER", "/sounds/ai-whisper/abc")
-    assert (redirect["Channel"], redirect["Context"], redirect["Exten"], redirect["Priority"]) == ("PJSIP/acme-0001", "ai-transfer", "1001", "1")
+async def test_connect_agent_originates_agent_leg_and_reports_answer(ami, tmp_path):
+    answered = []
+    ok = await transferer_for(ami, tmp_path).connect_agent(
+        "PJSIP/acme-pbx-0001", "acme-pbx", "1001", "/sounds/ai-whisper/abc", "John Doe", lambda: answered.append(True))
+    assert ok is True and answered == [True]
+    (originate,) = [a for a in ami.actions if a["Action"] == "Originate"]
+    assert originate["Channel"] == "PJSIP/1001@acme-pbx"
+    assert (originate["Context"], originate["Exten"], originate["Priority"]) == ("ai-agent-leg", "s", "1")
+    assert originate["Timeout"] == "25000"
+    assert originate["Variable"] == "AI_WHISPER=/sounds/ai-whisper/abc,AI_CALLER_CHANNEL=PJSIP/acme-pbx-0001"
+    assert "John Doe" in originate["CallerID"]
+    assert originate.get("Async", "false").lower() != "true"  # synchronous: the reply means "agent answered"
+
+
+async def test_connect_agent_waits_longer_than_the_normal_ami_timeout(tmp_path):
+    server = FakeAmi(delays={"Originate": 0.3})  # agent takes a while to pick up
+    server.port = await server.start()
+    transferer = transferer_for(server, tmp_path, client_timeout=0.1, ring_timeout=1)
+    assert await transferer.connect_agent("PJSIP/a-1", "acme-pbx", "1001", None, "x", lambda: None) is True
+    await server.stop()
+
+
+async def test_connect_agent_no_answer(tmp_path):
+    server = FakeAmi(fail={"Originate"})
+    server.port = await server.start()
+    answered = []
+    ok = await transferer_for(server, tmp_path).connect_agent("PJSIP/a-1", "acme-pbx", "1001", None, "x", lambda: answered.append(1))
+    assert ok is False and answered == []
+    await server.stop()
+
+
+@pytest.mark.parametrize("channel,trunk", [("", "acme-pbx"), ("PJSIP/a-1,EVIL=1", "acme-pbx"), ("PJSIP/a-1", "acme pbx")])
+async def test_connect_agent_refuses_unsafe_or_missing_values(ami, tmp_path, channel, trunk):
+    assert await transferer_for(ami, tmp_path).connect_agent(channel, trunk, "1001", None, "x", lambda: None) is False
+    assert not any(a["Action"] == "Originate" for a in ami.actions)
+
+
+async def test_blind_redirect_goes_to_fallback_context(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).redirect("PJSIP/acme-0001", "100") is True
+    (redirect,) = [a for a in ami.actions if a["Action"] == "Redirect"]
+    assert (redirect["Channel"], redirect["Context"], redirect["Exten"], redirect["Priority"]) == ("PJSIP/acme-0001", "ai-transfer", "100", "1")
 
 
 async def test_redirect_failure_returns_false(tmp_path):
     server = FakeAmi(fail={"Redirect"})
     server.port = await server.start()
-    assert await transferer_for(server, tmp_path).redirect("PJSIP/acme-0001", "1001", None) is False
+    assert await transferer_for(server, tmp_path).redirect("PJSIP/acme-0001", "1001") is False
     await server.stop()
 
 
 async def test_redirect_without_channel_is_refused(ami, tmp_path):
-    assert await transferer_for(ami, tmp_path).redirect("", "1001", None) is False
+    assert await transferer_for(ami, tmp_path).redirect("", "1001") is False
+
+
+def test_example_dialplan_matches_single_digit_extensions():
+    """Review I6: `_X.` needs 2+ characters, so operator extension "0" would hang the caller up."""
+    dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
+    assert "_X." not in dialplan
+    assert "[ai-agent-leg]" in dialplan and "Bridge(${AI_CALLER_CHANNEL})" in dialplan
+    assert "${TENANT_ID},${TENANT_TRUNK}" in dialplan  # trunk reaches the telephony service as AGI arg 2
 
 
 async def test_prepare_whisper_writes_8khz_sln(tmp_path, ami):

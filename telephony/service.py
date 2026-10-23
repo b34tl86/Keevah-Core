@@ -5,6 +5,7 @@
 """
 import asyncio
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -19,6 +20,7 @@ log = logging.getLogger(__name__)
 
 PENDING_TTL_SECONDS = 60  # AudioSocket follows the AGI step within milliseconds
 UUID_FRAME_TIMEOUT = 5.0
+_TRUNK_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 
 
 class TelephonyService:
@@ -44,10 +46,14 @@ class TelephonyService:
             return {}
         self._prune()
         call_uuid = str(uuid.uuid4())
+        trunk = env.get("agi_arg_2", "")
+        if trunk and not _TRUNK_NAME.match(trunk):
+            log.error("Ignoring unsafe trunk name %r; warm transfers disabled for this call", trunk)
+            trunk = ""
         self.pending[call_uuid] = CallContext(
             call_uuid=call_uuid, tenant_id=tenant_id, caller_id=env.get("agi_callerid", ""),
             channel=env.get("agi_channel", ""), config=config,
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None), trunk=trunk,
         )
         self._registered_at[call_uuid] = time.monotonic()
         log.info("Call %s registered for tenant %s from %s", call_uuid, tenant_id, env.get("agi_callerid"))

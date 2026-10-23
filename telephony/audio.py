@@ -1,5 +1,9 @@
 """16-bit mono PCM resampling (stdlib audioop; the audioop-lts backport on Python >= 3.13)."""
+import functools
+import math
+import sys
 import warnings
+from array import array
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", DeprecationWarning)
@@ -28,6 +32,21 @@ class Resampler:
             pcm = pcm[:-1]
         out, self._state = audioop.ratecv(pcm, SAMPLE_WIDTH, 1, self.src_rate, self.dst_rate, self._state)
         return out
+
+
+@functools.cache
+def ringback_pcm() -> bytes:
+    """One 6 s cycle of North American ringback (440 + 480 Hz, 2 s on, 4 s off) at 8 kHz."""
+    on_samples, total_samples = 2 * ASTERISK_RATE, 6 * ASTERISK_RATE
+    amplitude = 0.12 * 32767
+    tone = array("h", (
+        int(amplitude * (math.sin(2 * math.pi * 440 * n / ASTERISK_RATE) + math.sin(2 * math.pi * 480 * n / ASTERISK_RATE)) / 2)
+        for n in range(on_samples)
+    ))
+    tone.extend([0] * (total_samples - on_samples))
+    if sys.byteorder != "little":
+        tone.byteswap()
+    return tone.tobytes()
 
 
 def resample_8k_to_16k(pcm: bytes) -> bytes:

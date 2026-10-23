@@ -12,7 +12,8 @@ from telephony.gemini_audio_bridge import INTERRUPTED, ToolCall
 
 UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
 CHANNEL = "PJSIP/acme-trunk-00000001"
-FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, drain_max=1.0, max_call=5.0)
+FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, drain_max=1.0, max_call=5.0,
+              whisper_timeout=0.1, connect_timeout=0.3, summary_timeout=0.3)
 
 
 class FakeBridge:
@@ -98,16 +99,41 @@ class FakeBackend:
 
 
 class FakeTransferer:
-    def __init__(self, ok=True):
+    """answer: True = agent answers, False = no answer, None = keeps ringing until cancelled."""
+
+    def __init__(self, ok=True, answer=True, ring_seconds=0.0, on_answer=None, whisper_delay=0.0):
         self.ok = ok
-        self.whispers, self.redirects = [], []
+        self.answer = answer
+        self.ring_seconds = ring_seconds
+        self.on_answer = on_answer  # hook run right after answering (e.g. Asterisk pulling the caller away)
+        self.whisper_delay = whisper_delay
+        self.whispers, self.redirects, self.agent_calls = [], [], []
+        self.cancelled = False
 
     async def prepare_whisper(self, call_uuid, text):
+        await asyncio.sleep(self.whisper_delay)
         self.whispers.append((call_uuid, text))
         return f"ai-whisper/{call_uuid}"
 
-    async def redirect(self, channel, extension, whisper):
-        self.redirects.append((channel, extension, whisper))
+    async def connect_agent(self, caller_channel, trunk, extension, whisper, caller_label, on_answered):
+        self.agent_calls.append((caller_channel, trunk, extension, whisper, caller_label))
+        try:
+            await asyncio.sleep(self.ring_seconds)
+            if self.answer is None:
+                await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        if not self.answer:
+            return False
+        on_answered()
+        if self.on_answer:
+            self.on_answer()
+            await asyncio.sleep(0.05)  # e.g. AMI Logoff still in flight when the socket closes
+        return True
+
+    async def redirect(self, channel, extension):
+        self.redirects.append((channel, extension))
         return self.ok
 
 
@@ -117,7 +143,7 @@ async def summarizer(transcripts, info):
 
 def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None):
     ctx = CallContext(
-        call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL,
+        call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL, trunk="acme-pbx",
         config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
                 "department_extensions": {"billing": "1001"}},
         started_at=datetime(2026, 10, 23, 10, 0, 0),
@@ -238,9 +264,13 @@ async def test_end_call_hangs_up_without_caller_hangup():
     assert writer.closed
 
 
-async def test_warm_transfer_redirects_with_whisper():
+def transfer_result(bridge):
+    return next(r for n, r in bridge.tool_results if n == "request_warm_transfer")
+
+
+async def test_warm_transfer_rings_agent_with_whisper_then_records_transfer():
     bridge = FakeBridge()
-    transferer = FakeTransferer(ok=True)
+    transferer = FakeTransferer()
     session, _reader, _ = build(bridge, transferer=transferer)
     task = asyncio.create_task(session.run())
     bridge.tool("collect_caller_info", caller_name="John Doe", caller_company="Acme", intent="billing_inquiry")
@@ -248,27 +278,93 @@ async def test_warm_transfer_redirects_with_whisper():
     payload = await asyncio.wait_for(task, 3)
     (_, whisper_text), = transferer.whispers
     assert "John Doe" in whisper_text and "Acme" in whisper_text and "Disputed invoice" in whisper_text
-    assert transferer.redirects == [(CHANNEL, "1001", f"ai-whisper/{UUID}")]
-    assert ("request_warm_transfer", {"transferring": True}) in [(n, {k: v for k, v in r.items() if k == "transferring"}) for n, r in bridge.tool_results]
+    (channel, trunk, extension, whisper, label), = transferer.agent_calls
+    assert (channel, trunk, extension, whisper) == (CHANNEL, "acme-pbx", "1001", f"ai-whisper/{UUID}")
+    assert "John Doe" in label
+    assert transfer_result(bridge)["transferring"] is True
     assert payload["disposition"] == "transferred"
     assert payload["transferred_to_extension"] == "1001"
     assert payload["transfer_warm"] is True
     assert_valid_ingest(payload)
 
 
-async def test_failed_transfer_lets_ai_recover():
+async def test_transfer_recorded_even_when_asterisk_pulls_the_caller_immediately():
+    """Review C1: Bridge() closes the AudioSocket the moment the agent answers; the record must still say transferred."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    session.transferer = FakeTransferer(on_answer=reader.feed_eof)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["disposition"] == "transferred"
+    assert payload["transferred_to_extension"] == "1001"
+    assert payload["transfer_warm"] is True
+
+
+async def test_caller_hears_ringback_while_agent_phone_rings():
+    bridge = FakeBridge()
+    session, _reader, writer = build(bridge, transferer=FakeTransferer(ring_seconds=0.2))
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.wait_for(task, 3)
+    ringback = [p for kind, p in writer.frames() if kind == KIND_AUDIO and any(p)]
+    assert len(ringback) >= 10  # ~0.2 s of 20 ms frames, model silent throughout
+
+
+async def test_unanswered_transfer_lets_ai_take_a_message():
+    """Review I5: nobody answers → the caller stays with the AI, which is told to take a message."""
     bridge = FakeBridge()
     bridge.transcripts = [{"speaker": "caller", "text": "Billing please", "timestamp_ms": 10}]
-    session, _reader, _ = build(bridge, transferer=FakeTransferer(ok=False))
+    session, _reader, _ = build(bridge, transferer=FakeTransferer(answer=False))
     task = asyncio.create_task(session.run())
     bridge.tool("request_warm_transfer", department="billing")
     await asyncio.sleep(0.2)
-    assert not task.done(), "a failed transfer must not drop the caller"
-    assert bridge.notes and "message" in bridge.notes[0].lower()
+    assert not task.done(), "an unanswered transfer must not drop the caller"
+    assert bridge.notes and "message" in bridge.notes[0].lower() and "billing" in bridge.notes[0]
+    bridge.tool("leave_voicemail_note", message="Call me back about invoice 7", callback_number="+1555")
     bridge.tool("end_call")
     payload = await asyncio.wait_for(task, 3)
-    assert payload["disposition"] == "completed"
+    assert payload["disposition"] == "voicemail"
     assert payload["transferred_to_extension"] is None
+    assert payload["transfer_warm"] is False
+
+
+async def test_caller_hanging_up_while_agent_rings_is_not_a_transfer():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(answer=None)  # rings forever
+    session, reader, _ = build(bridge, transferer=transferer)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.15)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cancelled
+    assert payload["disposition"] != "transferred" and payload["transferred_to_extension"] is None
+
+
+async def test_slow_whisper_synthesis_does_not_block_the_transfer():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(whisper_delay=10)
+    session, _reader, _ = build(bridge, transferer=transferer)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.agent_calls[0][3] is None  # rang without a whisper rather than leaving dead air
+    assert payload["disposition"] == "transferred"
+
+
+async def test_transfer_refused_when_line_has_no_trunk():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, reader, _ = build(bridge, transferer=transferer)
+    session.ctx.trunk = ""
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+    assert transfer_result(bridge)["transferring"] is False
+    assert transferer.agent_calls == []
 
 
 async def test_transfer_to_unknown_department_rejected():
@@ -282,14 +378,14 @@ async def test_transfer_to_unknown_department_rejected():
     await asyncio.wait_for(task, 3)
     name, result = bridge.tool_results[0]
     assert name == "request_warm_transfer" and result["transferring"] is False
-    assert transferer.redirects == []
+    assert transferer.agent_calls == []
 
 
 async def test_gemini_unavailable_falls_back_to_operator():
     transferer = FakeTransferer(ok=True)
     session, _reader, _ = build(FakeBridge(fail_connect=True), transferer=transferer)
     payload = await asyncio.wait_for(session.run(), 3)
-    assert transferer.redirects == [(CHANNEL, "100", None)]
+    assert transferer.redirects == [(CHANNEL, "100")]
     assert payload["disposition"] == "transferred"
     assert payload["transferred_to_extension"] == "100"
     assert payload["transfer_warm"] is False
@@ -303,7 +399,7 @@ async def test_bridge_dying_mid_call_falls_back_to_operator():
     await asyncio.sleep(0.02)
     await bridge.close()
     payload = await asyncio.wait_for(task, 3)
-    assert transferer.redirects == [(CHANNEL, "100", None)]
+    assert transferer.redirects == [(CHANNEL, "100")]
     assert payload["disposition"] == "transferred"
 
 

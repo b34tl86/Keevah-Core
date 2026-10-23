@@ -9,7 +9,7 @@ from tests.test_call_session import FakeBridge, FakeTransferer
 FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, drain_max=1.0, max_call=5.0)
 CONFIG = {"tenant_id": 3, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.",
           "ai_fallback_extension": "100", "department_extensions": {}}
-ENV = {"agi_arg_1": "3", "agi_callerid": "+15550009999", "agi_channel": "PJSIP/acme-00000042"}
+ENV = {"agi_arg_1": "3", "agi_arg_2": "acme-pbx", "agi_callerid": "+15550009999", "agi_channel": "PJSIP/acme-00000042"}
 
 
 class Backend:
@@ -50,8 +50,14 @@ async def test_register_creates_pending_call():
     assert str(uuid.UUID(call_uuid)) == call_uuid
     assert variables["FALLBACK_EXT"] == "100"  # dashboard setting overrides the dialplan default
     ctx = service.pending[call_uuid]
-    assert (ctx.tenant_id, ctx.caller_id, ctx.channel) == (3, "+15550009999", "PJSIP/acme-00000042")
+    assert (ctx.tenant_id, ctx.caller_id, ctx.channel, ctx.trunk) == (3, "+15550009999", "PJSIP/acme-00000042", "acme-pbx")
     assert ctx.config["tenant_name"] == "Acme"
+
+
+async def test_register_drops_unsafe_trunk_name():
+    service = make_service()
+    call_uuid = (await service.register({**ENV, "agi_arg_2": "acme,EVIL=1"}))["CALL_UUID"]
+    assert service.pending[call_uuid].trunk == ""  # calls still work; transfers are refused
 
 
 async def test_register_rejects_bad_tenant_argument_or_unknown_tenant():

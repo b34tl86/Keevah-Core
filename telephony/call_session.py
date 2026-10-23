@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from telephony.audio import ASTERISK_RATE, FRAME_BYTES, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE, Resampler
+from telephony.audio import ASTERISK_RATE, FRAME_BYTES, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE, Resampler, ringback_pcm
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
 
@@ -21,7 +21,16 @@ Summarizer = Callable[[list[dict], dict], Awaitable[tuple[str | None, list[str]]
 
 class Transferer(Protocol):
     async def prepare_whisper(self, call_uuid: str, text: str) -> str | None: ...
-    async def redirect(self, channel: str, extension: str, whisper: str | None) -> bool: ...
+
+    async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
+                            caller_label: str, on_answered: Callable[[], None]) -> bool:
+        """Ring the agent while the caller stays with the AI. Call on_answered() the instant they pick up
+        (Asterisk then pulls the caller into a bridge, closing the AudioSocket). False = no answer."""
+        ...
+
+    async def redirect(self, channel: str, extension: str) -> bool:
+        """Blind transfer, used when the AI itself is unavailable."""
+        ...
 
 
 class Backend(Protocol):
@@ -37,6 +46,7 @@ class CallContext:
     channel: str
     config: dict  # backend TelephonyConfig
     started_at: datetime  # naive UTC
+    trunk: str = ""  # PJSIP endpoint of the tenant's PBX; needed to ring agents
 
 
 @dataclass(frozen=True)
@@ -47,6 +57,9 @@ class Timing:
     drain_max: float = 8.0
     max_call: float = 30 * 60
     read_timeout: float = 30.0        # Asterisk sends audio every 20 ms; silence this long = dead socket
+    whisper_timeout: float = 8.0      # give up on the whisper and ring the agent without it
+    connect_timeout: float = 10.0     # Gemini session start
+    summary_timeout: float = 20.0     # post-call summary; the record is stored without one after this
 
 
 def _utcnow() -> datetime:
@@ -95,6 +108,9 @@ class CallSession:
         self._outbuf = bytearray()
         self._last_model_audio = 0.0
         self._tasks: list[asyncio.Task] = []
+        self._side_tasks: set[asyncio.Task] = set()
+        self._ringback = False
+        self._ringback_pos = 0
         self._t0 = time.monotonic()
 
     # ------------------------------------------------------------ lifecycle
@@ -133,9 +149,10 @@ class CallSession:
                 self._end_reason = self._end_reason or "error"
 
     async def _teardown(self) -> None:
-        for task in self._tasks:
+        pending = [*self._tasks, *self._side_tasks]
+        for task in pending:
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await asyncio.gather(*pending, return_exceptions=True)
         with suppress(Exception):
             await self.bridge.close()
         self.writer.close()
@@ -198,6 +215,8 @@ class CallSession:
                 frame = bytes(self._outbuf).ljust(FRAME_BYTES, b"\x00")
                 self._outbuf.clear()
                 partial_ticks = 0
+            elif self._ringback and time.monotonic() - self._last_model_audio >= 0.3:
+                frame = self._next_ringback_frame()
             else:
                 continue
             try:
@@ -205,6 +224,13 @@ class CallSession:
                 await self.writer.drain()
             except ConnectionError:
                 return
+
+    def _next_ringback_frame(self) -> bytes:
+        pattern = ringback_pcm()
+        start = self._ringback_pos
+        frame = (pattern[start:start + FRAME_BYTES] + pattern)[:FRAME_BYTES]
+        self._ringback_pos = (start + FRAME_BYTES) % len(pattern)
+        return frame
 
     async def _drain(self, wait_for_speech: bool) -> None:
         """Wait until the AI has finished what it is saying."""
@@ -284,40 +310,73 @@ class CallSession:
             })
             return False
 
+        if not self.ctx.trunk:
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": "Transfers are not available on this line. Offer to take a message instead.",
+            })
+            return False
+
         reason = _clean(call.args.get("reason"), 200)
-        whisper = asyncio.create_task(self.transferer.prepare_whisper(
+        whisper_task = asyncio.create_task(self.transferer.prepare_whisper(
             self.ctx.call_uuid, build_whisper_text(self.info, reason, call.args.get("urgency") == "urgent")))
+        self._side_tasks.add(whisper_task)
         await self.bridge.send_tool_result(call, {
             "transferring": True,
-            "instructions": "Tell the caller in one short sentence that you are connecting them now, then stop speaking.",
+            "instructions": "Tell the caller in one short sentence that you are connecting them and they will "
+                            "hear ringing, then stop speaking.",
         })
         await self._live(status="transferring", department=department)
         await self._drain(wait_for_speech=True)
-        try:
-            whisper_file = await whisper
-        except Exception:
-            log.exception("Call %s: whisper synthesis failed; transferring without it", self.ctx.call_uuid)
-            whisper_file = None
+        whisper_file = await self._await_whisper(whisper_task)
 
-        if await self.transferer.redirect(self.ctx.channel, extension, whisper_file):
+        def on_answered() -> None:
+            # Runs before any further await: Asterisk is about to close our socket.
             self.transferred_to = extension
             self.transfer_warm = True
             self._end_reason = "transferred"
+
+        self._ringback = True
+        try:
+            answered = await self.transferer.connect_agent(
+                self.ctx.channel, self.ctx.trunk, extension, whisper_file, self._caller_label(), on_answered)
+        except Exception:
+            log.exception("Call %s: ringing %s failed", self.ctx.call_uuid, extension)
+            answered = False
+        finally:
+            self._ringback = False
+        if answered and not self.transferred_to:
+            on_answered()
+        if self.transferred_to:
             return True
 
         await self._live(status="in_progress")
         await self.bridge.notify(
-            f"[System notice: the transfer to {department} could not be completed because nobody is available "
-            "right now. Apologise briefly and offer to take a message.]"
+            f"[System notice: nobody in {department} answered. Apologise briefly and offer to take a message.]"
         )
         return False
+
+    async def _await_whisper(self, task: asyncio.Task) -> str | None:
+        try:
+            return await asyncio.wait_for(task, self.timing.whisper_timeout)
+        except TimeoutError:
+            log.warning("Call %s: whisper not ready in time; ringing without it", self.ctx.call_uuid)
+        except Exception:
+            log.exception("Call %s: whisper synthesis failed; ringing without it", self.ctx.call_uuid)
+        finally:
+            self._side_tasks.discard(task)
+        return None
+
+    def _caller_label(self) -> str:
+        name = self.info.get("caller_name") or self._caller_id()
+        return "".join(c for c in name if c.isalnum() or c in " .'-+")[:40] or "Caller"
 
     async def _fallback_transfer(self) -> None:
         extension = self.ctx.config.get("ai_fallback_extension")
         if not extension:
             return
         try:
-            if await self.transferer.redirect(self.ctx.channel, extension, None):
+            if await self.transferer.redirect(self.ctx.channel, extension):
                 self.transferred_to = extension
                 self.transfer_warm = False
                 log.warning("Call %s sent to fallback extension %s", self.ctx.call_uuid, extension)
