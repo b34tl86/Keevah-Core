@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     jwt_secret_key: str = Field(min_length=32)
     db_encrypt_key: str
     internal_api_secret: str = Field(min_length=16)
+    # /internal/* only answers callers on these addresses (run uvicorn with --proxy-headers
+    # behind Nginx so proxied requests carry the real client IP and are refused).
+    internal_allowed_clients: list[str] = ["127.0.0.1", "::1"]
 
     database_url: str = "sqlite:///./nextgen.db"
     environment: Literal["development", "production"] = "development"

@@ -1,0 +1,93 @@
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from fastapi import HTTPException, status
+from sqlalchemy import Select, func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from backend.models import CallLog, Disposition, Transcript, User, UserRole
+from backend.schemas.call_log import CallLogIngest
+
+
+@dataclass
+class CallLogFilters:
+    q: str | None = None
+    caller_id: str | None = None
+    caller_name: str | None = None
+    caller_company: str | None = None
+    reference_number: str | None = None
+    disposition: Disposition | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    tenant_id: int | None = None  # honoured for super-admins only
+
+
+def _contains(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def scoped_query(user: User, filters: CallLogFilters) -> Select:
+    query = select(CallLog)
+    if user.role != UserRole.super_admin:
+        query = query.where(CallLog.tenant_id == user.tenant_id)
+    elif filters.tenant_id is not None:
+        query = query.where(CallLog.tenant_id == filters.tenant_id)
+
+    for column, value in (
+        (CallLog.caller_id, filters.caller_id),
+        (CallLog.caller_name, filters.caller_name),
+        (CallLog.caller_company, filters.caller_company),
+        (CallLog.reference_number, filters.reference_number),
+    ):
+        if value:
+            query = query.where(column.ilike(_contains(value), escape="\\"))
+    if filters.q:
+        pattern = _contains(filters.q)
+        query = query.where(or_(
+            CallLog.caller_id.ilike(pattern, escape="\\"),
+            CallLog.caller_name.ilike(pattern, escape="\\"),
+            CallLog.caller_company.ilike(pattern, escape="\\"),
+            CallLog.reference_number.ilike(pattern, escape="\\"),
+            CallLog.intent_detected.ilike(pattern, escape="\\"),
+        ))
+    if filters.disposition:
+        query = query.where(CallLog.disposition == filters.disposition)
+    if filters.date_from:
+        query = query.where(CallLog.started_at >= filters.date_from)
+    if filters.date_to:
+        query = query.where(CallLog.started_at < filters.date_to + timedelta(days=1))
+    return query
+
+
+def list_call_logs(
+    db: Session, user: User, filters: CallLogFilters, page: int, page_size: int
+) -> tuple[list[CallLog], int]:
+    query = scoped_query(user, filters)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    items = db.scalars(
+        query.order_by(CallLog.started_at.desc(), CallLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return list(items), total
+
+
+def get_call_log(db: Session, user: User, call_id: int) -> CallLog:
+    log = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_id))
+    if log is None or (user.role != UserRole.super_admin and log.tenant_id != user.tenant_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call log not found")
+    return log
+
+
+def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallLog, bool]:
+    """Store a finished call. Returns (log, created); re-sending the same call_uuid is a no-op."""
+    if data.call_uuid:
+        existing = db.scalar(select(CallLog).where(CallLog.call_uuid == data.call_uuid))
+        if existing is not None:
+            return existing, False
+
+    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts"}))
+    log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return log, True

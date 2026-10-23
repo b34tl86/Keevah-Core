@@ -1,0 +1,66 @@
+"""Endpoints for the local telephony service. Never expose /internal through the reverse proxy."""
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
+
+from backend.config import settings
+from backend.dependencies import get_db
+from backend.middleware.rate_limit import limiter
+from backend.models import Tenant
+from backend.schemas.call_log import CallLogIngest, CallLogOut
+from backend.schemas.internal import LiveCallUpdate, TelephonyConfig
+from backend.services.call_service import ingest_call
+from backend.services.live_calls import registry
+
+
+def verify_internal(request: Request) -> None:
+    supplied = request.headers.get("X-Internal-Secret", "")
+    client_host = request.client.host if request.client else ""
+    if client_host not in settings.internal_allowed_clients or not secrets.compare_digest(
+        supplied.encode(), settings.internal_api_secret.encode()
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Forbidden")
+
+
+router = APIRouter(prefix="/internal", dependencies=[Depends(verify_internal)], include_in_schema=False)
+
+
+def _active_tenant(db: Session, tenant_id: int) -> Tenant:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None or not tenant.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tenant not found or inactive")
+    return tenant
+
+
+@router.get("/config/{tenant_id}", response_model=TelephonyConfig)
+@limiter.exempt
+def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
+    tenant = _active_tenant(db, tenant_id)
+    return TelephonyConfig(
+        tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
+        ai_fallback_extension=tenant.ai_fallback_extension,
+        department_extensions=tenant.department_extensions or {},
+    )
+
+
+@router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
+@limiter.exempt
+def live_call_update(body: LiveCallUpdate, request: Request):
+    fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
+    if body.started_at is not None:
+        fields["started_at"] = body.started_at.isoformat()
+    registry.upsert(body.call_uuid, body.tenant_id, **fields)
+    return {"accepted": True}
+
+
+@router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)
+@limiter.exempt
+def ingest(tenant_id: int, body: CallLogIngest, request: Request, response: Response, db: Session = Depends(get_db)):
+    _active_tenant(db, tenant_id)
+    log, created = ingest_call(db, tenant_id, body)
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    if body.call_uuid:
+        registry.end(body.call_uuid)
+    return log

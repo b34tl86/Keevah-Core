@@ -1,0 +1,87 @@
+"""In-process registry of calls currently being handled, with fan-out to SSE subscribers.
+
+State lives in the uvicorn worker's memory: run the backend with a single worker.
+"""
+import asyncio
+import threading
+import time
+from dataclasses import dataclass
+
+STALE_AFTER_SECONDS = 2 * 60 * 60
+SUBSCRIBER_QUEUE_SIZE = 100
+
+
+@dataclass(eq=False)
+class Subscription:
+    queue: asyncio.Queue
+    loop: asyncio.AbstractEventLoop
+    tenant_id: int | None  # None = every tenant (super-admin)
+
+
+def _offer(queue: asyncio.Queue, event: dict) -> None:
+    try:
+        queue.put_nowait(event)
+    except asyncio.QueueFull:
+        pass  # slow consumer: drop rather than grow without bound
+
+
+class LiveCallRegistry:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._calls: dict[str, dict] = {}
+        self._touched: dict[str, float] = {}
+        self._subs: set[Subscription] = set()
+
+    def upsert(self, call_uuid: str, tenant_id: int, **fields) -> dict:
+        updates = {k: v for k, v in fields.items() if v is not None}
+        with self._lock:
+            call = self._calls.setdefault(call_uuid, {"call_uuid": call_uuid, "tenant_id": tenant_id})
+            call.update(updates)
+            self._touched[call_uuid] = time.monotonic()
+            snapshot = dict(call)
+        self._publish({"type": "call_update", "call": snapshot}, tenant_id)
+        return snapshot
+
+    def end(self, call_uuid: str) -> None:
+        with self._lock:
+            call = self._calls.pop(call_uuid, None)
+            self._touched.pop(call_uuid, None)
+        if call is not None:
+            self._publish({"type": "call_ended", "call_uuid": call_uuid}, call["tenant_id"])
+
+    def active(self, tenant_id: int | None) -> list[dict]:
+        cutoff = time.monotonic() - STALE_AFTER_SECONDS
+        with self._lock:
+            for uuid in [u for u, t in self._touched.items() if t < cutoff]:
+                self._calls.pop(uuid, None)
+                self._touched.pop(uuid, None)
+            calls = [dict(c) for c in self._calls.values()]
+        return [c for c in calls if tenant_id is None or c["tenant_id"] == tenant_id]
+
+    def subscribe(self, tenant_id: int | None) -> Subscription:
+        sub = Subscription(asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE), asyncio.get_running_loop(), tenant_id)
+        with self._lock:
+            self._subs.add(sub)
+        return sub
+
+    def unsubscribe(self, sub: Subscription) -> None:
+        with self._lock:
+            self._subs.discard(sub)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._calls.clear()
+            self._touched.clear()
+
+    def _publish(self, event: dict, tenant_id: int) -> None:
+        with self._lock:
+            targets = [s for s in self._subs if s.tenant_id is None or s.tenant_id == tenant_id]
+        for sub in targets:
+            # Endpoints may run in a worker thread; hand the event to the subscriber's loop.
+            try:
+                sub.loop.call_soon_threadsafe(_offer, sub.queue, event)
+            except RuntimeError:
+                self.unsubscribe(sub)  # its event loop is gone
+
+
+registry = LiveCallRegistry()
