@@ -34,6 +34,10 @@ class Resampler:
         return out
 
 
+def frame_rms(pcm: bytes) -> int:
+    return audioop.rms(pcm, SAMPLE_WIDTH) if pcm else 0
+
+
 @functools.cache
 def ringback_pcm() -> bytes:
     """One 6 s cycle of North American ringback (440 + 480 Hz, 2 s on, 4 s off) at 8 kHz."""

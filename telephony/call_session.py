@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -12,7 +13,15 @@ from pathlib import Path
 from typing import Protocol
 
 from backend.services.crypto import encrypt_value
-from telephony.audio import ASTERISK_RATE, FRAME_BYTES, GEMINI_INPUT_RATE, GEMINI_OUTPUT_RATE, Resampler, ringback_pcm
+from telephony.audio import (
+    ASTERISK_RATE,
+    FRAME_BYTES,
+    GEMINI_INPUT_RATE,
+    GEMINI_OUTPUT_RATE,
+    Resampler,
+    frame_rms,
+    ringback_pcm,
+)
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
 
@@ -63,6 +72,8 @@ class Timing:
     whisper_timeout: float = 8.0      # give up on the whisper and ring the agent without it
     connect_timeout: float = 10.0     # Gemini session start
     summary_timeout: float = 20.0     # post-call summary; the record is stored without one after this
+    echo_window: float = 0.4          # how long our own outbound audio can take to leak back in
+    echo_margin_db: float = 6.0       # caller audio this far below the AI's level is treated as echo
 
 
 def _utcnow() -> datetime:
@@ -114,6 +125,8 @@ class CallSession:
         self._side_tasks: set[asyncio.Task] = set()
         self._ringback = False
         self._ringback_pos = 0
+        self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
+        self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
         self._t0 = time.monotonic()
 
     # ------------------------------------------------------------ lifecycle
@@ -186,7 +199,7 @@ class CallSession:
                 return
             kind, payload = frame
             if kind == KIND_AUDIO:
-                await self.bridge.send_audio(resampler.convert(payload))
+                await self.bridge.send_audio(resampler.convert(self._gate_echo(payload)))
             elif kind == KIND_ERROR:
                 log.error("Call %s: AudioSocket error frame %r", self.ctx.call_uuid, payload)
                 self._end_reason = self._end_reason or "caller_hangup"
@@ -238,6 +251,21 @@ class CallSession:
                 await self.writer.drain()
             except ConnectionError:
                 return
+            self._out_levels.append((time.monotonic(), frame_rms(frame)))
+
+    def _gate_echo(self, frame: bytes) -> bytes:
+        """Silence caller audio that is just our own voice leaking back (headsets, speakerphones,
+        analogue lines). Gemini would otherwise hear it as the caller interrupting and cut the AI off.
+        Caller speech within echo_margin_db of the AI's level still gets through, so barge-in works."""
+        cutoff = time.monotonic() - self.timing.echo_window
+        while self._out_levels and self._out_levels[0][0] < cutoff:
+            self._out_levels.popleft()
+        if not self._out_levels:
+            return frame
+        loudest = max(level for _, level in self._out_levels)
+        if loudest and frame_rms(frame) < loudest * self._echo_ratio:
+            return bytes(len(frame))
+        return frame
 
     def _next_ringback_frame(self) -> bytes:
         pattern = ringback_pcm()
