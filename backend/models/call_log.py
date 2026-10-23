@@ -1,0 +1,59 @@
+import enum
+from datetime import datetime
+
+from sqlalchemy import Enum, ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.database import Base, utcnow
+from backend.models.types import EncryptedJSON, EncryptedText
+
+
+class Disposition(str, enum.Enum):
+    completed = "completed"
+    transferred = "transferred"
+    voicemail = "voicemail"
+    abandoned = "abandoned"
+
+
+class Speaker(str, enum.Enum):
+    ai = "ai"
+    caller = "caller"
+
+
+class Transcript(Base):
+    __tablename__ = "transcripts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    call_log_id: Mapped[int] = mapped_column(ForeignKey("call_logs.id", ondelete="CASCADE"), index=True)
+    speaker: Mapped[Speaker] = mapped_column(Enum(Speaker, native_enum=False, length=10))
+    text: Mapped[str] = mapped_column(EncryptedText)
+    timestamp_ms: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class CallLog(Base):
+    __tablename__ = "call_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    call_uuid: Mapped[str | None] = mapped_column(String(36), unique=True)
+    caller_id: Mapped[str] = mapped_column(String(64), index=True)
+    caller_name: Mapped[str | None] = mapped_column(String(200))
+    caller_company: Mapped[str | None] = mapped_column(String(200))
+    reference_number: Mapped[str | None] = mapped_column(String(100))
+    intent_detected: Mapped[str | None] = mapped_column(String(50))
+    disposition: Mapped[Disposition] = mapped_column(Enum(Disposition, native_enum=False, length=20))
+    duration_seconds: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[datetime] = mapped_column(index=True)
+    ended_at: Mapped[datetime | None]
+    transferred_to_extension: Mapped[str | None] = mapped_column(String(32))
+    transfer_warm: Mapped[bool] = mapped_column(default=False)
+    ai_summary: Mapped[str | None] = mapped_column(EncryptedText)
+    action_items: Mapped[list[str] | None] = mapped_column(EncryptedJSON)
+    callback_number: Mapped[str | None] = mapped_column(String(64))
+    voicemail_message: Mapped[str | None] = mapped_column(EncryptedText)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    transcripts: Mapped[list[Transcript]] = relationship(
+        order_by=Transcript.timestamp_ms, cascade="all, delete-orphan"
+    )
