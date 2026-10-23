@@ -119,7 +119,7 @@ async def test_action_refuses_header_injection(ami):
 
 
 def transferer_for(ami, tmp_path, synthesize=None, client_timeout=5.0, ring_timeout=25):
-    async def default_synth(text):
+    async def default_synth(text, voice=None):
         return b"\x10\x00" * 7200  # 0.3 s at 24 kHz
 
     return AsteriskTransferer(
@@ -207,8 +207,20 @@ async def test_prepare_whisper_writes_8khz_sln(tmp_path, ami):
     assert struct.unpack("<h", sln.read_bytes()[100:102])[0] != 0
 
 
+async def test_prepare_whisper_speaks_in_the_given_voice(tmp_path, ami):
+    voices = []
+
+    async def synth(text, voice=None):
+        voices.append(voice)
+        return b"\x10\x00" * 2400
+
+    await transferer_for(ami, tmp_path, synth).prepare_whisper(
+        "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "Call from John", voice="Kore")
+    assert voices == ["Kore"]
+
+
 async def test_prepare_whisper_without_audio_returns_none(tmp_path, ami):
-    async def silent(text):
+    async def silent(text, voice=None):
         return b""
 
     assert await transferer_for(ami, tmp_path, silent).prepare_whisper("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "x") is None

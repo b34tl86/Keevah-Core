@@ -31,7 +31,8 @@ _EXTENSION = re.compile(r"^[0-9]{1,15}$")
 
 
 class AsteriskTransferer:
-    def __init__(self, ami_factory: Callable[[], AmiClient], synthesize: Callable[[str], Awaitable[bytes]],
+    def __init__(self, ami_factory: Callable[[], AmiClient],
+                 synthesize: Callable[[str, str | None], Awaitable[bytes]],
                  sound_dir: Path, *, ring_timeout: int = 25) -> None:
         self._ami = ami_factory
         self._synthesize = synthesize
@@ -39,9 +40,10 @@ class AsteriskTransferer:
         self.ring_timeout = ring_timeout
         self._closing: set[asyncio.Task] = set()
 
-    async def prepare_whisper(self, call_uuid: str, text: str) -> str | None:
+    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None) -> str | None:
+        """`voice` is the organisation's receptionist voice, so the agent hears the same voice as the caller."""
         name = str(uuid.UUID(call_uuid))  # never let anything else into a file name
-        pcm_24k = await self._synthesize(text)
+        pcm_24k = await self._synthesize(text, voice)
         pcm_8k = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE).convert(pcm_24k)
         if not pcm_8k:
             return None
