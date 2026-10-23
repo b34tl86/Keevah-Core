@@ -1,12 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from cryptography.fernet import InvalidToken
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.dependencies import ADMIN_ROLES, SUPER_ADMIN_ONLY, get_db, require_role
+from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User, UserRole
 from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantCreate, TenantOut, TenantUpdate
-from backend.services.crypto import encrypt_value
+from backend.services.ami_service import check_ami
+from backend.services.crypto import decrypt_value, encrypt_value
+
+PBX_TEST_LIMIT = "10/minute"
 
 router = APIRouter(prefix="/api/tenants", tags=["tenants"])
 
@@ -67,6 +72,21 @@ def update_tenant(
         raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
     db.refresh(tenant)
     return tenant
+
+
+@router.post("/{tenant_id}/test-pbx")
+@limiter.limit(PBX_TEST_LIMIT)
+async def test_pbx_connection(
+    tenant_id: int, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+):
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    try:
+        secret = decrypt_value(tenant.ami_password_enc)
+    except InvalidToken:
+        return {"ok": False, "detail": "The stored AMI password could not be decrypted. Enter it again and save."}
+    ok, detail = await check_ami(tenant.pbx_host, tenant.pbx_port, tenant.ami_username, secret)
+    return {"ok": ok, "detail": detail}
 
 
 @router.delete("/{tenant_id}", status_code=status.HTTP_204_NO_CONTENT)
