@@ -1,0 +1,82 @@
+from backend.models import Tenant
+from backend.services.crypto import decrypt_value
+from tests.conftest import make_tenant
+
+NEW_TENANT = {
+    "name": "New Corp", "subdomain": "newcorp", "pbx_host": "10.0.0.5", "ami_username": "admin",
+    "ami_password": "pbx-pass", "ai_persona_prompt": "You are New Corp's receptionist.",
+    "ai_fallback_extension": "0", "department_extensions": {"sales": "2001"},
+}
+H = {"X-CSRF-Token": "test-csrf-token"}
+
+
+def test_super_admin_can_create_tenant(super_admin_client, db):
+    resp = super_admin_client.post("/api/tenants", json=NEW_TENANT, headers=H)
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["name"] == "New Corp"
+    assert "ami_password" not in body and "ami_password_enc" not in body
+    stored = db.get(Tenant, body["id"])
+    assert stored.ami_password_enc != "pbx-pass"
+    assert decrypt_value(stored.ami_password_enc) == "pbx-pass"
+
+
+def test_duplicate_subdomain_conflicts(super_admin_client):
+    super_admin_client.post("/api/tenants", json=NEW_TENANT, headers=H)
+    assert super_admin_client.post("/api/tenants", json=NEW_TENANT, headers=H).status_code == 409
+
+
+def test_admin_cannot_create_tenant(admin_client):
+    assert admin_client.post("/api/tenants", json=NEW_TENANT, headers=H).status_code == 403
+
+
+def test_super_admin_sees_all_tenants(super_admin_client, db, tenant):
+    make_tenant(db, "Other", "other")
+    resp = super_admin_client.get("/api/tenants")
+    assert resp.status_code == 200
+    assert {t["subdomain"] for t in resp.json()} == {"test", "other"}
+
+
+def test_admin_cannot_list_tenants(admin_client):
+    assert admin_client.get("/api/tenants").status_code == 403
+
+
+def test_admin_reads_own_tenant_but_not_others(admin_client, db, tenant):
+    other = make_tenant(db, "Other", "other")
+    assert admin_client.get(f"/api/tenants/{tenant.id}").status_code == 200
+    assert admin_client.get(f"/api/tenants/{other.id}").status_code == 404
+
+
+def test_viewer_cannot_read_tenant_settings(viewer_client, tenant):
+    assert viewer_client.get(f"/api/tenants/{tenant.id}").status_code == 403
+
+
+def test_admin_updates_own_persona_and_pbx(admin_client, db, tenant):
+    resp = admin_client.put(
+        f"/api/tenants/{tenant.id}",
+        json={"ai_persona_prompt": "Updated persona", "ami_password": "rotated", "department_extensions": {"hr": "3001"}},
+        headers=H,
+    )
+    assert resp.status_code == 200
+    db.expire_all()
+    stored = db.get(Tenant, tenant.id)
+    assert stored.ai_persona_prompt == "Updated persona"
+    assert decrypt_value(stored.ami_password_enc) == "rotated"
+    assert stored.department_extensions == {"hr": "3001"}
+
+
+def test_admin_cannot_change_super_admin_fields(admin_client, tenant):
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"is_active": False}, headers=H)
+    assert resp.status_code == 403
+
+
+def test_admin_cannot_update_other_tenant(admin_client, db):
+    other = make_tenant(db, "Other", "other")
+    resp = admin_client.put(f"/api/tenants/{other.id}", json={"ai_persona_prompt": "x"}, headers=H)
+    assert resp.status_code == 404
+
+
+def test_deactivating_tenant_locks_out_its_users(super_admin_client, admin_client, tenant):
+    assert admin_client.get("/auth/me").status_code == 200
+    assert super_admin_client.delete(f"/api/tenants/{tenant.id}", headers=H).status_code == 204
+    assert admin_client.get("/auth/me").status_code == 401

@@ -1,3 +1,4 @@
+import functools
 import os
 
 from cryptography.fernet import Fernet
@@ -60,12 +61,18 @@ def tenant(db):
 DEFAULT_PASSWORD = "C0rrect!Horse99"
 
 
-def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active=True):
-    from backend.models import User
+@functools.lru_cache(maxsize=8)
+def _hash(password: str) -> str:
     from backend.services.auth_service import hash_password
 
+    return hash_password(password)
+
+
+def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active=True):
+    from backend.models import User
+
     u = User(
-        email=email, hashed_password=hash_password(password), full_name=email.split("@")[0].title(),
+        email=email, hashed_password=_hash(password), full_name=email.split("@")[0].title(),
         role=role, tenant_id=tenant.id if tenant else None, is_active=is_active,
     )
     db.add(u)

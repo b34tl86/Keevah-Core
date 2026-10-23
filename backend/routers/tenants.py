@@ -1,0 +1,79 @@
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from backend.dependencies import ADMIN_ROLES, SUPER_ADMIN_ONLY, get_db, require_role
+from backend.models import Tenant, User, UserRole
+from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantCreate, TenantOut, TenantUpdate
+from backend.services.crypto import encrypt_value
+
+router = APIRouter(prefix="/api/tenants", tags=["tenants"])
+
+
+def get_tenant_in_scope(db: Session, user: User, tenant_id: int) -> Tenant:
+    tenant = db.get(Tenant, tenant_id)
+    # 404 (not 403) for other tenants so IDs can't be probed.
+    if tenant is None or (user.role != UserRole.super_admin and tenant.id != user.tenant_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tenant not found")
+    return tenant
+
+
+@router.get("", response_model=list[TenantOut])
+def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+    return db.scalars(select(Tenant).order_by(Tenant.name)).all()
+
+
+@router.post("", response_model=TenantOut, status_code=status.HTTP_201_CREATED)
+def create_tenant(
+    body: TenantCreate, db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))
+):
+    data = body.model_dump(exclude={"ami_password"})
+    tenant = Tenant(**data, ami_password_enc=encrypt_value(body.ami_password))
+    db.add(tenant)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
+    db.refresh(tenant)
+    return tenant
+
+
+@router.get("/{tenant_id}", response_model=TenantOut)
+def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES))):
+    return get_tenant_in_scope(db, user, tenant_id)
+
+
+@router.put("/{tenant_id}", response_model=TenantOut)
+def update_tenant(
+    tenant_id: int, body: TenantUpdate,
+    db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+):
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    changes = body.model_dump(exclude_unset=True)
+    if user.role != UserRole.super_admin and SUPER_ADMIN_TENANT_FIELDS & changes.keys():
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super-admin can change name, subdomain or status")
+    if "ami_password" in changes:
+        tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
+    for field, value in changes.items():
+        if value is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be null")
+        setattr(tenant, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
+    db.refresh(tenant)
+    return tenant
+
+
+@router.delete("/{tenant_id}", status_code=status.HTTP_204_NO_CONTENT)
+def deactivate_tenant(
+    tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY))
+):
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant.is_active = False
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
