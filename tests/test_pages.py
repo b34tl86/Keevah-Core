@@ -5,10 +5,12 @@ from datetime import timedelta
 import pytest
 
 from backend.database import utcnow
+from fastapi.testclient import TestClient
+
 from backend.models import Disposition
-from backend.routers.dashboard import sse_events
+from backend.routers.dashboard import session_checker, sse_events
 from backend.services.live_calls import LiveCallRegistry, registry
-from tests.conftest import make_call_log, make_tenant
+from tests.conftest import csrf_headers, login, make_call_log, make_tenant
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +89,34 @@ async def test_sse_events_snapshot_then_scoped_updates_then_keepalive():
     assert (await anext(stream)).startswith(":")  # keepalive comment
     await stream.aclose()
     assert reg.active(None) and not reg._subs
+
+
+async def test_sse_stream_ends_once_the_session_is_no_longer_valid():
+    """Review I7: an open dashboard must stop receiving caller data after logout/deprovisioning."""
+    reg = LiveCallRegistry()
+    verdicts = iter([True, False])
+
+    async def never_disconnected() -> bool:
+        return False
+
+    async def still_authorized() -> bool:
+        return next(verdicts)
+
+    stream = sse_events(reg, 1, never_disconnected, keepalive_seconds=0.02, still_authorized=still_authorized)
+    assert (await anext(stream)).startswith("event: snapshot")
+    assert (await anext(stream)).startswith(":")  # first keepalive: still signed in
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)  # second check fails: stream closes
+    assert not reg._subs
+
+
+async def test_session_checker_turns_false_after_logout(app, admin):
+    client = TestClient(app)
+    login(client, admin.email)
+    check = session_checker(app, client.cookies.get("access_token"))
+    assert await check() is True
+    client.post("/auth/logout", headers=csrf_headers(client))
+    assert await check() is False
 
 
 async def test_registry_fans_out_only_to_matching_tenant():
