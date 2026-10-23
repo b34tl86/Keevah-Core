@@ -12,6 +12,7 @@ class TelephonyConfig(BaseModel):
     tenant_name: str
     ai_persona_prompt: str
     ai_voice: str = "Aoede"
+    noise_reduction: bool = True
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 

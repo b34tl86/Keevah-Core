@@ -89,6 +89,12 @@ apart from one new receptionist rule (see Fixed).
   sounds, upsampled audio was muffled, and a sample split across two chunks lost a byte. A filtered
   polyphase resampler (`telephony/audio.py`, about 4 ms delay) now does every conversion: caller to
   Gemini, Gemini to caller, the transfer whisper and the headset test tool. `numpy` is a new dependency.
+- **Background-noise reduction on callers' audio** (`telephony/noise.py`), on by default with a per-
+  organisation switch in Reception settings. Steady noise (air conditioning, line hiss) is turned
+  down by up to 12 dB before Gemini hears it; speech passes, after 0.5 s of listening so a caller who
+  talks straight away isn't learnt as noise. Measured with Gemini on a hissy line as loud as the
+  voice: key words heard went from 0% to about 47% on average (6 tries each), and Gemini stopped
+  answering in other languages mid-sentence; no change on moderate noise. Adds 16 ms of delay.
 - **The 200 requests/minute limit now applies** to `/api` and `/auth`, per client address. slowapi's
   middleware looks routes up in `app.routes`, where FastAPI keeps included routers as nested objects,
   so it never found one and let every request through. A small path-based middleware replaces it.

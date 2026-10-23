@@ -18,6 +18,8 @@ class Tenant(Base):
     ami_password_enc: Mapped[str] = mapped_column(Text)
     ai_persona_prompt: Mapped[str] = mapped_column(Text)
     ai_voice: Mapped[str] = mapped_column(String(50), default="Aoede")
+    # Turn down steady background noise in callers' audio before Gemini hears it (telephony/noise.py).
+    noise_reduction: Mapped[bool] = mapped_column(Boolean, default=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 

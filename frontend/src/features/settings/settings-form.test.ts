@@ -53,6 +53,7 @@ describe("buildPayload", () => {
       ami_username: "aiuser",
       ai_persona_prompt: "You are the receptionist for Acme Corp.",
       ai_voice: "Aoede",
+      noise_reduction: true,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
