@@ -51,7 +51,10 @@ class TelephonyService:
         )
         self._registered_at[call_uuid] = time.monotonic()
         log.info("Call %s registered for tenant %s from %s", call_uuid, tenant_id, env.get("agi_callerid"))
-        return {"CALL_UUID": call_uuid}
+        variables = {"CALL_UUID": call_uuid}
+        if config.get("ai_fallback_extension"):
+            variables["FALLBACK_EXT"] = config["ai_fallback_extension"]
+        return variables
 
     def _prune(self) -> None:
         cutoff = time.monotonic() - PENDING_TTL_SECONDS

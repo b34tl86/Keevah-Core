@@ -1,0 +1,298 @@
+# NextGen Receptionist
+
+An AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then warm-transfers them to the right department or takes a message. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard.
+
+---
+
+## How it works
+
+```
+Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the AI server)
+                                                │  1. AGI (FastAGI, TCP 4573)   register call → CALL_UUID
+                                                │  2. AudioSocket (TCP 9092)    8 kHz PCM, both directions
+                                                ▼
+                                    telephony service  (python -m telephony.server)
+                                      │  ▲  16 kHz PCM up / 24 kHz PCM down
+                                      ▼  │
+                                    Gemini Live API (voice + tool calls)
+                                      │
+                                      │  live call updates, final call record (HTTP, loopback)
+                                      ▼
+                                    backend  (FastAPI + SQLite)  ──►  admin dashboard
+```
+
+1. The PBX routes an inbound call to the AI server's Asterisk, which registers to the PBX as an ordinary extension (for example 8000).
+2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>)`. The telephony service fetches that tenant's persona, departments and fallback extension from the backend and returns a `CALL_UUID`.
+3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. When the caller talks over the AI, queued speech is dropped.
+4. Gemini calls tools as the conversation goes:
+   - `collect_caller_info` updates the dashboard's live view.
+   - `request_warm_transfer(department)` synthesises a whisper ("AI receptionist transferring John Doe from Acme, regarding a disputed invoice"). It then uses the local Asterisk's AMI to redirect the caller into `[ai-transfer]`. That context rings the department's extension with music on hold for the caller, plays the whisper to the agent, then bridges the two. If nobody answers, the call goes to the fallback extension.
+   - `leave_voicemail_note` records a message and callback number.
+   - `end_call` ends the call after the AI says goodbye.
+5. When the call ends, the service generates a summary and action items with a regular Gemini model and posts the call record to the backend. If the backend is unreachable, the record is saved to `logs/failed_ingest/` for replay.
+
+If Gemini can't be reached, at the start of a call or mid-call, the caller is sent to the tenant's fallback extension. If the telephony service itself is down, the dialplan sends calls to the fallback extension directly.
+
+## Repository layout
+
+```
+backend/          FastAPI app: auth, RBAC, REST API, dashboard pages, internal API for telephony
+  models/         SQLAlchemy models (Tenant, User, CallLog, Transcript); transcripts/summaries encrypted
+  routers/        auth, tenants, users, call_logs, dashboard (pages + SSE), internal
+  services/       auth (JWT/bcrypt), crypto (Fernet), call service, live-call registry, AMI client
+  middleware/     CSRF (double-submit cookie), rate limiting, security headers
+  templates/      Jinja2 + Tailwind dark-mode UI
+telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call session, warm transfer
+asterisk/         extensions.conf / pjsip.conf / manager.conf examples
+static/js/        Dashboard JavaScript (no inline scripts; CSP-friendly)
+scripts/          seed_db.py, replay_failed_ingest.py, run.sh, run.ps1
+tests/            pytest suite (~200 tests)
+docs/superpowers/ design spec and implementation plan
+```
+
+## Prerequisites
+
+- Python 3.11 or newer. 3.12 is recommended; on 3.13 and later the `audioop-lts` backport is installed automatically.
+- A Google Gemini API key with access to a Live (real-time audio) model.
+- For real calls: a Linux server running **Asterisk 20 LTS or newer** with `app_audiosocket`, `res_agi` and `res_pjsip` (all standard), on a network that can reach the PBX over SIP/RTP.
+- A Grandstream UCM or Yeastar S-Series PBX on which you can create an extension and an inbound route.
+
+The dashboard and API run on Windows, macOS or Linux. Asterisk, and therefore live calls, needs Linux.
+
+---
+
+## Quick start (dashboard on your machine)
+
+```bash
+# 1. Virtualenv + dependencies
+python3 -m venv .venv
+. .venv/bin/activate                     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt          # add -r requirements-dev.txt to run the tests
+
+# 2. Configuration
+cp .env.example .env                     # Windows: copy .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"                              # → JWT_SECRET_KEY
+python -c "import secrets; print(secrets.token_urlsafe(32))"                              # → INTERNAL_API_SECRET
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" # → DB_ENCRYPT_KEY
+#    Edit .env: paste the three values, set GEMINI_API_KEY and SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD
+#    (the password needs 12+ characters with upper and lower case, a digit and a symbol).
+
+# 3. Create the database and the super-admin
+python -m scripts.seed_db
+
+# 4. Run the backend and the telephony service
+./scripts/run.sh                         # Windows: powershell -ExecutionPolicy Bypass -File scripts\run.ps1
+```
+
+Open <http://127.0.0.1:8000>, sign in as the super-admin, then:
+
+1. **Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
+2. **Configure** the organisation. Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login.
+3. **Users → Add user.** Create the organisation's admin and any viewers.
+
+> **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
+
+---
+
+## Connecting a PBX
+
+The AI server's Asterisk sits beside the customer's PBX and registers to it as one extension. Repeat steps 2–5 for each tenant.
+
+### 1. Asterisk on the AI server
+
+```bash
+sudo apt install asterisk            # or build Asterisk 20 LTS from source
+asterisk -rx "module show like audiosocket"   # app_audiosocket must be listed
+```
+
+Copy the examples in [asterisk/](asterisk/) into `/etc/asterisk/` and replace the placeholders:
+
+| File | What to set |
+|---|---|
+| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1`. |
+| [pjsip.conf.example](asterisk/pjsip.conf.example) | Per tenant: PBX IP, the AI extension number (8000) and its SIP password. |
+| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` and a default `FALLBACK_EXT`. |
+
+Then create the whisper directory, which the telephony service writes and Asterisk reads:
+
+```bash
+sudo mkdir -p /var/lib/asterisk/sounds/ai-whisper
+sudo chown nextgen:asterisk /var/lib/asterisk/sounds/ai-whisper && sudo chmod 2770 /var/lib/asterisk/sounds/ai-whisper
+asterisk -rx "core reload"
+```
+
+### 2. On the PBX
+
+Menu names vary by firmware version. These are the usual locations.
+
+**Grandstream UCM (UCM63xx / UCM62xx)**
+1. *Extension/Trunk → Extensions → Add*: a SIP extension `8000` ("AI Receptionist") with a strong password. Allow it to call internal extensions.
+2. *Extension/Trunk → Inbound Routes*: point the main DID's (or the IVR "operator" option's) destination at extension `8000`.
+3. *Value-added Features → AMI*: enable AMI and add a user with read permission, allowed from the AI server's IP. UCM's default AMI port is usually **7777**, so enter that as the PBX AMI port in the dashboard.
+
+**Yeastar S-Series (S100 / S50 / S20)**
+1. *Settings → PBX → Extensions → Add*: a SIP extension `8000` with a strong registration password.
+2. *Settings → PBX → Call Control → Inbound Routes*: set the destination to extension `8000`.
+3. Enable the AMI interface (under *Settings → System* / *API* on most firmware). Add a user allowed from the AI server's IP. The default port is **5038**.
+
+### 3. Verify
+
+```bash
+asterisk -rx "pjsip show registrations"   # acme-pbx ... Registered
+```
+
+In the dashboard, open the organisation's settings and press **Test connection**. Then call the PBX's main number: the AI should greet you, and the call appears under **Active calls** on the dashboard while it's in progress.
+
+---
+
+## Configuration (.env)
+
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | Google Gemini API key |
+| `GEMINI_LIVE_MODEL` | Live (voice) model. The default `gemini-2.0-flash-live-001` may be retired, so set a current Live model from Google's model list. |
+| `GEMINI_SUMMARY_MODEL` | Model for post-call summaries (default `gemini-2.0-flash`) |
+| `JWT_SECRET_KEY` | ≥ 32 random characters; signs session tokens |
+| `DB_ENCRYPT_KEY` | Fernet key for transcripts, summaries, action items, voicemail text and PBX passwords |
+| `INTERNAL_API_SECRET` | ≥ 16 characters; shared by the telephony service and the backend's `/internal` API |
+| `INTERNAL_ALLOWED_CLIENTS` | Addresses allowed to call `/internal` (default `["127.0.0.1","::1"]`) |
+| `DATABASE_URL` | Default `sqlite:///./nextgen.db` |
+| `ENVIRONMENT` | `development` or `production`. Production adds the `Secure` cookie flag and HSTS, and turns off `/docs`. |
+| `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
+| `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
+| `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for warm-transfer redirects |
+| `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
+| `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
+| `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
+
+## Roles
+
+| Capability | Super-admin | Admin | Viewer |
+|---|:-:|:-:|:-:|
+| Create, rename or deactivate organisations | ✓ | | |
+| Manage users in an organisation | ✓ (any) | ✓ (own) | |
+| Configure the PBX connection, persona, departments, fallback | ✓ (any) | ✓ (own) | |
+| View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
+| Export call logs to CSV | ✓ | ✓ | |
+
+## Security model
+
+- **Sessions:** JWT access token (15 min) and refresh token (7 days, scoped to `/auth`), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Refresh tokens rotate on every use; replaying an old one revokes every session for that user. Logging out, changing a password or deactivating a user invalidates existing tokens immediately.
+- **CSRF:** double-submit cookie. Every POST, PUT or DELETE must send an `X-CSRF-Token` header that matches the `csrf_token` cookie.
+- **Rate limits:** login 5/min, refresh 10/min, PBX connection test 10/min, everything else 200/min per client IP. Limited responses return `429` with `Retry-After`.
+- **Passwords:** bcrypt with cost 12. At least 12 characters with mixed case, a digit and a symbol. Login responses don't reveal whether an email exists.
+- **Input validation:** Pydantic v2 strict models that reject unknown fields. Extensions are digits only, because they become Asterisk dial targets. The AGI and AMI layers refuse line breaks or quote characters in values.
+- **Data at rest:** transcripts, AI summaries, action items, voicemail messages and PBX passwords are Fernet-encrypted in SQLite. Foreign keys are enforced and WAL mode is on.
+- **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
+- **Browser hardening:** a strict Content-Security-Policy with no inline scripts, `X-Frame-Options: DENY` and `nosniff`. All caller-supplied text is HTML-escaped and rendered with `textContent`. CSV exports neutralise cells that start like spreadsheet formulas.
+- **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
+- **SSRF:** the PBX connection test refuses loopback, link-local (cloud metadata), unspecified and multicast addresses. It connects to the IP it checked, so DNS rebinding can't swap the target, and it never echoes what a remote service sends.
+
+---
+
+## Production deployment
+
+1. Run the backend and telephony service as an unprivileged user (systemd units below). Bind everything to `127.0.0.1`.
+2. Put Nginx (or another TLS proxy) in front of the backend only:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name reception.example.com;
+    ssl_certificate     /etc/ssl/reception.crt;
+    ssl_certificate_key /etc/ssl/reception.key;
+
+    location /internal/ { return 404; }              # telephony-only API: never expose
+
+    location /api/events/ {                           # live dashboard stream (SSE)
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+```
+
+3. Example systemd units. Create a matching `nextgen-telephony.service` with `ExecStart=... -m telephony.server` and `After=asterisk.service`.
+
+```ini
+# /etc/systemd/system/nextgen-backend.service
+[Unit]
+Description=NextGen Receptionist backend
+After=network.target
+
+[Service]
+User=nextgen
+WorkingDirectory=/opt/nextgenreceptionist
+ExecStart=/opt/nextgenreceptionist/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**Checklist**
+- [ ] `ENVIRONMENT=production`, served over HTTPS only
+- [ ] New random `JWT_SECRET_KEY`, `INTERNAL_API_SECRET` and `DB_ENCRYPT_KEY`; `.env` readable only by the service user (`chmod 600`)
+- [ ] `DB_ENCRYPT_KEY` backed up separately from the database
+- [ ] `SUPER_ADMIN_PASSWORD` removed from `.env` after the first sign-in
+- [ ] Ports 4573, 9092, 5038 and 8000 firewalled to loopback; only 443 (dashboard) and SIP/RTP to the PBX are open
+- [ ] Backend runs with **one** worker. The live-call registry is held in memory.
+- [ ] Tailwind built locally instead of the Play CDN (below)
+- [ ] Database backups (`sqlite3 nextgen.db ".backup nextgen-$(date +%F).db"`)
+
+**Tailwind for production.** The templates load the Tailwind Play CDN, which is meant for development. To switch, build a stylesheet with the Tailwind v3 CLI using content globs `backend/templates/**/*.html` and `static/js/**/*.js`:
+
+```bash
+npx tailwindcss@3 -o static/css/app.css --minify --content "backend/templates/**/*.html,static/js/**/*.js"
+```
+
+Then, in `base.html`, `login.html` and `error.html`, replace the CDN `<script>` with `<link rel="stylesheet" href="/static/css/app.css">`. Remove `https://cdn.tailwindcss.com` and `'unsafe-inline'` from the CSP in `backend/middleware/security_headers.py`.
+
+## Operations
+
+| What | Where |
+|---|---|
+| Telephony logs (rotating) | `logs/telephony.log` |
+| Backend logs | uvicorn stdout (journald under systemd) |
+| Call records the backend could not accept | `logs/failed_ingest/*.json`. Replay with `python -m scripts.replay_failed_ingest`. |
+| Whisper prompts (cleaned after 1 h) | `WHISPER_SOUND_DIR` |
+
+## Running the tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+The suite covers authentication and session revocation, CSRF, rate limits, RBAC and tenant isolation, encryption at rest, the API and pages, and SSE. On the telephony side it covers the AudioSocket and FastAGI protocols, resampling, the Gemini bridge (against the SDK's real message types), the full call session (pacing, barge-in, every tool, warm transfer, fallbacks, dead-lettering) and the AMI client (against a fake AMI server).
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Caller hears ringing, then the fallback extension | Is the telephony service running? Look for `FastAGI registration failed` or `No telephony config` in `logs/telephony.log`. Does `TENANT_ID` in the dialplan match an active organisation? |
+| Call connects but there's silence | `GEMINI_LIVE_MODEL` must be a Live model your key can use. Look for `could not start the Gemini session` in the log. |
+| Warm transfer goes straight to the fallback extension | Local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call`. Check that the department's extension exists on the PBX. |
+| Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
+| "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
+| Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
+
+## Known limitations
+
+- The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream or Yeastar hardware or a live Gemini Live session in this repository's CI. Do a staged test call before go-live.
+- Single server: SQLite and an in-memory live-call registry mean one backend worker. Moving to PostgreSQL is a `DATABASE_URL` change; scaling out live state would need a shared pub/sub such as Redis.
+- Times are stored and shown in UTC.

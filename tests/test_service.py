@@ -48,6 +48,7 @@ async def test_register_creates_pending_call():
     variables = await service.register(ENV)
     call_uuid = variables["CALL_UUID"]
     assert str(uuid.UUID(call_uuid)) == call_uuid
+    assert variables["FALLBACK_EXT"] == "100"  # dashboard setting overrides the dialplan default
     ctx = service.pending[call_uuid]
     assert (ctx.tenant_id, ctx.caller_id, ctx.channel) == (3, "+15550009999", "PJSIP/acme-00000042")
     assert ctx.config["tenant_name"] == "Acme"
