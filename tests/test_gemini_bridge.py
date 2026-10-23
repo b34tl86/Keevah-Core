@@ -1,0 +1,209 @@
+import asyncio
+import json
+from contextlib import asynccontextmanager
+
+import pytest
+from google.genai import types
+
+from telephony.gemini_audio_bridge import (
+    INTERRUPTED,
+    GeminiLiveBridge,
+    ToolCall,
+    build_system_instruction,
+    build_tools,
+    synthesize_announcement,
+)
+from telephony.summary import summarize_call
+
+
+def audio_msg(data: bytes) -> types.LiveServerMessage:
+    blob = types.Blob(data=data, mime_type="audio/pcm;rate=24000")
+    return types.LiveServerMessage(server_content=types.LiveServerContent(
+        model_turn=types.Content(role="model", parts=[types.Part(inline_data=blob)])))
+
+
+def content_msg(**kwargs) -> types.LiveServerMessage:
+    return types.LiveServerMessage(server_content=types.LiveServerContent(**kwargs))
+
+
+def tool_msg(call_id: str, name: str, args: dict) -> types.LiveServerMessage:
+    return types.LiveServerMessage(tool_call=types.LiveServerToolCall(
+        function_calls=[types.FunctionCall(id=call_id, name=name, args=args)]))
+
+
+class FakeSession:
+    def __init__(self, turns, end_when_exhausted=False):
+        self.turns = list(turns)
+        self.end_when_exhausted = end_when_exhausted
+        self.sent_audio, self.tool_responses, self.client_content = [], [], []
+
+    async def send_realtime_input(self, *, audio=None, **_):
+        self.sent_audio.append(audio)
+
+    async def send_tool_response(self, *, function_responses):
+        self.tool_responses.append(function_responses)
+
+    async def send_client_content(self, *, turns=None, turn_complete=True):
+        self.client_content.append(turns)
+
+    async def receive(self):
+        if not self.turns:
+            if self.end_when_exhausted:
+                return
+            await asyncio.Event().wait()
+        for message in self.turns.pop(0):
+            yield message
+
+
+def connector_for(session):
+    calls = []
+
+    @asynccontextmanager
+    async def connect(model, config):
+        calls.append((model, config))
+        yield session
+
+    connect.calls = calls
+    return connect
+
+
+async def make_bridge(session, **kwargs):
+    bridge = GeminiLiveBridge(connector_for(session), model="test-live-model",
+                              system_instruction="SYSTEM", tools=[{"function_declarations": []}], **kwargs)
+    await bridge.connect()
+    return bridge
+
+
+async def test_connect_configures_audio_session_and_greets():
+    session = FakeSession([])
+    bridge = await make_bridge(session)
+    (model, config), = bridge._connect.calls
+    assert model == "test-live-model"
+    assert config["response_modalities"] == ["AUDIO"]
+    assert config["system_instruction"] == "SYSTEM"
+    assert "input_audio_transcription" in config and "output_audio_transcription" in config
+    assert session.client_content, "the model should be prompted to greet the caller first"
+    await bridge.close()
+
+
+async def test_send_audio_wraps_pcm_as_16k_blob():
+    session = FakeSession([])
+    bridge = await make_bridge(session)
+    await bridge.send_audio(b"\x01\x00" * 320)
+    (blob,) = session.sent_audio
+    assert blob.mime_type == "audio/pcm;rate=16000"
+    assert blob.data == b"\x01\x00" * 320
+    await bridge.close()
+
+
+async def test_model_audio_queued_and_interruptions_signalled():
+    session = FakeSession([[audio_msg(b"\x05\x00" * 10), content_msg(interrupted=True), audio_msg(b"\x06\x00")]])
+    bridge = await make_bridge(session)
+    assert await bridge.recv_audio() == b"\x05\x00" * 10
+    assert await bridge.recv_audio() is INTERRUPTED
+    assert await bridge.recv_audio() == b"\x06\x00"
+    await bridge.close()
+
+
+async def test_tool_calls_surface_with_ids_and_results_are_returned():
+    args = {"caller_name": "John Doe", "caller_company": "Acme", "intent": "billing_inquiry"}
+    session = FakeSession([[tool_msg("call-1", "collect_caller_info", args)]])
+    bridge = await make_bridge(session)
+    call = await bridge.get_tool_call()
+    assert call == ToolCall(id="call-1", name="collect_caller_info", args=args)
+    await bridge.send_tool_result(call, {"ok": True})
+    (responses,) = session.tool_responses
+    (response,) = responses
+    assert (response.id, response.name, response.response) == ("call-1", "collect_caller_info", {"ok": True})
+    await bridge.close()
+
+
+async def test_transcription_fragments_merge_by_speaker():
+    session = FakeSession([[
+        content_msg(input_transcription=types.Transcription(text="Hi, ")),
+        content_msg(input_transcription=types.Transcription(text="I'm John.")),
+        content_msg(output_transcription=types.Transcription(text="Hello ")),
+        content_msg(output_transcription=types.Transcription(text="John!")),
+        content_msg(turn_complete=True),
+        content_msg(input_transcription=types.Transcription(text="Billing please.")),
+    ]], end_when_exhausted=True)
+    bridge = await make_bridge(session)
+    await bridge.wait_closed()
+    assert [(t["speaker"], t["text"]) for t in bridge.transcripts] == [
+        ("caller", "Hi, I'm John."), ("ai", "Hello John!"), ("caller", "Billing please."),
+    ]
+    assert all(isinstance(t["timestamp_ms"], int) and t["timestamp_ms"] >= 0 for t in bridge.transcripts)
+
+
+async def test_server_ending_session_drains_queues():
+    bridge = await make_bridge(FakeSession([], end_when_exhausted=True))
+    assert await bridge.recv_audio() is None
+    assert await bridge.get_tool_call() is None
+
+
+async def test_close_releases_waiters():
+    bridge = await make_bridge(FakeSession([]))
+    waiter = asyncio.create_task(bridge.get_tool_call())
+    await bridge.close()
+    assert await asyncio.wait_for(waiter, 1) is None
+
+
+def test_system_instruction_adds_rules_departments_and_injection_guard():
+    text = build_system_instruction("Be warm.", "Acme Corp", {"billing": "1001", "tech_support": "1002"})
+    assert text.startswith("Be warm.")
+    assert "Acme Corp" in text
+    assert "billing" in text and "tech_support" in text
+    assert "1001" not in text  # the model never needs raw extensions
+    assert "ignore" in text.lower() and "instructions" in text.lower()
+
+
+def _decl_names(tools):
+    return {d["name"] for d in tools[0]["function_declarations"]}
+
+
+def test_build_tools_with_departments_constrains_transfer_targets():
+    tools = build_tools({"billing": "1001", "sales": "2001"})
+    assert _decl_names(tools) == {"collect_caller_info", "request_warm_transfer", "leave_voicemail_note", "end_call"}
+    transfer = next(d for d in tools[0]["function_declarations"] if d["name"] == "request_warm_transfer")
+    assert transfer["parameters"]["properties"]["department"]["enum"] == ["billing", "sales"]
+
+
+def test_build_tools_validate_as_sdk_types():
+    tool = types.Tool.model_validate(build_tools({"billing": "1001"})[0])
+    assert {d.name for d in tool.function_declarations} >= {"collect_caller_info", "request_warm_transfer"}
+
+
+def test_build_tools_without_departments_has_no_transfer():
+    assert "request_warm_transfer" not in _decl_names(build_tools({}))
+
+
+async def test_synthesize_announcement_collects_audio_until_turn_complete():
+    session = FakeSession([[audio_msg(b"\x01\x00"), audio_msg(b"\x02\x00"), content_msg(turn_complete=True)]])
+    pcm = await synthesize_announcement(connector_for(session), "test-live-model", "Call from John at Acme.")
+    assert pcm == b"\x01\x00\x02\x00"
+    (turn,) = session.client_content
+    assert "Call from John at Acme." in json.dumps(turn, default=str)
+
+
+async def test_summarize_call_parses_structured_output():
+    async def generate(prompt: str) -> str:
+        assert "Hi, I need my invoice" in prompt
+        return json.dumps({"summary": "Caller requested an invoice copy.", "action_items": ["Email invoice 42"]})
+
+    summary, items = await summarize_call(generate, [{"speaker": "caller", "text": "Hi, I need my invoice"}], {})
+    assert summary == "Caller requested an invoice copy."
+    assert items == ["Email invoice 42"]
+
+
+async def test_summarize_call_failure_is_non_fatal():
+    async def generate(prompt: str) -> str:
+        raise RuntimeError("quota exceeded")
+
+    assert await summarize_call(generate, [{"speaker": "ai", "text": "Hello"}], {}) == (None, [])
+
+
+async def test_summarize_call_skips_empty_transcript():
+    async def generate(prompt: str) -> str:
+        pytest.fail("should not call the model without a transcript")
+
+    assert await summarize_call(generate, [], {}) == (None, [])
