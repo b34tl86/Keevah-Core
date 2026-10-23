@@ -120,19 +120,29 @@ class CallSession:
 
     async def run(self) -> dict:
         self._t0 = time.monotonic()
-        await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
+        cancelled = False
         try:
-            await asyncio.wait_for(self.bridge.connect(), self.timing.connect_timeout)
-        except Exception:
-            log.exception("Call %s: could not start the Gemini session", self.ctx.call_uuid)
-            self._end_reason = "connect_failed"
-        else:
-            await self._converse()
+            await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
+            try:
+                await asyncio.wait_for(self.bridge.connect(), self.timing.connect_timeout)
+            except Exception:
+                log.exception("Call %s: could not start the Gemini session", self.ctx.call_uuid)
+                self._end_reason = "connect_failed"
+            else:
+                await self._converse()
+        except asyncio.CancelledError:
+            # Service shutting down: hand the caller to a person and still store the record.
+            cancelled = True
+            self._end_reason = self._end_reason or "shutdown"
 
-        if self._end_reason in ("connect_failed", "bridge_closed"):
-            await self._fallback_transfer()
+        if cancelled or self._end_reason in ("connect_failed", "bridge_closed"):
+            if not self.transferred_to:
+                await self._fallback_transfer()
         await self._teardown()
-        return await self._finish()
+        payload = await self._finish()
+        if cancelled:
+            raise asyncio.CancelledError
+        return payload
 
     async def _converse(self) -> None:
         await self._live(status="in_progress")
