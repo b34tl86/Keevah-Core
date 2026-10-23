@@ -91,6 +91,27 @@ async def test_audiosocket_connection_runs_registered_call_end_to_end():
     assert call_uuid not in service.pending
 
 
+async def test_shutdown_hands_live_calls_to_the_operator_and_keeps_their_records():
+    """Review I4: a deploy/restart must not drop callers or their call records."""
+    backend = Backend()
+    transferer = FakeTransferer()
+    service = TelephonyService(backend, lambda config: FakeBridge(), transferer, no_summary, timing=FAST)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    audio_port = servers[1].sockets[0].getsockname()[1]
+    call_uuid = (await service.register(ENV))["CALL_UUID"]
+    reader, writer = await asyncio.open_connection("127.0.0.1", audio_port)
+    writer.write(encode_frame(KIND_UUID, uuid.UUID(call_uuid).bytes))
+    await writer.drain()
+    await asyncio.sleep(0.1)  # the call is now in progress and would never end on its own
+
+    await asyncio.wait_for(service.shutdown(servers, grace=0.1), 3)
+
+    assert transferer.redirects == [("PJSIP/acme-00000042", "100")]
+    ((_, payload),) = backend.ingested
+    assert payload["call_uuid"] == call_uuid and payload["disposition"] == "transferred"
+    writer.close()
+
+
 async def test_unknown_call_uuid_is_dropped():
     backend = Backend()
     service = make_service(backend)

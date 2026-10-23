@@ -6,6 +6,7 @@ Listens (loopback only) for Asterisk:
 """
 import asyncio
 import logging
+import signal
 import sys
 from contextlib import suppress
 from logging.handlers import RotatingFileHandler
@@ -77,7 +78,16 @@ async def main() -> None:
     log.info("FastAGI on %s:%s, AudioSocket on %s:%s, backend %s, model %s",
              settings.fastagi_host, settings.fastagi_port, settings.audiosocket_host, settings.audiosocket_port,
              settings.backend_url, settings.gemini_live_model)
-    await asyncio.gather(*(server.serve_forever() for server in servers))
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with suppress(NotImplementedError, RuntimeError):  # Windows: Ctrl+C arrives as cancellation instead
+            loop.add_signal_handler(sig, stop.set)
+    try:
+        await stop.wait()
+    finally:
+        log.info("Stopping: refusing new calls, finishing or handing off calls in progress")
+        await service.shutdown(servers)
 
 
 if __name__ == "__main__":
