@@ -55,3 +55,117 @@ def make_tenant(db, name="Test Corp", subdomain="test") -> Tenant:
 @pytest.fixture
 def tenant(db):
     return make_tenant(db)
+
+
+DEFAULT_PASSWORD = "C0rrect!Horse99"
+
+
+def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active=True):
+    from backend.models import User
+    from backend.services.auth_service import hash_password
+
+    u = User(
+        email=email, hashed_password=hash_password(password), full_name=email.split("@")[0].title(),
+        role=role, tenant_id=tenant.id if tenant else None, is_active=is_active,
+    )
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+@pytest.fixture
+def app(engine):
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.dependencies import get_db
+    from backend.main import create_app
+
+    TestSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    def _get_db():
+        with TestSession() as session:
+            yield session
+
+    application = create_app()
+    application.dependency_overrides[get_db] = _get_db
+    return application
+
+
+@pytest.fixture
+def client(app):
+    from fastapi.testclient import TestClient
+
+    return TestClient(app)
+
+
+def login(client, email, password=DEFAULT_PASSWORD):
+    csrf = client.get("/login").cookies.get("csrf_token") or client.cookies.get("csrf_token")
+    return client.post("/auth/login", json={"email": email, "password": password}, headers={"X-CSRF-Token": csrf})
+
+
+def csrf_headers(client) -> dict:
+    token = client.cookies.get("csrf_token")
+    if not token:
+        client.get("/login")
+        token = client.cookies.get("csrf_token")
+    return {"X-CSRF-Token": token}
+
+
+TEST_COOKIE_DOMAIN = "testserver.local"  # the domain TestClient's jar stores server cookies under
+
+
+def set_cookie(client, name, value, path="/"):
+    """Replace (not shadow) a cookie the server may already have set."""
+    client.cookies.set(name, value, domain=TEST_COOKIE_DOMAIN, path=path)
+
+
+def authenticate(client, user):
+    """Give the client a valid session for `user` without spending login rate limit."""
+    from backend.services.auth_service import create_access_token
+
+    set_cookie(client, "access_token", create_access_token({"sub": str(user.id), "ver": user.session_version}))
+    set_cookie(client, "csrf_token", "test-csrf-token")
+    return client
+
+
+@pytest.fixture
+def super_admin(db):
+    from backend.models import UserRole
+
+    return make_user(db, "root@example.com", UserRole.super_admin)
+
+
+@pytest.fixture
+def admin(db, tenant):
+    from backend.models import UserRole
+
+    return make_user(db, "admin@test.com", UserRole.admin, tenant)
+
+
+@pytest.fixture
+def viewer(db, tenant):
+    from backend.models import UserRole
+
+    return make_user(db, "viewer@test.com", UserRole.viewer, tenant)
+
+
+@pytest.fixture
+def super_admin_client(app, super_admin):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), super_admin)
+
+
+@pytest.fixture
+def admin_client(app, admin):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), admin)
+
+
+@pytest.fixture
+def viewer_client(app, viewer):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), viewer)
