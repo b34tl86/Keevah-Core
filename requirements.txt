@@ -1,0 +1,16 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+sqlalchemy>=2.0
+pydantic[email]>=2.9
+pydantic-settings>=2.6
+passlib[bcrypt]>=1.7.4
+# passlib 1.7.4 breaks on bcrypt>=4.1 (version probe) and >=5.0 (72-byte wrap check)
+bcrypt==4.0.1
+python-jose[cryptography]>=3.4.0
+slowapi>=0.1.9
+jinja2>=3.1
+httpx>=0.27
+google-genai>=1.0
+cryptography>=43
+# stdlib audioop was removed in Python 3.13
+audioop-lts>=0.2.1; python_version >= "3.13"

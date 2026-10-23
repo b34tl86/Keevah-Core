@@ -1,0 +1,42 @@
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    gemini_api_key: str
+    gemini_live_model: str = "gemini-2.0-flash-live-001"
+    gemini_summary_model: str = "gemini-2.0-flash"
+
+    jwt_secret_key: str = Field(min_length=32)
+    db_encrypt_key: str
+    internal_api_secret: str = Field(min_length=16)
+
+    database_url: str = "sqlite:///./nextgen.db"
+    environment: Literal["development", "production"] = "development"
+    backend_url: str = "http://127.0.0.1:8000"
+
+    super_admin_email: str | None = None
+    super_admin_password: str | None = None
+    super_admin_name: str = "System Administrator"
+
+    asterisk_ami_host: str = "127.0.0.1"
+    asterisk_ami_port: int = 5038
+    asterisk_ami_username: str = ""
+    asterisk_ami_secret: str = ""
+
+    fastagi_host: str = "127.0.0.1"
+    fastagi_port: int = 4573
+    audiosocket_host: str = "127.0.0.1"
+    audiosocket_port: int = 9092
+    whisper_sound_dir: str = "/var/lib/asterisk/sounds/ai-whisper"
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+settings = Settings()
