@@ -3,8 +3,8 @@ from collections.abc import Callable, Iterator
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from backend.database import get_session
-from backend.models import User, UserRole
+from backend.database import get_session, utcnow
+from backend.models import User, UserRole, UserSession
 from backend.services.auth_service import decode_token
 
 ACCESS_COOKIE = "access_token"
@@ -30,7 +30,8 @@ def _unauthorized() -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
 
-def user_from_token(db: Session, token: str | None, token_type: str = "access") -> User:
+def authenticate_token(db: Session, token: str | None, token_type: str = "access") -> tuple[User, UserSession, dict]:
+    """Validate a session token: signature, expiry, user status, session_version and the device session."""
     if not token:
         raise _unauthorized()
     payload = decode_token(token, expected_type=token_type)
@@ -43,7 +44,15 @@ def user_from_token(db: Session, token: str | None, token_type: str = "access") 
         raise _unauthorized()
     if user.tenant is not None and not user.tenant.is_active:
         raise _unauthorized()
-    return user
+    sid = payload.get("sid")
+    session = db.get(UserSession, sid) if isinstance(sid, str) else None
+    if session is None or session.user_id != user.id or session.expires_at < utcnow():
+        raise _unauthorized()
+    return user, session, payload
+
+
+def user_from_token(db: Session, token: str | None, token_type: str = "access") -> User:
+    return authenticate_token(db, token, token_type)[0]
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:

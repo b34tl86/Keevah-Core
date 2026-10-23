@@ -12,13 +12,21 @@ window.NG = (() => {
     return raw;
   }
 
-  async function refreshSession() {
-    const resp = await fetch("/auth/refresh", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "X-CSRF-Token": getCookie("csrf_token") || "" },
-    });
-    return resp.ok;
+  // Single-flight: the SSE reconnect, a 401 retry and the keep-alive timer often fire together
+  // (e.g. after the laptop wakes); they share one /auth/refresh instead of racing each other.
+  let refreshing = null;
+  function refreshSession() {
+    if (!refreshing) {
+      refreshing = fetch("/auth/refresh", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": getCookie("csrf_token") || "" },
+      })
+        .then((resp) => resp.ok)
+        .catch(() => false)
+        .finally(() => { refreshing = null; });
+    }
+    return refreshing;
   }
 
   // fetch() wrapper: adds the CSRF header and transparently refreshes an expired session once.

@@ -7,6 +7,7 @@ from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import Tenant, User, UserRole
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
 from backend.services.auth_service import hash_password
+from backend.services.session_service import revoke_all_sessions
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -25,9 +26,8 @@ def _get_user_in_scope(db: Session, actor: User, user_id: int) -> User:
     return target
 
 
-def _revoke_sessions(user: User) -> None:
-    user.session_version += 1
-    user.refresh_jti = None
+def _revoke_sessions(db: Session, user: User) -> None:
+    revoke_all_sessions(db, user)
 
 
 @router.get("", response_model=list[UserOut])
@@ -99,10 +99,10 @@ def update_user(
             setattr(target, field, changes[field])
     if changes.get("password") is not None:
         target.hashed_password = hash_password(changes["password"])
-        _revoke_sessions(target)
+        _revoke_sessions(db, target)
     if changes.get("is_active") is not None and changes["is_active"] != target.is_active:
         target.is_active = changes["is_active"]
-        _revoke_sessions(target)
+        _revoke_sessions(db, target)
     db.commit()
     db.refresh(target)
     return target
@@ -114,6 +114,6 @@ def deprovision_user(user_id: int, db: Session = Depends(get_db), actor: User = 
     if target.id == actor.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot deprovision your own account")
     target.is_active = False
-    _revoke_sessions(target)
+    _revoke_sessions(db, target)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

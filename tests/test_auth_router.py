@@ -1,4 +1,9 @@
+from datetime import timedelta
+
+from fastapi.testclient import TestClient
+
 from backend.models import UserRole
+from backend.services import session_service
 from tests.conftest import DEFAULT_PASSWORD, csrf_headers, login, make_user, set_cookie
 
 
@@ -103,14 +108,46 @@ def test_refresh_rotates_tokens(client, admin):
     assert client.get("/auth/me").status_code == 200
 
 
-def test_reused_refresh_token_revokes_session(client, admin):
+def test_two_devices_stay_signed_in(app, admin):
+    """Review C2: a second login must not turn the first device's refresh into a 'theft' revocation."""
+    desk, phone = TestClient(app), TestClient(app)
+    login(desk, admin.email)
+    login(phone, admin.email)
+    assert desk.post("/auth/refresh", headers=csrf_headers(desk)).status_code == 200
+    assert phone.get("/auth/me").status_code == 200
+    assert phone.post("/auth/refresh", headers=csrf_headers(phone)).status_code == 200
+    assert desk.get("/auth/me").status_code == 200
+
+
+def test_concurrent_refresh_within_grace_window_is_accepted(client, admin):
     login(client, admin.email)
     old_refresh = client.cookies.get("refresh_token")
-    client.post("/auth/refresh", headers=csrf_headers(client))
-    set_cookie(client, "refresh_token", old_refresh, path="/auth")
-    assert client.post("/auth/refresh", headers=csrf_headers(client)).status_code == 401
-    # The legitimately rotated session is now revoked too.
-    assert client.get("/auth/me").status_code == 401
+    assert client.post("/auth/refresh", headers=csrf_headers(client)).status_code == 200
+    set_cookie(client, "refresh_token", old_refresh, path="/auth")  # a second tab raced the first
+    assert client.post("/auth/refresh", headers=csrf_headers(client)).status_code == 200
+    assert client.get("/auth/me").status_code == 200
+
+
+def test_replayed_refresh_token_revokes_only_that_session(app, admin, monkeypatch):
+    monkeypatch.setattr(session_service, "REUSE_GRACE", timedelta(seconds=-1))  # grace window already over
+    stolen_device, other_device = TestClient(app), TestClient(app)
+    login(stolen_device, admin.email)
+    login(other_device, admin.email)
+    old_refresh = stolen_device.cookies.get("refresh_token")
+    stolen_device.post("/auth/refresh", headers=csrf_headers(stolen_device))
+    set_cookie(stolen_device, "refresh_token", old_refresh, path="/auth")
+    assert stolen_device.post("/auth/refresh", headers=csrf_headers(stolen_device)).status_code == 401
+    assert stolen_device.get("/auth/me").status_code == 401  # the whole token family is revoked
+    assert other_device.get("/auth/me").status_code == 200
+
+
+def test_logout_ends_only_this_device(app, admin):
+    desk, phone = TestClient(app), TestClient(app)
+    login(desk, admin.email)
+    login(phone, admin.email)
+    assert desk.post("/auth/logout", headers=csrf_headers(desk)).status_code == 200
+    assert desk.get("/auth/me").status_code == 401
+    assert phone.get("/auth/me").status_code == 200
 
 
 def test_rate_limit_on_login(client):  # Review Focus #5

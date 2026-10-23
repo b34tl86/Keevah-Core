@@ -130,9 +130,16 @@ def set_cookie(client, name, value, path="/"):
 
 def authenticate(client, user):
     """Give the client a valid session for `user` without spending login rate limit."""
-    from backend.services.auth_service import create_access_token
+    from sqlalchemy.orm import object_session
 
-    set_cookie(client, "access_token", create_access_token({"sub": str(user.id), "ver": user.session_version}))
+    from backend.services.auth_service import create_access_token
+    from backend.services.session_service import start_session
+
+    db = object_session(user)
+    session = start_session(db, user)
+    db.commit()
+    claims = {"sub": str(user.id), "ver": user.session_version, "sid": session.id}
+    set_cookie(client, "access_token", create_access_token(claims))
     set_cookie(client, "csrf_token", "test-csrf-token")
     return client
 
