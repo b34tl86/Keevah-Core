@@ -329,7 +329,9 @@ class CallSession:
         self.callback_number = _clean(call.args.get("callback_number"), 64)
         await self.bridge.send_tool_result(call, {
             "saved": True,
-            "next_step": "Tell the caller their message will be passed on, say goodbye, then call end_call.",
+            "next_step": "Tell the caller the message is recorded and ask if there is anything else. If they correct "
+                         "the message or number, call leave_voicemail_note again. Do not end the call until they "
+                         "confirm they are finished.",
         })
         await self._live(status="voicemail")
         return False

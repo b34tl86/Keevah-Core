@@ -38,7 +38,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         departments = config.get("department_extensions") or {}
         return GeminiLiveBridge(
             connector, cfg.gemini_live_model,
-            build_system_instruction(config["ai_persona_prompt"], config["tenant_name"], departments),
+            build_system_instruction(config["ai_persona_prompt"], config["tenant_name"], departments,
+                                     caller_number=config.get("caller_number")),
             build_tools(departments),
         )
 

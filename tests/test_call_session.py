@@ -290,6 +290,33 @@ async def test_unknown_intent_recorded_as_other():
     assert (await asyncio.wait_for(task, 3))["intent_detected"] == "other"
 
 
+async def test_saving_a_message_does_not_tell_the_ai_to_hang_up():
+    """Regression: the old tool result said 'say goodbye, then call end_call', so callers couldn't correct anything."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("leave_voicemail_note", message="Call me about invoice 4401", callback_number="0526887777")
+    await asyncio.sleep(0.05)
+    (name, result), = bridge.tool_results
+    guidance = json.dumps(result).lower()
+    assert "anything else" in guidance and "goodbye" not in guidance
+    assert not task.done()
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_corrected_callback_number_replaces_the_first_one():
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("leave_voicemail_note", message="Call me back", callback_number="052 688 777")
+    bridge.tool("leave_voicemail_note", message="Call me back on my mobile", callback_number="058 883 7777")
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["callback_number"] == "058 883 7777"
+    assert payload["voicemail_message"] == "Call me back on my mobile"
+
+
 async def test_voicemail_then_end_call():
     bridge = FakeBridge()
     session, _reader, writer = build(bridge)
