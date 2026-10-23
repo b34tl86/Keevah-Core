@@ -2,9 +2,10 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from backend.database import utcnow
 from backend.models import CallLog, Disposition, Transcript, User, UserRole
 from backend.schemas.call_log import CallLogIngest
 
@@ -69,6 +70,22 @@ def list_call_logs(
         query.order_by(CallLog.started_at.desc(), CallLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
     return list(items), total
+
+
+def compute_metrics(db: Session, user: User, active_calls: int, tenant_id: int | None = None) -> dict:
+    today = utcnow().date()
+    todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).subquery()
+    total, avg_duration, transferred = db.execute(select(
+        func.count(),
+        func.avg(todays.c.duration_seconds),
+        func.sum(case((todays.c.disposition == Disposition.transferred, 1), else_=0)),
+    )).one()
+    return {
+        "calls_today": total,
+        "active_calls": active_calls,
+        "avg_duration_seconds": round(avg_duration or 0),
+        "transfer_rate": round((transferred or 0) / total, 3) if total else 0.0,
+    }
 
 
 def get_call_log(db: Session, user: User, call_id: int) -> CallLog:

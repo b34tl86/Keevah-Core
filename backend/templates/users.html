@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import role_badge, status_badge, field, empty_state %}
+{% block title %}Users{% endblock %}
+{% block heading %}Users{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', path='js/users.js') }}" defer></script>{% endblock %}
+{% block header_actions %}
+  <button type="button" data-new-user class="rounded-lg bg-indigo-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-400">Add user</button>
+{% endblock %}
+{% block content %}
+<section class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60" aria-label="Users">
+  {% if users %}
+  <div class="overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="text-left text-xs uppercase tracking-wide text-slate-400">
+        <tr>
+          <th scope="col" class="px-4 py-2.5 font-medium">Name</th>
+          {% if is_super %}<th scope="col" class="px-4 py-2.5 font-medium">Organisation</th>{% endif %}
+          <th scope="col" class="px-4 py-2.5 font-medium">Role</th>
+          <th scope="col" class="px-4 py-2.5 font-medium">Status</th>
+          <th scope="col" class="px-4 py-2.5 font-medium">Last sign-in</th>
+          <th scope="col" class="px-4 py-2.5"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800">
+        {% for u in users %}
+        <tr class="hover:bg-slate-800/40"
+            data-user-id="{{ u.id }}" data-full-name="{{ u.full_name }}" data-email="{{ u.email }}"
+            data-role="{{ u.role.value }}" data-active="{{ 'true' if u.is_active else 'false' }}">
+          <td class="px-4 py-2.5">
+            <div class="font-medium">{{ u.full_name }}{% if u.id == user.id %} <span class="text-xs text-slate-500">(you)</span>{% endif %}</div>
+            <div class="text-xs text-slate-500">{{ u.email }}</div>
+          </td>
+          {% if is_super %}<td class="px-4 py-2.5 text-slate-400">{{ tenant_names.get(u.tenant_id, "Platform") }}</td>{% endif %}
+          <td class="px-4 py-2.5">{{ role_badge(u.role.value) }}</td>
+          <td class="px-4 py-2.5">{{ status_badge(u.is_active) }}</td>
+          <td class="whitespace-nowrap px-4 py-2.5 tabular-nums text-slate-400">{{ u.last_login_at|dt }}</td>
+          <td class="whitespace-nowrap px-4 py-2.5 text-right">
+            {% if u.id != user.id %}
+            <button type="button" data-edit-user class="rounded-md px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800">Edit</button>
+            {% if u.is_active %}
+            <button type="button" data-deactivate-user class="rounded-md px-2 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/10">Deactivate</button>
+            {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    {{ empty_state("No users yet", "Add the people who should see call logs or manage the receptionist.") }}
+  {% endif %}
+</section>
+
+<dialog id="user-dialog" class="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-0 text-slate-100 backdrop:bg-black/60" aria-labelledby="user-dialog-title">
+  <form id="user-form" class="space-y-4 p-6" novalidate>
+    <h2 id="user-dialog-title" class="text-base font-semibold">Add user</h2>
+    {{ field("Full name", "full_name", required=true, attrs='maxlength="200" autocomplete="off"') }}
+    {{ field("Work email", "email", type="email", required=true, attrs='maxlength="254" autocomplete="off"') }}
+    <div>
+      <label for="f-role" class="mb-1.5 block text-sm font-medium text-slate-300">Role</label>
+      <select id="f-role" name="role" class="block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400/40">
+        <option value="viewer">Viewer — read-only call logs</option>
+        <option value="admin">Admin — manage users and settings</option>
+        {% if is_super %}<option value="super_admin">Super admin — platform-wide</option>{% endif %}
+      </select>
+    </div>
+    {% if is_super %}
+    <div data-tenant-field>
+      <label for="f-tenant_id" class="mb-1.5 block text-sm font-medium text-slate-300">Organisation</label>
+      <select id="f-tenant_id" name="tenant_id" class="block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+        {% for tid, tname in tenant_names.items() %}<option value="{{ tid }}">{{ tname }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {{ field("Password", "password", type="password", attrs='autocomplete="new-password" maxlength="256"', hint="At least 12 characters with upper and lower case, a digit and a symbol. Leave blank when editing to keep the current password.") }}
+    <p data-form-error role="alert" class="hidden rounded-md bg-rose-500/10 px-3 py-2 text-sm text-rose-300 ring-1 ring-rose-500/30"></p>
+    <div class="flex justify-end gap-2 pt-2">
+      <button type="button" data-close-dialog class="rounded-lg px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800">Cancel</button>
+      <button type="submit" class="rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-60">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
