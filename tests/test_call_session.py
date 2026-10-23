@@ -114,11 +114,13 @@ class FakeTransferer:
         self.on_answer = on_answer  # hook run right after answering (e.g. Asterisk pulling the caller away)
         self.whisper_delay = whisper_delay
         self.whispers, self.redirects, self.agent_calls = [], [], []
+        self.whisper_voices = []
         self.cancelled = False
 
-    async def prepare_whisper(self, call_uuid, text):
+    async def prepare_whisper(self, call_uuid, text, voice=None):
         await asyncio.sleep(self.whisper_delay)
         self.whispers.append((call_uuid, text))
+        self.whisper_voices.append(voice)
         return f"ai-whisper/{call_uuid}"
 
     async def connect_agent(self, caller_channel, trunk, extension, whisper, caller_label, on_answered):
@@ -364,6 +366,18 @@ async def test_warm_transfer_rings_agent_with_whisper_then_records_transfer():
     assert payload["transferred_to_extension"] == "1001"
     assert payload["transfer_warm"] is True
     assert_valid_ingest(payload)
+
+
+async def test_the_transfer_announcement_uses_the_organisations_voice():
+    # Otherwise the agent hears a different voice from the one the caller has been talking to.
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)
+    session.ctx.config["ai_voice"] = "Kore"
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.wait_for(task, 3)
+    assert transferer.whisper_voices == ["Kore"]
 
 
 async def test_transfer_recorded_even_when_asterisk_pulls_the_caller_immediately():

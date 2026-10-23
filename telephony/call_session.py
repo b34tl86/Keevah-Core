@@ -32,7 +32,7 @@ DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; s
 
 
 class Transferer(Protocol):
-    async def prepare_whisper(self, call_uuid: str, text: str) -> str | None: ...
+    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None) -> str | None: ...
 
     async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
                             caller_label: str, on_answered: Callable[[], None]) -> bool:
@@ -363,7 +363,8 @@ class CallSession:
 
         reason = _clean(call.args.get("reason"), 200)
         whisper_task = asyncio.create_task(self.transferer.prepare_whisper(
-            self.ctx.call_uuid, build_whisper_text(self.info, reason, call.args.get("urgency") == "urgent")))
+            self.ctx.call_uuid, build_whisper_text(self.info, reason, call.args.get("urgency") == "urgent"),
+            voice=self.ctx.config.get("ai_voice")))
         self._side_tasks.add(whisper_task)
         await self.bridge.send_tool_result(call, {
             "transferring": True,

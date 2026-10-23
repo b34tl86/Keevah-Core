@@ -44,8 +44,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             voice=config.get("ai_voice") or "Aoede",
         )
 
-    async def synthesize(text: str) -> bytes:
-        return await synthesize_announcement(connector, cfg.gemini_live_model, text)
+    async def synthesize(text: str, voice: str | None = None) -> bytes:
+        return await synthesize_announcement(connector, cfg.gemini_live_model, text, voice=voice)
 
     transferer = AsteriskTransferer(
         lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
