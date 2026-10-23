@@ -1,0 +1,100 @@
+from datetime import datetime
+
+import pytest
+from pydantic import ValidationError
+
+from backend.models import Disposition, Speaker, UserRole
+from backend.schemas.call_log import CallLogIngest
+from backend.schemas.tenant import TenantCreate, TenantOut, TenantUpdate
+from backend.schemas.user import UserCreate, UserUpdate
+
+TENANT = {
+    "name": "Acme Corp", "subdomain": "acme", "pbx_host": "192.168.1.10",
+    "ami_username": "admin", "ami_password": "s3cret",
+    "ai_persona_prompt": "You are the Acme receptionist.", "ai_fallback_extension": "100",
+    "department_extensions": {"billing": "1001", "tech_support": "1002"},
+}
+
+
+def test_tenant_create_valid():
+    t = TenantCreate.model_validate(TENANT)
+    assert t.pbx_port == 5038
+    assert t.department_extensions["billing"] == "1001"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("ai_fallback_extension", "100&PJSIP/evil"),
+    ("ai_fallback_extension", "1 00"),
+    ("subdomain", "Bad_Sub"),
+    ("pbx_host", "host;rm -rf"),
+    ("pbx_port", 70000),
+    ("pbx_port", "5038"),  # strict: no str→int coercion
+])
+def test_tenant_create_rejects_invalid(field, value):
+    with pytest.raises(ValidationError):
+        TenantCreate.model_validate({**TENANT, field: value})
+
+
+def test_department_extension_values_validated():
+    with pytest.raises(ValidationError):
+        TenantCreate.model_validate({**TENANT, "department_extensions": {"billing": "1001,PJSIP/x"}})
+    with pytest.raises(ValidationError):
+        TenantCreate.model_validate({**TENANT, "department_extensions": {"Bad Key": "1001"}})
+
+
+def test_tenant_out_never_exposes_ami_password():
+    assert not {"ami_password", "ami_password_enc"} & set(TenantOut.model_fields)
+
+
+def test_tenant_update_tracks_only_sent_fields():
+    u = TenantUpdate.model_validate({"ai_persona_prompt": "New prompt"})
+    assert u.model_fields_set == {"ai_persona_prompt"}
+
+
+USER = {"email": "New.User@Test.com", "password": "N3w!UserPassw0rd", "full_name": "New User", "role": "viewer"}
+
+
+def test_user_create_accepts_role_string_and_lowercases_email():
+    u = UserCreate.model_validate(USER)
+    assert u.role == UserRole.viewer
+    assert u.email == "new.user@test.com"
+    assert u.tenant_id is None
+
+
+def test_user_create_enforces_password_policy():
+    with pytest.raises(ValidationError):
+        UserCreate.model_validate({**USER, "password": "password123"})
+
+
+def test_user_update_password_policy_applies_when_present():
+    assert UserUpdate.model_validate({"full_name": "X"}).password is None
+    with pytest.raises(ValidationError):
+        UserUpdate.model_validate({"password": "short"})
+
+
+INGEST = {
+    "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "caller_id": "+15550001234",
+    "disposition": "transferred", "duration_seconds": 61,
+    "started_at": "2026-10-23T10:00:00", "ended_at": "2026-10-23T10:01:01",
+    "transferred_to_extension": "1001", "transfer_warm": True,
+    "action_items": ["Send invoice copy"],
+    "transcripts": [{"speaker": "caller", "text": "Hi", "timestamp_ms": 0}],
+}
+
+
+def test_call_log_ingest_parses_iso_datetimes_and_enums():
+    c = CallLogIngest.model_validate(INGEST)
+    assert c.started_at == datetime(2026, 10, 23, 10, 0, 0)
+    assert c.disposition == Disposition.transferred
+    assert c.transcripts[0].speaker == Speaker.caller
+
+
+@pytest.mark.parametrize("patch", [
+    {"tenant_id": 1},
+    {"duration_seconds": -1},
+    {"call_uuid": "not-a-uuid"},
+    {"disposition": "exploded"},
+])
+def test_call_log_ingest_rejects_invalid(patch):
+    with pytest.raises(ValidationError):
+        CallLogIngest.model_validate({**INGEST, **patch})

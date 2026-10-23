@@ -1,0 +1,89 @@
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from backend.models import Disposition, Speaker
+from backend.schemas.common import STRICT_INPUT, Extension, JsonDatetime, ShortText
+
+CallerId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+LongText = Annotated[str, StringConstraints(max_length=20000)]
+
+
+class TranscriptEntry(BaseModel):
+    model_config = STRICT_INPUT
+
+    speaker: Annotated[Speaker, Field(strict=False)]
+    text: Annotated[str, StringConstraints(max_length=10000)]
+    timestamp_ms: Annotated[int, Field(ge=0)]
+
+
+class CallLogIngest(BaseModel):
+    model_config = STRICT_INPUT
+
+    call_uuid: str | None = None
+    caller_id: CallerId
+    caller_name: ShortText | None = None
+    caller_company: ShortText | None = None
+    reference_number: Annotated[str, StringConstraints(max_length=100)] | None = None
+    intent_detected: Annotated[str, StringConstraints(max_length=50)] | None = None
+    disposition: Annotated[Disposition, Field(strict=False)]
+    duration_seconds: Annotated[int, Field(ge=0)] = 0
+    started_at: JsonDatetime
+    ended_at: JsonDatetime | None = None
+    transferred_to_extension: Extension | None = None
+    transfer_warm: bool = False
+    ai_summary: LongText | None = None
+    action_items: Annotated[list[Annotated[str, StringConstraints(max_length=500)]], Field(max_length=50)] | None = None
+    callback_number: Annotated[str, StringConstraints(max_length=64)] | None = None
+    voicemail_message: LongText | None = None
+    transcripts: Annotated[list[TranscriptEntry], Field(max_length=5000)] = Field(default_factory=list)
+
+    @field_validator("call_uuid")
+    @classmethod
+    def _uuid(cls, v: str | None) -> str | None:
+        return None if v is None else str(UUID(v))
+
+
+class TranscriptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    speaker: Speaker
+    text: str
+    timestamp_ms: int
+
+
+class CallLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    call_uuid: str | None
+    caller_id: str
+    caller_name: str | None
+    caller_company: str | None
+    reference_number: str | None
+    intent_detected: str | None
+    disposition: Disposition
+    duration_seconds: int
+    started_at: datetime
+    ended_at: datetime | None
+    transferred_to_extension: str | None
+    transfer_warm: bool
+    created_at: datetime
+
+
+class CallLogDetail(CallLogOut):
+    ai_summary: str | None
+    action_items: list[str] | None
+    callback_number: str | None
+    voicemail_message: str | None
+    transcripts: list[TranscriptOut]
+
+
+class CallLogPage(BaseModel):
+    items: list[CallLogOut]
+    total: int
+    page: int
+    page_size: int
