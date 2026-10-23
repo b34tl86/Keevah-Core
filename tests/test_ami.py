@@ -182,6 +182,14 @@ async def test_redirect_without_channel_is_refused(ami, tmp_path):
     assert await transferer_for(ami, tmp_path).redirect("", "1001") is False
 
 
+def test_example_manager_conf_grants_what_transfers_need():
+    """Originate needs the 'originate' class and Redirect needs 'call'; without them every transfer fails."""
+    conf = (Path(__file__).parent.parent / "asterisk" / "manager.conf.example").read_text()
+    write = next(line for line in conf.splitlines() if line.strip().startswith("write"))
+    classes = {c.strip() for c in write.split("=", 1)[1].split(";")[0].split(",")}
+    assert {"call", "originate"} <= classes
+
+
 def test_example_dialplan_matches_single_digit_extensions():
     """Review I6: `_X.` needs 2+ characters, so operator extension "0" would hang the caller up."""
     dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
