@@ -31,8 +31,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "Administration",
     items: [
       { to: "/users", label: "Users", icon: UsersIcon, roles: ["super_admin", "admin"] },
-      // Super admins open a specific organisation's settings from Organisations.
-      { to: "/settings", label: "Reception settings", icon: SlidersHorizontalIcon, roles: ["admin"] },
+      { to: "/settings", label: "Reception settings", icon: SlidersHorizontalIcon, roles: ["super_admin", "admin"] },
       { to: "/tenants", label: "Organisations", icon: Building2Icon, roles: ["super_admin"] },
       { to: "/audit", label: "Audit log", icon: ScrollTextIcon, roles: ["super_admin", "admin"] },
       { to: "/system", label: "System", icon: ActivityIcon, roles: ["super_admin"] },

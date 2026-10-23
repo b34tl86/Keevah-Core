@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, PhoneIncomingIcon, PhoneOffIcon } from "lucide-react";
+import { ArrowRightIcon, PhoneIncomingIcon, PhoneOffIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { cn } from "cn";
@@ -99,7 +99,17 @@ export function DashboardPage() {
       <PageHeader
         title="Overview"
         description="What your AI receptionist is handling right now."
-        actions={<LiveIndicator status={live.status} />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/settings">
+                <SlidersHorizontalIcon data-icon="inline-start" aria-hidden="true" />
+                Reception settings
+              </Link>
+            </Button>
+            <LiveIndicator status={live.status} />
+          </div>
+        }
       />
       <KpiRow metrics={metrics.data} loading={metrics.isPending} liveCount={live.status === "live" ? live.calls.length : null} />
       {metrics.isError && !metrics.data && (
