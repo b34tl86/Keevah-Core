@@ -8,10 +8,20 @@ from backend.dependencies import ADMIN_ROLES, SUPER_ADMIN_ONLY, get_db, require_
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User, UserRole
 from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantCreate, TenantOut, TenantUpdate
+from backend.services import audit_service
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
 
 PBX_TEST_LIMIT = "10/minute"
+# Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
+CREDENTIAL_FIELDS = ("ami_password", "smtp_password")
+LONG_TEXT_FIELDS = ("ai_persona_prompt",)
+
+
+def _audit(db: Session, action: str, user: User, tenant: Tenant, request: Request, *, outcome: str = "success",
+           details: dict | None = None) -> None:
+    audit_service.record(db, action, actor=user, request=request, tenant_id=tenant.id, outcome=outcome,
+                         target_type="tenant", target_id=tenant.id, details=details)
 
 router = APIRouter(prefix="/api/tenants", tags=["tenants"])
 
@@ -31,7 +41,8 @@ def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_ro
 
 @router.post("", response_model=TenantOut, status_code=status.HTTP_201_CREATED)
 def create_tenant(
-    body: TenantCreate, db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))
+    body: TenantCreate, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
     data = body.model_dump(exclude={"ami_password", "smtp_password"})
     smtp_pw_enc = encrypt_value(body.smtp_password) if body.smtp_password else None
@@ -46,6 +57,8 @@ def create_tenant(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
+    _audit(db, "tenant.created", user, tenant, request, details={"name": tenant.name, "subdomain": tenant.subdomain})
+    db.commit()
     db.refresh(tenant)
     return tenant
 
@@ -60,13 +73,15 @@ NULLABLE_FIELDS = {"notification_email", "smtp_host", "smtp_port", "smtp_usernam
 
 @router.put("/{tenant_id}", response_model=TenantOut)
 def update_tenant(
-    tenant_id: int, body: TenantUpdate,
+    tenant_id: int, body: TenantUpdate, request: Request,
     db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
 ):
     tenant = get_tenant_in_scope(db, user, tenant_id)
     changes = body.model_dump(exclude_unset=True)
     if user.role != UserRole.super_admin and SUPER_ADMIN_TENANT_FIELDS & changes.keys():
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super-admin can change name, subdomain or status")
+    credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
+    before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:
         tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
     if "smtp_password" in changes:
@@ -80,6 +95,17 @@ def update_tenant(
         if value is None and field not in NULLABLE_FIELDS:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be null")
         setattr(tenant, field, value)
+
+    changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
+    details: dict = {}
+    if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
+        details["changes"] = plain
+    if edited := [f for f in changed if f in LONG_TEXT_FIELDS]:
+        details["edited"] = edited
+    if credentials_updated:
+        details["credentials_updated"] = credentials_updated
+    if details:
+        _audit(db, "tenant.updated", user, tenant, request, details=details)
     try:
         db.commit()
     except IntegrityError:
@@ -101,6 +127,9 @@ async def test_pbx_connection(
     except InvalidToken:
         return {"ok": False, "detail": "The stored AMI password could not be decrypted. Enter it again and save."}
     ok, detail = await check_ami(tenant.pbx_host, tenant.pbx_port, tenant.ami_username, secret)
+    _audit(db, "tenant.pbx_tested", user, tenant, request, outcome="success" if ok else "failure",
+           details={"detail": detail})
+    db.commit()
     return {"ok": ok, "detail": detail}
 
 
@@ -113,14 +142,20 @@ async def test_smtp_endpoint(
     tenant = get_tenant_in_scope(db, user, tenant_id)
     from backend.services.email_service import test_smtp_connection
     ok, detail = await test_smtp_connection(tenant)
+    _audit(db, "tenant.smtp_tested", user, tenant, request, outcome="success" if ok else "failure",
+           details={"detail": detail})
+    db.commit()
     return {"ok": ok, "detail": detail}
 
 
 @router.delete("/{tenant_id}", status_code=status.HTTP_204_NO_CONTENT)
 def deactivate_tenant(
-    tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY))
+    tenant_id: int, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
     tenant = get_tenant_in_scope(db, user, tenant_id)
-    tenant.is_active = False
+    if tenant.is_active:
+        tenant.is_active = False
+        _audit(db, "tenant.deactivated", user, tenant, request)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

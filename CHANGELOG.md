@@ -38,8 +38,9 @@ apart from one new receptionist rule (see Fixed).
 - `CHANGELOG.md`.
 - **Audit log** (`/audit`, `GET /api/audit-events`): sign-ins, failed and blocked sign-ins, sign-outs,
   password changes, user changes (with before/after values), password resets, (de)activations,
-  call-log exports and security-policy changes, each with who, when, from which address and the
-  outcome. Admins see their own organisation's events, super admins see everything. Events can't be
+  call-log exports, organisation changes and connection tests, and security-policy changes, each
+  with who, when, from which address and the outcome. New passwords are noted as changed, never
+  with their value; persona edits are noted without copying the text. Admins see their own organisation's events, super admins see everything. Events can't be
   edited or deleted (the ORM refuses), and anything that looks like a secret is dropped from details.
 - **Per-account sign-in lockout.** After 10 wrong passwords for one account within 15 minutes, that
   account is locked until the failures age out, whatever address the attempts come from. Unknown

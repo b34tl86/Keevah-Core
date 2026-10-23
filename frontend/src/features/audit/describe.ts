@@ -19,7 +19,32 @@ const LABELS: Record<string, string> = {
   "user.reactivated": "Reactivated a user",
   "call_logs.exported": "Exported call logs",
   "settings.security_policy_updated": "Changed the sign-in security policy",
+  "tenant.created": "Added an organisation",
+  "tenant.updated": "Changed organisation settings",
+  "tenant.deactivated": "Deactivated an organisation",
+  "tenant.pbx_tested": "Tested the phone system connection",
+  "tenant.smtp_tested": "Tested the email server",
 };
+
+// Field names as the settings pages label them; anything else is humanised.
+const FIELD_LABELS: Record<string, string> = {
+  ai_persona_prompt: "Persona",
+  ai_fallback_extension: "Fallback extension",
+  ai_voice: "Voice",
+  ami_username: "AMI username",
+  ami_password: "AMI password",
+  pbx_host: "PBX host",
+  pbx_port: "PBX port",
+  department_extensions: "Departments",
+  smtp_host: "SMTP host",
+  smtp_port: "SMTP port",
+  smtp_username: "SMTP username",
+  smtp_password: "SMTP password",
+  smtp_from_email: "Sender email",
+  smtp_use_tls: "SMTP TLS",
+  is_active: "Active",
+};
+const fieldLabel = (field: string) => FIELD_LABELS[field] ?? humanize(field);
 
 const FAILURE_REASONS: Record<string, string> = {
   unknown_account: "No account with this email",
@@ -38,7 +63,14 @@ export function eventLabel(action: string): string {
   return LABELS[action] ?? humanize(action.replace(".", " "));
 }
 
-const show = (value: unknown) => (value === null || value === undefined || value === "" ? "—" : String(value));
+function show(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return entries.length ? entries.map(([k, v]) => `${k} ${String(v)}`).join(", ") : "none";
+  }
+  return String(value);
+}
 
 /** One line of context: what changed, why it failed, how much was exported. */
 export function eventSummary(event: AuditEvent): string {
@@ -50,11 +82,16 @@ export function eventSummary(event: AuditEvent): string {
   }
   if (event.action === "auth.sessions_revoked" && typeof d.ended === "number") return `${d.ended} signed out`;
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
-  if (changes && typeof changes === "object") {
-    return Object.entries(changes)
-      .map(([field, [before, after]]) => `${humanize(field)}: ${show(before)} → ${show(after)}`)
-      .join("; ");
+  const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
+  const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];
+  if ((changes && typeof changes === "object") || edited.length || credentials.length) {
+    return [
+      ...Object.entries(changes ?? {}).map(([field, [before, after]]) => `${fieldLabel(field)}: ${show(before)} → ${show(after)}`),
+      ...edited.map((field) => `${fieldLabel(field)} edited`),
+      ...credentials.map((field) => `New ${fieldLabel(field)}`),
+    ].join("; ");
   }
+  if (event.action.endsWith("_tested") && typeof d.detail === "string") return d.detail;
   const before = d.before as Record<string, unknown> | undefined;
   const after = d.after as Record<string, unknown> | undefined;
   if (before && after) {
