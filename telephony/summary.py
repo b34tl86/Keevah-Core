@@ -54,9 +54,9 @@ async def summarize_call(generate: Generator, transcripts: list[dict], collected
     prompt = PROMPT.format(collected=json.dumps(collected, ensure_ascii=False), transcript=lines)
     try:
         data = json.loads(await generate(prompt))
-        summary = str(data["summary"]).strip() or None
-        items = [str(i).strip() for i in data.get("action_items", []) if str(i).strip()]
-        return summary, items[:50]
+        summary = str(data["summary"]).strip()[:20000] or None
+        items = [str(i).strip()[:500] for i in data.get("action_items", []) if str(i).strip()]
+        return summary, items[:50]  # limits match the backend's CallLogIngest schema
     except Exception:
         log.warning("Call summary generation failed", exc_info=True)
         return None, []

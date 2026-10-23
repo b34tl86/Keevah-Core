@@ -47,6 +47,9 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
 @router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
 @limiter.exempt
 def live_call_update(body: LiveCallUpdate, request: Request):
+    if body.status == "ended":
+        registry.end(body.call_uuid)
+        return {"accepted": True}
     fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
     if body.started_at is not None:
         fields["started_at"] = body.started_at.isoformat()

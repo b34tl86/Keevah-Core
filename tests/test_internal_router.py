@@ -100,3 +100,13 @@ def test_live_update_tracked_until_ingest(client, tenant):
 
     client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", json=_ingest_payload(), headers=SECRET)
     assert registry.active(tenant.id) == []
+
+
+def test_live_ended_status_clears_the_call(client, tenant):
+    """Review I9: the dashboard must clear a call even when its record never reached ingest."""
+    client.post("/internal/calls/live", json={"call_uuid": UUID, "tenant_id": tenant.id, "status": "in_progress"},
+                headers=SECRET)
+    resp = client.post("/internal/calls/live", json={"call_uuid": UUID, "tenant_id": tenant.id, "status": "ended"},
+                       headers=SECRET)
+    assert resp.status_code == 202
+    assert registry.active(tenant.id) == []

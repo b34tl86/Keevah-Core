@@ -4,7 +4,7 @@ from pydantic import BaseModel, StringConstraints
 
 from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
 
-LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "ending"]
+LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "ending", "ended"]
 
 
 class TelephonyConfig(BaseModel):
