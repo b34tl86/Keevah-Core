@@ -1,0 +1,12 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+logs/*
+!logs/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+.superpowers/
