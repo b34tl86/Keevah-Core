@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import kpi, disposition_badge, empty_state %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', path='js/dashboard.js') }}" defer></script>{% endblock %}
+{% block header_actions %}
+  <span id="live-indicator" class="inline-flex items-center gap-2 text-xs text-slate-500" data-state="connecting">
+    <span class="h-2 w-2 rounded-full bg-slate-600" aria-hidden="true"></span><span>Connecting…</span>
+  </span>
+{% endblock %}
+{% block content %}
+<dl class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+  {{ kpi("Calls today", metrics.calls_today, "calls_today", "Since 00:00 UTC") }}
+  {{ kpi("Active now", metrics.active_calls, "active_calls", "Handled by the AI receptionist") }}
+  {{ kpi("Avg duration", metrics.avg_duration_seconds|duration, "avg_duration_seconds", "Calls today") }}
+  {{ kpi("Transfer rate", "%d%%"|format(metrics.transfer_rate * 100), "transfer_rate", "Warm-transferred to staff") }}
+</dl>
+
+<div class="mt-6 grid gap-6 xl:grid-cols-3">
+  <section class="rounded-xl border border-slate-800 bg-slate-900/60 xl:col-span-1" aria-labelledby="active-heading">
+    <div class="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+      <h2 id="active-heading" class="text-sm font-semibold">Active calls</h2>
+      <span id="active-count" class="rounded-md bg-slate-800 px-2 py-0.5 text-xs tabular-nums text-slate-300">{{ active_calls|length }}</span>
+    </div>
+    <ul id="active-calls" class="divide-y divide-slate-800" aria-live="polite">
+      {% include "partials/active_calls.html" %}
+    </ul>
+    <div id="active-empty" class="{{ 'hidden' if active_calls }}">
+      {{ empty_state("No calls in progress", "New calls appear here the moment the AI receptionist answers.") }}
+    </div>
+  </section>
+
+  <section class="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 xl:col-span-2" aria-labelledby="recent-heading">
+    <div class="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+      <h2 id="recent-heading" class="text-sm font-semibold">Recent calls</h2>
+      <a href="/call-logs" class="text-xs font-medium text-indigo-300 hover:text-indigo-200">View all logs →</a>
+    </div>
+    {% if recent_calls %}
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="text-left text-xs uppercase tracking-wide text-slate-400">
+          <tr>
+            <th scope="col" class="px-4 py-2.5 font-medium">Started</th>
+            <th scope="col" class="px-4 py-2.5 font-medium">Caller</th>
+            {% if is_super %}<th scope="col" class="px-4 py-2.5 font-medium">Organisation</th>{% endif %}
+            <th scope="col" class="px-4 py-2.5 font-medium">Intent</th>
+            <th scope="col" class="px-4 py-2.5 font-medium">Outcome</th>
+            <th scope="col" class="px-4 py-2.5 text-right font-medium">Duration</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          {% for log in recent_calls %}
+          <tr class="hover:bg-slate-800/40">
+            <td class="whitespace-nowrap px-4 py-2.5 tabular-nums text-slate-400">{{ log.started_at|dt }}</td>
+            <td class="px-4 py-2.5">
+              <div class="font-medium">{{ log.caller_name or log.caller_id }}</div>
+              <div class="text-xs text-slate-500">{{ log.caller_company or log.caller_id }}</div>
+            </td>
+            {% if is_super %}<td class="px-4 py-2.5 text-slate-400">{{ tenant_names.get(log.tenant_id, "—") }}</td>{% endif %}
+            <td class="px-4 py-2.5 text-slate-300">{{ log.intent_detected|humanize }}</td>
+            <td class="px-4 py-2.5">{{ disposition_badge(log.disposition.value) }}</td>
+            <td class="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-slate-400">{{ log.duration_seconds|duration }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      {{ empty_state("No calls yet", "Once your PBX routes calls to the AI receptionist, completed calls will be listed here.") }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

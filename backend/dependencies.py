@@ -18,6 +18,10 @@ class LoginRedirect(Exception):
         self.next_path = next_path
 
 
+class PageForbidden(Exception):
+    """Raised by page dependencies; main.py renders the HTML 403 page."""
+
+
 def get_db() -> Iterator[Session]:
     yield from get_session()
 
@@ -65,7 +69,7 @@ def get_page_user(request: Request, db: Session = Depends(get_db)) -> User:
 def require_page_role(roles: list[str]) -> Callable[..., User]:
     def dependency(user: User = Depends(get_page_user)) -> User:
         if user.role.value not in roles:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+            raise PageForbidden()
         return user
 
     return dependency
