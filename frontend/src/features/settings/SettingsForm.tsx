@@ -1,13 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useForm } from "react-hook-form";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/PageHeader";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { tenantApi, tenantKeys } from "@/features/tenants/api";
+import { tenantApi, tenantKeys, tenantsQuery } from "@/features/tenants/api";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { Tenant, TenantUpdate } from "@/types/api";
@@ -121,6 +122,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
         title={tenant.name}
         description={`How the AI receptionist answers calls for ${tenant.name}.`}
         back={isSuper ? { to: "/tenants", label: "Organisations" } : undefined}
+        actions={isSuper ? <OrganisationSwitcher currentTenantId={tenant.id} /> : undefined}
       />
       <div className="lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8">
         <SectionNav />
@@ -191,6 +193,32 @@ function SaveBar({
           </Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function OrganisationSwitcher({ currentTenantId }: { currentTenantId: number }) {
+  const tenants = useQuery(tenantsQuery());
+  const navigate = useNavigate();
+
+  const list = tenants.data ?? [];
+  if (list.length <= 1) return null;
+
+  return (
+    <div className="flex items-center gap-2">
+      <span className="hidden text-xs text-muted-foreground sm:inline">Organisation:</span>
+      <select
+        aria-label="Switch organisation"
+        value={currentTenantId}
+        onChange={(e) => void navigate(`/settings?tenant_id=${e.target.value}`)}
+        className="h-8 rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {list.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

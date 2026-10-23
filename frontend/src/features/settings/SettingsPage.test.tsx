@@ -37,6 +37,7 @@ function mockTenantApi({
   const puts: TenantUpdate[] = [];
   const gets: string[] = [];
   server.use(
+    http.get("/api/tenants", () => HttpResponse.json([tenant])),
     http.get("/api/tenants/:id", ({ params }) => {
       gets.push(String(params.id));
       return get ? get() : HttpResponse.json(tenant);
@@ -93,13 +94,21 @@ describe("SettingsPage: which organisation", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
   });
 
-  it.each(["/settings", "/settings?tenant_id=abc", "/settings?tenant_id=0", "/settings?tenant_id=-3"])(
+  it.each(["/settings?tenant_id=abc", "/settings?tenant_id=0", "/settings?tenant_id=-3"])(
     "sends a super admin at %s to Organisations",
     async (path) => {
+      mockTenantApi();
       renderSettings({ me: makeMe("super_admin"), path });
       expect(await screen.findByText("Organisations page")).toBeInTheDocument();
     },
   );
+
+  it("opens the first organisation's settings when a super admin visits /settings", async () => {
+    const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
+    renderSettings({ me: makeMe("super_admin"), path: "/settings" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
+    expect(gets).toEqual(["9"]);
+  });
 
   it("shows not found with a link back to Organisations for a missing organisation", async () => {
     mockTenantApi({ get: () => HttpResponse.json({ detail: "Tenant not found" }, { status: 404 }) });

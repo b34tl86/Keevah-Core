@@ -76,7 +76,7 @@ export function TenantsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Organisations"
-        description="Each organisation is one customer PBX with its own receptionist settings."
+        description="Each organisation is one customer PBX with its own receptionist and email notification settings."
         actions={
           <Button ref={newButton} onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden="true" />
@@ -170,7 +170,12 @@ export function TenantsPage() {
                   {table.visible.map((tenant) => (
                     <TableRow key={tenant.id}>
                       <TableCell className="pl-(--card-spacing)">
-                        <div className="font-medium">{tenant.name}</div>
+                        <Link
+                          to={`/settings?tenant_id=${tenant.id}`}
+                          className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded"
+                        >
+                          {tenant.name}
+                        </Link>
                         <div className="text-xs text-muted-foreground">{tenant.subdomain}</div>
                       </TableCell>
                       <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">

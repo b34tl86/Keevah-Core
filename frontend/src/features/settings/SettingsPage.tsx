@@ -8,7 +8,7 @@ import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { tenantQuery } from "@/features/tenants/api";
+import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { isSuper as isSuperRole } from "@/lib/roles";
 import { SettingsForm } from "./SettingsForm";
@@ -28,9 +28,26 @@ export function SettingsPage() {
   const isSuper = isSuperRole(user.role);
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
 
-  if (isSuper && tenantId === null) return <Navigate to="/tenants" replace />;
+  if (isSuper && tenantId === null) {
+    if (params.has("tenant_id")) return <Navigate to="/tenants" replace />;
+    return <SuperAdminDefaultSettings />;
+  }
   if (tenantId === null) return <TenantUnavailable isSuper={false} />;
   return <TenantSettings key={tenantId} tenantId={tenantId} isSuper={isSuper} />;
+}
+
+function SuperAdminDefaultSettings() {
+  const tenants = useQuery(tenantsQuery());
+
+  if (tenants.isPending) return <SettingsSkeleton />;
+  if (tenants.isError) {
+    return <LoadError error={tenants.error} onRetry={() => void tenants.refetch()} />;
+  }
+  const first = tenants.data?.[0];
+  if (!first) {
+    return <Navigate to="/tenants" replace />;
+  }
+  return <Navigate to={`/settings?tenant_id=${first.id}`} replace />;
 }
 
 function TenantSettings({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
