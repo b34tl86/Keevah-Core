@@ -32,9 +32,13 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
 
    Outside the organisation's opening hours the transfer tool isn't offered. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
 
+   Callers can press 0 at any time to be put through to the fallback extension. During opening hours the AI mentions this when it can't help or the caller wants a person. If the caller goes silent, the AI asks after 15 seconds whether they're still there, and ends the call after 30 more seconds of silence.
+
 5. When the call ends, the service generates a summary and action items with a regular Gemini model and posts the call record to the backend. If the backend is unreachable, the record is saved to `logs/failed_ingest/` for replay.
 
-If Gemini can't be reached, at the start of a call or mid-call, the caller is sent to the tenant's fallback extension. If the telephony service itself is down, the dialplan sends calls to the fallback extension directly. When the service is stopped or restarted, calls in progress get 20 seconds to finish. Any still running after that are handed to the fallback extension, and their records are still saved.
+If Gemini is busy when a call starts (429, 503), it's tried up to three times within 10 seconds while the caller hears ringback. Gemini closes every live connection after about 10 minutes, and connections can drop; the call carries on over a new connection that resumes the same conversation, without greeting the caller again. If Gemini still can't be reached, the caller is sent to the tenant's fallback extension. If the telephony service is down, the dialplan sends calls to the fallback extension directly. If it crashes mid-call, the dialplan asks it how the call ended, gets no answer, and sends the caller to the fallback extension instead of hanging up. When the service is stopped or restarted, calls in progress get 20 seconds to finish. Any still running after that are handed to the fallback extension, and their records are still saved.
+
+Every call record says how the call ended (caller hung up, transferred, pressed 0, silent caller, AI unreachable and so on); it's shown in the call details. The System page counts calls in the last 24 hours that couldn't reach the AI or lost it.
 
 ## Repository layout
 
@@ -147,7 +151,7 @@ Copy the examples in [asterisk/](asterisk/) into `/etc/asterisk/` and replace th
 |---|---|
 | [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1` and `write = call,originate`. |
 | [pjsip.conf.example](asterisk/pjsip.conf.example) | Per tenant: PBX IP, the AI extension number (8000) and its SIP password. |
-| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-agent-leg]` and `[ai-transfer]` as they are. |
+| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-agent-leg]` and `[ai-transfer]` as they are. **Upgrading:** copy the new `[from-<tenant>]` lines (`TryExec(AudioSocket(…))` and the `/ended` AGI step) and `NG_FASTAGI_ENDED` into existing contexts, or a telephony crash still hangs up on the caller. Old contexts otherwise keep working. |
 
 Then create the whisper directory, which the telephony service writes and Asterisk reads:
 
@@ -328,11 +332,14 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Warm transfer never rings the agent (the AI says nobody answered) | Local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call,originate`. Check that the AGI line passes `${TENANT_TRUNK}` and that the department's extension exists on the PBX. |
 | The AI takes a message instead of transferring | Check the organisation's opening hours and time zone in Reception settings: outside opening hours the receptionist doesn't transfer. |
 | Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
+| Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
+| Calls are cut off when the telephony service restarts | Update the `[from-<tenant>]` contexts from `extensions.conf.example` (see *Connecting a PBX*). |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
 
 ## Known limitations
 
 - The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream or Yeastar hardware or a live Gemini Live session in this repository's CI. Do a staged test call before go-live.
+- Session resumption was checked against the live Gemini model by dropping a connection mid-call. Gemini's own 10-minute cut-off and its busy (429/503) answers were not reproduced live. Press 0, the crash fallback and ringback while connecting follow Asterisk 20's documentation and source, but haven't been tried on a real Asterisk yet.
 - Single server: SQLite and an in-memory live-call registry mean one backend worker. Moving to PostgreSQL is a `DATABASE_URL` change; scaling out live state would need a shared pub/sub such as Redis.
 - Times are stored in UTC and shown in the organisation's time zone (super admins, who see every organisation, get UTC). The date format is fixed: day month year, 24-hour clock.
