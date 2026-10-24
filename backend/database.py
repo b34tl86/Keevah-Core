@@ -95,6 +95,9 @@ def run_migrations(eng: Engine) -> None:
         if "noise_reduction" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN noise_reduction BOOLEAN NOT NULL DEFAULT 1"))
             conn.commit()
+        if "retention_days" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN retention_days INTEGER"))
+            conn.commit()
 
 
 def get_session() -> Iterator[Session]:

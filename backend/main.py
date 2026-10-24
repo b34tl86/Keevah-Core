@@ -1,14 +1,26 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
 from backend import models  # noqa: F401  (registers tables)
 from backend.config import settings
-from backend.database import Base, engine, run_migrations
+from backend.database import Base, SessionLocal, engine, run_migrations
 from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
-from backend.routers import audit, auth, call_logs, dashboard, internal, system, tenants, users, voices
+from backend.routers import (
+    audit,
+    auth,
+    call_logs,
+    dashboard,
+    internal,
+    system,
+    tenants,
+    users,
+    voices,
+)
+from backend.services.retention import purge_periodically
 from backend.spa import register_spa
 
 
@@ -16,7 +28,11 @@ from backend.spa import register_spa
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     run_migrations(engine)
+    purge = asyncio.create_task(purge_periodically(SessionLocal))  # data retention, hourly
     yield
+    purge.cancel()
+    with suppress(asyncio.CancelledError):
+        await purge
 
 
 def create_app() -> FastAPI:

@@ -138,6 +138,7 @@ describe("SettingsPage: which organisation", () => {
       ["Email notifications", "#notifications"],
       ["Departments", "#departments"],
       ["Opening hours", "#hours"],
+      ["Data retention", "#retention"],
     ]);
     for (const link of links) {
       expect(document.getElementById(link.getAttribute("href")!.slice(1))).toBeInTheDocument();
@@ -167,6 +168,7 @@ describe("SettingsPage: saving", () => {
       noise_reduction: true,
       time_zone: "UTC",
       opening_hours: null,
+      retention_days: null,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -237,6 +239,39 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     await waitFor(() => expect(meRequests).toBe(1));
+  });
+
+  it("keeps call history forever until an admin picks a period, and warns before old calls are deleted", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const period = await screen.findByLabelText("Keep call history for");
+    expect(period).toHaveValue("");
+    expect(screen.queryByText(/can't be recovered/)).not.toBeInTheDocument();
+    await user.selectOptions(period, "90 days");
+    expect(screen.getByText(/calls older than 90 days are deleted within the hour/)).toBeInTheDocument();
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ retention_days: 90 });
+  });
+
+  it("only warns when the new period is shorter, and sends no period for forever", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ retention_days: 45 }) });
+    const { user } = renderSettings();
+
+    const period = await screen.findByLabelText("Keep call history for");
+    expect(period).toHaveValue("45"); // set through the API, so it's offered alongside the presets
+    expect(within(period).getByRole("option", { name: "45 days" })).toBeInTheDocument();
+    await user.selectOptions(period, "1 year");
+    expect(screen.queryByText(/can't be recovered/)).not.toBeInTheDocument();
+    await user.selectOptions(period, "30 days");
+    expect(screen.getByText(/can't be recovered/)).toBeInTheDocument();
+    await user.selectOptions(period, "Forever");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ retention_days: null });
   });
 
   it("refuses a day that closes before it opens", async () => {

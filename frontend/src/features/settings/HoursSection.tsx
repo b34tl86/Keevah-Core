@@ -2,13 +2,9 @@ import { useWatch, type UseFormReturn } from "react-hook-form";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { DAYS, describedBy, timeZones, type Day, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
-
-// Same look as <Input>; a native select keeps the 400-odd time zones searchable by typing.
-const SELECT_CLASSES =
-  "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base outline-none " +
-  "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30";
 
 export function HoursSection({ form }: { form: UseFormReturn<SettingsValues> }) {
   const { register } = form;
@@ -25,9 +21,8 @@ export function HoursSection({ form }: { form: UseFormReturn<SettingsValues> }) 
       <FieldGroup>
         <Field data-invalid={!!errors.time_zone} className="max-w-sm">
           <FieldLabel htmlFor="time-zone">Time zone</FieldLabel>
-          <select
+          <NativeSelect
             id="time-zone"
-            className={SELECT_CLASSES}
             aria-invalid={!!errors.time_zone}
             aria-describedby={describedBy("time-zone-description", errors.time_zone && "time-zone-error")}
             {...register("time_zone")}
@@ -37,7 +32,7 @@ export function HoursSection({ form }: { form: UseFormReturn<SettingsValues> }) 
                 {zone.replaceAll("_", " ")}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           <FieldDescription id="time-zone-description">
             Opening hours use this time zone, and the receptionist is told the local time on every call.
           </FieldDescription>

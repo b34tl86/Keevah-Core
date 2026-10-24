@@ -18,6 +18,7 @@ const LABELS: Record<string, string> = {
   "user.deactivated": "Deactivated a user",
   "user.reactivated": "Reactivated a user",
   "call_logs.exported": "Exported call logs",
+  "call_logs.purged": "Deleted old calls (data retention)",
   "settings.security_policy_updated": "Changed the sign-in security policy",
   "tenant.created": "Added an organisation",
   "tenant.updated": "Changed organisation settings",
@@ -34,6 +35,7 @@ const FIELD_LABELS: Record<string, string> = {
   receptionist_name: "Receptionist name",
   time_zone: "Time zone",
   opening_hours: "Opening hours",
+  retention_days: "Data retention",
   noise_reduction: "Noise reduction",
   ami_username: "AMI username",
   ami_password: "AMI password",
@@ -67,6 +69,11 @@ export function eventLabel(action: string): string {
   return LABELS[action] ?? humanize(action.replace(".", " "));
 }
 
+function showField(field: string, value: unknown): string {
+  if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
+  return show(value);
+}
+
 function show(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "object" && !Array.isArray(value)) {
@@ -85,12 +92,15 @@ export function eventSummary(event: AuditEvent): string {
     return `${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}${filters.length ? `, filtered by ${filters.map(humanize).join(", ").toLowerCase()}` : ""}`;
   }
   if (event.action === "auth.sessions_revoked" && typeof d.ended === "number") return `${d.ended} signed out`;
+  if (event.action === "call_logs.purged" && typeof d.deleted === "number") {
+    return `${d.deleted.toLocaleString()} ${d.deleted === 1 ? "call" : "calls"} older than ${d.retention_days} days`;
+  }
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
   const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];
   if ((changes && typeof changes === "object") || edited.length || credentials.length) {
     return [
-      ...Object.entries(changes ?? {}).map(([field, [before, after]]) => `${fieldLabel(field)}: ${show(before)} → ${show(after)}`),
+      ...Object.entries(changes ?? {}).map(([field, [before, after]]) => `${fieldLabel(field)}: ${showField(field, before)} → ${showField(field, after)}`),
       ...edited.map((field) => `${fieldLabel(field)} edited`),
       ...credentials.map((field) => `New ${fieldLabel(field)}`),
     ].join("; ");

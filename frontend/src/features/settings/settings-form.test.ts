@@ -57,6 +57,7 @@ describe("buildPayload", () => {
       noise_reduction: true,
       time_zone: "UTC",
       opening_hours: null,
+      retention_days: null,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",

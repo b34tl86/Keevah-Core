@@ -27,6 +27,7 @@ export const SECTIONS = [
   { id: "notifications", label: "Email notifications" },
   { id: "departments", label: "Departments" },
   { id: "hours", label: "Opening hours" },
+  { id: "retention", label: "Data retention" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -67,6 +68,23 @@ export function timeZones(saved?: string): string[] {
 function dayHours(periods: string[][] | undefined, fallbackOpen: boolean): DayHours {
   if (!periods) return { open: fallbackOpen, from: "09:00", to: "18:00" };
   return { open: periods.length > 0, from: periods[0]?.[0] ?? "09:00", to: periods.at(-1)?.[1] ?? "18:00" };
+}
+
+/** Retention periods offered in settings, in days. The API takes any whole number from 7 to 3650. */
+export const RETENTION_PERIODS: ReadonlyArray<readonly [number, string]> = [
+  [30, "30 days"],
+  [90, "90 days"],
+  [180, "6 months"],
+  [365, "1 year"],
+  [730, "2 years"],
+  [2555, "7 years"],
+];
+export const retentionLabel = (days: number) => RETENTION_PERIODS.find(([d]) => d === days)?.[1] ?? `${days} days`;
+
+/** The periods to offer: the presets, plus a saved period that was set some other way. */
+export function retentionChoices(saved: number | null | undefined): number[] {
+  const days = RETENTION_PERIODS.map(([d]) => d);
+  return saved && !days.includes(saved) ? [...days, saved].sort((a, b) => a - b) : days;
 }
 
 export const RECEPTIONIST_NAME_MAX = 40;
@@ -168,6 +186,7 @@ export function makeSchema(isSuper: boolean) {
       ),
     noise_reduction: z.boolean(),
     time_zone: z.string().min(1, "Choose a time zone."),
+    retention_days: z.string(), // "" keeps call history forever
     hours_enabled: z.boolean(),
     hours: z
       .object({
@@ -230,6 +249,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     receptionist_name: tenant.receptionist_name ?? "",
     noise_reduction: tenant.noise_reduction ?? true,
     time_zone: tenant.time_zone ?? "UTC",
+    retention_days: tenant.retention_days ? String(tenant.retention_days) : "",
     hours_enabled: tenant.opening_hours != null,
     // Before any hours are saved, start from Monday to Friday 09:00-18:00.
     hours: Object.fromEntries(
@@ -271,6 +291,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     receptionist_name: tidyName(values.receptionist_name),
     noise_reduction: values.noise_reduction,
     time_zone: values.time_zone,
+    retention_days: values.retention_days ? Number(values.retention_days) : null,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
       : null,
@@ -307,6 +328,7 @@ const DIRECT_FIELDS = [
   "ai_voice",
   "noise_reduction",
   "time_zone",
+  "retention_days",
   "ai_fallback_extension",
   "notification_email",
   "email_trigger",
@@ -331,6 +353,7 @@ const FIELD_LABELS: Record<string, string> = {
   noise_reduction: "Reduce background noise",
   time_zone: "Time zone",
   opening_hours: "Opening hours",
+  retention_days: "Keep call history for",
   ai_fallback_extension: "Fallback extension",
   notification_email: "Notification email",
   email_trigger: "When to send email",
