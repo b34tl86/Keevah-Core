@@ -674,6 +674,73 @@ async def test_no_ringback_when_gemini_answers_quickly():
     assert not [p for kind, p in writer.frames() if kind == KIND_AUDIO and any(p)]
 
 
+class HangUpSignal:
+    """Stands in for the telephony service: records that the session ended the call on purpose."""
+
+    def __init__(self, writer):
+        self.writer = writer
+        self.calls = []
+
+    def __call__(self):
+        self.calls.append("socket still open" if not self.writer.closed else "too late")
+
+
+def with_hang_up_signal(session, writer):
+    signal = HangUpSignal(writer)
+    session.on_hang_up = signal
+    return signal
+
+
+async def test_ending_the_call_on_purpose_tells_the_dialplan_to_hang_up():
+    """The dialplan rings the fallback whenever the audio connection ends without this signal (e.g. a crash)."""
+    bridge = FakeBridge()
+    session, _reader, writer = build(bridge)
+    signal = with_hang_up_signal(session, writer)
+    task = asyncio.create_task(session.run())
+    bridge.tool("end_call")
+    await asyncio.wait_for(task, 3)
+    assert signal.calls == ["socket still open"]  # signalled before Asterisk sees the connection close
+
+
+async def test_a_silent_caller_is_hung_up_not_sent_to_the_fallback():
+    session, _reader, writer = build(timing=SILENCE)
+    signal = with_hang_up_signal(session, writer)
+    assert (await asyncio.wait_for(session.run(), 3))["end_reason"] == "no_input"
+    assert signal.calls == ["socket still open"]
+
+
+async def test_the_call_time_limit_hangs_up():
+    session, _reader, writer = build(timing=replace(FAST, max_call=0.1))
+    signal = with_hang_up_signal(session, writer)
+    assert (await asyncio.wait_for(session.run(), 3))["end_reason"] == "max_duration"
+    assert signal.calls == ["socket still open"]
+
+
+async def test_the_caller_hanging_up_needs_no_signal():
+    session, reader, writer = build()
+    signal = with_hang_up_signal(session, writer)
+    hang_up(reader)
+    await asyncio.wait_for(session.run(), 3)
+    assert signal.calls == []
+
+
+@pytest.mark.parametrize("ending", ["connect_failed", "bridge_closed", "caller_pressed_0"])
+async def test_when_the_fallback_redirect_fails_the_dialplan_still_rings_a_person(ending):
+    # The AMI redirect can fail (AMI down); closing the audio connection then leaves the caller to the dialplan.
+    bridge = FakeBridge(fail_connect=ending == "connect_failed")
+    session, reader, writer = build(bridge, transferer=FakeTransferer(ok=False))
+    signal = with_hang_up_signal(session, writer)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.05)
+    if ending == "bridge_closed":
+        await bridge.close()
+    elif ending == "caller_pressed_0":
+        press(reader, b"0")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == ending and payload["transferred_to_extension"] is None
+    assert signal.calls == []
+
+
 async def test_hung_summary_still_stores_the_call():
     async def hanging(transcripts, info):
         await asyncio.Event().wait()
