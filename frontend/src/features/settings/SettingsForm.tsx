@@ -19,6 +19,7 @@ import { NotificationsSection } from "./NotificationsSection";
 import { OrganisationSection } from "./OrganisationSection";
 import { PbxSection } from "./PbxSection";
 import { ReceptionistSection } from "./ReceptionistSection";
+import { RetentionSection } from "./RetentionSection";
 import {
   buildPayload,
   makeSchema,
@@ -148,6 +149,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <NotificationsSection form={form} tenant={tenant} smtpTest={smtpTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
           <HoursSection form={form} />
+          <RetentionSection form={form} />
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
         </form>
       </div>

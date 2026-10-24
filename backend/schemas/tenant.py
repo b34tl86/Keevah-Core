@@ -1,5 +1,6 @@
 import unicodedata
 from datetime import datetime
+from itertools import pairwise
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -33,6 +34,8 @@ WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 Period = Annotated[list[ClockTime], Field(min_length=2, max_length=2)]  # [opens, closes]
 OpeningHours = dict[WEEKDAY, Annotated[list[Period], Field(max_length=3)]]
+# How long call history is kept. At least a week, so a slip of the keyboard cannot wipe it all.
+RetentionDays = Annotated[int, Field(ge=7, le=3650)]
 
 
 def valid_time_zone(value: str) -> str:
@@ -50,7 +53,7 @@ def valid_opening_hours(hours: dict | None) -> dict | None:
         for opens, closes in ordered:
             if opens >= closes:
                 raise ValueError(f"{day}: {opens}–{closes} must open before it closes.")
-        for (_, closes), (opens, _) in zip(ordered, ordered[1:], strict=False):
+        for (_, closes), (opens, _) in pairwise(ordered):
             if opens < closes:
                 raise ValueError(f"{day}: opening periods overlap.")
     return hours
@@ -90,6 +93,7 @@ class TenantCreate(BaseModel):
     noise_reduction: bool = True
     time_zone: str = "UTC"
     opening_hours: OpeningHours | None = None
+    retention_days: RetentionDays | None = None
     ai_fallback_extension: Extension
     department_extensions: Departments = Field(default_factory=dict)
 
@@ -144,6 +148,7 @@ class TenantUpdate(BaseModel):
     noise_reduction: bool | None = None
     time_zone: str | None = None
     opening_hours: OpeningHours | None = None
+    retention_days: RetentionDays | None = None
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
 
@@ -198,6 +203,7 @@ class TenantOut(BaseModel):
     noise_reduction: bool = True
     time_zone: str = "UTC"
     opening_hours: dict[str, list[list[str]]] | None = None
+    retention_days: int | None = None
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 

@@ -86,6 +86,7 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     receptionist_name: null,
     time_zone: "UTC",
     opening_hours: null,
+    retention_days: null,
     noise_reduction: true,
     ai_fallback_extension: "100",
     department_extensions: { billing: "1001", support: "1002" },

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Integer, JSON, String, Text
+from sqlalchemy import JSON, Boolean, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base, utcnow
@@ -26,6 +26,8 @@ class Tenant(Base):
     time_zone: Mapped[str] = mapped_column(String(64), default="UTC")
     # {"mon": [["09:00", "18:00"]], ...}; None means always open. See telephony/hours.py.
     opening_hours: Mapped[dict[str, list[list[str]]] | None] = mapped_column(JSON, nullable=True)
+    # Delete call history older than this many days; None keeps it forever.
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 

@@ -134,6 +134,8 @@ export interface Tenant {
   noise_reduction: boolean;
   time_zone: string;
   opening_hours: Record<string, string[][]> | null;
+  /** Delete call history older than this many days; null keeps it forever. */
+  retention_days: number | null;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;
@@ -161,6 +163,7 @@ export interface TenantCreate {
   noise_reduction?: boolean;
   time_zone?: string;
   opening_hours?: Record<string, string[][]> | null;
+  retention_days?: number | null;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;

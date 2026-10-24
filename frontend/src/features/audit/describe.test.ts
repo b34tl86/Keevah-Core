@@ -32,3 +32,17 @@ describe("organisation events", () => {
     expect(eventSummary(event("tenant.pbx_tested", { detail: "Login refused" }))).toBe("Login refused");
   });
 });
+
+describe("data retention events", () => {
+  it("say how many old calls the system deleted", () => {
+    expect(eventLabel("call_logs.purged")).toBe("Deleted old calls (data retention)");
+    expect(eventSummary(event("call_logs.purged", { deleted: 12, retention_days: 90 }))).toBe("12 calls older than 90 days");
+    expect(eventSummary(event("call_logs.purged", { deleted: 1, retention_days: 30 }))).toBe("1 call older than 30 days");
+  });
+
+  it("describe a change of period in days, with no period as kept forever", () => {
+    expect(eventSummary(event("tenant.updated", { changes: { retention_days: [null, 90] } }))).toBe(
+      "Data retention: kept forever → 90 days",
+    );
+  });
+});

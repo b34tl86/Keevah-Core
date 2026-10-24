@@ -144,7 +144,7 @@ export function AuditLogPage() {
             <TableBody>
               {events.data.items.map((event) => {
                 const summary = eventSummary(event);
-                const who = event.actor_email ?? event.subject ?? "—";
+                const who = event.actor_email ?? event.subject ?? "System";
                 const outcomeInfo = OUTCOMES[event.outcome] ?? { label: event.outcome, tone: "neutral" as const };
                 return (
                   <TableRow key={event.id}>
