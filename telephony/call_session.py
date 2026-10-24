@@ -79,6 +79,13 @@ class Timing:
     summary_timeout: float = 20.0     # post-call summary; the record is stored without one after this
     echo_window: float = 0.4          # how long our own outbound audio can take to leak back in
     echo_margin_db: float = 6.0       # caller audio this far below the AI's level is treated as echo
+    # A caller who has gone silent: counted from the end of the AI's last utterance, paused while the AI
+    # speaks or an agent's phone rings. The AI asks whether they are still there, then says goodbye.
+    silence_prompt: float = 15.0      # silence before the AI checks on the caller
+    silence_hangup: float = 30.0      # further silence after the check-in before the call ends (no_input)
+    silence_poll: float = 0.25
+    speech_rms: int = 300             # caller audio (after echo gate and noise reduction) at least this loud
+                                      # (about -41 dBFS) counts as the caller being there
 
 
 def _utcnow() -> datetime:
@@ -136,6 +143,8 @@ class CallSession:
         self._side_tasks: set[asyncio.Task] = set()
         self._ringback = False
         self._ringback_pos = 0
+        self._transferring = False
+        self._caller_heard_at = 0.0  # last caller audio loud enough to be someone there
         self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
         self._t0 = time.monotonic()
@@ -204,8 +213,9 @@ class CallSession:
         inbound = asyncio.create_task(self._pump_inbound(), name="inbound")
         model_audio = asyncio.create_task(self._receive_model_audio(), name="model-audio")
         tools = asyncio.create_task(self._handle_tools(), name="tools")
-        self._tasks += [inbound, model_audio, tools]
-        done, _ = await asyncio.wait([inbound, model_audio, tools], timeout=self.timing.max_call,
+        silence = asyncio.create_task(self._watch_silence(), name="silence")
+        self._tasks += [inbound, model_audio, tools, silence]
+        done, _ = await asyncio.wait([inbound, model_audio, tools, silence], timeout=self.timing.max_call,
                                      return_when=asyncio.FIRST_COMPLETED)
         if not done:
             log.warning("Call %s hit the maximum duration", self.ctx.call_uuid)
@@ -247,6 +257,8 @@ class CallSession:
                 if denoiser is not None:
                     audio = denoiser.process(audio)  # works in 16 ms blocks, so a frame can yield nothing yet
                 if audio:
+                    if frame_rms(audio) >= self.timing.speech_rms:
+                        self._caller_heard_at = time.monotonic()
                     await self.bridge.send_audio(resampler.convert(audio))
             elif kind == KIND_ERROR:
                 log.error("Call %s: AudioSocket error frame %r", self.ctx.call_uuid, payload)
@@ -341,6 +353,39 @@ class CallSession:
         self._ringback_pos = (start + FRAME_BYTES) % len(pattern)
         return frame
 
+    def _ai_speaking(self, now: float) -> bool:
+        return bool(self._outbuf) or now - self._last_model_audio < self.timing.drain_idle
+
+    async def _watch_silence(self) -> None:
+        """Check on a caller who has gone silent, and end the call (no_input) if they stay silent. Returns only
+        when it ended the call. Time while the AI is speaking or an agent's phone rings doesn't count."""
+        timing = self.timing
+        quiet_since = time.monotonic()  # the AI stopped speaking, or a check started
+        asked_at: float | None = None
+        while True:
+            await asyncio.sleep(timing.silence_poll)
+            now = time.monotonic()
+            if self._transferring or self._ai_speaking(now):
+                quiet_since = now
+                continue
+            heard = max(self._caller_heard_at, getattr(self.bridge, "caller_heard_at", 0.0) or 0.0)
+            if asked_at is not None and heard > asked_at:
+                asked_at = None  # they answered
+            silent_for = now - max(quiet_since, heard)
+            if asked_at is None and silent_for >= timing.silence_prompt:
+                log.info("Call %s: caller silent for %.0f s; checking they are still there", self.ctx.call_uuid,
+                         silent_for)
+                asked_at = quiet_since = now
+                await self.bridge.notify("[System notice: the caller hasn't said anything for a while. Ask "
+                                         "briefly whether they are still there.]")
+            elif asked_at is not None and silent_for >= timing.silence_hangup:
+                log.info("Call %s: caller still silent; ending the call", self.ctx.call_uuid)
+                self._end_reason = self._end_reason or "no_input"
+                await self.bridge.notify("[System notice: the caller is still silent. Say a short, friendly "
+                                         "goodbye in one sentence; the call then ends. Do not call any tools.]")
+                await self._drain(wait_for_speech=True)
+                return
+
     async def _drain(self, wait_for_speech: bool) -> None:
         """Wait until the AI has finished what it is saying."""
         start = time.monotonic()
@@ -407,10 +452,17 @@ class CallSession:
         await self.bridge.send_tool_result(call, {"ok": True})
         await self._live(status="ending")
         await self._drain(wait_for_speech=False)  # let the goodbye finish playing
-        self._end_reason = "end_call"
+        self._end_reason = self._end_reason or "end_call"  # e.g. no_input: the silence check asked for the goodbye
         return True
 
     async def _on_transfer(self, call: ToolCall) -> bool:
+        self._transferring = True  # the caller waits quietly now; that isn't silence
+        try:
+            return await self._transfer(call)
+        finally:
+            self._transferring = False
+
+    async def _transfer(self, call: ToolCall) -> bool:
         departments: dict[str, str] = self.ctx.config.get("department_extensions") or {}
         department = _clean(call.args.get("department"), 50)
         extension = departments.get(department or "")

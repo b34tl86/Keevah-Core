@@ -219,6 +219,7 @@ class GeminiLiveBridge:
         self.resume_pause = resume_pause
         self.max_resumes = max_resumes  # per call: a connection that keeps dying means the AI is unusable
         self.resumes = 0
+        self.caller_heard_at = 0.0  # monotonic time Gemini last transcribed the caller's speech
         self._audio: asyncio.Queue = asyncio.Queue()
         self._tool_calls: asyncio.Queue = asyncio.Queue()
         self._entries: list[dict] = []
@@ -445,6 +446,7 @@ class GeminiLiveBridge:
                         self._model_busy = True
             if content.input_transcription and content.input_transcription.text:
                 self._transcribe("caller", content.input_transcription.text)
+                self.caller_heard_at = time.monotonic()
             if content.output_transcription and content.output_transcription.text:
                 self._transcribe("ai", content.output_transcription.text)
                 self._model_busy = True

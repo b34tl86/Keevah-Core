@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import struct
+import time
 from dataclasses import replace
 from datetime import datetime
 
@@ -35,6 +36,7 @@ class FakeBridge:
         self.tool_calls: asyncio.Queue = asyncio.Queue()
         self.sent_audio, self.tool_results, self.notes = [], [], []
         self.transcripts: list[dict] = []
+        self.caller_heard_at = 0.0  # like GeminiLiveBridge: when Gemini last transcribed the caller
         self.closed = False
 
     async def connect(self, greet=True):
@@ -708,6 +710,104 @@ async def test_dtmf_digits_are_never_logged(caplog):
     with caplog.at_level(logging.DEBUG):
         await asyncio.wait_for(session.run(), 3)
     assert "b'7'" not in caplog.text
+
+
+SILENCE = replace(FAST, silence_prompt=0.2, silence_hangup=0.3, silence_poll=0.01)
+
+
+async def feed(reader, frame: bytes, seconds: float, interval: float = 0.02):
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while loop.time() < end:
+        reader.feed_data(encode_frame(KIND_AUDIO, frame))
+        await asyncio.sleep(interval)
+
+
+def noise(dbfs: float, ms: int = 20) -> bytes:
+    rng = np.random.default_rng(int(-dbfs))
+    return rng.normal(0, 32767 * 10 ** (dbfs / 20), 8 * ms).clip(-32768, 32767).astype("<i2").tobytes()
+
+
+async def test_a_silent_caller_is_asked_if_they_are_still_there_then_the_call_ends():
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "ai", "text": "Acme, how can I help?", "timestamp_ms": 0}]
+    backend = FakeBackend()
+    session, _reader, _ = build(bridge, backend=backend, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.3)
+    assert len(bridge.notes) == 1 and "still there" in bridge.notes[0].lower()
+    assert not task.done()
+    payload = await asyncio.wait_for(task, 3)
+    assert len(bridge.notes) == 2 and "goodbye" in bridge.notes[1].lower()
+    assert payload["end_reason"] == "no_input"
+    assert backend.ingested and payload["ai_summary"]  # the record and summary are still saved
+    assert_valid_ingest(payload)
+
+
+async def test_the_silence_clock_starts_when_the_ai_stops_speaking():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    bridge.audio_out.put_nowait(tone(-20, ms=2000, rate=24000))  # plays for ~0.5 s at the test frame rate
+    await asyncio.sleep(0.45)
+    assert bridge.notes == [], "the caller is listening to the AI, not silent"
+    await asyncio.sleep(0.4)
+    assert len(bridge.notes) == 1
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_a_caller_who_is_talking_is_never_asked():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    await feed(reader, tone(-25), 0.6)
+    assert bridge.notes == []
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_line_noise_is_not_mistaken_for_the_caller():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    await feed(reader, noise(-55), 0.35)
+    assert len(bridge.notes) == 1
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_speech_gemini_transcribed_counts_as_the_caller_being_there():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    for _ in range(6):
+        bridge.caller_heard_at = time.monotonic()  # quiet, but Gemini made out words
+        await asyncio.sleep(0.1)
+    assert bridge.notes == []
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_a_caller_who_answers_the_check_in_stays_on_the_line():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.25)
+    assert len(bridge.notes) == 1
+    await feed(reader, tone(-25), 0.4)  # "yes, I'm here"
+    assert not task.done() and len(bridge.notes) == 1
+    hang_up(reader)
+    assert (await asyncio.wait_for(task, 3))["end_reason"] == "caller_hangup"
+
+
+async def test_no_silence_check_while_an_agent_is_ringing():
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge, transferer=FakeTransferer(ring_seconds=0.5), timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert bridge.notes == [] and payload["end_reason"] == "transferred"
 
 
 def press(reader, digit: bytes):
