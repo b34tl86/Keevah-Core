@@ -1,7 +1,16 @@
+import logging
 from typing import Literal
 
-from pydantic import Field
+from cryptography.fernet import Fernet
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
+
+# .env.example ships these so the file is self-explanatory; a real install must replace every one.
+EXAMPLE_PREFIX = "change-me"
+EXAMPLE_ADMIN_PASSWORD = "ChangeMe!2024Admin"
+_SECRETS = ("jwt_secret_key", "internal_api_secret", "asterisk_ami_secret", "smtp_password")
 
 
 class Settings(BaseSettings):
@@ -51,6 +60,29 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @field_validator("db_encrypt_key")
+    @classmethod
+    def _real_fernet_key(cls, value: str) -> str:
+        # Checked here so a bad key fails at start-up, not at the first encrypted save.
+        try:
+            Fernet(value.encode())
+        except (ValueError, TypeError):
+            raise ValueError("DB_ENCRYPT_KEY must be a Fernet key. Generate one with: python -c "
+                             "\"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\"") from None
+        return value
+
+    @model_validator(mode="after")
+    def _no_example_secrets(self) -> "Settings":
+        found = [name.upper() for name in _SECRETS if (getattr(self, name) or "").lower().startswith(EXAMPLE_PREFIX)]
+        if self.super_admin_password == EXAMPLE_ADMIN_PASSWORD:
+            found.append("SUPER_ADMIN_PASSWORD")  # published in .env.example, so anyone could sign in with it
+        if found:
+            message = "Replace these example values from .env.example: " + ", ".join(found)
+            if self.is_production:
+                raise ValueError(message)
+            log.warning("%s (refused when ENVIRONMENT=production)", message)
+        return self
 
 
 settings = Settings()
