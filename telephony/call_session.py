@@ -7,7 +7,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
@@ -28,7 +28,8 @@ from telephony.noise import NoiseSuppressor
 
 log = logging.getLogger(__name__)
 
-Summarizer = Callable[[list[dict], dict], Awaitable[tuple[str | None, list[str]]]]
+# (transcripts, caller info, the call's config) -> (summary, action items); the config names the models.
+Summarizer = Callable[[list[dict], dict, dict], Awaitable[tuple[str | None, list[str]]]]
 DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
 # Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
@@ -36,10 +37,12 @@ HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 
 
 class Transferer(Protocol):
-    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None) -> str | None: ...
+    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None,
+                              model: str | None = None) -> str | None: ...
 
     async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
-                            caller_label: str, on_answered: Callable[[], None]) -> bool:
+                            caller_label: str, on_answered: Callable[[], None], *,
+                            ring_timeout: int | None = None) -> bool:
         """Ring the agent while the caller stays with the AI. Call on_answered() the instant they pick up
         (Asterisk then pulls the caller into a bridge, closing the AudioSocket). False = no answer."""
         ...
@@ -89,6 +92,15 @@ class Timing:
     silence_poll: float = 0.25
     speech_rms: int = 300             # caller audio (after echo gate and noise reduction) at least this loud
                                       # (about -41 dBFS) counts as the caller being there
+    ring_timeout: int = 25            # how long an agent's phone rings on a warm transfer
+
+    def for_call(self, config: dict) -> "Timing":
+        """These timings with the organisation's call handling applied (missing values keep the defaults)."""
+        values = {"ring_timeout": config.get("ring_seconds"),
+                  "max_call": config["max_call_minutes"] * 60 if config.get("max_call_minutes") else None,
+                  "silence_prompt": config.get("silence_prompt_seconds"),
+                  "silence_hangup": config.get("silence_hangup_seconds")}
+        return replace(self, **{k: v for k, v in values.items() if v})
 
 
 def _utcnow() -> datetime:
@@ -503,7 +515,7 @@ class CallSession:
         reason = _clean(call.args.get("reason"), 200)
         whisper_task = asyncio.create_task(self.transferer.prepare_whisper(
             self.ctx.call_uuid, build_whisper_text(self.info, reason, call.args.get("urgency") == "urgent"),
-            voice=self.ctx.config.get("ai_voice")))
+            voice=self.ctx.config.get("ai_voice"), model=self.ctx.config.get("live_model")))
         self._side_tasks.add(whisper_task)
         await self.bridge.send_tool_result(call, {
             "transferring": True,
@@ -523,7 +535,8 @@ class CallSession:
         self._ringback = True
         try:
             answered = await self.transferer.connect_agent(
-                self.ctx.channel, self.ctx.trunk, extension, whisper_file, self._caller_label(), on_answered)
+                self.ctx.channel, self.ctx.trunk, extension, whisper_file, self._caller_label(), on_answered,
+                ring_timeout=self.timing.ring_timeout)
         except Exception:
             log.exception("Call %s: ringing %s failed", self.ctx.call_uuid, extension)
             answered = False
@@ -594,7 +607,7 @@ class CallSession:
         ]
         try:
             summary, action_items = await asyncio.wait_for(
-                self.summarizer(transcripts, self.info), self.timing.summary_timeout)
+                self.summarizer(transcripts, self.info, self.ctx.config), self.timing.summary_timeout)
         except Exception:
             log.exception("Call %s: summary unavailable; storing the call without it", self.ctx.call_uuid)
             summary, action_items = None, []

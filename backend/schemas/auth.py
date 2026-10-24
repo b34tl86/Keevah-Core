@@ -5,23 +5,15 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
-    field_validator,
     model_validator,
 )
-
-from backend.services.auth_service import validate_password_strength
 
 
 class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     current_password: str = Field(min_length=1, max_length=256)
-    new_password: str = Field(max_length=256)
-
-    @field_validator("new_password")
-    @classmethod
-    def _strong(cls, v: str) -> str:
-        return validate_password_strength(v)
+    new_password: str = Field(max_length=256)  # checked against the live password rules in the router
 
     @model_validator(mode="after")
     def _different(self) -> "ChangePasswordRequest":

@@ -15,7 +15,7 @@ def _isolated_cache(tmp_path, monkeypatch):
 def synth(monkeypatch):
     calls: list[str] = []
 
-    async def fake(voice: str) -> bytes:
+    async def fake(voice: str, model: str) -> bytes:
         calls.append(voice)
         return b"\x10\x00" * 2400
 
@@ -45,7 +45,7 @@ def test_previews_are_private_to_the_signed_in_user(admin_client, synth):
 
 
 def test_when_gemini_fails_the_preview_says_so_and_nothing_wrong_is_cached(admin_client, monkeypatch):
-    async def broken(voice: str) -> bytes:
+    async def broken(voice: str, model: str) -> bytes:
         raise RuntimeError("503 high demand")
 
     monkeypatch.setattr(voice_service, "_synthesize", broken)

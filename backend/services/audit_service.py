@@ -11,12 +11,15 @@ from backend.models import AuditEvent, User
 
 # Keys that look like they hold a credential are dropped from details, at any depth.
 _SECRET_HINTS = ("password", "secret", "token", "key")
+# Settings named like secrets that only describe the rules; changes to them must stay visible in the log.
+_NOT_SECRETS = frozenset({"password_min_length", "password_require_mix"})
 _UNSET: Any = object()
 
 
 def _scrub(value: Any) -> Any:
     if isinstance(value, dict):
-        return {k: _scrub(v) for k, v in value.items() if not any(h in str(k).lower() for h in _SECRET_HINTS)}
+        return {k: _scrub(v) for k, v in value.items()
+                if k in _NOT_SECRETS or not any(h in str(k).lower() for h in _SECRET_HINTS)}
     if isinstance(value, list):
         return [_scrub(v) for v in value]
     return value

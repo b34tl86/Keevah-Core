@@ -8,6 +8,7 @@ from backend.models import Tenant, User, UserRole
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
 from backend.services import audit_service
 from backend.services.auth_service import hash_password
+from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
 
 
@@ -69,6 +70,7 @@ def create_user(
         if tenant is None or not tenant.is_active:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "An active tenant_id is required for this role")
 
+    require_strong_password(db, body.password)
     user = User(
         email=body.email, hashed_password=hash_password(body.password), full_name=body.full_name,
         role=body.role, tenant_id=tenant_id,
@@ -107,6 +109,8 @@ def update_user(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins cannot grant super-admin")
     if "role" in changes and (changes["role"] == UserRole.super_admin) != (target.tenant_id is None):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Super-admin role and tenant membership are exclusive")
+    if changes.get("password") is not None:
+        require_strong_password(db, changes["password"])
 
     changed: dict[str, list] = {}
     for field in ("full_name", "role"):

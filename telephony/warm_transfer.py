@@ -32,7 +32,7 @@ _EXTENSION = re.compile(r"^[0-9]{1,15}$")
 
 class AsteriskTransferer:
     def __init__(self, ami_factory: Callable[[], AmiClient],
-                 synthesize: Callable[[str, str | None], Awaitable[bytes]],
+                 synthesize: Callable[[str, str | None, str | None], Awaitable[bytes]],  # (text, voice, model)
                  sound_dir: Path, *, ring_timeout: int = 25) -> None:
         self._ami = ami_factory
         self._synthesize = synthesize
@@ -40,10 +40,12 @@ class AsteriskTransferer:
         self.ring_timeout = ring_timeout
         self._closing: set[asyncio.Task] = set()
 
-    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None) -> str | None:
-        """`voice` is the organisation's receptionist voice, so the agent hears the same voice as the caller."""
+    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None,
+                              model: str | None = None) -> str | None:
+        """`voice` is the organisation's receptionist voice, so the agent hears the same voice as the caller;
+        `model` is the call's live model."""
         name = str(uuid.UUID(call_uuid))  # never let anything else into a file name
-        pcm_24k = await self._synthesize(text, voice)
+        pcm_24k = await self._synthesize(text, voice, model)
         pcm_8k = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE).convert(pcm_24k)
         if not pcm_8k:
             return None
@@ -54,7 +56,10 @@ class AsteriskTransferer:
         return str(target)  # Playback() takes the path without its extension
 
     async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
-                            caller_label: str, on_answered: Callable[[], None]) -> bool:
+                            caller_label: str, on_answered: Callable[[], None], *,
+                            ring_timeout: int | None = None) -> bool:
+        """`ring_timeout` is the organisation's ring time in seconds; without it, the service default."""
+        ring = ring_timeout or self.ring_timeout
         values = [caller_channel, trunk] + ([whisper] if whisper else [])
         if not _EXTENSION.match(extension) or not all(v and _SAFE_TOKEN.match(v) for v in values):
             log.error("Refusing to ring %r via %r for %r: unsafe or missing value", extension, trunk, caller_channel)
@@ -69,10 +74,10 @@ class AsteriskTransferer:
         try:
             await ami.action(
                 "Originate",
-                _timeout=self.ring_timeout + 10,
+                _timeout=ring + 10,
                 Channel=f"PJSIP/{extension}@{trunk}",
                 Context=AGENT_LEG_CONTEXT, Exten="s", Priority="1",
-                Timeout=str(self.ring_timeout * 1000),
+                Timeout=str(ring * 1000),
                 CallerID=f'"AI: {label}"',
                 Variable=f"AI_WHISPER={whisper or ''},AI_CALLER_CHANNEL={caller_channel}",
             )

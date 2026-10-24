@@ -18,6 +18,14 @@ class TelephonyConfig(BaseModel):
     opening_hours: dict[str, list[list[str]]] | None = None
     ai_fallback_extension: str
     department_extensions: dict[str, str]
+    ring_seconds: int = 25
+    max_call_minutes: int = 30
+    silence_prompt_seconds: int = 15
+    silence_hangup_seconds: int = 30
+    # Platform-wide, chosen on the System page; sent with every call so a change applies to the next call.
+    live_model: str
+    summary_model: str
+    summary_fallback_model: str | None = None
 
 
 class LiveCallUpdate(BaseModel):

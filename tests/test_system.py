@@ -80,7 +80,7 @@ def test_status_never_contains_secrets(super_admin_client):
 
 
 def test_external_checks_run_on_demand(super_admin_client, monkeypatch):
-    async def fake_gemini():
+    async def fake_gemini(models):
         return [system_status.Check("gemini_live_model", "Live voice model", "ok", "gemini-3.8-live is available")]
 
     monkeypatch.setattr(system_status, "check_gemini", fake_gemini)
@@ -96,23 +96,26 @@ def test_asterisk_check_reports_not_configured_without_credentials(super_admin_c
     assert check["status"] == "not_configured"
 
 
+POLICY = {"lockout_threshold": 10, "lockout_minutes": 15, "password_min_length": 12, "password_require_mix": True,
+          "access_minutes": 15, "session_days": 7}
+
+
 def test_security_policy_defaults_update_and_audit(super_admin_client, db):
-    assert super_admin_client.get("/api/system/security-policy").json() == {
-        "lockout_threshold": 10, "lockout_minutes": 15}
-    resp = super_admin_client.put("/api/system/security-policy", json={"lockout_threshold": 5, "lockout_minutes": 30},
-                                  headers=H)
+    assert super_admin_client.get("/api/system/security-policy").json() == POLICY
+    resp = super_admin_client.put("/api/system/security-policy",
+                                  json={**POLICY, "lockout_threshold": 5, "lockout_minutes": 30}, headers=H)
     assert resp.status_code == 200
-    assert super_admin_client.get("/api/system/security-policy").json() == {"lockout_threshold": 5, "lockout_minutes": 30}
+    assert super_admin_client.get("/api/system/security-policy").json() == {
+        **POLICY, "lockout_threshold": 5, "lockout_minutes": 30}
     db.expire_all()
     (event,) = db.query(AuditEvent).filter_by(action="settings.security_policy_updated").all()
-    assert event.details == {"before": {"lockout_threshold": 10, "lockout_minutes": 15},
-                             "after": {"lockout_threshold": 5, "lockout_minutes": 30}}
+    assert event.details == {"before": POLICY, "after": {**POLICY, "lockout_threshold": 5, "lockout_minutes": 30}}
 
 
-@pytest.mark.parametrize("body", [{"lockout_threshold": 1, "lockout_minutes": 15},
-                                  {"lockout_threshold": 10, "lockout_minutes": 0},
-                                  {"lockout_threshold": "10", "lockout_minutes": 15},
-                                  {"lockout_threshold": 10}, {"lockout_threshold": 10, "lockout_minutes": 15, "x": 1}])
+@pytest.mark.parametrize("body", [{**POLICY, "lockout_threshold": 1},
+                                  {**POLICY, "lockout_minutes": 0},
+                                  {**POLICY, "lockout_threshold": "10"},
+                                  {"lockout_threshold": 10}, {**POLICY, "x": 1}])
 def test_invalid_security_policies_are_rejected(super_admin_client, body):
     assert super_admin_client.put("/api/system/security-policy", json=body, headers=H).status_code == 422
 
@@ -120,8 +123,7 @@ def test_invalid_security_policies_are_rejected(super_admin_client, body):
 def test_a_new_policy_applies_to_the_next_sign_in(super_admin_client, client, admin, monkeypatch):
     from backend.middleware.rate_limit import limiter
 
-    super_admin_client.put("/api/system/security-policy", json={"lockout_threshold": 3, "lockout_minutes": 15},
-                           headers=H)
+    super_admin_client.put("/api/system/security-policy", json={**POLICY, "lockout_threshold": 3}, headers=H)
     monkeypatch.setattr(limiter, "enabled", False)
     for _ in range(3):
         login(client, admin.email, "Wrong!Password1")

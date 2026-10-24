@@ -61,15 +61,12 @@ def test_user_create_accepts_role_string_and_lowercases_email():
     assert u.tenant_id is None
 
 
-def test_user_create_enforces_password_policy():
-    with pytest.raises(ValidationError):
-        UserCreate.model_validate({**USER, "password": "password123"})
-
-
-def test_user_update_password_policy_applies_when_present():
+def test_user_passwords_are_capped_here_and_checked_against_the_live_rules_in_the_router():
+    # The rules (length, character mix) are a runtime setting; see tests/test_sign_in_rules.py.
+    assert UserCreate.model_validate({**USER, "password": "password123"}).password == "password123"
     assert UserUpdate.model_validate({"full_name": "X"}).password is None
     with pytest.raises(ValidationError):
-        UserUpdate.model_validate({"password": "short"})
+        UserCreate.model_validate({**USER, "password": "x" * 257})
 
 
 INGEST = {

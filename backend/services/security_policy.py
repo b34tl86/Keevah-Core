@@ -1,11 +1,17 @@
-"""Sign-in security policy that super-admins change at runtime (stored in system_settings)."""
+"""Sign-in security policy that super-admins change at runtime (stored in system_settings).
+
+Lockout, password rules and how long sign-ins last. Each applies from the next sign-in or password set.
+"""
 import logging
+from datetime import timedelta
 from typing import Annotated
 
+from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from backend.models import SystemSetting, User
+from backend.services.auth_service import validate_password_strength
 
 log = logging.getLogger(__name__)
 KEY = "security_policy"
@@ -13,6 +19,9 @@ KEY = "security_policy"
 # Failed sign-ins for one account, within lockout_minutes, that lock it until they age out.
 LockoutThreshold = Annotated[int, Field(ge=3, le=50)]
 LockoutMinutes = Annotated[int, Field(ge=1, le=1440)]
+PasswordMinLength = Annotated[int, Field(ge=8, le=64)]
+AccessMinutes = Annotated[int, Field(ge=5, le=240)]  # one sign-in token; refreshed quietly while the app is open
+SessionDays = Annotated[int, Field(ge=1, le=90)]     # how long a device stays signed in without a new sign-in
 
 
 class SecurityPolicy(BaseModel):
@@ -20,6 +29,18 @@ class SecurityPolicy(BaseModel):
 
     lockout_threshold: LockoutThreshold = 10
     lockout_minutes: LockoutMinutes = 15
+    password_min_length: PasswordMinLength = 12
+    password_require_mix: bool = True  # upper and lower case, a digit and a symbol
+    access_minutes: AccessMinutes = 15
+    session_days: SessionDays = 7
+
+    @property
+    def access_ttl(self) -> timedelta:
+        return timedelta(minutes=self.access_minutes)
+
+    @property
+    def session_ttl(self) -> timedelta:
+        return timedelta(days=self.session_days)
 
 
 class SecurityPolicyUpdate(SecurityPolicy):
@@ -27,6 +48,10 @@ class SecurityPolicyUpdate(SecurityPolicy):
 
     lockout_threshold: LockoutThreshold
     lockout_minutes: LockoutMinutes
+    password_min_length: PasswordMinLength
+    password_require_mix: bool
+    access_minutes: AccessMinutes
+    session_days: SessionDays
 
 
 def get_policy(db: Session) -> SecurityPolicy:
@@ -51,3 +76,13 @@ def save_policy(db: Session, policy: SecurityPolicy, actor: User) -> SecurityPol
         row.value = policy.model_dump()
         row.updated_by = actor.id
     return previous
+
+
+def require_strong_password(db: Session, password: str, field: str = "password") -> None:
+    """Refuse a password the current rules don't allow, as a 422 on `field` so the form shows it there."""
+    policy = get_policy(db)
+    try:
+        validate_password_strength(password, policy.password_min_length, policy.password_require_mix)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            [{"loc": ["body", field], "msg": str(exc), "type": "value_error"}]) from None

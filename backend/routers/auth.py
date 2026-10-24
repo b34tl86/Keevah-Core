@@ -27,15 +27,13 @@ from backend.schemas.auth import (
 )
 from backend.services import audit_service, local_time, session_service
 from backend.services.auth_service import (
-    ACCESS_TOKEN_TTL,
-    REFRESH_TOKEN_TTL,
     burn_password_check,
     create_access_token,
     create_refresh_token,
     hash_password,
     verify_password,
 )
-from backend.services.security_policy import get_policy
+from backend.services.security_policy import get_policy, require_strong_password
 
 router = APIRouter()
 
@@ -82,16 +80,19 @@ def _login_failed(db: Session, request: Request, email: str, user: User | None, 
     return HTTPException(status.HTTP_401_UNAUTHORIZED, INVALID_LOGIN)
 
 
-def _set_session_cookies(response: Response, user: User, session: UserSession) -> None:
+def _set_session_cookies(response: Response, user: User, session: UserSession, db: Session) -> None:
+    """Token and cookie lifetimes come from the sign-in security policy (access minutes, session days)."""
+    policy = get_policy(db)
     claims = {"sub": str(user.id), "ver": user.session_version, "sid": session.id}
     secure = settings.is_production
     response.set_cookie(
-        ACCESS_COOKIE, create_access_token(claims), max_age=int(ACCESS_TOKEN_TTL.total_seconds()),
+        ACCESS_COOKIE, create_access_token(claims, policy.access_ttl),
+        max_age=int(policy.access_ttl.total_seconds()),
         httponly=True, secure=secure, samesite="strict", path="/",
     )
     response.set_cookie(
-        REFRESH_COOKIE, create_refresh_token({**claims, "jti": session.current_jti}),
-        max_age=int(REFRESH_TOKEN_TTL.total_seconds()),
+        REFRESH_COOKIE, create_refresh_token({**claims, "jti": session.current_jti}, policy.session_ttl),
+        max_age=int(policy.session_ttl.total_seconds()),
         httponly=True, secure=secure, samesite="strict", path=REFRESH_COOKIE_PATH,
     )
     response.set_cookie(CSRF_COOKIE, new_csrf_token(), httponly=False, secure=secure, samesite="strict", path="/")
@@ -119,8 +120,8 @@ def login(request: Request, body: LoginRequest, response: Response, db: Session 
         raise _login_failed(db, request, email, user, "inactive_organisation")
 
     user.last_login_at = utcnow()
-    session = session_service.start_session(db, user)
-    _set_session_cookies(response, user, session)
+    session = session_service.start_session(db, user, get_policy(db).session_ttl)
+    _set_session_cookies(response, user, session, db)
     audit_service.record(db, "auth.login", actor=user, request=request, subject=email)
     db.commit()
     return {"message": "Login successful", "redirect": "/"}
@@ -141,7 +142,7 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     if check is session_service.RefreshCheck.current:
         session_service.rotate(session)
     # RefreshCheck.grace: a concurrent request already rotated; hand back the current token unchanged.
-    _set_session_cookies(response, user, session)
+    _set_session_cookies(response, user, session, db)
     db.commit()
     return {"message": "Session refreshed"}
 
@@ -172,14 +173,22 @@ def change_password(request: Request, body: ChangePasswordRequest, response: Res
                              target_type="user", target_id=user.id)
         db.commit()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Your current password is incorrect")
+    require_strong_password(db, body.new_password, "new_password")
     user.hashed_password = hash_password(body.new_password)
     # Every other device is signed out; this one continues on a fresh session.
     session_service.revoke_all_sessions(db, user)
-    _set_session_cookies(response, user, session_service.start_session(db, user))
+    _set_session_cookies(response, user, session_service.start_session(db, user, get_policy(db).session_ttl), db)
     audit_service.record(db, "auth.password_changed", actor=user, request=request, target_type="user",
                          target_id=user.id)
     db.commit()
     return {"message": "Password changed. Other devices have been signed out."}
+
+
+@router.get("/auth/password-rules")
+def password_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The current rules, so password forms can show them before anything is submitted."""
+    policy = get_policy(db)
+    return {"min_length": policy.password_min_length, "require_mix": policy.password_require_mix}
 
 
 @router.get("/auth/sessions", response_model=list[SessionOut])

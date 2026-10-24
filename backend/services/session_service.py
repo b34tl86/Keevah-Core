@@ -28,11 +28,12 @@ def _token_id() -> str:
     return secrets.token_hex(16)
 
 
-def start_session(db: Session, user: User) -> UserSession:
+def start_session(db: Session, user: User, ttl: timedelta = REFRESH_TOKEN_TTL) -> UserSession:
+    """`ttl` is how long this device stays signed in: the security policy's session days."""
     now = utcnow()
     db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.expires_at < now))
     session = UserSession(id=_token_id(), user_id=user.id, current_jti=_token_id(),
-                          expires_at=now + REFRESH_TOKEN_TTL, created_at=now, last_used_at=now)
+                          expires_at=now + ttl, created_at=now, last_used_at=now)
     db.add(session)
     return session
 

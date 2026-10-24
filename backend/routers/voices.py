@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
 
-from backend.dependencies import ADMIN_ROLES, ALL_ROLES, require_role
+from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, require_role
 from backend.middleware.rate_limit import limiter
 from backend.models import User
+from backend.services import ai_models
 from backend.services.voice_service import PreviewUnavailable, get_voice_preview
 from backend.voice_catalog import catalogue
 
@@ -19,10 +21,11 @@ def list_voices(_user: User = Depends(require_role(ALL_ROLES))):
 
 @router.get("/{voice_name}/preview")
 @limiter.limit(PREVIEW_LIMIT)
-async def voice_preview(request: Request, voice_name: str, _user: User = Depends(require_role(ADMIN_ROLES))):
+async def voice_preview(request: Request, voice_name: str, db: Session = Depends(get_db),
+                        _user: User = Depends(require_role(ADMIN_ROLES))):
     """A short WAV sample spoken in this voice (admins choose the voice, so only they need samples)."""
     try:
-        audio = await get_voice_preview(voice_name)
+        audio = await get_voice_preview(voice_name, ai_models.get_models(db).live_model)
     except ValueError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown voice") from None
     except PreviewUnavailable:
