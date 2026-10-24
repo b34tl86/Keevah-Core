@@ -7,13 +7,11 @@ export function ToneBadge({
   tone,
   children,
   dot = false,
-  pulse = false,
   className,
 }: {
   tone: Tone;
   children: ReactNode;
   dot?: boolean;
-  pulse?: boolean;
   className?: string;
 }) {
   return (
@@ -24,9 +22,8 @@ export function ToneBadge({
         className,
       )}
     >
-      {dot && (
-        <span aria-hidden="true" className={cn("size-1.5 rounded-full bg-current", pulse && "motion-safe:animate-pulse")} />
-      )}
+      {/* A still dot: on this board nothing moves except a value that changed. */}
+      {dot && <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />}
       {children}
     </span>
   );

@@ -1,0 +1,849 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-24T19:58:16+00:00",
+  "title": "Design System: Keevah",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Concourse Off-White",
+        "canonical": "#f3f4f1",
+        "tonalRamp": [
+          "#282b22",
+          "#464b3b",
+          "#646c55",
+          "#838d6f",
+          "#9fa78f",
+          "#bbc0af",
+          "#d7dad0",
+          "#f3f4f1"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Departure Ink",
+        "canonical": "#16191d",
+        "tonalRamp": [
+          "#21252b",
+          "#3a424d",
+          "#535f6e",
+          "#6c7b8f",
+          "#8d99a9",
+          "#aeb7c2",
+          "#cfd4db",
+          "#f0f2f4"
+        ]
+      },
+      "board-row": {
+        "role": "neutral",
+        "displayName": "Board Row White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#434343",
+          "#616161",
+          "#7e7e7e",
+          "#9b9b9b",
+          "#b8b8b8",
+          "#d5d5d5",
+          "#f2f2f2"
+        ]
+      },
+      "sign-panel": {
+        "role": "primary",
+        "displayName": "Sign-Panel Charcoal",
+        "canonical": "#262b33",
+        "tonalRamp": [
+          "#21252c",
+          "#3a414d",
+          "#525d6f",
+          "#6b7990",
+          "#8c97a9",
+          "#aeb6c2",
+          "#cfd4db",
+          "#f0f2f4"
+        ]
+      },
+      "sign-panel-active": {
+        "role": "primary",
+        "displayName": "Sign-Panel Active",
+        "canonical": "#323944",
+        "tonalRamp": [
+          "#20252c",
+          "#39414e",
+          "#525d6f",
+          "#6b7991",
+          "#8c97aa",
+          "#adb6c3",
+          "#cfd4db",
+          "#f0f2f4"
+        ]
+      },
+      "sign-panel-border": {
+        "role": "primary",
+        "displayName": "Sign-Panel Border",
+        "canonical": "#3a414c",
+        "tonalRamp": [
+          "#21252b",
+          "#3a414c",
+          "#545e6e",
+          "#6d7a8f",
+          "#8d98a8",
+          "#aeb6c2",
+          "#cfd4db",
+          "#f1f2f4"
+        ]
+      },
+      "sign-panel-ink": {
+        "role": "primary",
+        "displayName": "Sign-Panel Ink",
+        "canonical": "#e6e9ec",
+        "tonalRamp": [
+          "#21262b",
+          "#3a434d",
+          "#53616e",
+          "#6d7e8f",
+          "#8d9ba8",
+          "#aeb8c2",
+          "#cfd5db",
+          "#f1f2f4"
+        ]
+      },
+      "sign-panel-muted": {
+        "role": "primary",
+        "displayName": "Sign-Panel Muted",
+        "canonical": "#aeb6bf",
+        "tonalRamp": [
+          "#22262b",
+          "#3b434b",
+          "#55606c",
+          "#6f7d8c",
+          "#8f9aa7",
+          "#b0b7c0",
+          "#d0d5da",
+          "#f1f2f4"
+        ]
+      },
+      "board-head": {
+        "role": "secondary",
+        "displayName": "Board Head Black",
+        "canonical": "#16191d",
+        "tonalRamp": [
+          "#21252b",
+          "#3a424d",
+          "#535f6e",
+          "#6c7b8f",
+          "#8d99a9",
+          "#aeb7c2",
+          "#cfd4db",
+          "#f0f2f4"
+        ]
+      },
+      "board-head-ink": {
+        "role": "secondary",
+        "displayName": "Board Head Grey",
+        "canonical": "#b9c1ca",
+        "tonalRamp": [
+          "#21262c",
+          "#3a434d",
+          "#53606e",
+          "#6c7d8f",
+          "#8d9aa9",
+          "#aeb7c2",
+          "#cfd5db",
+          "#f0f2f4"
+        ]
+      },
+      "board-rule": {
+        "role": "neutral",
+        "displayName": "Board Rule",
+        "canonical": "#e6e8e3",
+        "tonalRamp": [
+          "#272a22",
+          "#454a3d",
+          "#626a57",
+          "#808a71",
+          "#9da591",
+          "#b9bfb1",
+          "#d6d9d1",
+          "#f3f4f1"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline Grey",
+        "canonical": "#dcdfd8",
+        "tonalRamp": [
+          "#272a22",
+          "#444a3d",
+          "#626a57",
+          "#7f8a71",
+          "#9ca591",
+          "#b9bfb1",
+          "#d6d9d1",
+          "#f2f4f1"
+        ]
+      },
+      "field-stroke": {
+        "role": "neutral",
+        "displayName": "Field Stroke",
+        "canonical": "#858b84",
+        "tonalRamp": [
+          "#252725",
+          "#424541",
+          "#5f635e",
+          "#7b817a",
+          "#999e98",
+          "#b6bab6",
+          "#d4d6d4",
+          "#f2f3f2"
+        ]
+      },
+      "quiet-fill": {
+        "role": "neutral",
+        "displayName": "Quiet Fill",
+        "canonical": "#eceee9",
+        "tonalRamp": [
+          "#272b21",
+          "#454c3b",
+          "#636d54",
+          "#818e6e",
+          "#9da88e",
+          "#bac1af",
+          "#d6dad0",
+          "#f3f4f1"
+        ]
+      },
+      "quiet-ink": {
+        "role": "neutral",
+        "displayName": "Quiet Ink",
+        "canonical": "#565d66",
+        "tonalRamp": [
+          "#23262a",
+          "#3e4349",
+          "#586069",
+          "#737c88",
+          "#929aa3",
+          "#b2b7be",
+          "#d2d5d9",
+          "#f1f2f3"
+        ]
+      },
+      "wayfinding": {
+        "role": "primary",
+        "displayName": "Concourse Signage Yellow",
+        "canonical": "#f2b705",
+        "tonalRamp": [
+          "#4b3902",
+          "#846403",
+          "#bd8f04",
+          "#f6ba05",
+          "#fbcb3b",
+          "#fcda74",
+          "#fde9ad",
+          "#fef8e6"
+        ]
+      },
+      "strip-open": {
+        "role": "secondary",
+        "displayName": "Open-Hours Green",
+        "canonical": "#a9d8bc",
+        "tonalRamp": [
+          "#183523",
+          "#2a5d3f",
+          "#3c855a",
+          "#4ead75",
+          "#75c094",
+          "#9dd3b3",
+          "#c5e5d2",
+          "#edf7f1"
+        ]
+      },
+      "destructive": {
+        "role": "tertiary",
+        "displayName": "Destructive Red",
+        "canonical": "#b42318",
+        "tonalRamp": [
+          "#440d09",
+          "#771710",
+          "#aa2117",
+          "#de2b1e",
+          "#e7594e",
+          "#ee8982",
+          "#f5bab5",
+          "#fceae9"
+        ]
+      },
+      "tone-success-bg": {
+        "role": "tertiary",
+        "displayName": "Running Green Wash",
+        "canonical": "#e2f2e9",
+        "tonalRamp": [
+          "#183524",
+          "#2a5d40",
+          "#3c855c",
+          "#4eae78",
+          "#75c196",
+          "#9dd3b5",
+          "#c5e5d3",
+          "#edf7f2"
+        ]
+      },
+      "tone-success-fg": {
+        "role": "tertiary",
+        "displayName": "Running Green",
+        "canonical": "#146c43",
+        "tonalRamp": [
+          "#0c4128",
+          "#157247",
+          "#1ea365",
+          "#27d484",
+          "#56e0a0",
+          "#87e9bb",
+          "#b8f2d7",
+          "#e9fbf3"
+        ]
+      },
+      "tone-warning-bg": {
+        "role": "tertiary",
+        "displayName": "Caution Amber Wash",
+        "canonical": "#fdf0d5",
+        "tonalRamp": [
+          "#493203",
+          "#815906",
+          "#b87f09",
+          "#f0a60b",
+          "#f6bb40",
+          "#f9cf77",
+          "#fbe2af",
+          "#fef6e7"
+        ]
+      },
+      "tone-warning-fg": {
+        "role": "tertiary",
+        "displayName": "Caution Amber",
+        "canonical": "#84480a",
+        "tonalRamp": [
+          "#472705",
+          "#7d4409",
+          "#b3620e",
+          "#ea7f12",
+          "#f19c45",
+          "#f5b97b",
+          "#f9d6b1",
+          "#fdf2e7"
+        ]
+      },
+      "tone-danger-bg": {
+        "role": "tertiary",
+        "displayName": "Failure Red Wash",
+        "canonical": "#fbe6e3",
+        "tonalRamp": [
+          "#43110a",
+          "#761d11",
+          "#a92a18",
+          "#dc371f",
+          "#e66250",
+          "#ed9083",
+          "#f5beb6",
+          "#fcebe9"
+        ]
+      },
+      "tone-danger-fg": {
+        "role": "tertiary",
+        "displayName": "Failure Red",
+        "canonical": "#a3241a",
+        "tonalRamp": [
+          "#420f0b",
+          "#741a13",
+          "#a7251b",
+          "#d93023",
+          "#e35d52",
+          "#eb8c84",
+          "#f3bbb7",
+          "#fbeae9"
+        ]
+      },
+      "tone-info-bg": {
+        "role": "tertiary",
+        "displayName": "Transfer Blue Wash",
+        "canonical": "#e2eefb",
+        "tonalRamp": [
+          "#092543",
+          "#104176",
+          "#175eaa",
+          "#1e7add",
+          "#4f98e7",
+          "#82b6ee",
+          "#b5d4f5",
+          "#e9f2fc"
+        ]
+      },
+      "tone-info-fg": {
+        "role": "tertiary",
+        "displayName": "Transfer Blue",
+        "canonical": "#0b5394",
+        "tonalRamp": [
+          "#052847",
+          "#09467d",
+          "#0d65b4",
+          "#1183ea",
+          "#459ff1",
+          "#7bbbf5",
+          "#b1d7f9",
+          "#e7f3fd"
+        ]
+      },
+      "tone-neutral-bg": {
+        "role": "neutral",
+        "displayName": "Neutral Pill Wash",
+        "canonical": "#eceee9",
+        "tonalRamp": [
+          "#272b21",
+          "#454c3b",
+          "#636d54",
+          "#818e6e",
+          "#9da88e",
+          "#bac1af",
+          "#d6dad0",
+          "#f3f4f1"
+        ]
+      },
+      "tone-neutral-fg": {
+        "role": "neutral",
+        "displayName": "Neutral Pill Ink",
+        "canonical": "#4a515b",
+        "tonalRamp": [
+          "#22262a",
+          "#3c424a",
+          "#575f6a",
+          "#717b8b",
+          "#9199a5",
+          "#b1b7bf",
+          "#d1d4d9",
+          "#f1f2f4"
+        ]
+      },
+      "tone-violet-bg": {
+        "role": "tertiary",
+        "displayName": "Role Violet Wash",
+        "canonical": "#efe8fb",
+        "tonalRamp": [
+          "#1f0b41",
+          "#371473",
+          "#4f1da4",
+          "#6625d6",
+          "#8854e1",
+          "#ab86ea",
+          "#cdb8f3",
+          "#f0e9fb"
+        ]
+      },
+      "tone-violet-fg": {
+        "role": "tertiary",
+        "displayName": "Role Violet",
+        "canonical": "#5f2aa6",
+        "tonalRamp": [
+          "#230f3d",
+          "#3e1b6c",
+          "#58279a",
+          "#7333c9",
+          "#925fd7",
+          "#b28ee2",
+          "#d1bcee",
+          "#f1ebfa"
+        ]
+      },
+      "tone-indigo-bg": {
+        "role": "tertiary",
+        "displayName": "Role Indigo Wash",
+        "canonical": "#e7e9f2",
+        "tonalRamp": [
+          "#1b1f32",
+          "#2f3757",
+          "#444e7d",
+          "#5866a3",
+          "#7d88b9",
+          "#a3abcd",
+          "#c9cde2",
+          "#eef0f6"
+        ]
+      },
+      "tone-indigo-fg": {
+        "role": "tertiary",
+        "displayName": "Role Indigo",
+        "canonical": "#2f3a5c",
+        "tonalRamp": [
+          "#1a2033",
+          "#2e3859",
+          "#415180",
+          "#5569a6",
+          "#7a8abb",
+          "#a1accf",
+          "#c8cee3",
+          "#eef0f6"
+        ]
+      },
+      "ground-dark": {
+        "role": "neutral",
+        "displayName": "Slate Ground",
+        "canonical": "#14181d",
+        "tonalRamp": [
+          "#1f252d",
+          "#374250",
+          "#4f5f72",
+          "#677b95",
+          "#8899ad",
+          "#abb7c5",
+          "#cdd4dd",
+          "#f0f2f5"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Departure Ink (dark)",
+        "canonical": "#e8ebee",
+        "tonalRamp": [
+          "#21262c",
+          "#39434e",
+          "#52616f",
+          "#6b7e91",
+          "#8c9baa",
+          "#adb8c3",
+          "#cfd5db",
+          "#f0f2f4"
+        ]
+      },
+      "board-row-dark": {
+        "role": "neutral",
+        "displayName": "Slate Row",
+        "canonical": "#1c2127",
+        "tonalRamp": [
+          "#20262d",
+          "#38424e",
+          "#515f70",
+          "#697c92",
+          "#8a99ab",
+          "#acb7c4",
+          "#ced4dc",
+          "#f0f2f4"
+        ]
+      },
+      "sign-panel-dark": {
+        "role": "primary",
+        "displayName": "Deep Panel",
+        "canonical": "#0f1317",
+        "tonalRamp": [
+          "#1e262e",
+          "#354352",
+          "#4c6175",
+          "#637e98",
+          "#869bb0",
+          "#a9b8c7",
+          "#ccd5de",
+          "#f0f2f5"
+        ]
+      },
+      "board-head-dark": {
+        "role": "secondary",
+        "displayName": "Board Head Deep",
+        "canonical": "#0b0e11",
+        "tonalRamp": [
+          "#1e262e",
+          "#354352",
+          "#4c6175",
+          "#637e99",
+          "#859bb0",
+          "#a9b8c7",
+          "#ccd5de",
+          "#f0f2f5"
+        ]
+      },
+      "board-rule-dark": {
+        "role": "neutral",
+        "displayName": "Board Rule (dark)",
+        "canonical": "#262c33",
+        "tonalRamp": [
+          "#21262c",
+          "#3a434d",
+          "#525f6f",
+          "#6b7c90",
+          "#8c9aa9",
+          "#aeb7c2",
+          "#cfd5db",
+          "#f0f2f4"
+        ]
+      },
+      "hairline-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "#2c333b",
+        "tonalRamp": [
+          "#21262c",
+          "#3a434d",
+          "#52606f",
+          "#6b7c90",
+          "#8c9aa9",
+          "#aeb7c2",
+          "#cfd5db",
+          "#f0f2f4"
+        ]
+      },
+      "quiet-ink-dark": {
+        "role": "neutral",
+        "displayName": "Quiet Ink (dark)",
+        "canonical": "#a6afb9",
+        "tonalRamp": [
+          "#22262b",
+          "#3b434b",
+          "#55606c",
+          "#6f7d8d",
+          "#8f9aa7",
+          "#afb8c0",
+          "#d0d5da",
+          "#f1f2f4"
+        ]
+      },
+      "strip-open-dark": {
+        "role": "secondary",
+        "displayName": "Open-Hours Green (dark)",
+        "canonical": "#2f6b4b",
+        "tonalRamp": [
+          "#173525",
+          "#295e42",
+          "#3b865e",
+          "#4daf7a",
+          "#74c298",
+          "#9cd4b6",
+          "#c5e5d4",
+          "#edf7f2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The page title, one per page."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section titles and the calls-today figure on a board row."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Organisation name in an identity plate; list-item names."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Local clocks on the board; tabular."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Descriptions, remarks, table cells, the platform strip."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase tracked column labels on the board head and nav group labels only."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Identity plate second line, zone abbreviations, 'last 23:04'."
+      },
+      "identifier": {
+        "displayName": "Identifier",
+        "purpose": "Monospace for call IDs, extensions and key shortcuts only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "location-bar",
+        "value": "inset 3px 0 0 var(--wayfinding)",
+        "purpose": "Signage-yellow current-location bar on active navigation (not depth)."
+      },
+      {
+        "name": "sticky-save-bar",
+        "value": "0 -6px 16px -8px color-mix(in oklab, var(--foreground) 22%, transparent)",
+        "purpose": "Settings save bar while it floats over the form."
+      },
+      {
+        "name": "menu",
+        "value": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1), 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent)",
+        "purpose": "Dropdowns and selects that float above the page."
+      }
+    ],
+    "motion": [
+      {
+        "name": "board-roll",
+        "value": "240ms cubic-bezier(0.16, 1, 0.3, 1); from translateY(-60%) opacity 0",
+        "purpose": "A changed board value rolls into place. The board's one motion; removed under reduced motion."
+      },
+      {
+        "name": "overlay",
+        "value": "100ms fade + zoom-in-95",
+        "purpose": "Dialogs, menus and tooltips opening."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Sign-panel charcoal action; one per view at most.",
+      "html": "<button class=\"ds-btn-primary\">Save changes</button>",
+      "css": ".ds-btn-primary{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;height:32px;padding:0 10px;border:1px solid transparent;border-radius:6px;background:var(--primary,#262b33);color:var(--primary-foreground,#fff);font-size:14px;font-weight:500;cursor:pointer;transition:background .15s,transform .1s}.ds-btn-primary:hover{background:color-mix(in srgb,var(--primary,#262b33) 80%,transparent)}.ds-btn-primary:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ring,#262b33) 50%,transparent)}.ds-btn-primary:active{transform:translateY(1px)}"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "The page's main secondary action, e.g. New organisation.",
+      "html": "<button class=\"ds-btn-outline\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>New organisation</button>",
+      "css": ".ds-btn-outline{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px 0 8px;border:1px solid var(--border,#dcdfd8);border-radius:6px;background:var(--background,#f3f4f1);color:var(--foreground,#16191d);font-size:14px;font-weight:500;cursor:pointer;transition:background .15s}.ds-btn-outline:hover{background:var(--muted,#eceee9)}.ds-btn-outline:focus-visible{outline:none;border-color:var(--ring,#262b33);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring,#262b33) 50%,transparent)}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Single-line field with a field-stroke border.",
+      "html": "<input class=\"ds-input\" placeholder=\"Receptionist name\">",
+      "css": ".ds-input{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;height:32px;width:240px;padding:4px 10px;border:1px solid var(--input,#858b84);border-radius:6px;background:transparent;color:var(--foreground,#16191d);font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s}.ds-input::placeholder{color:var(--muted-foreground,#565d66)}.ds-input:focus-visible{border-color:var(--ring,#262b33);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring,#262b33) 50%,transparent)}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Charcoal sign-panel rail; the active item carries the 3px signage-yellow location bar.",
+      "html": "<nav class=\"ds-nav\"><p class=\"ds-nav-label\">Reception</p><a class=\"ds-nav-item is-active\" href=\"#\">All organisations</a><a class=\"ds-nav-item\" href=\"#\">Call logs</a><p class=\"ds-nav-label\">Manage</p><a class=\"ds-nav-item\" href=\"#\">Settings</a></nav>",
+      "css": ".ds-nav{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;width:232px;padding:8px;background:var(--sidebar,#262b33);display:grid;gap:2px}.ds-nav-label{margin:12px 8px 6px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--sidebar-muted-foreground,#aeb6bf)}.ds-nav-item{display:block;padding:8px;border-radius:4.8px;font-size:14px;color:var(--sidebar-foreground,#e6e9ec);text-decoration:none;transition:background .15s}.ds-nav-item:hover{background:var(--sidebar-accent,#323944);color:#fff}.ds-nav-item:focus-visible{outline:none;box-shadow:0 0 0 2px var(--sidebar-ring,#f2b705)}.ds-nav-item.is-active{background:var(--sidebar-accent,#323944);color:#fff;font-weight:600;box-shadow:inset 3px 0 0 var(--wayfinding,#f2b705)}"
+    },
+    {
+      "name": "Tone Pill",
+      "kind": "chip",
+      "refersTo": "tone-pill-success",
+      "description": "Disposition, role and Live pills: tone wash with its paired ink.",
+      "html": "<span class=\"ds-pill ds-pill-success\">Completed</span> <span class=\"ds-pill ds-pill-info\">Transferred</span> <span class=\"ds-pill ds-pill-danger\">Failed</span>",
+      "css": ".ds-pill{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;font-weight:500;white-space:nowrap}.ds-pill-success{background:var(--tone-success-bg,#e2f2e9);color:var(--tone-success-fg,#146c43)}.ds-pill-info{background:var(--tone-info-bg,#e2eefb);color:var(--tone-info-fg,#0b5394)}.ds-pill-danger{background:var(--tone-danger-bg,#fbe6e3);color:var(--tone-danger-fg,#a3241a)}"
+    },
+    {
+      "name": "Board Table",
+      "kind": "custom",
+      "refersTo": "board-head",
+      "description": "Near-black header strip with tracked uppercase labels over white rows on hairline rules; every table shares it.",
+      "html": "<div class=\"ds-board\"><table><thead><tr><th>Organisation</th><th>Local time</th><th>Status</th><th class=\"r\">Calls today</th></tr></thead><tbody><tr><td><b>Credo Novus</b><small>Sarah · Aoede voice · Dubai</small></td><td><span class=\"fig\">23:53</span> <small class=\"in\">GST</small></td><td><span class=\"dot\"></span><span class=\"closed\">Closed</span><small>reopens tomorrow at 09:00</small></td><td class=\"r\"><span class=\"count\">5</span><small>last 23:04</small></td></tr><tr><td><b>Harbour Dental</b><small>Maya · Kore voice · London</small></td><td><span class=\"fig\">19:53</span> <small class=\"in\">BST</small></td><td><span class=\"dot ok\"></span><span class=\"open\">Open</span><small>until 20:00</small></td><td class=\"r\"><span class=\"count\">12</span><small>last 19:41</small></td></tr></tbody></table></div>",
+      "css": ".ds-board{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;border:1px solid var(--border,#dcdfd8);border-radius:4.8px;overflow:hidden;background:var(--card,#fff);color:var(--foreground,#16191d);font-variant-numeric:tabular-nums}.ds-board table{width:100%;border-collapse:collapse;font-size:14px}.ds-board thead{background:var(--board-head,#16191d)}.ds-board th{height:40px;padding:0 12px;text-align:left;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--board-head-foreground,#b9c1ca)}.ds-board td{padding:14px 12px;vertical-align:middle;border-top:1px solid var(--board-rule,#e6e8e3)}.ds-board tbody tr{transition:background .15s;cursor:pointer}.ds-board tbody tr:hover{background:color-mix(in srgb,var(--muted,#eceee9) 60%,transparent)}.ds-board small{display:block;font-size:12px;color:var(--muted-foreground,#565d66)}.ds-board small.in{display:inline}.ds-board .fig{font-size:18px;font-weight:600}.ds-board .count{display:block;font-size:20px;font-weight:600}.ds-board .r{text-align:right}.ds-board .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:color-mix(in srgb,var(--muted-foreground,#565d66) 60%,transparent)}.ds-board .dot.ok{background:var(--tone-success-fg,#146c43)}.ds-board .open{font-weight:600;color:var(--tone-success-fg,#146c43)}.ds-board .closed{font-weight:600;color:var(--muted-foreground,#565d66)}"
+    },
+    {
+      "name": "Day Strip",
+      "kind": "custom",
+      "refersTo": "day-strip",
+      "description": "An organisation's 24-hour day: opening-hours spans, 2px call ticks, a signage-yellow now-marker.",
+      "html": "<div class=\"ds-strip\" role=\"img\" aria-label=\"Open 09:00 to 18:00; 3 calls today\"><i class=\"h\" style=\"left:25%\"></i><i class=\"h\" style=\"left:50%\"></i><i class=\"h\" style=\"left:75%\"></i><i class=\"open\" style=\"left:37.5%;width:37.5%\"></i><i class=\"tick\" style=\"left:41%\"></i><i class=\"tick\" style=\"left:52%\"></i><i class=\"tick\" style=\"left:60%\"></i><i class=\"now\" style=\"left:64%\"></i></div><div class=\"ds-strip-scale\"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>",
+      "css": ".ds-strip{position:relative;width:260px;height:16px;border-radius:3px;overflow:hidden;background:var(--muted,#eceee9)}.ds-strip i{position:absolute;top:0;bottom:0}.ds-strip .h{width:1px;background:var(--border,#dcdfd8)}.ds-strip .open{background:var(--strip-open,#a9d8bc)}.ds-strip .tick{width:2px;background:var(--foreground,#16191d)}.ds-strip .now{width:5px;transform:translateX(-50%);background:var(--wayfinding,#f2b705);border-left:1px solid color-mix(in srgb,var(--foreground,#16191d) 80%,transparent);border-right:1px solid color-mix(in srgb,var(--foreground,#16191d) 80%,transparent)}.ds-strip-scale{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;width:260px;margin-top:4px;display:flex;justify-content:space-between;font-size:12px;color:var(--muted-foreground,#565d66);font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Identity Plate",
+      "kind": "custom",
+      "refersTo": "board-row",
+      "description": "Name over receptionist · voice · city; a leading dot flags trouble.",
+      "html": "<div class=\"ds-plate\"><a href=\"#\"><span class=\"warn\" aria-hidden=\"true\"></span>Credo Novus</a><p>Sarah · Aoede voice · Dubai</p></div>",
+      "css": ".ds-plate{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;min-width:0}.ds-plate a{display:block;font-size:16px;font-weight:600;color:var(--foreground,#16191d);text-decoration:none;text-underline-offset:.2em}.ds-plate a:hover{text-decoration:underline}.ds-plate a:focus-visible{outline:2px solid var(--ring,#262b33);outline-offset:2px;border-radius:4px}.ds-plate .warn{display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;vertical-align:middle;background:var(--tone-warning-fg,#84480a)}.ds-plate p{margin:0;font-size:12px;color:var(--muted-foreground,#565d66)}"
+    },
+    {
+      "name": "Duration Bar",
+      "kind": "custom",
+      "description": "A call's length drawn to scale beside its tabular duration.",
+      "html": "<span class=\"ds-dur\"><span class=\"track\"><span class=\"fill\" style=\"width:38%\"></span></span>4:12</span>",
+      "css": ".ds-dur{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;display:inline-flex;align-items:center;gap:10px;font-size:14px;color:var(--muted-foreground,#565d66);font-variant-numeric:tabular-nums}.ds-dur .track{position:relative;width:64px;height:6px;border-radius:9999px;overflow:hidden;background:var(--muted,#eceee9)}.ds-dur .fill{position:absolute;top:0;bottom:0;left:0;background:color-mix(in srgb,var(--foreground,#16191d) 45%,transparent)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Concourse Status Board",
+    "overview": "**Creative North Star: \"The Concourse Status Board\"**\n\nEvery client organisation is a flight on the board: one row, fixed columns, status in plain words. The operator reads the screen the way a traveller reads a departures board: find your row, read across, know whether anything needs you. The system is built from enamel sign panels and matte display glass translated into a working tool: a charcoal sign-panel sidebar, a cool off-white ground, white board rows on hairline rules under a near-black header strip with tracked uppercase column labels.\n\nColour is information, not decoration. The ground and panels are neutral; green, amber and red appear only on a state that means something (open, a warning, a failure), and signage yellow marks \"you are here\" and \"now\". One humanist signage sans, Fira Sans, does every job from the page title to the column labels, with tabular figures wherever numbers line up. Density is moderate: one row per organisation at a comfortable reading height, never a packed console.\n\nThe board is airport signage held to type, palette and row rhythm; it is not an airport costume. No black flap cells, no LED or dot-matrix type, no dark \"hacker\" console. The dark theme keeps the same panels and board on a deep slate ground rather than turning the screen into a black display.",
+    "keyCharacteristics": [
+      "Charcoal sign-panel rail with a 3px signage-yellow bar on the current location.",
+      "Every table wears the near-black board header with tracked uppercase labels.",
+      "White rows on hairline rules; flat surfaces, depth from tone, not shadow.",
+      "Status as a dot plus a plain word; colour only where it means something.",
+      "One family (Fira Sans 400 to 700) for every role; tabular figures for every number.",
+      "Rows never move; a changed value rolls into place.",
+      "Each organisation's day is a 24-hour strip; each call's length is a bar to scale."
+    ],
+    "rules": [
+      {
+        "name": "The Wayfinding Rule",
+        "body": "Signage yellow says \"you are here\" or \"now\" and nothing else: the active-location bar, the day strip's now-marker, selection, the dark focus ring. It never fills a button, a heading or a status.",
+        "section": "colors"
+      },
+      {
+        "name": "The Plain Words Rule",
+        "body": "A state is a dot plus a word (\"Open · until 18:00\", \"Closed · reopens tomorrow at 09:00\"), never colour alone. Green, amber and red are spent only on states that mean something; Closed and Deactivated stay neutral.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Fira Sans does every job, display to labels; there is no second display face. Monospace is for identifiers only.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every number that can sit above another (times, counts, durations, dates) uses tabular figures; tables, `<time>` and `[data-numeric]` get them by default.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "Containers are separated by 1px borders and rules, not by shadow or by spacing alone. If a surface needs to stand out at rest, change its tone.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Fixed Row Rule",
+        "body": "Rows and columns never move or reorder on update; only the changed value rolls in place, so the eye finds the change without the list reshuffling.",
+        "section": "components"
+      },
+      {
+        "name": "The Charcoal Head Rule",
+        "body": "Every table uses the board header strip. No light or borderless table heads.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "**Do** mark the current location and the current moment with signage yellow (#f2b705) and nothing else.",
+      "**Do** show every organisation with the same identity plate: name, then receptionist · voice · city.",
+      "**Do** write status as a dot plus a plain word, with the remark beside it (\"until 18:00\").",
+      "**Do** use the board header strip (near-black, 0.75rem semibold uppercase at 0.06em) on every table.",
+      "**Do** set every number in tabular figures and right-align counts.",
+      "**Do** separate surfaces with 1px hairlines and tone; keep surfaces flat at rest.",
+      "**Do** let a changed value roll in place (240ms, exponential ease-out) and keep everything else still.",
+      "**Do** keep every text/background pair at WCAG 2.2 AA in both themes and run the contrast test after any colour change.",
+      "**Do** collapse board rows into stacked items below 768px so nothing scrolls sideways at 390px."
+    ],
+    "donts": [
+      "**Don't** build the admin-template pattern of a row of stat tiles over a card grid; today's figures go in a sentence or on the board row.",
+      "**Don't** turn the board into an airport costume: no black flap cells, no LED or dot-matrix type, no split-flap animation.",
+      "**Don't** make the dark theme a black \"hacker\" console; keep panels and rows on the slate ground.",
+      "**Don't** add a second display face or use monospace for anything but identifiers.",
+      "**Don't** colour a state that doesn't mean something; Closed and Deactivated stay neutral.",
+      "**Don't** reorder, slide or re-sort board rows when data refreshes.",
+      "**Don't** add ambient or decorative motion; loading skeletons and spinners are the only other movement.",
+      "**Don't** use playful illustration, mascots or pastel decoration."
+    ]
+  }
+}

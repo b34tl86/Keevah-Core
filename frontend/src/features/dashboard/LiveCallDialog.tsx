@@ -76,7 +76,7 @@ function LiveCallDetails({
             Call ended
           </ToneBadge>
         ) : (
-          <ToneBadge tone={status.tone} dot pulse>
+          <ToneBadge tone={status.tone} dot>
             {status.label}
           </ToneBadge>
         )}

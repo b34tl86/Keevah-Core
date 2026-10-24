@@ -1,0 +1,342 @@
+---
+name: Keevah
+description: The operator's status board for an AI phone receptionist run across many client organisations.
+colors:
+  ground: "#f3f4f1"
+  ink: "#16191d"
+  board-row: "#ffffff"
+  sign-panel: "#262b33"
+  sign-panel-active: "#323944"
+  sign-panel-border: "#3a414c"
+  sign-panel-ink: "#e6e9ec"
+  sign-panel-muted: "#aeb6bf"
+  board-head: "#16191d"
+  board-head-ink: "#b9c1ca"
+  board-rule: "#e6e8e3"
+  hairline: "#dcdfd8"
+  field-stroke: "#858b84"
+  quiet-fill: "#eceee9"
+  quiet-ink: "#565d66"
+  wayfinding: "#f2b705"
+  strip-open: "#a9d8bc"
+  destructive: "#b42318"
+  tone-success-bg: "#e2f2e9"
+  tone-success-fg: "#146c43"
+  tone-warning-bg: "#fdf0d5"
+  tone-warning-fg: "#84480a"
+  tone-danger-bg: "#fbe6e3"
+  tone-danger-fg: "#a3241a"
+  tone-info-bg: "#e2eefb"
+  tone-info-fg: "#0b5394"
+  tone-neutral-bg: "#eceee9"
+  tone-neutral-fg: "#4a515b"
+  tone-violet-bg: "#efe8fb"
+  tone-violet-fg: "#5f2aa6"
+  tone-indigo-bg: "#e7e9f2"
+  tone-indigo-fg: "#2f3a5c"
+  ground-dark: "#14181d"
+  ink-dark: "#e8ebee"
+  board-row-dark: "#1c2127"
+  sign-panel-dark: "#0f1317"
+  board-head-dark: "#0b0e11"
+  board-rule-dark: "#262c33"
+  hairline-dark: "#2c333b"
+  quiet-ink-dark: "#a6afb9"
+  strip-open-dark: "#2f6b4b"
+typography:
+  display:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "2rem"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "-0.02em"
+  headline:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.25rem"
+    fontWeight: 600
+    lineHeight: 1.4
+    letterSpacing: "-0.01em"
+  title:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 600
+    lineHeight: 1.5
+  figure:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.125rem"
+    fontWeight: 600
+    lineHeight: 1.55
+    fontFeature: "tnum"
+  body:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 400
+    lineHeight: 1.43
+  label:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 600
+    lineHeight: 1.33
+    letterSpacing: "0.06em"
+  caption:
+    fontFamily: "Fira Sans, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 400
+    lineHeight: 1.33
+  identifier:
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
+    fontSize: "0.875rem"
+    fontWeight: 400
+    lineHeight: 1.43
+rounded:
+  strip: "3px"
+  md: "4.8px"
+  lg: "6px"
+  xl: "8.4px"
+  full: "9999px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  cell: "12px"
+  md: "16px"
+  lg: "24px"
+  xl: "32px"
+  rail-gap: "40px"
+components:
+  button-primary:
+    backgroundColor: "{colors.sign-panel}"
+    textColor: "{colors.board-row}"
+    rounded: "{rounded.lg}"
+    padding: "0 10px"
+    height: "32px"
+  button-outline:
+    backgroundColor: "{colors.ground}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.lg}"
+    padding: "0 10px"
+    height: "32px"
+  button-outline-hover:
+    backgroundColor: "{colors.quiet-fill}"
+  input:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.lg}"
+    padding: "4px 10px"
+    height: "32px"
+  board-head:
+    backgroundColor: "{colors.board-head}"
+    textColor: "{colors.board-head-ink}"
+    typography: "{typography.label}"
+    height: "40px"
+    padding: "0 12px"
+  board-row:
+    backgroundColor: "{colors.board-row}"
+    textColor: "{colors.ink}"
+    padding: "14px 12px"
+  board-row-hover:
+    backgroundColor: "{colors.quiet-fill}"
+  nav-item:
+    backgroundColor: "{colors.sign-panel}"
+    textColor: "{colors.sign-panel-ink}"
+    rounded: "{rounded.md}"
+    padding: "8px"
+  nav-item-active:
+    backgroundColor: "{colors.sign-panel-active}"
+    textColor: "{colors.board-row}"
+    rounded: "{rounded.md}"
+  tone-pill-success:
+    backgroundColor: "{colors.tone-success-bg}"
+    textColor: "{colors.tone-success-fg}"
+    rounded: "{rounded.full}"
+    padding: "0 8px"
+    height: "20px"
+  tone-pill-danger:
+    backgroundColor: "{colors.tone-danger-bg}"
+    textColor: "{colors.tone-danger-fg}"
+    rounded: "{rounded.full}"
+    padding: "0 8px"
+    height: "20px"
+  day-strip:
+    backgroundColor: "{colors.quiet-fill}"
+    rounded: "{rounded.strip}"
+    height: "16px"
+---
+
+# Design System: Keevah
+
+## Overview
+
+**Creative North Star: "The Concourse Status Board"**
+
+Every client organisation is a flight on the board: one row, fixed columns, status in plain words. The operator reads the screen the way a traveller reads a departures board: find your row, read across, know whether anything needs you. The system is built from enamel sign panels and matte display glass translated into a working tool: a charcoal sign-panel sidebar, a cool off-white ground, white board rows on hairline rules under a near-black header strip with tracked uppercase column labels.
+
+Colour is information, not decoration. The ground and panels are neutral; green, amber and red appear only on a state that means something (open, a warning, a failure), and signage yellow marks "you are here" and "now". One humanist signage sans, Fira Sans, does every job from the page title to the column labels, with tabular figures wherever numbers line up. Density is moderate: one row per organisation at a comfortable reading height, never a packed console.
+
+The board is airport signage held to type, palette and row rhythm; it is not an airport costume. No black flap cells, no LED or dot-matrix type, no dark "hacker" console. The dark theme keeps the same panels and board on a deep slate ground rather than turning the screen into a black display.
+
+**Key Characteristics:**
+- Charcoal sign-panel rail with a 3px signage-yellow bar on the current location.
+- Every table wears the near-black board header with tracked uppercase labels.
+- White rows on hairline rules; flat surfaces, depth from tone, not shadow.
+- Status as a dot plus a plain word; colour only where it means something.
+- One family (Fira Sans 400 to 700) for every role; tabular figures for every number.
+- Rows never move; a changed value rolls into place.
+- Each organisation's day is a 24-hour strip; each call's length is a bar to scale.
+
+## Colors
+
+A cool neutral ground and charcoal sign panels, with one signage yellow for wayfinding and state colours held back for state. Every text/background pair is tested for WCAG 2.2 AA in both themes (`src/test/contrast.test.ts` parses `index.css`); change a colour, run the tests.
+
+### Primary
+- **Sign-Panel Charcoal** (sign-panel): the sidebar rail, primary buttons and the light-theme focus ring. It is the signage material, not a brand accent; it never tints large content areas.
+- **Concourse Signage Yellow** (wayfinding): "you are here" and "now". The 3px inset bar on the active sidebar item and the active Settings item, the now-marker on every day strip, text selection, and the dark-theme focus ring.
+
+### Secondary
+- **Board Head Black** (board-head): the header strip of every table in the app, carrying the column labels in Board Head Grey (board-head-ink).
+- **Open-Hours Green** (strip-open): filled opening-hours spans on the day strip, at full strength when hours are set and at 55% when the organisation is always open.
+
+### Tertiary (state tones)
+- **Running Green** (tone-success-fg on tone-success-bg): Open, Always open, Live, Completed, healthy platform checks.
+- **Caution Amber** (tone-warning-fg on tone-warning-bg): AI problems, reconnecting, platform warnings.
+- **Failure Red** (tone-danger-fg on tone-danger-bg): failed emails, failing checks. Destructive actions use Destructive Red (destructive).
+- **Transfer Blue** (tone-info-fg on tone-info-bg): transferred calls, a call being posted to the logs.
+- **Role Violet and Role Indigo** (tone-violet-*, tone-indigo-*): user-role pills only; they are categorical, not states.
+
+### Neutral
+- **Concourse Off-White** (ground): the page ground behind panels and board.
+- **Departure Ink** (ink): body text, row names, figures, call ticks on the day strip.
+- **Board Row White** (board-row): rows, lists, the top bar and contained surfaces.
+- **Board Rule** (board-rule): the hairline between rows and list items.
+- **Hairline Grey** (hairline): container borders, the platform strip's top and bottom rules, day-strip hour marks.
+- **Quiet Fill** (quiet-fill): row hover, the empty day strip, neutral tone pills.
+- **Quiet Ink** (quiet-ink): secondary lines (receptionist · voice · city, remarks, descriptions).
+- **Field Stroke** (field-stroke): input borders and the scrollbar thumb.
+- **Dark theme**: Slate Ground (ground-dark), Slate Row (board-row-dark), Deep Panel (sign-panel-dark), Board Head Deep (board-head-dark), with ink, rules and Open-Hours Green (strip-open-dark) shifted to hold AA. The yellow does not change between themes.
+
+### Named Rules
+**The Wayfinding Rule.** Signage yellow says "you are here" or "now" and nothing else: the active-location bar, the day strip's now-marker, selection, the dark focus ring. It never fills a button, a heading or a status.
+
+**The Plain Words Rule.** A state is a dot plus a word ("Open · until 18:00", "Closed · reopens tomorrow at 09:00"), never colour alone. Green, amber and red are spent only on states that mean something; Closed and Deactivated stay neutral.
+
+## Typography
+
+**Display Font:** Fira Sans (with ui-sans-serif, system-ui, sans-serif)
+**Body Font:** Fira Sans, the same family
+**Label/Mono Font:** Fira Sans for labels; ui-monospace for identifiers only (call IDs, extensions, keyboard shortcuts)
+
+**Character:** A humanist signage sans with open apertures that stays legible small and calm large, set in weights 400 to 700 and tabular figures, so a column of times and counts reads like a departures board.
+
+### Hierarchy
+- **Display** (600, 2rem, 1.25, -0.02em): the page title, one per page ("All organisations", an organisation's name on its page). Balanced wrapping.
+- **Headline** (600, 1.25rem, -0.01em): section titles inside a page ("Needs attention", "Live calls", "Recent calls") and the calls-today figure on a board row.
+- **Title** (600, 1rem): the organisation name in an identity plate, list-item names.
+- **Figure** (600, 1.125rem, tabular): local clocks on the board.
+- **Body** (400, 0.875rem, 1.43): descriptions, remarks, table cells, the platform strip. Descriptions cap at 65ch.
+- **Label** (600, 0.75rem, 0.06em, uppercase): table column labels on the board head, sidebar and Settings group labels. Nowhere else.
+- **Caption** (400, 0.75rem): the identity plate's second line, time-zone abbreviations, "last 23:04".
+
+### Named Rules
+**The One Family Rule.** Fira Sans does every job, display to labels; there is no second display face. Monospace is for identifiers only.
+
+**The Tabular Rule.** Every number that can sit above another (times, counts, durations, dates) uses tabular figures; tables, `<time>` and `[data-numeric]` get them by default.
+
+## Layout
+
+A collapsible sidebar rail (collapses to icons, Ctrl/⌘ B) beside a 56px sticky top bar holding the sidebar toggle, the organisation in context, the user's own day and clock, the theme switch and the account menu. Content sits in a centred column capped at 80rem, padded 16px on phones, 24px from 640px and 32px from 1024px (24px top on phones, 32px from 1024px). Sections stack on a 24px rhythm.
+
+The board is a two-column grid from 1280px: the organisations board takes the remaining width and a 20rem "Needs attention" column sits on the right; below 1280px the column drops under the board. From 768px the board is a table (Organisation, Local time, Status, Today 00–24 at about a quarter of the width, Calls today right-aligned); below 768px each organisation becomes a stacked list item with the same parts, so nothing scrolls sideways at 390px.
+
+A platform strip runs above the board between two hairlines: a row of dot-plus-label health checks with "System health →" at the far end.
+
+Settings is one area with a 13.5rem left rail and a 40px gap from 1024px, grouped as Organisation, Platform and You; the rail is sticky. Below 1024px the rail becomes a single native select with option groups.
+
+Table cells pad 12px; board rows pad 14px vertically. List items pad 16px by 12px.
+
+## Elevation & Depth
+
+Flat. Surfaces at rest have no shadow: depth comes from tone (off-white ground, white rows, charcoal panels, a near-black board head) and from hairline borders and rules. Shadows exist only on things that float above the page (menus, the mobile sheet) and on the Settings save bar, which lifts as it sticks over the form.
+
+### Shadow Vocabulary
+- **Location bar** (`box-shadow: inset 3px 0 0 var(--wayfinding)`): not depth; the signage-yellow current-location bar on active navigation.
+- **Sticky save bar** (`box-shadow: 0 -6px 16px -8px color-mix(in oklab, var(--foreground) 22%, transparent)`): the Settings form's save bar while it floats over content.
+- **Menus** (`shadow-md` plus a 1px ring at 10% ink): dropdowns and selects.
+
+### Named Rules
+**The Hairline Rule.** Containers are separated by 1px borders and rules, not by shadow or by spacing alone. If a surface needs to stand out at rest, change its tone.
+
+## Shapes
+
+Gently squared. Containers of the board (the table wrapper, lists, the organisation band) round at 4.8px (md); buttons and inputs at 6px (lg); dialogs, cards and the save bar at 8.4px (xl); the day strip at 3px. State dots, tone pills and avatars are fully round. Bars inside the day strip and the duration bar are square-ended rectangles: hours are spans, calls are 2px ticks, now is a 5px yellow bar edged in ink.
+
+## Components
+
+### Buttons
+Restrained and compact.
+- **Shape:** gently squared (6px), 32px tall, 10px side padding, Body size at 500.
+- **Primary:** Sign-Panel Charcoal with white text (inverted to light-on-slate in dark).
+- **Outline:** the page's main secondary action ("New organisation", "Settings"): hairline border on the ground, Quiet Fill on hover.
+- **Hover / Focus:** primary fades to 80%; focus draws a 3px ring at 50% of the ring colour (charcoal light, yellow dark). Pressed buttons drop 1px.
+- **Destructive:** Destructive Red text on a 10% red wash.
+
+### Chips
+- **Style:** tone pills: fully round, 20px tall, 8px side padding, 0.75rem at 500, a tone background with its paired foreground. Used for call dispositions, roles and the Live indicator.
+- **State:** the optional leading dot uses the text colour.
+
+### Cards / Containers
+- **Corner Style:** 4.8px for board containers and lists.
+- **Background:** Board Row White on the off-white ground.
+- **Shadow Strategy:** none at rest (see Elevation & Depth).
+- **Border:** 1px hairline; items inside are divided by Board Rule hairlines.
+- **Internal Padding:** 16px by 12px for list items; 20px for the organisation band.
+
+### Inputs / Fields
+- **Style:** 32px tall, 6px radius, 1px Field Stroke border, transparent fill (30% stroke wash in dark), 10px side padding.
+- **Focus:** border turns to the ring colour with a 3px ring at 50%.
+- **Error / Disabled:** Destructive Red border and a 20% red ring; disabled at 50% opacity.
+
+### Navigation
+- **Sidebar:** the charcoal sign panel. Group labels in the Label style in Sign-Panel Muted. Items are 14px text with a 16px icon, 8px padding, 4.8px radius; hover fills Sign-Panel Active. The active item fills Sign-Panel Active, goes semibold white and carries the 3px yellow location bar on its left edge. Collapses to icons; on phones it opens as a sheet.
+- **Settings rail:** the same grammar on the ground: grouped items in Quiet Ink, the active item on a white fill, semibold, with the same yellow location bar. The long reception form adds its section links under the active item, indented behind a hairline.
+
+### Board Table
+Every table in the app shares the board header: a near-black strip 40px tall with Label-style column labels in Board Head Grey. Rows are white, divided by Board Rule hairlines, hover to Quiet Fill, and a whole row is one link (the name's link stretches across it). Figures are tabular; the calls-today count is right-aligned at Headline size with "last 23:04" beneath.
+
+### Identity Plate
+The same identity on every screen: the organisation name (Title on the board, Display on its own page) above a Caption line "receptionist · voice · city". A danger or warning dot before the name means something needs attention; "(deactivated)" follows in Quiet Ink. At table scale outside the board (call logs) it drops the voice.
+
+### Day Strip
+An organisation's day as a fixed 24-hour strip, 16px tall at 3px radius, on Quiet Fill: hairline marks at 06, 12 and 18; opening hours as Open-Hours Green spans; each call as a 2px ink tick; now as a 5px signage-yellow bar edged in ink. The organisation page adds a 00 / 06 / 12 / 18 / 24 scale beneath; the board keeps it bare. It carries a text alternative ("Open 09:00 to 18:00; 5 calls today").
+
+### Duration Bar
+A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, filled in ink at 45% (80% when the call hit the maximum), beside the tabular duration. The bar hides below 640px.
+
+### Rolling Value
+The board's one motion. When a value on the board changes (a clock minute, a status word, a count), it rolls in from above: 240ms, `cubic-bezier(0.16, 1, 0.3, 1)`, translate from -60% with opacity 0. The first render does not roll; reduced motion removes it.
+
+### Named Rules
+**The Fixed Row Rule.** Rows and columns never move or reorder on update; only the changed value rolls in place, so the eye finds the change without the list reshuffling.
+
+**The Charcoal Head Rule.** Every table uses the board header strip. No light or borderless table heads.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** mark the current location and the current moment with signage yellow (#f2b705) and nothing else.
+- **Do** show every organisation with the same identity plate: name, then receptionist · voice · city.
+- **Do** write status as a dot plus a plain word, with the remark beside it ("until 18:00").
+- **Do** use the board header strip (near-black, 0.75rem semibold uppercase at 0.06em) on every table.
+- **Do** set every number in tabular figures and right-align counts.
+- **Do** separate surfaces with 1px hairlines and tone; keep surfaces flat at rest.
+- **Do** let a changed value roll in place (240ms, exponential ease-out) and keep everything else still.
+- **Do** keep every text/background pair at WCAG 2.2 AA in both themes and run the contrast test after any colour change.
+- **Do** collapse board rows into stacked items below 768px so nothing scrolls sideways at 390px.
+
+### Don't:
+- **Don't** build the admin-template pattern of a row of stat tiles over a card grid; today's figures go in a sentence or on the board row.
+- **Don't** turn the board into an airport costume: no black flap cells, no LED or dot-matrix type, no split-flap animation.
+- **Don't** make the dark theme a black "hacker" console; keep panels and rows on the slate ground.
+- **Don't** add a second display face or use monospace for anything but identifiers.
+- **Don't** colour a state that doesn't mean something; Closed and Deactivated stay neutral.
+- **Don't** reorder, slide or re-sort board rows when data refreshes.
+- **Don't** add ambient or decorative motion; loading skeletons and spinners are the only other movement.
+- **Don't** use playful illustration, mascots or pastel decoration.
