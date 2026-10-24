@@ -710,6 +710,63 @@ async def test_dtmf_digits_are_never_logged(caplog):
     assert "b'7'" not in caplog.text
 
 
+def press(reader, digit: bytes):
+    reader.feed_data(encode_frame(KIND_DTMF, digit))  # AudioSocket sends the digit's ASCII character
+
+
+async def test_pressing_0_puts_the_caller_through_to_the_fallback_extension():
+    transferer = FakeTransferer()
+    session, reader, _ = build(transferer=transferer)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.05)
+    press(reader, b"0")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.redirects == [(CHANNEL, "100")]
+    assert payload["end_reason"] == "caller_pressed_0"
+    assert (payload["disposition"], payload["transferred_to_extension"], payload["transfer_warm"]) == (
+        "transferred", "100", False)
+    assert_valid_ingest(payload)
+
+
+async def test_pressing_0_while_an_agent_is_ringing_still_reaches_the_fallback():
+    transferer = FakeTransferer(answer=None)  # rings forever
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=transferer)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.1)
+    press(reader, b"0")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cancelled and transferer.redirects == [(CHANNEL, "100")]
+    assert payload["end_reason"] == "caller_pressed_0"
+
+
+async def test_other_digits_are_ignored():
+    transferer = FakeTransferer()
+    session, reader, _ = build(transferer=transferer)
+    task = asyncio.create_task(session.run())
+    for digit in (b"1", b"5", b"9", b"*", b"#"):
+        press(reader, digit)
+    await asyncio.sleep(0.1)
+    assert not task.done() and transferer.redirects == []
+    hang_up(reader)
+    assert (await asyncio.wait_for(task, 3))["end_reason"] == "caller_hangup"
+
+
+async def test_pressing_0_without_a_fallback_extension_leaves_the_caller_with_the_ai():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, reader, _ = build(bridge, transferer=transferer)
+    session.ctx.config["ai_fallback_extension"] = None
+    task = asyncio.create_task(session.run())
+    press(reader, b"0")
+    await asyncio.sleep(0.1)
+    assert not task.done() and transferer.redirects == []
+    assert bridge.notes and "message" in bridge.notes[-1].lower()
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
 @pytest.mark.parametrize("caller_id", ["", "unknown"])
 async def test_missing_caller_id_recorded_as_unknown(caller_id):
     session, reader, _ = build()

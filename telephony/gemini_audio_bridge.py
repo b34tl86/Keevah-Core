@@ -94,7 +94,9 @@ def _speech_config(voice: str) -> dict:
 
 
 def build_system_instruction(persona: str, tenant_name: str, departments: dict[str, str],
-                             caller_number: str | None = None, receptionist_name: str | None = None) -> str:
+                             caller_number: str | None = None, receptionist_name: str | None = None,
+                             press_zero: bool = False) -> str:
+    """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff."""
     name = _plain_name(receptionist_name)
     identity = f" Your name is {name}." if name else ""
     introduce = f', and introduce yourself by name (for example "{tenant_name}, this is {name} speaking")' if name else ""
@@ -115,6 +117,9 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
         )
     else:
         routing = "- You cannot transfer calls. If the caller needs a person, take a message."
+    if press_zero:
+        routing += ("\n- If the caller is stuck, or wants a person and you cannot put them through, tell them they "
+                    "can press 0 at any time to reach a member of staff.")
     return f"""{persona.strip()}
 
 ## Live call rules (always follow these)
