@@ -140,8 +140,8 @@ def test_parse_agi_env():
     assert env["agi_request"] == "agi://h/x: y"
 
 
-async def _agi_exchange(register, env_lines):
-    server = await serve_fastagi("127.0.0.1", 0, register)
+async def _agi_exchange(register, env_lines, call_ended=None):
+    server = await serve_fastagi("127.0.0.1", 0, register, call_ended=call_ended)
     port = server.sockets[0].getsockname()[1]
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(("\n".join(env_lines) + "\n\n").encode())
@@ -187,6 +187,33 @@ async def test_fastagi_answers_a_health_check_without_registering_a_call():
     commands = await _agi_exchange(register, ["agi_network: yes", "agi_request: agi://127.0.0.1:4573/health"])
     assert commands == ['SET VARIABLE KEEVAH_HEALTH "ok"']
     assert calls == []
+
+
+async def test_fastagi_tells_the_dialplan_how_a_call_ended_without_registering_a_call():
+    registered, asked = [], []
+
+    async def register(env):
+        registered.append(env)
+        return {"CALL_UUID": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"}
+
+    async def call_ended(env):
+        asked.append(env["agi_arg_1"])
+        return {"KEEVAH_END": "hangup"}
+
+    commands = await _agi_exchange(register, ["agi_request: agi://127.0.0.1:4573/ended",
+                                              "agi_arg_1: 4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"], call_ended)
+    assert commands == ['SET VARIABLE KEEVAH_END "hangup"']
+    assert asked == ["4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"] and registered == []
+
+
+async def test_fastagi_ended_query_that_fails_sets_nothing_so_the_caller_reaches_a_person():
+    async def register(env):
+        raise AssertionError("not a registration")
+
+    async def call_ended(env):
+        raise RuntimeError("bug")
+
+    assert await _agi_exchange(register, ["agi_request: agi://127.0.0.1:4573/ended", "agi_arg_1: x"], call_ended) == []
 
 
 async def test_fastagi_register_failure_sets_nothing():

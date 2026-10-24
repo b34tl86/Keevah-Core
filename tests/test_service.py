@@ -113,6 +113,118 @@ async def test_shutdown_hands_live_calls_to_the_operator_and_keeps_their_records
     writer.close()
 
 
+async def agi(port: int, path: str, *args: str) -> list[str]:
+    """Ask the service's FastAGI listener what Asterisk would; returns the SET VARIABLE commands it sends."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    env = [f"agi_request: agi://127.0.0.1:{port}{path}", *(f"agi_arg_{i}: {a}" for i, a in enumerate(args, 1)),
+           f"agi_channel: {ENV['agi_channel']}", f"agi_callerid: {ENV['agi_callerid']}"]
+    writer.write(("\n".join(env) + "\n\n").encode())
+    await writer.drain()
+    commands = []
+    while line := await asyncio.wait_for(reader.readline(), 2):
+        commands.append(line.decode().strip())
+        writer.write(b"200 result=1\n")
+        await writer.drain()
+    writer.close()
+    return commands
+
+
+async def start_call(service, servers, bridges):
+    """Register a call over FastAGI and open its AudioSocket, as Asterisk would. Returns (uuid, bridge, socket)."""
+    agi_port, audio_port = (s.sockets[0].getsockname()[1] for s in servers)
+    commands = await agi(agi_port, "/session", "3", "acme-pbx")
+    call_uuid = next(c for c in commands if c.startswith("SET VARIABLE CALL_UUID")).split('"')[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", audio_port)
+    writer.write(encode_frame(KIND_UUID, uuid.UUID(call_uuid).bytes))
+    await writer.drain()
+    for _ in range(100):
+        if bridges:
+            break
+        await asyncio.sleep(0.01)
+    return call_uuid, bridges[-1][1], (reader, writer)
+
+
+async def stop(servers):
+    for s in servers:
+        s.close()
+        await s.wait_closed()
+
+
+async def test_the_dialplan_hears_when_the_ai_hung_up_on_purpose():
+    bridges = []
+    service = make_service(bridges=bridges)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    call_uuid, bridge, (reader, writer) = await start_call(service, servers, bridges)
+    bridge.tool("end_call")
+    assert await asyncio.wait_for(reader.read(), 3) == b""  # AudioSocket() returns in the dialplan
+    agi_port = servers[0].sockets[0].getsockname()[1]
+    assert await agi(agi_port, "/ended", call_uuid) == ['SET VARIABLE KEEVAH_END "hangup"']  # -> Hangup()
+    writer.close()
+    await stop(servers)
+
+
+async def test_a_call_whose_audio_connection_broke_is_left_to_the_fallback():
+    bridges = []
+    service = make_service(bridges=bridges)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    call_uuid, _bridge, (_reader, writer) = await start_call(service, servers, bridges)
+    writer.close()  # the connection ends without the AI deciding to hang up
+    await asyncio.sleep(0.2)
+    agi_port = servers[0].sockets[0].getsockname()[1]
+    assert await agi(agi_port, "/ended", call_uuid) == []  # no KEEVAH_END: the dialplan rings the fallback
+    await stop(servers)
+
+
+async def test_calls_the_service_never_saw_end_are_left_to_the_fallback():
+    # e.g. the service crashed and restarted mid-call: the new process knows nothing about it.
+    service = make_service()
+    assert await service.call_ended({"agi_arg_1": str(uuid.uuid4())}) == {}
+    assert await service.call_ended({"agi_arg_1": "not-a-uuid"}) == {}
+    assert await service.call_ended({}) == {}
+
+
+async def test_shutdown_keeps_answering_the_dialplan_until_its_calls_have_finished():
+    bridges = []
+    service = make_service(bridges=bridges)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    agi_port = servers[0].sockets[0].getsockname()[1]
+    call_uuid, bridge, (reader, writer) = await start_call(service, servers, bridges)
+    stopping = asyncio.create_task(service.shutdown(servers, grace=1.0))
+    await asyncio.sleep(0.05)
+    assert await agi(agi_port, "/session", "3", "acme-pbx") == []  # new calls: straight to the fallback
+    bridge.tool("end_call")  # a call in progress finishes normally during the grace period
+    assert await asyncio.wait_for(reader.read(), 3) == b""
+    assert await agi(agi_port, "/ended", call_uuid) == ['SET VARIABLE KEEVAH_END "hangup"']
+    await asyncio.wait_for(stopping, 3)
+    writer.close()
+    try:
+        await asyncio.open_connection("127.0.0.1", agi_port)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("FastAGI should be closed once shutdown has finished")
+
+
+def test_example_dialplan_sends_the_caller_to_a_person_when_the_ai_connection_breaks():
+    """A crashed telephony service made AudioSocket() fail, which ended the dialplan and hung up on the caller."""
+    from pathlib import Path
+
+    from telephony.fastagi import ENDED_PATH
+
+    text = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
+    lines = [line.split(";")[0].strip() for line in text.splitlines()]
+    context = lines[lines.index("[from-acme]"):]
+    context = context[:next(i for i, line in enumerate(context[1:], 1) if line.startswith("["))]
+    steps = [line.split("=>", 1)[1].strip() for line in context if line.startswith(("exten", "same"))]
+    audio = next(i for i, s in enumerate(steps) if "AudioSocket(" in s)
+    assert steps[audio] == "n,TryExec(AudioSocket(${CALL_UUID},${NG_AUDIOSOCKET}))"  # returns even if it fails
+    assert steps[audio + 1] == "n,AGI(${NG_FASTAGI_ENDED},${CALL_UUID})"
+    assert f"NG_FASTAGI_ENDED=agi://127.0.0.1:4573{ENDED_PATH}" in lines
+    assert steps[audio + 2] == 'n,GotoIf($["${KEEVAH_END}" = "hangup"]?done)'
+    assert steps[audio + 3].startswith("n(fallback),") and steps[audio + 4].startswith("n,Dial(")
+    assert steps[audio + 5] == "n(done),Hangup()"
+
+
 async def test_unknown_call_uuid_is_dropped():
     backend = Backend()
     service = make_service(backend)

@@ -30,6 +30,9 @@ log = logging.getLogger(__name__)
 
 Summarizer = Callable[[list[dict], dict], Awaitable[tuple[str | None, list[str]]]]
 DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
+# Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
+# on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
+HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 
 
 class Transferer(Protocol):
@@ -119,7 +122,9 @@ def build_whisper_text(info: dict, reason: str | None, urgent: bool) -> str:
 class CallSession:
     def __init__(self, ctx: CallContext, bridge, reader: asyncio.StreamReader, writer, backend: Backend,
                  transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
-                 dead_letter_dir: Path | None = None) -> None:
+                 dead_letter_dir: Path | None = None, on_hang_up: Callable[[], None] | None = None) -> None:
+        """on_hang_up: called just before the audio connection closes on a call this session ended on purpose
+        (see HANG_UP_REASONS), so the dialplan hangs up instead of ringing the fallback extension."""
         self.ctx = ctx
         self.bridge = bridge
         self.reader = reader
@@ -129,6 +134,7 @@ class CallSession:
         self.summarizer = summarizer
         self.timing = timing
         self.dead_letter_dir = dead_letter_dir
+        self.on_hang_up = on_hang_up
 
         self.info: dict[str, str] = {}
         self.voicemail_message: str | None = None
@@ -232,6 +238,11 @@ class CallSession:
         await asyncio.gather(*pending, return_exceptions=True)
         with suppress(Exception):
             await self.bridge.close()
+        if self._end_reason in HANG_UP_REASONS and not self.transferred_to and self.on_hang_up is not None:
+            try:
+                self.on_hang_up()
+            except Exception:
+                log.exception("Call %s: could not record the hang-up for the dialplan", self.ctx.call_uuid)
         self.writer.close()
         with suppress(Exception):
             await self.writer.wait_closed()

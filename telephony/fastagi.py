@@ -10,6 +10,8 @@ log = logging.getLogger(__name__)
 MAX_ENV_LINES = 200
 READ_TIMEOUT = 5.0
 HEALTH_PATH = "/health"
+# After AudioSocket() returns, the dialplan asks whether the AI ended the call on purpose (see call_ended).
+ENDED_PATH = "/ended"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:@+\-]{0,200}$")
 
@@ -39,11 +41,19 @@ async def _read_env(reader: asyncio.StreamReader) -> dict[str, str]:
     return parse_agi_env(lines)
 
 
-async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, register: Registrar) -> None:
+async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, register: Registrar,
+                  call_ended: Registrar | None = None) -> None:
     try:
         env = await _read_env(reader)
-        if urlparse(env.get("agi_request", "")).path == HEALTH_PATH:
+        path = urlparse(env.get("agi_request", "")).path
+        if path == HEALTH_PATH:
             variables = {"KEEVAH_HEALTH": "ok"}  # liveness probe from the backend; not a call
+        elif path == ENDED_PATH:
+            try:
+                variables = await call_ended(env) if call_ended else {}
+            except Exception:
+                log.exception("FastAGI call-ended query failed; the dialplan will ring the fallback")
+                variables = {}
         else:
             try:
                 variables = await register(env)
@@ -68,5 +78,7 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
             pass
 
 
-async def serve_fastagi(host: str, port: int, register: Registrar) -> asyncio.Server:
-    return await asyncio.start_server(lambda r, w: _handle(r, w, register), host, port)
+async def serve_fastagi(host: str, port: int, register: Registrar,
+                        call_ended: Registrar | None = None) -> asyncio.Server:
+    """`register` answers agi://.../session (a new call); `call_ended` answers agi://.../ended."""
+    return await asyncio.start_server(lambda r, w: _handle(r, w, register, call_ended), host, port)
