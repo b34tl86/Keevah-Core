@@ -1,10 +1,13 @@
+import logging
+
 import pytest
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
 REQUIRED = {
     "GEMINI_API_KEY": "test-key",
     "JWT_SECRET_KEY": "a" * 32,
-    "DB_ENCRYPT_KEY": "test-fernet-key",
+    "DB_ENCRYPT_KEY": Fernet.generate_key().decode(),
     "INTERNAL_API_SECRET": "internal-secret-0123",
 }
 
@@ -42,3 +45,39 @@ def test_production_flag(monkeypatch):
     from backend.config import Settings
 
     assert Settings(_env_file=None).is_production is True
+
+
+# --- Example values copied from .env.example ------------------------------------------------
+
+EXAMPLES = {
+    "JWT_SECRET_KEY": "change-me-min-32-chars-random-string-xxxxx",
+    "INTERNAL_API_SECRET": "change-me-internal-shared-secret",
+    "ASTERISK_AMI_SECRET": "change-me-ami-secret",
+    "SUPER_ADMIN_PASSWORD": "ChangeMe!2024Admin",
+}
+
+
+@pytest.mark.parametrize("name", list(EXAMPLES))
+def test_production_refuses_to_start_with_an_example_secret(monkeypatch, name):
+    _set_env(monkeypatch, ENVIRONMENT="production", **{name: EXAMPLES[name]})
+    from backend.config import Settings
+
+    with pytest.raises(ValidationError, match=name):
+        Settings(_env_file=None)
+
+
+def test_development_starts_with_example_secrets_but_warns(monkeypatch, caplog):
+    _set_env(monkeypatch, ENVIRONMENT="development", **EXAMPLES)
+    from backend.config import Settings
+
+    with caplog.at_level(logging.WARNING, logger="backend.config"):
+        Settings(_env_file=None)
+    assert "JWT_SECRET_KEY" in caplog.text and "SUPER_ADMIN_PASSWORD" in caplog.text
+
+
+def test_the_encryption_key_must_be_a_real_fernet_key(monkeypatch):
+    _set_env(monkeypatch, DB_ENCRYPT_KEY="change-me-generate-a-fernet-key")
+    from backend.config import Settings
+
+    with pytest.raises(ValidationError, match="DB_ENCRYPT_KEY"):
+        Settings(_env_file=None)
