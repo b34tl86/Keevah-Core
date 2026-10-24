@@ -16,6 +16,7 @@ from backend.dependencies import (
     user_from_token,
 )
 from backend.models import User, UserRole
+from backend.services.board import Board, build_board
 from backend.services.call_service import compute_metrics
 from backend.services.live_calls import LiveCallRegistry, registry
 
@@ -35,6 +36,12 @@ def metrics(
 ):
     scope = _scope(user) if user.role != UserRole.super_admin else tenant_id
     return compute_metrics(db, user, len(registry.active(scope)), tenant_id=tenant_id)
+
+
+@router.get("/api/board", response_model=Board)
+def board(db: Session = Depends(get_db), user: User = Depends(require_role(ALL_ROLES))):
+    """Every organisation the caller may see, one row each: status, today's calls, what needs attention."""
+    return build_board(db, user)
 
 
 @router.get("/api/live-calls")
