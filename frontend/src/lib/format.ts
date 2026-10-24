@@ -38,58 +38,69 @@ export function elapsedSince(value: string | null | undefined, now: number): num
   return started ? Math.max(0, (now - started.getTime()) / 1000) : 0;
 }
 
-const dateTimeFmt = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  year: "numeric",
-  month: "short",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-const timeFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false });
-const dateFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", year: "numeric", month: "short", day: "2-digit" });
+// Times are shown in the organisation's time zone; super admins, who see every organisation, get UTC.
+// AuthProvider sets it from /auth/me before any page renders.
+const BASE = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
+const DAY = { year: "numeric", month: "short", day: "2-digit" } as const;
 
-/** "23 Oct 2026, 10:05" (UTC). */
+function formattersFor(timeZone: string) {
+  return {
+    timeZone,
+    dateTime: new Intl.DateTimeFormat("en-GB", { timeZone, ...DAY, ...BASE }),
+    time: new Intl.DateTimeFormat("en-GB", { timeZone, ...BASE }),
+    date: new Intl.DateTimeFormat("en-GB", { timeZone, ...DAY }),
+    zoneName: new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "short" }),
+  };
+}
+
+let fmt = formattersFor("UTC");
+const calendarDayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...DAY });
+
+export function setDisplayTimeZone(zone: string | null | undefined): void {
+  const next = zone || "UTC";
+  if (next === fmt.timeZone) return;
+  try {
+    fmt = formattersFor(next);
+  } catch {
+    fmt = formattersFor("UTC"); // a zone this browser doesn't know: UTC is still correct, just less local
+  }
+}
+
+export function displayTimeZone(): string {
+  return fmt.timeZone;
+}
+
+/** The zone's short name at that moment ("GST", "BST", "GMT+5:30", "UTC"); now if no date is given. */
+export function zoneLabel(at: Date = new Date()): string {
+  return fmt.zoneName.formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? fmt.timeZone;
+}
+
+/** "23 Oct 2026, 10:05" in the display time zone. */
 export function formatDateTime(value: string | null | undefined): string {
   const date = parseUtc(value);
-  return date ? dateTimeFmt.format(date) : "—";
+  return date ? fmt.dateTime.format(date) : "—";
+}
+
+/** "23 Oct 2026, 10:05 GST": for a time shown on its own, away from a labelled column. */
+export function formatDateTimeWithZone(value: string | null | undefined): string {
+  const date = parseUtc(value);
+  return date ? `${fmt.dateTime.format(date)} ${zoneLabel(date)}` : "—";
 }
 
 export function formatTime(value: string | null | undefined): string {
   const date = parseUtc(value);
-  return date ? timeFmt.format(date) : "—";
-}
-
-/**
- * Format time in the user's browser/local timezone (e.g. "14:05").
- */
-export function formatLocalTime(value: string | null | undefined): string {
-  const date = parseUtc(value);
-  if (!date) return "—";
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-/**
- * Short timezone identifier or abbreviation for the local environment (e.g. "EDT", "GMT+4").
- */
-export function getLocalTimeZone(): string {
-  try {
-    const parts = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date());
-    const tzPart = parts.find((p) => p.type === "timeZoneName");
-    return tzPart?.value || "Local";
-  } catch {
-    return "Local";
-  }
+  return date ? fmt.time.format(date) : "—";
 }
 
 export function formatDate(value: string | null | undefined): string {
   const date = parseUtc(value);
-  return date ? dateFmt.format(date) : "—";
+  return date ? fmt.date.format(date) : "—";
+}
+
+/** A calendar day from a date filter ("2026-10-24") as "24 Oct 2026". No time zone applies to a day. */
+export function formatCalendarDay(day: string): string {
+  const date = parseUtc(`${day}T00:00:00`);
+  return date ? calendarDayFmt.format(date) : day;
 }
 
 /** "billing_dispute" -> "Billing dispute". */

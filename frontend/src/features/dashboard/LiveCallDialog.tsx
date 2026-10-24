@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useNow } from "@/hooks/use-now";
-import { elapsedSince, formatClock, formatLocalTime, formatTime, getLocalTimeZone, humanize } from "@/lib/format";
+import { elapsedSince, formatClock, formatTime, humanize, zoneLabel } from "@/lib/format";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
 
@@ -48,7 +48,6 @@ function LiveCallDetails({
 }) {
   const now = useNow();
   const status = liveStatus(call.status);
-  const tz = getLocalTimeZone();
   const elapsed = formatClock(elapsedSince(call.started_at, now));
   const rows: Array<[string, string | null | undefined]> = [
     ["Caller number", call.caller_id],
@@ -57,7 +56,7 @@ function LiveCallDetails({
     ["Transfer target", call.department ? humanize(call.department) : null],
     [
       "Answered at",
-      call.started_at ? `${formatLocalTime(call.started_at)} ${tz} (${formatTime(call.started_at)} UTC)` : null,
+      call.started_at ? `${formatTime(call.started_at)} ${zoneLabel()}` : null,
     ],
   ];
 

@@ -1,7 +1,7 @@
 import { XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { formatDate } from "@/lib/format";
+import { formatCalendarDay } from "@/lib/format";
 import { DISPOSITIONS } from "@/lib/status";
 import type { CallLogFilters } from "@/types/api";
 import { FILTER_KEYS, FILTER_LABELS, type FilterKey } from "./useCallLogFilters";
@@ -14,8 +14,7 @@ function chipValue(key: FilterKey, filters: CallLogFilters, tenantNames: Map<num
       return filters.disposition ? DISPOSITIONS[filters.disposition].label : "";
     case "date_from":
     case "date_to":
-      // Filter dates are calendar days (YYYY-MM-DD); read them as UTC midnight.
-      return formatDate(`${filters[key]}T00:00:00`);
+      return filters[key] ? formatCalendarDay(filters[key]) : "";
     case "tenant_id":
       return filters.tenant_id === undefined ? "" : (tenantNames.get(filters.tenant_id) ?? `#${filters.tenant_id}`);
     default:

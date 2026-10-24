@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useTenantNames } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows } from "@/features/users/table-parts";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, zoneLabel } from "@/lib/format";
 import { isSuper } from "@/lib/roles";
 import { AUDIT_PAGE_SIZE, auditQuery, type AuditCategory, type AuditOutcome } from "./api";
 import { eventLabel, eventSummary, OUTCOMES } from "./describe";
@@ -126,7 +126,7 @@ export function AuditLogPage() {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead scope="col" className="pl-(--card-spacing)">
-                  When (UTC)
+                  When ({zoneLabel()})
                 </TableHead>
                 <TableHead scope="col">Event</TableHead>
                 <TableHead scope="col">Who</TableHead>

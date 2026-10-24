@@ -14,6 +14,8 @@ export interface Me {
   role: Role;
   tenant_id: number | null;
   tenant_name: string | null;
+  /** Show dates and times in this zone: the organisation's, or UTC for super admins. */
+  time_zone: string;
 }
 
 /** GET /api/metrics */

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
 import { APP_NAME } from "@/lib/app";
+import { zoneLabel } from "@/lib/format";
 import { NAV_GROUPS, type NavItem } from "./nav";
 
 function isActive(item: NavItem, pathname: string) {
@@ -76,7 +77,7 @@ export function AppSidebar() {
 
       <SidebarFooter className="group-data-[collapsible=icon]:hidden">
         <p className="px-2 pb-1 text-xs text-muted-foreground">
-          Times shown in UTC · <kbd className="font-mono">Ctrl/⌘ B</kbd> collapses the menu
+          Times shown in {zoneLabel()} · <kbd className="font-mono">Ctrl/⌘ B</kbd> collapses the menu
         </p>
       </SidebarFooter>
       <SidebarRail />

@@ -19,12 +19,11 @@ import {
   elapsedSince,
   formatClock,
   formatDuration,
-  formatLocalTime,
   formatPercent,
   formatTime,
-  getLocalTimeZone,
   humanize,
   pluralize,
+  zoneLabel,
 } from "@/lib/format";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall, Metrics } from "@/types/api";
@@ -148,7 +147,7 @@ function LiveIndicator({ status }: { status: LiveState }) {
 
 function KpiRow({ metrics, loading, liveCount }: { metrics?: Metrics; loading: boolean; liveCount: number | null }) {
   const tiles = [
-    { label: "Calls today", value: metrics ? metrics.calls_today.toLocaleString() : null, hint: "Today · Since 00:00 UTC" },
+    { label: "Calls today", value: metrics ? metrics.calls_today.toLocaleString() : null, hint: `Today · Since 00:00 ${zoneLabel()}` },
     {
       label: "Active now",
       value: liveCount !== null ? String(liveCount) : metrics ? String(metrics.active_calls) : null,
@@ -347,7 +346,6 @@ function RecentCallsCard({ className }: { className?: string }) {
   const user = useUser();
   const tenantNames = useTenantNames();
   const showOrg = user.role === "super_admin";
-  const tz = getLocalTimeZone();
   const recent = useQuery(callLogsQuery({}, 1, RECENT_LIMIT));
 
   return (
@@ -394,7 +392,7 @@ function RecentCallsCard({ className }: { className?: string }) {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-(--card-spacing)">Time ({tz})</TableHead>
+                <TableHead className="pl-(--card-spacing)">Time ({zoneLabel()})</TableHead>
                 <TableHead>Caller</TableHead>
                 {showOrg && <TableHead className="hidden md:table-cell">Organisation</TableHead>}
                 <TableHead>Outcome</TableHead>
@@ -404,11 +402,8 @@ function RecentCallsCard({ className }: { className?: string }) {
             <TableBody>
               {recent.data.items.map((log) => (
                 <TableRow key={log.id} className="relative">
-                  <TableCell
-                    className="pl-(--card-spacing) font-mono text-muted-foreground tabular-nums"
-                    title={`${formatTime(log.started_at)} UTC`}
-                  >
-                    {formatLocalTime(log.started_at)}
+                  <TableCell className="pl-(--card-spacing) font-mono text-muted-foreground tabular-nums">
+                    {formatTime(log.started_at)}
                   </TableCell>
                   <TableCell className="max-w-56">
                     {/* Stretched link: the whole row opens the call. */}

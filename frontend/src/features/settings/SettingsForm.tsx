@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import { ME_KEY } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
     onSuccess: (updated) => {
       queryClient.setQueryData(tenantKeys.detail(tenant.id), updated);
       void queryClient.invalidateQueries({ queryKey: tenantKeys.list() });
+      // The dashboard shows times in the organisation's zone, which /auth/me reports.
+      if (updated.time_zone !== tenant.time_zone) void queryClient.invalidateQueries({ queryKey: ME_KEY });
     },
   });
 

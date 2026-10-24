@@ -18,6 +18,7 @@ export function makeMe(role: Role = "admin", overrides: Partial<Me> = {}): Me {
     role,
     tenant_id: role === "super_admin" ? null : 7,
     tenant_name: role === "super_admin" ? null : "Acme Corp",
+    time_zone: "UTC",
     ...overrides,
   };
 }
