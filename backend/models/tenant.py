@@ -22,6 +22,10 @@ class Tenant(Base):
     receptionist_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # Turn down steady background noise in callers' audio before Gemini hears it (telephony/noise.py).
     noise_reduction: Mapped[bool] = mapped_column(Boolean, default=True)
+    # IANA name, e.g. "Asia/Dubai". Opening hours are in this zone; the AI is told the local time.
+    time_zone: Mapped[str] = mapped_column(String(64), default="UTC")
+    # {"mon": [["09:00", "18:00"]], ...}; None means always open. See telephony/hours.py.
+    opening_hours: Mapped[dict[str, list[list[str]]] | None] = mapped_column(JSON, nullable=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 

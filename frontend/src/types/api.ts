@@ -130,6 +130,8 @@ export interface Tenant {
   ai_voice: string;
   receptionist_name: string | null;
   noise_reduction: boolean;
+  time_zone: string;
+  opening_hours: Record<string, string[][]> | null;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;
@@ -155,6 +157,8 @@ export interface TenantCreate {
   ai_voice?: string;
   receptionist_name?: string | null;
   noise_reduction?: boolean;
+  time_zone?: string;
+  opening_hours?: Record<string, string[][]> | null;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;

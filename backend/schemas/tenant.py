@@ -1,6 +1,7 @@
 import unicodedata
 from datetime import datetime
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     BaseModel,
@@ -28,6 +29,31 @@ AmiSecret = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Departments = Annotated[dict[DepartmentKey, Extension], Field(max_length=50)]
 EmailTrigger = Literal["all", "action_required"]
 RECEPTIONIST_NAME_MAX = 40
+WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+Period = Annotated[list[ClockTime], Field(min_length=2, max_length=2)]  # [opens, closes]
+OpeningHours = dict[WEEKDAY, Annotated[list[Period], Field(max_length=3)]]
+
+
+def valid_time_zone(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("Choose a time zone from the list, e.g. Asia/Dubai.") from None
+    return value
+
+
+def valid_opening_hours(hours: dict | None) -> dict | None:
+    """Each day's periods must open before they close and must not overlap (HH:MM sorts as text)."""
+    for day, periods in (hours or {}).items():
+        ordered = sorted(periods)
+        for opens, closes in ordered:
+            if opens >= closes:
+                raise ValueError(f"{day}: {opens}–{closes} must open before it closes.")
+        for (_, closes), (opens, _) in zip(ordered, ordered[1:], strict=False):
+            if opens < closes:
+                raise ValueError(f"{day}: opening periods overlap.")
+    return hours
 
 
 def receptionist_name(value: str | None) -> str | None:
@@ -62,6 +88,8 @@ class TenantCreate(BaseModel):
     ai_voice: VoiceName = "Aoede"
     receptionist_name: str | None = None
     noise_reduction: bool = True
+    time_zone: str = "UTC"
+    opening_hours: OpeningHours | None = None
     ai_fallback_extension: Extension
     department_extensions: Departments = Field(default_factory=dict)
 
@@ -79,6 +107,16 @@ class TenantCreate(BaseModel):
     @classmethod
     def _plain_receptionist_name(cls, v: str | None) -> str | None:
         return receptionist_name(v)
+
+    @field_validator("time_zone")
+    @classmethod
+    def _real_time_zone(cls, v: str | None) -> str | None:
+        return None if v is None else valid_time_zone(v)
+
+    @field_validator("opening_hours")
+    @classmethod
+    def _sensible_hours(cls, v: dict | None) -> dict | None:
+        return valid_opening_hours(v)
 
     @field_validator("notification_email", "smtp_from_email", "smtp_host", "smtp_username", "smtp_password", mode="before")
     @classmethod
@@ -104,6 +142,8 @@ class TenantUpdate(BaseModel):
     ai_voice: VoiceName | None = None
     receptionist_name: str | None = None
     noise_reduction: bool | None = None
+    time_zone: str | None = None
+    opening_hours: OpeningHours | None = None
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
 
@@ -121,6 +161,16 @@ class TenantUpdate(BaseModel):
     @classmethod
     def _plain_receptionist_name(cls, v: str | None) -> str | None:
         return receptionist_name(v)
+
+    @field_validator("time_zone")
+    @classmethod
+    def _real_time_zone(cls, v: str | None) -> str | None:
+        return None if v is None else valid_time_zone(v)
+
+    @field_validator("opening_hours")
+    @classmethod
+    def _sensible_hours(cls, v: dict | None) -> dict | None:
+        return valid_opening_hours(v)
 
     @field_validator("notification_email", "smtp_from_email", "smtp_host", "smtp_username", "smtp_password", mode="before")
     @classmethod
@@ -146,6 +196,8 @@ class TenantOut(BaseModel):
     ai_voice: str = "Aoede"
     receptionist_name: str | None = None
     noise_reduction: bool = True
+    time_zone: str = "UTC"
+    opening_hours: dict[str, list[list[str]]] | None = None
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 

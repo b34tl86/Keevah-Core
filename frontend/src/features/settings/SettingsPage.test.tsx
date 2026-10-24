@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { toast } from "sonner";
@@ -125,7 +125,7 @@ describe("SettingsPage: which organisation", () => {
     expect(await screen.findByRole("link", { name: "Back to overview" })).toHaveAttribute("href", "/");
   });
 
-  it("lists the four sections in the in-page nav", async () => {
+  it("lists every section in the in-page nav", async () => {
     mockTenantApi();
     renderSettings();
 
@@ -137,6 +137,7 @@ describe("SettingsPage: which organisation", () => {
       ["AI receptionist", "#receptionist"],
       ["Email notifications", "#notifications"],
       ["Departments", "#departments"],
+      ["Opening hours", "#hours"],
     ]);
     for (const link of links) {
       expect(document.getElementById(link.getAttribute("href")!.slice(1))).toBeInTheDocument();
@@ -164,6 +165,8 @@ describe("SettingsPage: saving", () => {
       ai_voice: "Aoede",
       receptionist_name: "",
       noise_reduction: true,
+      time_zone: "UTC",
+      opening_hours: null,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -193,6 +196,54 @@ describe("SettingsPage: saving", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ receptionist_name: "Sarah" });
+  });
+
+  it("sets a time zone and weekly opening hours", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
+    expect(screen.getByText(/Always open/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Set opening hours" }));
+    // Mon-Fri 09:00-18:00 to start with; make it a Dubai week: Sunday on, Friday off.
+    await user.click(screen.getByRole("checkbox", { name: "Open on Sunday" }));
+    await user.click(screen.getByRole("checkbox", { name: "Open on Friday" }));
+    fireEvent.change(screen.getByLabelText("Thursday closes"), { target: { value: "17:00" } });
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({
+      time_zone: "Asia/Dubai",
+      opening_hours: {
+        sun: [["09:00", "18:00"]], mon: [["09:00", "18:00"]], tue: [["09:00", "18:00"]],
+        wed: [["09:00", "18:00"]], thu: [["09:00", "17:00"]], fri: [], sat: [],
+      },
+    });
+  });
+
+  it("refuses a day that closes before it opens", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.click(await screen.findByRole("checkbox", { name: "Set opening hours" }));
+    fireEvent.change(screen.getByLabelText("Monday closes"), { target: { value: "08:00" } });
+    await user.click(saveButton());
+
+    expect(await screen.findByText("Monday must open before it closes.")).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+  });
+
+  it("shows saved hours, including closed days", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ time_zone: "Asia/Dubai", opening_hours: { sun: [["08:30", "17:30"]], fri: [] } }),
+    });
+    renderSettings();
+
+    expect(await screen.findByLabelText("Time zone")).toHaveValue("Asia/Dubai");
+    expect(screen.getByRole("checkbox", { name: "Set opening hours" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Open on Sunday" })).toBeChecked();
+    expect(screen.getByLabelText("Sunday opens")).toHaveValue("08:30");
+    expect(screen.getByRole("checkbox", { name: "Open on Friday" })).not.toBeChecked();
   });
 
   it("lets an admin switch background-noise reduction off and saves it", async () => {

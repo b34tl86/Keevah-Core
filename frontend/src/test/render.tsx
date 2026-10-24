@@ -83,6 +83,8 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     ai_persona_prompt: "You are the receptionist for Acme Corp.",
     ai_voice: "Aoede",
     receptionist_name: null,
+    time_zone: "UTC",
+    opening_hours: null,
     noise_reduction: true,
     ai_fallback_extension: "100",
     department_extensions: { billing: "1001", support: "1002" },

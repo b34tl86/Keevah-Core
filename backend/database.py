@@ -86,6 +86,12 @@ def run_migrations(eng: Engine) -> None:
         if "receptionist_name" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN receptionist_name VARCHAR(40)"))
             conn.commit()
+        if "time_zone" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN time_zone VARCHAR(64) NOT NULL DEFAULT 'UTC'"))
+            conn.commit()
+        if "opening_hours" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN opening_hours JSON"))
+            conn.commit()
         if "noise_reduction" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN noise_reduction BOOLEAN NOT NULL DEFAULT 1"))
             conn.commit()

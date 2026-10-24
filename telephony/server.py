@@ -22,6 +22,7 @@ from telephony.gemini_audio_bridge import (
     gemini_connector,
     synthesize_announcement,
 )
+from telephony.hours import office_note, office_status
 from telephony.service import TelephonyService
 from telephony.summary import gemini_generator, summarize_call
 from telephony.warm_transfer import AsteriskTransferer
@@ -35,10 +36,13 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     connector = gemini_connector(cfg.gemini_api_key)
 
     def bridge_factory(config: dict) -> GeminiLiveBridge:
-        departments = config.get("department_extensions") or {}
+        hours, time_zone = config.get("opening_hours"), config.get("time_zone")
+        # After hours nobody can take a transfer, so the AI isn't offered one and takes a message instead.
+        departments = (config.get("department_extensions") or {}) if office_status(hours, time_zone).open else {}
+        persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
         return GeminiLiveBridge(
             connector, cfg.gemini_live_model,
-            build_system_instruction(config["ai_persona_prompt"], config["tenant_name"], departments,
+            build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name")),
             build_tools(departments),
