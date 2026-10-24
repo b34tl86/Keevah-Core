@@ -53,3 +53,10 @@ def test_the_ai_always_gets_the_local_time_and_the_closed_message_when_closed():
 
 def test_an_unknown_time_zone_falls_back_to_utc_instead_of_failing_the_call():
     assert office_status(WEEKDAYS_9_TO_6, "Mars/Olympus", at("2026-10-26T10:00")).open is True
+
+
+def test_a_week_away_says_next_so_it_cannot_be_heard_as_today():
+    mondays = {"mon": [["09:00", "18:00"]]}
+    status = office_status(mondays, "UTC", at("2026-10-26T20:00"))  # Monday evening, closed until next week
+    assert status.reopens == "next Monday at 09:00"
+    assert office_status(mondays, "UTC", at("2026-10-27T20:00")).reopens == "Monday at 09:00"  # from Tuesday

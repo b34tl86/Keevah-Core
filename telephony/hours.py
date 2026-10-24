@@ -16,7 +16,7 @@ OpeningHours = dict[str, list[list[str]]]
 class OfficeStatus:
     open: bool
     local_now: datetime
-    reopens: str | None  # "today at 14:00", "tomorrow at 09:00", "Sunday at 09:00"
+    reopens: str | None  # "today at 14:00", "tomorrow at 09:00", "Sunday at 09:00", "next Monday at 09:00"
 
 
 def _now() -> datetime:
@@ -47,7 +47,8 @@ def office_status(hours: OpeningHours | None, time_zone: str | None, now: dateti
         for start, _end in sorted(hours.get(DAYS[day.weekday()]) or []):
             if offset == 0 and _clock(start) <= local.time():
                 continue
-            when = "today" if offset == 0 else "tomorrow" if offset == 1 else DAY_NAMES[day.weekday()]
+            when = ("today" if offset == 0 else "tomorrow" if offset == 1
+                    else f"next {DAY_NAMES[day.weekday()]}" if offset == 7 else DAY_NAMES[day.weekday()])
             return OfficeStatus(False, local, f"{when} at {start}")
     return OfficeStatus(False, local, None)  # hours are set but no day has any
 

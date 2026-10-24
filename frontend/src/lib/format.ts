@@ -1,4 +1,4 @@
-// The one place values are formatted for display. Mirrors the old server-rendered dashboard's filters.
+// The one place values are formatted for display.
 
 /**
  * Parse a backend timestamp as UTC. The REST API sends naive ISO strings ("2026-10-23T10:00:00",
@@ -64,10 +64,6 @@ export function setDisplayTimeZone(zone: string | null | undefined): void {
   } catch {
     fmt = formattersFor("UTC"); // a zone this browser doesn't know: UTC is still correct, just less local
   }
-}
-
-export function displayTimeZone(): string {
-  return fmt.timeZone;
 }
 
 /** The zone's short name at that moment ("GST", "BST", "GMT+5:30", "UTC"); now if no date is given. */

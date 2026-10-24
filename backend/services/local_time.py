@@ -19,6 +19,7 @@ def zone_name(user: User) -> str:
 
 
 def zone(name: str) -> ZoneInfo:
+    # Same fallback as telephony/hours.py _zone(); the telephony service doesn't import the backend.
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):

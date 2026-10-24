@@ -19,6 +19,9 @@ from backend.services import audit_service
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 3600
+# Calls deleted per transaction. SQLite has one writer, so short transactions let calls that finish
+# during a long first purge still be saved.
+BATCH_SIZE = 500
 
 
 def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
@@ -31,13 +34,17 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
     for tenant in db.scalars(select(Tenant).where(Tenant.retention_days.is_not(None))).all():
         expired = select(CallLog.id).where(
             CallLog.tenant_id == tenant.id, CallLog.started_at < now - timedelta(days=tenant.retention_days))
-        db.execute(delete(Transcript).where(Transcript.call_log_id.in_(expired)))
-        count = db.execute(delete(CallLog).where(CallLog.id.in_(expired))).rowcount
+        count = 0
+        while ids := db.scalars(expired.limit(BATCH_SIZE)).all():
+            db.execute(delete(Transcript).where(Transcript.call_log_id.in_(ids)))
+            db.execute(delete(CallLog).where(CallLog.id.in_(ids)))
+            db.commit()
+            count += len(ids)
         if count:
             audit_service.record(db, "call_logs.purged", tenant_id=tenant.id,
                                  details={"deleted": count, "retention_days": tenant.retention_days})
+            db.commit()
             deleted[tenant.id] = count
-        db.commit()
     return deleted
 
 
