@@ -145,6 +145,18 @@ async def test_transcription_fragments_merge_by_speaker():
     assert all(isinstance(t["timestamp_ms"], int) and t["timestamp_ms"] >= 0 for t in bridge.transcripts)
 
 
+async def test_bridge_notes_when_it_last_heard_the_caller_speak():
+    # The call session uses this to tell a quiet caller who is speaking from one who has gone silent.
+    session = FakeSession([[content_msg(input_transcription=types.Transcription(text="Hello?"))]])
+    bridge = await make_bridge(session)
+    for _ in range(100):
+        if bridge.transcripts:
+            break
+        await asyncio.sleep(0.01)
+    assert bridge.caller_heard_at > 0
+    await bridge.close()
+
+
 async def test_notify_sends_a_text_turn():
     session = FakeSession([])
     bridge = await make_bridge(session)
