@@ -4,13 +4,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 from backend.schemas.common import STRICT_INPUT, DepartmentKey, Extension, Hostname, Name, Port, Subdomain
+from backend.voice_catalog import VoiceName
 
 Prompt = Annotated[str, StringConstraints(min_length=1, max_length=20000)]
 AmiUser = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 AmiSecret = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Departments = Annotated[dict[DepartmentKey, Extension], Field(max_length=50)]
-VoiceName = Literal["Aoede", "Charon", "Fenrir", "Kore", "Puck"]
-SUPPORTED_VOICES = ("Aoede", "Charon", "Fenrir", "Kore", "Puck")
 EmailTrigger = Literal["all", "action_required"]
 
 

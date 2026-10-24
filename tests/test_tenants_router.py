@@ -51,7 +51,14 @@ def test_viewer_cannot_read_tenant_settings(viewer_client, tenant):
     assert viewer_client.get(f"/api/tenants/{tenant.id}").status_code == 403
 
 
-def test_tenant_voice_selection_and_preview(admin_client, tenant):
+def test_tenant_voice_selection_and_preview(admin_client, tenant, tmp_path, monkeypatch):
+    from backend.services import voice_service
+
+    async def fake_synth(voice):  # no Gemini in tests; the real path is covered in test_voices.py
+        return b"\x10\x00" * 2400
+
+    monkeypatch.setattr(voice_service, "_synthesize", fake_synth)
+    monkeypatch.setattr(voice_service, "CACHE_DIR", tmp_path)
     # Admin updates tenant voice to Charon
     resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_voice": "Charon"}, headers=H)
     assert resp.status_code == 200
