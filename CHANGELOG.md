@@ -21,8 +21,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   organisation's midnight, and call-log and audit-log date filters mean its calendar days. Super
   admins see every organisation, so they stay on UTC. `GET /auth/me` returns `time_zone`.
 - **Data retention** per organisation (Reception settings → Data retention): keep call history
-  forever (the default) or for 30 days to 7 years. An hourly job in the backend deletes older calls
-  with their transcripts and summaries and records each deletion in the audit log ("Deleted old
+  forever (the default) or for 30 days to 7 years (the API accepts 7 to 3650 days). An hourly job in
+  the backend deletes older calls with their transcripts and summaries, 500 at a time so calls
+  finishing meanwhile can still be saved, and records each deletion in the audit log ("Deleted old
   calls", by System). The audit log itself is kept. Saving a shorter period shows a warning first.
 - New dependency `tzdata`, for time zones on systems without a zone database (such as Windows).
 

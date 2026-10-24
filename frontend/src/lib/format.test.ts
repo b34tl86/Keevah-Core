@@ -1,5 +1,4 @@
 import {
-  displayTimeZone,
   elapsedSince,
   formatCalendarDay,
   formatClock,
@@ -75,7 +74,7 @@ describe("the organisation's time zone", () => {
 
   it("falls back to UTC when there is no zone or the browser doesn't know it", () => {
     setDisplayTimeZone("Mars/Olympus");
-    expect(displayTimeZone()).toBe("UTC");
+    expect(zoneLabel()).toBe("UTC");
     setDisplayTimeZone(null);
     expect(zoneLabel()).toBe("UTC");
   });

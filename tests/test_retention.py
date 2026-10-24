@@ -78,6 +78,25 @@ def test_nothing_old_enough_means_nothing_deleted_and_nothing_recorded(db, tenan
     assert db.query(AuditEvent).filter_by(action="call_logs.purged").count() == 0
 
 
+def test_a_long_backlog_is_deleted_in_batches_and_recorded_once(db, tenant, monkeypatch):
+    # Small batches keep the database free for calls finishing meanwhile.
+    monkeypatch.setattr(retention, "BATCH_SIZE", 2)
+    tenant.retention_days = 30
+    db.commit()
+    for days in range(31, 36):
+        make_call_log(db, tenant, started_at=NOW - timedelta(days=days))
+    deletes = []
+    real_execute = db.execute
+    monkeypatch.setattr(db, "execute", lambda stmt, *a, **k: (deletes.append(stmt), real_execute(stmt, *a, **k))[1])
+
+    assert purge_expired(db, now=NOW) == {tenant.id: 5}
+    assert db.query(CallLog).count() == 0
+    call_log_deletes = [s for s in deletes if getattr(s, "is_delete", False) and s.table.name == "call_logs"]
+    assert len(call_log_deletes) == 3  # 2 + 2 + 1
+    (event,) = db.query(AuditEvent).filter_by(action="call_logs.purged").all()
+    assert event.details == {"deleted": 5, "retention_days": 30}
+
+
 def test_the_hourly_job_carries_on_after_a_failure(engine, monkeypatch):
     factory = sessionmaker(bind=engine)
     opened = []
