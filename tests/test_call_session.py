@@ -536,6 +536,36 @@ async def test_the_record_says_the_ai_could_not_be_reached():
     assert_valid_ingest(payload)
 
 
+async def test_a_long_call_survives_gemini_moving_it_to_a_new_connection():
+    """Gemini ends every connection after ~10 minutes; that used to send the caller to the fallback."""
+    from telephony.gemini_audio_bridge import GeminiLiveBridge
+    from tests.test_gemini_bridge import (
+        FakeSession,
+        audio_msg,
+        connector_for_sessions,
+        content_msg,
+        go_away_msg,
+        handle_msg,
+    )
+
+    first = FakeSession([[handle_msg("h1"), audio_msg(b"\x10\x00" * 480), content_msg(turn_complete=True)],
+                         [go_away_msg()]])
+    second = FakeSession([[audio_msg(b"\x20\x00" * 480)]])
+    connect = connector_for_sessions(first, second)
+    bridge = GeminiLiveBridge(connect, "test-live-model", "SYSTEM", [], resume_pause=0.0)
+    transferer = FakeTransferer()
+    session, reader, writer = build(bridge, transferer=transferer)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.3)
+    assert not task.done() and len(connect.calls) == 2
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.redirects == [] and payload["end_reason"] == "caller_hangup"
+    assert second.client_content == []  # no second greeting
+    # One 20 ms chunk from each connection: the caller heard the AI before and after the switch.
+    assert len([p for kind, p in writer.frames() if kind == KIND_AUDIO and any(p)]) == 2
+
+
 async def test_failed_ingest_is_dead_lettered_encrypted(tmp_path):
     """Review I8: dead letters hold transcripts, so they must not bypass encryption at rest."""
     bridge = FakeBridge()

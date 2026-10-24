@@ -57,6 +57,11 @@ class FakeSession:
                 return
             await asyncio.Event().wait()
         for message in self.turns.pop(0):
+            if isinstance(message, asyncio.Event):
+                await message.wait()  # the test releases the rest of this turn when it is ready
+                continue
+            if isinstance(message, BaseException):
+                raise message  # e.g. the server dropping the connection
             yield message
 
 
@@ -211,6 +216,149 @@ async def test_a_failed_connect_leaves_nothing_behind_so_it_can_be_retried():
     assert session.client_content, "the retry greets the caller"
     await bridge.close()
     assert exits == ["m", "m"]
+
+
+def handle_msg(handle: str, resumable: bool = True) -> types.LiveServerMessage:
+    return types.LiveServerMessage(session_resumption_update=types.LiveServerSessionResumptionUpdate(
+        new_handle=handle if resumable else "", resumable=resumable))
+
+
+def go_away_msg(time_left: str = "10s") -> types.LiveServerMessage:
+    return types.LiveServerMessage(go_away=types.LiveServerGoAway(time_left=time_left))
+
+
+def connector_for_sessions(*sessions, failures=0, delay=0.0):
+    """Hands out `sessions` in order; the `failures` connects after the first one fail (Gemini still busy)."""
+    queue = list(sessions)
+    calls, exits = [], []
+    state = {"failures": failures}
+
+    @asynccontextmanager
+    async def connect(model, config):
+        calls.append(config)
+        if len(calls) > 1:
+            if state["failures"]:
+                state["failures"] -= 1
+                raise genai_errors.APIError(1011, "Internal error encountered.")
+            await asyncio.sleep(delay)
+        session = queue.pop(0)
+        try:
+            yield session
+        finally:
+            exits.append(session)
+
+    connect.calls, connect.exits = calls, exits
+    return connect
+
+
+async def resumable_bridge(connect, **kwargs):
+    bridge = GeminiLiveBridge(connect, model="test-live-model", system_instruction="SYSTEM",
+                              tools=[{"function_declarations": []}], resume_pause=0.0, **kwargs)
+    await bridge.connect()
+    return bridge
+
+
+async def test_the_live_session_asks_for_resumption_handles():
+    bridge = await make_bridge(FakeSession([]))
+    ((_, config),) = bridge._connect.calls
+    assert config["session_resumption"] == {}
+    await bridge.close()
+
+
+async def test_go_away_moves_the_call_to_a_resumed_session_without_greeting_again():
+    """Gemini closes every connection after ~10 minutes; the call must carry on, not go to the fallback."""
+    first = FakeSession([[handle_msg("h1"), audio_msg(b"\x01\x00"), content_msg(turn_complete=True)],
+                         [go_away_msg()]])
+    second = FakeSession([[audio_msg(b"\x02\x00")]])
+    connect = connector_for_sessions(first, second)
+    bridge = await resumable_bridge(connect)
+    assert await bridge.recv_audio() == b"\x01\x00"
+    assert await asyncio.wait_for(bridge.recv_audio(), 1) == b"\x02\x00"
+    assert connect.calls[1]["session_resumption"] == {"handle": "h1"}
+    assert second.client_content == [], "the resumed session must not greet the caller again"
+    assert connect.exits == [first] and not bridge.closed
+    await bridge.send_audio(b"\x03\x00")
+    assert second.sent_audio[-1].data == b"\x03\x00"
+    await bridge.close()
+
+
+async def test_a_dropped_connection_is_resumed_and_the_transcript_kept():
+    first = FakeSession([[handle_msg("h1"), content_msg(input_transcription=types.Transcription(text="Hi, I'm Ann.")),
+                          content_msg(turn_complete=True)],
+                         [genai_errors.APIError(1011, "Internal error encountered.")]])
+    second = FakeSession([[content_msg(output_transcription=types.Transcription(text="Hello Ann!"))]])
+    connect = connector_for_sessions(first, second)
+    bridge = await resumable_bridge(connect)
+    for _ in range(100):
+        if len(bridge.transcripts) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert [(t["speaker"], t["text"]) for t in bridge.transcripts] == [("caller", "Hi, I'm Ann."), ("ai", "Hello Ann!")]
+    assert connect.calls[1]["session_resumption"] == {"handle": "h1"} and not bridge.closed
+    await bridge.close()
+
+
+async def test_resuming_is_tried_twice_then_the_bridge_closes():
+    first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [go_away_msg()],
+                         [genai_errors.APIError(1011, "Internal error encountered.")]])
+    connect = connector_for_sessions(first, failures=5)
+    bridge = await resumable_bridge(connect)
+    assert await asyncio.wait_for(bridge.recv_audio(), 1) is None  # so the call goes to the fallback, as before
+    assert len(connect.calls) == 3
+
+
+async def test_without_a_resumable_handle_a_dropped_connection_ends_the_bridge():
+    first = FakeSession([[handle_msg("", resumable=False), genai_errors.APIError(1011, "Internal error encountered.")]])
+    connect = connector_for_sessions(first)
+    bridge = await resumable_bridge(connect)
+    assert await asyncio.wait_for(bridge.recv_audio(), 1) is None
+    assert len(connect.calls) == 1
+
+
+async def test_go_away_lets_the_ai_finish_its_sentence_first():
+    first = FakeSession([[handle_msg("h1"), audio_msg(b"\x01\x00"), go_away_msg(), audio_msg(b"\x02\x00"),
+                          handle_msg("h2"), content_msg(turn_complete=True)]])
+    second = FakeSession([])
+    connect = connector_for_sessions(first, second)
+    bridge = await resumable_bridge(connect)
+    assert [await bridge.recv_audio(), await bridge.recv_audio()] == [b"\x01\x00", b"\x02\x00"]
+    for _ in range(100):
+        if len(connect.calls) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert connect.calls[1]["session_resumption"] == {"handle": "h2"}  # the state after the AI's whole turn
+    await bridge.close()
+
+
+async def test_caller_audio_the_new_session_missed_is_replayed_to_it():
+    gate = asyncio.Event()
+    first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [gate, go_away_msg()]])
+    second = FakeSession([])
+    connect = connector_for_sessions(first, second, delay=0.1)
+    bridge = await resumable_bridge(connect)
+    await asyncio.sleep(0.01)
+    await bridge.send_audio(b"\x05\x00")  # after the handle: not part of the state the new session resumes
+    gate.set()
+    await asyncio.sleep(0.05)
+    await bridge.send_audio(b"\x06\x00")  # while switching
+    for _ in range(100):
+        if len(second.sent_audio) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert [a.data for a in second.sent_audio] == [b"\x05\x00", b"\x06\x00"]
+    await bridge.close()
+
+
+async def test_notices_sent_while_switching_reach_the_new_session():
+    first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [go_away_msg()]])
+    second = FakeSession([])
+    connect = connector_for_sessions(first, second, delay=0.1)
+    bridge = await resumable_bridge(connect)
+    await asyncio.sleep(0.05)  # switching now
+    await asyncio.wait_for(bridge.notify("[System notice: nobody answered]"), 1)
+    assert "nobody answered" in json.dumps(second.client_content)
+    assert "nobody answered" not in json.dumps(first.client_content)
+    await bridge.close()
 
 
 def test_system_instruction_adds_rules_departments_and_injection_guard():
