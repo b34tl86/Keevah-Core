@@ -8,7 +8,7 @@ from backend.config import settings
 from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
 from backend.middleware.rate_limit import limiter
 from backend.models import User
-from backend.services import audit_service, system_status
+from backend.services import ai_models, audit_service, system_status
 from backend.services.email_service import test_system_smtp
 from backend.services.email_settings import (
     SystemEmailSettings,
@@ -30,11 +30,12 @@ EXTERNAL_CHECK_LIMIT = "10/minute"  # they call outside services and use quota
 @router.get("/status")
 async def status(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
     checks = await system_status.local_checks(db)
+    models = ai_models.get_models(db)
     return {
         "version": system_status.app_version(),
         "environment": settings.environment,
-        "live_model": settings.gemini_live_model,
-        "summary_model": settings.gemini_summary_model,
+        "live_model": models.live_model,
+        "summary_model": models.summary_model,
         "checks": [c.as_dict() for c in checks],
     }
 
@@ -43,10 +44,29 @@ async def status(db: Session = Depends(get_db), _user: User = Depends(require_ro
 @limiter.limit(EXTERNAL_CHECK_LIMIT)
 async def run_external_check(
     request: Request, target: Literal["gemini", "asterisk"],
-    _user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
-    checks = await (system_status.check_gemini() if target == "gemini" else system_status.check_asterisk())
+    checks = await (system_status.check_gemini(ai_models.get_models(db)) if target == "gemini"
+                    else system_status.check_asterisk())
     return {"checks": [c.as_dict() for c in checks]}
+
+
+@router.get("/ai-models", response_model=ai_models.AiModels)
+def read_ai_models(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+    return ai_models.get_models(db)
+
+
+@router.put("/ai-models", response_model=ai_models.AiModels)
+def update_ai_models(
+    body: ai_models.AiModelsUpdate, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+):
+    """The models every call uses from the next call on. Check them with "Check Gemini" afterwards."""
+    previous = ai_models.save_models(db, body, user)
+    audit_service.record(db, "settings.ai_models_updated", actor=user, request=request,
+                         details={"before": previous.model_dump(), "after": body.model_dump()})
+    db.commit()
+    return ai_models.get_models(db)
 
 
 @router.get("/security-policy", response_model=SecurityPolicy)

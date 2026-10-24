@@ -133,16 +133,19 @@ class FakeTransferer:
         self.whisper_delay = whisper_delay
         self.whispers, self.redirects, self.agent_calls = [], [], []
         self.whisper_voices = []
+        self.ring_timeouts = []
         self.cancelled = False
 
-    async def prepare_whisper(self, call_uuid, text, voice=None):
+    async def prepare_whisper(self, call_uuid, text, voice=None, model=None):
         await asyncio.sleep(self.whisper_delay)
         self.whispers.append((call_uuid, text))
         self.whisper_voices.append(voice)
         return f"ai-whisper/{call_uuid}"
 
-    async def connect_agent(self, caller_channel, trunk, extension, whisper, caller_label, on_answered):
+    async def connect_agent(self, caller_channel, trunk, extension, whisper, caller_label, on_answered,
+                            ring_timeout=None):
         self.agent_calls.append((caller_channel, trunk, extension, whisper, caller_label))
+        self.ring_timeouts.append(ring_timeout)
         try:
             await asyncio.sleep(self.ring_seconds)
             if self.answer is None:
@@ -163,7 +166,7 @@ class FakeTransferer:
         return self.ok
 
 
-async def summarizer(transcripts, info):
+async def summarizer(transcripts, info, config=None):
     return ("Caller asked about billing.", ["Send invoice copy"]) if transcripts else (None, [])
 
 
@@ -742,7 +745,7 @@ async def test_when_the_fallback_redirect_fails_the_dialplan_still_rings_a_perso
 
 
 async def test_hung_summary_still_stores_the_call():
-    async def hanging(transcripts, info):
+    async def hanging(transcripts, info, config=None):
         await asyncio.Event().wait()
 
     backend = FakeBackend()
@@ -762,7 +765,7 @@ async def test_live_view_told_call_ended_even_when_ingest_fails(tmp_path):
 
 
 async def test_overlong_summary_output_still_fits_the_ingest_schema():
-    async def verbose(transcripts, info):
+    async def verbose(transcripts, info, config=None):
         return "S" * 30000, ["x" * 900] * 80
 
     session, reader, _ = build(summarize=verbose)

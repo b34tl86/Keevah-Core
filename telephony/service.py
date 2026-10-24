@@ -121,7 +121,7 @@ class TelephonyService:
                 return
             bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id})
             session = CallSession(ctx, bridge, reader, writer, self.backend,
-                                  self.transferer, self.summarizer, timing=self.timing,
+                                  self.transferer, self.summarizer, timing=self.timing.for_call(ctx.config),
                                   dead_letter_dir=self.dead_letter_dir,
                                   on_hang_up=lambda: self._mark_hung_up(call_uuid))
             task = asyncio.current_task()

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.database import utcnow
 from backend.models import AuditEvent, CallLog, Tenant
+from backend.services.ai_models import AiModels
 from backend.services.ami_service import check_ami
 from backend.services.live_calls import registry
 
@@ -171,16 +172,16 @@ async def local_checks(db: Session) -> list[Check]:
             check_live_calls(), check_ai_problems(db), check_email(db)]
 
 
-async def check_gemini() -> list[Check]:
-    """Confirm the API key works and both configured models exist (models.get; no audio session is opened)."""
+async def check_gemini(chosen: "AiModels") -> list[Check]:
+    """Confirm the API key works and the chosen models exist (models.get; no audio session is opened)."""
     from google import genai
 
     client = genai.Client(api_key=settings.gemini_api_key)
     results = []
-    models = [("gemini_live_model", "Live voice model", settings.gemini_live_model),
-              ("gemini_summary_model", "Summary model", settings.gemini_summary_model)]
-    if settings.gemini_summary_fallback_model:
-        models.append(("gemini_summary_fallback_model", "Backup summary model", settings.gemini_summary_fallback_model))
+    models = [("gemini_live_model", "Live voice model", chosen.live_model),
+              ("gemini_summary_model", "Summary model", chosen.summary_model)]
+    if chosen.summary_fallback_model:
+        models.append(("gemini_summary_fallback_model", "Backup summary model", chosen.summary_fallback_model))
     for name, label, model in models:
         try:
             await asyncio.wait_for(client.aio.models.get(model=model), 15)

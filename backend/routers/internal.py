@@ -1,7 +1,15 @@
 """Endpoints for the local telephony service. Never expose /internal through the reverse proxy."""
 import secrets
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -10,6 +18,7 @@ from backend.middleware.rate_limit import limiter
 from backend.models import Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import LiveCallUpdate, TelephonyConfig
+from backend.services import ai_models
 from backend.services.call_service import ingest_call
 from backend.services.email_service import send_call_summary_job
 from backend.services.live_calls import registry
@@ -38,6 +47,7 @@ def _active_tenant(db: Session, tenant_id: int) -> Tenant:
 @limiter.exempt
 def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
+    models = ai_models.get_models(db)
     return TelephonyConfig(
         tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
         ai_voice=tenant.ai_voice or "Aoede",
@@ -47,6 +57,10 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         opening_hours=tenant.opening_hours,
         ai_fallback_extension=tenant.ai_fallback_extension,
         department_extensions=tenant.department_extensions or {},
+        ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
+        silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
+        live_model=models.live_model, summary_model=models.summary_model,
+        summary_fallback_model=models.summary_fallback_model,
     )
 
 

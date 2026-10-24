@@ -30,18 +30,16 @@ def burn_password_check(plain: str) -> None:
     _pwd_context.verify(plain, _DUMMY_HASH)
 
 
-def validate_password_strength(password: str) -> str:
+def validate_password_strength(password: str, min_length: int = MIN_PASSWORD_LENGTH, require_mix: bool = True) -> str:
+    """The sign-in security policy sets min_length and require_mix; the defaults are its defaults."""
     problems = []
-    if len(password) < MIN_PASSWORD_LENGTH:
-        problems.append(f"at least {MIN_PASSWORD_LENGTH} characters")
-    if not re.search(r"[A-Z]", password):
-        problems.append("an uppercase letter")
-    if not re.search(r"[a-z]", password):
-        problems.append("a lowercase letter")
-    if not re.search(r"\d", password):
-        problems.append("a digit")
-    if not re.search(r"[^A-Za-z0-9]", password):
-        problems.append("a special character")
+    if len(password) < min_length:
+        problems.append(f"at least {min_length} characters")
+    if require_mix:
+        for pattern, need in ((r"[A-Z]", "an uppercase letter"), (r"[a-z]", "a lowercase letter"),
+                              (r"\d", "a digit"), (r"[^A-Za-z0-9]", "a special character")):
+            if not re.search(pattern, password):
+                problems.append(need)
     if problems:
         raise ValueError("Password must contain " + ", ".join(problems))
     return password
@@ -53,12 +51,12 @@ def _encode(data: dict, token_type: str, ttl: timedelta) -> str:
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=ALGORITHM)
 
 
-def create_access_token(data: dict) -> str:
-    return _encode(data, "access", ACCESS_TOKEN_TTL)
+def create_access_token(data: dict, ttl: timedelta = ACCESS_TOKEN_TTL) -> str:
+    return _encode(data, "access", ttl)
 
 
-def create_refresh_token(data: dict) -> str:
-    return _encode(data, "refresh", REFRESH_TOKEN_TTL)
+def create_refresh_token(data: dict, ttl: timedelta = REFRESH_TOKEN_TTL) -> str:
+    return _encode(data, "refresh", ttl)
 
 
 def decode_token(token: str, expected_type: str = "access") -> dict:

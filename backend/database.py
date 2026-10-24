@@ -103,6 +103,11 @@ def run_migrations(eng: Engine) -> None:
         if "retention_days" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN retention_days INTEGER"))
             conn.commit()
+        for column, default in (("ring_seconds", 25), ("max_call_minutes", 30),
+                                ("silence_prompt_seconds", 15), ("silence_hangup_seconds", 30)):
+            if column not in cols:
+                conn.execute(text(f"ALTER TABLE tenants ADD COLUMN {column} INTEGER NOT NULL DEFAULT {default}"))
+                conn.commit()
 
 
 def get_session() -> Iterator[Session]:

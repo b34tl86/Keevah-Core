@@ -36,6 +36,11 @@ Period = Annotated[list[ClockTime], Field(min_length=2, max_length=2)]  # [opens
 OpeningHours = dict[WEEKDAY, Annotated[list[Period], Field(max_length=3)]]
 # How long call history is kept. At least a week, so a slip of the keyboard cannot wipe it all.
 RetentionDays = Annotated[int, Field(ge=7, le=3650)]
+# Call handling. Bounds keep a caller from ringing forever or being cut off mid-sentence.
+RingSeconds = Annotated[int, Field(ge=10, le=120)]
+MaxCallMinutes = Annotated[int, Field(ge=2, le=120)]
+SilencePromptSeconds = Annotated[int, Field(ge=5, le=120)]
+SilenceHangupSeconds = Annotated[int, Field(ge=10, le=300)]
 
 
 def valid_time_zone(value: str) -> str:
@@ -94,6 +99,10 @@ class TenantCreate(BaseModel):
     time_zone: str = "UTC"
     opening_hours: OpeningHours | None = None
     retention_days: RetentionDays | None = None
+    ring_seconds: RingSeconds = 25
+    max_call_minutes: MaxCallMinutes = 30
+    silence_prompt_seconds: SilencePromptSeconds = 15
+    silence_hangup_seconds: SilenceHangupSeconds = 30
     ai_fallback_extension: Extension
     department_extensions: Departments = Field(default_factory=dict)
 
@@ -143,6 +152,10 @@ class TenantUpdate(BaseModel):
     time_zone: str | None = None
     opening_hours: OpeningHours | None = None
     retention_days: RetentionDays | None = None
+    ring_seconds: RingSeconds | None = None
+    max_call_minutes: MaxCallMinutes | None = None
+    silence_prompt_seconds: SilencePromptSeconds | None = None
+    silence_hangup_seconds: SilenceHangupSeconds | None = None
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
 
@@ -192,6 +205,10 @@ class TenantOut(BaseModel):
     time_zone: str = "UTC"
     opening_hours: dict[str, list[list[str]]] | None = None
     retention_days: int | None = None
+    ring_seconds: int = 25
+    max_call_minutes: int = 30
+    silence_prompt_seconds: int = 15
+    silence_hangup_seconds: int = 30
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 

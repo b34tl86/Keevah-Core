@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
-import type { SmtpTestResult, SystemEmailSettings, SystemStatus } from "./api";
+import type { SecurityPolicy, SmtpTestResult, SystemEmailSettings, SystemStatus } from "./api";
 import { SystemPage } from "./SystemPage";
 
 const STATUS: SystemStatus = {
@@ -28,7 +28,7 @@ const DEFAULT_EMAIL_SETTINGS: SystemEmailSettings = {
 };
 
 function mockSystem(
-  policy = { lockout_threshold: 10, lockout_minutes: 15 },
+  policy: SecurityPolicy = { lockout_threshold: 10, lockout_minutes: 15, password_min_length: 12, password_require_mix: true, access_minutes: 15, session_days: 7 },
   emailSettings: SystemEmailSettings = DEFAULT_EMAIL_SETTINGS,
 ) {
   const puts: unknown[] = [];
@@ -91,7 +91,7 @@ describe("SystemPage", () => {
     await user.type(threshold, "5");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Sign-in security saved. It applies from the next sign-in attempt.")).toBeInTheDocument();
-    expect(puts).toEqual([{ lockout_threshold: 5, lockout_minutes: 15 }]);
+    expect(puts).toEqual([{ lockout_threshold: 5, lockout_minutes: 15, password_min_length: 12, password_require_mix: true, access_minutes: 15, session_days: 7 }]);
   });
 
   it("rejects an out-of-range value without saving", async () => {

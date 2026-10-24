@@ -33,18 +33,18 @@ def pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000) -> bytes:
     return buf.getvalue()
 
 
-async def _synthesize(voice: str) -> bytes:
+async def _synthesize(voice: str, model: str) -> bytes:
     from telephony.gemini_audio_bridge import gemini_connector, synthesize_announcement
 
-    return await synthesize_announcement(gemini_connector(settings.gemini_api_key), settings.gemini_live_model,
+    return await synthesize_announcement(gemini_connector(settings.gemini_api_key), model,
                                          SAMPLE_TEXT, timeout=15, voice=voice)
 
 
-def _cache_file(voice: str) -> Path:
-    return CACHE_DIR / SAMPLE_VERSION / settings.gemini_live_model / f"{voice}.wav"
+def _cache_file(voice: str, model: str) -> Path:
+    return CACHE_DIR / SAMPLE_VERSION / model / f"{voice}.wav"
 
 
-async def get_voice_preview(voice: str) -> bytes:
+async def get_voice_preview(voice: str, model: str | None = None) -> bytes:
     """WAV sample of `voice`: from the cache, or spoken by Gemini once and cached.
 
     Raises ValueError for a voice outside the catalogue and PreviewUnavailable when Gemini fails;
@@ -52,12 +52,13 @@ async def get_voice_preview(voice: str) -> bytes:
     """
     if voice not in VOICES:
         raise ValueError(f"Unknown voice '{voice}'")
-    cache_file = _cache_file(voice)
+    model = model or settings.gemini_live_model  # samples come from the model calls use, so they sound the same
+    cache_file = _cache_file(voice, model)
     async with _locks.setdefault(voice, asyncio.Lock()):  # concurrent first requests synthesize once
         if cache_file.is_file():
             return cache_file.read_bytes()
         try:
-            pcm = await _synthesize(voice)
+            pcm = await _synthesize(voice, model)
         except Exception as exc:  # busy, retired model, network: the caller gets a clear 503
             log.warning("Voice sample for %s failed: %s", voice, type(exc).__name__)
             raise PreviewUnavailable(voice) from exc

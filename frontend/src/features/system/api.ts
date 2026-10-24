@@ -18,9 +18,14 @@ export interface SystemStatus {
   checks: HealthCheck[];
 }
 
+/** GET/PUT /api/system/security-policy. Saving replaces the whole policy. */
 export interface SecurityPolicy {
   lockout_threshold: number;
   lockout_minutes: number;
+  password_min_length: number;
+  password_require_mix: boolean;
+  access_minutes: number;
+  session_days: number;
 }
 
 /** The platform email server (GET/PUT /api/system/email-settings). Recipients are set per organisation. */

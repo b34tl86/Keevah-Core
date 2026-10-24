@@ -24,7 +24,7 @@ from telephony.gemini_audio_bridge import (
 )
 from telephony.hours import office_note, office_status
 from telephony.service import TelephonyService
-from telephony.summary import gemini_generator, summarize_call
+from telephony.summary import Generator, gemini_generator, summarize_call
 from telephony.warm_transfer import AsteriskTransferer
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -43,7 +43,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         departments = (config.get("department_extensions") or {}) if is_open else {}
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
         return GeminiLiveBridge(
-            connector, cfg.gemini_live_model,
+            connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name"),
@@ -52,17 +52,23 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             voice=config.get("ai_voice") or "Aoede",
         )
 
-    async def synthesize(text: str, voice: str | None = None) -> bytes:
-        return await synthesize_announcement(connector, cfg.gemini_live_model, text, voice=voice)
+    async def synthesize(text: str, voice: str | None = None, model: str | None = None) -> bytes:
+        return await synthesize_announcement(connector, model or cfg.gemini_live_model, text, voice=voice)
 
     transferer = AsteriskTransferer(
         lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
         synthesize, Path(cfg.whisper_sound_dir),
     )
-    generate = gemini_generator(cfg.gemini_api_key, cfg.gemini_summary_model, cfg.gemini_summary_fallback_model or None)
+    generators: dict[tuple[str, str | None], Generator] = {}  # one client per model pair, reused across calls
 
-    async def summarizer(transcripts: list[dict], info: dict):
-        return await summarize_call(generate, transcripts, info)
+    async def summarizer(transcripts: list[dict], info: dict, config: dict | None = None):
+        config = config or {}
+        models = (config.get("summary_model") or cfg.gemini_summary_model,
+                  config.get("summary_fallback_model") if config.get("summary_model")
+                  else cfg.gemini_summary_fallback_model or None)
+        if models not in generators:
+            generators[models] = gemini_generator(cfg.gemini_api_key, *models)
+        return await summarize_call(generators[models], transcripts, info)
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,

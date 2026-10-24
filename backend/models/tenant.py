@@ -28,6 +28,11 @@ class Tenant(Base):
     opening_hours: Mapped[dict[str, list[list[str]]] | None] = mapped_column(JSON, nullable=True)
     # Delete call history older than this many days; None keeps it forever.
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Call handling: how long an agent's phone rings, the longest call, and the silent-caller check.
+    ring_seconds: Mapped[int] = mapped_column(Integer, default=25)
+    max_call_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    silence_prompt_seconds: Mapped[int] = mapped_column(Integer, default=15)
+    silence_hangup_seconds: Mapped[int] = mapped_column(Integer, default=30)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 

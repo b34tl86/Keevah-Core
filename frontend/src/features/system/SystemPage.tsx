@@ -241,7 +241,8 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
   });
   const onSubmit = form.handleSubmit((values) => {
     setFormError(null);
-    save.mutate({ lockout_threshold: Number(values.lockout_threshold), lockout_minutes: Number(values.lockout_minutes) });
+    // The policy is saved whole; fields this form doesn't show keep their saved values.
+    save.mutate({ ...saved, lockout_threshold: Number(values.lockout_threshold), lockout_minutes: Number(values.lockout_minutes) });
   });
 
   return (
