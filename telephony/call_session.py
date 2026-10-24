@@ -488,6 +488,7 @@ class CallSession:
             "action_items": action_items or None,
             "callback_number": self.callback_number,
             "voicemail_message": self.voicemail_message,
+            "end_reason": (self._end_reason or "")[:40] or None,
             "transcripts": transcripts,
         }
         try:
