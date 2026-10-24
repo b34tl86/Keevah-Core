@@ -137,13 +137,13 @@ export function DashboardPage() {
 
 function LiveIndicator({ status }: { status: LiveState }) {
   const map = {
-    live: { label: "Live", tone: "success" as const, pulse: true },
-    connecting: { label: "Connecting…", tone: "neutral" as const, pulse: false },
-    reconnecting: { label: "Reconnecting…", tone: "warning" as const, pulse: false },
+    live: { label: "Live", tone: "success" as const },
+    connecting: { label: "Connecting…", tone: "neutral" as const },
+    reconnecting: { label: "Reconnecting…", tone: "warning" as const },
   }[status];
   return (
     <span role="status" aria-label={`Live updates: ${map.label}`}>
-      <ToneBadge tone={map.tone} dot pulse={map.pulse} className="h-7 px-3 text-sm">
+      <ToneBadge tone={map.tone} dot className="h-7 px-3 text-sm">
         {map.label}
       </ToneBadge>
     </span>
@@ -326,7 +326,7 @@ function LiveCallRow({ call, onOpen }: { call: LiveCall; onOpen: () => void }) {
         <p className="truncate text-sm font-medium">{name}</p>
         {sub && <p className="truncate text-xs text-muted-foreground">{sub}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <ToneBadge tone={status.tone} dot pulse>
+          <ToneBadge tone={status.tone} dot>
             {status.label}
           </ToneBadge>
           {call.intent && <span className="text-xs text-muted-foreground">{humanize(call.intent)}</span>}
