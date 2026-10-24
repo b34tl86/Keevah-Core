@@ -36,6 +36,7 @@ read-only where useful).
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
 | Notifications | Notification email, which calls trigger it, email server, test email | Email server moving to the System page | In progress (other session) |
 | Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
+| Call handling | Press 0 for the fallback extension; silent-caller check after 15 s, end after 30 s more | Platform (fallback extension per organisation) | Added (timings are code constants) |
 | Call handling | Agent ring time before falling back (25 s), maximum call length (30 min) | Per organisation | Missing (hard-coded in telephony) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
 | My account | Change own password, signed-in devices, sign out other devices | Per user | Added |
@@ -43,7 +44,7 @@ read-only where useful).
 | Sign-in security | Lockout after N wrong passwords within M minutes | Platform (super admin) | Added |
 | Sign-in security | Password rules, session lengths (15 min / 7 days), bcrypt cost | Platform | Code constants |
 | Audit | Audit log of sign-ins and administration | Per organisation / platform | Added |
-| System | Version, environment, models, health checks | Platform (super admin) | Added |
+| System | Version, environment, models, health checks (including AI problems in the last 24 h) | Platform (super admin) | Added |
 | Gemini | API key, voice and summary models | Deployment | Deployment (models shown on System) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown on System) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
@@ -120,6 +121,13 @@ Backend:
 
 Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers while closed.
 
+Call reliability (built in a separate branch, merged in `2a1acaf`):
+- `telephony/gemini_audio_bridge.py`: session resumption, and retries for a busy Gemini.
+- `telephony/call_session.py`: ringback while connecting, press 0, the silent-caller check, and why each call ended.
+- `telephony/fastagi.py` and `telephony/service.py`: the `/ended` AGI answer that lets the dialplan send a caller to a person after a crash.
+- `asterisk/extensions.conf.example`: the new dialplan.
+- `call_logs.end_reason`, the System page "AI problems (24 h)" check, and "How it ended" in call details.
+
 Dashboard:
 - Settings sections `HoursSection` and `RetentionSection`, plus the receptionist name field.
 - `components/ui/native-select.tsx`.
@@ -161,7 +169,8 @@ Second round, run on 2026-10-24 against exactly what was committed (other work i
 1. `pip install -r requirements.txt`. This adds `numpy`, which is used by the new audio resampler, and `tzdata`.
 2. Restart the backend. New tables and columns are added automatically at start-up, and existing data is untouched. Organisations start on UTC, always open, keeping call history forever, so nothing changes until an admin sets them.
 3. Restart the telephony service. It needs the new health answer, or the System page reports it as down, and it reads opening hours from the backend.
-4. `scripts/run.sh` rebuilds the dashboard. Otherwise run `cd frontend && npm ci && npm run build`.
+4. Update each `[from-<tenant>]` dialplan context from `asterisk/extensions.conf.example` (`TryExec(AudioSocket(…))` and the `/ended` AGI step), then `asterisk -rx "dialplan reload"`. Without it, a telephony crash mid-call still hangs up on the caller.
+5. `scripts/run.sh` rebuilds the dashboard. Otherwise run `cd frontend && npm ci && npm run build`.
 
 No `.env` changes are needed, unless a production `.env` still has `change-me` values from `.env.example`: the backend now refuses to start with them.
 
@@ -173,7 +182,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
 3. ~~Times are UTC only~~. Done: organisation time zone everywhere. A per-user time zone and date format are still missing.
 4. **No two-step sign-in and no password reset by email.** Email sending is arriving with the notifications work, which makes reset emails possible next.
-5. **Call handling timings are hard-coded:** ring time 25 s, maximum call 30 min. They can be passed per organisation through `/internal/config` without restarting telephony.
+5. **Call handling timings are hard-coded:** ring time 25 s, maximum call 30 min, silent-caller check 15 s plus 30 s. They can be passed per organisation through `/internal/config` without restarting telephony.
 6. **Other code constants:** password rules, session lengths and rate limits. Only the lockout policy is a runtime setting today.
 7. **Fixed roles, not custom roles.** The three roles match how the app is used. Granular per-module permissions would add complexity without a current need, so revisit if more modules arrive.
 8. **Signed-in devices have no names**, because the browser and IP aren't stored with sessions. Adding them needs a column on `user_sessions`.

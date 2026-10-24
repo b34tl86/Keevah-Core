@@ -26,6 +26,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   finishing meanwhile can still be saved, and records each deletion in the audit log ("Deleted old
   calls", by System). The audit log itself is kept. Saving a shorter period shows a warning first.
 - New dependency `tzdata`, for time zones on systems without a zone database (such as Windows).
+- **Long calls survive Gemini closing the connection.** Gemini Live ends every connection after about
+  ten minutes, and connections drop; either used to send the caller to the fallback extension mid-
+  conversation. The call now continues on a new connection that resumes the same conversation (up to
+  six times per call), without greeting the caller again.
+- **A busy Gemini at call start is tried again** (three attempts within 10 seconds) while the caller
+  hears ringback instead of silence.
+- **Press 0 for a person.** Callers can press 0 at any time to ring the fallback extension; during
+  opening hours the AI mentions it when it can't help. Needs DTMF sent as RFC 4733 by the trunk.
+- **Silent callers.** After 15 seconds of silence the AI asks whether the caller is still there; after
+  30 more it says goodbye and ends the call.
+- **Why each call ended** is stored with the call (`end_reason`) and shown in the call details ("How
+  it ended"). The System page has an "AI problems (24 h)" check counting calls that couldn't reach
+  the AI or lost it.
 
 ### Changed
 - **Production refuses the example secrets.** With `ENVIRONMENT=production` the backend won't start
@@ -35,6 +48,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   start-up instead of on the first encrypted value.
 - The overview's recent calls and the live-call dialog showed the viewer's browser time while every
   other page showed UTC. All pages now use the organisation's time.
+- **A telephony crash mid-call no longer hangs up on the caller.** The dialplan runs AudioSocket
+  inside `TryExec` and then asks the telephony service (`agi://…/ended`) whether the AI ended the call
+  on purpose; with no answer the caller goes to the fallback extension. **Upgrading:** copy the new
+  lines from `asterisk/extensions.conf.example` into each `[from-<tenant>]` context. On shutdown the
+  service now keeps answering that question until its calls have finished.
 
 ### Fixed
 - **Voice samples all sounded alike.** Each sample was generated in the default voice, and a sample
