@@ -1,11 +1,12 @@
 import { createBrowserRouter, type RouteObject } from "react-router";
 import { PublicOnly, RequireAuth, RequireRole } from "@/auth/guards";
 import { AppShell } from "@/components/layout/AppShell";
+import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
 import { NotFoundPage } from "@/features/errors/ErrorPages";
 import { ADMIN_ROLES, SUPER_ADMIN_ONLY } from "@/lib/roles";
 
-// URLs match the old Jinja dashboard so bookmarks keep working. Every page, login included, is
-// lazy-loaded so the form libraries stay out of the first download; the shell and auth are eager.
+// Old addresses redirect so bookmarks keep working. Every page, login included, is lazy-loaded so the
+// form libraries stay out of the first download; the shell and auth are eager.
 export const routes: RouteObject[] = [
   {
     path: "/login",
@@ -19,7 +20,8 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [
-      { index: true, lazy: async () => ({ Component: (await import("@/features/dashboard/DashboardPage")).DashboardPage }) },
+      // The operator's board of every organisation; everyone else lands on their own organisation.
+      { index: true, lazy: async () => ({ Component: (await import("@/features/home/HomePage")).HomePage }) },
       {
         path: "call-logs",
         lazy: async () => ({ Component: (await import("@/features/call-logs/CallLogsPage")).CallLogsPage }),
@@ -34,18 +36,52 @@ export const routes: RouteObject[] = [
       {
         element: <RequireRole roles={ADMIN_ROLES} />,
         children: [
-          { path: "users", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
           { path: "audit", lazy: async () => ({ Component: (await import("@/features/audit/AuditLogPage")).AuditLogPage }) },
+          // One place for every setting: the organisation's, the platform's (super admins) and your own.
           {
             path: "settings",
-            lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).SettingsPage }),
+            lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsLayout }),
+            children: [
+              { index: true, lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsHome }) },
+              {
+                path: "reception",
+                lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).SettingsPage }),
+              },
+              { path: "users", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
+              {
+                element: <RequireRole roles={SUPER_ADMIN_ONLY} />,
+                children: [
+                  {
+                    path: "organisations",
+                    lazy: async () => ({ Component: (await import("@/features/tenants/TenantsPage")).TenantsPage }),
+                  },
+                  {
+                    path: "email",
+                    lazy: async () => ({ Component: (await import("@/features/platform/EmailServerPage")).EmailServerPage }),
+                  },
+                  {
+                    path: "ai-models",
+                    lazy: async () => ({ Component: (await import("@/features/platform/AiModelsPage")).AiModelsPage }),
+                  },
+                  {
+                    path: "security",
+                    lazy: async () => ({ Component: (await import("@/features/platform/SecurityPage")).SecurityPage }),
+                  },
+                ],
+              },
+            ],
           },
+          { path: "users", element: <LegacyRedirect to="/settings/users" /> },
         ],
       },
       {
         element: <RequireRole roles={SUPER_ADMIN_ONLY} />,
         children: [
-          { path: "tenants", lazy: async () => ({ Component: (await import("@/features/tenants/TenantsPage")).TenantsPage }) },
+          {
+            path: "organisations/:tenantId",
+            lazy: async () => ({ Component: (await import("@/features/dashboard/DashboardPage")).DashboardPage }),
+          },
+          { path: "tenants", element: <LegacyRedirect to="/settings/organisations" /> },
           { path: "system", lazy: async () => ({ Component: (await import("@/features/system/SystemPage")).SystemPage }) },
         ],
       },

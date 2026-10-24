@@ -37,8 +37,8 @@ export function AppSidebar() {
                   <PhoneCallIcon className="size-4" aria-hidden="true" />
                 </span>
                 <span className="grid flex-1 text-left leading-tight">
-                  <span className="truncate text-sm font-semibold">{APP_NAME}</span>
-                  <span className="truncate text-xs text-muted-foreground">AI Receptionist</span>
+                  <span className="truncate text-base font-semibold tracking-[-0.01em]">{APP_NAME}</span>
+                  <span className="truncate text-xs text-sidebar-muted-foreground">AI Receptionist</span>
                 </span>
               </NavLink>
             </SidebarMenuButton>
@@ -52,7 +52,9 @@ export function AppSidebar() {
           if (!items.length) return null;
           return (
             <SidebarGroup key={group.label}>
-              <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+              <SidebarGroupLabel className="font-semibold tracking-[0.08em] text-sidebar-muted-foreground uppercase">
+                {group.label}
+              </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
                   {items.map((item) => {
@@ -76,7 +78,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="group-data-[collapsible=icon]:hidden">
-        <p className="px-2 pb-1 text-xs text-muted-foreground">
+        <p className="px-2 pb-1 text-xs text-sidebar-muted-foreground">
           Times shown in {zoneLabel()} · <kbd className="font-mono">Ctrl/⌘ B</kbd> collapses the menu
         </p>
       </SidebarFooter>

@@ -5,11 +5,21 @@ import { toast } from "sonner";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
+import { SettingsHome, SettingsLayout } from "./SettingsLayout";
 import { SettingsPage } from "./SettingsPage";
 
+// As in the app: the page lives inside the one Settings area, with its menu.
 const routes: RouteObject[] = [
-  { path: "/settings", element: <SettingsPage /> },
-  { path: "/tenants", element: <p>Organisations page</p> },
+  {
+    path: "/settings",
+    element: <SettingsLayout />,
+    children: [
+      { index: true, element: <SettingsHome /> },
+      { path: "reception", element: <SettingsPage /> },
+      { path: "organisations", element: <p>Organisations page</p> },
+      { path: "users", element: <p>Users page</p> },
+    ],
+  },
   { path: "/", element: <p>Overview page</p> },
 ];
 
@@ -61,7 +71,7 @@ function mockTenantApi({
 }
 
 function renderSettings({ me = makeMe("admin"), path }: { me?: Me; path?: string } = {}) {
-  const defaultPath = me.role === "super_admin" ? "/settings?tenant_id=7" : "/settings";
+  const defaultPath = me.role === "super_admin" ? "/settings/reception?tenant_id=7" : "/settings/reception";
   return renderRoutes(routes, { me, path: path ?? defaultPath });
 }
 
@@ -85,13 +95,13 @@ describe("SettingsPage: which organisation", () => {
 
   it("gives a super admin editable fields, the active checkbox and a way back", async () => {
     const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
-    renderSettings({ me: makeMe("super_admin"), path: "/settings?tenant_id=9" });
+    renderSettings({ me: makeMe("super_admin"), path: "/settings/reception?tenant_id=9" });
 
     expect(await screen.findByLabelText("Organisation name")).toHaveValue("Globex");
     expect(gets).toEqual(["9"]);
     expect(screen.getByLabelText("Subdomain")).toHaveValue("acme");
     expect(screen.getByRole("checkbox", { name: "Organisation is active" })).toBeChecked();
-    expect(screen.getByRole("link", { name: "Organisations" })).toHaveAttribute("href", "/tenants");
+    expect(screen.getByRole("link", { name: "Organisations" })).toHaveAttribute("href", "/settings/organisations");
     expect(screen.getByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
   });
 
@@ -104,11 +114,27 @@ describe("SettingsPage: which organisation", () => {
     },
   );
 
-  it("opens the first organisation's settings when a super admin visits /settings", async () => {
-    const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
+  it("starts a super admin at /settings on the organisations list", async () => {
+    mockTenantApi();
     renderSettings({ me: makeMe("super_admin"), path: "/settings" });
+    expect(await screen.findByText("Organisations page")).toBeInTheDocument();
+  });
+
+  it("opens the first organisation's reception settings when none is chosen yet", async () => {
+    const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
+    renderSettings({ me: makeMe("super_admin"), path: "/settings/reception" });
     expect(await screen.findByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
     expect(gets).toEqual(["9"]);
+  });
+
+  it("lets a super admin switch organisation from the Settings menu", async () => {
+    const globex = makeTenant({ id: 9, name: "Globex" });
+    mockTenantApi();
+    server.use(http.get("/api/tenants", () => HttpResponse.json([makeTenant(), globex])));
+    const { user, router } = renderSettings({ me: makeMe("super_admin") });
+    await screen.findByRole("heading", { level: 1, name: "Acme Corp" });
+    await user.selectOptions(screen.getAllByLabelText("Organisation")[0]!, "Globex");
+    expect(router.state.location.search).toBe("?tenant_id=9");
   });
 
   it("shows not found with a link back to Organisations for a missing organisation", async () => {
@@ -116,7 +142,7 @@ describe("SettingsPage: which organisation", () => {
     renderSettings({ me: makeMe("super_admin"), path: "/settings?tenant_id=99" });
 
     expect(await screen.findByText("Organisation not found")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to organisations" })).toHaveAttribute("href", "/tenants");
+    expect(screen.getByRole("link", { name: "Back to organisations" })).toHaveAttribute("href", "/settings/organisations");
   });
 
   it("links an admin back to the overview when their organisation can't be loaded", async () => {
@@ -130,12 +156,14 @@ describe("SettingsPage: which organisation", () => {
     mockTenantApi();
     renderSettings();
 
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    await screen.findByRole("heading", { level: 1, name: "Acme Corp" }); // the menu is there before the form
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
     const links = within(nav).getAllByRole("link");
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Organisation", "#organisation"],
       ["PBX connection", "#pbx"],
       ["AI receptionist", "#receptionist"],
+      ["Call handling", "#call-handling"],
       ["Email notifications", "#notifications"],
       ["Departments", "#departments"],
       ["Opening hours", "#hours"],
@@ -170,6 +198,10 @@ describe("SettingsPage: saving", () => {
       time_zone: "UTC",
       opening_hours: null,
       retention_days: null,
+      ring_seconds: 25,
+      max_call_minutes: 30,
+      silence_prompt_seconds: 15,
+      silence_hangup_seconds: 30,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -294,6 +326,27 @@ describe("SettingsPage: saving", () => {
     expect(send).toHaveAccessibleDescription("Goes to front-desk@acme.example.com.");
     await user.click(send);
     expect(await screen.findByText("The test email wasn't sent: No email server is set up.")).toBeInTheDocument();
+  });
+
+  it("changes call handling and refuses timings callers couldn't live with", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const ring = await screen.findByLabelText("Ring a person for");
+    expect(ring).toHaveValue("25");
+    await user.clear(ring);
+    await user.type(ring, "5");
+    await user.click(saveButton());
+    expect(await screen.findByText("Enter a whole number from 10 to 120.")).toBeInTheDocument();
+    expect(puts).toEqual([]);
+
+    await user.clear(ring);
+    await user.type(ring, "40");
+    await user.clear(screen.getByLabelText("Check on a silent caller after"));
+    await user.type(screen.getByLabelText("Check on a silent caller after"), "20");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ ring_seconds: 40, silence_prompt_seconds: 20, max_call_minutes: 30 });
   });
 
   it("refuses a day that closes before it opens", async () => {

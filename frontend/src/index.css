@@ -1,115 +1,134 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
+@import "@fontsource/fira-sans/400.css";
+@import "@fontsource/fira-sans/500.css";
+@import "@fontsource/fira-sans/600.css";
+@import "@fontsource/fira-sans/700.css";
 
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Design tokens. Hex values on purpose: src/test/contrast.test.ts parses this file and
- * asserts WCAG AA for every text/background pair in both themes. Change a colour, run the tests.
+ * Design tokens: the concourse status board. Charcoal sign panels, a cool off-white ground, white board
+ * rows under a near-black header, signage yellow for "you are here", state colours only where they mean
+ * something. Hex values on purpose: src/test/contrast.test.ts parses this file and asserts WCAG AA for every
+ * text/background pair in both themes. Change a colour, run the tests.
  *
- * Tone pairs (--tone-*-bg / --tone-*-fg) drive status badges: call outcomes and roles.
+ * Tone pairs (--tone-*-bg / --tone-*-fg) drive status words and badges: open, AI problem, failed, roles.
  */
 :root {
   color-scheme: light;
 
-  --background: #f6f7f9;
-  --foreground: #0f1729;
+  --background: #f3f4f1;
+  --foreground: #16191d;
   --card: #ffffff;
-  --card-foreground: #0f1729;
+  --card-foreground: #16191d;
   --popover: #ffffff;
-  --popover-foreground: #0f1729;
-  --primary: #4f46e5;
+  --popover-foreground: #16191d;
+  --primary: #262b33;
   --primary-foreground: #ffffff;
-  --secondary: #eceff4;
-  --secondary-foreground: #0f1729;
-  --muted: #eceff4;
-  --muted-foreground: #556072;
-  --accent: #eceff4;
-  --accent-foreground: #0f1729;
-  --destructive: #c81e1e;
-  --border: #e1e5eb;
-  --input: #7d8697;
-  --ring: #5b54e8;
-  --radius: 0.625rem;
+  --secondary: #e8eae5;
+  --secondary-foreground: #16191d;
+  --muted: #eceee9;
+  --muted-foreground: #565d66;
+  --accent: #eceee9;
+  --accent-foreground: #16191d;
+  --destructive: #b42318;
+  --border: #dcdfd8;
+  --input: #858b84;
+  --ring: #262b33;
+  --radius: 0.375rem;
 
-  --sidebar: #ffffff;
-  --sidebar-foreground: #1d2638;
-  --sidebar-primary: #4f46e5;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eef0fb;
-  --sidebar-accent-foreground: #23206e;
-  --sidebar-border: #e1e5eb;
-  --sidebar-ring: #5b54e8;
+  /* The sign-panel rail. */
+  --sidebar: #262b33;
+  --sidebar-foreground: #e6e9ec;
+  --sidebar-muted-foreground: #aeb6bf;
+  --sidebar-primary: #f2b705;
+  --sidebar-primary-foreground: #16191d;
+  --sidebar-accent: #323944;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #3a414c;
+  --sidebar-ring: #f2b705;
 
-  --tone-success-bg: #e3f5eb;
-  --tone-success-fg: #0d6136;
-  --tone-info-bg: #e2effb;
+  /* The board: a near-black header strip over white rows. */
+  --board-head: #16191d;
+  --board-head-foreground: #b9c1ca;
+  --board-rule: #e6e8e3;
+  --wayfinding: #f2b705;
+
+  --tone-success-bg: #e2f2e9;
+  --tone-success-fg: #146c43;
+  --tone-info-bg: #e2eefb;
   --tone-info-fg: #0b5394;
-  --tone-warning-bg: #fcf1d8;
-  --tone-warning-fg: #7f4a00;
-  --tone-danger-bg: #fde8e8;
-  --tone-danger-fg: #a61b1b;
-  --tone-violet-bg: #f1e9fd;
-  --tone-violet-fg: #6127b3;
-  --tone-indigo-bg: #eaecfd;
-  --tone-indigo-fg: #3a35b0;
-  --tone-neutral-bg: #eceff4;
-  --tone-neutral-fg: #434e60;
+  --tone-warning-bg: #fdf0d5;
+  --tone-warning-fg: #84480a;
+  --tone-danger-bg: #fbe6e3;
+  --tone-danger-fg: #a3241a;
+  --tone-violet-bg: #efe8fb;
+  --tone-violet-fg: #5f2aa6;
+  --tone-indigo-bg: #e7e9f2;
+  --tone-indigo-fg: #2f3a5c;
+  --tone-neutral-bg: #eceee9;
+  --tone-neutral-fg: #4a515b;
 }
 
 .dark {
   color-scheme: dark;
 
-  --background: #0a0e18;
-  --foreground: #e7eaf0;
-  --card: #111725;
-  --card-foreground: #e7eaf0;
-  --popover: #151c2c;
-  --popover-foreground: #e7eaf0;
-  --primary: #8b92fb;
-  --primary-foreground: #0a0e18;
-  --secondary: #1b2234;
-  --secondary-foreground: #e7eaf0;
-  --muted: #1b2234;
-  --muted-foreground: #9da6b8;
-  --accent: #1d2538;
-  --accent-foreground: #e7eaf0;
-  --destructive: #f87171;
-  --border: #222a3c;
-  --input: #5f6a82;
-  --ring: #8b92fb;
+  --background: #14181d;
+  --foreground: #e8ebee;
+  --card: #1c2127;
+  --card-foreground: #e8ebee;
+  --popover: #20262d;
+  --popover-foreground: #e8ebee;
+  --primary: #e8ebee;
+  --primary-foreground: #14181d;
+  --secondary: #262c33;
+  --secondary-foreground: #e8ebee;
+  --muted: #232930;
+  --muted-foreground: #a6afb9;
+  --accent: #262c33;
+  --accent-foreground: #e8ebee;
+  --destructive: #f38b80;
+  --border: #2c333b;
+  --input: #6c7580;
+  --ring: #f2b705;
 
-  --sidebar: #0d1220;
-  --sidebar-foreground: #d5dae4;
-  --sidebar-primary: #8b92fb;
-  --sidebar-primary-foreground: #0a0e18;
-  --sidebar-accent: #1b2236;
-  --sidebar-accent-foreground: #e7eaf0;
-  --sidebar-border: #1d2435;
-  --sidebar-ring: #8b92fb;
+  --sidebar: #0f1317;
+  --sidebar-foreground: #dde1e5;
+  --sidebar-muted-foreground: #9aa3ad;
+  --sidebar-primary: #f2b705;
+  --sidebar-primary-foreground: #14181d;
+  --sidebar-accent: #1f252c;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #232a31;
+  --sidebar-ring: #f2b705;
 
-  --tone-success-bg: #0e2a1e;
-  --tone-success-fg: #6fe0a5;
-  --tone-info-bg: #0c2236;
-  --tone-info-fg: #82c5f7;
-  --tone-warning-bg: #2c2009;
-  --tone-warning-fg: #f5c063;
-  --tone-danger-bg: #331319;
-  --tone-danger-fg: #fca5ae;
-  --tone-violet-bg: #231640;
-  --tone-violet-fg: #c7aafc;
-  --tone-indigo-bg: #1a1d48;
-  --tone-indigo-fg: #aab3fc;
-  --tone-neutral-bg: #1b2234;
-  --tone-neutral-fg: #bcc3d1;
+  --board-head: #0b0e11;
+  --board-head-foreground: #a9b2bc;
+  --board-rule: #262c33;
+  --wayfinding: #f2b705;
+
+  --tone-success-bg: #10291d;
+  --tone-success-fg: #74d6a3;
+  --tone-info-bg: #0f2438;
+  --tone-info-fg: #8cc4f5;
+  --tone-warning-bg: #2e2210;
+  --tone-warning-fg: #f3c064;
+  --tone-danger-bg: #34171a;
+  --tone-danger-fg: #f6a39a;
+  --tone-violet-bg: #251a3d;
+  --tone-violet-fg: #c9aefa;
+  --tone-indigo-bg: #1e2536;
+  --tone-indigo-fg: #b4c0dc;
+  --tone-neutral-bg: #232930;
+  --tone-neutral-fg: #c0c7cf;
 }
 
 @theme inline {
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* One family does every job, display to labels; figures are tabular wherever numbers line up. */
+  --font-sans: "Fira Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace; /* identifiers only: call IDs, extensions */
   --font-heading: var(--font-sans);
 
   --color-background: var(--background);
@@ -139,6 +158,12 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-muted-foreground: var(--sidebar-muted-foreground);
+
+  --color-board-head: var(--board-head);
+  --color-board-head-foreground: var(--board-head-foreground);
+  --color-board-rule: var(--board-rule);
+  --color-wayfinding: var(--wayfinding);
 
   --color-tone-success-bg: var(--tone-success-bg);
   --color-tone-success-fg: var(--tone-success-fg);
@@ -175,6 +200,22 @@
   }
   body {
     @apply bg-background text-foreground;
+    caret-color: var(--foreground);
+  }
+  /* The parts the browser draws carry the palette too. */
+  ::selection {
+    background: var(--wayfinding);
+    color: #16191d;
+  }
+  html {
+    scrollbar-color: var(--input) transparent;
+    accent-color: var(--primary);
+  }
+  :where(table, time, [data-numeric]) {
+    font-variant-numeric: tabular-nums;
+  }
+  a {
+    text-underline-offset: 0.2em;
   }
   /* Links and other plain focusables get the same ring as shadcn controls. */
   a:focus-visible,
@@ -199,4 +240,20 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* The board's one motion: a changed value rolls into place from above. Exponential ease-out, short. */
+@keyframes board-roll {
+  from {
+    transform: translateY(-60%);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.board-roll {
+  display: inline-block;
+  animation: board-roll 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }

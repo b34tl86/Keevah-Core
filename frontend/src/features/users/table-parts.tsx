@@ -90,13 +90,16 @@ export function SortableHead({
   const Icon = sort === "ascending" ? ArrowUpIcon : sort === "descending" ? ArrowDownIcon : ChevronsUpDownIcon;
   return (
     <TableHead scope="col" aria-sort={sort} className={className}>
-      <Button type="button" variant="ghost" size="sm" className="-ml-2.5 text-sm" onClick={onSort}>
+      {/* Same voice as every board header label; a lighter strip on hover shows it's a control. */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="-ml-2.5 text-xs font-semibold tracking-[0.06em] text-board-head-foreground uppercase hover:bg-white/10 hover:text-white aria-expanded:bg-white/10"
+        onClick={onSort}
+      >
         {children}
-        <Icon
-          data-icon="inline-end"
-          aria-hidden="true"
-          className={cn(sort === "none" ? "text-muted-foreground" : "text-foreground")}
-        />
+        <Icon data-icon="inline-end" aria-hidden="true" className={cn(sort === "none" ? "opacity-60" : "opacity-100")} />
       </Button>
     </TableHead>
   );

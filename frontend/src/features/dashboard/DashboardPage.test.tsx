@@ -1,6 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
+import type { BoardRow } from "@/features/board/api";
 import { makeCallLog, makeMe, makeTenant, renderRoutes } from "@/test/render";
 import { DashboardPage } from "./DashboardPage";
 
@@ -16,10 +17,17 @@ beforeEach(() => vi.stubGlobal("EventSource", EmptyEventSource));
 afterEach(() => vi.unstubAllGlobals());
 
 const metrics = { calls_today: 42, active_calls: 3, avg_duration_seconds: 130, transfer_rate: 0.183 };
+const row: BoardRow = {
+  id: 7, name: "Acme Corp", is_active: true, receptionist_name: "Sarah", ai_voice: "Kore", time_zone: "Asia/Dubai",
+  open: true, hours_set: true, reopens: null, hours_today: [["09:00", "18:00"]], calls_today: 42,
+  call_times_today: ["2026-10-24T06:00:00"], last_call_at: "2026-10-24T06:00:00", live_calls: 0,
+  ai_problems_24h: 0, failed_emails_24h: 0,
+};
 
 function withApi(items = [makeCallLog()]) {
   server.use(
     http.get("/api/metrics", () => HttpResponse.json(metrics)),
+    http.get("/api/board", () => HttpResponse.json({ generated_at: "2026-10-24T06:00:00", organisations: [row] })),
     http.get("/api/call-logs", ({ request }) => {
       const url = new URL(request.url);
       return HttpResponse.json({ items, total: items.length, page: 1, page_size: Number(url.searchParams.get("page_size")) });
@@ -35,14 +43,17 @@ const routes = [
 ];
 
 describe("DashboardPage", () => {
-  it("shows today's numbers as stat tiles", async () => {
+  it("leads with the organisation's own row: who answers, open or closed, today's figures in a sentence", async () => {
     withApi();
     renderRoutes(routes, { path: "/" });
-    const tiles = await screen.findByText("42");
-    expect(tiles).toBeInTheDocument();
-    expect(screen.getByText("2m 10s")).toBeInTheDocument();
-    expect(screen.getByText("18%")).toBeInTheDocument();
-    expect(document.title).toMatch(/^Overview/);
+    const today = await screen.findByRole("region", { name: "Today" });
+    expect(within(today).getByText("Sarah answers · Kore voice · Dubai")).toBeInTheDocument();
+    expect(within(today).getByText("Open")).toBeInTheDocument();
+    expect(today).toHaveTextContent("42 calls today");
+    expect(today).toHaveTextContent("2m 10s average call");
+    expect(today).toHaveTextContent("18% put through to staff");
+    expect(within(today).getByRole("img", { name: "Open 09:00 to 18:00; 1 call today" })).toBeInTheDocument();
+    expect(document.title).toMatch(/^Acme Corp/);
   });
 
   it("lists recent calls, each linking to its detail", async () => {
@@ -73,7 +84,7 @@ describe("DashboardPage", () => {
     withApi([]);
     renderRoutes(routes, { path: "/", me: makeMe("admin") });
     expect(await screen.findByText("No calls yet")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Check the PBX connection" })).toHaveAttribute("href", "/settings");
+    expect(screen.getByRole("link", { name: "Check the PBX connection" })).toHaveAttribute("href", "/settings/reception");
     expect(screen.getByText("No calls in progress")).toBeInTheDocument();
   });
 

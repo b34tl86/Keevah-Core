@@ -62,8 +62,8 @@ export function EmailSettingsSection() {
   return (
     <Section
       id="email-settings"
-      title="Email server"
-      description="The mail server Keevah sends every organisation's call summaries through. Each organisation chooses who receives them in its Reception settings."
+      title="Connection"
+      description="Where Keevah sends mail from, and how it signs in to the mail server."
     >
       {query.isError ? (
         <ErrorState

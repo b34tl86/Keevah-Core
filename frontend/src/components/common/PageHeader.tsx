@@ -34,7 +34,7 @@ export function PageHeader({
             {back.label}
           </Link>
         )}
-        <h1 className="font-heading text-2xl font-semibold tracking-tight text-balance">{title}</h1>
+        <h1 className="font-heading text-[2rem] leading-tight font-semibold tracking-[-0.02em] text-balance">{title}</h1>
         {description && <p className="max-w-prose text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

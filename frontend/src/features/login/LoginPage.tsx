@@ -63,16 +63,33 @@ export function LoginPage() {
   });
 
   return (
-    <div className="relative flex min-h-svh flex-col items-center justify-center bg-background px-4 py-12">
+    <div className="grid min-h-svh lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      {/* The sign panel: the same charcoal and signage yellow as the app's sidebar. */}
+      <aside className="hidden flex-col justify-between bg-sidebar p-10 text-sidebar-foreground lg:flex">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
+            <PhoneCallIcon className="size-5" aria-hidden="true" />
+          </span>
+          <span className="grid leading-tight">
+            <span className="text-lg font-semibold">{APP_NAME}</span>
+            <span className="text-sm text-sidebar-muted-foreground">AI Receptionist</span>
+          </span>
+        </div>
+        <p className="max-w-sm text-[2rem] leading-tight font-semibold tracking-[-0.02em] text-balance">
+          Every client&apos;s phone line, on one board.
+        </p>
+        <p className="text-xs text-sidebar-muted-foreground">Access is restricted to authorised personnel. Activity is logged.</p>
+      </aside>
+      <div className="relative flex flex-col items-center justify-center bg-background px-4 py-12">
       <div className="absolute top-3 right-3">
         <ThemeMenu />
       </div>
       <main className="w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center text-center">
-          <span className="mb-4 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+        <div className="mb-8">
+          <span className="mb-4 flex size-11 items-center justify-center rounded-md bg-primary text-primary-foreground lg:hidden">
             <PhoneCallIcon className="size-5" aria-hidden="true" />
           </span>
-          <h1 className="font-heading text-2xl font-semibold tracking-tight">Sign in</h1>
+          <h1 className="font-heading text-[2rem] leading-tight font-semibold tracking-[-0.02em]">Sign in</h1>
           <p className="mt-1 text-sm text-muted-foreground">{APP_NAME} administration</p>
         </div>
 
@@ -133,10 +150,11 @@ export function LoginPage() {
             </form>
           </CardContent>
         </Card>
-        <p className="mt-6 text-center text-xs text-muted-foreground">
+        <p className="mt-6 text-xs text-muted-foreground lg:hidden">
           Access is restricted to authorised personnel. Activity is logged.
         </p>
       </main>
+      </div>
     </div>
   );
 }

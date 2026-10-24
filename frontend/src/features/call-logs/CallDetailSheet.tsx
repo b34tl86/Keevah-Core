@@ -165,7 +165,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       label: "Transferred to",
       value: call.transferred_to_extension ? (
         <>
-          <span className="font-mono tabular-nums">{call.transferred_to_extension}</span>
+          <span className="tabular-nums">{call.transferred_to_extension}</span>
           {call.transfer_warm && <span className="ml-1 text-muted-foreground">(warm)</span>}
         </>
       ) : (
@@ -200,7 +200,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           {meta.map((item) => (
             <div key={item.label} className="min-w-0">
               <dt className="text-xs text-muted-foreground">{item.label}</dt>
-              <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "font-mono tabular-nums")}>
+              <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "tabular-nums")}>
                 {item.value}
               </dd>
             </div>

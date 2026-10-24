@@ -171,7 +171,7 @@ export function TenantsPage() {
                     <TableRow key={tenant.id}>
                       <TableCell className="pl-(--card-spacing)">
                         <Link
-                          to={`/settings?tenant_id=${tenant.id}`}
+                          to={`/settings/reception?tenant_id=${tenant.id}`}
                           className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded"
                         >
                           {tenant.name}
@@ -192,7 +192,7 @@ export function TenantsPage() {
                       </TableCell>
                       <TableCell className="pr-(--card-spacing) text-right">
                         <Button variant="outline" size="sm" asChild>
-                          <Link to={`/settings?tenant_id=${tenant.id}`} aria-label={`Configure ${tenant.name}`}>
+                          <Link to={`/settings/reception?tenant_id=${tenant.id}`} aria-label={`Configure ${tenant.name}`}>
                             Configure
                           </Link>
                         </Button>

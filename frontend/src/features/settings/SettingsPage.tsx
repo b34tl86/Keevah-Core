@@ -10,18 +10,13 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
+import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
 import { SettingsForm } from "./SettingsForm";
 
 const PAGE_TITLE = "Reception settings";
 
 /** "7" -> 7. Anything else (missing, "0", "-1", "7a", "1e3") -> null. */
-function parseTenantId(raw: string | null): number | null {
-  if (!raw || !/^[1-9]\d{0,15}$/.test(raw)) return null;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) ? id : null;
-}
-
 export function SettingsPage() {
   const user = useUser();
   const [params] = useSearchParams();
@@ -29,7 +24,7 @@ export function SettingsPage() {
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
 
   if (isSuper && tenantId === null) {
-    if (params.has("tenant_id")) return <Navigate to="/tenants" replace />;
+    if (params.has("tenant_id")) return <Navigate to="/settings/organisations" replace />;
     return <SuperAdminDefaultSettings />;
   }
   if (tenantId === null) return <TenantUnavailable isSuper={false} />;
@@ -45,9 +40,9 @@ function SuperAdminDefaultSettings() {
   }
   const first = tenants.data?.[0];
   if (!first) {
-    return <Navigate to="/tenants" replace />;
+    return <Navigate to="/settings/organisations" replace />;
   }
-  return <Navigate to={`/settings?tenant_id=${first.id}`} replace />;
+  return <Navigate to={`/settings/reception?tenant_id=${first.id}`} replace />;
 }
 
 function TenantSettings({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
@@ -76,7 +71,7 @@ function TenantUnavailable({ isSuper }: { isSuper: boolean }) {
         className="flex-none pb-2"
       />
       <Button asChild variant="outline">
-        {isSuper ? <Link to="/tenants">Back to organisations</Link> : <Link to="/">Back to overview</Link>}
+        {isSuper ? <Link to="/settings/organisations">Back to organisations</Link> : <Link to="/">Back to overview</Link>}
       </Button>
     </div>
   );

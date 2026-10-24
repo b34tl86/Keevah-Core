@@ -1,0 +1,188 @@
+// One place for every setting: the organisation's (reception, call handling, email, hours, retention, users),
+// the platform's (organisations, email server, AI models, sign-in security) and your own account.
+import { useQuery } from "@tanstack/react-query";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
+import { cn } from "cn";
+import { useUser } from "@/auth/auth";
+import { NativeSelect } from "@/components/ui/native-select";
+import { tenantsQuery } from "@/features/tenants/api";
+import { parseTenantId } from "@/lib/params";
+import { isSuper as isSuperRole } from "@/lib/roles";
+import { SECTIONS } from "./settings-form";
+
+interface Item {
+  path: string;
+  label: string;
+  /** Carries ?tenant_id= so a super admin stays on the organisation they picked. */
+  scoped?: boolean;
+}
+
+function useGroups(isSuper: boolean): Array<{ label: string; items: Item[] }> {
+  return [
+    {
+      label: "Organisation",
+      items: [
+        { path: "/settings/reception", label: "Reception settings", scoped: true },
+        { path: "/settings/users", label: "Users", scoped: true },
+      ],
+    },
+    ...(isSuper
+      ? [
+          {
+            label: "Platform",
+            items: [
+              { path: "/settings/organisations", label: "Organisations" },
+              { path: "/settings/email", label: "Email server" },
+              { path: "/settings/ai-models", label: "AI models" },
+              { path: "/settings/security", label: "Sign-in security" },
+            ],
+          },
+        ]
+      : []),
+    { label: "You", items: [{ path: "/account", label: "My account" }] },
+  ];
+}
+
+export function SettingsLayout() {
+  const user = useUser();
+  const isSuper = isSuperRole(user.role);
+  const [params] = useSearchParams();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
+  const groups = useGroups(isSuper);
+  const href = (item: Item) => (item.scoped && isSuper && tenantId ? `${item.path}?tenant_id=${tenantId}` : item.path);
+
+  return (
+    <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-10">
+      <aside className="mb-6 lg:mb-0">
+        <div className="space-y-5 lg:sticky lg:top-20">
+          {/* Phones: the same destinations as one menu. */}
+          <div className="space-y-2 lg:hidden">
+            {isSuper && <OrganisationPicker tenantId={tenantId} />}
+            <label htmlFor="settings-jump" className="sr-only">
+              Settings page
+            </label>
+            <NativeSelect id="settings-jump" value={pathname} onChange={(e) => {
+              const item = groups.flatMap((g) => g.items).find((i) => i.path === e.target.value);
+              if (item) void navigate(href(item));
+            }}>
+              {groups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.items.map((item) => (
+                    <option key={item.path} value={item.path}>
+                      {item.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </NativeSelect>
+          </div>
+          <nav aria-label="Settings" className="hidden lg:block">
+            {groups.map((group) => (
+              <div key={group.label} className="mb-5">
+                <p className="px-3 pb-1.5 text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+                  {group.label}
+                </p>
+                {group.label === "Organisation" &&
+                  (isSuper ? (
+                    <OrganisationPicker tenantId={tenantId} className="mb-2 px-1" />
+                  ) : (
+                    <p className="px-3 pb-2 text-sm font-semibold">{user.tenant_name}</p>
+                  ))}
+                <ul className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const active = pathname === item.path;
+                    return (
+                      <li key={item.path}>
+                        <NavLink
+                          to={href(item)}
+                          aria-current={active ? "page" : undefined}
+                          className={cn(
+                            "block rounded-md px-3 py-1.5 text-sm no-underline transition-colors hover:bg-muted",
+                            active
+                              ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--primary)]"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {item.label}
+                        </NavLink>
+                        {active && item.path === "/settings/reception" && <SectionLinks />}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </nav>
+        </div>
+      </aside>
+      <div className="min-w-0">
+        <Outlet />
+      </div>
+    </div>
+  );
+}
+
+/** The reception form's sections, under its menu item, so a long form is one click from any part. */
+function SectionLinks() {
+  return (
+    <nav aria-label="Settings sections">
+      <ul className="my-1 ml-3 space-y-0.5 border-l pl-2">
+        {SECTIONS.map((section) => (
+          <li key={section.id}>
+            <a
+              href={`#${section.id}`}
+              className="block rounded px-2 py-1 text-[0.8125rem] text-muted-foreground no-underline hover:bg-muted hover:text-foreground"
+            >
+              {section.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** Super admins change any organisation: pick one here and every Organisation page follows. */
+function OrganisationPicker({ tenantId, className }: { tenantId: number | null; className?: string }) {
+  const tenants = useQuery(tenantsQuery());
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const list = tenants.data ?? [];
+  const scopedPath = pathname === "/settings/users" ? pathname : "/settings/reception";
+  return (
+    <div className={cn("space-y-1.5", className)}>
+      <label htmlFor="settings-organisation" className="sr-only">
+        Organisation
+      </label>
+      <NativeSelect
+        id="settings-organisation"
+        value={tenantId ?? ""}
+        onChange={(e) => void navigate(`${scopedPath}?tenant_id=${e.target.value}`)}
+      >
+        {tenantId === null && <option value="">Choose an organisation</option>}
+        {list.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+            {t.is_active ? "" : " (deactivated)"}
+          </option>
+        ))}
+      </NativeSelect>
+      {list.length === 0 && !tenants.isPending && (
+        <p className="px-1 text-xs text-muted-foreground">
+          No organisations yet. <Link to="/settings/organisations">Add one</Link>.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** /settings: straight to the right page. Old ?tenant_id= links keep working. */
+export function SettingsHome() {
+  const user = useUser();
+  const [params] = useSearchParams();
+  const tenantId = params.get("tenant_id");
+  if (tenantId) return <Navigate to={`/settings/reception?tenant_id=${tenantId}`} replace />;
+  return <Navigate to={isSuperRole(user.role) ? "/settings/organisations" : "/settings/reception"} replace />;
+}

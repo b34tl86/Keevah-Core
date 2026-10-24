@@ -30,10 +30,10 @@ function SettingsMarker() {
 function renderTenants() {
   return renderRoutes(
     [
-      { path: "/tenants", element: <TenantsPage /> },
-      { path: "/settings", element: <SettingsMarker /> },
+      { path: "/settings/organisations", element: <TenantsPage /> },
+      { path: "/settings/reception", element: <SettingsMarker /> },
     ],
-    { path: "/tenants", me: makeMe("super_admin") },
+    { path: "/settings/organisations", me: makeMe("super_admin") },
   );
 }
 
@@ -62,14 +62,14 @@ describe("TenantsPage", () => {
     expect(within(acme).getByText(formatDate("2026-09-01T09:00:00"))).toBeInTheDocument();
     expect(within(acme).getByRole("link", { name: "Configure Acme Corp" })).toHaveAttribute(
       "href",
-      "/settings?tenant_id=7",
+      "/settings/reception?tenant_id=7",
     );
 
     const globex = within(table).getByRole("row", { name: /Globex/ });
     expect(within(globex).getByText("Inactive")).toBeInTheDocument();
     expect(within(globex).getByRole("link", { name: "Configure Globex" })).toHaveAttribute(
       "href",
-      "/settings?tenant_id=8",
+      "/settings/reception?tenant_id=8",
     );
   });
 
@@ -126,7 +126,7 @@ describe("NewTenantDialog", () => {
     await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
 
     expect(await screen.findByText("Settings for tenant 42")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.pathname).toBe("/settings/reception");
     expect(router.state.location.search).toBe("?tenant_id=42");
     expect(screen.getByText("Organisation created. Add its departments next.")).toBeInTheDocument();
     expect(body).toEqual({

@@ -24,6 +24,7 @@ export const SECTIONS = [
   { id: "organisation", label: "Organisation" },
   { id: "pbx", label: "PBX connection" },
   { id: "receptionist", label: "AI receptionist" },
+  { id: "call-handling", label: "Call handling" },
   { id: "notifications", label: "Email notifications" },
   { id: "departments", label: "Departments" },
   { id: "hours", label: "Opening hours" },
@@ -80,6 +81,19 @@ export function retentionChoices(saved: number | null | undefined): number[] {
 }
 
 export const RECEPTIONIST_NAME_MAX = 40;
+
+/** Call handling, in the API's own bounds: [field, min, max]. */
+export const CALL_HANDLING = [
+  ["ring_seconds", 10, 120],
+  ["max_call_minutes", 2, 120],
+  ["silence_prompt_seconds", 5, 120],
+  ["silence_hangup_seconds", 10, 300],
+] as const;
+const wholeIn = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .refine((v) => /^\d{1,4}$/.test(v) && Number(v) >= min && Number(v) <= max, `Enter a whole number from ${min} to ${max}.`);
 const PLAIN_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
 /** Mirrors backend/schemas/tenant.py receptionist_name(): the name goes into the AI's instructions. */
 export const tidyName = (value: string) => value.trim().replace(/\s+/g, " ");
@@ -179,6 +193,10 @@ export function makeSchema(isSuper: boolean) {
     noise_reduction: z.boolean(),
     time_zone: z.string().min(1, "Choose a time zone."),
     retention_days: z.string(), // "" keeps call history forever
+    ring_seconds: wholeIn(10, 120),
+    max_call_minutes: wholeIn(2, 120),
+    silence_prompt_seconds: wholeIn(5, 120),
+    silence_hangup_seconds: wholeIn(10, 300),
     hours_enabled: z.boolean(),
     hours: z
       .object({
@@ -229,6 +247,10 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     noise_reduction: tenant.noise_reduction ?? true,
     time_zone: tenant.time_zone ?? "UTC",
     retention_days: tenant.retention_days ? String(tenant.retention_days) : "",
+    ring_seconds: String(tenant.ring_seconds ?? 25),
+    max_call_minutes: String(tenant.max_call_minutes ?? 30),
+    silence_prompt_seconds: String(tenant.silence_prompt_seconds ?? 15),
+    silence_hangup_seconds: String(tenant.silence_hangup_seconds ?? 30),
     hours_enabled: tenant.opening_hours != null,
     // Before any hours are saved, start from Monday to Friday 09:00-18:00.
     hours: Object.fromEntries(
@@ -265,6 +287,10 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     noise_reduction: values.noise_reduction,
     time_zone: values.time_zone,
     retention_days: values.retention_days ? Number(values.retention_days) : null,
+    ring_seconds: Number(values.ring_seconds),
+    max_call_minutes: Number(values.max_call_minutes),
+    silence_prompt_seconds: Number(values.silence_prompt_seconds),
+    silence_hangup_seconds: Number(values.silence_hangup_seconds),
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
       : null,
@@ -294,6 +320,10 @@ const DIRECT_FIELDS = [
   "receptionist_name",
   "ai_voice",
   "noise_reduction",
+  "ring_seconds",
+  "max_call_minutes",
+  "silence_prompt_seconds",
+  "silence_hangup_seconds",
   "time_zone",
   "retention_days",
   "ai_fallback_extension",
@@ -316,6 +346,10 @@ const FIELD_LABELS: Record<string, string> = {
   time_zone: "Time zone",
   opening_hours: "Opening hours",
   retention_days: "Keep call history for",
+  ring_seconds: "Ring a person for",
+  max_call_minutes: "Longest call",
+  silence_prompt_seconds: "Check on a silent caller after",
+  silence_hangup_seconds: "Then hang up after",
   ai_fallback_extension: "Fallback extension",
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",

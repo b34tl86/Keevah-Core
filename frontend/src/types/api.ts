@@ -138,6 +138,11 @@ export interface Tenant {
   opening_hours: Record<string, string[][]> | null;
   /** Delete call history older than this many days; null keeps it forever. */
   retention_days: number | null;
+  /** Call handling: an agent's ring time, the longest call, and the silent-caller check-in and hang-up. */
+  ring_seconds: number;
+  max_call_minutes: number;
+  silence_prompt_seconds: number;
+  silence_hangup_seconds: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
@@ -161,6 +166,10 @@ export interface TenantCreate {
   time_zone?: string;
   opening_hours?: Record<string, string[][]> | null;
   retention_days?: number | null;
+  ring_seconds?: number;
+  max_call_minutes?: number;
+  silence_prompt_seconds?: number;
+  silence_hangup_seconds?: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;

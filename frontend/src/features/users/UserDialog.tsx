@@ -79,23 +79,26 @@ export function UserDialog({
   open,
   onOpenChange,
   user,
+  defaultTenantId = null,
   onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: User | null;
+  /** A new user's organisation when the list is already showing one. */
+  defaultTenantId?: number | null;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
-        <UserForm key={user?.id ?? "new"} user={user} onDone={() => onOpenChange(false)} />
+        <UserForm key={user?.id ?? "new"} user={user} defaultTenantId={defaultTenantId} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function UserForm({ user, onDone }: { user: User | null; onDone: () => void }) {
+function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaultTenantId: number | null; onDone: () => void }) {
   const me = useUser();
   const superActor = isSuper(me.role);
   const editing = user !== null;
@@ -131,7 +134,7 @@ function UserForm({ user, onDone }: { user: User | null; onDone: () => void }) {
       full_name: user?.full_name ?? "",
       email: user?.email ?? "",
       role: user?.role ?? "viewer",
-      tenant_id: "",
+      tenant_id: defaultTenantId ? String(defaultTenantId) : "",
       password: "",
     },
   });
