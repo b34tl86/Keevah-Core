@@ -868,6 +868,29 @@ async def test_a_caller_who_answers_the_check_in_stays_on_the_line():
     assert (await asyncio.wait_for(task, 3))["end_reason"] == "caller_hangup"
 
 
+async def test_pressing_0_during_the_silent_caller_goodbye_still_reaches_a_person():
+    class SaysGoodbye(FakeBridge):
+        async def notify(self, text):
+            await super().notify(text)
+            if "goodbye" in text:
+                self.audio_out.put_nowait(tone(-20, ms=2000, rate=24000))  # ~0.5 s at the test frame rate
+
+    bridge = SaysGoodbye()
+    transferer = FakeTransferer()
+    session, reader, writer = build(bridge, transferer=transferer, timing=SILENCE)
+    signal = with_hang_up_signal(session, writer)
+    task = asyncio.create_task(session.run())
+    for _ in range(200):
+        if len(bridge.notes) == 2:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    press(reader, b"0")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "caller_pressed_0" and transferer.redirects == [(CHANNEL, "100")]
+    assert signal.calls == []
+
+
 async def test_a_failed_check_in_notice_does_not_end_the_call():
     class BrokenNotify(FakeBridge):
         async def notify(self, text):
