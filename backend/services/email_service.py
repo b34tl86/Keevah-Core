@@ -1,23 +1,28 @@
 import asyncio
-from dataclasses import dataclass
-from email.message import EmailMessage
 import html
 import logging
 import smtplib
-import socket
 import ssl
+from dataclasses import dataclass
+from datetime import UTC
+from email.message import EmailMessage
 from typing import Any
 
-from cryptography.fernet import InvalidToken
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.config import settings
 from backend.database import SessionLocal
 from backend.models import CallLog, Disposition, Tenant
-from backend.services.crypto import decrypt_value
+from backend.services import audit_service, local_time
+from backend.services.email_settings import (
+    get_decrypted_smtp_password,
+    get_raw_email_settings,
+)
 
 log = logging.getLogger(__name__)
+
+NO_SERVER = "No email server is set up. A super admin can add one on the System page."
 
 
 @dataclass
@@ -30,50 +35,24 @@ class SmtpConfig:
     use_tls: bool
 
 
-def resolve_smtp_config(tenant: Tenant) -> SmtpConfig | None:
-    """Resolve effective SMTP config: tenant-specific if configured, otherwise global settings fallback."""
-    if tenant.smtp_host and tenant.smtp_host.strip():
-        host = tenant.smtp_host.strip()
-        port = tenant.smtp_port or 587
-        username = tenant.smtp_username.strip() if tenant.smtp_username else None
-        password = None
-        if tenant.smtp_password_enc:
-            try:
-                password = decrypt_value(tenant.smtp_password_enc)
-            except InvalidToken:
-                log.warning("Could not decrypt tenant %s stored SMTP password", tenant.id)
+def resolve_smtp_config(db: Session, tenant: Tenant | None = None) -> SmtpConfig | None:
+    """The platform's email server: the one saved on the System page, else SMTP_* in .env, else None.
 
-        from_email = (
-            tenant.smtp_from_email.strip()
-            if tenant.smtp_from_email and tenant.smtp_from_email.strip()
-            else (tenant.notification_email or f"reception@{tenant.subdomain}.local")
-        )
-        return SmtpConfig(
-            host=host,
-            port=port,
-            username=username,
-            password=password,
-            from_email=from_email,
-            use_tls=bool(tenant.smtp_use_tls),
-        )
-
-    # Global fallback
-    if settings.smtp_host and settings.smtp_host.strip():
-        from_email = (
-            settings.smtp_from_email.strip()
-            if settings.smtp_from_email and settings.smtp_from_email.strip()
-            else f"no-reply@{tenant.subdomain}.keevah.ai"
-        )
-        return SmtpConfig(
-            host=settings.smtp_host.strip(),
-            port=settings.smtp_port,
-            username=settings.smtp_username.strip() if settings.smtp_username else None,
-            password=settings.smtp_password,
-            from_email=from_email,
-            use_tls=bool(settings.smtp_use_tls),
-        )
-
-    return None
+    Without a From address, an organisation's emails come from no-reply@<subdomain>.keevah.ai.
+    """
+    raw = get_raw_email_settings(db)
+    if raw.get("smtp_host"):
+        host, port, username = raw["smtp_host"].strip(), raw.get("smtp_port") or 587, raw.get("smtp_username")
+        password, from_email, use_tls = get_decrypted_smtp_password(raw), raw.get("smtp_from_email"), raw.get("smtp_use_tls", True)
+    elif settings.smtp_host and settings.smtp_host.strip():
+        host, port = settings.smtp_host.strip(), settings.smtp_port
+        username = settings.smtp_username.strip() if settings.smtp_username else None
+        password, from_email, use_tls = settings.smtp_password, settings.smtp_from_email, settings.smtp_use_tls
+    else:
+        return None
+    default_from = f"no-reply@{tenant.subdomain}.keevah.ai" if tenant else "no-reply@keevah.ai"
+    return SmtpConfig(host=host, port=port, username=username, password=password,
+                      from_email=(from_email or "").strip() or default_from, use_tls=bool(use_tls))
 
 
 def _sync_send_email(
@@ -111,7 +90,7 @@ def _sync_send_email(
         return True, "Email sent successfully"
     except smtplib.SMTPAuthenticationError as exc:
         return False, f"Authentication failed: {exc.smtp_error.decode(errors='replace') if isinstance(exc.smtp_error, bytes) else exc.smtp_error}"
-    except (smtplib.SMTPConnectError, socket.timeout, TimeoutError) as exc:
+    except (smtplib.SMTPConnectError, TimeoutError) as exc:
         return False, f"Connection to {config.host}:{config.port} timed out or failed: {exc}"
     except smtplib.SMTPException as exc:
         return False, f"SMTP error: {exc}"
@@ -150,13 +129,17 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
     disp_text = disposition_map.get(log.disposition, str(log.disposition))
 
     subject = f"[{tenant.name}] Call from {caller_phone} ({caller_disp}) - {disp_text}"
+    started = None
+    if log.started_at:
+        local = log.started_at.replace(tzinfo=UTC).astimezone(local_time.zone(tenant.time_zone or "UTC"))
+        started = f"{local:%d %b %Y, %H:%M} {local.tzname()}"
 
     # Plain text version
     lines = [
-        f"KEEVAH AI RECEPTIONIST CALL SUMMARY",
+        "KEEVAH AI RECEPTIONIST CALL SUMMARY",
         f"Organisation: {tenant.name}",
         f"Caller: {caller_disp} <{caller_phone}>",
-        f"Started: {log.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') if log.started_at else 'N/A'}",
+        f"Started: {started or 'N/A'}",
         f"Duration: {log.duration_seconds}s",
         f"Disposition: {disp_text}",
     ]
@@ -257,7 +240,7 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
                         </tr>
                         <tr>
                             <td style="padding: 6px 0; color: #6b7280;">Time:</td>
-                            <td style="padding: 6px 0; color: #374151;">{log.started_at.strftime('%b %d, %Y at %H:%M UTC') if log.started_at else 'N/A'} ({log.duration_seconds}s)</td>
+                            <td style="padding: 6px 0; color: #374151;">{html.escape(started or 'N/A')} ({log.duration_seconds}s)</td>
                         </tr>
                         {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Reference #:</td><td style='padding: 6px 0; font-family: monospace; color: #111827;'>{html.escape(log.reference_number)}</td></tr>" if log.reference_number else ""}
                         {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Intent:</td><td style='padding: 6px 0; color: #374151;'>{html.escape(log.intent_detected)}</td></tr>" if log.intent_detected else ""}
@@ -299,77 +282,70 @@ def should_send_email_for_call(trigger: str, log: CallLog) -> bool:
 
 
 def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = None) -> None:
-    """Background task to send a call summary email."""
+    """Background task: email a finished call's summary to the organisation's recipient, if it has one."""
     session_factory = (lambda: Session(db_engine)) if db_engine is not None else SessionLocal
     with session_factory() as db:
         tenant = db.get(Tenant, tenant_id)
         if not tenant or not tenant.notification_email:
             return
-
         call_log = db.scalar(
-            select(CallLog)
-            .options(selectinload(CallLog.transcripts))
-            .where(CallLog.id == call_log_id)
-        )
+            select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
         if not call_log:
             return
-
-        trigger = tenant.email_trigger or "all"
-        if not should_send_email_for_call(trigger, call_log):
-            log.info("Call %s skipped email notification (trigger=%s)", call_log_id, trigger)
+        if not should_send_email_for_call(tenant.email_trigger or "all", call_log):
+            log.info("Call %s skipped email notification (trigger=%s)", call_log_id, tenant.email_trigger)
             return
 
-        config = resolve_smtp_config(tenant)
+        config = resolve_smtp_config(db, tenant)
         if not config:
-            log.warning("Notification email configured for tenant %s but no SMTP server is available", tenant_id)
+            _record_failure(db, tenant, call_log_id, NO_SERVER)
             return
-
         subject, plain_text, html_content = format_call_email(tenant, call_log)
         ok, msg = _sync_send_email(config, tenant.notification_email, subject, plain_text, html_content)
         if ok:
             log.info("Sent call summary email for call %s to %s", call_log_id, tenant.notification_email)
         else:
-            log.error("Failed to send call summary email for call %s to %s: %s", call_log_id, tenant.notification_email, msg)
+            _record_failure(db, tenant, call_log_id, msg)
 
 
-async def test_smtp_connection(tenant: Tenant, test_recipient: str | None = None) -> tuple[bool, str]:
-    """Test SMTP connection and optionally send a test message."""
-    config = resolve_smtp_config(tenant)
+def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str) -> None:
+    """A summary nobody receives must not fail silently: it goes in the organisation's audit log, and the
+    System page counts them."""
+    log.error("Call summary email for call %s to %s not sent: %s", call_log_id, tenant.notification_email, reason)
+    audit_service.record(db, "call_logs.email_failed", tenant_id=tenant.id, outcome="failure",
+                         target_type="call_log", target_id=call_log_id,
+                         details={"to": tenant.notification_email, "reason": reason[:300]})
+    db.commit()
+
+
+async def send_test_email(config: SmtpConfig, recipient: str, organisation: str | None = None) -> tuple[bool, str]:
+    who = html.escape(organisation) if organisation else "Keevah"
+    subject = f"[{organisation or 'Keevah'}] Test email from Keevah"
+    text = f"This test email shows that call summaries for {organisation or 'Keevah'} can be delivered to this address."
+    html_msg = f"""
+    <div style="font-family: sans-serif; padding: 20px; max-width: 500px; border: 1px solid #e5e7eb; border-radius: 8px;">
+        <h2 style="color: #0f172a; margin-top: 0;">Email is working</h2>
+        <p style="color: #334155; line-height: 1.5;">Call summaries for <strong>{who}</strong> can be delivered to this address.</p>
+        <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">Sent via {html.escape(config.host)}:{config.port}</p>
+    </div>
+    """
+    ok, msg = await send_email(config, recipient, subject, text, html_msg)
+    return (True, f"Test email sent to {recipient}") if ok else (False, msg)
+
+
+async def test_system_smtp(db: Session, recipient: str) -> tuple[bool, str]:
+    """System page: send a test email through the platform server to the super admin who asked."""
+    config = resolve_smtp_config(db)
     if not config:
-        return False, "No SMTP server configured. Configure an SMTP server or set system SMTP in .env."
+        return False, NO_SERVER
+    return await send_test_email(config, recipient)
 
-    # Try connection and optional test send
-    recipient = test_recipient or tenant.notification_email
-    if recipient:
-        subject = f"[{tenant.name}] Test notification from Keevah AI Receptionist"
-        text = f"This is a test notification confirming that email notifications and SMTP settings for {tenant.name} are working correctly."
-        html_msg = f"""
-        <div style="font-family: sans-serif; padding: 20px; max-width: 500px; border: 1px solid #e5e7eb; border-radius: 8px;">
-            <h2 style="color: #0f172a; margin-top: 0;">SMTP Test Successful</h2>
-            <p style="color: #334155; line-height: 1.5;">This confirms that your SMTP server configuration for <strong>{html.escape(tenant.name)}</strong> is working properly and can dispatch emails.</p>
-            <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">Sent via {html.escape(config.host)}:{config.port}</p>
-        </div>
-        """
-        return await send_email(config, recipient, subject, text, html_msg)
 
-    # Just test connection & auth without sending an email
-    def _test_connect() -> tuple[bool, str]:
-        try:
-            context = ssl.create_default_context()
-            if config.port == 465:
-                with smtplib.SMTP_SSL(config.host, config.port, context=context, timeout=10) as s:
-                    if config.username and config.password:
-                        s.login(config.username, config.password)
-            else:
-                with smtplib.SMTP(config.host, config.port, timeout=10) as s:
-                    if config.use_tls:
-                        s.starttls(context=context)
-                    if config.username and config.password:
-                        s.login(config.username, config.password)
-            return True, f"Successfully connected to SMTP server {config.host}:{config.port}"
-        except smtplib.SMTPAuthenticationError as exc:
-            return False, f"Authentication failed: {exc.smtp_error.decode(errors='replace') if isinstance(exc.smtp_error, bytes) else exc.smtp_error}"
-        except Exception as exc:
-            return False, f"Connection failed: {exc}"
-
-    return await asyncio.to_thread(_test_connect)
+async def test_smtp_connection(tenant: Tenant, db: Session) -> tuple[bool, str]:
+    """Reception settings: send a test email to the organisation's saved recipient through the platform server."""
+    config = resolve_smtp_config(db, tenant)
+    if not config:
+        return False, NO_SERVER
+    if not tenant.notification_email:
+        return False, "Add a recipient and save first; the test email goes to the saved address."
+    return await send_test_email(config, tenant.notification_email, tenant.name)

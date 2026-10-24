@@ -29,7 +29,7 @@ def test_status_reports_version_environment_and_local_checks(super_admin_client)
     body = super_admin_client.get("/api/system/status").json()
     assert body["version"] == VERSION and body["environment"] == "development"
     names = {c["name"] for c in body["checks"]}
-    assert names == {"database", "disk", "telephony", "failed_ingest", "whisper_dir", "live_calls", "ai_problems"}
+    assert names == {"database", "disk", "telephony", "failed_ingest", "whisper_dir", "live_calls", "ai_problems", "email"}
     assert _check(body, "database")["status"] == "ok"
     for check in body["checks"]:
         assert check["status"] in {"ok", "warning", "error", "not_configured"}
@@ -126,3 +126,4 @@ def test_a_new_policy_applies_to_the_next_sign_in(super_admin_client, client, ad
     for _ in range(3):
         login(client, admin.email, "Wrong!Password1")
     assert login(client, admin.email).status_code == 429
+

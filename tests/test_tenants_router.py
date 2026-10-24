@@ -121,6 +121,20 @@ def test_test_pbx_uses_decrypted_credentials(admin_client, db, tenant, monkeypat
     assert resp.json() == {"ok": True, "detail": "Connected and authenticated"}
     assert seen == {"host": "10.0.0.5", "port": 5038, "username": "ami", "secret": "real-ami-pass"}
 
+    # Test with draft credentials without saving
+    draft = {
+        "pbx_host": "192.168.1.99",
+        "pbx_port": 7777,
+        "ami_username": "draft_user",
+        "ami_password": "draft_secret",
+    }
+    resp2 = admin_client.post(f"/api/tenants/{tenant.id}/test-pbx", json=draft, headers=H)
+    assert resp2.status_code == 200
+    assert seen == {"host": "192.168.1.99", "port": 7777, "username": "draft_user", "secret": "draft_secret"}
+    # Verify tenant in db is untouched
+    db.refresh(tenant)
+    assert tenant.pbx_host == "10.0.0.5"
+
 
 def test_test_pbx_forbidden_for_viewer(viewer_client, tenant):
     assert viewer_client.post(f"/api/tenants/{tenant.id}/test-pbx", headers=H).status_code == 403
@@ -131,46 +145,3 @@ def test_deactivating_tenant_locks_out_its_users(super_admin_client, admin_clien
     assert super_admin_client.delete(f"/api/tenants/{tenant.id}", headers=H).status_code == 204
     assert admin_client.get("/auth/me").status_code == 401
 
-
-def test_tenant_email_and_smtp_configuration(admin_client, db, tenant, monkeypatch):
-    # Configure notification email and SMTP settings
-    payload = {
-        "notification_email": "reception-leads@example.com",
-        "email_trigger": "action_required",
-        "smtp_host": "smtp.mailgun.org",
-        "smtp_port": 587,
-        "smtp_username": "postmaster@example.com",
-        "smtp_password": "super-smtp-password",
-        "smtp_from_email": "reception@example.com",
-        "smtp_use_tls": True,
-    }
-    resp = admin_client.put(f"/api/tenants/{tenant.id}", json=payload, headers=H)
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["notification_email"] == "reception-leads@example.com"
-    assert data["email_trigger"] == "action_required"
-    assert data["smtp_host"] == "smtp.mailgun.org"
-    assert data["has_smtp_password"] is True
-    assert "smtp_password" not in data
-
-    # Verify password is encrypted in database
-    db.expire_all()
-    stored = db.get(Tenant, tenant.id)
-    assert stored.smtp_password_enc is not None
-    assert decrypt_value(stored.smtp_password_enc) == "super-smtp-password"
-
-    # Test /test-smtp endpoint with mocked connection
-    from backend.services import email_service
-
-    async def fake_test_smtp(t, recipient=None):
-        return True, "Mock connection succeeded"
-
-    monkeypatch.setattr(email_service, "test_smtp_connection", fake_test_smtp)
-    test_resp = admin_client.post(f"/api/tenants/{tenant.id}/test-smtp", headers=H)
-    assert test_resp.status_code == 200
-    assert test_resp.json() == {"ok": True, "detail": "Mock connection succeeded"}
-
-    # Test clearing notification email
-    clear_resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"notification_email": None}, headers=H)
-    assert clear_resp.status_code == 200
-    assert clear_resp.json()["notification_email"] is None

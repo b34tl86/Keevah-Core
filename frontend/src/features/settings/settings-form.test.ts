@@ -61,11 +61,6 @@ describe("buildPayload", () => {
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
-      smtp_host: null,
-      smtp_port: null,
-      smtp_username: null,
-      smtp_from_email: null,
-      smtp_use_tls: true,
       department_extensions: { sales_team: "1003" },
     });
   });

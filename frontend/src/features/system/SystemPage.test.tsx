@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
-import type { SystemStatus } from "./api";
+import type { SmtpTestResult, SystemEmailSettings, SystemStatus } from "./api";
 import { SystemPage } from "./SystemPage";
 
 const STATUS: SystemStatus = {
@@ -18,8 +18,21 @@ const STATUS: SystemStatus = {
   ],
 };
 
-function mockSystem(policy = { lockout_threshold: 10, lockout_minutes: 15 }) {
+const DEFAULT_EMAIL_SETTINGS: SystemEmailSettings = {
+  smtp_host: "smtp.example.com",
+  smtp_port: 587,
+  smtp_username: "mailer",
+  smtp_from_email: "no-reply@example.com",
+  smtp_use_tls: true,
+  has_smtp_password: true,
+};
+
+function mockSystem(
+  policy = { lockout_threshold: 10, lockout_minutes: 15 },
+  emailSettings: SystemEmailSettings = DEFAULT_EMAIL_SETTINGS,
+) {
   const puts: unknown[] = [];
+  const emailPuts: unknown[] = [];
   server.use(
     http.get("/api/system/status", () => HttpResponse.json(STATUS)),
     http.get("/api/system/security-policy", () => HttpResponse.json(policy)),
@@ -28,13 +41,22 @@ function mockSystem(policy = { lockout_threshold: 10, lockout_minutes: 15 }) {
       puts.push(body);
       return HttpResponse.json(body);
     }),
+    http.get("/api/system/email-settings", () => HttpResponse.json(emailSettings)),
+    http.put("/api/system/email-settings", async ({ request }) => {
+      const body = await request.json();
+      emailPuts.push(body);
+      return HttpResponse.json({ ...emailSettings, ...(body as object), has_smtp_password: true });
+    }),
+    http.post("/api/system/test-smtp", () =>
+      HttpResponse.json<SmtpTestResult>({ ok: true, detail: "Test email sent to super_admin@example.com" }),
+    ),
     http.post("/api/system/checks/gemini", () =>
       HttpResponse.json({
         checks: [{ name: "gemini_live_model", label: "Live voice model", status: "ok", detail: "gemini-3.8-live is available" }],
       }),
     ),
   );
-  return puts;
+  return { puts, emailPuts };
 }
 
 const superMe = makeMe("super_admin", { tenant_id: null, tenant_name: null });
@@ -61,7 +83,7 @@ describe("SystemPage", () => {
   });
 
   it("saves the sign-in security policy as numbers", async () => {
-    const puts = mockSystem();
+    const { puts } = mockSystem();
     const { user } = renderPage(<SystemPage />, { path: "/system", me: superMe });
     const threshold = await screen.findByLabelText("Wrong passwords before locking");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -73,7 +95,7 @@ describe("SystemPage", () => {
   });
 
   it("rejects an out-of-range value without saving", async () => {
-    const puts = mockSystem();
+    const { puts } = mockSystem();
     const { user } = renderPage(<SystemPage />, { path: "/system", me: superMe });
     const threshold = await screen.findByLabelText("Wrong passwords before locking");
     await user.clear(threshold);
@@ -81,5 +103,48 @@ describe("SystemPage", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Use a number from 3 to 50.")).toBeInTheDocument();
     expect(puts).toEqual([]);
+  });
+
+  it("shows the email server, with no recipient of its own", async () => {
+    mockSystem();
+    renderPage(<SystemPage />, { path: "/system", me: superMe });
+    expect(await screen.findByLabelText("SMTP host / server")).toHaveValue("smtp.example.com");
+    expect(screen.getByRole("heading", { name: "Email server" })).toBeInTheDocument();
+    // Recipients are chosen per organisation, in Reception settings.
+    expect(screen.queryByLabelText(/recipient/i)).not.toBeInTheDocument();
+  });
+
+  it("saves the email server, keeping the saved password when the field is left blank", async () => {
+    const { emailPuts } = mockSystem();
+    const { user } = renderPage(<SystemPage />, { path: "/system", me: superMe });
+    const host = await screen.findByLabelText("SMTP host / server");
+    await user.clear(host);
+    await user.type(host, "mail.acme.example.com");
+    await user.click(screen.getByRole("button", { name: "Save email settings" }));
+
+    expect(await screen.findByText("Email server saved.")).toBeInTheDocument();
+    expect(emailPuts).toEqual([
+      {
+        smtp_host: "mail.acme.example.com",
+        smtp_port: 587,
+        smtp_username: "mailer",
+        smtp_from_email: "no-reply@example.com",
+        smtp_use_tls: true,
+      },
+    ]);
+  });
+
+  it("sends the test email to the super admin who asked, once changes are saved", async () => {
+    mockSystem();
+    const { user } = renderPage(<SystemPage />, { path: "/system", me: superMe });
+    const send = await screen.findByRole("button", { name: "Send a test email" });
+    expect(send).toHaveAccessibleDescription("Goes to you, super_admin@example.com.");
+
+    await user.type(screen.getByLabelText("SMTP host / server"), "x");
+    expect(send).toBeDisabled();
+    await user.click(within(send.closest("form")!).getByRole("button", { name: "Cancel" }));
+
+    await user.click(send);
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent("Test email sent to super_admin@example.com");
   });
 });

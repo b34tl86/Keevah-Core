@@ -46,3 +46,13 @@ describe("data retention events", () => {
     );
   });
 });
+
+describe("email events", () => {
+  it("say plainly when a call summary couldn't be emailed, and why", () => {
+    expect(eventLabel("call_logs.email_failed")).toBe("Couldn't email a call summary");
+    expect(
+      eventSummary(event("call_logs.email_failed", { to: "desk@acme.example.com", reason: "Authentication failed: 535" })),
+    ).toBe("To desk@acme.example.com: Authentication failed: 535");
+    expect(eventLabel("settings.email_settings_updated")).toBe("Changed the email server");
+  });
+});

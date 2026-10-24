@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/auth/auth";
 import { api } from "@/lib/api";
-import type { PbxTestResult, SmtpTestResult, Tenant, TenantCreate, TenantUpdate } from "@/types/api";
+import type { PbxTestDraft, PbxTestResult, SmtpTestResult, Tenant, TenantCreate, TenantUpdate } from "@/types/api";
 
 export const tenantKeys = {
   all: ["tenants"] as const,
@@ -26,7 +26,7 @@ export const tenantQuery = (id: number) =>
 export const tenantApi = {
   create: (body: TenantCreate) => api.post<Tenant>("/api/tenants", body),
   update: (id: number, body: TenantUpdate) => api.put<Tenant>(`/api/tenants/${id}`, body),
-  testPbx: (id: number) => api.post<PbxTestResult>(`/api/tenants/${id}/test-pbx`),
+  testPbx: (id: number, draft?: PbxTestDraft) => api.post<PbxTestResult>(`/api/tenants/${id}/test-pbx`, draft),
   testSmtp: (id: number) => api.post<SmtpTestResult>(`/api/tenants/${id}/test-smtp`),
 };
 

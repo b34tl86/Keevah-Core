@@ -12,11 +12,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { tenantApi, tenantKeys, tenantsQuery } from "@/features/tenants/api";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
-import type { Tenant, TenantUpdate } from "@/types/api";
+import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
 import { DepartmentsSection } from "./DepartmentsSection";
 import { HoursSection } from "./HoursSection";
-import { NotificationsSection } from "./NotificationsSection";
 import { OrganisationSection } from "./OrganisationSection";
+import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
@@ -49,11 +49,11 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   useUnsavedChangesGuard(isDirty);
 
   const pbxTest = useMutation({
-    mutationFn: () => tenantApi.testPbx(tenant.id),
+    mutationFn: (draft?: PbxTestDraft) => tenantApi.testPbx(tenant.id, draft),
     meta: { handlesErrors: true },
   });
 
-  const smtpTest = useMutation({
+  const emailTest = useMutation({
     mutationFn: () => tenantApi.testSmtp(tenant.id),
     meta: { handlesErrors: true },
   });
@@ -108,7 +108,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
       keepFocusOutOfSaveBar();
       form.reset(valuesFrom(updated)); // also clears the password field
       pbxTest.reset(); // an earlier result described the old settings
-      smtpTest.reset();
+      emailTest.reset();
       toast.success(SAVED_MESSAGE);
     } catch (error) {
       showSaveError(error, values);
@@ -146,7 +146,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <OrganisationSection form={form} tenant={tenant} isSuper={isSuper} />
           <PbxSection form={form} pbxTest={pbxTest} saving={save.isPending} />
           <ReceptionistSection form={form} />
-          <NotificationsSection form={form} tenant={tenant} smtpTest={smtpTest} saving={save.isPending} />
+          <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
           <HoursSection form={form} />
           <RetentionSection form={form} />

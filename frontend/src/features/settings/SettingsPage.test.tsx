@@ -31,7 +31,7 @@ function mockTenantApi({
   tenant?: Tenant;
   get?: () => Response;
   put?: (body: TenantUpdate) => Response;
-  testPbx?: () => Response;
+  testPbx?: (body?: unknown) => Response;
   testSmtp?: () => Response;
 } = {}) {
   const puts: TenantUpdate[] = [];
@@ -49,9 +49,10 @@ function mockTenantApi({
       const { ami_password: _password, ...changes } = body;
       return HttpResponse.json({ ...tenant, ...changes });
     }),
-    http.post("/api/tenants/:id/test-pbx", () =>
-      testPbx ? testPbx() : HttpResponse.json<PbxTestResult>({ ok: true, detail: "Pong" }),
-    ),
+    http.post("/api/tenants/:id/test-pbx", async ({ request }) => {
+      const body = await request.json().catch(() => null);
+      return testPbx ? testPbx(body) : HttpResponse.json<PbxTestResult>({ ok: true, detail: "Pong" });
+    }),
     http.post("/api/tenants/:id/test-smtp", () =>
       testSmtp ? testSmtp() : HttpResponse.json<SmtpTestResult>({ ok: true, detail: "SMTP connected" }),
     ),
@@ -172,14 +173,9 @@ describe("SettingsPage: saving", () => {
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
-      smtp_host: null,
-      smtp_port: null,
-      smtp_username: null,
-      smtp_from_email: null,
-      smtp_use_tls: true,
       department_extensions: { billing: "1001", support: "1002" },
     });
-    for (const key of ["name", "subdomain", "is_active", "ami_password", "smtp_password"])
+    for (const key of ["name", "subdomain", "is_active", "ami_password", "smtp_host", "smtp_password"])
       expect(puts[0]).not.toHaveProperty(key);
   });
 
@@ -272,6 +268,32 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ retention_days: null });
+  });
+
+  it("sends call summaries to the organisation's own address, for the calls it chooses", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    await user.type(await screen.findByLabelText("Send call summaries to"), "front-desk@acme.example.com");
+    await user.selectOptions(screen.getByLabelText("Which calls"), "Only calls that need a follow-up");
+    expect(screen.getByRole("button", { name: "Send a test email" })).toBeDisabled(); // not saved yet
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ notification_email: "front-desk@acme.example.com", email_trigger: "action_required" });
+  });
+
+  it("sends a test email to the saved address and says how it went", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ notification_email: "front-desk@acme.example.com" }),
+      testSmtp: () => HttpResponse.json<SmtpTestResult>({ ok: false, detail: "No email server is set up." }),
+    });
+    const { user } = renderSettings();
+
+    const send = await screen.findByRole("button", { name: "Send a test email" });
+    expect(send).toHaveAccessibleDescription("Goes to front-desk@acme.example.com.");
+    await user.click(send);
+    expect(await screen.findByText("The test email wasn't sent: No email server is set up.")).toBeInTheDocument();
   });
 
   it("refuses a day that closes before it opens", async () => {
@@ -493,24 +515,56 @@ describe("SettingsPage: organisation status", () => {
 });
 
 describe("SettingsPage: PBX connection test", () => {
-  it("is disabled while PBX fields have unsaved edits, and enabled when clean", async () => {
-    mockTenantApi();
+  it("allows testing saved connection when clean and draft edits when dirty", async () => {
+    let capturedBody: unknown = undefined;
+    mockTenantApi({
+      testPbx: (body) => {
+        capturedBody = body;
+        return HttpResponse.json({ ok: true, detail: "Pong" });
+      },
+    });
     const { user } = renderSettings();
 
-    const test = await screen.findByRole("button", { name: "Test saved connection" });
+    const test = await screen.findByRole("button", { name: "Test connection" });
     expect(test).toBeEnabled();
-    expect(test).toHaveAccessibleDescription("Tests the settings last saved, not unsaved edits.");
+    expect(test).toHaveAccessibleDescription("Tests the saved connection: AMI login and a ping.");
+
+    await user.click(test);
+    expect(capturedBody).toBeNull();
 
     await user.type(screen.getByLabelText("PBX host / IP"), "1");
-    expect(test).toBeDisabled();
-    expect(test).toHaveAccessibleDescription(/Save your changes first to test them\./);
+    expect(test).toBeEnabled();
+    expect(test).toHaveAccessibleDescription("Tests what you've typed, without saving it.");
+
+    await user.click(test);
+    expect(capturedBody).toMatchObject({
+      pbx_host: "10.0.0.51",
+      pbx_port: 5038,
+      ami_username: "aiuser",
+    });
 
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(test).toBeEnabled();
+    expect(test).toHaveAccessibleDescription("Tests the saved connection: AMI login and a ping.");
+  });
 
-    // Edits outside the PBX card don't block the test.
-    await user.type(screen.getByLabelText("Fallback extension"), "1");
-    expect(test).toBeEnabled();
+  it("validates draft fields before sending draft test request", async () => {
+    let called = false;
+    mockTenantApi({
+      testPbx: () => {
+        called = true;
+        return HttpResponse.json({ ok: true, detail: "Pong" });
+      },
+    });
+    const { user } = renderSettings();
+
+    const hostInput = await screen.findByLabelText("PBX host / IP");
+    await user.clear(hostInput);
+    const test = screen.getByRole("button", { name: "Test connection" });
+    await user.click(test);
+
+    expect(called).toBe(false);
+    expect(await screen.findByText("Enter the PBX host name or IP address.")).toBeInTheDocument();
   });
 
   it("announces success and failure results", async () => {
@@ -518,7 +572,7 @@ describe("SettingsPage: PBX connection test", () => {
     mockTenantApi({ testPbx: () => HttpResponse.json(result) });
     const { user } = renderSettings();
 
-    const test = await screen.findByRole("button", { name: "Test saved connection" });
+    const test = await screen.findByRole("button", { name: "Test connection" });
     await user.click(test);
     const ok = await screen.findByText("Connected — AMI login and ping succeeded.");
     expect(ok.closest("[role=status]")).toBeInTheDocument();
@@ -534,7 +588,7 @@ describe("SettingsPage: PBX connection test", () => {
     mockTenantApi({ testPbx: () => HttpResponse.json({ detail: "Rate limit exceeded" }, { status: 429 }) });
     const { user } = renderSettings();
 
-    await user.click(await screen.findByRole("button", { name: "Test saved connection" }));
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("Too many tests. Wait a minute and try again.")).toBeInTheDocument();
   });
 });
@@ -701,61 +755,3 @@ describe("SettingsPage: voice selection", () => {
   });
 });
 
-describe("SettingsPage: email notifications and SMTP", () => {
-  it("renders notification email and trigger options", async () => {
-    mockTenantApi({
-      tenant: makeTenant({
-        notification_email: "leads@acme.com",
-        email_trigger: "action_required",
-      }),
-    });
-    renderSettings();
-
-    const emailInput = await screen.findByLabelText("Call notification email");
-    expect(emailInput).toHaveValue("leads@acme.com");
-
-    const actionRadio = screen.getByRole("radio", { name: /Only follow-ups/i });
-    expect(actionRadio).toHaveAttribute("aria-checked", "true");
-
-    const allRadio = screen.getByRole("radio", { name: /All completed calls/i });
-    expect(allRadio).toHaveAttribute("aria-checked", "false");
-  });
-
-  it("updates notification settings and sends them in save payload", async () => {
-    const { puts } = mockTenantApi();
-    const { user } = renderSettings();
-
-    const emailInput = await screen.findByLabelText("Call notification email");
-    await user.type(emailInput, "alerts@acme.com");
-
-    const actionRadio = screen.getByRole("radio", { name: /Only follow-ups/i });
-    await user.click(actionRadio);
-
-    const smtpHost = screen.getByLabelText("SMTP host / server");
-    await user.type(smtpHost, "smtp.example.com");
-
-    await user.click(saveButton());
-    expect(await screen.findByText(SAVED)).toBeInTheDocument();
-    expect(puts).toHaveLength(1);
-    expect(puts[0]?.notification_email).toBe("alerts@acme.com");
-    expect(puts[0]?.email_trigger).toBe("action_required");
-    expect(puts[0]?.smtp_host).toBe("smtp.example.com");
-  });
-
-  it("runs the test SMTP connection check", async () => {
-    mockTenantApi({
-      tenant: makeTenant({
-        smtp_host: "smtp.example.com",
-        notification_email: "test@acme.com",
-      }),
-      testSmtp: () => HttpResponse.json({ ok: true, detail: "SMTP connected successfully" }),
-    });
-    const { user } = renderSettings();
-
-    const testBtn = await screen.findByRole("button", { name: "Test SMTP connection" });
-    expect(testBtn).toBeInTheDocument();
-    await user.click(testBtn);
-
-    expect(await screen.findByText("SMTP connected successfully")).toBeInTheDocument();
-  });
-});
