@@ -1,4 +1,18 @@
-import { elapsedSince, formatClock, formatDateTime, formatDuration, formatLocalTime, formatPercent, getLocalTimeZone, humanize, parseUtc } from "./format";
+import {
+  displayTimeZone,
+  elapsedSince,
+  formatCalendarDay,
+  formatClock,
+  formatDateTime,
+  formatDateTimeWithZone,
+  formatDuration,
+  formatPercent,
+  formatTime,
+  humanize,
+  parseUtc,
+  setDisplayTimeZone,
+  zoneLabel,
+} from "./format";
 import { safeNext, loginUrlFor } from "./safe-next";
 
 describe("parseUtc", () => {
@@ -42,17 +56,40 @@ describe("clock and elapsed time", () => {
   });
 });
 
+describe("the organisation's time zone", () => {
+  afterEach(() => setDisplayTimeZone("UTC"));
+
+  it("shows times in the organisation's zone, with its short name where a time stands alone", () => {
+    setDisplayTimeZone("Asia/Dubai");
+    expect(formatDateTime("2026-10-23T20:30:00")).toBe("24 Oct 2026, 00:30");
+    expect(formatTime("2026-10-23T20:30:00")).toBe("00:30");
+    expect(formatDateTimeWithZone("2026-10-23T20:30:00")).toBe("24 Oct 2026, 00:30 GST");
+    expect(zoneLabel()).toBe("GST");
+  });
+
+  it("names the zone as it was at that moment, summer time included", () => {
+    setDisplayTimeZone("Europe/London");
+    expect(formatDateTimeWithZone("2026-07-01T09:00:00")).toBe("01 Jul 2026, 10:00 BST");
+    expect(formatDateTimeWithZone("2026-12-01T09:00:00")).toBe("01 Dec 2026, 09:00 GMT");
+  });
+
+  it("falls back to UTC when there is no zone or the browser doesn't know it", () => {
+    setDisplayTimeZone("Mars/Olympus");
+    expect(displayTimeZone()).toBe("UTC");
+    setDisplayTimeZone(null);
+    expect(zoneLabel()).toBe("UTC");
+  });
+
+  it("shows a filter's calendar day as written, whatever the zone", () => {
+    setDisplayTimeZone("America/New_York");
+    expect(formatCalendarDay("2026-10-24")).toBe("24 Oct 2026");
+  });
+});
+
 describe("display helpers", () => {
   it("formats dates in UTC", () => {
     expect(formatDateTime("2026-10-23T09:05:00")).toBe("23 Oct 2026, 09:05");
     expect(formatDateTime(null)).toBe("—");
-  });
-  it("formats local time and extracts timezone", () => {
-    expect(formatLocalTime(null)).toBe("—");
-    expect(typeof formatLocalTime("2026-10-23T09:05:00")).toBe("string");
-    expect(formatLocalTime("2026-10-23T09:05:00")).toMatch(/^\d{2}:\d{2}$/);
-    expect(typeof getLocalTimeZone()).toBe("string");
-    expect(getLocalTimeZone().length).toBeGreaterThan(0);
   });
   it("humanizes identifiers", () => {
     expect(humanize("billing_dispute")).toBe("Billing dispute");

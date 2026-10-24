@@ -13,7 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTenantNames } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
-import { formatClock, formatDateTime, formatDuration, humanize } from "@/lib/format";
+import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
 import { isSuper } from "@/lib/roles";
 import type { CallLogDetail, TranscriptEntry } from "@/types/api";
 import { callLogQuery } from "./api";
@@ -140,7 +140,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   const actionItems = call.action_items?.filter((item) => item.trim()) ?? [];
 
   const meta: Array<{ label: string; value: ReactNode; mono?: boolean }> = [
-    { label: "Started", value: `${formatDateTime(call.started_at)} UTC`, mono: true },
+    { label: "Started", value: formatDateTimeWithZone(call.started_at), mono: true },
     { label: "Duration", value: formatDuration(call.duration_seconds), mono: true },
     ...(isSuper(user.role) ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
     { label: "Reference", value: call.reference_number || "—", mono: Boolean(call.reference_number) },

@@ -221,6 +221,24 @@ describe("SettingsPage: saving", () => {
     });
   });
 
+  it("moves the dashboard's clock to a new time zone once it is saved", async () => {
+    mockTenantApi();
+    let meRequests = 0;
+    server.use(
+      http.get("/auth/me", () => {
+        meRequests += 1;
+        return HttpResponse.json(makeMe("admin", { time_zone: "Asia/Dubai" }));
+      }),
+    );
+    const { user } = renderSettings();
+
+    await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    await waitFor(() => expect(meRequests).toBe(1));
+  });
+
   it("refuses a day that closes before it opens", async () => {
     const { puts } = mockTenantApi();
     const { user } = renderSettings();

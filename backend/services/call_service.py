@@ -1,13 +1,13 @@
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import HTTPException, status
 from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from backend.database import utcnow
 from backend.models import CallLog, Disposition, Transcript, User, UserRole
 from backend.schemas.call_log import CallLogIngest
+from backend.services import local_time
 
 
 @dataclass
@@ -54,10 +54,11 @@ def scoped_query(user: User, filters: CallLogFilters) -> Select:
         ))
     if filters.disposition:
         query = query.where(CallLog.disposition == filters.disposition)
-    if filters.date_from:
-        query = query.where(CallLog.started_at >= filters.date_from)
-    if filters.date_to:
-        query = query.where(CallLog.started_at < filters.date_to + timedelta(days=1))
+    start, end = local_time.day_bounds(filters.date_from, filters.date_to, local_time.user_zone(user))
+    if start:
+        query = query.where(CallLog.started_at >= start)
+    if end:
+        query = query.where(CallLog.started_at < end)
     return query
 
 
@@ -73,7 +74,7 @@ def list_call_logs(
 
 
 def compute_metrics(db: Session, user: User, active_calls: int, tenant_id: int | None = None) -> dict:
-    today = utcnow().date()
+    today = local_time.today(local_time.user_zone(user))
     todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).subquery()
     total, avg_duration, transferred = db.execute(select(
         func.count(),

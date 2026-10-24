@@ -25,7 +25,7 @@ from backend.schemas.auth import (
     MeResponse,
     SessionOut,
 )
-from backend.services import audit_service, session_service
+from backend.services import audit_service, local_time, session_service
 from backend.services.auth_service import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
@@ -210,4 +210,5 @@ def me(user: User = Depends(get_current_user)):
         role=user.role.value,
         tenant_id=user.tenant_id,
         tenant_name=user.tenant.name if user.tenant is not None else None,
+        time_zone=local_time.zone_name(user),
     )

@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
-import { formatDateTime, formatDuration, humanize, pluralize } from "@/lib/format";
+import { formatDateTime, formatDuration, humanize, pluralize, zoneLabel } from "@/lib/format";
 import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLog } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
@@ -125,7 +125,7 @@ export function CallLogsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Call logs"
-        description="Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in UTC."
+        description={`Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in ${zoneLabel()}.`}
         actions={
           isAdmin(user.role) ? (
             <Button variant="outline" asChild>

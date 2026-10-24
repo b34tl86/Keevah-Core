@@ -14,6 +14,16 @@ const section = (dialog: HTMLElement, title: string) =>
   within(dialog).getByRole("heading", { level: 3, name: title }).parentElement!;
 
 describe("CallDetailRoute", () => {
+  it("shows times in the organisation's own time zone", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", makeMe("admin", { time_zone: "Asia/Dubai" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Started").nextElementSibling).toHaveTextContent("23 Oct 2026, 14:02 GST");
+    expect(screen.getByText(/Times are in GST\./)).toBeInTheDocument();
+  });
+
   it("opens from a deep link, with the list loading behind it", async () => {
     const listRequests = mockCallLogList();
     const detailIds = mockCallLogDetail();

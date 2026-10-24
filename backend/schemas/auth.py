@@ -55,3 +55,4 @@ class MeResponse(BaseModel):
     role: str
     tenant_id: int | None
     tenant_name: str | None
+    time_zone: str  # dates and times on the dashboard are shown in this zone

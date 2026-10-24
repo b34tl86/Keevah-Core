@@ -1,5 +1,5 @@
 """Read-only audit log. There is deliberately no endpoint that edits or deletes an event."""
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import AuditEvent, User, UserRole
 from backend.schemas.audit import AuditEventOut, AuditEventPage
+from backend.services import local_time
 
 router = APIRouter(prefix="/api/audit-events", tags=["audit"])
 
@@ -49,10 +50,11 @@ def list_events(
         needle = actor.lower()
         query = query.where(func.lower(AuditEvent.actor_email).contains(needle, autoescape=True)
                             | func.lower(AuditEvent.subject).contains(needle, autoescape=True))
-    if date_from:
-        query = query.where(AuditEvent.created_at >= datetime.combine(date_from, time.min))
-    if date_to:
-        query = query.where(AuditEvent.created_at < datetime.combine(date_to + timedelta(days=1), time.min))
+    start, end = local_time.day_bounds(date_from, date_to, local_time.user_zone(user))
+    if start:
+        query = query.where(AuditEvent.created_at >= start)
+    if end:
+        query = query.where(AuditEvent.created_at < end)
 
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(AuditEvent.id.desc()).offset((page - 1) * page_size).limit(page_size))

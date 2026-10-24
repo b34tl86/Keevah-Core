@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
+import { setDisplayTimeZone } from "@/lib/format";
 import { onSessionExpired, sessionFlag } from "@/lib/session";
 import type { Me } from "@/types/api";
 
@@ -34,6 +35,8 @@ async function fetchMe(): Promise<Me | null> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const me = useQuery({ queryKey: ME_KEY, queryFn: fetchMe, staleTime: Infinity, gcTime: Infinity });
+  // Set during render, not in an effect, so the first page already shows the organisation's times.
+  setDisplayTimeZone(me.data?.time_zone);
 
   const clearSession = useCallback(() => {
     queryClient.setQueryData(ME_KEY, null);
