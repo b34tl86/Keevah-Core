@@ -7,6 +7,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **A new look** for the whole dashboard: a charcoal sign-panel sidebar with a yellow "you are here"
+  bar, board-style tables with a near-black header strip, Fira Sans with tabular figures, light and
+  dark themes (every text colour pair meets WCAG AA in both). The sign-in page carries the same panel.
+- **The board of every organisation** is the super admin's first screen: each organisation's local
+  time, open or closed (and when it reopens), today's calls on a 24-hour strip, calls and last call,
+  plus a platform strip and a "Needs attention" list linking to the fix. Changed values roll in
+  place. `GET /api/board` serves it. Each organisation also has its own page (`/organisations/<id>`),
+  which is client staff's home.
+- **One Settings area** with its own menu: pick any organisation, then its reception settings and
+  its users; the platform's organisations, email server, AI models and sign-in security; and My
+  account. Old addresses (`/tenants`, `/users`, `/settings?tenant_id=`) redirect.
+- **Call handling per organisation** (Settings → Reception settings → Call handling): how long an
+  agent's phone rings on a transfer (25 s), the longest call (30 min), and the silent-caller check-in
+  and hang-up (15 s, 30 s). Sent with each call; no telephony restart.
+- **AI models in the app** (Settings → AI models): the Gemini live, summary and backup summary
+  models, with a "Check these models" button. Applies from the next call; the `.env` values are the
+  defaults. The API key stays in `.env`.
+- **Password rules and sign-in lengths** (Settings → Sign-in security): minimum length (8 to 64),
+  whether a character mix is required, how long a device stays signed in (7 days) and how often the
+  sign-in renews (15 min). `GET /auth/password-rules` tells forms the current rules.
 - **Ten voices**, five female and five male, each with Google's own description. Press play in
   Reception settings to hear a sample in that voice; samples are made once and kept in
   `data/voice_previews/`.
@@ -26,11 +46,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   finishing meanwhile can still be saved, and records each deletion in the audit log ("Deleted old
   calls", by System). The audit log itself is kept. Saving a shorter period shows a warning first.
 - New dependency `tzdata`, for time zones on systems without a zone database (such as Windows).
-- **Email server on the System page.** Super admins set the mail server once, for every organisation,
+- **Email server in Settings.** Super admins set the mail server once, for every organisation,
   and send themselves a test email. Until one is saved, the `SMTP_*` values in `.env` are used.
 - **Failed call-summary emails are no longer silent.** Each one, including "no email server is set
   up", is recorded in the organisation's audit log ("Couldn't email a call summary", with the
-  reason), and the System page has a "Call summary emails (24 h)" check.
+  reason), and System health has a "Call summary emails (24 h)" check.
 - **Test the PBX connection before saving.** "Test connection" tries what's typed in the form; the
   saved settings are used when nothing has changed.
 - **Long calls survive Gemini closing the connection.** Gemini Live ends every connection after about
@@ -44,10 +64,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Silent callers.** After 15 seconds of silence the AI asks whether the caller is still there; after
   30 more it says goodbye and ends the call.
 - **Why each call ended** is stored with the call (`end_reason`) and shown in the call details ("How
-  it ended"). The System page has an "AI problems (24 h)" check counting calls that couldn't reach
+  it ended"). System health has an "AI problems (24 h)" check counting calls that couldn't reach
   the AI or lost it.
 
 ### Changed
+- The System page is now **System health** only; its sign-in security and email settings moved to
+  Settings. The overview's stat tiles became the organisation's board band.
+- New passwords are checked against the live rules by the API (a 422 on the password field), not by
+  fixed request validation.
 - **Production refuses the example secrets.** With `ENVIRONMENT=production` the backend won't start
   while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start
   with `change-me`, or `SUPER_ADMIN_PASSWORD` is the one published in `.env.example`; development logs

@@ -4,6 +4,7 @@ import type { RouteObject } from "react-router";
 import { toast } from "sonner";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
+import type { BoardRow } from "@/features/board/api";
 import type { Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
 import { SettingsHome, SettingsLayout } from "./SettingsLayout";
 import { SettingsPage } from "./SettingsPage";
@@ -134,6 +135,26 @@ describe("SettingsPage: which organisation", () => {
     const { user, router } = renderSettings({ me: makeMe("super_admin") });
     await screen.findByRole("heading", { level: 1, name: "Acme Corp" });
     await user.selectOptions(screen.getAllByLabelText("Organisation")[0]!, "Globex");
+    expect(router.state.location.search).toBe("?tenant_id=9");
+  });
+
+  it("names the chosen organisation once, on its plate, and offers only the others to switch to", async () => {
+    mockTenantApi();
+    const acme: BoardRow = {
+      id: 7, name: "Acme Corp", is_active: true, receptionist_name: "Sarah", ai_voice: "Kore", time_zone: "Asia/Dubai",
+      open: true, hours_set: false, reopens: null, hours_today: [], calls_today: 0, call_times_today: [],
+      last_call_at: null, live_calls: 0, ai_problems_24h: 0, failed_emails_24h: 0,
+    };
+    server.use(
+      http.get("/api/tenants", () => HttpResponse.json([makeTenant(), makeTenant({ id: 9, name: "Globex" })])),
+      http.get("/api/board", () => HttpResponse.json({ generated_at: "2026-10-24T18:00:00", organisations: [acme] })),
+    );
+    const { user, router } = renderSettings({ me: makeMe("super_admin") });
+
+    const [switcher] = await screen.findAllByRole("combobox", { name: "Switch organisation" });
+    expect(screen.getAllByText("Sarah · Kore voice · Dubai").length).toBeGreaterThan(0);
+    expect(within(switcher!).queryByRole("option", { name: "Acme Corp" })).not.toBeInTheDocument();
+    await user.selectOptions(switcher!, "Globex");
     expect(router.state.location.search).toBe("?tenant_id=9");
   });
 

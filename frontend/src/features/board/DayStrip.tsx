@@ -47,7 +47,7 @@ export function DayStrip({
           <span
             key={`${from}-${to}`}
             aria-hidden="true"
-            className={cn("absolute inset-y-0", hoursSet ? "bg-tone-success-bg" : "bg-tone-success-bg/60")}
+            className={cn("absolute inset-y-0", hoursSet ? "bg-strip-open" : "bg-strip-open/55")}
             style={{ left: pct(minutesOf(from)), width: pct(minutesOf(to) - minutesOf(from)) }}
           />
         ))}
@@ -55,7 +55,7 @@ export function DayStrip({
           <span
             key={i}
             aria-hidden="true"
-            className="absolute inset-y-[4px] w-[2px] rounded-full bg-foreground/55"
+            className="absolute inset-y-0 w-[2px] bg-foreground"
             style={{ left: pct(minutesInZone(zone, at)) }}
           />
         ))}

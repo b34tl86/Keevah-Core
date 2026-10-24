@@ -1,6 +1,6 @@
 import { formatDuration } from "@/lib/format";
 
-const FULL = 10 * 60; // ten minutes fills the bar; longer calls run to the end
+const FULL = 3 * 60; // most calls are under three minutes; that fills the bar and longer calls run to the end
 
 /** A call's length drawn to scale beside its figure, so long calls stand out before the numbers are read. */
 export function DurationBar({ seconds }: { seconds: number | null | undefined }) {

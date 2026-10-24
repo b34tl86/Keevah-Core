@@ -5,6 +5,8 @@ import { Link, Outlet, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
+import { boardQuery, type BoardRow } from "@/features/board/api";
+import { OrgPlate } from "@/features/board/parts";
 import { DispositionBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -200,6 +202,8 @@ function CallLogTable({
   linkSearch?: string;
   busy?: boolean;
 }) {
+  const board = useQuery({ ...boardQuery(), enabled: showOrg });
+  const organisations = new Map((board.data?.organisations ?? []).map((r) => [r.id, r]));
   const loading = rows === undefined;
   return (
     <Table
@@ -272,6 +276,7 @@ function CallLogTable({
               key={log.id}
               log={log}
               showOrg={showOrg}
+              org={organisations.get(log.tenant_id)}
               orgName={tenantNames?.get(log.tenant_id)}
               active={activeId === String(log.id)}
               linkSearch={linkSearch}
@@ -286,12 +291,15 @@ function CallLogTable({
 function CallLogRow({
   log,
   showOrg,
+  org,
   orgName,
   active,
   linkSearch,
 }: {
   log: CallLog;
   showOrg: boolean;
+  /** The organisation's board row, for its identity plate. */
+  org?: BoardRow;
   orgName?: string;
   active: boolean;
   linkSearch: string;
@@ -317,7 +325,11 @@ function CallLogRow({
         </Link>
         {sub && <span className="block truncate text-xs text-muted-foreground">{sub}</span>}
       </TableCell>
-      {showOrg && <TableCell className={cn(COL.org, "text-muted-foreground")}>{orgName ?? "—"}</TableCell>}
+      {showOrg && (
+        <TableCell className={cn(COL.org, "max-w-48")}>
+          <OrgPlate row={org} fallbackName={orgName} />
+        </TableCell>
+      )}
       <TableCell className={cn(COL.lgOnly, "font-mono text-xs")}>{log.reference_number || "—"}</TableCell>
       <TableCell className={cn(COL.lgOnly, "max-w-48 truncate")}>{humanize(log.intent_detected)}</TableCell>
       <TableCell>

@@ -126,3 +126,16 @@ export function LastCall({ row }: { row: BoardRow }) {
     </time>
   );
 }
+
+/** The identity plate at table scale, for lists outside the board (call logs): name, then who and where. */
+export function OrgPlate({ row, fallbackName }: { row?: BoardRow; fallbackName?: string }) {
+  if (!row) return <span className="text-muted-foreground">{fallbackName ?? "—"}</span>;
+  return (
+    <span className="grid min-w-0">
+      <span className="truncate font-semibold text-foreground">{row.name}</span>
+      <span className="truncate text-xs text-muted-foreground">
+        {[row.receptionist_name, cityOf(row.time_zone)].filter(Boolean).join(" · ")}
+      </span>
+    </span>
+  );
+}

@@ -155,7 +155,7 @@ def check_email(db: Session) -> Check:
         return Check(name, label, "warning", f"{emails} couldn't be sent in the last 24 hours; see the audit log")
     waiting = db.scalar(select(func.count(Tenant.id)).where(Tenant.notification_email.is_not(None)))
     if not waiting:
-        return Check(name, label, "ok", "Not in use: no organisation has a summary recipient")
+        return Check(name, label, "not_configured", "Not in use: no organisation has a summary recipient")
     if resolve_smtp_config(db) is None:
         orgs = f"{waiting} organisation{'s' if waiting != 1 else ''}"
         return Check(name, label, "warning", f"{orgs} want call summaries, but no email server is set up")

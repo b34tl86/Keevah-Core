@@ -95,11 +95,12 @@ python -m scripts.seed_db
 
 `run.sh` builds the dashboard into `frontend/dist` (`npm ci && npm run build`) whenever it's missing or older than its sources, so the first start takes a minute. To build by hand: `cd frontend && npm ci && npm run build`.
 
-Open <http://127.0.0.1:8000>, sign in as the super-admin, then:
+Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is the board of every organisation: its local time, open or closed, today's calls on a 24-hour strip, and what needs attention. Everything you can change is under **Settings**:
 
-1. **Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
-2. **Reception settings** for the organisation. Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login. You can also pick one of ten voices (press play to hear a sample), name the receptionist, choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept. Super admins set up the email server once, on the **System** page.
-3. **Users → Add user.** Create the organisation's admin and any viewers.
+1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
+2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
+3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
+4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
 
@@ -190,8 +191,8 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | Variable | Purpose |
 |---|---|
 | `GEMINI_API_KEY` | Google Gemini API key |
-| `GEMINI_LIVE_MODEL` | Live (voice) model (default `gemini-3.8-live`). Google retires models: after setting up, run **System → Check Gemini models** in the dashboard. |
-| `GEMINI_SUMMARY_MODEL` | Model for post-call summaries (default `gemini-3.5-flash`) |
+| `GEMINI_LIVE_MODEL` | Live (voice) model (default `gemini-3.8-live`). Used until a super admin saves models in **Settings → AI models**, which applies from the next call. Google retires models: press **Check these models** there after setting up. |
+| `GEMINI_SUMMARY_MODEL` | Model for post-call summaries (default `gemini-3.5-flash`); also changeable in Settings → AI models |
 | `GEMINI_SUMMARY_FALLBACK_MODEL` | Tried when the summary model is busy, retired or slow (default `gemini-3.1-flash-lite`; empty retries the main model). If both fail, the call is stored without a summary. |
 | `JWT_SECRET_KEY` | ≥ 32 random characters; signs session tokens |
 | `DB_ENCRYPT_KEY` | Fernet key for transcripts, summaries, action items, voicemail text and PBX passwords |
@@ -205,7 +206,7 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
-| `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional email server for call-summary emails, used until a super admin saves one on the System page. |
+| `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional email server for call-summary emails, used until a super admin saves one in Settings → Email server. |
 
 With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key.
 
@@ -219,18 +220,18 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
 | Export call logs to CSV | ✓ | ✓ | |
 | Audit log | ✓ (all) | ✓ (own) | |
-| System page: email server, sign-in lockout policy | ✓ | | |
+| Platform settings: organisations, email server, AI models, sign-in security; System health | ✓ | | |
 
 ## Security model
 
-- **Sessions:** JWT access token (15 min) and refresh token (7 days, scoped to `/auth`), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. Changing a password or deactivating a user ends every session immediately. The live dashboard stream re-checks the session every 15 seconds.
+- **Sessions:** JWT access token (15 min by default) and refresh token (7 days by default, scoped to `/auth`; both set in Settings → Sign-in security), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. Changing a password or deactivating a user ends every session immediately. The live dashboard stream re-checks the session every 15 seconds.
 - **CSRF:** double-submit cookie. Every POST, PUT or DELETE must send an `X-CSRF-Token` header that matches the `csrf_token` cookie.
 - **Rate limits:** login 5/min, refresh 10/min, PBX connection test 10/min, everything else 200/min per client IP. Limited responses return `429` with `Retry-After`.
-- **Passwords:** bcrypt with cost 12. At least 12 characters with mixed case, a digit and a symbol. Login responses don't reveal whether an email exists.
+- **Passwords:** bcrypt with cost 12. By default at least 12 characters with mixed case, a digit and a symbol; super admins can change the length (8 to 64) and drop the mix rule for passphrases in Settings → Sign-in security. New passwords are checked against the current rules wherever they're set. Login responses don't reveal whether an email exists.
 - **Input validation:** Pydantic v2 strict models that reject unknown fields. Extensions are digits only, because they become Asterisk dial targets. The AGI and AMI layers refuse line breaks or quote characters in values.
 - **Data at rest:** transcripts, AI summaries, action items, voicemail messages and PBX passwords are Fernet-encrypted in SQLite. Foreign keys are enforced and WAL mode is on.
 - **Data retention:** each organisation can have call history deleted after 30 days to 7 years (Reception settings → Data retention; the default keeps everything; the API accepts any period from 7 to 3650 days). An hourly job in the backend deletes older calls with their transcripts and summaries, and records each deletion in the audit log. The audit log itself is kept.
-- **Audit log:** sign-ins (including failed and blocked ones), user and organisation changes, exports and retention deletions are recorded with who, when and from where. Entries can't be edited or deleted, and secrets never appear in them. After 10 wrong passwords in 15 minutes an account is locked for a while; super admins can change both numbers on the System page.
+- **Audit log:** sign-ins (including failed and blocked ones), user and organisation changes, exports and retention deletions are recorded with who, when and from where. Entries can't be edited or deleted, and secrets never appear in them. After 10 wrong passwords in 15 minutes an account is locked for a while; super admins can change both numbers in Settings → Sign-in security.
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
 - **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas.
 - **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
@@ -334,7 +335,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
 | Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
 | Calls are cut off when the telephony service restarts | Update the `[from-<tenant>]` contexts from `extensions.conf.example` (see *Connecting a PBX*). |
-| Call-summary emails don't arrive | The System page's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check the email server on the System page and send yourself a test. |
+| Call-summary emails don't arrive | The board's "Needs attention" list, System health's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check Settings → Email server and send yourself a test. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
 
