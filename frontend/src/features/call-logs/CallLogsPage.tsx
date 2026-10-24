@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Link, Outlet, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
+import { DurationBar } from "@/components/common/DurationBar";
 import { DispositionBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -14,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
-import { formatDateTime, formatDuration, humanize, pluralize, zoneLabel } from "@/lib/format";
+import { formatDateTime, humanize, pluralize, zoneLabel } from "@/lib/format";
 import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLog } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
@@ -302,7 +303,7 @@ function CallLogRow({
       data-state={active ? "selected" : undefined}
       className="relative focus-within:bg-muted/50"
     >
-      <TableCell className={cn(COL.first, "font-mono text-muted-foreground tabular-nums")}>
+      <TableCell className={cn(COL.first, "text-muted-foreground tabular-nums")}>
         {formatDateTime(log.started_at)}
       </TableCell>
       <TableCell className="max-w-64">
@@ -322,18 +323,18 @@ function CallLogRow({
       <TableCell>
         <DispositionBadge value={log.disposition} />
       </TableCell>
-      <TableCell className="font-mono tabular-nums">
+      <TableCell className="tabular-nums">
         {log.transferred_to_extension ? (
           <>
             {log.transferred_to_extension}
-            {log.transfer_warm && <span className="ml-1 font-sans text-xs text-muted-foreground">(warm)</span>}
+            {log.transfer_warm && <span className="ml-1 text-xs text-muted-foreground">(warm)</span>}
           </>
         ) : (
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className={cn(COL.last, "font-mono text-muted-foreground tabular-nums")}>
-        {formatDuration(log.duration_seconds)}
+      <TableCell className={cn(COL.last, "text-right text-muted-foreground")}>
+        <DurationBar seconds={log.duration_seconds} />
       </TableCell>
     </TableRow>
   );

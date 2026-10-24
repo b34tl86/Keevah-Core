@@ -89,7 +89,7 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
       toast.success("Organisation created. Add its departments next.");
       void queryClient.invalidateQueries({ queryKey: tenantKeys.all });
       onDone();
-      navigate(`/settings?tenant_id=${tenant.id}`);
+      navigate(`/settings/reception?tenant_id=${tenant.id}`);
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {

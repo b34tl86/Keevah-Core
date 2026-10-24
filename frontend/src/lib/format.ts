@@ -113,3 +113,52 @@ export function formatPercent(ratio: number | null | undefined): string {
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
+
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+function zoneFormatter(zone: string): Intl.DateTimeFormat {
+  let f = zoneFormatters.get(zone);
+  if (!f) {
+    try {
+      f = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" });
+    } catch {
+      f = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" });
+    }
+    zoneFormatters.set(zone, f);
+  }
+  return f;
+}
+
+/** An organisation's own clock: "22:14" and its zone's short name ("GST"), for a moment in UTC. */
+export function clockIn(zone: string, at: Date | number): { time: string; zone: string } {
+  const parts = zoneFormatter(zone).formatToParts(at);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return { time: `${get("hour")}:${get("minute")}`, zone: get("timeZoneName") };
+}
+
+/** Minutes past local midnight in `zone` (0–1439), for placing a moment on a 24-hour strip. */
+export function minutesInZone(zone: string, at: Date | number): number {
+  const { time } = clockIn(zone, at);
+  const [h, m] = time.split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+}
+
+/** "09:00" → 540. */
+export const minutesOf = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
+
+const dayLineFormatters = new Map<string, Intl.DateTimeFormat>();
+/** "Sat 24 Oct" in `zone`. */
+export function dayLineIn(zone: string, at: Date | number): string {
+  let f = dayLineFormatters.get(zone);
+  if (!f) {
+    try {
+      f = new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short" });
+    } catch {
+      f = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+    }
+    dayLineFormatters.set(zone, f);
+  }
+  return f.format(at).replace(",", "");
+}

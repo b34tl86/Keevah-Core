@@ -44,6 +44,9 @@ const TEXT_PAIRS: Array<[string, string]> = [
   ["sidebar-foreground", "sidebar"],
   ["sidebar-accent-foreground", "sidebar-accent"],
   ["sidebar-primary-foreground", "sidebar-primary"],
+  ["sidebar-muted-foreground", "sidebar"],
+  ["sidebar-accent-foreground", "sidebar"],
+  ["board-head-foreground", "board-head"],
   ...["success", "info", "warning", "danger", "violet", "indigo", "neutral"].map(
     (t) => [`tone-${t}-fg`, `tone-${t}-bg`] as [string, string],
   ),
@@ -54,6 +57,8 @@ const UI_PAIRS: Array<[string, string]> = [
   ["input", "background"],
   ["ring", "background"],
   ["ring", "card"],
+  ["wayfinding", "sidebar"], // the "you are here" bar on the sign panel
+  ["sidebar-ring", "sidebar"],
 ];
 
 describe.each([":root", ".dark"] as const)("design tokens %s", (selector) => {

@@ -35,7 +35,7 @@ export function NotificationsSection({
     <SettingsSection
       id="notifications"
       title="Email notifications"
-      description="When a call ends, email its summary, action items and transcript. A super admin sets up the email server on the System page."
+      description="When a call ends, email its summary, action items and transcript. The email server itself is set up once, by a super admin, in Settings."
     >
       <FieldGroup>
         <Field data-invalid={!!errors.notification_email}>

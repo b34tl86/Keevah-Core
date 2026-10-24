@@ -54,10 +54,18 @@ export interface SmtpTestResult {
 
 export type ExternalCheck = "gemini" | "asterisk";
 
+/** GET/PUT /api/system/ai-models: the Gemini models every call uses. Saving replaces all three. */
+export interface AiModels {
+  live_model: string;
+  summary_model: string;
+  summary_fallback_model: string | null;
+}
+
 export const systemKeys = {
   status: ["system", "status"] as const,
   policy: ["system", "security-policy"] as const,
   emailSettings: ["system", "email-settings"] as const,
+  aiModels: ["system", "ai-models"] as const,
 };
 
 /** Super admins only. Local checks run on every load, so the page never shows a stale "OK". */
@@ -80,6 +88,12 @@ export const emailSettingsQuery = () =>
     queryFn: ({ signal }) => api.get<SystemEmailSettings>("/api/system/email-settings", undefined, signal),
   });
 
+export const aiModelsQuery = () =>
+  queryOptions({
+    queryKey: systemKeys.aiModels,
+    queryFn: ({ signal }) => api.get<AiModels>("/api/system/ai-models", undefined, signal),
+  });
+
 export const systemApi = {
   /** Calls an outside service (seconds, uses quota), so it only runs when asked. */
   runCheck: (target: ExternalCheck) => api.post<{ checks: HealthCheck[] }>(`/api/system/checks/${target}`),
@@ -87,4 +101,5 @@ export const systemApi = {
   saveEmailSettings: (body: SystemEmailSettingsUpdate) =>
     api.put<SystemEmailSettings>("/api/system/email-settings", body),
   testSmtp: () => api.post<SmtpTestResult>("/api/system/test-smtp"),
+  saveAiModels: (body: AiModels) => api.put<AiModels>("/api/system/ai-models", body),
 };

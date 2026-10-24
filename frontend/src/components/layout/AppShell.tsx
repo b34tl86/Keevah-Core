@@ -4,6 +4,8 @@ import { Outlet, useLocation } from "react-router";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
+import { useNow } from "@/hooks/use-now";
+import { clockIn, dayLineIn } from "@/lib/format";
 import { msSinceLastRefresh, refreshSession } from "@/lib/session";
 import { AppSidebar } from "./AppSidebar";
 import { ThemeMenu, UserMenu } from "./HeaderMenus";
@@ -56,6 +58,19 @@ function OrgName() {
   );
 }
 
+/** The signed-in user's own clock (the organisation's zone; UTC for super admins). */
+function HeaderClock() {
+  const user = useUser();
+  const now = useNow();
+  const zone = user.time_zone || "UTC";
+  const { time, zone: short } = clockIn(zone, now);
+  return (
+    <p className="mr-3 hidden text-sm text-muted-foreground tabular-nums sm:block">
+      {dayLineIn(zone, now)} · <time className="font-semibold text-foreground">{time}</time> {short}
+    </p>
+  );
+}
+
 function ShellContent() {
   const mainRef = useRef<HTMLElement>(null);
   useRouteChangeEffects(mainRef);
@@ -63,11 +78,12 @@ function ShellContent() {
 
   return (
     <SidebarInset>
-      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:px-4">
+      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4">
         <SidebarTrigger aria-label="Toggle navigation" />
         <Separator orientation="vertical" className="mr-1 h-4" />
         <OrgName />
         <div className="ml-auto flex items-center gap-1">
+          <HeaderClock />
           <ThemeMenu />
           <UserMenu />
         </div>

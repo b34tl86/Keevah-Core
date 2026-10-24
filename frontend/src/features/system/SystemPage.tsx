@@ -1,35 +1,16 @@
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleCheckIcon, CircleDashedIcon, CircleXIcon, RefreshCwIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "sonner";
-import { z } from "zod";
 import { cn } from "cn";
 import { ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Section } from "@/components/common/Section";
-import { ErrorState, FormError } from "@/components/common/states";
+import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { applyFieldErrors } from "@/features/users/form-errors";
-import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
-import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
+import { errorMessage } from "@/lib/errors";
 import type { Tone } from "@/lib/status";
-import { EmailSettingsSection } from "./EmailSettingsSection";
-import {
-  securityPolicyQuery,
-  systemApi,
-  systemKeys,
-  systemStatusQuery,
-  type CheckStatus,
-  type ExternalCheck,
-  type HealthCheck,
-  type SecurityPolicy,
-} from "./api";
+import { systemApi, systemStatusQuery, type CheckStatus, type ExternalCheck, type HealthCheck } from "./api";
 
 const STATUS: Record<CheckStatus, { label: string; tone: Tone; icon: LucideIcon; iconClass: string }> = {
   ok: { label: "OK", tone: "success", icon: CircleCheckIcon, iconClass: "text-tone-success-fg" },
@@ -40,14 +21,12 @@ const STATUS: Record<CheckStatus, { label: string; tone: Tone; icon: LucideIcon;
 
 export function SystemPage() {
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="max-w-4xl space-y-6">
       <PageHeader
-        title="System"
-        description="Health, version and platform-wide settings. Only super admins can see this page."
+        title="System health"
+        description="Is everything under the organisations working: the database, the telephony service, the AI, email. Platform settings are in Settings."
       />
       <HealthSection />
-      <SecuritySection />
-      <EmailSettingsSection />
     </div>
   );
 }
@@ -175,128 +154,3 @@ function ExternalCheckPanel({ target, label }: { target: ExternalCheck; label: s
 }
 
 // Number inputs hold text; validate it as text (like the PBX port in Reception settings), then convert.
-const wholeNumber = (min: number, max: number, rangeMessage: string) =>
-  z
-    .string()
-    .trim()
-    .min(1, "Enter a number.")
-    .refine((v) => /^\d+$/.test(v), "Use a whole number.")
-    .refine((v) => Number(v) >= min && Number(v) <= max, rangeMessage);
-const policySchema = z.object({
-  lockout_threshold: wholeNumber(3, 50, "Use a number from 3 to 50."),
-  lockout_minutes: wholeNumber(1, 1440, "Use a number from 1 to 1440 (24 hours)."),
-});
-type PolicyInput = z.infer<typeof policySchema>;
-const POLICY_FIELDS = ["lockout_threshold", "lockout_minutes"] as const;
-const toInput = (p: SecurityPolicy): PolicyInput => ({
-  lockout_threshold: String(p.lockout_threshold),
-  lockout_minutes: String(p.lockout_minutes),
-});
-
-function SecuritySection() {
-  const policy = useQuery(securityPolicyQuery());
-  return (
-    <Section
-      id="security"
-      title="Sign-in security"
-      description="Locks an account after repeated wrong passwords, on top of the per-address limit of 5 attempts a minute."
-    >
-      {policy.isError ? (
-        <ErrorState error={policy.error} title="Couldn't load the policy" onRetry={() => void policy.refetch()} />
-      ) : policy.isPending ? (
-        <Skeleton className="h-32" aria-hidden="true" />
-      ) : (
-        <PolicyForm saved={policy.data} />
-      )}
-    </Section>
-  );
-}
-
-function PolicyForm({ saved }: { saved: SecurityPolicy }) {
-  const id = useId();
-  const queryClient = useQueryClient();
-  const [formError, setFormError] = useState<string | null>(null);
-  const form = useForm<PolicyInput>({
-    resolver: zodResolver(policySchema),
-    mode: "onTouched",
-    defaultValues: toInput(saved),
-  });
-  const { errors, isDirty } = form.formState;
-  useUnsavedChangesGuard(isDirty);
-  useEffect(() => form.reset(toInput(saved)), [form, saved]);
-
-  const save = useMutation({
-    mutationFn: systemApi.savePolicy,
-    meta: { handlesErrors: true },
-    onSuccess: (updated) => {
-      queryClient.setQueryData(systemKeys.policy, updated);
-      form.reset(toInput(updated));
-      toast.success("Sign-in security saved. It applies from the next sign-in attempt.");
-    },
-    onError: (error) => {
-      setFormError(
-        isStatus(error, 422) ? applyFieldErrors(form, (error as ApiError).fieldErrors, POLICY_FIELDS) : errorMessage(error),
-      );
-    },
-  });
-  const onSubmit = form.handleSubmit((values) => {
-    setFormError(null);
-    // The policy is saved whole; fields this form doesn't show keep their saved values.
-    save.mutate({ ...saved, lockout_threshold: Number(values.lockout_threshold), lockout_minutes: Number(values.lockout_minutes) });
-  });
-
-  return (
-    <form onSubmit={onSubmit} noValidate className="grid gap-4">
-      <FormError message={formError} />
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
-        <Field data-invalid={!!errors.lockout_threshold}>
-          <FieldLabel htmlFor={`${id}-threshold`}>Wrong passwords before locking</FieldLabel>
-          <Input
-            id={`${id}-threshold`}
-            type="number"
-            inputMode="numeric"
-            min={3}
-            max={50}
-            className="max-w-32 tabular-nums"
-            aria-invalid={!!errors.lockout_threshold}
-            aria-describedby={`${id}-threshold-hint${errors.lockout_threshold ? ` ${id}-threshold-error` : ""}`}
-            {...form.register("lockout_threshold")}
-          />
-          <FieldDescription id={`${id}-threshold-hint`}>3 to 50 attempts on one account.</FieldDescription>
-          <FieldError id={`${id}-threshold-error`}>{errors.lockout_threshold?.message}</FieldError>
-        </Field>
-        <Field data-invalid={!!errors.lockout_minutes}>
-          <FieldLabel htmlFor={`${id}-minutes`}>Within, and locked for (minutes)</FieldLabel>
-          <Input
-            id={`${id}-minutes`}
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={1440}
-            className="max-w-32 tabular-nums"
-            aria-invalid={!!errors.lockout_minutes}
-            aria-describedby={`${id}-minutes-hint${errors.lockout_minutes ? ` ${id}-minutes-error` : ""}`}
-            {...form.register("lockout_minutes")}
-          />
-          <FieldDescription id={`${id}-minutes-hint`}>
-            The lock lifts once the failures are older than this. A successful sign-in resets the count.
-          </FieldDescription>
-          <FieldError id={`${id}-minutes-error`}>{errors.lockout_minutes?.message}</FieldError>
-        </Field>
-      </FieldGroup>
-      <p className="text-sm text-muted-foreground">
-        Unknown emails lock the same way, so the answer never reveals which accounts exist. Every change is recorded in
-        the audit log.
-      </p>
-      <div className="flex gap-2">
-        <Button type="submit" disabled={!isDirty || save.isPending}>
-          {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          {save.isPending ? "Saving…" : "Save"}
-        </Button>
-        <Button type="button" variant="outline" disabled={!isDirty || save.isPending} onClick={() => form.reset(toInput(saved))}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  );
-}

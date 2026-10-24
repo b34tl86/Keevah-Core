@@ -5,7 +5,9 @@ import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { ActiveBadge, RoleBadge } from "@/components/common/badges";
 import { useConfirm } from "@/components/common/confirm";
+import { useSearchParams } from "react-router";
 import { PageHeader } from "@/components/common/PageHeader";
+import { parseTenantId } from "@/lib/params";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -55,6 +57,9 @@ function refocusSoon(el: HTMLElement | null | undefined) {
 export function UsersPage() {
   const me = useUser();
   const superActor = isSuper(me.role);
+  const [params] = useSearchParams();
+  // In Settings, a super admin looks at one organisation's users (?tenant_id=); without it, everyone.
+  const scopedTenant = superActor ? parseTenantId(params.get("tenant_id")) : null;
   const users = useQuery(usersQuery());
   const tenantNames = useTenantNames();
   const queryClient = useQueryClient();
@@ -66,10 +71,11 @@ export function UsersPage() {
     () =>
       (users.data ?? []).filter(
         (u) =>
+          (scopedTenant === null || u.tenant_id === scopedTenant) &&
           (roleFilter === "all" || u.role === roleFilter) &&
           (statusFilter === "any" || u.is_active === (statusFilter === "active")),
       ),
-    [users.data, roleFilter, statusFilter],
+    [users.data, roleFilter, statusFilter, scopedTenant],
   );
   const table = useTableControls<User, SortKey>({ rows: filtered, searchText, sorters, initialSort: { key: "name", direction: "asc" } });
   // Never-signed-in users go last whichever way the column is sorted (sort() is stable).
@@ -152,7 +158,9 @@ export function UsersPage() {
         title="Users"
         description={
           superActor
-            ? "Everyone who can sign in, across all organisations."
+            ? scopedTenant !== null
+              ? `People who can sign in for ${tenantNames.get(scopedTenant) ?? "this organisation"}.`
+              : "Everyone who can sign in, across all organisations."
             : `People who can sign in for ${me.tenant_name ?? "your organisation"}.`
         }
         actions={
@@ -310,6 +318,7 @@ export function UsersPage() {
         open={dialog.open}
         onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
         user={dialog.user}
+        defaultTenantId={scopedTenant}
         onCloseAutoFocus={onDialogCloseAutoFocus}
       />
     </div>

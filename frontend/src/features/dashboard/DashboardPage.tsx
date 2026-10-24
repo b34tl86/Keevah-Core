@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, PhoneIncomingIcon, PhoneOffIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { DispositionBadge, ToneBadge } from "@/components/common/badges";
+import { DurationBar } from "@/components/common/DurationBar";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -13,18 +14,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useNow } from "@/hooks/use-now";
+import { boardQuery, type BoardRow } from "@/features/board/api";
+import { DayStrip } from "@/features/board/DayStrip";
+import { cityOf, LocalClock, StatusWord } from "@/features/board/parts";
 import { callLogKeys, callLogsQuery } from "@/features/call-logs/api";
 import { useTenantNames } from "@/features/tenants/api";
-import {
-  elapsedSince,
-  formatClock,
-  formatDuration,
-  formatPercent,
-  formatTime,
-  humanize,
-  pluralize,
-  zoneLabel,
-} from "@/lib/format";
+import { clockIn, elapsedSince, formatClock, formatDuration, formatPercent, formatTime, humanize, parseUtc, pluralize, zoneLabel } from "@/lib/format";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall, Metrics } from "@/types/api";
 import { metricsKey, metricsQuery } from "./api";
@@ -33,7 +28,12 @@ import { useLiveCalls, type LiveState } from "./use-live-calls";
 
 const RECENT_LIMIT = 20;
 
+/** One organisation's page: its board band, live calls and recent calls. */
 export function DashboardPage() {
+  const user = useUser();
+  const params = useParams();
+  const isSuper = user.role === "super_admin";
+  const tenantId = isSuper ? Number(params.tenantId) || null : user.tenant_id;
   const queryClient = useQueryClient();
   const [summarizingCalls, setSummarizingCalls] = useState<Map<string, LiveCall>>(new Map());
   const knownCallsRef = useRef<Map<string, LiveCall>>(new Map());
@@ -68,8 +68,14 @@ export function DashboardPage() {
     }
   }, [live.calls]);
 
-  const metrics = useQuery(metricsQuery());
-  const recent = useQuery(callLogsQuery({}, 1, RECENT_LIMIT));
+  const metrics = useQuery(metricsQuery(isSuper ? tenantId : null));
+  const scope = isSuper && tenantId ? { tenant_id: tenantId } : {};
+  const recent = useQuery(callLogsQuery(scope, 1, RECENT_LIMIT));
+  const board = useQuery(boardQuery());
+  const row = board.data?.organisations.find((r) => r.id === tenantId);
+  // A super admin's stream carries every organisation's calls; everyone else's is already their own.
+  const calls = isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls;
+  const settingsLink = isSuper ? `/settings/reception?tenant_id=${tenantId}` : "/settings/reception";
 
   // Automatically retire summarizing calls once their completed record appears in recent logs
   useEffect(() => {
@@ -96,21 +102,23 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Overview"
-        description="What your AI receptionist is handling right now."
+        title={row?.name ?? (isSuper ? "Organisation" : user.tenant_name ?? "Overview")}
+        back={isSuper ? { to: "/", label: "All organisations" } : undefined}
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/settings">
-                <SlidersHorizontalIcon data-icon="inline-start" aria-hidden="true" />
-                Reception settings
-              </Link>
-            </Button>
+            {user.role !== "viewer" && (
+              <Button variant="outline" size="sm" asChild>
+                <Link to={settingsLink}>
+                  <SlidersHorizontalIcon data-icon="inline-start" aria-hidden="true" />
+                  Settings
+                </Link>
+              </Button>
+            )}
             <LiveIndicator status={live.status} />
           </div>
         }
       />
-      <KpiRow metrics={metrics.data} loading={metrics.isPending} liveCount={live.status === "live" ? live.calls.length : null} />
+      <OrganisationBand row={row} metrics={metrics.data} liveCount={live.status === "live" ? calls.length : null} />
       {metrics.isError && !metrics.data && (
         <p className="text-sm text-destructive" role="alert">
           Couldn't load today's numbers. They'll retry automatically.
@@ -118,13 +126,13 @@ export function DashboardPage() {
       )}
       <div className="grid gap-6 xl:grid-cols-12">
         <LiveCallsCard
-          calls={live.calls}
+          calls={calls}
           summarizingCalls={summarizingCalls}
           status={live.status}
           recentLogs={recent.data?.items}
           className="xl:col-span-5"
         />
-        <RecentCallsCard className="xl:col-span-7" />
+        <RecentCallsCard className="xl:col-span-7" scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
       </div>
     </div>
   );
@@ -145,31 +153,57 @@ function LiveIndicator({ status }: { status: LiveState }) {
   );
 }
 
-function KpiRow({ metrics, loading, liveCount }: { metrics?: Metrics; loading: boolean; liveCount: number | null }) {
-  const tiles = [
-    { label: "Calls today", value: metrics ? metrics.calls_today.toLocaleString() : null, hint: `Today · Since 00:00 ${zoneLabel()}` },
-    {
-      label: "Active now",
-      value: liveCount !== null ? String(liveCount) : metrics ? String(metrics.active_calls) : null,
-      hint: "On the line with the AI",
-    },
-    { label: "Average duration", value: metrics ? formatDuration(metrics.avg_duration_seconds) : null, hint: "Calls today" },
-    { label: "Transfer rate", value: metrics ? formatPercent(metrics.transfer_rate) : null, hint: "Warm-transferred to staff" },
-  ];
+/**
+ * The organisation's row from the board at page scale: who answers, the local time, open or closed, today's
+ * 24-hour strip, and today's figures in a sentence rather than a row of stat tiles.
+ */
+function OrganisationBand({ row, metrics, liveCount }: { row?: BoardRow; metrics?: Metrics; liveCount: number | null }) {
+  const now = useNow();
+  if (!row) return <Skeleton className="h-36 w-full" aria-hidden="true" />;
+  const live = liveCount ?? row.live_calls;
   return (
-    <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-      {tiles.map((tile) => (
-        <Card key={tile.label} size="sm" className="gap-1">
-          <CardContent className="space-y-1">
-            <dt className="text-sm font-medium text-muted-foreground">{tile.label}</dt>
-            <dd className="font-heading text-3xl font-semibold tracking-tight">
-              {tile.value ?? (loading ? <Skeleton className="h-9 w-16" /> : "—")}
-            </dd>
-            <dd className="text-xs text-muted-foreground">{tile.hint}</dd>
-          </CardContent>
-        </Card>
-      ))}
-    </dl>
+    <section aria-label="Today" className="space-y-4 rounded-md border bg-card p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2">
+        <p className="text-sm text-muted-foreground">
+          {[row.receptionist_name && `${row.receptionist_name} answers`, `${row.ai_voice} voice`, cityOf(row.time_zone)]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+          <LocalClock zone={row.time_zone} now={now} />
+          <StatusWord row={row} now={now} inline />
+        </div>
+      </div>
+      <DayStrip
+        hours={row.hours_today}
+        hoursSet={row.hours_set}
+        callTimes={row.call_times_today}
+        zone={row.time_zone}
+        now={now}
+        scale
+      />
+      <p className="text-base text-muted-foreground">
+        <Figure value={row.calls_today.toLocaleString()} /> {row.calls_today === 1 ? "call" : "calls"} today
+        <Sep />
+        <Figure value={String(live)} /> on the line now
+        <Sep />
+        <Figure value={metrics ? formatDuration(metrics.avg_duration_seconds) : "—"} /> average call
+        <Sep />
+        <Figure value={metrics ? formatPercent(metrics.transfer_rate) : "—"} /> put through to staff
+      </p>
+    </section>
+  );
+}
+
+function Figure({ value }: { value: string }) {
+  return <span className="text-xl font-semibold text-foreground tabular-nums">{value}</span>;
+}
+
+function Sep() {
+  return (
+    <span aria-hidden="true" className="mx-3 text-border">
+      |
+    </span>
   );
 }
 
@@ -342,11 +376,24 @@ function SummarizingCallRow({ call, onOpen }: { call: LiveCall; onOpen: () => vo
   );
 }
 
-function RecentCallsCard({ className }: { className?: string }) {
+function RecentCallsCard({
+  className,
+  scope,
+  zone,
+  settingsLink,
+}: {
+  className?: string;
+  scope: { tenant_id?: number };
+  /** The organisation's time zone: times read on its own clock. */
+  zone?: string;
+  settingsLink: string;
+}) {
   const user = useUser();
+  const now = useNow();
   const tenantNames = useTenantNames();
-  const showOrg = user.role === "super_admin";
-  const recent = useQuery(callLogsQuery({}, 1, RECENT_LIMIT));
+  const showOrg = user.role === "super_admin" && !scope.tenant_id;
+  const recent = useQuery(callLogsQuery(scope, 1, RECENT_LIMIT));
+  const allLink = scope.tenant_id ? `/call-logs?tenant_id=${scope.tenant_id}` : "/call-logs";
 
   return (
     <Card className={cn("overflow-hidden", className)}>
@@ -357,7 +404,7 @@ function RecentCallsCard({ className }: { className?: string }) {
         <CardDescription>The last {RECENT_LIMIT} completed calls.</CardDescription>
         <CardAction>
           <Button asChild variant="ghost" size="sm">
-            <Link to="/call-logs">
+            <Link to={allLink}>
               View all
               <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
             </Link>
@@ -381,7 +428,7 @@ function RecentCallsCard({ className }: { className?: string }) {
               user.role === "admin" ? (
                 <>
                   Once your PBX routes calls to the AI receptionist they'll be listed here.{" "}
-                  <Link to="/settings">Check the PBX connection</Link>.
+                  <Link to={settingsLink}>Check the PBX connection</Link>.
                 </>
               ) : (
                 "Once the PBX routes calls to the AI receptionist they'll be listed here."
@@ -392,7 +439,7 @@ function RecentCallsCard({ className }: { className?: string }) {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-(--card-spacing)">Time ({zoneLabel()})</TableHead>
+                <TableHead className="pl-(--card-spacing)">Time ({zone ? clockIn(zone, now).zone : zoneLabel()})</TableHead>
                 <TableHead>Caller</TableHead>
                 {showOrg && <TableHead className="hidden md:table-cell">Organisation</TableHead>}
                 <TableHead>Outcome</TableHead>
@@ -402,8 +449,8 @@ function RecentCallsCard({ className }: { className?: string }) {
             <TableBody>
               {recent.data.items.map((log) => (
                 <TableRow key={log.id} className="relative">
-                  <TableCell className="pl-(--card-spacing) font-mono text-muted-foreground tabular-nums">
-                    {formatTime(log.started_at)}
+                  <TableCell className="pl-(--card-spacing) text-muted-foreground tabular-nums">
+                    {zone ? clockIn(zone, parseUtc(log.started_at) ?? 0).time : formatTime(log.started_at)}
                   </TableCell>
                   <TableCell className="max-w-56">
                     {/* Stretched link: the whole row opens the call. */}
@@ -413,9 +460,11 @@ function RecentCallsCard({ className }: { className?: string }) {
                     >
                       {log.caller_name || log.caller_id}
                     </Link>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {log.caller_company || (log.caller_name ? log.caller_id : humanize(log.intent_detected))}
-                    </span>
+                    {(log.caller_company || log.caller_name || log.intent_detected) && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {log.caller_company || (log.caller_name ? log.caller_id : humanize(log.intent_detected))}
+                      </span>
+                    )}
                   </TableCell>
                   {showOrg && (
                     <TableCell className="hidden text-muted-foreground md:table-cell">
@@ -425,8 +474,8 @@ function RecentCallsCard({ className }: { className?: string }) {
                   <TableCell>
                     <DispositionBadge value={log.disposition} />
                   </TableCell>
-                  <TableCell className="pr-(--card-spacing) text-right font-mono text-muted-foreground tabular-nums">
-                    {formatDuration(log.duration_seconds)}
+                  <TableCell className="pr-(--card-spacing) text-right text-muted-foreground">
+                    <DurationBar seconds={log.duration_seconds} />
                   </TableCell>
                 </TableRow>
               ))}

@@ -1,18 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useForm } from "react-hook-form";
-import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { ME_KEY } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { tenantApi, tenantKeys, tenantsQuery } from "@/features/tenants/api";
+import { tenantApi, tenantKeys } from "@/features/tenants/api";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
+import { CallHandlingSection } from "./CallHandlingSection";
 import { DepartmentsSection } from "./DepartmentsSection";
 import { HoursSection } from "./HoursSection";
 import { OrganisationSection } from "./OrganisationSection";
@@ -24,7 +24,6 @@ import {
   buildPayload,
   makeSchema,
   resolveServerErrors,
-  SECTIONS,
   valuesFrom,
   type SettingsValues,
 } from "./settings-form";
@@ -126,11 +125,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
       <PageHeader
         title={tenant.name}
         description={`How the AI receptionist answers calls for ${tenant.name}.`}
-        back={isSuper ? { to: "/tenants", label: "Organisations" } : undefined}
-        actions={isSuper ? <OrganisationSwitcher currentTenantId={tenant.id} /> : undefined}
       />
-      <div className="lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8">
-        <SectionNav />
+      <div>
         <form
           ref={formRef}
           onSubmit={(event) => void form.handleSubmit(submit)(event)}
@@ -146,6 +142,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <OrganisationSection form={form} tenant={tenant} isSuper={isSuper} />
           <PbxSection form={form} pbxTest={pbxTest} saving={save.isPending} />
           <ReceptionistSection form={form} />
+          <CallHandlingSection form={form} />
           <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
           <HoursSection form={form} />
@@ -154,25 +151,6 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
         </form>
       </div>
     </div>
-  );
-}
-
-function SectionNav() {
-  return (
-    <nav aria-label="Settings sections" className="hidden lg:block">
-      <ul className="sticky top-20 space-y-0.5">
-        {SECTIONS.map((section) => (
-          <li key={section.id}>
-            <a
-              href={`#${section.id}`}
-              className="block rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground"
-            >
-              {section.label}
-            </a>
-          </li>
-        ))}
-      </ul>
-    </nav>
   );
 }
 
@@ -204,28 +182,3 @@ function SaveBar({
   );
 }
 
-function OrganisationSwitcher({ currentTenantId }: { currentTenantId: number }) {
-  const tenants = useQuery(tenantsQuery());
-  const navigate = useNavigate();
-
-  const list = tenants.data ?? [];
-  if (list.length <= 1) return null;
-
-  return (
-    <div className="flex items-center gap-2">
-      <span className="hidden text-xs text-muted-foreground sm:inline">Organisation:</span>
-      <select
-        aria-label="Switch organisation"
-        value={currentTenantId}
-        onChange={(e) => void navigate(`/settings?tenant_id=${e.target.value}`)}
-        className="h-8 rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {list.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
