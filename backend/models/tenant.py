@@ -18,6 +18,8 @@ class Tenant(Base):
     ami_password_enc: Mapped[str] = mapped_column(Text)
     ai_persona_prompt: Mapped[str] = mapped_column(Text)
     ai_voice: Mapped[str] = mapped_column(String(50), default="Aoede")
+    # The name the AI introduces itself with ("Demo Company, this is Sarah speaking"); none by default.
+    receptionist_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # Turn down steady background noise in callers' audio before Gemini hears it (telephony/noise.py).
     noise_reduction: Mapped[bool] = mapped_column(Boolean, default=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))

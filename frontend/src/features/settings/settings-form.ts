@@ -46,6 +46,14 @@ export const formatCount = (n: number) => numberFormat.format(n);
 /** Characters as the backend counts them (Python len(): code points, not UTF-16 units). */
 export const charCount = (value: string) => Array.from(value).length;
 
+export const RECEPTIONIST_NAME_MAX = 40;
+const PLAIN_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
+/** Mirrors backend/schemas/tenant.py receptionist_name(): the name goes into the AI's instructions. */
+export const tidyName = (value: string) => value.trim().replace(/\s+/g, " ");
+export const isPlainName = (value: string) =>
+  !/[\n\r\t]/.test(value) &&
+  (tidyName(value) === "" || (charCount(tidyName(value)) <= RECEPTIONIST_NAME_MAX && PLAIN_NAME.test(tidyName(value))));
+
 /** "  Sales Team " -> "sales_team". */
 export function normaliseDepartmentName(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, "_");
@@ -129,6 +137,12 @@ export function makeSchema(isSuper: boolean) {
         `Shorten the instructions to ${formatCount(PROMPT_MAX)} characters or fewer.`,
       ),
     ai_voice: z.enum(SUPPORTED_VOICES),
+    receptionist_name: z
+      .string()
+      .refine(
+        isPlainName,
+        `Use a plain name of up to ${RECEPTIONIST_NAME_MAX} characters: letters (any language), spaces, apostrophes, hyphens or full stops.`,
+      ),
     noise_reduction: z.boolean(),
     ai_fallback_extension: z
       .string()
@@ -172,6 +186,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ami_password: "",
     ai_persona_prompt: tenant.ai_persona_prompt,
     ai_voice: (tenant.ai_voice as SupportedVoice) || "Aoede",
+    receptionist_name: tenant.receptionist_name ?? "",
     noise_reduction: tenant.noise_reduction ?? true,
     ai_fallback_extension: tenant.ai_fallback_extension,
     notification_email: tenant.notification_email ?? "",
@@ -206,6 +221,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     ami_username: values.ami_username.trim(),
     ai_persona_prompt: values.ai_persona_prompt,
     ai_voice: values.ai_voice,
+    receptionist_name: tidyName(values.receptionist_name),
     noise_reduction: values.noise_reduction,
     ai_fallback_extension: values.ai_fallback_extension.trim(),
     notification_email: values.notification_email?.trim() || null,
@@ -236,6 +252,7 @@ const DIRECT_FIELDS = [
   "ami_username",
   "ami_password",
   "ai_persona_prompt",
+  "receptionist_name",
   "ai_voice",
   "noise_reduction",
   "ai_fallback_extension",
@@ -257,6 +274,7 @@ const FIELD_LABELS: Record<string, string> = {
   ami_username: "AMI username",
   ami_password: "AMI password",
   ai_persona_prompt: "Persona & instructions",
+  receptionist_name: "Receptionist name",
   ai_voice: "Receptionist voice",
   noise_reduction: "Reduce background noise",
   ai_fallback_extension: "Fallback extension",
