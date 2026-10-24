@@ -4,6 +4,42 @@ All notable changes to Keevah are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/). The version lives in `pyproject.toml` and `frontend/package.json`.
 
+## [Unreleased]
+
+### Added
+- **Ten voices**, five female and five male, each with Google's own description. Press play in
+  Reception settings to hear a sample in that voice; samples are made once and kept in
+  `data/voice_previews/`.
+- **Receptionist name** (Reception settings → AI receptionist): "Acme, this is Sarah speaking."
+  Letters in any language, spaces, apostrophes, hyphens and full stops, up to 40 characters.
+- **Opening hours and time zone** per organisation (Reception settings → Opening hours). Outside
+  opening hours the receptionist doesn't transfer: it takes a message and tells the caller when the
+  office reopens. The AI is told the local date and time on every call. No hours set means always
+  open, as before; the time zone starts as UTC.
+- **Times in the organisation's time zone** on the overview, call logs, call details, live calls and
+  the audit log, labelled with the zone's short name (GST, BST). "Calls today" starts at the
+  organisation's midnight, and call-log and audit-log date filters mean its calendar days. Super
+  admins see every organisation, so they stay on UTC. `GET /auth/me` returns `time_zone`.
+- **Data retention** per organisation (Reception settings → Data retention): keep call history
+  forever (the default) or for 30 days to 7 years. An hourly job in the backend deletes older calls
+  with their transcripts and summaries and records each deletion in the audit log ("Deleted old
+  calls", by System). The audit log itself is kept. Saving a shorter period shows a warning first.
+- New dependency `tzdata`, for time zones on systems without a zone database (such as Windows).
+
+### Changed
+- **Production refuses the example secrets.** With `ENVIRONMENT=production` the backend won't start
+  while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start
+  with `change-me`, or `SUPER_ADMIN_PASSWORD` is the one published in `.env.example`; development logs
+  a warning. `DB_ENCRYPT_KEY` must be a valid Fernet key in every environment, so a bad key fails at
+  start-up instead of on the first encrypted value.
+- The overview's recent calls and the live-call dialog showed the viewer's browser time while every
+  other page showed UTC. All pages now use the organisation's time.
+
+### Fixed
+- **Voice samples all sounded alike.** Each sample was generated in the default voice, and a sample
+  that failed was saved as a chime and served from then on. Samples now use their own voice, failures
+  aren't saved, and previews are limited to 10 a minute per address.
+
 ## [0.2.0] - 2026-10-23
 
 The product is renamed from NextGen Receptionist to Keevah. The admin dashboard is rebuilt as a

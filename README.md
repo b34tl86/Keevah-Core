@@ -22,13 +22,16 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
 ```
 
 1. The PBX routes an inbound call to the AI server's Asterisk, which registers to the PBX as an ordinary extension (for example 8000).
-2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>,<trunk>)`. The telephony service fetches that tenant's persona, departments and fallback extension from the backend and returns a `CALL_UUID`.
-3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. When the caller talks over the AI, queued speech is dropped.
+2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>,<trunk>)`. The telephony service fetches that tenant's settings from the backend (persona, voice, receptionist name, departments, fallback extension, opening hours and time zone) and returns a `CALL_UUID`.
+3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. Steady background noise on the caller's side is turned down before Gemini hears it (a per-organisation switch). When the caller talks over the AI, queued speech is dropped.
 4. Gemini calls tools as the conversation goes:
    - `collect_caller_info` updates the dashboard's live view.
    - `request_warm_transfer(department)` synthesises a whisper ("AI receptionist transferring John Doe from Acme, regarding a disputed invoice"). It then rings the department's extension through the local Asterisk's AMI. The caller stays on the line with the AI and hears ringback. When the agent answers, `[ai-agent-leg]` plays them the whisper and bridges the caller in. If nobody answers, the caller is still with the AI, which apologises and takes a message.
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
+
+   Outside the organisation's opening hours the transfer tool isn't offered. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
+
 5. When the call ends, the service generates a summary and action items with a regular Gemini model and posts the call record to the backend. If the backend is unreachable, the record is saved to `logs/failed_ingest/` for replay.
 
 If Gemini can't be reached, at the start of a call or mid-call, the caller is sent to the tenant's fallback extension. If the telephony service itself is down, the dialplan sends calls to the fallback extension directly. When the service is stopped or restarted, calls in progress get 20 seconds to finish. Any still running after that are handed to the fallback extension, and their records are still saved.
@@ -38,16 +41,17 @@ If Gemini can't be reached, at the start of a call or mid-call, the caller is se
 ```
 backend/          FastAPI app: auth, RBAC, REST API, internal API for telephony
   models/         SQLAlchemy models (Tenant, User, CallLog, Transcript); transcripts/summaries encrypted
-  routers/        auth, tenants, users, call_logs, dashboard (metrics + SSE), internal
-  services/       auth (JWT/bcrypt), crypto (Fernet), call service, live-call registry, AMI client
+  routers/        auth, tenants, users, voices, call_logs, dashboard (metrics + SSE), audit, system, internal
+  services/       auth (JWT/bcrypt), crypto (Fernet), calls, live-call registry, AMI client, audit log,
+                  voice samples, organisation time zones, data retention
   middleware/     CSRF (double-submit cookie), rate limiting, security headers
   spa.py          serves the built dashboard (frontend/dist) on the same origin as the API
 frontend/         Admin dashboard: React + Vite + TypeScript, shadcn/ui + Tailwind CSS, light/dark themes
 telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call session, warm transfer
 asterisk/         extensions.conf / pjsip.conf / manager.conf examples
-scripts/          seed_db.py, replay_failed_ingest.py, run.sh, run.ps1
+scripts/          seed_db.py, replay_failed_ingest.py, mic_call.py (test call from a headset), run.sh, run.ps1
 tests/            pytest suite (backend + telephony); frontend tests live next to the code in frontend/src
-docs/superpowers/ design spec and implementation plan
+docs/             admin-and-settings.md (what administrators can configure); superpowers/ (design spec and plan)
 ```
 
 ## Prerequisites
@@ -90,7 +94,7 @@ python -m scripts.seed_db
 Open <http://127.0.0.1:8000>, sign in as the super-admin, then:
 
 1. **Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
-2. **Configure** the organisation. Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login.
+2. **Reception settings** for the organisation. Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login. You can also pick one of ten voices (press play to hear a sample), name the receptionist, and set the time zone, opening hours and how long call history is kept.
 3. **Users → Add user.** Create the organisation's admin and any viewers.
 
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
@@ -112,6 +116,17 @@ cd frontend && npm run dev               # terminal 2: dashboard with hot reload
 | `npm run lint` | oxlint |
 
 Colours are design tokens in [frontend/src/index.css](frontend/src/index.css); a test checks every text/background pair against WCAG AA in both themes. Components come from [shadcn/ui](https://ui.shadcn.com) (`npx shadcn@latest add <name>`).
+
+### Trying a call without a phone
+
+With the backend and telephony service running, talk to the receptionist through your computer's headset:
+
+```bash
+pip install -r requirements-dev.txt      # includes sounddevice
+python -m scripts.mic_call --tenant 1
+```
+
+It plays Asterisk's part (FastAGI registration, then AudioSocket audio), so the real call flow runs: Gemini, the live view on the dashboard, the transcript and the summary. Transfers can't ring a real phone, so the AI reports that nobody answered and offers to take a message. On laptop speakers the microphone is muted while the receptionist speaks, so it doesn't hear itself and stop mid-sentence. `--echo-guard auto` (the default) does this only on built-in speakers; `on` or `off` forces it. Headphones give the most realistic call.
 
 ---
 
@@ -186,6 +201,9 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
+| `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional default email server for call-summary emails. Settings saved in the dashboard take precedence. |
+
+With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key.
 
 ## Roles
 
@@ -193,9 +211,11 @@ In the dashboard, open the organisation's settings and press **Test connection**
 |---|:-:|:-:|:-:|
 | Create, rename or deactivate organisations | ✓ | | |
 | Manage users in an organisation | ✓ (any) | ✓ (own) | |
-| Configure the PBX connection, persona, departments, fallback | ✓ (any) | ✓ (own) | |
+| Reception settings: PBX connection, persona, voice, receptionist name, departments, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
 | View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
 | Export call logs to CSV | ✓ | ✓ | |
+| Audit log | ✓ (all) | ✓ (own) | |
+| System page, sign-in lockout policy | ✓ | | |
 
 ## Security model
 
@@ -205,6 +225,8 @@ In the dashboard, open the organisation's settings and press **Test connection**
 - **Passwords:** bcrypt with cost 12. At least 12 characters with mixed case, a digit and a symbol. Login responses don't reveal whether an email exists.
 - **Input validation:** Pydantic v2 strict models that reject unknown fields. Extensions are digits only, because they become Asterisk dial targets. The AGI and AMI layers refuse line breaks or quote characters in values.
 - **Data at rest:** transcripts, AI summaries, action items, voicemail messages and PBX passwords are Fernet-encrypted in SQLite. Foreign keys are enforced and WAL mode is on.
+- **Data retention:** each organisation can have call history deleted after 30 days to 7 years (Reception settings → Data retention; the default keeps everything). An hourly job in the backend deletes older calls with their transcripts and summaries, and records each deletion in the audit log. The audit log itself is kept.
+- **Audit log:** sign-ins (including failed and blocked ones), user and organisation changes, exports and retention deletions are recorded with who, when and from where. Entries can't be edited or deleted, and secrets never appear in them. After 10 wrong passwords in 15 minutes an account is locked for a while; super admins can change both numbers on the System page.
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
 - **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas.
 - **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
@@ -268,7 +290,7 @@ WantedBy=multi-user.target
 
 **Checklist**
 - [ ] `ENVIRONMENT=production`, served over HTTPS only
-- [ ] New random `JWT_SECRET_KEY`, `INTERNAL_API_SECRET` and `DB_ENCRYPT_KEY`; `.env` readable only by the service user (`chmod 600`)
+- [ ] New random `JWT_SECRET_KEY`, `INTERNAL_API_SECRET` and `DB_ENCRYPT_KEY`; no `change-me` values left (production refuses to start with them); `.env` readable only by the service user (`chmod 600`)
 - [ ] `DB_ENCRYPT_KEY` backed up separately from the database
 - [ ] `SUPER_ADMIN_PASSWORD` removed from `.env` after the first sign-in
 - [ ] Ports 4573, 9092, 5038 and 8000 firewalled to loopback; only 443 (dashboard) and SIP/RTP to the PBX are open
@@ -284,6 +306,8 @@ WantedBy=multi-user.target
 | Backend logs | uvicorn stdout (journald under systemd) |
 | Call records the backend could not accept | `logs/failed_ingest/*.json.enc`, encrypted with `DB_ENCRYPT_KEY`. Replay with `python -m scripts.replay_failed_ingest` using the same `.env`. |
 | Whisper prompts (cleaned after 1 h) | `WHISPER_SOUND_DIR` |
+| Voice samples for the settings page (made once per voice) | `data/voice_previews/` |
+| Data retention | Runs inside the backend every hour. Deletions appear in the audit log as "Deleted old calls". |
 
 ## Running the tests
 
@@ -293,7 +317,7 @@ pytest -q                                # backend + telephony
 cd frontend && npm ci && npm test        # dashboard
 ```
 
-The suite covers authentication and session revocation, CSRF, rate limits, RBAC and tenant isolation, encryption at rest, the API, serving the dashboard (and keeping unknown API paths JSON 404s), and SSE. The dashboard tests cover the API client (CSRF, one shared session refresh, timeouts, field errors), route guards, every page against a mocked API, and colour contrast. On the telephony side it covers the AudioSocket and FastAGI protocols, resampling, the Gemini bridge (against the SDK's real message types), the full call session (pacing, barge-in, every tool, warm transfer, fallbacks, dead-lettering) and the AMI client (against a fake AMI server).
+The suite covers authentication and session revocation, CSRF, rate limits, RBAC and tenant isolation, encryption at rest, the API, the audit log and lockout, opening hours and time zones, data retention, serving the dashboard (and keeping unknown API paths JSON 404s), and SSE. The dashboard tests cover the API client (CSRF, one shared session refresh, timeouts, field errors), route guards, every page against a mocked API, and colour contrast. On the telephony side it covers the AudioSocket and FastAGI protocols, resampling, the Gemini bridge (against the SDK's real message types), the full call session (pacing, barge-in, every tool, warm transfer, fallbacks, dead-lettering) and the AMI client (against a fake AMI server).
 
 ## Troubleshooting
 
@@ -302,6 +326,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Caller hears ringing, then the fallback extension | Is the telephony service running? Look for `FastAGI registration failed` or `No telephony config` in `logs/telephony.log`. Does `TENANT_ID` in the dialplan match an active organisation? |
 | Call connects but there's silence | `GEMINI_LIVE_MODEL` must be a Live model your key can use. Look for `could not start the Gemini session` in the log. |
 | Warm transfer never rings the agent (the AI says nobody answered) | Local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call,originate`. Check that the AGI line passes `${TENANT_TRUNK}` and that the department's extension exists on the PBX. |
+| The AI takes a message instead of transferring | Check the organisation's opening hours and time zone in Reception settings: outside opening hours the receptionist doesn't transfer. |
 | Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
@@ -310,4 +335,4 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 
 - The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream or Yeastar hardware or a live Gemini Live session in this repository's CI. Do a staged test call before go-live.
 - Single server: SQLite and an in-memory live-call registry mean one backend worker. Moving to PostgreSQL is a `DATABASE_URL` change; scaling out live state would need a shared pub/sub such as Redis.
-- Times are stored and shown in UTC.
+- Times are stored in UTC and shown in the organisation's time zone (super admins, who see every organisation, get UTC). The date format is fixed: day month year, 24-hour clock.
