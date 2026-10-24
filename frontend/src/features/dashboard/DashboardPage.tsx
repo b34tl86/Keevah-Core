@@ -1,15 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, PhoneIncomingIcon, PhoneOffIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRightIcon, PhoneOffIcon, SlidersHorizontalIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { DispositionBadge, ToneBadge } from "@/components/common/badges";
 import { DurationBar } from "@/components/common/DurationBar";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -19,7 +17,7 @@ import { DayStrip } from "@/features/board/DayStrip";
 import { cityOf, LocalClock, StatusWord } from "@/features/board/parts";
 import { callLogKeys, callLogsQuery } from "@/features/call-logs/api";
 import { useTenantNames } from "@/features/tenants/api";
-import { clockIn, elapsedSince, formatClock, formatDuration, formatPercent, formatTime, humanize, parseUtc, pluralize, zoneLabel } from "@/lib/format";
+import { clockIn, dayLineIn, elapsedSince, formatClock, formatDuration, formatPercent, humanize, parseUtc, pluralize, zoneLabel } from "@/lib/format";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall, Metrics } from "@/types/api";
 import { metricsKey, metricsQuery } from "./api";
@@ -124,15 +122,14 @@ export function DashboardPage() {
           Couldn't load today's numbers. They'll retry automatically.
         </p>
       )}
-      <div className="grid gap-6 xl:grid-cols-12">
-        <LiveCallsCard
+      <div className="space-y-6">
+        <LiveCalls
           calls={calls}
           summarizingCalls={summarizingCalls}
           status={live.status}
           recentLogs={recent.data?.items}
-          className="xl:col-span-5"
         />
-        <RecentCallsCard className="xl:col-span-7" scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
+        <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
       </div>
     </div>
   );
@@ -218,18 +215,31 @@ function useAnnouncedCount(count: number, status: LiveState) {
   return announced;
 }
 
-function LiveCallsCard({
+/** A heading in the board's voice: a plain title, an optional quiet note, and an optional way onward. */
+function SectionHead({ id, title, note, children }: { id: string; title: string; note?: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex items-baseline gap-3">
+        <h2 id={id} className="text-xl font-semibold tracking-[-0.01em]">
+          {title}
+        </h2>
+        {note && <span className="text-sm text-muted-foreground tabular-nums">{note}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function LiveCalls({
   calls,
   summarizingCalls,
   status,
   recentLogs,
-  className,
 }: {
   calls: LiveCall[];
   summarizingCalls: Map<string, LiveCall>;
   status: LiveState;
   recentLogs?: Array<{ id: number; call_uuid?: string | null }>;
-  className?: string;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const activeCount = calls.length;
@@ -241,59 +251,41 @@ function LiveCallsCard({
   const selected = calls.find((c) => c.call_uuid === open) ?? (open ? summarizingCalls.get(open) ?? null : null);
   const isSummarizing = Boolean(open && summarizingCalls.has(open) && !calls.some((c) => c.call_uuid === open));
   const matchingLog = open && recentLogs ? recentLogs.find((l) => l.call_uuid === open) : null;
+  const note = activeCount
+    ? `${activeCount} on the line`
+    : summarizingList.length
+      ? "wrapping up"
+      : undefined;
 
   return (
-    <Card className={className}>
-      <CardHeader className="border-b">
-        <CardTitle>
-          <h2>Live calls</h2>
-        </CardTitle>
-        <CardDescription>Updates the moment the receptionist answers.</CardDescription>
-        <CardAction>
-          <ToneBadge tone={activeCount ? "indigo" : summarizingList.length ? "info" : "neutral"}>
-            {activeCount}
-            {summarizingList.length > 0 && !activeCount && <span className="text-[11px] font-normal"> · wrapping up</span>}
-          </ToneBadge>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="px-0">
-        <span className="sr-only" role="status">
-          {announced}
-        </span>
-        {status === "connecting" && !totalCount ? (
-          <ul className="space-y-3 px-(--card-spacing)" aria-hidden="true">
-            {[0, 1].map((i) => (
-              <li key={i} className="flex items-center justify-between gap-4">
-                <div className="space-y-2">
-                  <Skeleton className="h-4 w-36" />
-                  <Skeleton className="h-3 w-24" />
-                </div>
-                <Skeleton className="h-4 w-10" />
-              </li>
-            ))}
-          </ul>
-        ) : totalCount ? (
-          <ul className="divide-y">
-            {calls.map((call) => (
-              <li key={call.call_uuid}>
-                <LiveCallRow call={call} onOpen={() => setOpen(call.call_uuid)} />
-              </li>
-            ))}
-            {summarizingList.map((call) => (
-              <li key={call.call_uuid}>
-                <SummarizingCallRow call={call} onOpen={() => setOpen(call.call_uuid)} />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <EmptyState
-            icon={PhoneIncomingIcon}
-            title="No calls in progress"
-            description="When the AI receptionist picks up, the caller appears here with what they need."
-            className="py-10"
-          />
-        )}
-      </CardContent>
+    <section aria-labelledby="live-calls-title" className="space-y-3">
+      <SectionHead id="live-calls-title" title="Live calls" note={note} />
+      <span className="sr-only" role="status">
+        {announced}
+      </span>
+      {status === "connecting" && !totalCount ? (
+        <div className="space-y-2 border-y py-3" aria-hidden="true">
+          <Skeleton className="h-4 w-48" />
+        </div>
+      ) : totalCount ? (
+        <ul className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
+          {calls.map((call) => (
+            <li key={call.call_uuid}>
+              <LiveCallRow call={call} onOpen={() => setOpen(call.call_uuid)} />
+            </li>
+          ))}
+          {summarizingList.map((call) => (
+            <li key={call.call_uuid}>
+              <SummarizingCallRow call={call} onOpen={() => setOpen(call.call_uuid)} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="border-y py-3 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">No calls in progress.</span> When the receptionist answers,
+          the caller appears here with what they need.
+        </p>
+      )}
       <LiveCallDialog
         call={selected}
         open={selected !== null}
@@ -301,7 +293,7 @@ function LiveCallsCard({
         isSummarizing={isSummarizing}
         matchingLogId={matchingLog?.id ?? null}
       />
-    </Card>
+    </section>
   );
 }
 
@@ -328,7 +320,7 @@ function LiveCallRow({ call, onOpen }: { call: LiveCall; onOpen: () => void }) {
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-start justify-between gap-4 px-(--card-spacing) py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+      className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
     >
       <div className="min-w-0 space-y-1.5">
         <p className="truncate text-sm font-medium">{name}</p>
@@ -358,7 +350,7 @@ function SummarizingCallRow({ call, onOpen }: { call: LiveCall; onOpen: () => vo
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-start justify-between gap-4 bg-muted/20 px-(--card-spacing) py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+      className="flex w-full items-start justify-between gap-4 bg-muted/20 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
     >
       <div className="min-w-0 space-y-1.5">
         <p className="truncate text-sm font-medium">{name}</p>
@@ -376,13 +368,11 @@ function SummarizingCallRow({ call, onOpen }: { call: LiveCall; onOpen: () => vo
   );
 }
 
-function RecentCallsCard({
-  className,
+function RecentCalls({
   scope,
   zone,
   settingsLink,
 }: {
-  className?: string;
   scope: { tenant_id?: number };
   /** The organisation's time zone: times read on its own clock. */
   zone?: string;
@@ -396,24 +386,16 @@ function RecentCallsCard({
   const allLink = scope.tenant_id ? `/call-logs?tenant_id=${scope.tenant_id}` : "/call-logs";
 
   return (
-    <Card className={cn("overflow-hidden", className)}>
-      <CardHeader className="border-b">
-        <CardTitle>
-          <h2>Recent calls</h2>
-        </CardTitle>
-        <CardDescription>The last {RECENT_LIMIT} completed calls.</CardDescription>
-        <CardAction>
-          <Button asChild variant="ghost" size="sm">
-            <Link to={allLink}>
-              View all
-              <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-            </Link>
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="px-0">
+    <section aria-labelledby="recent-calls-title" className="space-y-3">
+      <SectionHead id="recent-calls-title" title="Recent calls" note={`the last ${RECENT_LIMIT}`}>
+        <Link to={allLink} className="inline-flex items-center gap-1 text-sm font-medium">
+          All calls
+          <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+        </Link>
+      </SectionHead>
+      <div className="overflow-hidden rounded-md border bg-card">
         {recent.isPending ? (
-          <div className="space-y-3 px-(--card-spacing)" aria-hidden="true">
+          <div className="space-y-3 p-4" aria-hidden="true">
             {Array.from({ length: 5 }, (_, i) => (
               <Skeleton key={i} className="h-8 w-full" />
             ))}
@@ -439,18 +421,18 @@ function RecentCallsCard({
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-(--card-spacing)">Time ({zone ? clockIn(zone, now).zone : zoneLabel()})</TableHead>
+                <TableHead>Time ({zone ? clockIn(zone, now).zone : zoneLabel()})</TableHead>
                 <TableHead>Caller</TableHead>
                 {showOrg && <TableHead className="hidden md:table-cell">Organisation</TableHead>}
                 <TableHead>Outcome</TableHead>
-                <TableHead className="pr-(--card-spacing) text-right">Duration</TableHead>
+                <TableHead className="text-right">Duration</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {recent.data.items.map((log) => (
                 <TableRow key={log.id} className="relative">
-                  <TableCell className="pl-(--card-spacing) text-muted-foreground tabular-nums">
-                    {zone ? clockIn(zone, parseUtc(log.started_at) ?? 0).time : formatTime(log.started_at)}
+                  <TableCell className="text-muted-foreground tabular-nums">
+                    <CallTime startedAt={log.started_at} zone={zone ?? user.time_zone ?? "UTC"} now={now} />
                   </TableCell>
                   <TableCell className="max-w-56">
                     {/* Stretched link: the whole row opens the call. */}
@@ -474,7 +456,7 @@ function RecentCallsCard({
                   <TableCell>
                     <DispositionBadge value={log.disposition} />
                   </TableCell>
-                  <TableCell className="pr-(--card-spacing) text-right text-muted-foreground">
+                  <TableCell className="text-right text-muted-foreground">
                     <DurationBar seconds={log.duration_seconds} />
                   </TableCell>
                 </TableRow>
@@ -482,7 +464,20 @@ function RecentCallsCard({
             </TableBody>
           </Table>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
+  );
+}
+
+/** "21:14" for today's calls; "21:14" over "23 Oct" for earlier ones, in the organisation's own day. */
+function CallTime({ startedAt, zone, now }: { startedAt: string; zone: string; now: number }) {
+  const at = parseUtc(startedAt);
+  if (!at) return <>—</>;
+  const day = dayLineIn(zone, at);
+  return (
+    <time dateTime={startedAt} className="grid">
+      <span>{clockIn(zone, at).time}</span>
+      {day !== dayLineIn(zone, now) && <span className="text-xs">{day.replace(/^\w+ /, "")}</span>}
+    </time>
   );
 }

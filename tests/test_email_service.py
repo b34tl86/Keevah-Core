@@ -121,7 +121,8 @@ def _email_check(client) -> dict:
 
 
 def test_the_system_page_warns_when_recipients_are_waiting_for_a_server(db, tenant, super_admin_client):
-    assert _email_check(super_admin_client)["detail"] == "Not in use: no organisation has a summary recipient"
+    unused = _email_check(super_admin_client)
+    assert (unused["status"], unused["detail"]) == ("not_configured", "Not in use: no organisation has a summary recipient")
     tenant.notification_email = RECIPIENT
     db.commit()
     check = _email_check(super_admin_client)

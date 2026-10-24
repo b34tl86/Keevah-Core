@@ -1,10 +1,13 @@
 // One place for every setting: the organisation's (reception, call handling, email, hours, retention, users),
 // the platform's (organisations, email server, AI models, sign-in security) and your own account.
 import { useQuery } from "@tanstack/react-query";
+import { useId } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { NativeSelect } from "@/components/ui/native-select";
+import { boardQuery } from "@/features/board/api";
+import { IdentityPlate } from "@/features/board/parts";
 import { tenantsQuery } from "@/features/tenants/api";
 import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
@@ -101,7 +104,7 @@ export function SettingsLayout() {
                           className={cn(
                             "block rounded-md px-3 py-1.5 text-sm no-underline transition-colors hover:bg-muted",
                             active
-                              ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--primary)]"
+                              ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--wayfinding)]"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -146,29 +149,48 @@ function SectionLinks() {
 
 /** Super admins change any organisation: pick one here and every Organisation page follows. */
 function OrganisationPicker({ tenantId, className }: { tenantId: number | null; className?: string }) {
+  const id = useId();
   const tenants = useQuery(tenantsQuery());
+  const board = useQuery(boardQuery());
+  const chosen = board.data?.organisations.find((r) => r.id === tenantId);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const list = tenants.data ?? [];
   const scopedPath = pathname === "/settings/users" ? pathname : "/settings/reception";
+  // Once the plate names the organisation, the menu only offers the others, so the name isn't said twice.
+  const options = chosen ? list.filter((t) => t.id !== chosen.id) : list;
   return (
-    <div className={cn("space-y-1.5", className)}>
-      <label htmlFor="settings-organisation" className="sr-only">
-        Organisation
+    <div className={cn("space-y-2", className)}>
+      {chosen && (
+        <div className="rounded-md border bg-card px-3 py-2.5">
+          <IdentityPlate row={chosen} />
+        </div>
+      )}
+      <label htmlFor={id} className="sr-only">
+        {chosen ? "Switch organisation" : "Organisation"}
       </label>
-      <NativeSelect
-        id="settings-organisation"
-        value={tenantId ?? ""}
-        onChange={(e) => void navigate(`${scopedPath}?tenant_id=${e.target.value}`)}
-      >
-        {tenantId === null && <option value="">Choose an organisation</option>}
-        {list.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
-            {t.is_active ? "" : " (deactivated)"}
-          </option>
-        ))}
-      </NativeSelect>
+      {(!chosen || options.length > 0) && (
+        <NativeSelect
+          id={id}
+          value={chosen ? "" : (tenantId ?? "")}
+          onChange={(e) => e.target.value && void navigate(`${scopedPath}?tenant_id=${e.target.value}`)}
+          className={cn(chosen && "text-muted-foreground")}
+        >
+          {chosen ? (
+            <option value="" disabled>
+              Switch organisation…
+            </option>
+          ) : (
+            tenantId === null && <option value="">Choose an organisation</option>
+          )}
+          {options.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+              {t.is_active ? "" : " (deactivated)"}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
       {list.length === 0 && !tenants.isPending && (
         <p className="px-1 text-xs text-muted-foreground">
           No organisations yet. <Link to="/settings/organisations">Add one</Link>.

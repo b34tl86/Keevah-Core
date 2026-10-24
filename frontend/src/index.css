@@ -55,6 +55,7 @@
   --board-head-foreground: #b9c1ca;
   --board-rule: #e6e8e3;
   --wayfinding: #f2b705;
+  --strip-open: #a9d8bc; /* opening hours on a 24-hour strip */
 
   --tone-success-bg: #e2f2e9;
   --tone-success-fg: #146c43;
@@ -108,6 +109,7 @@
   --board-head-foreground: #a9b2bc;
   --board-rule: #262c33;
   --wayfinding: #f2b705;
+  --strip-open: #2f6b4b;
 
   --tone-success-bg: #10291d;
   --tone-success-fg: #74d6a3;
@@ -164,6 +166,7 @@
   --color-board-head-foreground: var(--board-head-foreground);
   --color-board-rule: var(--board-rule);
   --color-wayfinding: var(--wayfinding);
+  --color-strip-open: var(--strip-open);
 
   --color-tone-success-bg: var(--tone-success-bg);
   --color-tone-success-fg: var(--tone-success-fg);

@@ -85,7 +85,7 @@ describe("DashboardPage", () => {
     renderRoutes(routes, { path: "/", me: makeMe("admin") });
     expect(await screen.findByText("No calls yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Check the PBX connection" })).toHaveAttribute("href", "/settings/reception");
-    expect(screen.getByText("No calls in progress")).toBeInTheDocument();
+    expect(screen.getByText("No calls in progress.")).toBeInTheDocument();
   });
 
   it("gracefully transitions ending calls to a summarizing state", async () => {

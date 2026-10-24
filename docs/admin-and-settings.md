@@ -35,20 +35,22 @@ read-only where useful).
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
-| Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, System page) | Added |
-| Notifications | Failed emails in the audit log and on the System page | Per organisation / platform | Added |
+| Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
+| Notifications | Failed emails in the audit log, on the board and in System health | Per organisation / platform | Added |
 | Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
-| Call handling | Press 0 for the fallback extension; silent-caller check after 15 s, end after 30 s more | Platform (fallback extension per organisation) | Added (timings are code constants) |
-| Call handling | Agent ring time before falling back (25 s), maximum call length (30 min) | Per organisation | Missing (hard-coded in telephony) |
+| Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
+| Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Reception settings → Call handling) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
 | My account | Change own password, signed-in devices, sign out other devices | Per user | Added |
 | Appearance | Light / dark / system theme | Per browser | Working (browser storage only) |
 | Sign-in security | Lockout after N wrong passwords within M minutes | Platform (super admin) | Added |
-| Sign-in security | Password rules, session lengths (15 min / 7 days), bcrypt cost | Platform | Code constants |
+| Sign-in security | Password length and character mix, device sign-in days, sign-in renewal minutes | Platform (super admin) | Added (Settings → Sign-in security) |
+| Sign-in security | bcrypt cost, rate limits | Platform | Code constants |
 | Audit | Audit log of sign-ins and administration | Per organisation / platform | Added |
-| System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added |
-| Gemini | API key, voice and summary models | Deployment | Deployment (models shown on System) |
-| Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown on System) |
+| System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added (System health) |
+| Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
+| Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
+| Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
 | Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
@@ -57,17 +59,23 @@ read-only where useful).
 
 ## 3. Where things live in the dashboard
 
-Current navigation, with this round's additions in **bold**:
+Navigation since the 2026-10-24 redesign:
 
-- **Reception:** Overview, Call logs
-- **Administration:** Users, Reception settings (admins) / Organisations (super admins), **Audit log**,
-  **System** (super admins)
-- **User menu:** **My account**, Sign out
+- **Reception:** All organisations (super admins: the board) or Overview (everyone else: their own
+  organisation's page), Call logs
+- **Manage:** Settings, Audit log, System health (super admins)
+- **User menu:** My account, Sign out
 
-Reception settings is one page per organisation with sections **Organisation · PBX connection · AI
-receptionist · Email notifications · Departments · Opening hours · Data retention**, and a section menu.
-The email server itself is on the System page. Call-handling timings (ring time, maximum call length)
-would be the next section.
+**Settings** is one area with its own menu:
+
+- **Organisation** (super admins pick any organisation at the top): Reception settings, one page with
+  sections Organisation · PBX connection · AI receptionist · Call handling · Email notifications ·
+  Departments · Opening hours · Data retention; and Users.
+- **Platform** (super admins): Organisations, Email server, AI models, Sign-in security.
+- **You:** My account.
+
+Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → Settings → Users,
+`/settings?tenant_id=` → that organisation's reception settings.
 
 ## 4. Permission matrix (enforced by the API)
 
@@ -78,10 +86,10 @@ would be the next section.
 | Users: add, edit, deactivate, reset passwords (audited) | ✓ (any) | own org, never super admins | |
 | Change own role or active state | | | |
 | Change own password | My account (needs current password) | same | same |
-| Reception settings | any org | own org (not name/subdomain/active) | |
+| Reception settings, including call handling | any org | own org (not name/subdomain/active) | |
 | Organisations: create, deactivate | ✓ | | |
 | Audit log | all events | own org's events only | |
-| System page and sign-in security policy | ✓ | | |
+| Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
 
 Safeguards checked in this round: admins can't create or promote super admins, can't see or edit users
@@ -190,8 +198,8 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
 3. ~~Times are UTC only~~. Done: organisation time zone everywhere. A per-user time zone and date format are still missing.
 4. **No two-step sign-in and no password reset by email.** The platform email server now exists, which makes reset emails possible next.
-5. **Call handling timings are hard-coded:** ring time 25 s, maximum call 30 min, silent-caller check 15 s plus 30 s. They can be passed per organisation through `/internal/config` without restarting telephony.
-6. **Other code constants:** password rules, session lengths and rate limits. Only the lockout policy is a runtime setting today.
+5. ~~Call handling timings are hard-coded~~. Done: per organisation, in Settings → Reception settings → Call handling.
+6. ~~Other code constants~~. Password rules and session lengths are now runtime settings (Settings → Sign-in security), and the Gemini models too (Settings → AI models). Rate limits and the bcrypt cost remain code constants.
 7. **Fixed roles, not custom roles.** The three roles match how the app is used. Granular per-module permissions would add complexity without a current need, so revisit if more modules arrive.
 8. **Signed-in devices have no names**, because the browser and IP aren't stored with sessions. Adding them needs a column on `user_sessions`.
 9. **No schema migration tool.** Columns are added by hand-written `ALTER TABLE` checks in `backend/database.py`.
