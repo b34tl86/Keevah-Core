@@ -231,6 +231,7 @@ class GeminiLiveBridge:
         self._handle: str | None = None  # latest resumable session state
         self._unheard: deque[bytes] = deque()  # caller audio sent since that state was saved
         self._unheard_bytes = 0
+        self._unheard_dropped = 0  # chunks dropped from the front of _unheard to keep it bounded
         self._go_away = False
         self._model_busy = False  # mid-turn: speaking, or waiting on a tool result
         self._cm: AbstractAsyncContextManager | None = None
@@ -259,7 +260,6 @@ class GeminiLiveBridge:
         try:
             self._cm = self._connect(self.model, self._config())
             self._session = await self._cm.__aenter__()
-            self._reader = asyncio.create_task(self._read_loop(), name="gemini-reader")
             if greet:
                 await self._session.send_client_content(
                     turns={"role": "user", "parts": [{"text": GREETING_PROMPT}]}, turn_complete=True
@@ -267,6 +267,8 @@ class GeminiLiveBridge:
         except BaseException:
             await self._discard()
             raise
+        # Only now: a reader that saw this connection fail would close the bridge, spoiling a retry.
+        self._reader = asyncio.create_task(self._read_loop(), name="gemini-reader")
 
     async def _discard(self) -> None:
         """Abandon a half-started session without marking the bridge closed."""
@@ -310,6 +312,16 @@ class GeminiLiveBridge:
         self._unheard_bytes += len(pcm)
         while self._unheard_bytes > REPLAY_MAX_BYTES:
             self._unheard_bytes -= len(self._unheard.popleft())
+            self._unheard_dropped += 1
+
+    async def _catch_up(self, session: Any) -> None:
+        """Send a resumed connection the caller audio its saved state hasn't heard, including audio that
+        arrives while this runs."""
+        position = self._unheard_dropped  # counts chunks ever buffered since the handle, dropped ones included
+        while (index := max(0, position - self._unheard_dropped)) < len(self._unheard):
+            chunk = self._unheard[index]
+            position = self._unheard_dropped + index + 1
+            await session.send_realtime_input(audio=types.Blob(data=chunk, mime_type=INPUT_MIME))
 
     async def recv_audio(self) -> bytes | _Interrupted | None:
         """Next 24 kHz PCM chunk, INTERRUPTED, or None once the session has ended."""
@@ -343,15 +355,17 @@ class GeminiLiveBridge:
 
     async def close(self) -> None:
         self._closing = True
-        if self._reader is not None:
-            self._reader.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._reader
-        if self._cm is not None:
-            cm, self._cm = self._cm, None
-            with suppress(Exception):
-                await cm.__aexit__(None, None, None)
-        self._finish()
+        try:
+            if self._reader is not None:
+                self._reader.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await self._reader
+            if self._cm is not None:
+                cm, self._cm = self._cm, None
+                with suppress(Exception):
+                    await cm.__aexit__(None, None, None)
+        finally:
+            self._finish()
 
     async def _next(self, queue: asyncio.Queue):
         item = await queue.get()
@@ -367,9 +381,13 @@ class GeminiLiveBridge:
             self._tool_calls.put_nowait(None)
 
     async def _read_loop(self) -> None:
-        # Cancellation (close() or a failed connect()) skips _finish(): they decide what happens next.
-        while await self._read_connection() and await self._resume():
-            pass
+        # Cancellation (close()) skips _finish(): close() decides what happens next. Anything else that ends
+        # this loop must close the bridge, or the call would sit in silence instead of reaching the fallback.
+        try:
+            while await self._read_connection() and await self._resume():
+                pass
+        except Exception:
+            log.exception("Gemini Live bridge failed")
         self._finish()
 
     async def _read_connection(self) -> bool:
@@ -408,12 +426,17 @@ class GeminiLiveBridge:
                     if self._cm is old:
                         self._cm = None
                     old = None
+                cm = None
                 try:
-                    cm = self._connect(self.model, self._config())
-                    session = await asyncio.wait_for(cm.__aenter__(), self.resume_timeout)
+                    pending = self._connect(self.model, self._config())
+                    session = await asyncio.wait_for(pending.__aenter__(), self.resume_timeout)
+                    cm = pending
+                    await self._catch_up(session)
                 except Exception as exc:  # noqa: BLE001 - any failure is one failed attempt
                     log.warning("Resuming the Gemini Live session failed (attempt %d: %s %s)", attempt,
                                 type(exc).__name__, getattr(exc, "code", ""))
+                    if cm is not None:
+                        await self._close_quietly(cm)
                     if attempt < self.resume_attempts:
                         await asyncio.sleep(self.resume_pause)
                     continue
@@ -422,8 +445,6 @@ class GeminiLiveBridge:
                 self._turn_boundary = True
                 self.resumes += 1
                 log.info("Gemini Live session resumed on a new connection (%d so far)", self.resumes)
-                for chunk in list(self._unheard):
-                    await session.send_realtime_input(audio=types.Blob(data=chunk, mime_type=INPUT_MIME))
                 return True
             return False
         finally:
@@ -450,8 +471,8 @@ class GeminiLiveBridge:
                 self._transcribe("caller", content.input_transcription.text)
                 self.caller_heard_at = time.monotonic()
             if content.output_transcription and content.output_transcription.text:
+                # Not a sign the AI is mid-turn: transcription can trail the turn_complete.
                 self._transcribe("ai", content.output_transcription.text)
-                self._model_busy = True
             if content.turn_complete:
                 self._turn_boundary = True
             if content.turn_complete or content.interrupted:
@@ -464,7 +485,7 @@ class GeminiLiveBridge:
         if update is not None and update.resumable and update.new_handle:
             self._handle = update.new_handle
             self._unheard.clear()
-            self._unheard_bytes = 0
+            self._unheard_bytes = self._unheard_dropped = 0
         if message.go_away is not None:
             log.warning("Gemini Live connection closes in %s; moving the call to a new one", message.go_away.time_left)
             self._go_away = True

@@ -342,6 +342,19 @@ async def test_go_away_lets_the_ai_finish_its_sentence_first():
     await bridge.close()
 
 
+async def test_a_transcript_trailing_the_ais_turn_does_not_hold_up_the_move():
+    first = FakeSession([[handle_msg("h1"), audio_msg(b"\x01\x00"), content_msg(turn_complete=True),
+                          content_msg(output_transcription=types.Transcription(text="Bye now.")), go_away_msg()]])
+    connect = connector_for_sessions(first, FakeSession([]))
+    bridge = await resumable_bridge(connect)
+    for _ in range(100):
+        if len(connect.calls) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert len(connect.calls) == 2
+    await bridge.close()
+
+
 async def test_caller_audio_the_new_session_missed_is_replayed_to_it():
     gate = asyncio.Event()
     first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [gate, go_away_msg()]])
@@ -358,6 +371,106 @@ async def test_caller_audio_the_new_session_missed_is_replayed_to_it():
             break
         await asyncio.sleep(0.01)
     assert [a.data for a in second.sent_audio] == [b"\x05\x00", b"\x06\x00"]
+    await bridge.close()
+
+
+class ReplayFails(FakeSession):
+    async def send_realtime_input(self, *, audio=None, **_):
+        raise ConnectionResetError("dropped again")
+
+
+async def test_a_new_connection_that_fails_while_catching_up_counts_as_a_failed_attempt():
+    gate = asyncio.Event()
+    first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [gate, go_away_msg()]])
+    second, third = ReplayFails([]), FakeSession([])
+    connect = connector_for_sessions(first, second, third)
+    bridge = await resumable_bridge(connect)
+    await asyncio.sleep(0.01)
+    await bridge.send_audio(b"\x05\x00")
+    gate.set()
+    for _ in range(100):
+        if third.sent_audio:
+            break
+        await asyncio.sleep(0.01)
+    assert [a.data for a in third.sent_audio] == [b"\x05\x00"] and not bridge.closed
+    assert second in connect.exits
+    await bridge.close()
+
+
+async def test_when_every_new_connection_fails_while_catching_up_the_bridge_closes():
+    """Otherwise the bridge looks open but is dead, and the caller sits in silence instead of reaching a person."""
+    gate = asyncio.Event()
+    first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [gate, go_away_msg()]])
+    connect = connector_for_sessions(first, ReplayFails([]), ReplayFails([]))
+    bridge = await resumable_bridge(connect)
+    await asyncio.sleep(0.01)
+    await bridge.send_audio(b"\x05\x00")
+    gate.set()
+    assert await asyncio.wait_for(bridge.recv_audio(), 1) is None
+
+
+async def test_caller_audio_arriving_while_catching_up_is_sent_too():
+    class SlowReplay(FakeSession):
+        sending = asyncio.Event()
+
+        async def send_realtime_input(self, *, audio=None, **_):
+            self.sending.set()
+            await asyncio.sleep(0.05)
+            self.sent_audio.append(audio)
+
+    gate = asyncio.Event()
+    first = FakeSession([[handle_msg("h1"), content_msg(turn_complete=True)], [gate, go_away_msg()]])
+    second = SlowReplay([])
+    bridge = await resumable_bridge(connector_for_sessions(first, second))
+    await asyncio.sleep(0.01)
+    await bridge.send_audio(b"\x05\x00")
+    gate.set()
+    await asyncio.wait_for(second.sending.wait(), 1)
+    await bridge.send_audio(b"\x06\x00")  # arrives while the replay is still going
+    for _ in range(100):
+        if len(second.sent_audio) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert [a.data for a in second.sent_audio] == [b"\x05\x00", b"\x06\x00"]
+    await bridge.close()
+
+
+async def test_close_cleans_up_even_if_the_reader_had_crashed():
+    exits = []
+
+    @asynccontextmanager
+    async def connect(model, config):
+        try:
+            yield FakeSession([])
+        finally:
+            exits.append(model)
+
+    bridge = GeminiLiveBridge(connect, model="m", system_instruction="S", tools=[])
+    await bridge.connect()
+    bridge._reader.cancel()
+
+    async def crashed():
+        raise RuntimeError("bug")
+
+    bridge._reader = asyncio.create_task(crashed())
+    await asyncio.sleep(0)
+    await bridge.close()
+    assert exits == ["m"] and bridge.closed
+
+
+async def test_a_connection_lost_before_the_greeting_does_not_spoil_the_retry():
+    class DropsAtOnce(FakeSession):
+        async def send_client_content(self, *, turns=None, turn_complete=True):
+            await asyncio.sleep(0.01)  # the reader gets to run meanwhile
+            raise ConnectionResetError("dropped")
+
+    first = DropsAtOnce([[genai_errors.APIError(1011, "Internal error encountered.")]])
+    bridge = GeminiLiveBridge(connector_for_sessions(first, FakeSession([])), model="m", system_instruction="S",
+                              tools=[], resume_pause=0.0)
+    with pytest.raises(ConnectionResetError):
+        await bridge.connect()
+    await bridge.connect()
+    assert not bridge.closed
     await bridge.close()
 
 

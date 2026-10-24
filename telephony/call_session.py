@@ -289,7 +289,8 @@ class CallSession:
                 "this line. Apologise briefly and offer to take a message.]"))
             return False
         log.info("Call %s: caller pressed 0 for a member of staff", self.ctx.call_uuid)
-        self._end_reason = self._end_reason or "caller_pressed_0"
+        if self._end_reason != "transferred":  # e.g. during a no_input goodbye: they are there after all
+            self._end_reason = "caller_pressed_0"
         self._outbuf.clear()  # stop talking; they are on their way to a person
         return True
 
