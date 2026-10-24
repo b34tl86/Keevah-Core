@@ -34,7 +34,9 @@ read-only where useful).
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
-| Notifications | Notification email, which calls trigger it, email server, test email | Email server moving to the System page | In progress (other session) |
+| Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
+| Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, System page) | Added |
+| Notifications | Failed emails in the audit log and on the System page | Per organisation / platform | Added |
 | Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
 | Call handling | Press 0 for the fallback extension; silent-caller check after 15 s, end after 30 s more | Platform (fallback extension per organisation) | Added (timings are code constants) |
 | Call handling | Agent ring time before falling back (25 s), maximum call length (30 min) | Per organisation | Missing (hard-coded in telephony) |
@@ -44,7 +46,7 @@ read-only where useful).
 | Sign-in security | Lockout after N wrong passwords within M minutes | Platform (super admin) | Added |
 | Sign-in security | Password rules, session lengths (15 min / 7 days), bcrypt cost | Platform | Code constants |
 | Audit | Audit log of sign-ins and administration | Per organisation / platform | Added |
-| System | Version, environment, models, health checks (including AI problems in the last 24 h) | Platform (super admin) | Added |
+| System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added |
 | Gemini | API key, voice and summary models | Deployment | Deployment (models shown on System) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown on System) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
@@ -63,9 +65,9 @@ Current navigation, with this round's additions in **bold**:
 - **User menu:** **My account**, Sign out
 
 Reception settings is one page per organisation with sections **Organisation · PBX connection · AI
-receptionist · Departments · Opening hours · Data retention**, and a section menu. Email settings are
-moving from this page to the System page. Call-handling timings (ring time, maximum call length) would
-be the next section.
+receptionist · Email notifications · Departments · Opening hours · Data retention**, and a section menu.
+The email server itself is on the System page. Call-handling timings (ring time, maximum call length)
+would be the next section.
 
 ## 4. Permission matrix (enforced by the API)
 
@@ -120,6 +122,12 @@ Backend:
 - New columns are added to existing databases at start-up (`backend/database.py`).
 
 Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers while closed.
+
+Email (finished from the other session's work):
+- `backend/services/email_settings.py` and `/api/system/email-settings`: the platform email server.
+- `backend/services/email_service.py`: summaries go only to the organisation's own recipient, through the platform server. Failures are audited as `call_logs.email_failed`. Times are in the organisation's zone.
+- `backend/services/system_status.py`: the "Call summary emails (24 h)" check.
+- Dashboard: `features/system/EmailSettingsSection.tsx`, `features/settings/NotificationsSection.tsx`, and a shared `components/common/TestResult.tsx` for every test button.
 
 Call reliability (built in a separate branch, merged in `2a1acaf`):
 - `telephony/gemini_audio_bridge.py`: session resumption, and retries for a busy Gemini.
@@ -181,7 +189,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 1. ~~Organisation changes aren't audited~~. Done: changes, connection tests and deactivation are now recorded.
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
 3. ~~Times are UTC only~~. Done: organisation time zone everywhere. A per-user time zone and date format are still missing.
-4. **No two-step sign-in and no password reset by email.** Email sending is arriving with the notifications work, which makes reset emails possible next.
+4. **No two-step sign-in and no password reset by email.** The platform email server now exists, which makes reset emails possible next.
 5. **Call handling timings are hard-coded:** ring time 25 s, maximum call 30 min, silent-caller check 15 s plus 30 s. They can be passed per organisation through `/internal/config` without restarting telephony.
 6. **Other code constants:** password rules, session lengths and rate limits. Only the lockout policy is a runtime setting today.
 7. **Fixed roles, not custom roles.** The three roles match how the app is used. Granular per-module permissions would add complexity without a current need, so revisit if more modules arrive.

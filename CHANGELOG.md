@@ -26,6 +26,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   finishing meanwhile can still be saved, and records each deletion in the audit log ("Deleted old
   calls", by System). The audit log itself is kept. Saving a shorter period shows a warning first.
 - New dependency `tzdata`, for time zones on systems without a zone database (such as Windows).
+- **Email server on the System page.** Super admins set the mail server once, for every organisation,
+  and send themselves a test email. Until one is saved, the `SMTP_*` values in `.env` are used.
+- **Failed call-summary emails are no longer silent.** Each one, including "no email server is set
+  up", is recorded in the organisation's audit log ("Couldn't email a call summary", with the
+  reason), and the System page has a "Call summary emails (24 h)" check.
+- **Test the PBX connection before saving.** "Test connection" tries what's typed in the form; the
+  saved settings are used when nothing has changed.
 - **Long calls survive Gemini closing the connection.** Gemini Live ends every connection after about
   ten minutes, and connections drop; either used to send the caller to the fallback extension mid-
   conversation. The call now continues on a new connection that resumes the same conversation (up to
@@ -47,7 +54,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a warning. `DB_ENCRYPT_KEY` must be a valid Fernet key in every environment, so a bad key fails at
   start-up instead of on the first encrypted value.
 - The overview's recent calls and the live-call dialog showed the viewer's browser time while every
-  other page showed UTC. All pages now use the organisation's time.
+  other page showed UTC. All pages now use the organisation's time. Call-summary emails do too.
+- **Email notifications** (Reception settings): each organisation chooses its own recipient and which
+  calls to email, and sends a test to that address. Summaries only ever go to the organisation's own
+  recipient. The per-organisation email server fields are gone from the API and the dashboard; their
+  database columns are kept, unused.
 - **A telephony crash mid-call no longer hangs up on the caller.** The dialplan runs AudioSocket
   inside `TryExec` and then asks the telephony service (`agi://…/ended`) whether the AI ended the call
   on purpose; with no answer the caller goes to the fallback extension. **Upgrading:** copy the new

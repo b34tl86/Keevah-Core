@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.database import utcnow
-from backend.models import CallLog
+from backend.models import AuditEvent, CallLog, Tenant
 from backend.services.ami_service import check_ami
 from backend.services.live_calls import registry
 
@@ -142,6 +142,25 @@ def check_ai_problems(db: Session) -> Check:
                  f"{calls} in the last 24 hours couldn't reach the AI or lost it mid-call; see logs/telephony.log")
 
 
+def check_email(db: Session) -> Check:
+    """Call-summary emails nobody received in the last 24 hours, or recipients waiting on a server that isn't set up."""
+    from backend.services.email_service import resolve_smtp_config
+
+    name, label = "email", "Call summary emails (24 h)"
+    failed = db.scalar(select(func.count(AuditEvent.id)).where(
+        AuditEvent.action == "call_logs.email_failed", AuditEvent.created_at >= utcnow() - timedelta(hours=24)))
+    if failed:
+        emails = f"{failed} email{'s' if failed != 1 else ''}"
+        return Check(name, label, "warning", f"{emails} couldn't be sent in the last 24 hours; see the audit log")
+    waiting = db.scalar(select(func.count(Tenant.id)).where(Tenant.notification_email.is_not(None)))
+    if not waiting:
+        return Check(name, label, "ok", "Not in use: no organisation has a summary recipient")
+    if resolve_smtp_config(db) is None:
+        orgs = f"{waiting} organisation{'s' if waiting != 1 else ''}"
+        return Check(name, label, "warning", f"{orgs} want call summaries, but no email server is set up")
+    return Check(name, label, "ok", "None failed in the last 24 hours")
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -149,7 +168,7 @@ def check_live_calls() -> Check:
 
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
-            check_live_calls(), check_ai_problems(db)]
+            check_live_calls(), check_ai_problems(db), check_email(db)]
 
 
 async def check_gemini() -> list[Check]:

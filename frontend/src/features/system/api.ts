@@ -23,11 +23,36 @@ export interface SecurityPolicy {
   lockout_minutes: number;
 }
 
+/** The platform email server (GET/PUT /api/system/email-settings). Recipients are set per organisation. */
+export interface SystemEmailSettings {
+  smtp_host: string | null;
+  smtp_port: number | null;
+  smtp_username: string | null;
+  smtp_from_email: string | null;
+  smtp_use_tls: boolean;
+  has_smtp_password: boolean;
+}
+
+export interface SystemEmailSettingsUpdate {
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_username?: string | null;
+  smtp_password?: string | null;
+  smtp_from_email?: string | null;
+  smtp_use_tls?: boolean;
+}
+
+export interface SmtpTestResult {
+  ok: boolean;
+  detail: string;
+}
+
 export type ExternalCheck = "gemini" | "asterisk";
 
 export const systemKeys = {
   status: ["system", "status"] as const,
   policy: ["system", "security-policy"] as const,
+  emailSettings: ["system", "email-settings"] as const,
 };
 
 /** Super admins only. Local checks run on every load, so the page never shows a stale "OK". */
@@ -44,8 +69,17 @@ export const securityPolicyQuery = () =>
     queryFn: ({ signal }) => api.get<SecurityPolicy>("/api/system/security-policy", undefined, signal),
   });
 
+export const emailSettingsQuery = () =>
+  queryOptions({
+    queryKey: systemKeys.emailSettings,
+    queryFn: ({ signal }) => api.get<SystemEmailSettings>("/api/system/email-settings", undefined, signal),
+  });
+
 export const systemApi = {
   /** Calls an outside service (seconds, uses quota), so it only runs when asked. */
   runCheck: (target: ExternalCheck) => api.post<{ checks: HealthCheck[] }>(`/api/system/checks/${target}`),
   savePolicy: (body: SecurityPolicy) => api.put<SecurityPolicy>("/api/system/security-policy", body),
+  saveEmailSettings: (body: SystemEmailSettingsUpdate) =>
+    api.put<SystemEmailSettings>("/api/system/email-settings", body),
+  testSmtp: () => api.post<SmtpTestResult>("/api/system/test-smtp"),
 };

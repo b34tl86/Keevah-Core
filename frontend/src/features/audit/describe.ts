@@ -19,12 +19,15 @@ const LABELS: Record<string, string> = {
   "user.reactivated": "Reactivated a user",
   "call_logs.exported": "Exported call logs",
   "call_logs.purged": "Deleted old calls (data retention)",
+  "call_logs.email_failed": "Couldn't email a call summary",
+  "settings.email_settings_updated": "Changed the email server",
+  "settings.smtp_tested": "Sent a test email",
   "settings.security_policy_updated": "Changed the sign-in security policy",
   "tenant.created": "Added an organisation",
   "tenant.updated": "Changed organisation settings",
   "tenant.deactivated": "Deactivated an organisation",
   "tenant.pbx_tested": "Tested the phone system connection",
-  "tenant.smtp_tested": "Tested the email server",
+  "tenant.smtp_tested": "Sent a test email",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -92,6 +95,9 @@ export function eventSummary(event: AuditEvent): string {
     return `${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}${filters.length ? `, filtered by ${filters.map(humanize).join(", ").toLowerCase()}` : ""}`;
   }
   if (event.action === "auth.sessions_revoked" && typeof d.ended === "number") return `${d.ended} signed out`;
+  if (event.action === "call_logs.email_failed" && typeof d.reason === "string") {
+    return typeof d.to === "string" ? `To ${d.to}: ${d.reason}` : d.reason;
+  }
   if (event.action === "call_logs.purged" && typeof d.deleted === "number") {
     return `${d.deleted.toLocaleString()} ${d.deleted === 1 ? "call" : "calls"} older than ${d.retention_days} days`;
   }

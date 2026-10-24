@@ -31,9 +31,10 @@ class Tenant(Base):
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 
-    # Email notifications & SMTP
+    # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     email_trigger: Mapped[str] = mapped_column(String(32), default="all")  # "all" | "action_required"
+    # No longer used: the email server is a platform setting (System page). Kept so nothing is lost.
     smtp_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
     smtp_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     smtp_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -43,7 +44,3 @@ class Tenant(Base):
 
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
-
-    @property
-    def has_smtp_password(self) -> bool:
-        return bool(self.smtp_password_enc)

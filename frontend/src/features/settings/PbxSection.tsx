@@ -1,20 +1,17 @@
 import type { UseMutationResult } from "@tanstack/react-query";
-import type { LucideIcon } from "lucide-react";
-import { CircleCheckIcon, CircleXIcon, ClockIcon, EyeIcon, EyeOffIcon, PlugZapIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { EyeIcon, EyeOffIcon, PlugZapIcon } from "lucide-react";
+import { useState } from "react";
 import { useFormState, type UseFormReturn } from "react-hook-form";
-import { cn } from "cn";
+import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { errorMessage, isStatus } from "@/lib/errors";
-import { TONE_CLASSES, type Tone } from "@/lib/status";
-import type { PbxTestResult } from "@/types/api";
+import type { PbxTestDraft, PbxTestResult } from "@/types/api";
 import { describedBy, PBX_FIELDS, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
-export type PbxTestMutation = UseMutationResult<PbxTestResult, Error, void>;
+export type PbxTestMutation = UseMutationResult<PbxTestResult, Error, PbxTestDraft | undefined>;
 
 export function PbxSection({
   form,
@@ -30,6 +27,24 @@ export function PbxSection({
   const { dirtyFields } = useFormState({ control: form.control, name: [...PBX_FIELDS] });
   const pbxDirty = PBX_FIELDS.some((name) => dirtyFields[name]);
   const [showPassword, setShowPassword] = useState(false);
+
+  const handleTest = async () => {
+    if (pbxDirty) {
+      const valid = await form.trigger([...PBX_FIELDS]);
+      if (!valid) return;
+
+      const values = form.getValues();
+      const draft: PbxTestDraft = {
+        pbx_host: values.pbx_host,
+        pbx_port: values.pbx_port ? Number(values.pbx_port) : undefined,
+        ami_username: values.ami_username,
+        ami_password: values.ami_password || undefined,
+      };
+      pbxTest.mutate(draft);
+    } else {
+      pbxTest.mutate();
+    }
+  };
 
   return (
     <SettingsSection
@@ -118,67 +133,32 @@ export function PbxSection({
             type="button"
             variant="outline"
             className="self-start"
-            disabled={pbxDirty || pbxTest.isPending || saving}
-            aria-describedby={describedBy("pbx-test-caption", pbxDirty && "pbx-test-hint")}
-            onClick={() => pbxTest.mutate()}
+            disabled={pbxTest.isPending || saving}
+            aria-describedby="pbx-test-caption"
+            onClick={() => void handleTest()}
           >
             {pbxTest.isPending ? (
               <Spinner data-icon="inline-start" aria-hidden="true" />
             ) : (
               <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
             )}
-            {pbxTest.isPending ? "Connecting to the PBX…" : "Test saved connection"}
+            {pbxTest.isPending ? "Connecting to the PBX…" : "Test connection"}
           </Button>
           <div className="text-sm text-muted-foreground">
-            <p id="pbx-test-caption">Tests the settings last saved, not unsaved edits.</p>
-            {pbxDirty && (
-              <p id="pbx-test-hint" className="font-medium text-foreground">
-                Save your changes first to test them.
-              </p>
-            )}
+            <p id="pbx-test-caption">
+              {pbxDirty
+                ? "Tests what you've typed, without saving it."
+                : "Tests the saved connection: AMI login and a ping."}
+            </p>
           </div>
         </div>
-        <PbxTestStatus pbxTest={pbxTest} />
+        <TestResult
+          test={pbxTest}
+          pending="Connecting to the PBX…"
+          success="Connected — AMI login and ping succeeded."
+          failure="Connection failed"
+        />
       </div>
     </SettingsSection>
-  );
-}
-
-/** Always mounted, so the result is announced when it arrives. */
-function PbxTestStatus({ pbxTest }: { pbxTest: PbxTestMutation }) {
-  let content: ReactNode = null;
-  if (pbxTest.isPending) {
-    content = <span className="sr-only">Connecting to the PBX…</span>;
-  } else if (pbxTest.isSuccess) {
-    const { ok, detail } = pbxTest.data;
-    content = ok ? (
-      <ResultLine tone="success" icon={CircleCheckIcon}>
-        Connected — AMI login and ping succeeded.
-      </ResultLine>
-    ) : (
-      <ResultLine tone="danger" icon={CircleXIcon}>
-        {detail ? `Connection failed: ${detail}` : "Connection failed."}
-      </ResultLine>
-    );
-  } else if (pbxTest.isError) {
-    content = isStatus(pbxTest.error, 429) ? (
-      <ResultLine tone="warning" icon={ClockIcon}>
-        Too many tests. Wait a minute and try again.
-      </ResultLine>
-    ) : (
-      <ResultLine tone="danger" icon={CircleXIcon}>
-        Couldn't run the test: {errorMessage(pbxTest.error)}
-      </ResultLine>
-    );
-  }
-  return <div role="status">{content}</div>;
-}
-
-function ResultLine({ tone, icon: Icon, children }: { tone: Tone; icon: LucideIcon; children: ReactNode }) {
-  return (
-    <p className={cn("flex items-start gap-2 rounded-lg px-3 py-2 text-sm", TONE_CLASSES[tone])}>
-      <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">{children}</span>
-    </p>
   );
 }

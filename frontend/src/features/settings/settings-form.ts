@@ -33,14 +33,6 @@ export type SectionId = (typeof SECTIONS)[number]["id"];
 
 /** The fields "Test saved connection" depends on. */
 export const PBX_FIELDS = ["pbx_host", "pbx_port", "ami_username", "ami_password"] as const;
-export const SMTP_FIELDS = [
-  "smtp_host",
-  "smtp_port",
-  "smtp_username",
-  "smtp_password",
-  "smtp_from_email",
-  "smtp_use_tls",
-] as const;
 
 const numberFormat = new Intl.NumberFormat("en-GB");
 export const formatCount = (n: number) => numberFormat.format(n);
@@ -214,19 +206,6 @@ export function makeSchema(isSuper: boolean) {
       .trim()
       .refine((v) => !v || z.string().email().safeParse(v).success, "Enter a valid email address."),
     email_trigger: z.enum(["all", "action_required"]),
-    smtp_host: z
-      .string()
-      .trim()
-      .max(255, "Keep the host to 255 characters or fewer.")
-      .refine((v) => !v || HOSTNAME_RE.test(v), "Enter a host name or IP address."),
-    smtp_port: z.string().trim().refine((v) => !v || isPort(v), "Enter a port from 1 to 65535."),
-    smtp_username: z.string().trim().max(255, "Keep the username to 255 characters or fewer."),
-    smtp_password: z.string().max(256, "Keep the password to 256 characters or fewer."),
-    smtp_from_email: z
-      .string()
-      .trim()
-      .refine((v) => !v || z.string().email().safeParse(v).success, "Enter a valid email address."),
-    smtp_use_tls: z.boolean(),
     departments: departmentRows,
   });
 }
@@ -258,12 +237,6 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ai_fallback_extension: tenant.ai_fallback_extension,
     notification_email: tenant.notification_email ?? "",
     email_trigger: tenant.email_trigger ?? "all",
-    smtp_host: tenant.smtp_host ?? "",
-    smtp_port: tenant.smtp_port ? String(tenant.smtp_port) : "",
-    smtp_username: tenant.smtp_username ?? "",
-    smtp_password: "",
-    smtp_from_email: tenant.smtp_from_email ?? "",
-    smtp_use_tls: tenant.smtp_use_tls ?? true,
     departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) => ({ name, extension })),
   };
 }
@@ -298,15 +271,9 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     ai_fallback_extension: values.ai_fallback_extension.trim(),
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
-    smtp_host: values.smtp_host?.trim() || null,
-    smtp_port: values.smtp_port?.trim() ? Number(values.smtp_port.trim()) : null,
-    smtp_username: values.smtp_username?.trim() || null,
-    smtp_from_email: values.smtp_from_email?.trim() || null,
-    smtp_use_tls: values.smtp_use_tls,
     department_extensions: departmentsDict(values.departments),
   };
   if (values.ami_password) body.ami_password = values.ami_password;
-  if (values.smtp_password) body.smtp_password = values.smtp_password;
   if (isSuper) {
     body.name = values.name.trim();
     body.subdomain = values.subdomain.trim().toLowerCase();
@@ -332,11 +299,6 @@ const DIRECT_FIELDS = [
   "ai_fallback_extension",
   "notification_email",
   "email_trigger",
-  "smtp_host",
-  "smtp_port",
-  "smtp_username",
-  "smtp_password",
-  "smtp_from_email",
 ] as const satisfies readonly SettingsPath[];
 const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active"]);
 const FIELD_LABELS: Record<string, string> = {
@@ -355,13 +317,8 @@ const FIELD_LABELS: Record<string, string> = {
   opening_hours: "Opening hours",
   retention_days: "Keep call history for",
   ai_fallback_extension: "Fallback extension",
-  notification_email: "Notification email",
-  email_trigger: "When to send email",
-  smtp_host: "SMTP host",
-  smtp_port: "SMTP port",
-  smtp_username: "SMTP username",
-  smtp_password: "SMTP password",
-  smtp_from_email: "From email address",
+  notification_email: "Send call summaries to",
+  email_trigger: "Which calls",
   department_extensions: "Departments",
 };
 const DEPT_PREFIX = "department_extensions.";

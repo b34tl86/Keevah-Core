@@ -97,15 +97,9 @@ class TenantCreate(BaseModel):
     ai_fallback_extension: Extension
     department_extensions: Departments = Field(default_factory=dict)
 
-    # Email notifications & SMTP
+    # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
     email_trigger: EmailTrigger = "all"
-    smtp_host: Hostname | None = None
-    smtp_port: Port | None = None
-    smtp_username: str | None = None
-    smtp_password: str | None = None
-    smtp_from_email: EmailStr | None = None
-    smtp_use_tls: bool = True
 
     @field_validator("receptionist_name")
     @classmethod
@@ -122,7 +116,7 @@ class TenantCreate(BaseModel):
     def _sensible_hours(cls, v: dict | None) -> dict | None:
         return valid_opening_hours(v)
 
-    @field_validator("notification_email", "smtp_from_email", "smtp_host", "smtp_username", "smtp_password", mode="before")
+    @field_validator("notification_email", mode="before")
     @classmethod
     def _empty_str_to_none(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():
@@ -152,15 +146,9 @@ class TenantUpdate(BaseModel):
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
 
-    # Email notifications & SMTP
+    # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
     email_trigger: EmailTrigger | None = None
-    smtp_host: Hostname | None = None
-    smtp_port: Port | None = None
-    smtp_username: str | None = None
-    smtp_password: str | None = None
-    smtp_from_email: EmailStr | None = None
-    smtp_use_tls: bool | None = None
 
     @field_validator("receptionist_name")
     @classmethod
@@ -177,7 +165,7 @@ class TenantUpdate(BaseModel):
     def _sensible_hours(cls, v: dict | None) -> dict | None:
         return valid_opening_hours(v)
 
-    @field_validator("notification_email", "smtp_from_email", "smtp_host", "smtp_username", "smtp_password", mode="before")
+    @field_validator("notification_email", mode="before")
     @classmethod
     def _empty_str_to_none(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():
@@ -207,15 +195,17 @@ class TenantOut(BaseModel):
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 
-    # Email notifications & SMTP
     notification_email: str | None = None
     email_trigger: str = "all"
-    smtp_host: str | None = None
-    smtp_port: int | None = None
-    smtp_username: str | None = None
-    smtp_from_email: str | None = None
-    smtp_use_tls: bool = True
-    has_smtp_password: bool = False
 
     is_active: bool
     created_at: datetime
+
+
+class PbxTestRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    pbx_host: str | None = None
+    pbx_port: int | None = Field(default=None, ge=1, le=65535)
+    ami_username: str | None = None
+    ami_password: str | None = None

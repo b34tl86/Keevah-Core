@@ -19,6 +19,7 @@ import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
 import type { Tone } from "@/lib/status";
+import { EmailSettingsSection } from "./EmailSettingsSection";
 import {
   securityPolicyQuery,
   systemApi,
@@ -42,10 +43,11 @@ export function SystemPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader
         title="System"
-        description="Health, version and sign-in security for the whole platform. Only super admins can see this page."
+        description="Health, version and platform-wide settings. Only super admins can see this page."
       />
       <HealthSection />
       <SecuritySection />
+      <EmailSettingsSection />
     </div>
   );
 }

@@ -1,174 +1,246 @@
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+"""Call-summary emails: one platform email server, each organisation's own recipient, and failures nobody can miss."""
+import asyncio
+from datetime import UTC, datetime
 
 import pytest
 
 from backend.config import settings
-from backend.models import CallLog, Disposition, Speaker, Tenant, Transcript
-from backend.services.crypto import encrypt_value
+from backend.models import AuditEvent, CallLog, Disposition, Speaker, Tenant, Transcript
+from backend.services import email_service
 from backend.services.email_service import (
-    SmtpConfig,
+    NO_SERVER,
     format_call_email,
     resolve_smtp_config,
     send_call_summary_job,
     should_send_email_for_call,
-    test_smtp_connection,
 )
+from backend.services.email_settings import (
+    SystemEmailSettingsUpdate,
+    save_email_settings,
+)
+from tests.conftest import make_call_log
+
+H = {"X-CSRF-Token": "test-csrf-token"}
+SERVER = {"smtp_host": "smtp.example.com", "smtp_port": 587, "smtp_username": "mailer",
+          "smtp_password": "s3cret-pass", "smtp_from_email": "calls@example.com", "smtp_use_tls": True}
+RECIPIENT = "front-desk@acme.example.com"
 
 
-def test_resolve_smtp_config_tenant_override(db):
-    tenant = Tenant(
-        name="Acme",
-        subdomain="acme",
-        pbx_host="10.0.0.1",
-        ami_username="ami",
-        ami_password_enc="dummy",
-        ai_persona_prompt="Hi",
-        ai_fallback_extension="0",
-        notification_email="alerts@acme.com",
-        smtp_host="smtp.tenant.com",
-        smtp_port=465,
-        smtp_username="user@tenant.com",
-        smtp_password_enc=encrypt_value("tenant-secret"),
-        smtp_from_email="noreply@acme.com",
-        smtp_use_tls=True,
-    )
-    config = resolve_smtp_config(tenant)
-    assert config is not None
-    assert config.host == "smtp.tenant.com"
-    assert config.port == 465
-    assert config.username == "user@tenant.com"
-    assert config.password == "tenant-secret"
-    assert config.from_email == "noreply@acme.com"
-    assert config.use_tls is True
+@pytest.fixture(autouse=True)
+def _no_server_from_env(monkeypatch):
+    monkeypatch.setattr(settings, "smtp_host", None)  # never reach a real server named in .env
 
 
-def test_resolve_smtp_config_global_fallback(monkeypatch):
-    monkeypatch.setattr(settings, "smtp_host", "smtp.global.com")
-    monkeypatch.setattr(settings, "smtp_port", 587)
-    monkeypatch.setattr(settings, "smtp_username", "global-user")
-    monkeypatch.setattr(settings, "smtp_password", "global-pass")
-    monkeypatch.setattr(settings, "smtp_from_email", "system@keevah.ai")
-    monkeypatch.setattr(settings, "smtp_use_tls", True)
+@pytest.fixture
+def outbox(monkeypatch):
+    """Emails that would have been sent."""
+    sent = []
 
-    tenant = Tenant(
-        name="Acme",
-        subdomain="acme",
-        pbx_host="10.0.0.1",
-        ami_username="ami",
-        ami_password_enc="dummy",
-        ai_persona_prompt="Hi",
-        ai_fallback_extension="0",
-        notification_email="alerts@acme.com",
-        smtp_host=None,
-    )
-    config = resolve_smtp_config(tenant)
-    assert config is not None
-    assert config.host == "smtp.global.com"
-    assert config.port == 587
-    assert config.username == "global-user"
-    assert config.password == "global-pass"
-    assert config.from_email == "system@keevah.ai"
+    def fake_send(config, to, subject, text, html, timeout=12):
+        sent.append({"host": config.host, "from": config.from_email, "to": to, "subject": subject, "text": text})
+        return True, "Email sent successfully"
+
+    monkeypatch.setattr(email_service, "_sync_send_email", fake_send)
+    return sent
 
 
-def test_resolve_smtp_config_none(monkeypatch):
-    monkeypatch.setattr(settings, "smtp_host", None)
-    tenant = Tenant(
-        name="Acme",
-        subdomain="acme",
-        pbx_host="10.0.0.1",
-        ami_username="ami",
-        ami_password_enc="dummy",
-        ai_persona_prompt="Hi",
-        ai_fallback_extension="0",
-        smtp_host=None,
-    )
-    assert resolve_smtp_config(tenant) is None
+def save_server(db, actor, **overrides):
+    save_email_settings(db, SystemEmailSettingsUpdate(**{**SERVER, **overrides}), actor)
+    db.commit()
 
 
-def test_format_call_email():
-    tenant = Tenant(name="Wayne Corp", subdomain="wayne")
-    log = CallLog(
-        caller_id="+15551234567",
-        caller_name="Bruce Wayne",
-        caller_company="Wayne Enterprises",
-        reference_number="REF-999",
-        intent_detected="billing_inquiry",
-        disposition=Disposition.completed,
-        duration_seconds=120,
-        started_at=datetime(2026, 10, 23, 14, 30, 0, tzinfo=timezone.utc),
-        ai_summary="Caller inquired about invoice status and confirmed payment.",
-        action_items=["Send receipt to Bruce"],
-        voicemail_message=None,
-        callback_number="+15559876543",
-    )
-    log.transcripts = [
-        Transcript(speaker=Speaker.ai, text="Hello, thank you for calling Wayne Corp."),
-        Transcript(speaker=Speaker.caller, text="Hi, I am checking on my invoice."),
-    ]
-
-    subject, plain, html_body = format_call_email(tenant, log)
-    assert "[Wayne Corp]" in subject
-    assert "+15551234567" in subject
-    assert "Bruce Wayne" in plain
-    assert "REF-999" in plain
-    assert "Send receipt to Bruce" in plain
-    assert "Hello, thank you for calling" in plain
-
-    assert "Wayne Enterprises" in html_body
-    assert "Send receipt to Bruce" in html_body
-    assert "Hello, thank you for calling Wayne Corp." in html_body
+def failures(db) -> list[AuditEvent]:
+    db.expire_all()
+    return db.query(AuditEvent).filter_by(action="call_logs.email_failed").all()
 
 
-def test_should_send_email_for_call():
-    normal_call = CallLog(
-        disposition=Disposition.completed,
-        voicemail_message=None,
-        action_items=[],
-    )
-    voicemail_call = CallLog(
-        disposition=Disposition.voicemail,
-        voicemail_message="Please call back",
-        action_items=[],
-    )
-    action_call = CallLog(
-        disposition=Disposition.completed,
-        voicemail_message=None,
-        action_items=["Follow up on Tuesday"],
-    )
+# ---------------------------------------------------------------- the server
 
-    # "all" trigger sends for everything
-    assert should_send_email_for_call("all", normal_call) is True
-    assert should_send_email_for_call("all", voicemail_call) is True
-
-    # "action_required" skips simple completed calls without actions
-    assert should_send_email_for_call("action_required", normal_call) is False
-    assert should_send_email_for_call("action_required", voicemail_call) is True
-    assert should_send_email_for_call("action_required", action_call) is True
+def test_the_server_is_the_one_saved_on_the_system_page_else_env(db, super_admin, tenant, monkeypatch):
+    assert resolve_smtp_config(db) is None
+    monkeypatch.setattr(settings, "smtp_host", "smtp.from-env.test")
+    assert resolve_smtp_config(db).host == "smtp.from-env.test"
+    save_server(db, super_admin)
+    config = resolve_smtp_config(db, tenant)
+    assert (config.host, config.from_email, config.password) == ("smtp.example.com", "calls@example.com", "s3cret-pass")
 
 
-@pytest.mark.asyncio
-async def test_test_smtp_connection_no_config(monkeypatch):
-    monkeypatch.setattr(settings, "smtp_host", None)
-    tenant = Tenant(name="Acme", subdomain="acme", smtp_host=None)
-    ok, msg = await test_smtp_connection(tenant)
-    assert ok is False
-    assert "No SMTP server configured" in msg
+def test_without_a_from_address_an_organisations_email_comes_from_its_own_no_reply(db, super_admin, tenant):
+    save_server(db, super_admin, smtp_from_email=None)
+    assert resolve_smtp_config(db, tenant).from_email == "no-reply@test.keevah.ai"
+    assert resolve_smtp_config(db).from_email == "no-reply@keevah.ai"
 
 
-@pytest.mark.asyncio
-async def test_test_smtp_connection_with_mock():
-    tenant = Tenant(
-        name="Acme",
-        subdomain="acme",
-        notification_email="test@example.com",
-        smtp_host="smtp.example.com",
-        smtp_port=587,
-    )
-    with patch("backend.services.email_service._sync_send_email") as mock_send:
-        mock_send.return_value = (True, "Email sent successfully")
-        ok, msg = await test_smtp_connection(tenant)
-        assert ok is True
-        assert "Email sent successfully" in msg
-        mock_send.assert_called_once()
+# ---------------------------------------------------------------- sending summaries
 
+def test_a_summary_goes_to_the_organisations_own_recipient(db, engine, tenant, super_admin, outbox):
+    tenant.notification_email = RECIPIENT
+    save_server(db, super_admin)
+    call = make_call_log(db, tenant)
+    send_call_summary_job(tenant.id, call.id, db_engine=engine)
+    assert [(m["to"], m["host"]) for m in outbox] == [(RECIPIENT, "smtp.example.com")]
+    assert failures(db) == []
+
+
+def test_without_a_recipient_nothing_is_sent_and_nothing_is_reported(db, engine, tenant, super_admin, outbox):
+    save_server(db, super_admin)
+    call = make_call_log(db, tenant)
+    send_call_summary_job(tenant.id, call.id, db_engine=engine)
+    assert outbox == [] and failures(db) == []
+
+
+def test_no_server_is_recorded_in_the_organisations_audit_log(db, engine, tenant, admin_client, outbox):
+    tenant.notification_email = RECIPIENT
+    db.commit()
+    call = make_call_log(db, tenant)
+    send_call_summary_job(tenant.id, call.id, db_engine=engine)
+
+    (event,) = failures(db)
+    assert (event.tenant_id, event.outcome, event.target_id) == (tenant.id, "failure", str(call.id))
+    assert event.details == {"to": RECIPIENT, "reason": NO_SERVER}
+    items = admin_client.get("/api/audit-events?category=call_logs").json()["items"]
+    assert [i["action"] for i in items] == ["call_logs.email_failed"]  # the organisation's admins can see it
+
+
+def test_a_failed_send_is_recorded_and_flagged_on_the_system_page(db, engine, tenant, super_admin,
+                                                                  super_admin_client, monkeypatch):
+    tenant.notification_email = RECIPIENT
+    save_server(db, super_admin)
+    monkeypatch.setattr(email_service, "_sync_send_email", lambda *a, **k: (False, "Authentication failed: 535"))
+    call = make_call_log(db, tenant)
+    send_call_summary_job(tenant.id, call.id, db_engine=engine)
+
+    (event,) = failures(db)
+    assert event.details["reason"] == "Authentication failed: 535"
+    check = _email_check(super_admin_client)
+    assert check["status"] == "warning" and check["detail"].startswith("1 email couldn't be sent")
+
+
+def _email_check(client) -> dict:
+    return next(c for c in client.get("/api/system/status").json()["checks"] if c["name"] == "email")
+
+
+def test_the_system_page_warns_when_recipients_are_waiting_for_a_server(db, tenant, super_admin_client):
+    assert _email_check(super_admin_client)["detail"] == "Not in use: no organisation has a summary recipient"
+    tenant.notification_email = RECIPIENT
+    db.commit()
+    check = _email_check(super_admin_client)
+    assert check["status"] == "warning" and "no email server is set up" in check["detail"]
+
+
+# ---------------------------------------------------------------- the email itself
+
+def _call(**overrides) -> CallLog:
+    log = CallLog(**{
+        "caller_id": "+15551234567", "caller_name": "Bruce Wayne", "caller_company": "Wayne Enterprises",
+        "reference_number": "REF-999", "intent_detected": "billing_inquiry", "disposition": Disposition.completed,
+        "duration_seconds": 120, "started_at": datetime(2026, 10, 23, 14, 30), "ai_summary": "Asked about an invoice.",
+        "action_items": ["Send receipt to Bruce"], "voicemail_message": None, "callback_number": "+15559876543",
+        **overrides})
+    log.transcripts = [Transcript(speaker=Speaker.ai, text="Hello, thank you for calling Wayne Corp."),
+                       Transcript(speaker=Speaker.caller, text="Hi, I am checking on my invoice.")]
+    return log
+
+
+def test_the_email_has_the_call_details_and_transcript():
+    subject, plain, html_body = format_call_email(Tenant(name="Wayne Corp", subdomain="wayne"), _call())
+    assert "[Wayne Corp]" in subject and "+15551234567" in subject
+    for text in ("Bruce Wayne", "REF-999", "Send receipt to Bruce", "Hello, thank you for calling"):
+        assert text in plain
+    assert "Wayne Enterprises" in html_body and "Hello, thank you for calling Wayne Corp." in html_body
+
+
+def test_the_email_shows_the_time_in_the_organisations_time_zone():
+    tenant = Tenant(name="Wayne Corp", subdomain="wayne", time_zone="Europe/London")
+    _, plain, html_body = format_call_email(tenant, _call())  # 14:30 UTC is 15:30 in London (summer time)
+    assert "Started: 23 Oct 2026, 15:30 BST" in plain and "23 Oct 2026, 15:30 BST" in html_body
+    _, plain, _ = format_call_email(tenant, _call(started_at=datetime(2026, 10, 23, 14, 30, tzinfo=UTC)))
+    assert "15:30 BST" in plain
+
+
+def test_action_required_skips_plain_completed_calls():
+    plain = CallLog(disposition=Disposition.completed, voicemail_message=None, action_items=[])
+    voicemail = CallLog(disposition=Disposition.voicemail, voicemail_message="Call back", action_items=[])
+    actions = CallLog(disposition=Disposition.completed, voicemail_message=None, action_items=["Follow up"])
+    assert should_send_email_for_call("all", plain) is True
+    assert should_send_email_for_call("action_required", plain) is False
+    assert should_send_email_for_call("action_required", voicemail) is True
+    assert should_send_email_for_call("action_required", actions) is True
+
+
+# ---------------------------------------------------------------- System page: the server
+
+def test_super_admins_set_the_server_and_the_password_never_comes_back(super_admin_client, db):
+    resp = super_admin_client.put("/api/system/email-settings", json=SERVER, headers=H)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["smtp_host"] == "smtp.example.com" and body["has_smtp_password"] is True
+    assert "smtp_password" not in body and "notification_email" not in body
+    db.expire_all()
+    (event,) = db.query(AuditEvent).filter_by(action="settings.email_settings_updated").all()
+    assert "s3cret-pass" not in str(event.details)
+
+    keep = super_admin_client.put("/api/system/email-settings", json={**SERVER, "smtp_password": None}, headers=H)
+    assert keep.json()["has_smtp_password"] is True  # no password sent: keep the saved one
+    removed = super_admin_client.put("/api/system/email-settings", json={**SERVER, "smtp_password": ""}, headers=H)
+    assert removed.json()["has_smtp_password"] is False
+
+
+@pytest.mark.parametrize("body", [
+    {**SERVER, "notification_email": "everyone@platform.test"},  # no shared recipient for all organisations
+    {**SERVER, "smtp_host": "smtp example com"},
+    {**SERVER, "smtp_port": 70000},
+    {**SERVER, "smtp_from_email": "not-an-email"},
+])
+def test_bad_server_settings_are_refused(super_admin_client, body):
+    assert super_admin_client.put("/api/system/email-settings", json=body, headers=H).status_code == 422
+
+
+def test_only_super_admins_manage_the_server(admin_client):
+    assert admin_client.get("/api/system/email-settings").status_code == 403
+    assert admin_client.put("/api/system/email-settings", json=SERVER, headers=H).status_code == 403
+    assert admin_client.post("/api/system/test-smtp", headers=H).status_code == 403
+
+
+def test_the_system_test_email_goes_to_the_super_admin_who_asked(super_admin_client, super_admin, db, outbox):
+    no_server = super_admin_client.post("/api/system/test-smtp", headers=H).json()
+    assert no_server == {"ok": False, "detail": NO_SERVER}
+    super_admin_client.put("/api/system/email-settings", json=SERVER, headers=H)
+    resp = super_admin_client.post("/api/system/test-smtp", headers=H).json()
+    assert resp == {"ok": True, "detail": f"Test email sent to {super_admin.email}"}
+    assert [m["to"] for m in outbox] == [super_admin.email]
+    db.expire_all()
+    assert db.query(AuditEvent).filter_by(action="settings.smtp_tested").count() == 2
+
+
+# ---------------------------------------------------------------- Reception settings: the recipient
+
+def test_admins_choose_their_organisations_recipient_and_when_to_email(admin_client, tenant):
+    resp = admin_client.put(f"/api/tenants/{tenant.id}",
+                            json={"notification_email": RECIPIENT, "email_trigger": "action_required"}, headers=H)
+    assert resp.status_code == 200
+    assert (resp.json()["notification_email"], resp.json()["email_trigger"]) == (RECIPIENT, "action_required")
+    cleared = admin_client.put(f"/api/tenants/{tenant.id}", json={"notification_email": ""}, headers=H)
+    assert cleared.json()["notification_email"] is None
+
+
+@pytest.mark.parametrize("field", ["smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from_email"])
+def test_organisations_no_longer_set_their_own_server(admin_client, tenant, field):
+    value = 587 if field == "smtp_port" else "smtp.example.com"
+    assert admin_client.put(f"/api/tenants/{tenant.id}", json={field: value}, headers=H).status_code == 422
+
+
+def test_the_organisation_test_email_goes_to_its_saved_recipient(admin_client, super_admin, tenant, db, outbox):
+    save_server(db, super_admin)
+    no_recipient = admin_client.post(f"/api/tenants/{tenant.id}/test-smtp", headers=H).json()
+    assert no_recipient["ok"] is False and "Add a recipient" in no_recipient["detail"]
+    tenant.notification_email = RECIPIENT
+    db.commit()
+    resp = admin_client.post(f"/api/tenants/{tenant.id}/test-smtp", headers=H).json()
+    assert resp == {"ok": True, "detail": f"Test email sent to {RECIPIENT}"}
+    assert outbox[0]["to"] == RECIPIENT and "[Test Corp]" in outbox[0]["subject"]
+
+
+def test_the_organisation_test_email_explains_a_missing_server(tenant, db):
+    tenant.notification_email = RECIPIENT
+    assert asyncio.run(email_service.test_smtp_connection(tenant, db)) == (False, NO_SERVER)

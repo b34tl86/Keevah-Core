@@ -98,7 +98,7 @@ python -m scripts.seed_db
 Open <http://127.0.0.1:8000>, sign in as the super-admin, then:
 
 1. **Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
-2. **Reception settings** for the organisation. Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login. You can also pick one of ten voices (press play to hear a sample), name the receptionist, and set the time zone, opening hours and how long call history is kept.
+2. **Reception settings** for the organisation. Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login. You can also pick one of ten voices (press play to hear a sample), name the receptionist, choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept. Super admins set up the email server once, on the **System** page.
 3. **Users → Add user.** Create the organisation's admin and any viewers.
 
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
@@ -205,7 +205,7 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
-| `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional default email server for call-summary emails. Settings saved in the dashboard take precedence. |
+| `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional email server for call-summary emails, used until a super admin saves one on the System page. |
 
 With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key.
 
@@ -215,11 +215,11 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 |---|:-:|:-:|:-:|
 | Create, rename or deactivate organisations | ✓ | | |
 | Manage users in an organisation | ✓ (any) | ✓ (own) | |
-| Reception settings: PBX connection, persona, voice, receptionist name, departments, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
+| Reception settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
 | View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
 | Export call logs to CSV | ✓ | ✓ | |
 | Audit log | ✓ (all) | ✓ (own) | |
-| System page, sign-in lockout policy | ✓ | | |
+| System page: email server, sign-in lockout policy | ✓ | | |
 
 ## Security model
 
@@ -334,6 +334,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
 | Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
 | Calls are cut off when the telephony service restarts | Update the `[from-<tenant>]` contexts from `extensions.conf.example` (see *Connecting a PBX*). |
+| Call-summary emails don't arrive | The System page's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check the email server on the System page and send yourself a test. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
 

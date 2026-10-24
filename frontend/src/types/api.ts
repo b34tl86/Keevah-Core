@@ -140,14 +140,9 @@ export interface Tenant {
   retention_days: number | null;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
+  /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
-  smtp_host?: string | null;
-  smtp_port?: number | null;
-  smtp_username?: string | null;
-  smtp_from_email?: string | null;
-  smtp_use_tls?: boolean;
-  has_smtp_password?: boolean;
   is_active: boolean;
   created_at: string;
 }
@@ -170,17 +165,10 @@ export interface TenantCreate {
   department_extensions: Record<string, string>;
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
-  smtp_host?: string | null;
-  smtp_port?: number | null;
-  smtp_username?: string | null;
-  smtp_password?: string;
-  smtp_from_email?: string | null;
-  smtp_use_tls?: boolean;
 }
 
-export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "smtp_password">> & {
+export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   ami_password?: string;
-  smtp_password?: string;
   is_active?: boolean;
 };
 
@@ -193,6 +181,13 @@ export interface VoiceInfo {
 }
 
 /** POST /api/tenants/{id}/test-pbx */
+export interface PbxTestDraft {
+  pbx_host?: string;
+  pbx_port?: number;
+  ami_username?: string;
+  ami_password?: string;
+}
+
 export interface PbxTestResult {
   ok: boolean;
   detail: string;

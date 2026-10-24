@@ -7,14 +7,20 @@ from sqlalchemy.orm import Session
 from backend.dependencies import ADMIN_ROLES, SUPER_ADMIN_ONLY, get_db, require_role
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User, UserRole
-from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantCreate, TenantOut, TenantUpdate
+from backend.schemas.tenant import (
+    SUPER_ADMIN_TENANT_FIELDS,
+    PbxTestRequest,
+    TenantCreate,
+    TenantOut,
+    TenantUpdate,
+)
 from backend.services import audit_service
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
 
 PBX_TEST_LIMIT = "10/minute"
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
-CREDENTIAL_FIELDS = ("ami_password", "smtp_password")
+CREDENTIAL_FIELDS = ("ami_password",)
 LONG_TEXT_FIELDS = ("ai_persona_prompt",)
 
 
@@ -44,13 +50,7 @@ def create_tenant(
     body: TenantCreate, request: Request,
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
-    data = body.model_dump(exclude={"ami_password", "smtp_password"})
-    smtp_pw_enc = encrypt_value(body.smtp_password) if body.smtp_password else None
-    tenant = Tenant(
-        **data,
-        ami_password_enc=encrypt_value(body.ami_password),
-        smtp_password_enc=smtp_pw_enc,
-    )
+    tenant = Tenant(**body.model_dump(exclude={"ami_password"}), ami_password_enc=encrypt_value(body.ami_password))
     db.add(tenant)
     try:
         db.commit()
@@ -68,8 +68,7 @@ def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depen
     return get_tenant_in_scope(db, user, tenant_id)
 
 
-NULLABLE_FIELDS = {"notification_email", "smtp_host", "smtp_port", "smtp_username", "smtp_from_email",
-                   "receptionist_name", "opening_hours", "retention_days"}
+NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days"}
 
 
 @router.put("/{tenant_id}", response_model=TenantOut)
@@ -85,12 +84,6 @@ def update_tenant(
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:
         tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
-    if "smtp_password" in changes:
-        smtp_pw = changes.pop("smtp_password")
-        if smtp_pw:
-            tenant.smtp_password_enc = encrypt_value(smtp_pw)
-        elif smtp_pw == "":
-            tenant.smtp_password_enc = None
 
     for field, value in changes.items():
         if value is None and field not in NULLABLE_FIELDS:
@@ -120,16 +113,28 @@ def update_tenant(
 @limiter.limit(PBX_TEST_LIMIT)
 async def test_pbx_connection(
     tenant_id: int, request: Request,
+    body: PbxTestRequest | None = None,
     db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
 ):
     tenant = get_tenant_in_scope(db, user, tenant_id)
-    try:
-        secret = decrypt_value(tenant.ami_password_enc)
-    except InvalidToken:
-        return {"ok": False, "detail": "The stored AMI password could not be decrypted. Enter it again and save."}
-    ok, detail = await check_ami(tenant.pbx_host, tenant.pbx_port, tenant.ami_username, secret)
-    _audit(db, "tenant.pbx_tested", user, tenant, request, outcome="success" if ok else "failure",
-           details={"detail": detail})
+
+    host = body.pbx_host.strip() if (body and body.pbx_host and body.pbx_host.strip()) else tenant.pbx_host
+    port = body.pbx_port if (body and body.pbx_port is not None) else tenant.pbx_port
+    username = body.ami_username.strip() if (body and body.ami_username and body.ami_username.strip()) else tenant.ami_username
+
+    if body and body.ami_password and body.ami_password.strip():
+        secret = body.ami_password.strip()
+    else:
+        try:
+            secret = decrypt_value(tenant.ami_password_enc)
+        except InvalidToken:
+            return {"ok": False, "detail": "The stored AMI password could not be decrypted. Enter it again to test."}
+
+    ok, detail = await check_ami(host, port, username, secret)
+    _audit(
+        db, "tenant.pbx_tested", user, tenant, request, outcome="success" if ok else "failure",
+        details={"detail": detail},
+    )
     db.commit()
     return {"ok": ok, "detail": detail}
 
@@ -142,7 +147,7 @@ async def test_smtp_endpoint(
 ):
     tenant = get_tenant_in_scope(db, user, tenant_id)
     from backend.services.email_service import test_smtp_connection
-    ok, detail = await test_smtp_connection(tenant)
+    ok, detail = await test_smtp_connection(tenant, db)
     _audit(db, "tenant.smtp_tested", user, tenant, request, outcome="success" if ok else "failure",
            details={"detail": detail})
     db.commit()
