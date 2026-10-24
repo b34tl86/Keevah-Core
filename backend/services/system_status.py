@@ -9,13 +9,16 @@ import shutil
 import time
 import tomllib
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from backend.config import settings
+from backend.database import utcnow
+from backend.models import CallLog
 from backend.services.ami_service import check_ami
 from backend.services.live_calls import registry
 
@@ -124,6 +127,21 @@ def check_whisper_dir() -> Check:
                  "Will be created on the first transfer" if parent_ok else "Missing, and its parent folder isn't writable")
 
 
+# Call endings that mean the AI itself let the caller down (Gemini unreachable, or the session died mid-call).
+AI_PROBLEM_END_REASONS = ("connect_failed", "bridge_closed")
+
+
+def check_ai_problems(db: Session) -> Check:
+    since = utcnow() - timedelta(hours=24)
+    count = db.scalar(select(func.count(CallLog.id)).where(
+        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS)))
+    if not count:
+        return Check("ai_problems", "AI problems (24 h)", "ok", "No calls lost the AI in the last 24 hours")
+    calls = f"{count} call{'s' if count != 1 else ''}"
+    return Check("ai_problems", "AI problems (24 h)", "warning",
+                 f"{calls} in the last 24 hours couldn't reach the AI or lost it mid-call; see logs/telephony.log")
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -131,7 +149,7 @@ def check_live_calls() -> Check:
 
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
-            check_live_calls()]
+            check_live_calls(), check_ai_problems(db)]
 
 
 async def check_gemini() -> list[Check]:

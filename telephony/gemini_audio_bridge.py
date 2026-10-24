@@ -7,8 +7,9 @@ import logging
 import re
 import time
 import unicodedata
+from collections import deque
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, suppress
+from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +28,25 @@ INTENTS = ["billing_inquiry", "support_request", "sales", "general", "other"]
 
 # (model, config) -> async context manager yielding a live session
 Connector = Callable[[str, dict], AbstractAsyncContextManager[Any]]
+
+# Problems that usually clear within seconds: rate limits, an overloaded or restarting server, a dropped
+# connection (HTTP statuses, and the Live API's WebSocket close codes). Anything else, such as a bad key
+# (401/403, 1007), an unknown model (404, 1008) or a bad config, fails the same way every time.
+TRANSIENT_CODES = frozenset({408, 429, 500, 502, 503, 504, 1006, 1011, 1012, 1013, 1014})
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    """True if starting a Gemini Live session again soon could succeed."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    code = getattr(exc, "code", None)  # google.genai APIError: HTTP status or WebSocket close code
+    if not isinstance(code, int):
+        code = getattr(getattr(exc, "response", None), "status_code", None)  # websockets InvalidStatus
+    if not isinstance(code, int):
+        code = getattr(getattr(exc, "rcvd", None), "code", None)  # websockets ConnectionClosed
+    if isinstance(code, int):
+        return code in TRANSIENT_CODES
+    return isinstance(exc, OSError)  # DNS or network failure
 
 
 class _Interrupted:
@@ -74,7 +94,9 @@ def _speech_config(voice: str) -> dict:
 
 
 def build_system_instruction(persona: str, tenant_name: str, departments: dict[str, str],
-                             caller_number: str | None = None, receptionist_name: str | None = None) -> str:
+                             caller_number: str | None = None, receptionist_name: str | None = None,
+                             press_zero: bool = False) -> str:
+    """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff."""
     name = _plain_name(receptionist_name)
     identity = f" Your name is {name}." if name else ""
     introduce = f', and introduce yourself by name (for example "{tenant_name}, this is {name} speaking")' if name else ""
@@ -95,6 +117,9 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
         )
     else:
         routing = "- You cannot transfer calls. If the caller needs a person, take a message."
+    if press_zero:
+        routing += ("\n- If the caller is stuck, or wants a person and you cannot put them through, tell them they "
+                    "can press 0 at any time to reach a member of staff.")
     return f"""{persona.strip()}
 
 ## Live call rules (always follow these)
@@ -168,19 +193,47 @@ def build_tools(departments: dict[str, str]) -> list[dict]:
     return [{"function_declarations": declarations}]
 
 
+REPLAY_MAX_BYTES = 16000 * 2 * 15  # caller audio kept for a resumed session: 15 s at 16 kHz
+
+
 class GeminiLiveBridge:
+    """One Gemini Live conversation for one call.
+
+    Gemini closes every connection after about ten minutes (it warns first with go_away), and a connection
+    can also drop. The bridge asks for session resumption, keeps the latest resumable handle, and moves the
+    conversation to a new connection with it: same queues and transcript, no new greeting, and the caller
+    audio the resumed state hasn't heard is sent again. Only when that fails does the bridge close, which
+    sends the call to the fallback extension as before.
+    """
+
     def __init__(self, connect: Connector, model: str, system_instruction: str, tools: list[dict],
-                 voice: str | None = None) -> None:
+                 voice: str | None = None, *, resume_attempts: int = 2, resume_timeout: float = 5.0,
+                 resume_pause: float = 0.5, max_resumes: int = 6) -> None:
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
         self.tools = tools
         self.voice = voice
+        self.resume_attempts = resume_attempts  # per lost connection
+        self.resume_timeout = resume_timeout
+        self.resume_pause = resume_pause
+        self.max_resumes = max_resumes  # per call: a connection that keeps dying means the AI is unusable
+        self.resumes = 0
+        self.caller_heard_at = 0.0  # monotonic time Gemini last transcribed the caller's speech
         self._audio: asyncio.Queue = asyncio.Queue()
         self._tool_calls: asyncio.Queue = asyncio.Queue()
         self._entries: list[dict] = []
         self._turn_boundary = True
         self._closed = asyncio.Event()
+        self._closing = False
+        self._ready = asyncio.Event()  # clear while moving to a new connection
+        self._ready.set()
+        self._handle: str | None = None  # latest resumable session state
+        self._unheard: deque[bytes] = deque()  # caller audio sent since that state was saved
+        self._unheard_bytes = 0
+        self._unheard_dropped = 0  # chunks dropped from the front of _unheard to keep it bounded
+        self._go_away = False
+        self._model_busy = False  # mid-turn: speaking, or waiting on a tool result
         self._cm: AbstractAsyncContextManager | None = None
         self._session: Any = None
         self._reader: asyncio.Task | None = None
@@ -194,20 +247,41 @@ class GeminiLiveBridge:
             "input_audio_transcription": {},
             "output_audio_transcription": {},
             "context_window_compression": {"sliding_window": {}},
+            "session_resumption": {"handle": self._handle} if self._handle else {},
         }
         if self.voice:
             config["speech_config"] = _speech_config(self.voice)
         return config
 
     async def connect(self, greet: bool = True) -> None:
+        """Open the session and (by default) prompt the greeting. If anything fails, nothing is left open,
+        so the caller may simply try again."""
         self._t0 = time.monotonic()
-        self._cm = self._connect(self.model, self._config())
-        self._session = await self._cm.__aenter__()
+        try:
+            self._cm = self._connect(self.model, self._config())
+            self._session = await self._cm.__aenter__()
+            if greet:
+                await self._session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": GREETING_PROMPT}]}, turn_complete=True
+                )
+        except BaseException:
+            await self._discard()
+            raise
+        # Only now: a reader that saw this connection fail would close the bridge, spoiling a retry.
         self._reader = asyncio.create_task(self._read_loop(), name="gemini-reader")
-        if greet:
-            await self._session.send_client_content(
-                turns={"role": "user", "parts": [{"text": GREETING_PROMPT}]}, turn_complete=True
-            )
+
+    async def _discard(self) -> None:
+        """Abandon a half-started session without marking the bridge closed."""
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            reader.cancel()
+            with suppress(BaseException):
+                await reader
+        cm, self._cm = self._cm, None
+        self._session = None
+        if cm is not None:
+            with suppress(BaseException):
+                await cm.__aexit__(None, None, None)
 
     @property
     def closed(self) -> bool:
@@ -220,11 +294,34 @@ class GeminiLiveBridge:
     async def send_audio(self, pcm_16k: bytes) -> None:
         if self.closed:
             return
+        if self._handle:
+            self._remember_unheard(pcm_16k)
+        if not self._ready.is_set():
+            return  # moving to a new connection; it gets this audio once it is up
         try:
             await self._session.send_realtime_input(audio=types.Blob(data=pcm_16k, mime_type=INPUT_MIME))
         except Exception:
+            if self._handle:
+                log.debug("Gemini connection refused audio; it will be resumed", exc_info=True)
+                return
             log.warning("Gemini session rejected audio; closing bridge", exc_info=True)
             self._finish()
+
+    def _remember_unheard(self, pcm: bytes) -> None:
+        self._unheard.append(pcm)
+        self._unheard_bytes += len(pcm)
+        while self._unheard_bytes > REPLAY_MAX_BYTES:
+            self._unheard_bytes -= len(self._unheard.popleft())
+            self._unheard_dropped += 1
+
+    async def _catch_up(self, session: Any) -> None:
+        """Send a resumed connection the caller audio its saved state hasn't heard, including audio that
+        arrives while this runs."""
+        position = self._unheard_dropped  # counts chunks ever buffered since the handle, dropped ones included
+        while (index := max(0, position - self._unheard_dropped)) < len(self._unheard):
+            chunk = self._unheard[index]
+            position = self._unheard_dropped + index + 1
+            await session.send_realtime_input(audio=types.Blob(data=chunk, mime_type=INPUT_MIME))
 
     async def recv_audio(self) -> bytes | _Interrupted | None:
         """Next 24 kHz PCM chunk, INTERRUPTED, or None once the session has ended."""
@@ -233,32 +330,42 @@ class GeminiLiveBridge:
     async def get_tool_call(self) -> ToolCall | None:
         return await self._next(self._tool_calls)
 
+    async def _usable_session(self) -> Any:
+        """The current connection, waiting out a move to a new one; None once the bridge has closed."""
+        await self._ready.wait()
+        return None if self.closed else self._session
+
     async def send_tool_result(self, call: ToolCall, result: dict) -> None:
-        if self.closed:
+        session = await self._usable_session()
+        if session is None:
             return
-        await self._session.send_tool_response(
+        await session.send_tool_response(
             function_responses=[types.FunctionResponse(id=call.id, name=call.name, response=result)]
         )
 
     async def notify(self, text: str) -> None:
         """Inject a system notice as a text turn (e.g. a failed transfer) so the model reacts to it."""
-        if self.closed:
+        session = await self._usable_session()
+        if session is None:
             return
-        await self._session.send_client_content(turns={"role": "user", "parts": [{"text": text}]}, turn_complete=True)
+        await session.send_client_content(turns={"role": "user", "parts": [{"text": text}]}, turn_complete=True)
 
     async def wait_closed(self) -> None:
         await self._closed.wait()
 
     async def close(self) -> None:
-        if self._reader is not None:
-            self._reader.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._reader
-        if self._cm is not None:
-            cm, self._cm = self._cm, None
-            with suppress(Exception):
-                await cm.__aexit__(None, None, None)
-        self._finish()
+        self._closing = True
+        try:
+            if self._reader is not None:
+                self._reader.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await self._reader
+            if self._cm is not None:
+                cm, self._cm = self._cm, None
+                with suppress(Exception):
+                    await cm.__aexit__(None, None, None)
+        finally:
+            self._finish()
 
     async def _next(self, queue: asyncio.Queue):
         item = await queue.get()
@@ -267,26 +374,88 @@ class GeminiLiveBridge:
         return item
 
     def _finish(self) -> None:
+        self._ready.set()  # release anyone waiting for a new connection
         if not self._closed.is_set():
             self._closed.set()
             self._audio.put_nowait(None)
             self._tool_calls.put_nowait(None)
 
     async def _read_loop(self) -> None:
+        # Cancellation (close()) skips _finish(): close() decides what happens next. Anything else that ends
+        # this loop must close the bridge, or the call would sit in silence instead of reaching the fallback.
+        try:
+            while await self._read_connection() and await self._resume():
+                pass
+        except Exception:
+            log.exception("Gemini Live bridge failed")
+        self._finish()
+
+    async def _read_connection(self) -> bool:
+        """Read the current connection until Gemini moves us on (go_away) or it ends. True = try to resume."""
         try:
             while True:
                 received = False
-                async for message in self._session.receive():
-                    received = True
-                    self._dispatch(message)
+                async with aclosing(self._session.receive()) as messages:
+                    async for message in messages:
+                        received = True
+                        self._dispatch(message)
+                        if self._go_away and not self._model_busy:
+                            return True  # a quiet moment: move now, before Gemini cuts the line
                 if not received:
-                    break  # server closed the session
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("Gemini Live session failed")
+                    log.warning("Gemini Live session ended by the server")
+                    return True
+        except Exception as exc:  # noqa: BLE001 - however it failed, the connection is gone; try to resume
+            log.warning("Gemini Live connection lost (%s %s)", type(exc).__name__, getattr(exc, "code", ""))
+            return True
+
+    async def _resume(self) -> bool:
+        """Continue the conversation on a new connection from the latest handle. False = give up."""
+        if self._closing or not self._handle:
+            return False
+        if self.resumes >= self.max_resumes:
+            log.error("Gemini Live connection lost %d times in one call; giving up", self.resumes)
+            return False
+        self._ready.clear()
+        old = self._cm
+        try:
+            for attempt in range(1, self.resume_attempts + 1):
+                if old is not None and (attempt > 1 or not self._go_away):
+                    # A dead connection goes first. A live one (go_away) is kept until the new one is up,
+                    # unless that failed: then it may be what is holding our concurrent-session quota.
+                    await self._close_quietly(old)
+                    if self._cm is old:
+                        self._cm = None
+                    old = None
+                cm = None
+                try:
+                    pending = self._connect(self.model, self._config())
+                    session = await asyncio.wait_for(pending.__aenter__(), self.resume_timeout)
+                    cm = pending
+                    await self._catch_up(session)
+                except Exception as exc:  # noqa: BLE001 - any failure is one failed attempt
+                    log.warning("Resuming the Gemini Live session failed (attempt %d: %s %s)", attempt,
+                                type(exc).__name__, getattr(exc, "code", ""))
+                    if cm is not None:
+                        await self._close_quietly(cm)
+                    if attempt < self.resume_attempts:
+                        await asyncio.sleep(self.resume_pause)
+                    continue
+                self._cm, self._session = cm, session
+                self._go_away = self._model_busy = False
+                self._turn_boundary = True
+                self.resumes += 1
+                log.info("Gemini Live session resumed on a new connection (%d so far)", self.resumes)
+                return True
+            return False
         finally:
-            self._finish()
+            if old is not None and old is not self._cm:
+                await self._close_quietly(old)
+            self._ready.set()
+
+    @staticmethod
+    async def _close_quietly(cm: AbstractAsyncContextManager) -> None:
+        with suppress(Exception):
+            await asyncio.wait_for(cm.__aexit__(None, None, None), 5.0)
 
     def _dispatch(self, message: types.LiveServerMessage) -> None:
         content = message.server_content
@@ -297,17 +466,29 @@ class GeminiLiveBridge:
                 for part in content.model_turn.parts:
                     if part.inline_data and part.inline_data.data:
                         self._audio.put_nowait(part.inline_data.data)
+                        self._model_busy = True
             if content.input_transcription and content.input_transcription.text:
                 self._transcribe("caller", content.input_transcription.text)
+                self.caller_heard_at = time.monotonic()
             if content.output_transcription and content.output_transcription.text:
+                # Not a sign the AI is mid-turn: transcription can trail the turn_complete.
                 self._transcribe("ai", content.output_transcription.text)
             if content.turn_complete:
                 self._turn_boundary = True
+            if content.turn_complete or content.interrupted:
+                self._model_busy = False
         if message.tool_call and message.tool_call.function_calls:
+            self._model_busy = True  # until our result lets it finish the turn
             for fc in message.tool_call.function_calls:
                 self._tool_calls.put_nowait(ToolCall(id=fc.id or "", name=fc.name or "", args=dict(fc.args or {})))
+        update = message.session_resumption_update
+        if update is not None and update.resumable and update.new_handle:
+            self._handle = update.new_handle
+            self._unheard.clear()
+            self._unheard_bytes = self._unheard_dropped = 0
         if message.go_away is not None:
-            log.warning("Gemini Live session will end soon (go_away: %s)", message.go_away.time_left)
+            log.warning("Gemini Live connection closes in %s; moving the call to a new one", message.go_away.time_left)
+            self._go_away = True
 
     def _transcribe(self, speaker: str, fragment: str) -> None:
         last = self._entries[-1] if self._entries else None
