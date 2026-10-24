@@ -31,6 +31,7 @@ const FIELD_LABELS: Record<string, string> = {
   ai_persona_prompt: "Persona",
   ai_fallback_extension: "Fallback extension",
   ai_voice: "Voice",
+  receptionist_name: "Receptionist name",
   noise_reduction: "Noise reduction",
   ami_username: "AMI username",
   ami_password: "AMI password",

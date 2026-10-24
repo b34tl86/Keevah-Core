@@ -128,6 +128,7 @@ export interface Tenant {
   ami_username: string;
   ai_persona_prompt: string;
   ai_voice: string;
+  receptionist_name: string | null;
   noise_reduction: boolean;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
@@ -152,6 +153,7 @@ export interface TenantCreate {
   ami_password: string;
   ai_persona_prompt: string;
   ai_voice?: string;
+  receptionist_name?: string | null;
   noise_reduction?: boolean;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;

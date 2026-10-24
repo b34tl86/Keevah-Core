@@ -39,7 +39,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         return GeminiLiveBridge(
             connector, cfg.gemini_live_model,
             build_system_instruction(config["ai_persona_prompt"], config["tenant_name"], departments,
-                                     caller_number=config.get("caller_number")),
+                                     caller_number=config.get("caller_number"),
+                                     receptionist_name=config.get("receptionist_name")),
             build_tools(departments),
             voice=config.get("ai_voice") or "Aoede",
         )

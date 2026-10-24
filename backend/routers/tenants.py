@@ -68,7 +68,8 @@ def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depen
     return get_tenant_in_scope(db, user, tenant_id)
 
 
-NULLABLE_FIELDS = {"notification_email", "smtp_host", "smtp_port", "smtp_username", "smtp_from_email"}
+NULLABLE_FIELDS = {"notification_email", "smtp_host", "smtp_port", "smtp_username", "smtp_from_email",
+                   "receptionist_name"}
 
 
 @router.put("/{tenant_id}", response_model=TenantOut)

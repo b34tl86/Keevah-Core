@@ -54,6 +54,26 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           </div>
         </Field>
 
+        <Field data-invalid={!!errors.receptionist_name} className="max-w-sm">
+          <FieldLabel htmlFor="ai-receptionist-name">Receptionist name</FieldLabel>
+          <Input
+            id="ai-receptionist-name"
+            autoComplete="off"
+            placeholder="Optional, e.g. Sarah"
+            aria-invalid={!!errors.receptionist_name}
+            aria-describedby={describedBy(
+              "ai-receptionist-name-description",
+              errors.receptionist_name && "ai-receptionist-name-error",
+            )}
+            {...register("receptionist_name")}
+          />
+          <FieldDescription id="ai-receptionist-name-description">
+            The receptionist introduces itself with this name ("Acme, this is Sarah speaking"). Leave empty for no
+            name. It still tells callers it's an AI assistant if they ask.
+          </FieldDescription>
+          <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
+        </Field>
+
         <Field data-invalid={!!errors.ai_voice}>
           <FieldLabel id="ai-voice-label">Receptionist voice</FieldLabel>
           <FieldDescription id="ai-voice-description">

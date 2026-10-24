@@ -83,6 +83,9 @@ def run_migrations(eng: Engine) -> None:
         if "smtp_use_tls" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN smtp_use_tls BOOLEAN DEFAULT 1"))
             conn.commit()
+        if "receptionist_name" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN receptionist_name VARCHAR(40)"))
+            conn.commit()
         if "noise_reduction" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN noise_reduction BOOLEAN NOT NULL DEFAULT 1"))
             conn.commit()

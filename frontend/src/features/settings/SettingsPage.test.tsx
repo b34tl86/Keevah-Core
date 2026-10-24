@@ -162,6 +162,7 @@ describe("SettingsPage: saving", () => {
       ami_username: "aiuser",
       ai_persona_prompt: "You are the receptionist for Acme Corp.",
       ai_voice: "Aoede",
+      receptionist_name: "",
       noise_reduction: true,
       ai_fallback_extension: "100",
       notification_email: null,
@@ -175,6 +176,23 @@ describe("SettingsPage: saving", () => {
     });
     for (const key of ["name", "subdomain", "is_active", "ami_password", "smtp_password"])
       expect(puts[0]).not.toHaveProperty(key);
+  });
+
+  it("saves the receptionist's name and refuses anything that isn't a plain name", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const name = await screen.findByLabelText("Receptionist name");
+    await user.type(name, "R2D2");
+    await user.click(saveButton());
+    expect(await screen.findByText(/Use a plain name/)).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+
+    await user.clear(name);
+    await user.type(name, "Sarah");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ receptionist_name: "Sarah" });
   });
 
   it("lets an admin switch background-noise reduction off and saves it", async () => {
