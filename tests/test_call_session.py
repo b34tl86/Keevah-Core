@@ -868,6 +868,21 @@ async def test_a_caller_who_answers_the_check_in_stays_on_the_line():
     assert (await asyncio.wait_for(task, 3))["end_reason"] == "caller_hangup"
 
 
+async def test_a_failed_check_in_notice_does_not_end_the_call():
+    class BrokenNotify(FakeBridge):
+        async def notify(self, text):
+            self.notes.append(text)
+            raise ConnectionError("connection dropped")
+
+    bridge = BrokenNotify()
+    session, reader, _ = build(bridge, timing=SILENCE)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.3)
+    assert bridge.notes and not task.done()
+    hang_up(reader)
+    assert (await asyncio.wait_for(task, 3))["end_reason"] in ("caller_hangup", "no_input")
+
+
 async def test_no_silence_check_while_an_agent_is_ringing():
     bridge = FakeBridge()
     session, _reader, _ = build(bridge, transferer=FakeTransferer(ring_seconds=0.5), timing=SILENCE)
