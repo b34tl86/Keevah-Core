@@ -498,6 +498,29 @@ async def test_bridge_dying_mid_call_falls_back_to_operator():
     assert payload["disposition"] == "transferred"
 
 
+async def test_the_record_says_the_caller_hung_up():
+    session, reader, _ = build()
+    hang_up(reader)
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert payload["end_reason"] == "caller_hangup"
+    assert_valid_ingest(payload)
+
+
+async def test_the_record_says_the_ai_ended_the_call():
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("end_call")
+    assert (await asyncio.wait_for(task, 3))["end_reason"] == "end_call"
+
+
+async def test_the_record_says_the_ai_could_not_be_reached():
+    session, _reader, _ = build(FakeBridge(fail_connect=True))
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert payload["end_reason"] == "connect_failed"
+    assert_valid_ingest(payload)
+
+
 async def test_failed_ingest_is_dead_lettered_encrypted(tmp_path):
     """Review I8: dead letters hold transcripts, so they must not bypass encryption at rest."""
     bridge = FakeBridge()

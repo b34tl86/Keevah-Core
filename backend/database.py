@@ -56,6 +56,11 @@ def run_migrations(eng: Engine) -> None:
         if not cols:
             return
 
+        call_log_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(call_logs)")).fetchall()}
+        if call_log_cols and "end_reason" not in call_log_cols:
+            conn.execute(text("ALTER TABLE call_logs ADD COLUMN end_reason VARCHAR(40)"))
+            conn.commit()
+
         if "ai_voice" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN ai_voice VARCHAR(50) DEFAULT 'Aoede'"))
             conn.commit()
