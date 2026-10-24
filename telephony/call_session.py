@@ -160,7 +160,7 @@ class CallSession:
             cancelled = True
             self._end_reason = self._end_reason or "shutdown"
 
-        if cancelled or self._end_reason in ("connect_failed", "bridge_closed"):
+        if cancelled or self._end_reason in ("connect_failed", "bridge_closed", "caller_pressed_0"):
             if not self.transferred_to:
                 await self._fallback_transfer()
         await self._teardown()
@@ -253,8 +253,27 @@ class CallSession:
                 self._end_reason = self._end_reason or "caller_hangup"
                 return
             elif kind == KIND_DTMF:
-                # Digits may be PINs or card numbers: never log them.
+                if payload == b"0" and self._caller_wants_a_person():
+                    return
+                # Other digits may be PINs or card numbers: never log them.
                 log.debug("Call %s: DTMF digit ignored", self.ctx.call_uuid)
+
+    def _caller_wants_a_person(self) -> bool:
+        """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback extension."""
+        if not self.ctx.config.get("ai_fallback_extension"):
+            self._spawn(self.bridge.notify(
+                "[System notice: the caller pressed 0 to reach a person, but nobody can be reached that way on "
+                "this line. Apologise briefly and offer to take a message.]"))
+            return False
+        log.info("Call %s: caller pressed 0 for a member of staff", self.ctx.call_uuid)
+        self._end_reason = self._end_reason or "caller_pressed_0"
+        self._outbuf.clear()  # stop talking; they are on their way to a person
+        return True
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._side_tasks.add(task)
+        task.add_done_callback(self._side_tasks.discard)
 
     async def _receive_model_audio(self) -> None:
         resampler = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE)

@@ -419,6 +419,13 @@ def test_receptionist_names_in_any_script_are_allowed():
         assert f"Your name is {name}." in build_system_instruction("x", "Acme", {}, receptionist_name=name)
 
 
+def test_callers_who_are_stuck_are_told_they_can_press_0_for_a_person():
+    text = build_system_instruction("x", "Acme", {}, press_zero=True).lower()
+    assert "press 0" in text and "member of staff" in text
+    # Without a fallback extension, pressing 0 reaches nobody: don't offer it.
+    assert "press 0" not in build_system_instruction("x", "Acme", {}).lower()
+
+
 def test_system_instruction_is_honest_about_being_an_ai():
     text = build_system_instruction("x", "Acme", {}, receptionist_name="Sarah").lower()
     assert "if a caller asks whether you are a real person" in text
