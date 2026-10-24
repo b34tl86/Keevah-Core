@@ -55,6 +55,8 @@ describe("buildPayload", () => {
       ai_voice: "Aoede",
       receptionist_name: "",
       noise_reduction: true,
+      time_zone: "UTC",
+      opening_hours: null,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",

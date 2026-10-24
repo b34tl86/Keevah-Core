@@ -11,6 +11,8 @@ slowapi>=0.1.9
 httpx>=0.27
 google-genai>=1.0
 cryptography>=43
+# time-zone data for opening hours where the OS has none (Windows, slim containers)
+tzdata>=2024.1
 # filtered resampling of call audio (telephony/audio.py)
 numpy>=2.1
 # stdlib audioop was removed in Python 3.13

@@ -13,6 +13,7 @@ import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { Tenant, TenantUpdate } from "@/types/api";
 import { DepartmentsSection } from "./DepartmentsSection";
+import { HoursSection } from "./HoursSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { OrganisationSection } from "./OrganisationSection";
 import { PbxSection } from "./PbxSection";
@@ -143,6 +144,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <ReceptionistSection form={form} />
           <NotificationsSection form={form} tenant={tenant} smtpTest={smtpTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
+          <HoursSection form={form} />
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
         </form>
       </div>

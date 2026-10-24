@@ -26,6 +26,7 @@ export const SECTIONS = [
   { id: "receptionist", label: "AI receptionist" },
   { id: "notifications", label: "Email notifications" },
   { id: "departments", label: "Departments" },
+  { id: "hours", label: "Opening hours" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -45,6 +46,28 @@ export const formatCount = (n: number) => numberFormat.format(n);
 
 /** Characters as the backend counts them (Python len(): code points, not UTF-16 units). */
 export const charCount = (value: string) => Array.from(value).length;
+
+export const DAYS = [
+  ["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"],
+  ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"],
+] as const;
+export type Day = (typeof DAYS)[number][0];
+export type DayHours = { open: boolean; from: string; to: string };
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const dayHoursSchema = z.object({ open: z.boolean(), from: z.string(), to: z.string() });
+
+/** Every IANA zone the browser knows, UTC first, plus the saved one if it's missing from the list. */
+export function timeZones(saved?: string): string[] {
+  const zones = new Set(["UTC", ...Intl.supportedValuesOf("timeZone")]);
+  if (saved) zones.add(saved);
+  return [...zones];
+}
+
+/** One period per day in the form; saved data with a lunch break shows as first opening to last closing. */
+function dayHours(periods: string[][] | undefined, fallbackOpen: boolean): DayHours {
+  if (!periods) return { open: fallbackOpen, from: "09:00", to: "18:00" };
+  return { open: periods.length > 0, from: periods[0]?.[0] ?? "09:00", to: periods.at(-1)?.[1] ?? "18:00" };
+}
 
 export const RECEPTIONIST_NAME_MAX = 40;
 const PLAIN_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
@@ -144,6 +167,24 @@ export function makeSchema(isSuper: boolean) {
         `Use a plain name of up to ${RECEPTIONIST_NAME_MAX} characters: letters (any language), spaces, apostrophes, hyphens or full stops.`,
       ),
     noise_reduction: z.boolean(),
+    time_zone: z.string().min(1, "Choose a time zone."),
+    hours_enabled: z.boolean(),
+    hours: z
+      .object({
+        mon: dayHoursSchema, tue: dayHoursSchema, wed: dayHoursSchema, thu: dayHoursSchema,
+        fri: dayHoursSchema, sat: dayHoursSchema, sun: dayHoursSchema,
+      })
+      .superRefine((hours, ctx) => {
+        for (const [day, label] of DAYS) {
+          const { open, from, to } = hours[day];
+          if (!open) continue;
+          if (!CLOCK.test(from) || !CLOCK.test(to)) {
+            ctx.addIssue({ code: "custom", path: [day, "to"], message: `Enter ${label}'s times as HH:MM.` });
+          } else if (from >= to) {
+            ctx.addIssue({ code: "custom", path: [day, "to"], message: `${label} must open before it closes.` });
+          }
+        }
+      }),
     ai_fallback_extension: z
       .string()
       .trim()
@@ -188,6 +229,12 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ai_voice: (tenant.ai_voice as SupportedVoice) || "Aoede",
     receptionist_name: tenant.receptionist_name ?? "",
     noise_reduction: tenant.noise_reduction ?? true,
+    time_zone: tenant.time_zone ?? "UTC",
+    hours_enabled: tenant.opening_hours != null,
+    // Before any hours are saved, start from Monday to Friday 09:00-18:00.
+    hours: Object.fromEntries(
+      DAYS.map(([day]) => [day, dayHours(tenant.opening_hours?.[day] ?? (tenant.opening_hours ? [] : undefined), !["sat", "sun"].includes(day))]),
+    ) as Record<Day, DayHours>,
     ai_fallback_extension: tenant.ai_fallback_extension,
     notification_email: tenant.notification_email ?? "",
     email_trigger: tenant.email_trigger ?? "all",
@@ -223,6 +270,10 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     ai_voice: values.ai_voice,
     receptionist_name: tidyName(values.receptionist_name),
     noise_reduction: values.noise_reduction,
+    time_zone: values.time_zone,
+    opening_hours: values.hours_enabled
+      ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
+      : null,
     ai_fallback_extension: values.ai_fallback_extension.trim(),
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
@@ -255,6 +306,7 @@ const DIRECT_FIELDS = [
   "receptionist_name",
   "ai_voice",
   "noise_reduction",
+  "time_zone",
   "ai_fallback_extension",
   "notification_email",
   "email_trigger",
@@ -277,6 +329,8 @@ const FIELD_LABELS: Record<string, string> = {
   receptionist_name: "Receptionist name",
   ai_voice: "Receptionist voice",
   noise_reduction: "Reduce background noise",
+  time_zone: "Time zone",
+  opening_hours: "Opening hours",
   ai_fallback_extension: "Fallback extension",
   notification_email: "Notification email",
   email_trigger: "When to send email",

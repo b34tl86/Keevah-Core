@@ -14,6 +14,8 @@ class TelephonyConfig(BaseModel):
     ai_voice: str = "Aoede"
     receptionist_name: str | None = None
     noise_reduction: bool = True
+    time_zone: str = "UTC"
+    opening_hours: dict[str, list[list[str]]] | None = None
     ai_fallback_extension: str
     department_extensions: dict[str, str]
 
