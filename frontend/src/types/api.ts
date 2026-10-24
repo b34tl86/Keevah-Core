@@ -70,6 +70,8 @@ export interface CallLogDetail extends CallLog {
   action_items: string[] | null;
   callback_number: string | null;
   voicemail_message: string | null;
+  /** Why the call ended, from the telephony service (e.g. "caller_hangup", "no_input"); absent on older calls. */
+  end_reason?: string | null;
   transcripts: TranscriptEntry[];
 }
 

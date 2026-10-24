@@ -6,15 +6,18 @@
 ;   PBX (Grandstream / Yeastar) --SIP--> [from-<tenant>]
 ;     AGI(FastAGI)   the telephony service registers the call and sets CALL_UUID / FALLBACK_EXT
 ;     AudioSocket()  caller audio <-> telephony service <-> Gemini Live (the AI answers)
+;     AGI(.../ended) the telephony service says whether the AI ended the call on purpose
 ;   Warm transfer:   while the caller stays with the AI (hearing ringback), the telephony service
 ;                    AMI-Originates the agent's extension into [ai-agent-leg]. When the agent answers
 ;                    they hear the whisper, then Bridge() pulls the caller in. No answer: the AI is
 ;                    still on the line and takes a message.
+;   Press 0:         the caller is AMI-Redirected to [ai-transfer] (the fallback extension).
 ;
 ; Patterns use _X! (one or more digits) so single-digit extensions such as operator "0" work.
 
 [globals]
 NG_FASTAGI=agi://127.0.0.1:4573/session
+NG_FASTAGI_ENDED=agi://127.0.0.1:4573/ended
 NG_AUDIOSOCKET=127.0.0.1:9092
 
 ; -------------------------------------------------------------------------------------------
@@ -23,6 +26,16 @@ NG_AUDIOSOCKET=127.0.0.1:9092
 ; to the telephony service so it knows how to ring agents.
 ; FALLBACK_EXT is a default: the AGI step replaces it with the dashboard's "Fallback extension",
 ; so this value only matters when the telephony service is unreachable.
+;
+; Why TryExec and the second AGI step: if the telephony service crashes or is killed mid-call, its
+; connection drops and AudioSocket() fails. Run directly, that failure would end the dialplan and hang
+; up on the caller; TryExec() always returns here instead. Asterisk can't tell a crash from the AI
+; closing the connection after saying goodbye, so the telephony service is asked: it answers
+; KEEVAH_END=hangup only for calls the AI ended on purpose (goodbye, a silent caller, the time limit).
+; No answer (service down or restarted, or it lost the call) = the caller goes to a person.
+; Calls that ended in other ways never reach these lines: when the caller hangs up the dialplan
+; stops by itself, a warm transfer moves the caller into the agent's bridge, and fallback / press-0
+; redirects move the call to [ai-transfer].
 ; -------------------------------------------------------------------------------------------
 [from-acme]
 exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
@@ -32,11 +45,12 @@ exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
  same => n,Answer()
  same => n,AGI(${NG_FASTAGI},${TENANT_ID},${TENANT_TRUNK})
  same => n,GotoIf($["${CALL_UUID}" = ""]?fallback)
- same => n,AudioSocket(${CALL_UUID},${NG_AUDIOSOCKET})
- same => n,Hangup()
+ same => n,TryExec(AudioSocket(${CALL_UUID},${NG_AUDIOSOCKET}))
+ same => n,AGI(${NG_FASTAGI_ENDED},${CALL_UUID})
+ same => n,GotoIf($["${KEEVAH_END}" = "hangup"]?done)
  same => n(fallback),NoOp(AI receptionist unavailable; ringing ${FALLBACK_EXT})
  same => n,Dial(PJSIP/${FALLBACK_EXT}@${TENANT_TRUNK},30)
- same => n,Hangup()
+ same => n(done),Hangup()
 
 ; Copy [from-acme] for each additional tenant, e.g. [from-globex] with TENANT_ID=2.
 
@@ -51,8 +65,8 @@ exten => s,1,NoOp(Warm transfer: agent answered for ${AI_CALLER_CHANNEL})
  same => n,Hangup()
 
 ; -------------------------------------------------------------------------------------------
-; Blind fallback, used only when the AI itself is unavailable (Gemini down, service restart).
-; The caller is AMI-Redirected here with EXTEN = the fallback extension.
+; Blind fallback, used when the AI itself is unavailable (Gemini down, service restart) or the
+; caller pressed 0. The caller is AMI-Redirected here with EXTEN = the fallback extension.
 ; -------------------------------------------------------------------------------------------
 [ai-transfer]
 exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})

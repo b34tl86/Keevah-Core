@@ -72,12 +72,14 @@ def test_during_opening_hours_calls_can_be_transferred_and_the_ai_knows_the_time
     assert "request_warm_transfer" in _tools(bridge)
     assert "Sunday 25 October 2026, 09:30" in bridge.system_instruction
     assert "closed" not in bridge.system_instruction
+    assert "press 0" in bridge.system_instruction  # staff are in, so the fallback extension is a person
 
 
 def test_after_hours_the_ai_takes_a_message_instead_of_ringing_an_empty_office(monkeypatch):
     bridge = _bridge_at(monkeypatch, "2026-10-23T18:00")  # Friday 22:00 in Dubai
     assert "request_warm_transfer" not in _tools(bridge)
     assert "closed right now" in bridge.system_instruction and "Sunday at 09:00" in bridge.system_instruction
+    assert "press 0" not in bridge.system_instruction  # it would contradict "nobody can take a call"
 
 
 def test_without_hours_calls_behave_as_before(monkeypatch):

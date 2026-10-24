@@ -23,13 +23,16 @@ from telephony.audio import (
     ringback_pcm,
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
-from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
+from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
 
 log = logging.getLogger(__name__)
 
 Summarizer = Callable[[list[dict], dict], Awaitable[tuple[str | None, list[str]]]]
 DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
+# Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
+# on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
+HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 
 
 class Transferer(Protocol):
@@ -71,14 +74,31 @@ class Timing:
     max_call: float = 30 * 60
     read_timeout: float = 30.0        # Asterisk sends audio every 20 ms; silence this long = dead socket
     whisper_timeout: float = 8.0      # give up on the whisper and ring the agent without it
-    connect_timeout: float = 10.0     # Gemini session start
+    connect_timeout: float = 10.0     # Gemini session start, retries included; then the caller goes to the fallback
+    connect_attempt_timeout: float = 5.0  # one attempt; a stalled attempt is retried while the budget allows
+    connect_attempts: int = 3         # a busy or briefly unavailable Gemini (429, 503, 1011) gets two more tries
+    connect_backoff: float = 0.5      # wait before the 2nd attempt; doubles for the 3rd
+    connect_ringback_after: float = 1.0  # play ringback if the AI isn't ready by then, instead of dead air
     summary_timeout: float = 20.0     # post-call summary; the record is stored without one after this
     echo_window: float = 0.4          # how long our own outbound audio can take to leak back in
     echo_margin_db: float = 6.0       # caller audio this far below the AI's level is treated as echo
+    # A caller who has gone silent: counted from the end of the AI's last utterance, paused while the AI
+    # speaks or an agent's phone rings. The AI asks whether they are still there, then says goodbye.
+    silence_prompt: float = 15.0      # silence before the AI checks on the caller
+    silence_hangup: float = 30.0      # further silence after the check-in before the call ends (no_input)
+    silence_poll: float = 0.25
+    speech_rms: int = 300             # caller audio (after echo gate and noise reduction) at least this loud
+                                      # (about -41 dBFS) counts as the caller being there
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _describe(exc: BaseException) -> str:
+    """Error type and code only: provider messages can be long or carry request details."""
+    code = getattr(exc, "code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    return f"{type(exc).__name__} {code}" if code else type(exc).__name__
 
 
 def _clean(value, max_len: int) -> str | None:
@@ -102,7 +122,9 @@ def build_whisper_text(info: dict, reason: str | None, urgent: bool) -> str:
 class CallSession:
     def __init__(self, ctx: CallContext, bridge, reader: asyncio.StreamReader, writer, backend: Backend,
                  transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
-                 dead_letter_dir: Path | None = None) -> None:
+                 dead_letter_dir: Path | None = None, on_hang_up: Callable[[], None] | None = None) -> None:
+        """on_hang_up: called just before the audio connection closes on a call this session ended on purpose
+        (see HANG_UP_REASONS), so the dialplan hangs up instead of ringing the fallback extension."""
         self.ctx = ctx
         self.bridge = bridge
         self.reader = reader
@@ -112,6 +134,7 @@ class CallSession:
         self.summarizer = summarizer
         self.timing = timing
         self.dead_letter_dir = dead_letter_dir
+        self.on_hang_up = on_hang_up
 
         self.info: dict[str, str] = {}
         self.voicemail_message: str | None = None
@@ -126,6 +149,8 @@ class CallSession:
         self._side_tasks: set[asyncio.Task] = set()
         self._ringback = False
         self._ringback_pos = 0
+        self._transferring = False
+        self._caller_heard_at = 0.0  # last caller audio loud enough to be someone there
         self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
         self._t0 = time.monotonic()
@@ -137,8 +162,9 @@ class CallSession:
         cancelled = False
         try:
             await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
+            self._tasks = [asyncio.create_task(self._pace_outbound(), name="pacer")]
             try:
-                await asyncio.wait_for(self.bridge.connect(), self.timing.connect_timeout)
+                await self._connect_bridge()
             except Exception:
                 log.exception("Call %s: could not start the Gemini session", self.ctx.call_uuid)
                 self._end_reason = "connect_failed"
@@ -149,7 +175,7 @@ class CallSession:
             cancelled = True
             self._end_reason = self._end_reason or "shutdown"
 
-        if cancelled or self._end_reason in ("connect_failed", "bridge_closed"):
+        if cancelled or self._end_reason in ("connect_failed", "bridge_closed", "caller_pressed_0"):
             if not self.transferred_to:
                 await self._fallback_transfer()
         await self._teardown()
@@ -158,14 +184,44 @@ class CallSession:
             raise asyncio.CancelledError
         return payload
 
+    async def _connect_bridge(self) -> None:
+        """Start the Gemini session. A busy or briefly unavailable Gemini is tried again (with a short pause)
+        while connect_timeout allows; a permanent error (bad key, unknown model) gives up at once. The caller
+        hears ringback, not silence, if this takes more than a moment."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.timing.connect_timeout
+        ringer = asyncio.create_task(self._ringback_after(self.timing.connect_ringback_after), name="connect-ringback")
+        try:
+            for attempt in range(1, self.timing.connect_attempts + 1):
+                try:
+                    await asyncio.wait_for(self.bridge.connect(),
+                                           max(0.0, min(self.timing.connect_attempt_timeout, deadline - loop.time())))
+                    return
+                except Exception as exc:
+                    pause = self.timing.connect_backoff * 2 ** (attempt - 1)
+                    if (attempt == self.timing.connect_attempts or not is_transient_error(exc)
+                            or loop.time() + pause >= deadline):
+                        raise
+                    log.warning("Call %s: Gemini session start failed (%s, attempt %d); trying again",
+                                self.ctx.call_uuid, _describe(exc), attempt)
+                    await asyncio.sleep(pause)
+        finally:
+            ringer.cancel()
+            self._ringback = False
+            self._ringback_pos = 0
+
+    async def _ringback_after(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        self._ringback = True
+
     async def _converse(self) -> None:
         await self._live(status="in_progress")
         inbound = asyncio.create_task(self._pump_inbound(), name="inbound")
         model_audio = asyncio.create_task(self._receive_model_audio(), name="model-audio")
         tools = asyncio.create_task(self._handle_tools(), name="tools")
-        pacer = asyncio.create_task(self._pace_outbound(), name="pacer")
-        self._tasks = [inbound, model_audio, tools, pacer]
-        done, _ = await asyncio.wait([inbound, model_audio, tools], timeout=self.timing.max_call,
+        silence = asyncio.create_task(self._watch_silence(), name="silence")
+        self._tasks += [inbound, model_audio, tools, silence]
+        done, _ = await asyncio.wait([inbound, model_audio, tools, silence], timeout=self.timing.max_call,
                                      return_when=asyncio.FIRST_COMPLETED)
         if not done:
             log.warning("Call %s hit the maximum duration", self.ctx.call_uuid)
@@ -182,6 +238,11 @@ class CallSession:
         await asyncio.gather(*pending, return_exceptions=True)
         with suppress(Exception):
             await self.bridge.close()
+        if self._end_reason in HANG_UP_REASONS and not self.transferred_to and self.on_hang_up is not None:
+            try:
+                self.on_hang_up()
+            except Exception:
+                log.exception("Call %s: could not record the hang-up for the dialplan", self.ctx.call_uuid)
         self.writer.close()
         with suppress(Exception):
             await self.writer.wait_closed()
@@ -207,14 +268,36 @@ class CallSession:
                 if denoiser is not None:
                     audio = denoiser.process(audio)  # works in 16 ms blocks, so a frame can yield nothing yet
                 if audio:
+                    if frame_rms(audio) >= self.timing.speech_rms:
+                        self._caller_heard_at = time.monotonic()
                     await self.bridge.send_audio(resampler.convert(audio))
             elif kind == KIND_ERROR:
                 log.error("Call %s: AudioSocket error frame %r", self.ctx.call_uuid, payload)
                 self._end_reason = self._end_reason or "caller_hangup"
                 return
             elif kind == KIND_DTMF:
-                # Digits may be PINs or card numbers: never log them.
+                if payload == b"0" and self._caller_wants_a_person():
+                    return
+                # Other digits may be PINs or card numbers: never log them.
                 log.debug("Call %s: DTMF digit ignored", self.ctx.call_uuid)
+
+    def _caller_wants_a_person(self) -> bool:
+        """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback extension."""
+        if not self.ctx.config.get("ai_fallback_extension"):
+            self._spawn(self._tell_ai(
+                "[System notice: the caller pressed 0 to reach a person, but nobody can be reached that way on "
+                "this line. Apologise briefly and offer to take a message.]"))
+            return False
+        log.info("Call %s: caller pressed 0 for a member of staff", self.ctx.call_uuid)
+        if self._end_reason != "transferred":  # e.g. during a no_input goodbye: they are there after all
+            self._end_reason = "caller_pressed_0"
+        self._outbuf.clear()  # stop talking; they are on their way to a person
+        return True
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._side_tasks.add(task)
+        task.add_done_callback(self._side_tasks.discard)
 
     async def _receive_model_audio(self) -> None:
         resampler = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE)
@@ -282,6 +365,47 @@ class CallSession:
         self._ringback_pos = (start + FRAME_BYTES) % len(pattern)
         return frame
 
+    def _ai_speaking(self, now: float) -> bool:
+        return bool(self._outbuf) or now - self._last_model_audio < self.timing.drain_idle
+
+    async def _watch_silence(self) -> None:
+        """Check on a caller who has gone silent, and end the call (no_input) if they stay silent. Returns only
+        when it ended the call. Time while the AI is speaking or an agent's phone rings doesn't count."""
+        timing = self.timing
+        quiet_since = time.monotonic()  # the AI stopped speaking, or a check started
+        asked_at: float | None = None
+        while True:
+            await asyncio.sleep(timing.silence_poll)
+            now = time.monotonic()
+            if self._transferring or self._ai_speaking(now):
+                quiet_since = now
+                continue
+            heard = max(self._caller_heard_at, getattr(self.bridge, "caller_heard_at", 0.0) or 0.0)
+            if asked_at is not None and heard > asked_at:
+                asked_at = None  # they answered
+            silent_for = now - max(quiet_since, heard)
+            if asked_at is None and silent_for >= timing.silence_prompt:
+                log.info("Call %s: caller silent for %.0f s; checking they are still there", self.ctx.call_uuid,
+                         silent_for)
+                asked_at = quiet_since = now
+                await self._tell_ai("[System notice: the caller hasn't said anything for a while. Ask "
+                                    "briefly whether they are still there.]")
+            elif asked_at is not None and silent_for >= timing.silence_hangup:
+                log.info("Call %s: caller still silent; ending the call", self.ctx.call_uuid)
+                self._end_reason = self._end_reason or "no_input"
+                await self._tell_ai("[System notice: the caller is still silent. Say a short, friendly "
+                                    "goodbye in one sentence; the call then ends. Do not call any tools.]")
+                await self._drain(wait_for_speech=True)
+                return
+
+    async def _tell_ai(self, notice: str) -> None:
+        """A system notice the call can do without: if it can't be sent, carry on (the bridge has its own
+        ways of noticing a dead connection)."""
+        try:
+            await self.bridge.notify(notice)
+        except Exception:
+            log.warning("Call %s: could not send a notice to the AI", self.ctx.call_uuid, exc_info=True)
+
     async def _drain(self, wait_for_speech: bool) -> None:
         """Wait until the AI has finished what it is saying."""
         start = time.monotonic()
@@ -348,10 +472,17 @@ class CallSession:
         await self.bridge.send_tool_result(call, {"ok": True})
         await self._live(status="ending")
         await self._drain(wait_for_speech=False)  # let the goodbye finish playing
-        self._end_reason = "end_call"
+        self._end_reason = self._end_reason or "end_call"  # e.g. no_input: the silence check asked for the goodbye
         return True
 
     async def _on_transfer(self, call: ToolCall) -> bool:
+        self._transferring = True  # the caller waits quietly now; that isn't silence
+        try:
+            return await self._transfer(call)
+        finally:
+            self._transferring = False
+
+    async def _transfer(self, call: ToolCall) -> bool:
         departments: dict[str, str] = self.ctx.config.get("department_extensions") or {}
         department = _clean(call.args.get("department"), 50)
         extension = departments.get(department or "")
@@ -488,6 +619,7 @@ class CallSession:
             "action_items": action_items or None,
             "callback_number": self.callback_number,
             "voicemail_message": self.voicemail_message,
+            "end_reason": (self._end_reason or "")[:40] or None,
             "transcripts": transcripts,
         }
         try:

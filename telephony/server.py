@@ -37,14 +37,17 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
 
     def bridge_factory(config: dict) -> GeminiLiveBridge:
         hours, time_zone = config.get("opening_hours"), config.get("time_zone")
-        # After hours nobody can take a transfer, so the AI isn't offered one and takes a message instead.
-        departments = (config.get("department_extensions") or {}) if office_status(hours, time_zone).open else {}
+        # After hours nobody can take a transfer, so the AI isn't offered one (nor told to suggest pressing 0)
+        # and takes a message instead. Pressing 0 itself still rings the fallback extension.
+        is_open = office_status(hours, time_zone).open
+        departments = (config.get("department_extensions") or {}) if is_open else {}
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
         return GeminiLiveBridge(
             connector, cfg.gemini_live_model,
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
-                                     receptionist_name=config.get("receptionist_name")),
+                                     receptionist_name=config.get("receptionist_name"),
+                                     press_zero=is_open and bool(config.get("ai_fallback_extension"))),
             build_tools(departments),
             voice=config.get("ai_voice") or "Aoede",
         )

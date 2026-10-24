@@ -38,6 +38,7 @@ class CallLogIngest(BaseModel):
     action_items: Annotated[list[Annotated[str, StringConstraints(max_length=500)]], Field(max_length=50)] | None = None
     callback_number: Annotated[str, StringConstraints(max_length=64)] | None = None
     voicemail_message: LongText | None = None
+    end_reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
     transcripts: Annotated[list[TranscriptEntry], Field(max_length=5000)] = Field(default_factory=list)
 
     @field_validator("call_uuid")
@@ -79,6 +80,7 @@ class CallLogDetail(CallLogOut):
     action_items: list[str] | None
     callback_number: str | None
     voicemail_message: str | None
+    end_reason: str | None
     transcripts: list[TranscriptOut]
 
 

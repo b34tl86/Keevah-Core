@@ -85,6 +85,20 @@ describe("CallDetailRoute", () => {
     expect(await within(dialog).findByText("Globex")).toBeInTheDocument();
   });
 
+  it.each([
+    ["no_input", "The caller stayed silent"],
+    ["caller_pressed_0", "The caller pressed 0 for a person"],
+    ["connect_failed", "The AI couldn't be reached"],
+    ["some_new_reason", "Some new reason"],
+  ])("says in plain words why the call ended (%s)", async (endReason, words) => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ end_reason: endReason }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    const ended = within(dialog).getByText("How it ended");
+    expect(ended.nextElementSibling).toHaveTextContent(words);
+  });
+
   it("falls back when there's no summary, transcript or caller name", async () => {
     mockCallLogList();
     mockCallLogDetail(

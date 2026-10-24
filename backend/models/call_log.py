@@ -52,6 +52,8 @@ class CallLog(Base):
     action_items: Mapped[list[str] | None] = mapped_column(EncryptedJSON)
     callback_number: Mapped[str | None] = mapped_column(String(64))
     voicemail_message: Mapped[str | None] = mapped_column(EncryptedText)
+    # Why the call ended, as the telephony service saw it (caller_hangup, end_call, connect_failed, ...).
+    end_reason: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     transcripts: Mapped[list[Transcript]] = relationship(
