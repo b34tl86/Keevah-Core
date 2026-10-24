@@ -284,7 +284,7 @@ class CallSession:
     def _caller_wants_a_person(self) -> bool:
         """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback extension."""
         if not self.ctx.config.get("ai_fallback_extension"):
-            self._spawn(self.bridge.notify(
+            self._spawn(self._tell_ai(
                 "[System notice: the caller pressed 0 to reach a person, but nobody can be reached that way on "
                 "this line. Apologise briefly and offer to take a message.]"))
             return False
@@ -387,15 +387,23 @@ class CallSession:
                 log.info("Call %s: caller silent for %.0f s; checking they are still there", self.ctx.call_uuid,
                          silent_for)
                 asked_at = quiet_since = now
-                await self.bridge.notify("[System notice: the caller hasn't said anything for a while. Ask "
-                                         "briefly whether they are still there.]")
+                await self._tell_ai("[System notice: the caller hasn't said anything for a while. Ask "
+                                    "briefly whether they are still there.]")
             elif asked_at is not None and silent_for >= timing.silence_hangup:
                 log.info("Call %s: caller still silent; ending the call", self.ctx.call_uuid)
                 self._end_reason = self._end_reason or "no_input"
-                await self.bridge.notify("[System notice: the caller is still silent. Say a short, friendly "
-                                         "goodbye in one sentence; the call then ends. Do not call any tools.]")
+                await self._tell_ai("[System notice: the caller is still silent. Say a short, friendly "
+                                    "goodbye in one sentence; the call then ends. Do not call any tools.]")
                 await self._drain(wait_for_speech=True)
                 return
+
+    async def _tell_ai(self, notice: str) -> None:
+        """A system notice the call can do without: if it can't be sent, carry on (the bridge has its own
+        ways of noticing a dead connection)."""
+        try:
+            await self.bridge.notify(notice)
+        except Exception:
+            log.warning("Call %s: could not send a notice to the AI", self.ctx.call_uuid, exc_info=True)
 
     async def _drain(self, wait_for_speech: bool) -> None:
         """Wait until the AI has finished what it is saying."""

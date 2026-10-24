@@ -405,6 +405,8 @@ class GeminiLiveBridge:
                     # A dead connection goes first. A live one (go_away) is kept until the new one is up,
                     # unless that failed: then it may be what is holding our concurrent-session quota.
                     await self._close_quietly(old)
+                    if self._cm is old:
+                        self._cm = None
                     old = None
                 try:
                     cm = self._connect(self.model, self._config())
