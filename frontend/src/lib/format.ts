@@ -1,4 +1,4 @@
-// The one place values are formatted for display. Mirrors backend/web.py's old filters.
+// The one place values are formatted for display. Mirrors the old server-rendered dashboard's filters.
 
 /**
  * Parse a backend timestamp as UTC. The REST API sends naive ISO strings ("2026-10-23T10:00:00",
