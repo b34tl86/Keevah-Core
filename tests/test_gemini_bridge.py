@@ -3,7 +3,11 @@ import json
 from contextlib import asynccontextmanager
 
 import pytest
+from google.genai import errors as genai_errors
 from google.genai import types
+from websockets.datastructures import Headers
+from websockets.exceptions import InvalidStatus
+from websockets.http11 import Response
 
 from telephony.gemini_audio_bridge import (
     INTERRUPTED,
@@ -11,6 +15,7 @@ from telephony.gemini_audio_bridge import (
     ToolCall,
     build_system_instruction,
     build_tools,
+    is_transient_error,
     synthesize_announcement,
 )
 from telephony.summary import summarize_call
@@ -154,6 +159,58 @@ async def test_close_releases_waiters():
     waiter = asyncio.create_task(bridge.get_tool_call())
     await bridge.close()
     assert await asyncio.wait_for(waiter, 1) is None
+
+
+@pytest.mark.parametrize("exc, transient", [
+    (TimeoutError(), True),
+    (ConnectionResetError(), True),
+    (OSError("Temporary failure in name resolution"), True),
+    (genai_errors.ClientError(429, {"error": {"status": "RESOURCE_EXHAUSTED"}}), True),
+    (genai_errors.ServerError(503, {"error": {"status": "UNAVAILABLE"}}), True),
+    (genai_errors.APIError(1011, "Internal error encountered."), True),  # Live API close code
+    (InvalidStatus(Response(503, "Service Unavailable", Headers())), True),  # refused during the handshake
+    (InvalidStatus(Response(429, "Too Many Requests", Headers())), True),
+    (genai_errors.ClientError(401, {"error": {"status": "UNAUTHENTICATED"}}), False),
+    (genai_errors.ClientError(403, {"error": {"status": "PERMISSION_DENIED"}}), False),
+    (genai_errors.ClientError(404, {"error": {"status": "NOT_FOUND"}}), False),
+    (InvalidStatus(Response(403, "Forbidden", Headers())), False),
+    (genai_errors.APIError(1007, "API key not valid."), False),
+    (genai_errors.APIError(1008, "models/x is not found."), False),
+    (ValueError("bad config"), False),
+])
+def test_only_passing_gemini_problems_are_worth_another_try(exc, transient):
+    assert is_transient_error(exc) is transient
+
+
+async def test_a_failed_connect_leaves_nothing_behind_so_it_can_be_retried():
+    class GreetFails(FakeSession):
+        fail = True
+
+        async def send_client_content(self, *, turns=None, turn_complete=True):
+            if GreetFails.fail:
+                GreetFails.fail = False
+                raise ConnectionResetError("dropped")
+            await super().send_client_content(turns=turns, turn_complete=turn_complete)
+
+    exits = []
+    session = GreetFails([])
+
+    @asynccontextmanager
+    async def connect(model, config):
+        try:
+            yield session
+        finally:
+            exits.append(model)
+
+    bridge = GeminiLiveBridge(connect, model="m", system_instruction="S", tools=[])
+    with pytest.raises(ConnectionResetError):
+        await bridge.connect()
+    assert exits == ["m"], "the half-open session must be closed"
+    assert not bridge.closed
+    await bridge.connect()
+    assert session.client_content, "the retry greets the caller"
+    await bridge.close()
+    assert exits == ["m", "m"]
 
 
 def test_system_instruction_adds_rules_departments_and_injection_guard():

@@ -23,7 +23,7 @@ from telephony.audio import (
     ringback_pcm,
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
-from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall
+from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
 
 log = logging.getLogger(__name__)
@@ -71,7 +71,11 @@ class Timing:
     max_call: float = 30 * 60
     read_timeout: float = 30.0        # Asterisk sends audio every 20 ms; silence this long = dead socket
     whisper_timeout: float = 8.0      # give up on the whisper and ring the agent without it
-    connect_timeout: float = 10.0     # Gemini session start
+    connect_timeout: float = 10.0     # Gemini session start, retries included; then the caller goes to the fallback
+    connect_attempt_timeout: float = 5.0  # one attempt; a stalled attempt is retried while the budget allows
+    connect_attempts: int = 3         # a busy or briefly unavailable Gemini (429, 503, 1011) gets two more tries
+    connect_backoff: float = 0.5      # wait before the 2nd attempt; doubles for the 3rd
+    connect_ringback_after: float = 1.0  # play ringback if the AI isn't ready by then, instead of dead air
     summary_timeout: float = 20.0     # post-call summary; the record is stored without one after this
     echo_window: float = 0.4          # how long our own outbound audio can take to leak back in
     echo_margin_db: float = 6.0       # caller audio this far below the AI's level is treated as echo
@@ -79,6 +83,12 @@ class Timing:
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _describe(exc: BaseException) -> str:
+    """Error type and code only: provider messages can be long or carry request details."""
+    code = getattr(exc, "code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    return f"{type(exc).__name__} {code}" if code else type(exc).__name__
 
 
 def _clean(value, max_len: int) -> str | None:
@@ -137,8 +147,9 @@ class CallSession:
         cancelled = False
         try:
             await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
+            self._tasks = [asyncio.create_task(self._pace_outbound(), name="pacer")]
             try:
-                await asyncio.wait_for(self.bridge.connect(), self.timing.connect_timeout)
+                await self._connect_bridge()
             except Exception:
                 log.exception("Call %s: could not start the Gemini session", self.ctx.call_uuid)
                 self._end_reason = "connect_failed"
@@ -158,13 +169,42 @@ class CallSession:
             raise asyncio.CancelledError
         return payload
 
+    async def _connect_bridge(self) -> None:
+        """Start the Gemini session. A busy or briefly unavailable Gemini is tried again (with a short pause)
+        while connect_timeout allows; a permanent error (bad key, unknown model) gives up at once. The caller
+        hears ringback, not silence, if this takes more than a moment."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.timing.connect_timeout
+        ringer = asyncio.create_task(self._ringback_after(self.timing.connect_ringback_after), name="connect-ringback")
+        try:
+            for attempt in range(1, self.timing.connect_attempts + 1):
+                try:
+                    await asyncio.wait_for(self.bridge.connect(),
+                                           max(0.0, min(self.timing.connect_attempt_timeout, deadline - loop.time())))
+                    return
+                except Exception as exc:
+                    pause = self.timing.connect_backoff * 2 ** (attempt - 1)
+                    if (attempt == self.timing.connect_attempts or not is_transient_error(exc)
+                            or loop.time() + pause >= deadline):
+                        raise
+                    log.warning("Call %s: Gemini session start failed (%s, attempt %d); trying again",
+                                self.ctx.call_uuid, _describe(exc), attempt)
+                    await asyncio.sleep(pause)
+        finally:
+            ringer.cancel()
+            self._ringback = False
+            self._ringback_pos = 0
+
+    async def _ringback_after(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        self._ringback = True
+
     async def _converse(self) -> None:
         await self._live(status="in_progress")
         inbound = asyncio.create_task(self._pump_inbound(), name="inbound")
         model_audio = asyncio.create_task(self._receive_model_audio(), name="model-audio")
         tools = asyncio.create_task(self._handle_tools(), name="tools")
-        pacer = asyncio.create_task(self._pace_outbound(), name="pacer")
-        self._tasks = [inbound, model_audio, tools, pacer]
+        self._tasks += [inbound, model_audio, tools]
         done, _ = await asyncio.wait([inbound, model_audio, tools], timeout=self.timing.max_call,
                                      return_when=asyncio.FIRST_COMPLETED)
         if not done:
