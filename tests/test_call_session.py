@@ -3,10 +3,12 @@ import json
 import logging
 import math
 import struct
+from dataclasses import replace
 from datetime import datetime
 
 import numpy as np
 import pytest
+from google.genai import errors as genai_errors
 
 from backend.schemas.call_log import CallLogIngest
 from backend.services.crypto import decrypt_value
@@ -21,9 +23,14 @@ FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, 
 
 
 class FakeBridge:
-    def __init__(self, fail_connect=False, hang_connect=False):
+    """connect_outcomes scripts successive connect() attempts: an exception is raised, "hang" never returns,
+    a number is a delay in seconds before succeeding, None succeeds at once. Later attempts succeed."""
+
+    def __init__(self, fail_connect=False, hang_connect=False, connect_outcomes=()):
         self.fail_connect = fail_connect
         self.hang_connect = hang_connect
+        self.connect_outcomes = list(connect_outcomes)
+        self.connect_attempts = 0
         self.audio_out: asyncio.Queue = asyncio.Queue()
         self.tool_calls: asyncio.Queue = asyncio.Queue()
         self.sent_audio, self.tool_results, self.notes = [], [], []
@@ -31,10 +38,18 @@ class FakeBridge:
         self.closed = False
 
     async def connect(self, greet=True):
+        self.connect_attempts += 1
         if self.fail_connect:
             raise ConnectionError("Gemini unreachable")
         if self.hang_connect:
             await asyncio.Event().wait()
+        outcome = self.connect_outcomes.pop(0) if self.connect_outcomes else None
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if outcome == "hang":
+            await asyncio.Event().wait()
+        if outcome:
+            await asyncio.sleep(outcome)
 
     async def send_audio(self, pcm):
         self.sent_audio.append(pcm)
@@ -150,7 +165,7 @@ async def summarizer(transcripts, info):
     return ("Caller asked about billing.", ["Send invoice copy"]) if transcripts else (None, [])
 
 
-def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summarize=None):
+def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summarize=None, timing=FAST):
     ctx = CallContext(
         call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL, trunk="acme-pbx",
         config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
@@ -161,7 +176,7 @@ def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summ
     writer = FakeWriter()
     session = CallSession(
         ctx, bridge or FakeBridge(), reader, writer, backend or FakeBackend(), transferer or FakeTransferer(),
-        summarize or summarizer, timing=FAST, dead_letter_dir=dead_letter_dir,
+        summarize or summarizer, timing=timing, dead_letter_dir=dead_letter_dir,
     )
     return session, reader, writer
 
@@ -541,6 +556,90 @@ async def test_hung_gemini_connect_falls_back_to_operator():
     payload = await asyncio.wait_for(session.run(), 3)
     assert transferer.redirects == [(CHANNEL, "100")]
     assert payload["disposition"] == "transferred"
+
+
+RETRY = replace(FAST, connect_timeout=2.0, connect_attempt_timeout=0.2, connect_backoff=0.01)
+
+
+def busy():
+    return genai_errors.APIError(1011, "The service is currently unavailable.")
+
+
+async def test_a_busy_gemini_is_tried_again_before_giving_up_on_the_ai():
+    bridge = FakeBridge(connect_outcomes=[genai_errors.ClientError(429, {"error": {"message": "slow down"}}), busy()])
+    transferer = FakeTransferer()
+    session, reader, _ = build(bridge, transferer=transferer, timing=RETRY)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.15)
+    assert not task.done(), "the third attempt connected, so the AI should be answering"
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert bridge.connect_attempts == 3
+    assert transferer.redirects == [] and payload["end_reason"] == "caller_hangup"
+
+
+async def test_a_connect_attempt_that_hangs_is_tried_again():
+    bridge = FakeBridge(connect_outcomes=["hang"])
+    session, reader, _ = build(bridge, timing=RETRY)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.4)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert bridge.connect_attempts == 2 and payload["end_reason"] == "caller_hangup"
+
+
+async def test_gemini_is_tried_at_most_three_times_then_the_caller_goes_to_the_fallback():
+    bridge = FakeBridge(connect_outcomes=[busy() for _ in range(5)])
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer, timing=RETRY)
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert bridge.connect_attempts == 3
+    assert transferer.redirects == [(CHANNEL, "100")] and payload["end_reason"] == "connect_failed"
+
+
+@pytest.mark.parametrize("code", [401, 403, 404])
+async def test_permanent_gemini_errors_go_straight_to_the_fallback(code):
+    bridge = FakeBridge(connect_outcomes=[genai_errors.ClientError(code, {"error": {"message": "no"}})])
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer, timing=RETRY)
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert bridge.connect_attempts == 1
+    assert transferer.redirects == [(CHANNEL, "100")] and payload["end_reason"] == "connect_failed"
+
+
+async def test_retries_never_stretch_the_callers_wait_past_the_connect_budget():
+    bridge = FakeBridge(connect_outcomes=["hang", "hang", "hang"])
+    session, _reader, _ = build(bridge, timing=replace(RETRY, connect_timeout=0.3))
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert payload["end_reason"] == "connect_failed"
+    assert loop.time() - started < 0.6
+
+
+async def test_caller_hears_ringback_while_gemini_is_slow_to_answer():
+    bridge = FakeBridge(connect_outcomes=[0.3])
+    session, reader, writer = build(bridge, timing=replace(RETRY, connect_attempt_timeout=1.0,
+                                                            connect_ringback_after=0.05))
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.25)
+    ringing = [p for kind, p in writer.frames() if kind == KIND_AUDIO and any(p)]
+    assert len(ringing) >= 10, "the caller should not sit in silence while the AI connects"
+    await asyncio.sleep(0.2)  # connected by now: the ringing stops
+    heard = len(writer.frames())
+    await asyncio.sleep(0.1)
+    assert len(writer.frames()) == heard
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_no_ringback_when_gemini_answers_quickly():
+    session, reader, writer = build(FakeBridge(), timing=replace(RETRY, connect_ringback_after=0.05))
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.15)
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+    assert not [p for kind, p in writer.frames() if kind == KIND_AUDIO and any(p)]
 
 
 async def test_hung_summary_still_stores_the_call():

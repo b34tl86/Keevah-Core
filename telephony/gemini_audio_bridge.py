@@ -28,6 +28,25 @@ INTENTS = ["billing_inquiry", "support_request", "sales", "general", "other"]
 # (model, config) -> async context manager yielding a live session
 Connector = Callable[[str, dict], AbstractAsyncContextManager[Any]]
 
+# Problems that usually clear within seconds: rate limits, an overloaded or restarting server, a dropped
+# connection (HTTP statuses, and the Live API's WebSocket close codes). Anything else, such as a bad key
+# (401/403, 1007), an unknown model (404, 1008) or a bad config, fails the same way every time.
+TRANSIENT_CODES = frozenset({408, 429, 500, 502, 503, 504, 1006, 1011, 1012, 1013, 1014})
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    """True if starting a Gemini Live session again soon could succeed."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    code = getattr(exc, "code", None)  # google.genai APIError: HTTP status or WebSocket close code
+    if not isinstance(code, int):
+        code = getattr(getattr(exc, "response", None), "status_code", None)  # websockets InvalidStatus
+    if not isinstance(code, int):
+        code = getattr(getattr(exc, "rcvd", None), "code", None)  # websockets ConnectionClosed
+    if isinstance(code, int):
+        return code in TRANSIENT_CODES
+    return isinstance(exc, OSError)  # DNS or network failure
+
 
 class _Interrupted:
     def __repr__(self) -> str:
@@ -200,14 +219,33 @@ class GeminiLiveBridge:
         return config
 
     async def connect(self, greet: bool = True) -> None:
+        """Open the session and (by default) prompt the greeting. If anything fails, nothing is left open,
+        so the caller may simply try again."""
         self._t0 = time.monotonic()
-        self._cm = self._connect(self.model, self._config())
-        self._session = await self._cm.__aenter__()
-        self._reader = asyncio.create_task(self._read_loop(), name="gemini-reader")
-        if greet:
-            await self._session.send_client_content(
-                turns={"role": "user", "parts": [{"text": GREETING_PROMPT}]}, turn_complete=True
-            )
+        try:
+            self._cm = self._connect(self.model, self._config())
+            self._session = await self._cm.__aenter__()
+            self._reader = asyncio.create_task(self._read_loop(), name="gemini-reader")
+            if greet:
+                await self._session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": GREETING_PROMPT}]}, turn_complete=True
+                )
+        except BaseException:
+            await self._discard()
+            raise
+
+    async def _discard(self) -> None:
+        """Abandon a half-started session without marking the bridge closed."""
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            reader.cancel()
+            with suppress(BaseException):
+                await reader
+        cm, self._cm = self._cm, None
+        self._session = None
+        if cm is not None:
+            with suppress(BaseException):
+                await cm.__aexit__(None, None, None)
 
     @property
     def closed(self) -> bool:
@@ -282,11 +320,10 @@ class GeminiLiveBridge:
                 if not received:
                     break  # server closed the session
         except asyncio.CancelledError:
-            raise
+            raise  # close() or a failed connect() stopped us; they decide what happens next
         except Exception:
             log.exception("Gemini Live session failed")
-        finally:
-            self._finish()
+        self._finish()
 
     def _dispatch(self, message: types.LiveServerMessage) -> None:
         content = message.server_content
