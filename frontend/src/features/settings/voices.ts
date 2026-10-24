@@ -1,44 +1,21 @@
 import { queryOptions } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { VoiceInfo } from "@/types/api";
 
+// Same list as backend/voice_catalog.py; shown until /api/voices answers.
 export const VOICE_OPTIONS: VoiceInfo[] = [
-  {
-    id: "Aoede",
-    name: "Aoede",
-    gender: "Female",
-    tone: "Warm & Natural",
-    description: "Clear, friendly and professional; our recommended default for general reception.",
-  },
-  {
-    id: "Charon",
-    name: "Charon",
-    gender: "Male",
-    tone: "Calm & Authoritative",
-    description: "Steady and executive; ideal for corporate, financial, and legal services.",
-  },
-  {
-    id: "Fenrir",
-    name: "Fenrir",
-    gender: "Male",
-    tone: "Deep & Grounded",
-    description: "Resonant and confident; well-suited for industrial and enterprise firms.",
-  },
-  {
-    id: "Kore",
-    name: "Kore",
-    gender: "Female",
-    tone: "Approachable & Casual",
-    description: "Upbeat and conversational; great for creative, medical, and boutique offices.",
-  },
-  {
-    id: "Puck",
-    name: "Puck",
-    gender: "Male",
-    tone: "Crisp & Energetic",
-    description: "Fast-paced and lively; excellent for modern tech and fast-response teams.",
-  },
+  { id: "Aoede", name: "Aoede", gender: "Female", tone: "Breezy", description: "Relaxed and easy-going; a friendly all-rounder." },
+  { id: "Kore", name: "Kore", gender: "Female", tone: "Firm", description: "Clear and assured; sounds composed and in control." },
+  { id: "Leda", name: "Leda", gender: "Female", tone: "Youthful", description: "Bright and young-sounding; light and energetic." },
+  { id: "Sulafat", name: "Sulafat", gender: "Female", tone: "Warm", description: "Warm and reassuring; good for a caring welcome." },
+  { id: "Despina", name: "Despina", gender: "Female", tone: "Smooth", description: "Smooth and polished; calm, even delivery." },
+  { id: "Charon", name: "Charon", gender: "Male", tone: "Informative", description: "Deep and measured; sounds knowledgeable." },
+  { id: "Fenrir", name: "Fenrir", gender: "Male", tone: "Excitable", description: "Lively and animated; plenty of energy." },
+  { id: "Puck", name: "Puck", gender: "Male", tone: "Upbeat", description: "Cheerful and positive; quick and friendly." },
+  { id: "Achird", name: "Achird", gender: "Male", tone: "Friendly", description: "Approachable and kind; a natural host." },
+  { id: "Algieba", name: "Algieba", gender: "Male", tone: "Smooth", description: "Smooth and steady; relaxed and professional." },
 ];
 
 export const voiceKeys = {
@@ -91,6 +68,7 @@ export function useVoicePreview() {
       audio.onerror = () => {
         setPlayingVoice((current) => (current === voiceId ? null : current));
         audioRef.current = null;
+        toast.error("Couldn't play that voice sample. Try again in a moment.");
       };
 
       const playPromise = audio.play();

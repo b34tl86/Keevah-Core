@@ -7,7 +7,10 @@ import type { Tenant, TenantUpdate } from "@/types/api";
 
 export const PROMPT_MAX = 20_000;
 export const MAX_DEPARTMENTS = 50;
-export const SUPPORTED_VOICES = ["Aoede", "Charon", "Fenrir", "Kore", "Puck"] as const;
+// Same ids as backend/voice_catalog.py.
+export const SUPPORTED_VOICES = [
+  "Aoede", "Kore", "Leda", "Sulafat", "Despina", "Charon", "Fenrir", "Puck", "Achird", "Algieba",
+] as const;
 export type SupportedVoice = (typeof SUPPORTED_VOICES)[number];
 
 // Same patterns as backend/schemas/common.py.

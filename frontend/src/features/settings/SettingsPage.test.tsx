@@ -535,6 +535,20 @@ describe("SettingsPage: voice selection", () => {
     expect(charonRadio).toHaveAttribute("aria-checked", "false");
   });
 
+  it("offers ten voices and saves one of the newer ones", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
+    const { user } = renderSettings();
+
+    await screen.findByRole("radio", { name: /Aoede/i });
+    expect(screen.getAllByRole("radio", { name: /Aoede|Kore|Leda|Sulafat|Despina|Charon|Fenrir|Puck|Achird|Algieba/ }))
+      .toHaveLength(10);
+    await user.click(screen.getByRole("radio", { name: /Sulafat/i }));
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]?.ai_voice).toBe("Sulafat");
+  });
+
   it("selects a new voice and includes it in the saved payload", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
     const { user } = renderSettings();
