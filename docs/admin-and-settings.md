@@ -1,8 +1,9 @@
 # Administration and settings
 
 What Keevah lets administrators configure, who may do what, and what is still missing. Written
-2026-10-23 after an audit of the backend, dashboard and telephony service. Two Claude sessions worked on
-this at the same time; this document covers both, and says which parts are still in progress.
+2026-10-23 after an audit of the backend, dashboard and telephony service, and updated on 2026-10-24
+after a second round. Two Claude sessions worked on this at the same time; this document covers both,
+and says which parts are still in progress.
 
 ## 1. What the app is
 
@@ -30,9 +31,11 @@ read-only where useful).
 | Organisation | Name, subdomain, active | Per organisation (super admin) | Working |
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
-| AI receptionist | Voice (with samples) | Per organisation | In progress |
-| AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Prompt support added; setting not yet built |
-| Notifications | Notification email, which calls trigger it, SMTP server, test email | Per organisation | In progress |
+| AI receptionist | Voice: ten voices with samples | Per organisation | Added |
+| AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
+| AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
+| Notifications | Notification email, which calls trigger it, email server, test email | Email server moving to the System page | In progress (other session) |
+| Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
 | Call handling | Agent ring time before falling back (25 s), maximum call length (30 min) | Per organisation | Missing (hard-coded in telephony) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
 | My account | Change own password, signed-in devices, sign out other devices | Per user | Added |
@@ -43,8 +46,10 @@ read-only where useful).
 | System | Version, environment, models, health checks | Platform (super admin) | Added |
 | Gemini | API key, voice and summary models | Deployment | Deployment (models shown on System) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown on System) |
-| Regional | Time zone, date format | Per organisation or user | Missing: everything shows UTC |
-| Data | Call record retention, purge, audit log retention | Per organisation | Missing (nothing is ever deleted) |
+| Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
+| Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
+| Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
+| Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
 | Data | CSV export | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
 
 ## 3. Where things live in the dashboard
@@ -56,9 +61,10 @@ Current navigation, with this round's additions in **bold**:
   **System** (super admins)
 - **User menu:** **My account**, Sign out
 
-Suggested next step for the Reception settings page, once the voice and email work lands: keep one page
-per organisation with sections **Organisation · Phone system · AI receptionist · Departments ·
-Notifications · Call handling · Data retention**, using the existing section navigation.
+Reception settings is one page per organisation with sections **Organisation · PBX connection · AI
+receptionist · Departments · Opening hours · Data retention**, and a section menu. Email settings are
+moving from this page to the System page. Call-handling timings (ring time, maximum call length) would
+be the next section.
 
 ## 4. Permission matrix (enforced by the API)
 
@@ -102,6 +108,23 @@ Backend:
 Dashboard: `features/account`, `features/audit`, `features/system`, a shared `components/common/Section`,
 two sidebar items, and a "My account" menu item.
 
+### Second round (2026-10-24)
+
+Backend:
+- `backend/voice_catalog.py`: the one list of the ten voices. Samples come from `backend/services/voice_service.py`.
+- `backend/schemas/tenant.py`: `receptionist_name`, `time_zone`, `opening_hours` and `retention_days`, each validated (real time zones only; hours must open before they close and not overlap; 7 to 3650 days).
+- `backend/services/local_time.py`: an organisation's calendar. Used for "calls today", the call-log and audit-log date filters, and `time_zone` in `/auth/me`.
+- `backend/services/retention.py`: the hourly purge, started from `backend/main.py`.
+- `backend/config.py`: production refuses the `.env.example` secrets; `DB_ENCRYPT_KEY` must be a Fernet key.
+- New columns are added to existing databases at start-up (`backend/database.py`).
+
+Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers while closed.
+
+Dashboard:
+- Settings sections `HoursSection` and `RetentionSection`, plus the receptionist name field.
+- `components/ui/native-select.tsx`.
+- `lib/format.ts` shows every time in the organisation's zone.
+
 ## 6. Verification
 
 Run on 2026-10-23:
@@ -125,22 +148,30 @@ Security checks covered by tests:
 - Unknown emails lock exactly like real ones.
 - Audit rows can't be changed.
 
+Second round, run on 2026-10-24 against exactly what was committed (other work in progress left out):
+- Backend: **463 passed**.
+- Dashboard: **258 passed**, type-check clean, build within budget.
+- Browser check on a copy of the database with a temporary admin, for an organisation set to Asia/Dubai:
+  - call times shown 4 hours ahead of UTC and labelled GST;
+  - "Calls today" counted from Dubai midnight;
+  - the retention warning shown before saving a shorter period.
+
 ## 7. Deploying
 
-1. `pip install -r requirements.txt`. This adds `numpy`, which is used by the new audio resampler.
-2. Restart the backend. The new tables are created automatically at start-up, and existing data is untouched.
-3. Restart the telephony service. It needs the new health answer, or the System page reports it as down.
+1. `pip install -r requirements.txt`. This adds `numpy`, which is used by the new audio resampler, and `tzdata`.
+2. Restart the backend. New tables and columns are added automatically at start-up, and existing data is untouched. Organisations start on UTC, always open, keeping call history forever, so nothing changes until an admin sets them.
+3. Restart the telephony service. It needs the new health answer, or the System page reports it as down, and it reads opening hours from the backend.
 4. `scripts/run.sh` rebuilds the dashboard. Otherwise run `cd frontend && npm ci && npm run build`.
 
-No `.env` changes are needed.
+No `.env` changes are needed, unless a production `.env` still has `change-me` values from `.env.example`: the backend now refuses to start with them.
 
 To roll back, deploy the previous code. The two new tables are simply ignored, and you can drop `audit_events` and `system_settings` if you want them gone.
 
 ## 8. Still missing, most important first
 
 1. ~~Organisation changes aren't audited~~. Done: changes, connection tests and deactivation are now recorded.
-2. **No data retention.** Call records and transcripts (personal data) are kept forever, and there is no scheduler to purge them. This needs a per-organisation retention setting and a daily job.
-3. **Times are UTC only**, including "calls today". This needs an organisation time zone (and optionally a per-user one).
+2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
+3. ~~Times are UTC only~~. Done: organisation time zone everywhere. A per-user time zone and date format are still missing.
 4. **No two-step sign-in and no password reset by email.** Email sending is arriving with the notifications work, which makes reset emails possible next.
 5. **Call handling timings are hard-coded:** ring time 25 s, maximum call 30 min. They can be passed per organisation through `/internal/config` without restarting telephony.
 6. **Other code constants:** password rules, session lengths and rate limits. Only the lockout policy is a runtime setting today.
