@@ -76,7 +76,8 @@ def list_call_logs(
 
 def compute_metrics(db: Session, user: User, active_calls: int, tenant_id: int | None = None) -> dict:
     today = local_time.today(local_time.user_zone(user))
-    todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).subquery()
+    todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).where(
+        CallLog.is_test.is_(False)).subquery()
     total, avg_duration, transferred = db.execute(select(
         func.count(),
         func.avg(todays.c.duration_seconds),

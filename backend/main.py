@@ -21,6 +21,7 @@ from backend.routers import (
     password_reset,
     system,
     tenants,
+    usage,
     users,
     voices,
 )
@@ -72,6 +73,7 @@ def create_app() -> FastAPI:
     app.include_router(audit.router)
     app.include_router(system.router)
     app.include_router(knowledge.router)
+    app.include_router(usage.router)
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)
     return app
