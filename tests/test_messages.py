@@ -31,8 +31,17 @@ def test_marking_returned_hides_it_and_is_audited(admin_client, db, tenant):
 
 def test_another_organisations_message_is_not_found(admin_client, db):
     other = make_tenant(db, name="Other Co", subdomain="other")
-    log = make_call_log(db, other, disposition=Disposition.voicemail)
-    assert admin_client.post(f"/api/call-logs/{log.id}/returned", headers=H).status_code == 404
+    waiting = make_call_log(db, other, disposition=Disposition.voicemail)
+    returned_at = datetime(2026, 10, 21, 9, 0)
+    returned = make_call_log(db, other, disposition=Disposition.voicemail, returned_at=returned_at)
+    assert admin_client.post(f"/api/call-logs/{waiting.id}/returned", headers=H).status_code == 404
+    assert admin_client.delete(f"/api/call-logs/{returned.id}/returned", headers=H).status_code == 404
+    # Nothing changes, and nothing is audited.
+    db.expire_all()
+    assert waiting.returned_at is None
+    assert returned.returned_at == returned_at
+    assert db.scalar(select(AuditEvent).where(AuditEvent.action.in_(
+        ["call_logs.message_returned", "call_logs.message_unreturned"]))) is None
 
 
 def test_viewers_can_list_but_not_mark(viewer_client, db, tenant):
