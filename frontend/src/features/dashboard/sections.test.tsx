@@ -382,6 +382,99 @@ describe("BusiestTimes", () => {
     renderPage(<BusiestTimes grid={[]} firstDay="2026-10-25" lastDay="2026-10-25" zoneNote="Dubai time" />);
     expect(screen.queryByRole("region", { name: "Busiest times" })).not.toBeInTheDocument();
   });
+
+  /** Sunday's cells in the heat grid, by hour: its title, and whether it carries a shade. */
+  const sundayCells = () =>
+    HOURS.map((h) => {
+      const cell = within(screen.getByRole("region", { name: "Busiest times" })).getByTitle(
+        new RegExp(`^Sunday ${String(h).padStart(2, "0")}:00: `),
+      );
+      return { title: cell.getAttribute("title"), shaded: /bg-heat-/.test(cell.className) };
+    });
+  const HOURS = Array.from({ length: 24 }, (_, h) => h);
+  /** The table's Sunday figures, by hour. */
+  const sundayColumn = () =>
+    within(screen.getByRole("table", { name: /Busiest times/ })).getAllByRole("row").slice(1)
+      .map((tr) => within(tr).getAllByRole("cell").at(-1)!.textContent);
+
+  it("today's hours still to come are not yet, never quiet", () => {
+    // Monday 19 to Sunday 25 October, Sunday being today and it being 10:30 in Dubai: Sunday falls once, so
+    // its hours from 11:00 haven't happened. Monday 10:00 had 3 calls; Sunday 09:00 had 4, 10:00 had 2.
+    const grid = week([0, 10, 3], [6, 9, 4], [6, 10, 2]);
+    const pinned = averageByWeekday(grid, oneWeek.firstDay, oneWeek.lastDay, 10);
+    expect(pinned[6]!.slice(0, 11)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2]);
+    expect(pinned[6]!.slice(11)).toEqual(Array(13).fill(null)); // not yet
+    expect(pinned[0]![10]).toBe(3); // the other days are whole
+    expect(busiestSentence(pinned)).toBe("Busiest: Sundays, 09:00–10:00.");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-25T06:30:00Z")); // 10:30 in Dubai, 06:30 in London
+      const one = renderPage(
+        <BusiestTimes grid={grid} {...oneWeek} includesToday zones={["Asia/Dubai"]} zoneNote="Dubai time" />,
+      );
+      const cells = sundayCells();
+      // Up to and including the current hour: shaded, a quiet hour reading 0.
+      expect(cells.slice(0, 11).every((c) => c.shaded)).toBe(true);
+      expect(cells[0]!.title).toBe("Sunday 00:00: 0.0 calls on average");
+      expect(cells[10]!.title).toBe("Sunday 10:00: 2.0 calls on average");
+      // Later today: no shade, and not yet rather than none.
+      expect(cells.slice(11)).toEqual(HOURS.slice(11).map((h) => ({ title: `Sunday ${h}:00: not yet`, shaded: false })));
+      const heat = within(screen.getByRole("region", { name: "Busiest times" })).getByRole("img");
+      expect(heat.querySelectorAll("[class*='bg-heat-']")).toHaveLength(7 * 24 - 13);
+      expect(heat).toHaveAccessibleName(/Busiest: Sundays, 09:00–10:00\./);
+      // The table leaves them out of its numbers too.
+      const sunday = sundayColumn();
+      expect(sunday.slice(9, 11)).toEqual(["4.0", "2.0"]);
+      expect(sunday.slice(11)).toEqual(Array(13).fill("—Not yet"));
+      one.unmount();
+
+      // The group: the latest local hour among its organisations.
+      const group = renderPage(
+        <BusiestTimes grid={grid} {...oneWeek} includesToday zones={["Europe/London", "Asia/Dubai"]} zoneNote="each" />,
+      );
+      expect(sundayCells().filter((c) => !c.shaded)).toHaveLength(13);
+      group.unmount();
+
+      // Dates that end before today keep every hour.
+      renderPage(<BusiestTimes grid={grid} {...oneWeek} zones={["Asia/Dubai"]} zoneNote="Dubai time" />);
+      expect(sundayCells().every((c) => c.shaded)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("today's hours still to come average over the other times its weekday falls", () => {
+    // Monday 12 to Sunday 25 October: two Sundays, today the second, at 10:30 in Dubai. Last Sunday 20:00 had
+    // 12 calls; today hasn't reached 20:00, so that is 12 an average Sunday, busier than Monday 10:00's 16 over
+    // two Mondays. Sunday 10:00 has happened twice: 6 calls is 3 a Sunday.
+    const grid = week([0, 10, 16], [6, 10, 6], [6, 20, 12]);
+    const firstDay = "2026-10-12";
+    const lastDay = "2026-10-25";
+    expect(busiestSentence(averageByWeekday(grid, firstDay, lastDay))).toBe("Busiest: Mondays, 10:00–11:00.");
+    const pinned = averageByWeekday(grid, firstDay, lastDay, 10);
+    expect(pinned[6]![10]).toBe(3);
+    expect(pinned[6]![20]).toBe(12);
+    expect(pinned[6]![23]).toBe(0); // not yet today, but last Sunday was quiet then
+    expect(pinned[0]![10]).toBe(8);
+    expect(busiestSentence(pinned)).toBe("Busiest: Sundays, 20:00–21:00.");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-25T06:30:00Z"));
+      renderPage(
+        <BusiestTimes grid={grid} firstDay={firstDay} lastDay={lastDay} includesToday zones={["Asia/Dubai"]}
+                      zoneNote="Dubai time" />,
+      );
+      const section = screen.getByRole("region", { name: "Busiest times" });
+      expect(section).toHaveTextContent("Busiest: Sundays, 20:00–21:00.");
+      expect(within(section).getByTitle("Sunday 20:00: 12.0 calls on average")).toHaveClass("bg-heat-5");
+      expect(sundayCells().every((c) => c.shaded)).toBe(true); // last Sunday stands in for the hours to come
+      expect(sundayColumn().slice(10, 11)).toEqual(["3.0"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 /** The rows of a ranked list as [label, count, percentage]. */

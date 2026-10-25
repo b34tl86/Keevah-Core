@@ -1,8 +1,8 @@
 import { useId } from "react";
 import { useNow } from "@/hooks/use-now";
-import { minutesInZone } from "@/lib/format";
 import type { Bucket, Stats } from "./api";
 import { count, hoursAndMinutes, minutesSeconds, wholeMinutes } from "./figures";
+import { latestHour } from "./period";
 import { Sparkline } from "./Sparkline";
 
 /** What the chosen dates are compared with, in words. */
@@ -24,8 +24,8 @@ function changeLine(ratio: number | null, versus: string): string | undefined {
  * `zones`, each organisation being on its own clock).
  */
 function bucketsSoFar(stats: Stats, zones: string[], now: number): Bucket[] {
-  if (stats.granularity !== "hour" || !stats.includes_today || !zones.length) return stats.buckets;
-  const hour = Math.max(...zones.map((zone) => Math.floor(minutesInZone(zone, now) / 60)));
+  const hour = latestHour(zones, now);
+  if (stats.granularity !== "hour" || !stats.includes_today || hour === null) return stats.buckets;
   return stats.buckets.filter((b) => b.index <= hour);
 }
 

@@ -6,7 +6,10 @@ import { oneDecimal } from "./figures";
 
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-/** Calls an hour by weekday (Monday first) and hour; null for a weekday the dates don't include. */
+/**
+ * Calls an hour by weekday (Monday first) and hour. Null where there is nothing to average: a whole row for a
+ * weekday the dates don't include, or today's hours still to come when today is the only such weekday.
+ */
 export type WeekGrid = (number | null)[][];
 
 /** How many times each weekday (Monday first) falls in `firstDay`..`lastDay`, both YYYY-MM-DD, inclusive. */
@@ -27,14 +30,24 @@ export function weekdaysIn(firstDay: string, lastDay: string): number[] {
  * The API adds calls up across every Tuesday (say) in the dates, so a weekday that falls five times in a
  * month would look busier than one that falls four times. Divide each weekday by the times it falls, for
  * calls an hour on an average such day; a weekday that isn't in the dates becomes a row of nulls.
- * Today counts as a whole day.
+ *
+ * When the dates end today, `hourNow` is the current local hour (`latestHour`). Today's hours up to it count
+ * as having happened; the ones after it haven't, so they average over the other times today's weekday falls,
+ * and are null (not yet) when it falls only today.
  */
-export function averageByWeekday(grid: number[][], firstDay: string, lastDay: string): WeekGrid {
+export function averageByWeekday(
+  grid: number[][], firstDay: string, lastDay: string, hourNow: number | null = null,
+): WeekGrid {
   if (grid.length === 0) return [];
   const times = weekdaysIn(firstDay, lastDay);
+  const last = parseIsoDate(lastDay);
+  const today = hourNow === null || !last ? null : (last.getDay() + 6) % 7;
   return WEEKDAYS.map((_, day) => {
     const row = grid[day] ?? [];
-    return Array.from({ length: 24 }, (_, h) => (times[day] ? (row[h] ?? 0) / times[day]! : null));
+    return Array.from({ length: 24 }, (_, h) => {
+      const over = times[day]! - (day === today && h > hourNow! ? 1 : 0);
+      return over > 0 ? (row[h] ?? 0) / over : null;
+    });
   });
 }
 

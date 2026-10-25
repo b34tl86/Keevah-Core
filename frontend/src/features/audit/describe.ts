@@ -35,6 +35,8 @@ const LABELS: Record<string, string> = {
   "call_logs.exported": "Exported call logs",
   "call_logs.purged": "Deleted old calls (data retention)",
   "call_logs.email_failed": "Couldn't email a call summary",
+  "call_logs.message_returned": "Marked a message as returned",
+  "call_logs.message_unreturned": "Marked a message as waiting again",
   "settings.email_settings_updated": "Changed the email server",
   "settings.smtp_tested": "Sent a test email",
   "settings.security_policy_updated": "Changed the sign-in security policy",
