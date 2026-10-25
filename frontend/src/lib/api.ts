@@ -15,8 +15,17 @@ export interface RequestOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
-// These answer 401 for a wrong password / dead session; retrying them makes no sense.
-const NO_REFRESH = new Set(["/auth/login", "/auth/refresh", "/auth/logout"]);
+// These answer 401 for a wrong password, a wrong code or a dead session; retrying them makes no sense.
+const NO_REFRESH = new Set([
+  "/auth/login",
+  "/auth/login/verify",
+  "/auth/login/enrol/start",
+  "/auth/login/enrol/confirm",
+  "/auth/password-reset/request",
+  "/auth/password-reset/confirm",
+  "/auth/refresh",
+  "/auth/logout",
+]);
 
 /** Builds "?a=1&b=x", dropping empty values so URLs stay clean. */
 export function toQueryString(query: Query = {}): string {

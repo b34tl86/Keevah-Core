@@ -1,0 +1,246 @@
+"""My account: what any signed-in person can change about themselves.
+
+Name, phone and email; password; two-step sign-in; signed-in devices; recent activity. Never role, organisation
+or status: those stay with administrators (routers/users.py).
+"""
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from backend.database import utcnow
+from backend.dependencies import get_current_session, get_current_user, get_db
+from backend.middleware.rate_limit import CODE_LIMIT, LOGIN_LIMIT, limiter
+from backend.models import User, UserSession
+from backend.routers.auth import me_response
+from backend.schemas.account import (
+    ActivityOut,
+    CodeOnly,
+    ConfirmedChange,
+    EmailChangeRequest,
+    EmailChangeStarted,
+    PasswordOnly,
+    ProfileUpdate,
+    RecoveryCodesOut,
+    TwoStepSetupOut,
+    TwoStepStatusOut,
+)
+from backend.schemas.auth import ChangePasswordRequest, MeResponse, SessionOut
+from backend.services import (
+    account_service,
+    activity,
+    audit_service,
+    recovery_codes,
+    security_mail,
+    sign_in,
+    two_step,
+    verification_codes,
+)
+from backend.services.auth_service import hash_password
+from backend.services.email_service import resolve_smtp_config
+from backend.services.security_policy import (
+    get_policy,
+    require_strong_password,
+    requires_two_step,
+)
+from backend.services.session_service import public_id
+
+router = APIRouter(tags=["account"])
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+# ------------------------------------------------------------------ profile and email
+
+@router.put("/auth/profile", response_model=MeResponse)
+def update_profile(body: ProfileUpdate, request: Request, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    account_service.update_profile(db, request, user, body.model_dump(exclude_unset=True))
+    return me_response(user)
+
+
+@router.post("/auth/email/request", response_model=EmailChangeStarted)
+@limiter.limit(LOGIN_LIMIT)
+def request_email_change(request: Request, body: EmailChangeRequest, response: Response,
+                         user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    account_service.require_current_password(db, request, user, body.current_password, "auth.email_change_failed")
+    return EmailChangeStarted(status=account_service.request_email_change(db, request, response, user, body.new_email))
+
+
+@router.post("/auth/email/confirm", response_model=MeResponse)
+@limiter.limit(CODE_LIMIT)
+def confirm_email_change(request: Request, body: CodeOnly, response: Response, background: BackgroundTasks,
+                         user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    old_email = account_service.confirm_email_change(db, request, response, user, body.code)
+    if config := resolve_smtp_config(db):
+        background.add_task(security_mail.send_notice, config, old_email, "Your Keevah email address was changed",
+                            f"The email address for your Keevah account was changed to {user.email}.")
+    return me_response(user)
+
+
+# ------------------------------------------------------------------ password
+
+@router.post("/auth/password")
+@limiter.limit(LOGIN_LIMIT)
+def change_password(request: Request, body: ChangePasswordRequest, response: Response,
+                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Change your own password. Needs the current one, so a borrowed session can't take the account over."""
+    account_service.require_current_password(db, request, user, body.current_password, "auth.password_change_failed")
+    require_strong_password(db, body.new_password, "new_password")
+    user.hashed_password = hash_password(body.new_password)
+    verification_codes.discard(db, user, verification_codes.PASSWORD_RESET)  # a code already emailed is moot now
+    sign_in.renew_this_device(db, request, response, user)
+    audit_service.record(db, "auth.password_changed", actor=user, request=request, target_type="user",
+                         target_id=user.id)
+    db.commit()
+    return {"message": "Password changed. Other devices have been signed out."}
+
+
+@router.get("/auth/password-rules")
+def password_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The current rules, so password forms can show them before anything is submitted."""
+    policy = get_policy(db)
+    return {"min_length": policy.password_min_length, "require_mix": policy.password_require_mix}
+
+
+# ------------------------------------------------------------------ two-step sign-in
+
+def _status(db: Session, user: User) -> TwoStepStatusOut:
+    state = two_step.status(db, user)
+    return TwoStepStatusOut(enabled=state.enabled, enrolled_at=state.enrolled_at,
+                            recovery_codes_remaining=state.recovery_codes_remaining,
+                            required=requires_two_step(get_policy(db), user))
+
+
+def _check_second_step(db: Session, request: Request, user: User, body: ConfirmedChange) -> None:
+    """Password and a current code. A wrong code counts toward the account lockout, like at sign-in."""
+    account_service.require_current_password(db, request, user, body.current_password, "auth.two_step_change_failed")
+    sign_in.refuse_if_locked(db, request, user.email, user)
+    if not two_step.verify(db, user, body.method, body.code):
+        audit_service.record(db, "auth.two_step_failed", actor=user, request=request, outcome="failure",
+                             subject=user.email, details={"method": body.method})
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right.")
+
+
+@router.get("/auth/two-step", response_model=TwoStepStatusOut)
+def two_step_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _status(db, user)
+
+
+@router.post("/auth/two-step/setup", response_model=TwoStepSetupOut)
+@limiter.limit(LOGIN_LIMIT)
+def start_two_step_setup(request: Request, body: PasswordOnly, response: Response,
+                         user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """A secret for the authenticator app. Nothing changes until a code from the app confirms it."""
+    account_service.require_current_password(db, request, user, body.current_password, "auth.two_step_change_failed")
+    try:
+        secret, uri = two_step.begin_enrolment(db, user)
+    except two_step.AlreadyEnrolled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Two-step sign-in is already on.") from None
+    db.commit()
+    response.headers.update(NO_STORE)
+    return TwoStepSetupOut(secret=secret, otpauth_uri=uri)
+
+
+@router.post("/auth/two-step/enable", response_model=RecoveryCodesOut)
+@limiter.limit(CODE_LIMIT)
+def enable_two_step(request: Request, body: CodeOnly, response: Response,
+                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    sign_in.refuse_if_locked(db, request, user.email, user)
+    codes = two_step.confirm_enrolment(db, user, body.code)
+    if codes is None:
+        audit_service.record(db, "auth.two_step_failed", actor=user, request=request, outcome="failure",
+                             subject=user.email, details={"method": two_step.TOTP})
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the app and try again.")
+    audit_service.record(db, "auth.two_step_enabled", actor=user, request=request, target_type="user",
+                         target_id=user.id)
+    sign_in.renew_this_device(db, request, response, user)
+    db.commit()
+    response.headers.update(NO_STORE)
+    return RecoveryCodesOut(recovery_codes=codes)
+
+
+@router.post("/auth/two-step/disable", response_model=TwoStepStatusOut)
+@limiter.limit(LOGIN_LIMIT)
+def disable_two_step(request: Request, body: ConfirmedChange, response: Response,
+                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if requires_two_step(get_policy(db), user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Two-step sign-in is required for your role, so it can't be turned off.")
+    if not two_step.is_enrolled(db, user):
+        return _status(db, user)
+    _check_second_step(db, request, user, body)
+    two_step.disable(db, user)
+    audit_service.record(db, "auth.two_step_disabled", actor=user, request=request, target_type="user",
+                         target_id=user.id)
+    sign_in.renew_this_device(db, request, response, user)
+    db.commit()
+    return _status(db, user)
+
+
+@router.post("/auth/two-step/recovery-codes", response_model=RecoveryCodesOut)
+@limiter.limit(LOGIN_LIMIT)
+def new_recovery_codes(request: Request, body: ConfirmedChange, response: Response,
+                       user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not two_step.is_enrolled(db, user):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Turn on two-step sign-in first.")
+    _check_second_step(db, request, user, body)
+    codes = recovery_codes.generate(db, user)
+    audit_service.record(db, "auth.recovery_codes_regenerated", actor=user, request=request, target_type="user",
+                         target_id=user.id)
+    db.commit()
+    response.headers.update(NO_STORE)
+    return RecoveryCodesOut(recovery_codes=codes)
+
+
+# ------------------------------------------------------------------ devices
+
+@router.get("/auth/sessions", response_model=list[SessionOut])
+def list_sessions(current: tuple[User, UserSession] = Depends(get_current_session), db: Session = Depends(get_db)):
+    user, this = current
+    sessions = db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.expires_at >= utcnow())
+                          .order_by(UserSession.last_used_at.desc()))
+    return [SessionOut(id=public_id(s.id), created_at=s.created_at, last_used_at=s.last_used_at, current=s.id == this.id,
+                       device=s.device_label, ip=s.ip) for s in sessions]
+
+
+@router.delete("/auth/sessions/{session_id}")
+def sign_out_device(session_id: str, request: Request,
+                    current: tuple[User, UserSession] = Depends(get_current_session), db: Session = Depends(get_db)):
+    """Sign out one of your devices, by the id the device list shows."""
+    user, this = current
+    match = next((s for s in db.scalars(select(UserSession).where(UserSession.user_id == user.id))
+                  if public_id(s.id) == session_id), None)
+    if match is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That device isn't signed in.")
+    if match.id == this.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That's this browser. Use Sign out instead.")
+    audit_service.record(db, "auth.session_revoked", actor=user, request=request, details={"device": match.device_label})
+    db.delete(match)
+    db.commit()
+    return {"ended": 1}
+
+
+@router.post("/auth/sessions/revoke-others")
+def revoke_other_sessions(request: Request, current: tuple[User, UserSession] = Depends(get_current_session),
+                          db: Session = Depends(get_db)):
+    user, this = current
+    ended = db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != this.id)).rowcount
+    audit_service.record(db, "auth.sessions_revoked", actor=user, request=request, details={"ended": ended})
+    db.commit()
+    return {"ended": ended}
+
+
+# ------------------------------------------------------------------ activity
+
+@router.get("/auth/activity", response_model=list[ActivityOut])
+def recent_activity(limit: int = 20, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return [ActivityOut(id=e.id, at=e.created_at, action=e.action, outcome=e.outcome, summary=activity.summary(e),
+                        ip=e.ip, device=activity.device(e)) for e in activity.feed(db, user, limit)]

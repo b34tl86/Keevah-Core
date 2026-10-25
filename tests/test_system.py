@@ -97,7 +97,7 @@ def test_asterisk_check_reports_not_configured_without_credentials(super_admin_c
 
 
 POLICY = {"lockout_threshold": 10, "lockout_minutes": 15, "password_min_length": 12, "password_require_mix": True,
-          "access_minutes": 15, "session_days": 7}
+          "access_minutes": 15, "session_days": 7, "require_two_step_for_admins": False}
 
 
 def test_security_policy_defaults_update_and_audit(super_admin_client, db):

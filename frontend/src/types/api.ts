@@ -16,6 +16,8 @@ export interface Me {
   tenant_name: string | null;
   /** Show dates and times in this zone: the organisation's, or UTC for super admins. */
   time_zone: string;
+  /** International format, e.g. "+971501234567". */
+  phone: string | null;
 }
 
 /** GET /api/metrics */
@@ -101,8 +103,10 @@ export interface User {
   tenant_id: number | null;
   email: string;
   full_name: string;
+  phone: string | null;
   role: Role;
   is_active: boolean;
+  two_step_enabled: boolean;
   created_at: string;
   last_login_at: string | null;
 }
@@ -113,10 +117,15 @@ export interface UserCreate {
   full_name: string;
   role: Role;
   tenant_id?: number | null;
+  phone?: string | null;
 }
 
 export interface UserUpdate {
   full_name?: string;
+  /** Changing it signs them out everywhere: it's how they sign in. */
+  email?: string;
+  /** null clears it. */
+  phone?: string | null;
   role?: Role;
   is_active?: boolean;
   password?: string;

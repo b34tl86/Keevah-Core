@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, CircleIcon, EyeIcon, EyeOffIcon, XIcon } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
-import { cn } from "cn";
 import { useUser } from "@/auth/auth";
+import { useConfirm } from "@/components/common/confirm";
+import { PasswordChecklist } from "@/components/common/PasswordChecklist";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,17 +25,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { tenantsQuery } from "@/features/tenants/api";
 import { ApiError, errorMessage } from "@/lib/errors";
+import { normalisePhone, PHONE_HINT, phoneField, phoneForField } from "@/lib/phone";
 import { ALL_ROLES, SUPER_ADMIN_ONLY, isSuper } from "@/lib/roles";
 import { ROLES } from "@/lib/status";
 import type { Role, User, UserCreate, UserUpdate } from "@/types/api";
 import { userApi, userKeys } from "./api";
 import { applyFieldErrors, charCount } from "./form-errors";
-import { PASSWORD_RULES, passwordError } from "./password";
+import { passwordError } from "./password";
 
 const ROLE_VALUES = ["super_admin", "admin", "viewer"] as const satisfies readonly Role[];
 const TENANT_ROLES: readonly Role[] = ["admin", "viewer"];
 /** DOM order, so the first server error focused is the first one on screen. */
-const FIELD_ORDER = ["full_name", "email", "role", "tenant_id", "password"] as const;
+const FIELD_ORDER = ["full_name", "email", "phone", "role", "tenant_id", "password"] as const;
 
 /** Mirrors backend/schemas/user.py (UserCreate / UserUpdate) and the role/tenant rules in routers/users.py. */
 function userSchema({ editing, roles, tenantRequired }: { editing: boolean; roles: readonly Role[]; tenantRequired: boolean }) {
@@ -51,6 +53,7 @@ function userSchema({ editing, roles, tenantRequired }: { editing: boolean; role
         .min(1, "Enter their work email.")
         .max(254, "Use 254 characters or fewer.")
         .email("Enter a valid email address."),
+      phone: phoneField,
       role: z.enum(ROLE_VALUES).refine((role) => roles.includes(role), "Choose one of the listed roles."),
       tenant_id: z.string(),
       password: z.string().superRefine((value, ctx) => {
@@ -107,6 +110,7 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
   const ids = {
     name: `${id}-name`,
     email: `${id}-email`,
+    phone: `${id}-phone`,
     role: `${id}-role`,
     tenant: `${id}-tenant`,
     password: `${id}-password`,
@@ -133,6 +137,7 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
     defaultValues: {
       full_name: user?.full_name ?? "",
       email: user?.email ?? "",
+      phone: phoneForField(user?.phone),
       role: user?.role ?? "viewer",
       tenant_id: defaultTenantId ? String(defaultTenantId) : "",
       password: "",
@@ -148,7 +153,7 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
 
   const mutation = useMutation({
     mutationFn: (values: UserFormValues) =>
-      user ? userApi.update(user.id, toUpdateBody(values)) : userApi.create(toCreateBody(values, tenantRequired)),
+      user ? userApi.update(user.id, toUpdateBody(values, user)) : userApi.create(toCreateBody(values, tenantRequired)),
     meta: { handlesErrors: true },
     onSuccess: () => {
       toast.success(editing ? "Changes saved" : "User added");
@@ -156,7 +161,8 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
       onDone();
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 409 && !editing) {
+      // The only conflict, adding or editing, is an email address someone else already signs in with.
+      if (error instanceof ApiError && error.status === 409) {
         form.setError("email", { type: "server", message: "A user with this email address already exists." });
         form.setFocus("email");
         return;
@@ -185,7 +191,7 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
         <DialogTitle>{user ? `Edit ${user.full_name}` : "Add user"}</DialogTitle>
         <DialogDescription>
           {user
-            ? "Update their name, role or password."
+            ? "Update their name, email, phone, role or password."
             : "They can sign in as soon as you save. Share the password with them securely."}
         </DialogDescription>
       </DialogHeader>
@@ -212,14 +218,33 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
             type="email"
             autoComplete="off"
             spellCheck={false}
-            readOnly={editing}
-            className="read-only:bg-muted/50"
             aria-invalid={!!errors.email}
             aria-describedby={describe(editing && `${ids.email}-hint`, errors.email && `${ids.email}-error`)}
             {...form.register("email")}
           />
-          {editing && <FieldDescription id={`${ids.email}-hint`}>Email addresses can't be changed.</FieldDescription>}
+          {editing && (
+            <FieldDescription id={`${ids.email}-hint`}>
+              Changing it signs them out everywhere: it's how they sign in.
+            </FieldDescription>
+          )}
           <FieldError id={`${ids.email}-error`}>{errors.email?.message}</FieldError>
+        </Field>
+
+        <Field data-invalid={!!errors.phone}>
+          <FieldLabel htmlFor={ids.phone}>
+            Phone <span className="font-normal text-muted-foreground">(optional)</span>
+          </FieldLabel>
+          <Input
+            id={ids.phone}
+            type="tel"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={!!errors.phone}
+            aria-describedby={describe(`${ids.phone}-hint`, errors.phone && `${ids.phone}-error`)}
+            {...form.register("phone")}
+          />
+          <FieldDescription id={`${ids.phone}-hint`}>{PHONE_HINT}</FieldDescription>
+          <FieldError id={`${ids.phone}-error`}>{errors.phone?.message}</FieldError>
         </Field>
 
         <Controller
@@ -351,6 +376,14 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
           {showRules && <PasswordChecklist id={`${ids.password}-rules`} value={password} invalid={!!errors.password} />}
           <FieldError id={`${ids.password}-error`}>{errors.password?.message}</FieldError>
         </Field>
+
+        {user && (
+          <TwoStepRow
+            user={user}
+            onError={(error) => setFormError(errorMessage(error))}
+            onStart={() => setFormError(null)}
+          />
+        )}
       </FieldGroup>
 
       <DialogFooter>
@@ -368,48 +401,100 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
   );
 }
 
-/** Live password rules. Met/unmet is stated in text and by icon shape, not only by colour. */
-export function PasswordChecklist({ id, value, invalid }: { id: string; value: string; invalid: boolean }) {
+/**
+ * Their two-step sign-in, on or off, with a reset for someone who lost their phone and recovery codes.
+ * The reset happens straight away (it isn't part of Save), so it asks first.
+ */
+function TwoStepRow({
+  user,
+  onStart,
+  onError,
+}: {
+  user: User;
+  onStart: () => void;
+  onError: (error: unknown) => void;
+}) {
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const statusId = useId();
+  const status = useRef<HTMLParagraphElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  // The dialog holds a snapshot of the user, so the row keeps its own copy of the setting.
+  const [on, setOn] = useState(user.two_step_enabled);
+
+  const reset = useMutation({
+    mutationFn: () => userApi.resetTwoStep(user.id),
+    meta: { handlesErrors: true },
+    onSuccess: () => {
+      setOn(false);
+      toast.success(`Two-step sign-in reset for ${user.full_name}.`);
+      void queryClient.invalidateQueries({ queryKey: userKeys.all });
+      // The Reset button goes away; leave focus on the line that now says Off.
+      setTimeout(() => status.current?.focus(), 0);
+    },
+    onError,
+  });
+
+  const onReset = async () => {
+    if (reset.isPending) return;
+    const ok = await confirm({
+      title: `Reset two-step sign-in for ${user.full_name}?`,
+      description:
+        "Use this if they lost their phone and recovery codes. They'll be signed out everywhere, and set it up again at their next sign-in if it's required.",
+      confirmLabel: "Reset",
+      destructive: true,
+    });
+    // The confirm has no trigger of its own, so put focus back on Reset once it has closed.
+    setTimeout(() => {
+      if (button.current?.isConnected) button.current.focus();
+    }, 0);
+    if (!ok) return;
+    onStart();
+    reset.mutate();
+  };
+
   return (
-    <ul id={id} aria-label="Password requirements" className="grid gap-1 text-sm sm:grid-cols-2">
-      {PASSWORD_RULES.map((rule) => {
-        const met = rule.test(value);
-        const failed = !met && invalid;
-        const Icon = met ? CheckIcon : failed ? XIcon : CircleIcon;
-        return (
-          <li
-            key={rule.key}
-            data-met={met}
-            className={cn(
-              "flex items-center gap-2",
-              met ? "text-foreground" : failed ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            <Icon aria-hidden="true" className={cn("size-4 shrink-0", met && "text-primary", !met && !failed && "size-3.5")} />
-            <span>
-              {rule.label}
-              <span className="sr-only">{met ? " (met)" : " (not met)"}</span>
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex min-h-8 items-center justify-between gap-3 border-t pt-4">
+      <p id={statusId} ref={status} tabIndex={-1} className="text-sm outline-none">
+        {`Two-step sign-in: ${on ? "On" : "Off"}`}
+      </p>
+      {on && (
+        <Button
+          ref={button}
+          type="button"
+          variant="outline"
+          size="sm"
+          // Not `disabled`, which would drop keyboard focus while it works.
+          aria-disabled={reset.isPending}
+          className="aria-disabled:opacity-50"
+          aria-describedby={statusId}
+          onClick={() => void onReset()}
+        >
+          {reset.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+          {reset.isPending ? "Resetting…" : "Reset"}
+        </Button>
+      )}
+    </div>
   );
 }
 
+/** Live password rules. Met/unmet is stated in text and by icon shape, not only by colour. */
 function toCreateBody(values: UserFormValues, withTenant: boolean): UserCreate {
   const body: UserCreate = {
     email: values.email,
     password: values.password,
     full_name: values.full_name,
     role: values.role,
+    phone: normalisePhone(values.phone) ?? null,
   };
   if (withTenant && values.role !== "super_admin") body.tenant_id = Number(values.tenant_id);
   return body;
 }
 
-function toUpdateBody(values: UserFormValues): UserUpdate {
-  const body: UserUpdate = { full_name: values.full_name, role: values.role };
+function toUpdateBody(values: UserFormValues, user: User): UserUpdate {
+  const body: UserUpdate = { full_name: values.full_name, role: values.role, phone: normalisePhone(values.phone) ?? null };
+  // A new address signs them out everywhere, so only send it when it really changed (the API stores it lowercased).
+  if (values.email.toLowerCase() !== user.email.toLowerCase()) body.email = values.email;
   if (values.password) body.password = values.password;
   return body;
 }

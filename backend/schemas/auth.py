@@ -27,6 +27,8 @@ class SessionOut(BaseModel):
     created_at: datetime
     last_used_at: datetime
     current: bool
+    device: str | None  # "Chrome on macOS"; None for sessions started before devices were recorded
+    ip: str | None
 
 
 class LoginRequest(BaseModel):
@@ -48,3 +50,4 @@ class MeResponse(BaseModel):
     tenant_id: int | None
     tenant_name: str | None
     time_zone: str  # dates and times on the dashboard are shown in this zone
+    phone: str | None

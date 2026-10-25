@@ -19,6 +19,7 @@ export function makeMe(role: Role = "admin", overrides: Partial<Me> = {}): Me {
     tenant_id: role === "super_admin" ? null : 7,
     tenant_name: role === "super_admin" ? null : "Acme Corp",
     time_zone: "UTC",
+    phone: null,
     ...overrides,
   };
 }
@@ -65,8 +66,10 @@ export function makeUser(overrides: Partial<User> = {}): User {
     tenant_id: 7,
     email: "vic@example.com",
     full_name: "Vic Viewer",
+    phone: null,
     role: "viewer",
     is_active: true,
+    two_step_enabled: false,
     created_at: "2026-10-01T09:00:00",
     last_login_at: "2026-10-22T08:30:00",
     ...overrides,

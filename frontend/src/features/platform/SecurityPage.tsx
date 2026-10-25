@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch, type UseFormReturn } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -29,11 +29,13 @@ const schema = z.object({
   lockout_minutes: whole(1, 1440),
   password_min_length: whole(8, 64),
   password_require_mix: z.boolean(),
+  require_two_step_for_admins: z.boolean(),
   access_minutes: whole(5, 240),
   session_days: whole(1, 90),
 });
 type Values = z.infer<typeof schema>;
-type NumberField = Exclude<keyof Values, "password_require_mix">;
+type BooleanField = "password_require_mix" | "require_two_step_for_admins";
+type NumberField = Exclude<keyof Values, BooleanField>;
 const FIELDS = Object.keys(schema.shape) as Array<keyof Values>;
 
 const toValues = (p: SecurityPolicy): Values => ({
@@ -41,6 +43,7 @@ const toValues = (p: SecurityPolicy): Values => ({
   lockout_minutes: String(p.lockout_minutes),
   password_min_length: String(p.password_min_length),
   password_require_mix: p.password_require_mix,
+  require_two_step_for_admins: p.require_two_step_for_admins,
   access_minutes: String(p.access_minutes),
   session_days: String(p.session_days),
 });
@@ -67,10 +70,15 @@ export function SecurityPage() {
 function PolicyForm({ saved }: { saved: SecurityPolicy }) {
   const queryClient = useQueryClient();
   const [formError, setFormError] = useState<string | null>(null);
+  const formErrorRef = useRef<HTMLDivElement>(null);
   const form = useForm<Values>({ resolver: zodResolver(schema), mode: "onTouched", defaultValues: toValues(saved) });
   const { isDirty } = form.formState;
   useUnsavedChangesGuard(isDirty);
   useEffect(() => form.reset(toValues(saved)), [form, saved]);
+  // Save sits at the foot of the form, so bring a refusal (such as two-step required before you have it) into view.
+  useEffect(() => {
+    if (formError) formErrorRef.current?.scrollIntoView({ block: "start" });
+  }, [formError]);
 
   const save = useMutation({
     mutationFn: systemApi.savePolicy,
@@ -91,6 +99,7 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
       lockout_minutes: Number(v.lockout_minutes),
       password_min_length: Number(v.password_min_length),
       password_require_mix: v.password_require_mix,
+      require_two_step_for_admins: v.require_two_step_for_admins,
       access_minutes: Number(v.access_minutes),
       session_days: Number(v.session_days),
     });
@@ -98,7 +107,9 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
-      <FormError message={formError} />
+      <div ref={formErrorRef} className="scroll-mt-20 empty:hidden">
+        <FormError message={formError} />
+      </div>
       <Section
         id="lockout"
         title="Wrong passwords"
@@ -122,8 +133,22 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
       <Section id="passwords" title="Passwords" description="Applies to new passwords, set by anyone, from now on.">
         <FieldGroup className="grid gap-6">
           <NumberInput form={form} name="password_min_length" label="At least" unit="characters" help="8 to 64." />
-          <MixCheckbox form={form} />
+          <PolicyCheckbox
+            form={form}
+            name="password_require_mix"
+            label="Require upper and lower case, a digit and a symbol"
+            help="Turn this off to allow long passphrases made of plain words."
+          />
         </FieldGroup>
+      </Section>
+
+      <Section id="two-step" title="Two-step sign-in">
+        <PolicyCheckbox
+          form={form}
+          name="require_two_step_for_admins"
+          label="Require two-step sign-in for admins and super admins"
+          help="They'll need a code from an authenticator app after their password. Anyone without it set up is signed out within a few minutes and asked to set it up at their next sign-in. Viewers can still turn it on for themselves."
+        />
       </Section>
 
       <Section id="sessions" title="Staying signed in">
@@ -193,24 +218,33 @@ function NumberInput({
   );
 }
 
-function MixCheckbox({ form }: { form: UseFormReturn<Values> }) {
-  const checked = useWatch({ control: form.control, name: "password_require_mix" });
+function PolicyCheckbox({
+  form,
+  name,
+  label,
+  help,
+}: {
+  form: UseFormReturn<Values>;
+  name: BooleanField;
+  label: string;
+  help: string;
+}) {
+  const checked = useWatch({ control: form.control, name });
+  const id = `policy-${name}`;
   return (
     <Field orientation="horizontal" className="items-start gap-3">
       <Checkbox
-        id="policy-mix"
+        id={id}
         className="mt-0.5"
         checked={checked}
-        aria-describedby="policy-mix-help"
-        onCheckedChange={(v) => form.setValue("password_require_mix", v === true, { shouldDirty: true })}
+        aria-describedby={`${id}-help`}
+        onCheckedChange={(v) => form.setValue(name, v === true, { shouldDirty: true })}
       />
       <div className="grid gap-1">
-        <FieldLabel htmlFor="policy-mix" className="cursor-pointer">
-          Require upper and lower case, a digit and a symbol
+        <FieldLabel htmlFor={id} className="cursor-pointer">
+          {label}
         </FieldLabel>
-        <FieldDescription id="policy-mix-help">
-          Turn this off to allow long passphrases made of plain words.
-        </FieldDescription>
+        <FieldDescription id={`${id}-help`}>{help}</FieldDescription>
       </div>
     </Field>
   );

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EllipsisIcon, PencilIcon, PlusIcon, SearchXIcon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
+import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { ActiveBadge, RoleBadge } from "@/components/common/badges";
 import { useConfirm } from "@/components/common/confirm";
@@ -250,6 +251,9 @@ export function UsersPage() {
                       Role
                     </SortableHead>
                     <TableHead scope="col">Status</TableHead>
+                    <TableHead scope="col" className="hidden w-24 xl:table-cell">
+                      Two-step
+                    </TableHead>
                     <SortableHead
                       sort={table.ariaSort("lastLogin")}
                       onSort={() => table.toggleSort("lastLogin")}
@@ -284,6 +288,9 @@ export function UsersPage() {
                         </TableCell>
                         <TableCell>
                           <ActiveBadge active={user.is_active} />
+                        </TableCell>
+                        <TableCell className={cn("hidden xl:table-cell", !user.two_step_enabled && "text-muted-foreground")}>
+                          {user.two_step_enabled ? "On" : "Off"}
                         </TableCell>
                         <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
                           {user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}

@@ -19,3 +19,6 @@ class UserSession(Base):
     expires_at: Mapped[datetime]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_used_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Shown on My account: "Chrome on macOS" (never the raw user agent) and the address it signed in from.
+    device_label: Mapped[str | None] = mapped_column(String(80))
+    ip: Mapped[str | None] = mapped_column(String(64))

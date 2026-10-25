@@ -109,6 +109,21 @@ def run_migrations(eng: Engine) -> None:
                 conn.execute(text(f"ALTER TABLE tenants ADD COLUMN {column} INTEGER NOT NULL DEFAULT {default}"))
                 conn.commit()
 
+        # Account self-service: a phone number, and which device and address each sign-in came from.
+        _ensure_column(conn, "users", "phone", "VARCHAR(32)")
+        _ensure_column(conn, "user_sessions", "device_label", "VARCHAR(80)")
+        _ensure_column(conn, "user_sessions", "ip", "VARCHAR(64)")
+
+
+def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
+    """Add `column` to an existing `table` when it's missing. New tables come from create_all instead."""
+    from sqlalchemy import text
+
+    existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+    if existing and column not in existing:
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+        conn.commit()
+
 
 def get_session() -> Iterator[Session]:
     db = SessionLocal()

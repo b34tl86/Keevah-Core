@@ -10,11 +10,13 @@ from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.routers import (
+    account,
     audit,
     auth,
     call_logs,
     dashboard,
     internal,
+    password_reset,
     system,
     tenants,
     users,
@@ -51,6 +53,8 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)
+    app.include_router(account.router)
+    app.include_router(password_reset.router)
     app.include_router(tenants.router)
     app.include_router(users.router)
     app.include_router(voices.router)

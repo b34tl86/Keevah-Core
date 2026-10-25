@@ -10,7 +10,7 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from backend.models import SystemSetting, User
+from backend.models import SystemSetting, User, UserRole
 from backend.services.auth_service import validate_password_strength
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ class SecurityPolicy(BaseModel):
     password_require_mix: bool = True  # upper and lower case, a digit and a symbol
     access_minutes: AccessMinutes = 15
     session_days: SessionDays = 7
+    require_two_step_for_admins: bool = False  # admins and super admins must use an authenticator app
 
     @property
     def access_ttl(self) -> timedelta:
@@ -52,6 +53,7 @@ class SecurityPolicyUpdate(SecurityPolicy):
     password_require_mix: bool
     access_minutes: AccessMinutes
     session_days: SessionDays
+    require_two_step_for_admins: bool
 
 
 def get_policy(db: Session) -> SecurityPolicy:
@@ -76,6 +78,11 @@ def save_policy(db: Session, policy: SecurityPolicy, actor: User) -> SecurityPol
         row.value = policy.model_dump()
         row.updated_by = actor.id
     return previous
+
+
+def requires_two_step(policy: SecurityPolicy, user: User) -> bool:
+    """Whether this person must use two-step sign-in under the policy (admins and super admins only)."""
+    return policy.require_two_step_for_admins and user.role in (UserRole.admin, UserRole.super_admin)
 
 
 def require_strong_password(db: Session, password: str, field: str = "password") -> None:

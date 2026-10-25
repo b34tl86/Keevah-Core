@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **People manage their own account** (user menu → My account): name, phone number and email. Changing
+  the email needs your password and, when an email server is set up, a code sent to the new address;
+  other devices are signed out and the old address gets a notice. Role and organisation stay with
+  administrators, who can now also change someone's email and phone.
+- **Two-step sign-in** with an authenticator app and ten one-time recovery codes, set up from My
+  account. Super admins can require it for admins and super admins (Settings → Sign-in security);
+  anyone affected sets it up at sign-in before getting in. Administrators can reset it for someone who
+  lost their phone, and `python -m scripts.reset_two_step <email>` does it from the server.
+- **Forgot password?** on the sign-in page, when an email server is set up: a 6-digit code by email,
+  then a new password. Every device is signed out; two-step sign-in still applies.
+- **Signed-in devices by name** ("Chrome on macOS", with the address), and signing out one device.
+- **Recent activity** on My account: sign-ins, failed attempts and changes to your account in plain
+  words, including what an administrator changed.
 - **A new look** for the whole dashboard: a charcoal sign-panel sidebar with a yellow "you are here"
   bar, board-style tables with a near-black header strip, Fira Sans with tabular figures, light and
   dark themes (every text colour pair meets WCAG AA in both). The sign-in page carries the same panel.
@@ -68,6 +81,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the AI or lost it.
 
 ### Changed
+- `POST /auth/login` now answers with a `status`: `signed_in`, `two_step_required` or
+  `two_step_setup_required`. Saving the sign-in security policy needs the new
+  `require_two_step_for_admins` field. My account's endpoints moved to their own module; their
+  addresses are unchanged.
 - The System page is now **System health** only; its sign-in security and email settings moved to
   Settings. The overview's stat tiles became the organisation's board band.
 - New passwords are checked against the live rules by the API (a 422 on the password field), not by

@@ -1,14 +1,14 @@
 """Super-admin only: system health, version and application-wide security policy."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
 from backend.middleware.rate_limit import limiter
 from backend.models import User
-from backend.services import ai_models, audit_service, system_status
+from backend.services import ai_models, audit_service, system_status, two_step
 from backend.services.email_service import test_system_smtp
 from backend.services.email_settings import (
     SystemEmailSettings,
@@ -79,6 +79,9 @@ def update_security_policy(
     body: SecurityPolicyUpdate, request: Request,
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
+    if body.require_two_step_for_admins and not two_step.is_enrolled(db, user):
+        # Otherwise saving would lock out the person saving it: they'd be signed out at their next refresh.
+        raise HTTPException(409, "Turn on two-step sign-in for your own account (My account) before requiring it.")
     previous = save_policy(db, body, user)
     audit_service.record(db, "settings.security_policy_updated", actor=user, request=request,
                          details={"before": previous.model_dump(), "after": body.model_dump()})

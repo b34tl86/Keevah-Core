@@ -1,14 +1,12 @@
-import hashlib
-import math
-from datetime import timedelta
+"""Signing in and out: password, then the second step when there is one; refresh; who am I.
 
+Everything you change about your own account once signed in lives in routers/account.py.
+"""
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.config import settings
-from backend.database import utcnow
 from backend.dependencies import (
     ACCESS_COOKIE,
     REFRESH_COOKIE,
@@ -16,91 +14,44 @@ from backend.dependencies import (
     get_current_user,
     get_db,
 )
-from backend.middleware.csrf import CSRF_COOKIE, new_csrf_token
-from backend.middleware.rate_limit import LOGIN_LIMIT, REFRESH_LIMIT, limiter
-from backend.models import User, UserSession
-from backend.schemas.auth import (
-    ChangePasswordRequest,
-    LoginRequest,
-    MeResponse,
-    SessionOut,
+from backend.middleware.rate_limit import (
+    CODE_LIMIT,
+    LOGIN_LIMIT,
+    REFRESH_LIMIT,
+    limiter,
 )
-from backend.services import audit_service, local_time, session_service
-from backend.services.auth_service import (
-    burn_password_check,
-    create_access_token,
-    create_refresh_token,
-    hash_password,
-    verify_password,
+from backend.models import LoginChallenge, User
+from backend.schemas.account import CodeOnly, SecondStep, TwoStepSetupOut
+from backend.schemas.auth import LoginRequest, MeResponse
+from backend.services import (
+    audit_service,
+    local_time,
+    login_challenge,
+    recovery_codes,
+    session_service,
+    sign_in,
+    two_step,
 )
-from backend.services.security_policy import get_policy, require_strong_password
+from backend.services.auth_service import burn_password_check, verify_password
+from backend.services.email_service import resolve_smtp_config
+from backend.services.security_policy import get_policy, requires_two_step
 
 router = APIRouter()
 
-REFRESH_COOKIE_PATH = "/auth"
 INVALID_LOGIN = "Invalid email or password"
-
-
-def _current_session(request: Request, db: Session) -> tuple[User, UserSession]:
-    user, session, _payload = authenticate_token(db, request.cookies.get(ACCESS_COOKIE))
-    return user, session
-
-
-def _public_session_id(session_id: str) -> str:
-    return hashlib.sha256(session_id.encode()).hexdigest()[:16]
-
-
-def _refuse_if_locked(db: Session, request: Request, email: str, user: User | None) -> None:
-    """Per-account lockout on top of the per-address limit, so many addresses can't brute-force one account.
-
-    Unknown emails lock the same way, or the different answer would reveal which accounts exist.
-    """
-    policy = get_policy(db)
-    window = timedelta(minutes=policy.lockout_minutes)
-    failures = audit_service.recent_login_failures(db, email, window)
-    if len(failures) < policy.lockout_threshold:
-        return
-    unlock_at = failures[-policy.lockout_threshold] + window  # when one fewer than the threshold remain
-    retry_after = max(1, math.ceil((unlock_at - utcnow()).total_seconds()))
-    audit_service.record(db, "auth.login_blocked", request=request, outcome="denied", subject=email,
-                         tenant_id=user.tenant_id if user else None)
-    db.commit()
-    minutes = math.ceil(retry_after / 60)
-    raise HTTPException(
-        status.HTTP_429_TOO_MANY_REQUESTS,
-        f"Too many failed sign-in attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
-        headers={"Retry-After": str(retry_after)},
-    )
+WRONG_CODE = "That code isn't right."
+CHALLENGE_GONE = "Your sign-in timed out. Enter your password again."
+TOO_MANY_CODES = "Too many wrong codes. Enter your password again."
+NOW_REQUIRED = "Two-step sign-in is now required. Sign in again to set it up."
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _login_failed(db: Session, request: Request, email: str, user: User | None, reason: str) -> HTTPException:
     audit_service.record(db, "auth.login_failed", request=request, outcome="failure", subject=email,
-                         tenant_id=user.tenant_id if user else None, details={"reason": reason})
+                         tenant_id=user.tenant_id if user else None,
+                         details={"reason": reason, "device": sign_in.device_label(request)})
     db.commit()
     return HTTPException(status.HTTP_401_UNAUTHORIZED, INVALID_LOGIN)
-
-
-def _set_session_cookies(response: Response, user: User, session: UserSession, db: Session) -> None:
-    """Token and cookie lifetimes come from the sign-in security policy (access minutes, session days)."""
-    policy = get_policy(db)
-    claims = {"sub": str(user.id), "ver": user.session_version, "sid": session.id}
-    secure = settings.is_production
-    response.set_cookie(
-        ACCESS_COOKIE, create_access_token(claims, policy.access_ttl),
-        max_age=int(policy.access_ttl.total_seconds()),
-        httponly=True, secure=secure, samesite="strict", path="/",
-    )
-    response.set_cookie(
-        REFRESH_COOKIE, create_refresh_token({**claims, "jti": session.current_jti}, policy.session_ttl),
-        max_age=int(policy.session_ttl.total_seconds()),
-        httponly=True, secure=secure, samesite="strict", path=REFRESH_COOKIE_PATH,
-    )
-    response.set_cookie(CSRF_COOKIE, new_csrf_token(), httponly=False, secure=secure, samesite="strict", path="/")
-
-
-def _clear_session_cookies(response: Response) -> None:
-    response.delete_cookie(ACCESS_COOKIE, path="/")
-    response.delete_cookie(REFRESH_COOKIE, path=REFRESH_COOKIE_PATH)
 
 
 @router.post("/auth/login")
@@ -108,23 +59,108 @@ def _clear_session_cookies(response: Response) -> None:
 def login(request: Request, body: LoginRequest, response: Response, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
-    _refuse_if_locked(db, request, email, user)
+    sign_in.refuse_if_locked(db, request, email, user)
     if user is None:
         burn_password_check(body.password)
         raise _login_failed(db, request, email, None, "unknown_account")
     if not verify_password(body.password, user.hashed_password):
         raise _login_failed(db, request, email, user, "wrong_password")
-    if not user.is_active:
-        raise _login_failed(db, request, email, user, "inactive_account")
-    if user.tenant is not None and not user.tenant.is_active:
-        raise _login_failed(db, request, email, user, "inactive_organisation")
+    if reason := sign_in.blocked_reason(user):
+        raise _login_failed(db, request, email, user, reason)
 
-    user.last_login_at = utcnow()
-    session = session_service.start_session(db, user, get_policy(db).session_ttl)
-    _set_session_cookies(response, user, session, db)
-    audit_service.record(db, "auth.login", actor=user, request=request, subject=email)
+    step = sign_in.next_step(db, user)
+    if step == sign_in.DONE:
+        sign_in.complete_sign_in(db, request, response, user)
+        return {"status": "signed_in", "message": "Login successful", "redirect": "/"}
+    # The password was right, but no session yet: the browser only gets a challenge for the second step.
+    sign_in.set_challenge_cookie(response, login_challenge.issue(db, user, step))
     db.commit()
-    return {"message": "Login successful", "redirect": "/"}
+    if step == sign_in.VERIFY:
+        return {"status": "two_step_required", "methods": list(two_step.METHODS)}
+    return {"status": "two_step_setup_required"}
+
+
+def _challenge(request: Request, db: Session, purpose: str) -> LoginChallenge:
+    """The sign-in waiting for this browser's second step, still allowed to finish."""
+    challenge = login_challenge.load(db, request.cookies.get(login_challenge.COOKIE), purpose)
+    if challenge is None:
+        raise HTTPException(status.HTTP_410_GONE, CHALLENGE_GONE)
+    user = challenge.user
+    if sign_in.blocked_reason(user) is not None:  # deactivated while signing in
+        login_challenge.resolve(db, challenge)
+        db.commit()
+        raise HTTPException(status.HTTP_410_GONE, CHALLENGE_GONE)
+    sign_in.refuse_if_locked(db, request, user.email, user)
+    return challenge
+
+
+def _enrol_challenge(request: Request, db: Session) -> LoginChallenge:
+    """A set-up challenge is only for someone without two-step sign-in: if it was turned on meanwhile (from My
+    account, say), this sign-in must start again and use a code, never replace the authenticator."""
+    challenge = _challenge(request, db, login_challenge.ENROL)
+    if two_step.is_enrolled(db, challenge.user):
+        login_challenge.resolve(db, challenge)
+        db.commit()
+        raise HTTPException(status.HTTP_410_GONE, CHALLENGE_GONE)
+    return challenge
+
+
+def _wrong_code(db: Session, request: Request, challenge: LoginChallenge, method: str) -> HTTPException:
+    """Counts toward the account lockout and the challenge's own five tries. Committed before raising."""
+    user = challenge.user
+    audit_service.record(db, "auth.two_step_failed", request=request, outcome="failure", subject=user.email,
+                         tenant_id=user.tenant_id, details={"method": method, "device": sign_in.device_label(request)})
+    exhausted = login_challenge.fail(db, challenge)
+    db.commit()
+    if exhausted:
+        return HTTPException(status.HTTP_410_GONE, TOO_MANY_CODES)
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, WRONG_CODE)
+
+
+@router.post("/auth/login/verify")
+@limiter.limit(CODE_LIMIT)
+def verify_second_step(request: Request, body: SecondStep, response: Response, db: Session = Depends(get_db)):
+    challenge = _challenge(request, db, login_challenge.VERIFY)
+    user = challenge.user
+    if not two_step.verify(db, user, body.method, body.code):
+        raise _wrong_code(db, request, challenge, body.method)
+    login_challenge.resolve(db, challenge)
+    remaining = None
+    if body.method == two_step.RECOVERY_CODE:
+        remaining = recovery_codes.remaining(db, user)
+        audit_service.record(db, "auth.recovery_code_used", actor=user, request=request, subject=user.email,
+                             details={"codes_left": remaining})
+    sign_in.clear_challenge_cookie(response)
+    sign_in.complete_sign_in(db, request, response, user, method=body.method)
+    return {"status": "signed_in", "redirect": "/", "recovery_codes_remaining": remaining}
+
+
+@router.post("/auth/login/enrol/start", response_model=TwoStepSetupOut)
+@limiter.limit(CODE_LIMIT)
+def start_required_setup(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Two-step sign-in is required and not set up: a secret for the authenticator app, before any session."""
+    challenge = _enrol_challenge(request, db)
+    secret, uri = two_step.begin_enrolment(db, challenge.user)
+    db.commit()
+    response.headers.update(NO_STORE)
+    return TwoStepSetupOut(secret=secret, otpauth_uri=uri)
+
+
+@router.post("/auth/login/enrol/confirm")
+@limiter.limit(CODE_LIMIT)
+def confirm_required_setup(request: Request, body: CodeOnly, response: Response, db: Session = Depends(get_db)):
+    challenge = _enrol_challenge(request, db)
+    user = challenge.user
+    codes = two_step.confirm_enrolment(db, user, body.code)
+    if codes is None:
+        raise _wrong_code(db, request, challenge, two_step.TOTP)
+    login_challenge.resolve(db, challenge)
+    audit_service.record(db, "auth.two_step_enabled", actor=user, request=request, target_type="user",
+                         target_id=user.id)
+    sign_in.clear_challenge_cookie(response)
+    sign_in.complete_sign_in(db, request, response, user, method="setup")
+    response.headers.update(NO_STORE)
+    return {"status": "signed_in", "redirect": "/", "recovery_codes": codes}
 
 
 @router.post("/auth/refresh")
@@ -134,17 +170,24 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     check = session_service.check_refresh(session, payload.get("jti"))
     if check is session_service.RefreshCheck.replay:
         # An old refresh token from this family was replayed: assume theft, end this device's session.
-        session_service.end_session(db, session)
-        db.commit()
-        expired = JSONResponse({"detail": "Session expired"}, status_code=status.HTTP_401_UNAUTHORIZED)
-        _clear_session_cookies(expired)
-        return expired
+        return _end_session(db, session, "Session expired")
+    if requires_two_step(get_policy(db), user) and not two_step.is_enrolled(db, user):
+        # The policy now requires two-step sign-in: sign in again and set it up.
+        return _end_session(db, session, NOW_REQUIRED)
     if check is session_service.RefreshCheck.current:
         session_service.rotate(session)
     # RefreshCheck.grace: a concurrent request already rotated; hand back the current token unchanged.
-    _set_session_cookies(response, user, session, db)
+    sign_in.set_session_cookies(response, user, session, db)
     db.commit()
     return {"message": "Session refreshed"}
+
+
+def _end_session(db: Session, session, detail: str) -> JSONResponse:
+    session_service.end_session(db, session)
+    db.commit()
+    ended = JSONResponse({"detail": detail}, status_code=status.HTTP_401_UNAUTHORIZED)
+    sign_in.clear_session_cookies(ended)
+    return ended
 
 
 @router.post("/auth/logout")
@@ -159,58 +202,17 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         audit_service.record(db, "auth.logout", actor=user, request=request)
         db.commit()
         break
-    _clear_session_cookies(response)
+    sign_in.clear_session_cookies(response)
     return {"message": "Logged out"}
 
 
-@router.post("/auth/password")
-@limiter.limit(LOGIN_LIMIT)
-def change_password(request: Request, body: ChangePasswordRequest, response: Response, db: Session = Depends(get_db)):
-    """Change your own password. Needs the current one, so a borrowed session can't take the account over."""
-    user, _session = _current_session(request, db)
-    if not verify_password(body.current_password, user.hashed_password):
-        audit_service.record(db, "auth.password_change_failed", actor=user, request=request, outcome="failure",
-                             target_type="user", target_id=user.id)
-        db.commit()
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Your current password is incorrect")
-    require_strong_password(db, body.new_password, "new_password")
-    user.hashed_password = hash_password(body.new_password)
-    # Every other device is signed out; this one continues on a fresh session.
-    session_service.revoke_all_sessions(db, user)
-    _set_session_cookies(response, user, session_service.start_session(db, user, get_policy(db).session_ttl), db)
-    audit_service.record(db, "auth.password_changed", actor=user, request=request, target_type="user",
-                         target_id=user.id)
-    db.commit()
-    return {"message": "Password changed. Other devices have been signed out."}
+@router.get("/auth/options")
+def sign_in_options(db: Session = Depends(get_db)):
+    """Public: what the sign-in page can offer. Password reset needs an email server to send the code."""
+    return {"password_reset": resolve_smtp_config(db) is not None}
 
 
-@router.get("/auth/password-rules")
-def password_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """The current rules, so password forms can show them before anything is submitted."""
-    policy = get_policy(db)
-    return {"min_length": policy.password_min_length, "require_mix": policy.password_require_mix}
-
-
-@router.get("/auth/sessions", response_model=list[SessionOut])
-def list_sessions(request: Request, db: Session = Depends(get_db)):
-    user, current = _current_session(request, db)
-    sessions = db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.expires_at >= utcnow())
-                          .order_by(UserSession.last_used_at.desc()))
-    return [SessionOut(id=_public_session_id(s.id), created_at=s.created_at, last_used_at=s.last_used_at,
-                       current=s.id == current.id) for s in sessions]
-
-
-@router.post("/auth/sessions/revoke-others")
-def revoke_other_sessions(request: Request, db: Session = Depends(get_db)):
-    user, current = _current_session(request, db)
-    ended = db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != current.id)).rowcount
-    audit_service.record(db, "auth.sessions_revoked", actor=user, request=request, details={"ended": ended})
-    db.commit()
-    return {"ended": ended}
-
-
-@router.get("/auth/me", response_model=MeResponse)
-def me(user: User = Depends(get_current_user)):
+def me_response(user: User) -> MeResponse:
     # tenant_name lets every role (viewers can't read /api/tenants) show their organisation.
     return MeResponse(
         id=user.id,
@@ -220,4 +222,10 @@ def me(user: User = Depends(get_current_user)):
         tenant_id=user.tenant_id,
         tenant_name=user.tenant.name if user.tenant is not None else None,
         time_zone=local_time.zone_name(user),
+        phone=user.phone,
     )
+
+
+@router.get("/auth/me", response_model=MeResponse)
+def me(user: User = Depends(get_current_user)):
+    return me_response(user)
