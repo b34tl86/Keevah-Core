@@ -75,8 +75,9 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
                         keep_on_failure: bool = False) -> bool:
     """(Re)build a source's pages and chunks. `pages` is (page number or locator, text) and is supplied for links.
 
-    Returns whether it worked. With `keep_on_failure`, a failure at any step rolls everything back and leaves
-    the earlier chunks, pages, status and read_at as they were (links also say the update failed).
+    Returns whether it worked. With `keep_on_failure`, a failure at any step (finding no text included) rolls
+    everything back and leaves the earlier chunks, pages, status and read_at as they were (links also say the
+    update failed).
     """
     source = db.get(KnowledgeSource, source_id)
     if source is None:
@@ -95,6 +96,11 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         entries = [(_locator(loc), (text or "").strip()) for loc, text in pages]
         pieces = [(loc, piece) for loc, text in entries for piece in chunk_text(text)]
         skipped = [loc for loc, text in entries if not text]
+        if not pieces and keep_on_failure:
+            # An update that found no text must not wipe what was read before.
+            db.rollback()
+            _keep_old(db, source_id, "couldn't read any page")
+            return False
         vectors = await _embed_all(embedder, [piece for _, piece in pieces])
 
         _clear(db, source.id)
@@ -132,14 +138,14 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         return False
 
 
-def _keep_old(db: Session, source_id: int) -> None:
+def _keep_old(db: Session, source_id: int, reason: str = "couldn't index the new pages") -> None:
     db.expire_all()
     source = db.get(KnowledgeSource, source_id)
     if source is None or source.kind != "link":
         return
     n = source.pages_read
     source.status_detail = (
-        f"Couldn't update: couldn't index the new pages · still using the {n} page{'' if n == 1 else 's'} read before")
+        f"Couldn't update: {reason} · still using the {n} page{'' if n == 1 else 's'} read before")
     source.is_reading = False
     db.commit()
 
