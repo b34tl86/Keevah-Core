@@ -2,7 +2,6 @@ import {
   ActivityIcon,
   LayoutDashboardIcon,
   ListIcon,
-  Rows3Icon,
   ScrollTextIcon,
   SlidersHorizontalIcon,
   type LucideIcon,
@@ -22,7 +21,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "Reception",
     items: [
-      { to: "/", label: "All organisations", icon: Rows3Icon, roles: ["super_admin"], end: true },
+      { to: "/", label: "Group dashboard", icon: LayoutDashboardIcon, roles: ["super_admin"], end: true },
       { to: "/", label: "Overview", icon: LayoutDashboardIcon, roles: ["admin", "viewer"], end: true },
       { to: "/call-logs", label: "Call logs", icon: ListIcon, roles: ["super_admin", "admin", "viewer"] },
     ],

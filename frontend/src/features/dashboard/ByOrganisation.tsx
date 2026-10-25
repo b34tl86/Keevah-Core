@@ -20,7 +20,36 @@ export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow
       <h2 id="by-org-title" className="text-xl font-semibold tracking-[-0.01em]">
         By organisation
       </h2>
-      <div className="overflow-x-auto rounded-md border bg-card">
+      {/* Phones: each organisation stacks, so nothing scrolls sideways. */}
+      <ul aria-label="By organisation" className="divide-y divide-board-rule rounded-md border bg-card md:hidden">
+        {stats.organisations.map(({ tenant_id, totals }) => {
+          const row = rows.get(tenant_id);
+          if (!row) return null;
+          return (
+            <li key={tenant_id} className="relative space-y-3 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <IdentityPlate row={row} link={`/organisations/${row.id}${search}`} />
+                <LocalClock zone={row.time_zone} now={now} className="shrink-0" />
+              </div>
+              <StatusWord row={row} now={now} inline />
+              {day && (
+                <DayStrip hours={row.hours_today} hoursSet={row.hours_set} callTimes={row.call_times_today}
+                          zone={row.time_zone} now={now} />
+              )}
+              <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
+                <span>
+                  <span className="text-base font-semibold text-foreground">{count(totals.calls)}</span>{" "}
+                  {totals.calls === 1 ? "call" : "calls"} · {count(wholeMinutes(totals.seconds))} min
+                </span>
+                <span>
+                  Last call <LastCall row={row} />
+                </span>
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="hidden overflow-x-auto rounded-md border bg-card md:block">
         <Table aria-label="By organisation">
           <TableHeader>
             <TableRow>
