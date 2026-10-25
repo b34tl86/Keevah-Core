@@ -2,7 +2,15 @@
 
 Everything you change about your own account once signed in lives in routers/account.py.
 """
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,6 +36,7 @@ from backend.services import (
     local_time,
     login_challenge,
     recovery_codes,
+    security_mail,
     session_service,
     sign_in,
     two_step,
@@ -39,11 +48,9 @@ from backend.services.security_policy import get_policy, requires_two_step
 router = APIRouter()
 
 INVALID_LOGIN = "Invalid email or password"
-WRONG_CODE = "That code isn't right."
 CHALLENGE_GONE = "Your sign-in timed out. Enter your password again."
 TOO_MANY_CODES = "Too many wrong codes. Enter your password again."
 NOW_REQUIRED = "Two-step sign-in is now required. Sign in again to set it up."
-NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _login_failed(db: Session, request: Request, email: str, user: User | None, reason: str) -> HTTPException:
@@ -114,7 +121,7 @@ def _wrong_code(db: Session, request: Request, challenge: LoginChallenge, method
     db.commit()
     if exhausted:
         return HTTPException(status.HTTP_410_GONE, TOO_MANY_CODES)
-    return HTTPException(status.HTTP_401_UNAUTHORIZED, WRONG_CODE)
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, two_step.WRONG_CODE)
 
 
 @router.post("/auth/login/verify")
@@ -142,13 +149,14 @@ def start_required_setup(request: Request, response: Response, db: Session = Dep
     challenge = _enrol_challenge(request, db)
     secret, uri = two_step.begin_enrolment(db, challenge.user)
     db.commit()
-    response.headers.update(NO_STORE)
+    response.headers.update(sign_in.NO_STORE)
     return TwoStepSetupOut(secret=secret, otpauth_uri=uri)
 
 
 @router.post("/auth/login/enrol/confirm")
 @limiter.limit(CODE_LIMIT)
-def confirm_required_setup(request: Request, body: CodeOnly, response: Response, db: Session = Depends(get_db)):
+def confirm_required_setup(request: Request, body: CodeOnly, response: Response, background: BackgroundTasks,
+                           db: Session = Depends(get_db)):
     challenge = _enrol_challenge(request, db)
     user = challenge.user
     codes = two_step.confirm_enrolment(db, user, body.code)
@@ -159,7 +167,8 @@ def confirm_required_setup(request: Request, body: CodeOnly, response: Response,
                          target_id=user.id)
     sign_in.clear_challenge_cookie(response)
     sign_in.complete_sign_in(db, request, response, user, method="setup")
-    response.headers.update(NO_STORE)
+    security_mail.notify(db, background, user.email, security_mail.TWO_STEP_ON)
+    response.headers.update(sign_in.NO_STORE)
     return {"status": "signed_in", "redirect": "/", "recovery_codes": codes}
 
 

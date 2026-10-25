@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { useUser } from "@/auth/auth";
+import { AuthenticatorKey } from "@/components/common/AuthenticatorKey";
 import { OneTimeCodeField } from "@/components/common/OneTimeCodeField";
-import { isSixDigits } from "@/lib/codes";
+import { CurrentPasswordField } from "@/components/common/PasswordInput";
 import { RecoveryCodes } from "@/components/common/RecoveryCodes";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -20,19 +21,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { APP_NAME } from "@/lib/app";
+import { sixDigitCode, stripSpaces } from "@/lib/codes";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
-import { accountApi, accountKeys, type TwoStepSetup } from "./api";
-import { CurrentPasswordField } from "./ConfirmWithCodeDialog";
-
-// Its own chunk, so the QR library loads only when someone sets this up.
-const QrCode = lazy(() => import("@/features/account/QrCode"));
-
-/** "JBSWY3DPEHPK3PXP" -> "JBSW Y3DP EHPK 3PXP": easier to read and type into the app. */
-const groupInFours = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
+import { accountApi, accountKeys, invalidateAccountSecurity, type TwoStepSetup } from "./api";
 
 /**
  * Set up two-step sign-in: password, then scan and confirm a code, then save the recovery codes.
@@ -49,9 +43,7 @@ export function TwoStepSetupDialog({ open, onOpenChange }: { open: boolean; onOp
   const done = () => {
     setShowingCodes(false);
     onOpenChange(false);
-    for (const queryKey of [accountKeys.twoStep, accountKeys.sessions, accountKeys.activity]) {
-      void queryClient.invalidateQueries({ queryKey });
-    }
+    invalidateAccountSecurity(queryClient);
     toast.success("Two-step sign-in is on. Other devices have been signed out.");
   };
 
@@ -113,10 +105,8 @@ function PasswordStep({ onStarted }: { onStarted: (setup: TwoStepSetup) => void 
     meta: { handlesErrors: true },
     onSuccess: onStarted,
     onError: (error) => {
-      if (isStatus(error, 400)) {
-        form.setError("current_password", { type: "server", message: errorMessage(error) });
-        form.setFocus("current_password");
-      } else if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+        // 400: a wrong password.
         setFormError(applyFieldErrors(form, error.fieldErrors, ["current_password"]));
       } else {
         setFormError(errorMessage(error));
@@ -162,9 +152,8 @@ function PasswordStep({ onStarted }: { onStarted: (setup: TwoStepSetup) => void 
   );
 }
 
-const codeSchema = z.object({
-  code: z.string().refine(isSixDigits, "Enter the 6-digit code from your authenticator app."),
-});
+const APP_CODE = "Enter the 6-digit code from your authenticator app.";
+const codeSchema = z.object({ code: sixDigitCode(APP_CODE, APP_CODE) });
 type CodeValues = z.infer<typeof codeSchema>;
 
 function ScanStep({ setup, onEnabled }: { setup: TwoStepSetup; onEnabled: (codes: string[]) => void }) {
@@ -179,14 +168,12 @@ function ScanStep({ setup, onEnabled }: { setup: TwoStepSetup; onEnabled: (codes
   const codeId = `${id}-code`;
 
   const mutation = useMutation({
-    mutationFn: (v: CodeValues) => accountApi.enableTwoStep(v.code.replace(/\s/g, "")),
+    mutationFn: (v: CodeValues) => accountApi.enableTwoStep(stripSpaces(v.code)),
     meta: { handlesErrors: true },
     onSuccess: (r) => onEnabled(r.recovery_codes),
     onError: (error) => {
-      if (isStatus(error, 400)) {
-        form.setError("code", { type: "server", message: errorMessage(error) });
-        form.setFocus("code");
-      } else if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+        // 400: a wrong code.
         setFormError(applyFieldErrors(form, error.fieldErrors, ["code"]));
       } else {
         setFormError(errorMessage(error));
@@ -208,23 +195,15 @@ function ScanStep({ setup, onEnabled }: { setup: TwoStepSetup; onEnabled: (codes
 
       <FormError message={formError} />
 
-      <div className="grid justify-items-center gap-3 sm:justify-items-start">
-        <Suspense fallback={<Skeleton className="size-46" />}>
-          <QrCode value={setup.otpauth_uri} />
-        </Suspense>
-        <div className="w-full space-y-1 text-sm">
-          <p className="text-muted-foreground">Can&apos;t scan it? Enter this key instead</p>
-          <p className="font-mono break-all select-all">
-            {groupInFours(setup.secret)}
-          </p>
-        </div>
-      </div>
+      <AuthenticatorKey setup={setup} className="justify-items-center sm:justify-items-start" />
 
       <FieldGroup>
         <Field data-invalid={!!errors.code}>
           <FieldLabel htmlFor={codeId}>Code from the app</FieldLabel>
+          {/* The password step has gone, taking focus with it: carry on in the code field. */}
           <OneTimeCodeField
             id={codeId}
+            autoFocus
             aria-invalid={!!errors.code}
             aria-describedby={errors.code ? `${codeId}-error` : undefined}
             {...form.register("code")}

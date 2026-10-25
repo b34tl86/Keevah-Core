@@ -1,4 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -6,7 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import Tenant, User, UserRole
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
-from backend.services import audit_service, two_step, verification_codes
+from backend.services import audit_service, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
@@ -94,7 +102,7 @@ def get_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(
 
 @router.put("/{user_id}", response_model=UserOut)
 def update_user(
-    user_id: int, body: UserUpdate, request: Request,
+    user_id: int, body: UserUpdate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
 ):
     target = _get_user_in_scope(db, actor, user_id)
@@ -115,6 +123,7 @@ def update_user(
     if changes.get("password") is not None:
         require_strong_password(db, changes["password"])
 
+    old_email = target.email
     changed: dict[str, list] = {}
     for field in ("full_name", "email", "role"):
         if changes.get(field) is not None and changes[field] != getattr(target, field):
@@ -144,13 +153,17 @@ def update_user(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
+    if "email" in changed:
+        security_mail.notify(db, background, old_email, security_mail.email_changed(target.email))
+    if changes.get("password") is not None:
+        security_mail.notify(db, background, target.email, security_mail.PASSWORD_RESET_BY_ADMIN)
     db.refresh(target)
     return target
 
 
 @router.post("/{user_id}/two-step/reset", status_code=status.HTTP_204_NO_CONTENT)
 def reset_two_step(
-    user_id: int, request: Request,
+    user_id: int, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
 ):
     """For someone who lost their authenticator app and recovery codes: turns two-step off and signs them out
@@ -159,10 +172,11 @@ def reset_two_step(
     if target.id == actor.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Turn off your own two-step sign-in from My account")
     if two_step.is_enrolled(db, target):
-        two_step.reset(db, target)
+        two_step.disable(db, target)
         _revoke_sessions(db, target)
         _audit(db, "user.two_step_reset", actor, target, request)
         db.commit()
+        security_mail.notify(db, background, target.email, security_mail.TWO_STEP_RESET)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -1,7 +1,7 @@
 import type { UseMutationResult } from "@tanstack/react-query";
-import { EyeIcon, EyeOffIcon, PlugZapIcon } from "lucide-react";
-import { useState } from "react";
+import { PlugZapIcon } from "lucide-react";
 import { useFormState, type UseFormReturn } from "react-hook-form";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
@@ -26,7 +26,6 @@ export function PbxSection({
   const { errors } = form.formState;
   const { dirtyFields } = useFormState({ control: form.control, name: [...PBX_FIELDS] });
   const pbxDirty = PBX_FIELDS.some((name) => dirtyFields[name]);
-  const [showPassword, setShowPassword] = useState(false);
 
   const handleTest = async () => {
     if (pbxDirty) {
@@ -99,29 +98,14 @@ export function PbxSection({
         </Field>
         <Field data-invalid={!!errors.ami_password} className="sm:col-span-2">
           <FieldLabel htmlFor="ami-password">AMI password</FieldLabel>
-          <div className="relative">
-            <Input
-              id="ami-password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="new-password"
-              placeholder="Leave blank to keep the current password"
-              className="pr-10"
-              aria-invalid={!!errors.ami_password}
-              aria-describedby={describedBy("ami-password-description", errors.ami_password && "ami-password-error")}
-              {...register("ami_password")}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-1/2 right-1 -translate-y-1/2"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-              aria-pressed={showPassword}
-              onClick={() => setShowPassword((s) => !s)}
-            >
-              {showPassword ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
-            </Button>
-          </div>
+          <PasswordInput
+            id="ami-password"
+            autoComplete="new-password"
+            placeholder="Leave blank to keep the current password"
+            aria-invalid={!!errors.ami_password}
+            aria-describedby={describedBy("ami-password-description", errors.ami_password && "ami-password-error")}
+            {...register("ami_password")}
+          />
           <FieldDescription id="ami-password-description">Stored encrypted.</FieldDescription>
           <FieldError id="ami-password-error">{errors.ami_password?.message}</FieldError>
         </Field>

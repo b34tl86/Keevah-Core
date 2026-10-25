@@ -59,7 +59,8 @@ def test_wrong_codes_are_capped_and_all_failures_look_the_same(client, admin, ma
     code = code_in(mail_server[0])
     wrong = "000000" if code != "000000" else "111111"
     answers = [_confirm(client, admin.email, wrong) for _ in range(5)]
-    assert {a.status_code for a in answers} == {400} and len({a.json()["detail"] for a in answers}) == 1
+    assert {a.status_code for a in answers} == {400} and all(a.json() == answers[0].json() for a in answers)
+    assert answers[0].json()["detail"][0]["loc"] == ["body", "code"]  # shown under the code field
     assert _confirm(client, admin.email, code).status_code == 400  # the fifth wrong try burned it
     assert _confirm(client, "nobody@example.com", code).json() == answers[0].json()
     db.expire_all()

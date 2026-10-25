@@ -7,7 +7,7 @@ import { signInOptionsQuery } from "./api";
 import { LoginPage } from "./LoginPage";
 
 // The QR library is its own lazy chunk; a stand-in keeps the test about the flow.
-vi.mock("@/features/account/QrCode", () => ({ default: () => <div>QR code</div> }));
+vi.mock("@/components/common/QrCode", () => ({ default: () => <div>QR code</div> }));
 
 const routes = [
   { path: "/login", element: <LoginPage /> },
@@ -263,9 +263,8 @@ describe("LoginPage: required set-up", () => {
     const { user, router } = renderRoutes(routes, { path: "/login", me: null });
     await enterPassword(user);
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Set up two-step sign-in" }, { timeout: 3000 }),
-    ).toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Set up two-step sign-in" }, { timeout: 3000 });
+    await waitFor(() => expect(heading).toHaveFocus());
     expect(
       screen.getByText(
         "The sign-in policy requires two-step sign-in for your role. Set it up now to finish signing in.",
@@ -279,7 +278,9 @@ describe("LoginPage: required set-up", () => {
     await user.type(screen.getByLabelText("6-digit code"), "123456");
     await user.click(screen.getByRole("button", { name: "Turn on two-step sign-in" }));
 
+    // The codes take focus, so a screen reader reads them out first.
     const list = await screen.findByRole("list", { name: "Recovery codes" });
+    await waitFor(() => expect(list).toHaveFocus());
     expect(within(list).getAllByRole("listitem")).toHaveLength(10);
     expect(calls.confirm).toEqual({ code: "123456" });
     // The server has signed in, but the page waits until the codes are saved.

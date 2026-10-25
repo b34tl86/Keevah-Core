@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { fetchMe, ME_KEY } from "@/auth/auth";
 import { OneTimeCodeField } from "@/components/common/OneTimeCodeField";
-import { isSixDigits, keepFieldFocus } from "@/lib/codes";
+import { CurrentPasswordField } from "@/components/common/PasswordInput";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,10 +22,10 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { applyFieldErrors } from "@/features/users/form-errors";
-import { ApiError, errorMessage, isStatus } from "@/lib/errors";
+import { keepFieldFocus, sixDigitCode, stripSpaces } from "@/lib/codes";
+import { ApiError, errorMessage } from "@/lib/errors";
 import type { Me } from "@/types/api";
-import { accountApi, accountKeys } from "./api";
-import { CurrentPasswordField } from "./ConfirmWithCodeDialog";
+import { accountApi, invalidateAccountSecurity } from "./api";
 
 const CHANGED = "Email address changed. Other devices have been signed out.";
 
@@ -51,8 +51,7 @@ function ChangeEmailFlow({ onDone }: { onDone: () => void }) {
   const finish = (me: Me | null | undefined) => {
     if (me) queryClient.setQueryData(ME_KEY, me);
     else void queryClient.invalidateQueries({ queryKey: ME_KEY });
-    void queryClient.invalidateQueries({ queryKey: accountKeys.sessions });
-    void queryClient.invalidateQueries({ queryKey: accountKeys.activity });
+    invalidateAccountSecurity(queryClient);
     onDone();
     toast.success(CHANGED);
   };
@@ -116,12 +115,8 @@ function RequestStep({
       else onChanged(me);
     },
     onError: (error) => {
-      if (isStatus(error, 400) || isStatus(error, 409)) {
-        // 400 is a wrong password or the address you already have; 409 is someone else's address.
-        const field = isStatus(error, 400) && /password/i.test(errorMessage(error)) ? "current_password" : "new_email";
-        form.setError(field, { type: "server", message: errorMessage(error) });
-        form.setFocus(field);
-      } else if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+        // 400: a wrong password, or the address you already have. 409: someone else's address.
         setFormError(applyFieldErrors(form, error.fieldErrors, REQUEST_FIELDS));
       } else {
         // 429: a code was sent a moment ago, or too many tries. 502: the email couldn't be sent.
@@ -154,6 +149,8 @@ function RequestStep({
             type="email"
             autoComplete="email"
             spellCheck={false}
+            // Back from the code step: the step that had focus is gone, so carry on in the address field.
+            autoFocus={!!defaultEmail}
             aria-invalid={!!errors.new_email}
             aria-describedby={errors.new_email ? `${emailId}-error` : undefined}
             {...form.register("new_email")}
@@ -183,9 +180,8 @@ function RequestStep({
   );
 }
 
-const confirmSchema = z.object({
-  code: z.string().refine(isSixDigits, "Enter the 6-digit code from the email."),
-});
+const EMAIL_CODE = "Enter the 6-digit code from the email.";
+const confirmSchema = z.object({ code: sixDigitCode(EMAIL_CODE, EMAIL_CODE) });
 type ConfirmValues = z.infer<typeof confirmSchema>;
 
 function ConfirmStep({
@@ -208,14 +204,12 @@ function ConfirmStep({
   const { errors } = form.formState;
 
   const mutation = useMutation({
-    mutationFn: (v: ConfirmValues) => accountApi.confirmEmailChange(v.code.replace(/\s/g, "")),
+    mutationFn: (v: ConfirmValues) => accountApi.confirmEmailChange(stripSpaces(v.code)),
     meta: { handlesErrors: true },
     onSuccess: onConfirmed,
     onError: (error) => {
-      if (isStatus(error, 400)) {
-        form.setError("code", { type: "server", message: errorMessage(error) });
-        form.setFocus("code");
-      } else if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+        // 400: a wrong, expired or used-up code.
         setFormError(applyFieldErrors(form, error.fieldErrors, ["code"]));
       } else {
         setFormError(errorMessage(error));
@@ -243,8 +237,10 @@ function ConfirmStep({
       <FieldGroup>
         <Field data-invalid={!!errors.code}>
           <FieldLabel htmlFor={codeId}>Code from the email</FieldLabel>
+          {/* The address step has gone, taking focus with it: carry on in the code field. */}
           <OneTimeCodeField
             id={codeId}
+            autoFocus
             aria-invalid={!!errors.code}
             aria-describedby={errors.code ? `${codeId}-error` : undefined}
             {...form.register("code")}

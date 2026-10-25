@@ -19,6 +19,7 @@ from backend.services.crypto import decrypt_value, encrypt_value
 TOTP = "totp"
 RECOVERY_CODE = "recovery_code"
 METHODS = (TOTP, RECOVERY_CODE)
+WRONG_CODE = "That code isn't right."
 
 
 class AlreadyEnrolled(Exception):
@@ -32,8 +33,8 @@ class Status:
     recovery_codes_remaining: int
 
 
-def _factor(db: Session, user: User, kind: str = TOTP) -> UserFactor | None:
-    return db.scalar(select(UserFactor).where(UserFactor.user_id == user.id, UserFactor.kind == kind))
+def _factor(db: Session, user: User) -> UserFactor | None:
+    return db.scalar(select(UserFactor).where(UserFactor.user_id == user.id, UserFactor.kind == TOTP))
 
 
 def _confirmed(db: Session, user: User) -> UserFactor | None:
@@ -116,11 +117,9 @@ def verify(db: Session, user: User, method: str, code: str) -> bool:
 
 
 def disable(db: Session, user: User) -> None:
-    """Remove every second step and recovery code (turned off by the user, or reset by an administrator)."""
+    """Remove every second step and recovery code: turned off by the user, or reset by an administrator
+    (who also signs them out)."""
     db.execute(delete(UserFactor).where(UserFactor.user_id == user.id))
     db.execute(delete(LoginChallenge).where(LoginChallenge.user_id == user.id))
     recovery_codes.delete_all(db, user)
     db.expire(user, ["factors"])
-
-
-reset = disable  # an administrator's reset does the same, plus signing the user out (the caller does that)

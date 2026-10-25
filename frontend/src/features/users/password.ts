@@ -1,5 +1,6 @@
 // Mirrors backend/services/auth_service.py validate_password_strength() and the 256 max_length
 // on schemas/user.py Password. Python's \d matches any Unicode decimal digit, hence \p{Nd}.
+import { z } from "zod";
 import { charCount } from "./form-errors";
 
 export const PASSWORD_MIN_LENGTH = 12;
@@ -38,3 +39,20 @@ export function passwordError(value: string): string | null {
   const missing = PASSWORD_RULES.filter((rule) => !rule.test(value)).map((rule) => rule.need);
   return missing.length ? `Password needs ${joinList(missing)}.` : null;
 }
+
+/**
+ * A new password that meets the rules, and a confirmation that matches it: the fields of NewPasswordFields.
+ * Add a form's other fields with `z.object({ ... }).and(newPasswordSchema)`.
+ */
+export const newPasswordSchema = z
+  .object({
+    new_password: z.string().superRefine((value, ctx) => {
+      const problem = value ? passwordError(value) : "Enter a new password.";
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
+    }),
+    confirm_password: z.string(),
+  })
+  .refine((v) => v.confirm_password === v.new_password, {
+    path: ["confirm_password"],
+    message: "The passwords don't match.",
+  });

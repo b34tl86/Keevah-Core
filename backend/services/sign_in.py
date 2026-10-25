@@ -24,6 +24,7 @@ from backend.services.auth_service import create_access_token, create_refresh_to
 from backend.services.security_policy import get_policy, requires_two_step
 
 REFRESH_COOKIE_PATH = "/auth"
+NO_STORE = {"Cache-Control": "no-store"}  # responses carrying an authenticator secret or recovery codes
 DONE = "none"  # no second step: sign the user in
 VERIFY = login_challenge.VERIFY  # ask for a code
 ENROL = login_challenge.ENROL  # two-step is required but not set up yet: set it up first

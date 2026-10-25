@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Signed-in devices by name** ("Chrome on macOS", with the address), and signing out one device.
 - **Recent activity** on My account: sign-ins, failed attempts and changes to your account in plain
   words, including what an administrator changed.
+- **Security notices by email** (when an email server is set up): a changed or reset password, a
+  changed email address (to the old one), two-step sign-in turned on, off or reset, and new recovery
+  codes, whoever made the change.
 - **A new look** for the whole dashboard: a charcoal sign-panel sidebar with a yellow "you are here"
   bar, board-style tables with a near-black header strip, Fira Sans with tabular figures, light and
   dark themes (every text colour pair meets WCAG AA in both). The sign-in page carries the same panel.

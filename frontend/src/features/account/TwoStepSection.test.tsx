@@ -1,12 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
-import { server } from "@/test/msw";
+import { fieldError, server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
 import type { TwoStepStatus } from "./api";
 import { TwoStepSection } from "./TwoStepSection";
 
-vi.mock("@/features/account/QrCode", () => ({ default: () => <div>QR code</div> }));
+vi.mock("@/components/common/QrCode", () => ({ default: () => <div>QR code</div> }));
 
 const PASSWORD = "Old-Passw0rd!x";
 const CODES = Array.from({ length: 10 }, (_, i) => `ABCDE-${String(i).padStart(5, "2")}`);
@@ -53,15 +53,13 @@ describe("TwoStepSection", () => {
     server.use(
       http.post("/auth/two-step/setup", async ({ request }) => {
         password = ((await request.json()) as { current_password: string }).current_password;
-        if (password !== PASSWORD) return HttpResponse.json({ detail: "Your current password is incorrect" }, { status: 400 });
+        if (password !== PASSWORD) return fieldError("current_password", "Your current password is incorrect");
         return HttpResponse.json({ secret: "JBSWY3DPEHPK3PXP", otpauth_uri: "otpauth://totp/Keevah:admin@example.com?secret=JBSWY3DPEHPK3PXP" });
       }),
       http.post("/auth/two-step/enable", async ({ request }) => {
         enableCalls += 1;
         const { code } = (await request.json()) as { code: string };
-        if (code !== "123456") {
-          return HttpResponse.json({ detail: "That code isn't right. Check the app and try again." }, { status: 400 });
-        }
+        if (code !== "123456") return fieldError("code", "That code isn't right. Check the app and try again.");
         status.current = { ...ON, recovery_codes_remaining: 10 };
         return HttpResponse.json({ recovery_codes: CODES });
       }),
@@ -74,16 +72,19 @@ describe("TwoStepSection", () => {
     await user.type(within(first).getByLabelText("Current password"), "wrong");
     await user.click(within(first).getByRole("button", { name: "Continue" }));
     expect(await within(first).findByText("Your current password is incorrect")).toBeInTheDocument();
+    expect(within(first).getByLabelText("Current password")).toHaveAttribute("aria-invalid", "true");
+    expect(within(first).getByLabelText("Current password")).toHaveFocus();
     await user.clear(within(first).getByLabelText("Current password"));
     await user.type(within(first).getByLabelText("Current password"), PASSWORD);
     await user.click(within(first).getByRole("button", { name: "Continue" }));
 
-    // b. Scan, or type the key, then confirm a code from the app.
+    // b. Scan, or type the key, then confirm a code from the app. Focus waits in the code field.
     const scan = await screen.findByRole("dialog", { name: "Scan this with your authenticator app" });
+    const code = within(scan).getByLabelText("Code from the app");
+    expect(code).toHaveFocus();
     expect(await within(scan).findByText("QR code")).toBeInTheDocument();
     expect(within(scan).getByText("Can't scan it? Enter this key instead")).toBeInTheDocument();
     expect(within(scan).getByText("JBSW Y3DP EHPK 3PXP")).toHaveClass("font-mono");
-    const code = within(scan).getByLabelText("Code from the app");
     await user.click(within(scan).getByRole("button", { name: "Turn on" }));
     expect(await within(scan).findByText("Enter the 6-digit code from your authenticator app.")).toBeInTheDocument();
     expect(enableCalls).toBe(0);
@@ -95,9 +96,11 @@ describe("TwoStepSection", () => {
     await user.type(code, "123456");
     await user.click(within(scan).getByRole("button", { name: "Turn on" }));
 
-    // c. The recovery codes: Done only once they're saved, and Escape doesn't lose them.
+    // c. The recovery codes, focused so they're read out first: Done only once they're saved, and Escape doesn't lose them.
     const save = await screen.findByRole("dialog", { name: "Save your recovery codes" });
-    expect(within(within(save).getByRole("list", { name: "Recovery codes" })).getAllByRole("listitem")).toHaveLength(10);
+    const list = within(save).getByRole("list", { name: "Recovery codes" });
+    await waitFor(() => expect(list).toHaveFocus());
+    expect(within(list).getAllByRole("listitem")).toHaveLength(10);
     expect(within(save).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name: "Save your recovery codes" })).toBeInTheDocument();
@@ -196,8 +199,8 @@ describe("TwoStepSection", () => {
   it("puts a wrong password and a wrong code on their own fields, and a policy refusal in the banner", async () => {
     mockStatus(ON);
     const answers = [
-      HttpResponse.json({ detail: "Your current password is incorrect" }, { status: 400 }),
-      HttpResponse.json({ detail: "That code isn't right." }, { status: 400 }),
+      fieldError("current_password", "Your current password is incorrect"),
+      fieldError("code", "That code isn't right."),
       HttpResponse.json({ detail: "Two-step sign-in is required for your role, so it can't be turned off." }, { status: 403 }),
     ];
     server.use(http.post("/auth/two-step/disable", () => answers.shift()));
@@ -213,10 +216,13 @@ describe("TwoStepSection", () => {
     await user.click(submit);
     expect(await within(dialog).findByText("Your current password is incorrect")).toBeInTheDocument();
     expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(password).toHaveFocus();
+    expect(within(dialog).queryByText("Please fix the highlighted fields.")).not.toBeInTheDocument();
 
     await user.click(submit);
     expect(await within(dialog).findByText("That code isn't right.")).toBeInTheDocument();
     expect(code).toHaveAttribute("aria-invalid", "true");
+    expect(code).toHaveFocus();
 
     await user.click(submit);
     expect(await within(dialog).findByText("Two-step sign-in is required for your role, so it can't be turned off.")).toBeInTheDocument();
@@ -241,6 +247,7 @@ describe("TwoStepSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Make new codes" }));
 
     const codes = await screen.findByRole("dialog", { name: "Save your new recovery codes" });
+    await waitFor(() => expect(within(codes).getByRole("list", { name: "Recovery codes" })).toHaveFocus());
     expect(body).toEqual({ current_password: PASSWORD, code: "123456", method: "totp" });
     expect(within(codes).getByText(CODES[0]!)).toBeInTheDocument();
     await user.click(within(codes).getByRole("checkbox", { name: "I've saved these codes somewhere safe" }));

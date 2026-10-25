@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Me } from "@/types/api";
 
@@ -45,6 +45,16 @@ export const accountKeys = {
   twoStep: ["account", "two-step"] as const,
   activity: ["account", "activity"] as const,
 };
+
+/**
+ * After any change to how you sign in (password, email, two-step sign-in): other devices may have been
+ * signed out and there's a new line of activity, so reload all three.
+ */
+export function invalidateAccountSecurity(queryClient: QueryClient) {
+  for (const queryKey of [accountKeys.twoStep, accountKeys.sessions, accountKeys.activity]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}
 
 export const sessionsQuery = () =>
   queryOptions({

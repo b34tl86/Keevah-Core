@@ -1,5 +1,5 @@
 import { CopyIcon, DownloadIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -9,6 +9,7 @@ import { APP_NAME } from "@/lib/app";
 /**
  * Recovery codes, shown once: copy or download them, and confirm they're saved before carrying on.
  * Shared by setting up two-step sign-in (My account and the sign-in page) and replacing the codes.
+ * Focus moves to the codes when they appear, so a screen reader reads them out first.
  */
 export function RecoveryCodes({ codes, account, onDone, doneLabel = "Done" }: {
   codes: string[];
@@ -18,7 +19,13 @@ export function RecoveryCodes({ codes, account, onDone, doneLabel = "Done" }: {
 }) {
   const [saved, setSaved] = useState(false);
   const checkboxId = useId();
+  const listRef = useRef<HTMLOListElement>(null);
   const text = `${APP_NAME} recovery codes for ${account}\nEach code works once.\n\n${codes.join("\n")}\n`;
+
+  // The step before them has gone, taking focus with it.
+  useEffect(() => {
+    listRef.current?.focus();
+  }, []);
 
   async function copy() {
     try {
@@ -44,7 +51,12 @@ export function RecoveryCodes({ codes, account, onDone, doneLabel = "Done" }: {
         If you lose your phone, each of these codes signs you in once instead of a code from the app. Keep them
         somewhere safe, like a password manager. They won&apos;t be shown again.
       </p>
-      <ol aria-label="Recovery codes" className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-md border bg-muted/40 p-4">
+      <ol
+        ref={listRef}
+        tabIndex={-1}
+        aria-label="Recovery codes"
+        className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-md border bg-muted/40 p-4 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
         {codes.map((code) => (
           <li key={code} className="font-mono text-sm tabular-nums">
             {code}

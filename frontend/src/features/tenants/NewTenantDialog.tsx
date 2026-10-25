@@ -1,11 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,7 +60,6 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
   const id = useId();
   const fid = (name: string) => `${id}-${name}`;
   const [formError, setFormError] = useState<string | null>(null);
-  const [showSecret, setShowSecret] = useState(false);
   // The subdomain follows the name until the user types their own (clearing it hands it back).
   const subdomainEdited = useRef(false);
 
@@ -219,29 +218,14 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
           </Field>
           <Field data-invalid={!!errors.ami_password} className="sm:col-span-3">
             <FieldLabel htmlFor={fid("ami_password")}>AMI password</FieldLabel>
-            <div className="relative">
-              <Input
-                id={fid("ami_password")}
-                type={showSecret ? "text" : "password"}
-                autoComplete="new-password"
-                spellCheck={false}
-                className="pr-10"
-                aria-invalid={!!errors.ami_password}
-                aria-describedby={describe(fid("ami_password-hint"), errorId("ami_password"))}
-                {...form.register("ami_password")}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="absolute top-1/2 right-1 -translate-y-1/2"
-                aria-label={showSecret ? "Hide AMI password" : "Show AMI password"}
-                aria-pressed={showSecret}
-                onClick={() => setShowSecret((s) => !s)}
-              >
-                {showSecret ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
-              </Button>
-            </div>
+            <PasswordInput
+              id={fid("ami_password")}
+              autoComplete="new-password"
+              toggleLabel="AMI password"
+              aria-invalid={!!errors.ami_password}
+              aria-describedby={describe(fid("ami_password-hint"), errorId("ami_password"))}
+              {...form.register("ami_password")}
+            />
             <FieldDescription id={fid("ami_password-hint")}>Stored encrypted.</FieldDescription>
             <FieldError id={fid("ami_password-error")}>{errors.ami_password?.message}</FieldError>
           </Field>

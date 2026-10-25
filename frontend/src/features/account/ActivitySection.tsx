@@ -3,15 +3,9 @@ import { ToneBadge } from "@/components/common/badges";
 import { Section } from "@/components/common/Section";
 import { ErrorState } from "@/components/common/states";
 import { Skeleton } from "@/components/ui/skeleton";
+import { OUTCOMES } from "@/features/audit/describe";
 import { formatDateTime } from "@/lib/format";
-import type { Tone } from "@/lib/status";
-import { activityQuery, type ActivityEntry } from "./api";
-
-/** A word as well as a colour, so a failed or blocked attempt doesn't rely on colour alone. */
-const OUTCOMES: Partial<Record<ActivityEntry["outcome"], { label: string; tone: Tone }>> = {
-  failure: { label: "Failed", tone: "danger" },
-  denied: { label: "Blocked", tone: "warning" },
-};
+import { activityQuery } from "./api";
 
 export function ActivitySection() {
   const activity = useQuery(activityQuery());
@@ -35,7 +29,8 @@ export function ActivitySection() {
       ) : (
         <ul aria-label="Recent activity" className="divide-y">
           {activity.data.map((entry) => {
-            const outcome = OUTCOMES[entry.outcome];
+            // Only a failed or blocked attempt is marked, in a word as well as a colour.
+            const outcome = entry.outcome === "success" ? null : OUTCOMES[entry.outcome];
             return (
               <li key={entry.id} className="py-3 text-sm first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
