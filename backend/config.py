@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     # Tried when the summary model is busy, retired or slow; empty means retry the main model.
     gemini_summary_fallback_model: str = "gemini-3.1-flash-lite"
 
+    # Embeddings for the knowledge base; chunks remember the model that made them so a change re-embeds.
+    gemini_embedding_model: str = "gemini-embedding-001"
+    # Uploaded documents live here, encrypted.
+    knowledge_dir: str = "data/knowledge"
+
     jwt_secret_key: str = Field(min_length=32)
     db_encrypt_key: str
     internal_api_secret: str = Field(min_length=16)
