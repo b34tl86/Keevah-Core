@@ -547,3 +547,21 @@ async def test_a_calls_question_embed_is_never_retried(sleeps):
     with pytest.raises(Exception, match="503"):
         await index.embed_question(embed, "Do you close on Fridays?")
     assert len(calls) == 1 and sleeps == []
+
+
+def _connection_errors() -> list[Exception]:
+    import httpx
+    import httpx2
+
+    return [httpx.ConnectError("refused"), httpx.ReadError("reset"), httpx.RemoteProtocolError("closed"),
+            httpx2.ConnectError("refused"), httpx2.ReadError("reset"), ConnectionResetError("reset by peer")]
+
+
+@pytest.mark.parametrize("error", _connection_errors(), ids=lambda e: f"{type(e).__module__}.{type(e).__name__}")
+async def test_an_index_embed_retries_a_dropped_connection(db, sleeps, error):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, note_text="We close on Fridays")
+    embed, calls = _failing([error, error])
+    assert await index.index_source(db, source.id, embed) is True
+    db.refresh(source)
+    assert source.status == "ready" and len(calls) == 3 and sleeps == [1, 3]
