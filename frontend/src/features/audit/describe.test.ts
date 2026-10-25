@@ -56,3 +56,51 @@ describe("email events", () => {
     expect(eventLabel("settings.email_settings_updated")).toBe("Changed the email server");
   });
 });
+
+describe("account security events", () => {
+  it("have plain-language labels", () => {
+    expect(eventLabel("auth.two_step_enabled")).toBe("Turned on two-step sign-in");
+    expect(eventLabel("auth.two_step_disabled")).toBe("Turned off two-step sign-in");
+    expect(eventLabel("auth.two_step_failed")).toBe("Entered a wrong two-step code");
+    expect(eventLabel("auth.two_step_change_failed")).toBe("Two-step change failed");
+    expect(eventLabel("auth.recovery_codes_regenerated")).toBe("Created new recovery codes");
+    expect(eventLabel("auth.recovery_code_used")).toBe("Signed in with a recovery code");
+    expect(eventLabel("auth.password_reset_requested")).toBe("Asked for a password reset code");
+    expect(eventLabel("auth.password_reset_completed")).toBe("Reset password by email");
+    expect(eventLabel("auth.password_reset_failed")).toBe("Password reset failed");
+    expect(eventLabel("auth.email_change_requested")).toBe("Asked to change their email");
+    expect(eventLabel("auth.email_changed")).toBe("Changed their email");
+    expect(eventLabel("auth.email_change_failed")).toBe("Email change failed");
+    expect(eventLabel("auth.profile_updated")).toBe("Changed their profile");
+    expect(eventLabel("auth.session_revoked")).toBe("Signed out a device");
+    expect(eventLabel("user.two_step_reset")).toBe("Reset two-step sign-in");
+  });
+
+  it("summarise a wrong code by how it was entered, and where", () => {
+    expect(eventSummary(event("auth.two_step_failed", { method: "totp", device: "Chrome on macOS" }))).toBe(
+      "Authenticator app code · Chrome on macOS",
+    );
+    expect(eventSummary(event("auth.two_step_failed", { method: "recovery_code" }))).toBe("Recovery code");
+    expect(eventSummary(event("auth.two_step_change_failed", {}))).toBe("Wrong password");
+  });
+
+  it("say how many recovery codes are left", () => {
+    expect(eventSummary(event("auth.recovery_code_used", { codes_left: 3 }))).toBe("3 recovery codes left");
+    expect(eventSummary(event("auth.recovery_code_used", { codes_left: 1 }))).toBe("1 recovery code left");
+    expect(eventSummary(event("auth.recovery_code_used", { codes_left: 0 }))).toBe("No recovery codes left");
+  });
+
+  it("show email changes, refused codes and signed-out devices", () => {
+    expect(eventSummary(event("auth.email_change_requested", { to: "new@example.com" }))).toBe("New address: new@example.com");
+    expect(eventSummary(event("auth.email_changed", { from: "old@example.com", to: "new@example.com" }))).toBe(
+      "old@example.com → new@example.com",
+    );
+    expect(eventSummary(event("auth.email_change_failed", { reason: "expired" }))).toBe("Code expired");
+    expect(eventSummary(event("auth.email_change_failed", {}))).toBe("Wrong password");
+    expect(eventSummary(event("auth.password_reset_failed", { reason: "locked" }))).toBe("Too many wrong codes");
+    expect(eventSummary(event("auth.session_revoked", { device: "Safari on iOS" }))).toBe("Safari on iOS");
+    expect(eventSummary(event("auth.profile_updated", { changes: { phone: [null, "+971501234567"] } }))).toBe(
+      "Phone: — → +971501234567",
+    );
+  });
+});

@@ -68,7 +68,7 @@ def test_sessions_list_shows_each_device_and_marks_this_one(app, admin):
     sessions = desk.get("/auth/sessions").json()
     assert len(sessions) == 2
     assert sum(s["current"] for s in sessions) == 1
-    assert set(sessions[0]) == {"id", "created_at", "last_used_at", "current"}
+    assert set(sessions[0]) == {"id", "created_at", "last_used_at", "current", "device", "ip"}
 
 
 def test_sign_out_other_devices(app, admin):

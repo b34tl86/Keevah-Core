@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
@@ -16,3 +18,15 @@ def encrypt_value(plain: str) -> str:
 
 def decrypt_value(token: str) -> str:
     return _fernet().decrypt(token.encode()).decode()
+
+
+@lru_cache(maxsize=1)
+def _digest_key() -> bytes:
+    return hashlib.sha256(b"keevah-codes:" + settings.db_encrypt_key.encode()).digest()
+
+
+def keyed_digest(*parts: object) -> str:
+    """HMAC-SHA256 for short codes (emailed codes, recovery codes). Six digits hashed plainly could be reversed
+    from a leaked database in seconds; without the key they can't. Tied to DB_ENCRYPT_KEY, like the secrets."""
+    message = "\x1f".join(str(p) for p in parts).encode()
+    return hmac.new(_digest_key(), message, hashlib.sha256).hexdigest()

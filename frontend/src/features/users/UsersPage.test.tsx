@@ -65,6 +65,24 @@ describe("UsersPage list", () => {
     expect(within(ivy).getByText("Never")).toBeInTheDocument();
   });
 
+  it("says plainly whether each person has two-step sign-in on", async () => {
+    mockUsers([
+      makeUser({ id: 1, full_name: "Ada Admin", email: "admin@example.com", role: "admin", two_step_enabled: true }),
+      makeUser({ id: 2, full_name: "Vic Viewer", email: "vic@example.com" }),
+    ]);
+    await renderUsers();
+
+    expect(screen.getByRole("columnheader", { name: "Two-step" })).toBeInTheDocument();
+    const cellUnder = (name: string) => {
+      const index = screen.getAllByRole("columnheader").findIndex((th) => th.textContent === "Two-step");
+      return within(rowFor(name)).getAllByRole("cell")[index];
+    };
+    expect(cellUnder("Ada Admin")).toHaveTextContent(/^On$/);
+    expect(cellUnder("Vic Viewer")).toHaveTextContent(/^Off$/);
+    expect(cellUnder("Vic Viewer")).toHaveClass("text-muted-foreground");
+    expect(cellUnder("Ada Admin")).not.toHaveClass("text-muted-foreground");
+  });
+
   it("filters rows by search text and can clear the search", async () => {
     mockUsers();
     const { user } = await renderUsers();
@@ -270,6 +288,7 @@ describe("UserDialog as an admin", () => {
       password: STRONG_PASSWORD,
       full_name: "New Person",
       role: "admin",
+      phone: null,
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "Add user" })).toHaveFocus());
   });
@@ -288,8 +307,10 @@ describe("UserDialog as an admin", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
     dialog = await screen.findByRole("dialog", { name: "Edit Vic Viewer" });
     expect(within(dialog).getByLabelText("Full name")).toHaveValue("Vic Viewer");
-    expect(within(dialog).getByLabelText("Work email")).toHaveAttribute("readonly");
-    expect(within(dialog).getByText("Email addresses can't be changed.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Work email")).not.toHaveAttribute("readonly");
+    expect(within(dialog).getByLabelText("Work email")).toHaveAccessibleDescription(
+      "Changing it signs them out everywhere: it's how they sign in.",
+    );
     expect(within(dialog).getByText("Leave blank to keep the current password.")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -322,7 +343,8 @@ describe("UserDialog as an admin", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     expect(await within(dialog).findByText("Admins cannot grant super-admin")).toBeInTheDocument();
-    expect(bodies[0]).toEqual({ full_name: "Victor Viewer", role: "viewer" });
+    // The email didn't change, so it isn't sent (a new one would sign them out everywhere).
+    expect(bodies[0]).toEqual({ full_name: "Victor Viewer", role: "viewer", phone: null });
 
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Changes saved")).toBeInTheDocument();
@@ -380,6 +402,7 @@ describe("UserDialog as a super admin", () => {
       full_name: "Olive Org",
       role: "viewer",
       tenant_id: 7,
+      phone: null,
     });
   });
 });
@@ -434,5 +457,238 @@ describe("Deactivate and reactivate", () => {
     expect(await screen.findByText("Ivy Inactive reactivated")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(calls).toEqual([{ id: "3", body: { is_active: true } }]);
+  });
+});
+
+async function openEditDialog(user: ReturnType<typeof renderPage>["user"], name: string) {
+  await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  return screen.findByRole("dialog", { name: `Edit ${name}` });
+}
+
+describe("UserDialog email and phone", () => {
+  it("lets an admin change someone's email, and sends it only when it changed", async () => {
+    mockUsers();
+    const bodies: unknown[] = [];
+    server.use(
+      http.put("/api/users/:id", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(makeUser({ email: "victor@example.com" }));
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+    expect(within(dialog).getByText("Update their name, email, phone, role or password.")).toBeInTheDocument();
+
+    const email = within(dialog).getByLabelText("Work email");
+    expect(email).toHaveValue("vic@example.com");
+    await user.clear(email);
+    await user.type(email, "victor@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+    expect(bodies).toEqual([{ full_name: "Vic Viewer", role: "viewer", phone: null, email: "victor@example.com" }]);
+  });
+
+  it("treats a change of case as no change to the email", async () => {
+    mockUsers();
+    const bodies: unknown[] = [];
+    server.use(
+      http.put("/api/users/:id", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(makeUser());
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+    const email = within(dialog).getByLabelText("Work email");
+    await user.clear(email);
+    await user.type(email, "Vic@Example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+    expect(bodies).toEqual([{ full_name: "Vic Viewer", role: "viewer", phone: null }]);
+  });
+
+  it("shows an email someone else already uses (409) on the email field when editing", async () => {
+    mockUsers();
+    server.use(
+      http.put("/api/users/:id", () => HttpResponse.json({ detail: "A user with this email already exists" }, { status: 409 })),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+    const email = within(dialog).getByLabelText("Work email");
+    await user.clear(email);
+    await user.type(email, "ivy@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    expect(await within(dialog).findByText("A user with this email address already exists.")).toBeInTheDocument();
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(email).toHaveFocus();
+    // On the field, not in a banner.
+    expect(within(dialog).queryByText("A user with this email already exists")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Edit Vic Viewer" })).toBeInTheDocument();
+  });
+
+  it("adds a user with their phone in international form", async () => {
+    mockUsers();
+    let body: unknown;
+    server.use(
+      http.post("/api/users", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(makeUser({ id: 9 }), { status: 201 });
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+
+    await user.type(within(dialog).getByLabelText("Full name"), "New Person");
+    await user.type(within(dialog).getByLabelText("Work email"), "new@example.com");
+    const phone = within(dialog).getByLabelText(/^Phone/);
+    expect(phone).toHaveAccessibleDescription("Include the country code, for example +971 50 123 4567.");
+    await user.type(phone, "00971 50 123 4567");
+    await user.type(within(dialog).getByLabelText("Password"), STRONG_PASSWORD);
+    await user.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(body).toEqual({
+      email: "new@example.com",
+      password: STRONG_PASSWORD,
+      full_name: "New Person",
+      role: "viewer",
+      phone: "+971501234567",
+    });
+  });
+
+  it("refuses a phone number without a country code, without saving", async () => {
+    mockUsers();
+    let posted = false;
+    server.use(
+      http.post("/api/users", () => {
+        posted = true;
+        return HttpResponse.json(makeUser(), { status: 201 });
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+
+    await user.type(within(dialog).getByLabelText("Full name"), "New Person");
+    await user.type(within(dialog).getByLabelText("Work email"), "new@example.com");
+    const phone = within(dialog).getByLabelText(/^Phone/);
+    await user.type(phone, "050 123 4567");
+    await user.type(within(dialog).getByLabelText("Password"), STRONG_PASSWORD);
+    await user.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    expect(
+      await within(dialog).findByText("Enter the number with its country code, like +971 50 123 4567."),
+    ).toBeInTheDocument();
+    expect(phone).toHaveAttribute("aria-invalid", "true");
+    expect(phone).toHaveFocus();
+    expect(posted).toBe(false);
+  });
+
+  it("shows their saved phone, clears it with null, and maps the API's phone error to the field", async () => {
+    mockUsers([...people.slice(0, 1), makeUser({ id: 2, full_name: "Vic Viewer", phone: "+971501234567" })]);
+    const bodies: unknown[] = [];
+    server.use(
+      http.put("/api/users/:id", async ({ request }) => {
+        bodies.push(await request.json());
+        return bodies.length === 1
+          ? HttpResponse.json({ detail: [{ loc: ["body", "phone"], msg: "Value error, Not a phone number" }] }, { status: 422 })
+          : HttpResponse.json(makeUser());
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+    const phone = within(dialog).getByLabelText(/^Phone/);
+    expect(phone).toHaveValue("+971501234567");
+
+    await user.clear(phone);
+    await user.type(phone, "+971 50 765 4321");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByText("Not a phone number")).toBeInTheDocument();
+    expect(phone).toHaveFocus();
+    expect(bodies[0]).toEqual({ full_name: "Vic Viewer", role: "viewer", phone: "+971507654321" });
+
+    await user.clear(phone);
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+    expect(bodies[1]).toEqual({ full_name: "Vic Viewer", role: "viewer", phone: null });
+  });
+});
+
+describe("Resetting someone's two-step sign-in", () => {
+  it("says Off with nothing to reset when it isn't on, and isn't offered when adding", async () => {
+    mockUsers();
+    const { user } = await renderUsers();
+    let dialog = await openEditDialog(user, "Vic Viewer");
+    expect(within(dialog).getByText("Two-step sign-in: Off")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    dialog = await openAddDialog(user);
+    expect(within(dialog).queryByText(/Two-step sign-in:/)).not.toBeInTheDocument();
+  });
+
+  it("asks first: Cancel sends nothing, Reset posts the reset and the row says Off", async () => {
+    let list: User[] = [people[0]!, makeUser({ id: 2, full_name: "Vic Viewer", two_step_enabled: true })];
+    server.use(http.get("/api/users", () => HttpResponse.json(list)));
+    const resets: string[] = [];
+    server.use(
+      http.post("/api/users/:id/two-step/reset", ({ params }) => {
+        resets.push(String(params.id));
+        list = list.map((u) => (u.id === 2 ? { ...u, two_step_enabled: false } : u));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+    expect(within(dialog).getByText("Two-step sign-in: On")).toBeInTheDocument();
+    const reset = within(dialog).getByRole("button", { name: "Reset" });
+    expect(reset).toHaveAccessibleDescription("Two-step sign-in: On");
+
+    await user.click(reset);
+    let confirm = await screen.findByRole("alertdialog", { name: "Reset two-step sign-in for Vic Viewer?" });
+    expect(
+      within(confirm).getByText(
+        "Use this if they lost their phone and recovery codes. They'll be signed out everywhere, and set it up again at their next sign-in if it's required.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(resets).toEqual([]);
+    await waitFor(() => expect(reset).toHaveFocus());
+
+    await user.click(reset);
+    confirm = await screen.findByRole("alertdialog", { name: "Reset two-step sign-in for Vic Viewer?" });
+    await user.click(within(confirm).getByRole("button", { name: "Reset" }));
+
+    expect(await screen.findByText("Two-step sign-in reset for Vic Viewer.")).toBeInTheDocument();
+    expect(resets).toEqual(["2"]);
+    // The dialog stays open, now saying Off, and the list behind it refreshes.
+    const status = within(dialog).getByText("Two-step sign-in: Off");
+    expect(within(dialog).queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
+    await waitFor(() => expect(status).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(rowFor("Vic Viewer")).getAllByRole("cell")[3]).toHaveTextContent(/^Off$/));
+  });
+
+  it("shows a refused reset in the dialog", async () => {
+    mockUsers([people[0]!, makeUser({ id: 2, full_name: "Vic Viewer", two_step_enabled: true })]);
+    server.use(
+      http.post("/api/users/:id/two-step/reset", () =>
+        HttpResponse.json({ detail: "Not found. It may have been removed." }, { status: 404 }),
+      ),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+    await user.click(within(dialog).getByRole("button", { name: "Reset" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Reset two-step sign-in for Vic Viewer?" });
+    await user.click(within(confirm).getByRole("button", { name: "Reset" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Not found. It may have been removed.");
+    expect(within(dialog).getByText("Two-step sign-in: On")).toBeInTheDocument();
   });
 });

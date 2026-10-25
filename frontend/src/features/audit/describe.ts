@@ -12,9 +12,24 @@ const LABELS: Record<string, string> = {
   "auth.password_changed": "Changed their password",
   "auth.password_change_failed": "Password change failed",
   "auth.sessions_revoked": "Signed out their other devices",
+  "auth.session_revoked": "Signed out a device",
+  "auth.profile_updated": "Changed their profile",
+  "auth.email_change_requested": "Asked to change their email",
+  "auth.email_changed": "Changed their email",
+  "auth.email_change_failed": "Email change failed",
+  "auth.password_reset_requested": "Asked for a password reset code",
+  "auth.password_reset_completed": "Reset password by email",
+  "auth.password_reset_failed": "Password reset failed",
+  "auth.two_step_enabled": "Turned on two-step sign-in",
+  "auth.two_step_disabled": "Turned off two-step sign-in",
+  "auth.two_step_failed": "Entered a wrong two-step code",
+  "auth.two_step_change_failed": "Two-step change failed",
+  "auth.recovery_codes_regenerated": "Created new recovery codes",
+  "auth.recovery_code_used": "Signed in with a recovery code",
   "user.created": "Added a user",
   "user.updated": "Changed a user",
   "user.password_reset": "Reset a user's password",
+  "user.two_step_reset": "Reset two-step sign-in",
   "user.deactivated": "Deactivated a user",
   "user.reactivated": "Reactivated a user",
   "call_logs.exported": "Exported call logs",
@@ -62,6 +77,18 @@ const FAILURE_REASONS: Record<string, string> = {
   inactive_organisation: "Organisation is deactivated",
 };
 
+// Why an emailed code (password reset, email change) was refused.
+const CODE_REASONS: Record<string, string> = {
+  invalid: "Wrong code",
+  expired: "Code expired",
+  locked: "Too many wrong codes",
+};
+
+const SECOND_STEP_METHODS: Record<string, string> = {
+  totp: "Authenticator app code",
+  recovery_code: "Recovery code",
+};
+
 export const OUTCOMES: Record<AuditOutcome, { label: string; tone: Tone }> = {
   success: { label: "Success", tone: "success" },
   failure: { label: "Failed", tone: "danger" },
@@ -101,6 +128,25 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action === "call_logs.purged" && typeof d.deleted === "number") {
     return `${d.deleted.toLocaleString()} ${d.deleted === 1 ? "call" : "calls"} older than ${d.retention_days} days`;
   }
+  if (event.action === "auth.two_step_failed") {
+    const method = typeof d.method === "string" ? (SECOND_STEP_METHODS[d.method] ?? humanize(d.method)) : null;
+    return [method, typeof d.device === "string" ? d.device : null].filter(Boolean).join(" · ");
+  }
+  if (event.action === "auth.recovery_code_used" && typeof d.codes_left === "number") {
+    if (d.codes_left === 0) return "No recovery codes left";
+    return `${d.codes_left} recovery ${d.codes_left === 1 ? "code" : "codes"} left`;
+  }
+  if (event.action === "auth.session_revoked" && typeof d.device === "string") return d.device;
+  if (event.action === "auth.email_change_requested" && typeof d.to === "string") return `New address: ${d.to}`;
+  if (event.action === "auth.email_changed" && typeof d.from === "string" && typeof d.to === "string") {
+    return `${d.from} → ${d.to}`;
+  }
+  if (event.action === "auth.password_reset_failed" || event.action === "auth.email_change_failed") {
+    // No reason means the current password was wrong (an email change asks for it first).
+    if (typeof d.reason === "string") return CODE_REASONS[d.reason] ?? humanize(d.reason);
+    if (event.action === "auth.email_change_failed") return "Wrong password";
+  }
+  if (event.action === "auth.two_step_change_failed") return "Wrong password";
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
   const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];

@@ -100,6 +100,12 @@ def _sync_send_email(
         return False, f"Unexpected error sending email: {exc}"
 
 
+def send_email_sync(config: SmtpConfig, to_email: str, subject: str, text_content: str,
+                    html_content: str) -> tuple[bool, str]:
+    """For callers already off the event loop (sync routes, background tasks)."""
+    return _sync_send_email(config, to_email, subject, text_content, html_content)
+
+
 async def send_email(
     config: SmtpConfig,
     to_email: str,

@@ -48,6 +48,12 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user_from_token(db, request.cookies.get(ACCESS_COOKIE))
 
 
+def get_current_session(request: Request, db: Session = Depends(get_db)) -> tuple[User, UserSession]:
+    """The signed-in user and this device's session (for "this browser" on My account)."""
+    user, session, _payload = authenticate_token(db, request.cookies.get(ACCESS_COOKIE))
+    return user, session
+
+
 def require_role(roles: list[str]) -> Callable[..., User]:
     def dependency(user: User = Depends(get_current_user)) -> User:
         if user.role.value not in roles:

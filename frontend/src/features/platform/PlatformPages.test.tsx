@@ -30,7 +30,7 @@ const DEFAULT_EMAIL_SETTINGS: SystemEmailSettings = {
 };
 
 function mockSystem(
-  policy: SecurityPolicy = { lockout_threshold: 10, lockout_minutes: 15, password_min_length: 12, password_require_mix: true, access_minutes: 15, session_days: 7 },
+  policy: SecurityPolicy = { lockout_threshold: 10, lockout_minutes: 15, password_min_length: 12, password_require_mix: true, access_minutes: 15, session_days: 7, require_two_step_for_admins: false },
   emailSettings: SystemEmailSettings = DEFAULT_EMAIL_SETTINGS,
 ) {
   const puts: unknown[] = [];
@@ -77,8 +77,48 @@ describe("Sign-in security", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Sign-in security saved.")).toBeInTheDocument();
     expect(puts).toEqual([
-      { lockout_threshold: 5, lockout_minutes: 15, password_min_length: 12, password_require_mix: false, access_minutes: 15, session_days: 30 },
+      {
+        lockout_threshold: 5,
+        lockout_minutes: 15,
+        password_min_length: 12,
+        password_require_mix: false,
+        require_two_step_for_admins: false,
+        access_minutes: 15,
+        session_days: 30,
+      },
     ]);
+  });
+
+  it("requires two-step sign-in for admins when ticked", async () => {
+    const { puts } = mockSystem();
+    const { user } = renderPage(<SecurityPage />, { path: "/settings/security", me: superMe });
+    const section = await screen.findByRole("region", { name: "Two-step sign-in" });
+    const box = within(section).getByRole("checkbox", { name: "Require two-step sign-in for admins and super admins" });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(/authenticator app after their password/);
+
+    await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Sign-in security saved.")).toBeInTheDocument();
+    expect(puts).toEqual([expect.objectContaining({ require_two_step_for_admins: true, password_require_mix: true })]);
+    expect(box).toBeChecked();
+  });
+
+  it("explains a refusal to require two-step before you have it yourself", async () => {
+    mockSystem();
+    const refusal = "Turn on two-step sign-in for your own account (My account) before requiring it.";
+    server.use(http.put("/api/system/security-policy", () => HttpResponse.json({ detail: refusal }, { status: 409 })));
+    const { user } = renderPage(<SecurityPage />, { path: "/settings/security", me: superMe });
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Require two-step sign-in for admins and super admins" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    expect(screen.queryByText("Sign-in security saved.")).not.toBeInTheDocument();
+    // The change stays on screen to fix or cancel.
+    expect(screen.getByRole("checkbox", { name: "Require two-step sign-in for admins and super admins" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("refuses an out-of-range value without saving", async () => {

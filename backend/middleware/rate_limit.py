@@ -10,6 +10,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 LOGIN_LIMIT = "5/minute"
 REFRESH_LIMIT = "10/minute"
+CODE_LIMIT = "10/minute"  # entering a two-step or emailed code; the codes also have their own attempt caps
+RESET_REQUEST_LIMIT = "3/minute"  # asking for a password-reset email
 DEFAULT_LIMIT = "200/minute"
 LIMITED_PREFIXES = ("/api/", "/auth/")
 LIMIT_EXCEEDED = "Rate limit exceeded. Try again later."

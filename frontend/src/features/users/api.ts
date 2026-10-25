@@ -20,4 +20,6 @@ export const userApi = {
   /** Deactivates (the backend never hard-deletes users) and signs them out everywhere. */
   deactivate: (id: number) => api.delete(`/api/users/${id}`),
   reactivate: (id: number) => api.put<User>(`/api/users/${id}`, { is_active: true }),
+  /** Turns their two-step sign-in off (lost phone) and signs them out everywhere. */
+  resetTwoStep: (id: number) => api.post<void>(`/api/users/${id}/two-step/reset`),
 };

@@ -1,7 +1,15 @@
+import re
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+)
 
 # Every request model: unknown fields rejected, no silent str→int/bool coercion.
 STRICT_INPUT = ConfigDict(extra="forbid", strict=True)
@@ -17,3 +25,28 @@ Subdomain = Annotated[str, StringConstraints(pattern=r"^[a-z0-9](?:[a-z0-9-]{0,6
 Port = Annotated[int, Field(ge=1, le=65535)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+_PHONE_SEPARATORS = re.compile(r"[\s\-.()]")
+_PHONE = re.compile(r"^\+[1-9][0-9]{6,14}$")
+PHONE_HINT = "Enter the number with its country code, like +971 50 123 4567"
+
+
+def _normalise_phone(value: object) -> object:
+    """"+971 50-123 4567" or "00971501234567" -> "+971501234567"; blank clears it. International format only:
+    a local number is ambiguous across countries."""
+    if not isinstance(value, str):
+        return value
+    digits = _PHONE_SEPARATORS.sub("", value.strip())
+    if not digits:
+        return None
+    if digits.startswith("00"):
+        digits = "+" + digits[2:]
+    if not _PHONE.match(digits):
+        raise ValueError(PHONE_HINT)
+    return digits
+
+
+Phone = Annotated[str | None, BeforeValidator(_normalise_phone)]
+# Sign-in names are compared lower-case, so every address is stored that way.
+LowerEmail = Annotated[EmailStr, AfterValidator(lambda v: v.strip().lower())]

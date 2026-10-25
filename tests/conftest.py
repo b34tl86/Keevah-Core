@@ -226,3 +226,56 @@ def viewer_client(app, viewer):
     from fastapi.testclient import TestClient
 
     return authenticate(TestClient(app), viewer)
+
+
+# ------------------------------------------------------------------ account security helpers
+
+def enrol_two_step(db, user) -> str:
+    """Turn two-step sign-in on for `user` directly; returns the authenticator secret."""
+    from backend.database import utcnow
+    from backend.models import UserFactor
+    from backend.services import totp
+    from backend.services.crypto import encrypt_value
+
+    secret = totp.new_secret()
+    db.add(UserFactor(user_id=user.id, kind="totp", secret_enc=encrypt_value(secret), confirmed_at=utcnow()))
+    db.commit()
+    db.expire(user, ["factors"])
+    return secret
+
+
+def totp_code(secret: str, steps_ahead: int = 0) -> str:
+    """The app's code now (or a step later: each step works once)."""
+    from backend.services import totp
+
+    return totp.code_at(secret, totp.current_step() + steps_ahead)
+
+
+@pytest.fixture
+def mail_server(monkeypatch):
+    """An email server is set up; returns the outbox of everything sent."""
+    from backend.config import settings
+    from backend.services import email_service
+
+    sent: list[dict] = []
+
+    def fake_send(config, to_email, subject, text_content, html_content, timeout=12):
+        sent.append({"to": to_email, "subject": subject, "text": text_content})
+        return True, "sent"
+
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(email_service, "_sync_send_email", fake_send)
+    return sent
+
+
+@pytest.fixture
+def no_mail_server(monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "smtp_host", None)
+
+
+def code_in(mail: dict) -> str:
+    import re
+
+    return re.search(r"Your code: (\d{6})", mail["text"]).group(1)

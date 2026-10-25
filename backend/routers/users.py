@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import Tenant, User, UserRole
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
-from backend.services import audit_service
+from backend.services import audit_service, two_step, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
@@ -42,7 +42,7 @@ def list_users(
     tenant_id: int | None = None,
     db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
 ):
-    query = select(User).order_by(User.email)
+    query = select(User).options(selectinload(User.factors)).order_by(User.email)
     if not _is_super(actor):
         query = query.where(User.tenant_id == actor.tenant_id)
     elif tenant_id is not None:
@@ -73,7 +73,7 @@ def create_user(
     require_strong_password(db, body.password)
     user = User(
         email=body.email, hashed_password=hash_password(body.password), full_name=body.full_name,
-        role=body.role, tenant_id=tenant_id,
+        role=body.role, tenant_id=tenant_id, phone=body.phone,
     )
     db.add(user)
     try:
@@ -105,6 +105,9 @@ def update_user(
     if target.id == actor.id and changes.get("password") is not None:
         # Your own password needs your current one (POST /auth/password), so a borrowed session can't reset it.
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Change your own password from My account")
+    if target.id == actor.id and changes.get("email") is not None and changes["email"] != target.email:
+        # Likewise your own sign-in address: My account asks for your password and confirms the new address.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Change your own email from My account")
     if "role" in changes and not _is_super(actor) and changes["role"] == UserRole.super_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins cannot grant super-admin")
     if "role" in changes and (changes["role"] == UserRole.super_admin) != (target.tenant_id is None):
@@ -113,13 +116,21 @@ def update_user(
         require_strong_password(db, changes["password"])
 
     changed: dict[str, list] = {}
-    for field in ("full_name", "role"):
+    for field in ("full_name", "email", "role"):
         if changes.get(field) is not None and changes[field] != getattr(target, field):
             before, after = getattr(target, field), changes[field]
             changed[field] = [getattr(before, "value", before), getattr(after, "value", after)]
             setattr(target, field, after)
+    if "phone" in changes and changes["phone"] != target.phone:  # null clears it
+        changed["phone"] = [target.phone, changes["phone"]]
+        target.phone = changes["phone"]
     if changed:
         _audit(db, "user.updated", actor, target, request, changes=changed)
+    if "email" in changed:
+        # Their sign-in address moved: sign them out everywhere, and drop any address change they had pending.
+        verification_codes.discard(db, target, verification_codes.EMAIL_CHANGE)
+        verification_codes.discard(db, target, verification_codes.PASSWORD_RESET)  # it went to the old address
+        _revoke_sessions(db, target)
     if changes.get("password") is not None:
         target.hashed_password = hash_password(changes["password"])
         _revoke_sessions(db, target)
@@ -128,9 +139,31 @@ def update_user(
         target.is_active = changes["is_active"]
         _revoke_sessions(db, target)
         _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
     db.refresh(target)
     return target
+
+
+@router.post("/{user_id}/two-step/reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_two_step(
+    user_id: int, request: Request,
+    db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
+):
+    """For someone who lost their authenticator app and recovery codes: turns two-step off and signs them out
+    everywhere. If the policy requires it, they set it up again at their next sign-in."""
+    target = _get_user_in_scope(db, actor, user_id)
+    if target.id == actor.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Turn off your own two-step sign-in from My account")
+    if two_step.is_enrolled(db, target):
+        two_step.reset(db, target)
+        _revoke_sessions(db, target)
+        _audit(db, "user.two_step_reset", actor, target, request)
+        db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

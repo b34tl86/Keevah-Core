@@ -26,6 +26,8 @@ export interface SecurityPolicy {
   password_require_mix: boolean;
   access_minutes: number;
   session_days: number;
+  /** Admins and super admins must use an authenticator app to sign in. */
+  require_two_step_for_admins: boolean;
 }
 
 /** The platform email server (GET/PUT /api/system/email-settings). Recipients are set per organisation. */

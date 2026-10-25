@@ -10,7 +10,7 @@ from tests.conftest import DEFAULT_PASSWORD, csrf_headers, login
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 DEFAULTS = {"lockout_threshold": 10, "lockout_minutes": 15, "password_min_length": 12,
-            "password_require_mix": True, "access_minutes": 15, "session_days": 7}
+            "password_require_mix": True, "access_minutes": 15, "session_days": 7, "require_two_step_for_admins": False}
 RELAXED = {**DEFAULTS, "password_min_length": 8, "password_require_mix": False}
 
 

@@ -28,7 +28,7 @@ const DEFAULT_EMAIL_SETTINGS: SystemEmailSettings = {
 };
 
 function mockSystem(
-  policy: SecurityPolicy = { lockout_threshold: 10, lockout_minutes: 15, password_min_length: 12, password_require_mix: true, access_minutes: 15, session_days: 7 },
+  policy: SecurityPolicy = { lockout_threshold: 10, lockout_minutes: 15, password_min_length: 12, password_require_mix: true, access_minutes: 15, session_days: 7, require_two_step_for_admins: false },
   emailSettings: SystemEmailSettings = DEFAULT_EMAIL_SETTINGS,
 ) {
   const puts: unknown[] = [];

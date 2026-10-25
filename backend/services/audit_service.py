@@ -50,14 +50,21 @@ def record(
     return event
 
 
+# A wrong password and a wrong two-step code both count toward the account lockout.
+FAILED_SIGN_IN_ACTIONS = ("auth.login_failed", "auth.two_step_failed")
+
+
 def recent_login_failures(db: Session, email: str, window: timedelta) -> list[datetime]:
-    """Failed sign-ins for this email within the window and since its last successful sign-in, oldest first."""
+    """Failed sign-ins for this email within the window and since its last successful sign-in, oldest first.
+
+    "auth.login" is only written once a sign-in is complete, so a right password followed by wrong codes
+    never resets the count."""
     since = utcnow() - window
     last_success = db.scalar(select(func.max(AuditEvent.created_at)).where(
         AuditEvent.subject == email, AuditEvent.action == "auth.login", AuditEvent.created_at >= since))
     return list(db.scalars(
         select(AuditEvent.created_at)
-        .where(AuditEvent.subject == email, AuditEvent.action == "auth.login_failed",
+        .where(AuditEvent.subject == email, AuditEvent.action.in_(FAILED_SIGN_IN_ACTIONS),
                AuditEvent.created_at >= max(since, last_success or since))
         .order_by(AuditEvent.created_at)
     ))

@@ -14,6 +14,10 @@ export const routes: RouteObject[] = [
     children: [{ index: true, lazy: async () => ({ Component: (await import("@/features/login/LoginPage")).LoginPage }) }],
   },
   {
+    path: "/forgot-password",
+    lazy: async () => ({ Component: (await import("@/features/login/ForgotPasswordPage")).ForgotPasswordPage }),
+  },
+  {
     element: (
       <RequireAuth>
         <AppShell />

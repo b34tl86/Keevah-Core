@@ -41,10 +41,16 @@ read-only where useful).
 | Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
 | Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Reception settings → Call handling) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
-| My account | Change own password, signed-in devices, sign out other devices | Per user | Added |
+| My account | Own name, phone and email (email needs the password, plus a code to the new address when an email server is set up) | Per user | Added |
+| My account | Change own password; signed-in devices by name and address; sign out one or all others | Per user | Added |
+| My account | Two-step sign-in with an authenticator app, recovery codes | Per user | Added |
+| My account | Recent activity: sign-ins, failed attempts, changes, administrators' changes to you | Per user | Added |
+| Sign-in | "Forgot password?" by emailed code (when an email server is set up) | Platform | Added |
+| Users | Change someone's email or phone; reset their two-step sign-in | Per organisation | Added |
 | Appearance | Light / dark / system theme | Per browser | Working (browser storage only) |
 | Sign-in security | Lockout after N wrong passwords within M minutes | Platform (super admin) | Added |
 | Sign-in security | Password length and character mix, device sign-in days, sign-in renewal minutes | Platform (super admin) | Added (Settings → Sign-in security) |
+| Sign-in security | Require two-step sign-in for admins and super admins | Platform (super admin) | Added (Settings → Sign-in security) |
 | Sign-in security | bcrypt cost, rate limits | Platform | Code constants |
 | Audit | Audit log of sign-ins and administration | Per organisation / platform | Added |
 | System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added (System health) |
@@ -86,6 +92,8 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | Users: add, edit, deactivate, reset passwords (audited) | ✓ (any) | own org, never super admins | |
 | Change own role or active state | | | |
 | Change own password | My account (needs current password) | same | same |
+| Change own name, phone, email; two-step sign-in; devices; activity | My account (email and two-step changes need the password) | same | same |
+| Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active) | |
 | Organisations: create, deactivate | ✓ | | |
 | Audit log | all events | own org's events only | |
@@ -197,11 +205,11 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 1. ~~Organisation changes aren't audited~~. Done: changes, connection tests and deactivation are now recorded.
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
 3. ~~Times are UTC only~~. Done: organisation time zone everywhere. A per-user time zone and date format are still missing.
-4. **No two-step sign-in and no password reset by email.** The platform email server now exists, which makes reset emails possible next.
+4. ~~No two-step sign-in and no password reset by email~~. Done: authenticator-app two-step sign-in (optional, or required for admins), recovery codes, admin reset and a server command, and password reset by emailed code.
 5. ~~Call handling timings are hard-coded~~. Done: per organisation, in Settings → Reception settings → Call handling.
 6. ~~Other code constants~~. Password rules and session lengths are now runtime settings (Settings → Sign-in security), and the Gemini models too (Settings → AI models). Rate limits and the bcrypt cost remain code constants.
 7. **Fixed roles, not custom roles.** The three roles match how the app is used. Granular per-module permissions would add complexity without a current need, so revisit if more modules arrive.
-8. **Signed-in devices have no names**, because the browser and IP aren't stored with sessions. Adding them needs a column on `user_sessions`.
+8. ~~Signed-in devices have no names~~. Done: each sign-in records its browser and address; sessions from before this change show "Unknown device".
 9. **No schema migration tool.** Columns are added by hand-written `ALTER TABLE` checks in `backend/database.py`.
 10. **Rate limits and lockout counts are per backend process.** Fine with the required single worker.
 11. **Lockout trade-off:** someone who knows an email can keep that account locked by failing on purpose. They're still limited to 5 tries a minute per address, the lock is short, and every attempt is in the audit log.

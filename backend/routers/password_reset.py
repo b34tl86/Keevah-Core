@@ -1,0 +1,85 @@
+"""Forgot password: a code emailed to the account's address, then a new password.
+
+Public, so it never reveals whether an address has an account: the same answer and roughly the same time
+either way (the email itself is sent after the response). Two-step sign-in still applies afterwards, so access
+to someone's inbox alone isn't a way in.
+"""
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.dependencies import get_db
+from backend.middleware.rate_limit import CODE_LIMIT, RESET_REQUEST_LIMIT, limiter
+from backend.models import User
+from backend.schemas.account import ResetConfirm, ResetRequest
+from backend.services import (
+    audit_service,
+    security_mail,
+    session_service,
+    sign_in,
+    verification_codes,
+)
+from backend.services.auth_service import hash_password
+from backend.services.email_service import resolve_smtp_config
+from backend.services.security_policy import require_strong_password
+from backend.services.verification_codes import PASSWORD_RESET, CodeError, Cooldown
+
+router = APIRouter(tags=["password reset"])
+
+SENT = "If that address belongs to an active account, we've emailed a code. It works for 15 minutes."
+NOT_SET_UP = "Password reset by email isn't set up. Ask an administrator to reset your password."
+BAD_CODE = "That code is wrong or has expired."
+
+
+def _account(db: Session, email: str) -> User | None:
+    user = db.scalar(select(User).where(User.email == email))
+    return user if user is not None and sign_in.blocked_reason(user) is None else None
+
+
+@router.post("/auth/password-reset/request", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit(RESET_REQUEST_LIMIT)
+def request_reset(request: Request, body: ResetRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+    config = resolve_smtp_config(db)
+    if config is None:  # about the system, not the address, so it reveals nothing about accounts
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NOT_SET_UP)
+    user = _account(db, body.email)
+    if user is None:
+        verification_codes.burn()
+        return {"message": SENT}
+    try:
+        code = verification_codes.issue(db, user, PASSWORD_RESET)
+    except Cooldown:  # asked again within a minute: the earlier code still works
+        return {"message": SENT}
+    audit_service.record(db, "auth.password_reset_requested", request=request, subject=user.email,
+                         tenant_id=user.tenant_id)
+    db.commit()
+    background.add_task(security_mail.send_code, config, user.email, PASSWORD_RESET, code)
+    return {"message": SENT}
+
+
+@router.post("/auth/password-reset/confirm")
+@limiter.limit(CODE_LIMIT)
+def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTasks, db: Session = Depends(get_db)):
+    user = _account(db, body.email)
+    try:
+        if user is None:
+            verification_codes.burn()
+            raise CodeError("invalid")
+        row = verification_codes.verify(db, user, PASSWORD_RESET, body.code)
+    except CodeError as problem:
+        audit_service.record(db, "auth.password_reset_failed", request=request, outcome="failure",
+                             subject=body.email, tenant_id=user.tenant_id if user else None,
+                             details={"reason": problem.reason})
+        db.commit()  # keeps the used-up attempt
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, BAD_CODE) from None
+    # A weak password is refused before the code is spent, so it can be tried again with a better one.
+    require_strong_password(db, body.new_password, "new_password")
+    user.hashed_password = hash_password(body.new_password)
+    session_service.revoke_all_sessions(db, user)  # every device, and any sign-in waiting for a code
+    verification_codes.consume(db, row)
+    audit_service.record(db, "auth.password_reset_completed", actor=user, request=request, subject=user.email)
+    db.commit()
+    if config := resolve_smtp_config(db):
+        background.add_task(security_mail.send_notice, config, user.email, "Your Keevah password was reset",
+                            "The password for your Keevah account was just reset using a code sent to this address.")
+    return {"message": "Password changed. Sign in with your new password."}

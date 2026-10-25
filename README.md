@@ -221,12 +221,16 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Export call logs to CSV | ✓ | ✓ | |
 | Audit log | ✓ (all) | ✓ (own) | |
 | Platform settings: organisations, email server, AI models, sign-in security; System health | ✓ | | |
+| My account: own name, phone, email, password, two-step sign-in, signed-in devices, recent activity | ✓ | ✓ | ✓ |
+| Change someone's email or phone, reset their two-step sign-in | ✓ (any) | ✓ (own) | |
 
 ## Security model
 
-- **Sessions:** JWT access token (15 min by default) and refresh token (7 days by default, scoped to `/auth`; both set in Settings → Sign-in security), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. Changing a password or deactivating a user ends every session immediately. The live dashboard stream re-checks the session every 15 seconds.
+- **Sessions:** JWT access token (15 min by default) and refresh token (7 days by default, scoped to `/auth`; both set in Settings → Sign-in security), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. My account lists each device by name ("Chrome on macOS", parsed from the browser; never the raw user agent) and address, and can sign out one or all of the others. Changing a password or email, turning two-step sign-in on or off, or deactivating a user ends every other session immediately. The live dashboard stream re-checks the session every 15 seconds.
 - **CSRF:** double-submit cookie. Every POST, PUT or DELETE must send an `X-CSRF-Token` header that matches the `csrf_token` cookie.
-- **Rate limits:** login 5/min, refresh 10/min, PBX connection test 10/min, everything else 200/min per client IP. Limited responses return `429` with `Retry-After`.
+- **Two-step sign-in:** optional for everyone; super admins can require it for admins and super admins (Settings → Sign-in security), and must have it on themselves first. It uses an authenticator app (RFC 6238 codes, 30-second steps, each code works once) plus ten one-time recovery codes. After the right password the browser gets only a short-lived challenge cookie (10 minutes, five tries, sent only to `/auth/login…`), never a session: no session exists until the code is right. Wrong codes count toward the account lockout. When the rule is switched on, admins without it are signed out at their next session refresh and set it up at their next sign-in. Authenticator secrets are Fernet-encrypted; recovery and emailed codes are stored only as keyed hashes. An administrator can reset someone's two-step sign-in (lost phone); if nobody can sign in to do that, run `python -m scripts.reset_two_step <email>` on the server.
+- **Password reset and email changes:** "Forgot password?" emails a 6-digit code (15 minutes, five tries) and appears only when an email server is set up. It answers the same whether or not the address has an account, signs out every device, and leaves two-step sign-in in place. Changing your own email needs your password and, with an email server, a code sent to the new address; the old address gets a notice.
+- **Rate limits:** login 5/min, entering a code 10/min, password-reset emails 3/min, refresh 10/min, PBX connection test 10/min, everything else 200/min per client IP. Limited responses return `429` with `Retry-After`.
 - **Passwords:** bcrypt with cost 12. By default at least 12 characters with mixed case, a digit and a symbol; super admins can change the length (8 to 64) and drop the mix rule for passphrases in Settings → Sign-in security. New passwords are checked against the current rules wherever they're set. Login responses don't reveal whether an email exists.
 - **Input validation:** Pydantic v2 strict models that reject unknown fields. Extensions are digits only, because they become Asterisk dial targets. The AGI and AMI layers refuse line breaks or quote characters in values.
 - **Data at rest:** transcripts, AI summaries, action items, voicemail messages and PBX passwords are Fernet-encrypted in SQLite. Foreign keys are enforced and WAL mode is on.
@@ -313,6 +317,7 @@ WantedBy=multi-user.target
 | Whisper prompts (cleaned after 1 h) | `WHISPER_SOUND_DIR` |
 | Voice samples for the settings page (made once per voice) | `data/voice_previews/` |
 | Data retention | Runs inside the backend every hour. Deletions appear in the audit log as "Deleted old calls". |
+| Someone lost their authenticator app and recovery codes | An admin resets it from Settings → Users → edit → Reset two-step sign-in. If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
 
 ## Running the tests
 
@@ -336,6 +341,8 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
 | Calls are cut off when the telephony service restarts | Update the `[from-<tenant>]` contexts from `extensions.conf.example` (see *Connecting a PBX*). |
 | Call-summary emails don't arrive | The board's "Needs attention" list, System health's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check Settings → Email server and send yourself a test. |
+| "Forgot password?" isn't on the sign-in page | It needs an email server: set one in Settings → Email server. |
+| Codes from the authenticator app are refused | The server's clock must be right (codes change every 30 seconds): keep NTP running. The phone's clock matters too. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
 
