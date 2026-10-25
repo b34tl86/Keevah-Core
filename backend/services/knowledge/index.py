@@ -27,6 +27,10 @@ try:  # google-genai can run on httpx2 instead of httpx
     import httpx2
 except ImportError:
     httpx2 = None
+try:  # ...or on aiohttp, when that is installed
+    import aiohttp
+except ImportError:
+    aiohttp = None
 
 log = logging.getLogger(__name__)
 
@@ -74,13 +78,19 @@ EMBED_ATTEMPTS = 3
 EMBED_BACKOFF_SECONDS = (1, 3)  # before the second and the third attempt
 _sleep = asyncio.sleep  # tests replace it
 TIMEOUTS = (TimeoutError, httpx.TimeoutException) + ((httpx2.TimeoutException,) if httpx2 else ())
+# A connection that couldn't be made, or dropped before the answer came back.
+CONNECTION_ERRORS = (
+    (ConnectionError, httpx.NetworkError, httpx.RemoteProtocolError)
+    + ((httpx2.NetworkError, httpx2.RemoteProtocolError) if httpx2 else ())
+    + ((aiohttp.ClientConnectionError,) if aiohttp else ())
+)
 
 
 def _transient(exc: BaseException) -> bool:
-    """A timeout, or Gemini busy (429) or failing on its side (5xx): worth another try."""
+    """A timeout, a dropped connection, or Gemini busy (429) or failing on its side (5xx): worth another try."""
     if isinstance(exc, genai_errors.APIError):
         return exc.code == 429 or 500 <= (exc.code or 0) < 600
-    return isinstance(exc, TIMEOUTS)
+    return isinstance(exc, TIMEOUTS + CONNECTION_ERRORS)
 
 
 async def _embed_batch(embedder: Embedder, batch: list[str]) -> list[list[float]]:
