@@ -23,8 +23,10 @@ class Settings(BaseSettings):
     # Tried when the summary model is busy, retired or slow; empty means retry the main model.
     gemini_summary_fallback_model: str = "gemini-3.1-flash-lite"
 
-    # Embeddings for the knowledge base; chunks remember the model that made them so a change re-embeds.
+    # Embeddings for the knowledge base; chunks remember the model (and size) that made them, so a change re-embeds.
     gemini_embedding_model: str = "gemini-embedding-001"
+    # Passages scoring below this cosine similarity are not returned (a lookup finds nothing instead).
+    knowledge_relevance_floor: float = 0.64  # measured 2026-10-26, 36 pairs: related 0.63-0.80, unanswered 0.47-0.68
     # Uploaded documents live here, encrypted.
     knowledge_dir: str = "data/knowledge"
 

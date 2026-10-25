@@ -59,7 +59,9 @@ def site_fetcher():
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "knowledge_dir", str(tmp_path))
-    monkeypatch.setattr(providers, "embedder", lambda: fake_embedder)
+    monkeypatch.setattr(settings, "knowledge_relevance_floor", 0.35)  # the bag-of-words fake's floor
+    monkeypatch.setattr(providers, "document_embedder", lambda: fake_embedder)
+    monkeypatch.setattr(providers, "question_embedder", lambda: fake_embedder)
     monkeypatch.setattr(providers, "answerer", lambda model: fake_answerer)
     monkeypatch.setattr(providers, "fetcher", site_fetcher)
     monkeypatch.setattr(crawl_module, "_system_resolver", lambda host: ["93.184.216.34"])
@@ -339,7 +341,7 @@ def test_a_note_that_cannot_be_indexed_leaves_the_question_open(admin_client, db
 
     q = questions.record(db, tenant.id, "Do you ship abroad?", "voicemail")
     db.commit()
-    monkeypatch.setattr(providers, "embedder", lambda: broken)
+    monkeypatch.setattr(providers, "document_embedder", lambda: broken)
     response = admin_client.post("/api/knowledge/notes", json={"text": "Yes", "question_id": q.id}, headers=H)
     assert response.status_code == 201
     assert response.json()["status"] == "failed" and response.json()["status_detail"]
@@ -425,23 +427,23 @@ async def _broken(texts):
 
 def test_a_failed_re_embed_keeps_the_old_link_pages(admin_client, db, tenant, monkeypatch):
     link = read_link(admin_client)
-    monkeypatch.setattr(providers, "embedder", lambda: _broken)
+    monkeypatch.setattr(providers, "document_embedder", lambda: _broken)
     admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H)
     kept = admin_client.get("/api/knowledge").json()["sources"][0]
     assert kept["status"] == "ready" and kept["is_reading"] is False and kept["read_at"] == link["read_at"]
     assert kept["status_detail"] == (
         "Couldn't update: couldn't index the new pages · still using the 2 pages read before")
     assert db.query(KnowledgeChunk).filter_by(source_id=link["id"]).count() == 2
-    monkeypatch.setattr(providers, "embedder", lambda: fake_embedder)
+    monkeypatch.setattr(providers, "document_embedder", lambda: fake_embedder)
     assert admin_client.post("/api/knowledge/ask", json={"question": "X-200 ships"}, headers=H).json()["found"]
 
 
 def test_a_failed_note_edit_keeps_the_old_note(admin_client, db, tenant, monkeypatch):
     note = admin_client.post("/api/knowledge/notes", json={"text": "The X-200 comes in steel."}, headers=H).json()
-    monkeypatch.setattr(providers, "embedder", lambda: _broken)
+    monkeypatch.setattr(providers, "document_embedder", lambda: _broken)
     response = admin_client.put(f"/api/knowledge/notes/{note['id']}", json={"text": "Now only in black."}, headers=H)
     assert response.status_code == 503 and response.json()["detail"] == "Couldn't save the change: try again."
-    monkeypatch.setattr(providers, "embedder", lambda: fake_embedder)
+    monkeypatch.setattr(providers, "document_embedder", lambda: fake_embedder)
     (kept,) = admin_client.get("/api/knowledge").json()["notes"]
     assert kept["text"] == "The X-200 comes in steel." and kept["status"] == "ready"
     chunk = db.query(KnowledgeChunk).filter_by(source_id=note["id"]).one()
@@ -555,3 +557,31 @@ def test_skips_are_summarised_by_reason_largest_first():
         ["not a web page", "not a web page", "PDF link", "couldn't reach it (404)", "couldn't reach it",
          "took too long", "unsafe address"]
     ) == "7 skipped (2 not web pages, 2 unreachable, 1 PDF link, …)"
+
+
+# ---- final fix pass B ----------------------------------------------------
+
+
+def test_sources_are_embedded_as_documents_and_asks_as_questions(admin_client, monkeypatch):
+    embedded = {"document": [], "question": []}
+
+    def recording(kind):
+        async def embed(texts):
+            embedded[kind].extend(texts)
+            return await fake_embedder(texts)
+
+        return embed
+
+    documents, questions_ = recording("document"), recording("question")
+    monkeypatch.setattr(providers, "document_embedder", lambda: documents)
+    monkeypatch.setattr(providers, "question_embedder", lambda: questions_)
+    assert upload(admin_client).status_code == 201
+    assert admin_client.post("/api/knowledge/links", json={"url": "http://acme.example/docs"}, headers=H).status_code == 201
+    note = admin_client.post("/api/knowledge/notes", json={"text": "We close on Fridays."}, headers=H).json()
+    admin_client.put(f"/api/knowledge/notes/{note['id']}", json={"text": "We close on Fridays at noon."}, headers=H)
+    asked = admin_client.post("/api/knowledge/ask", json={"question": "Do you close on Fridays?"}, headers=H)
+    assert asked.status_code == 200 and asked.json()["found"] is True
+    assert embedded["question"] == ["Do you close on Fridays?"]
+    assert {"We close on Fridays.", "We close on Fridays at noon."} <= set(embedded["document"])
+    assert any("X-200 comes in stainless steel" in t for t in embedded["document"])  # the upload
+    assert any("ships in two days" in t for t in embedded["document"])  # the link's second page
