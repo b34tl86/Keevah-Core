@@ -1,0 +1,191 @@
+"""Chunking, embedding, indexing and cosine search over an organisation's knowledge."""
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from google import genai
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.config import settings
+from backend.database import utcnow
+from backend.models import KnowledgeChunk, KnowledgePage, KnowledgeSource
+from backend.services.knowledge import storage
+from backend.services.knowledge.extract import UnreadableFile, extract_pages
+
+log = logging.getLogger(__name__)
+
+Embedder = Callable[[list[str]], Awaitable[list[list[float]]]]
+BATCH_SIZE = 32
+
+
+def gemini_embedder(api_key: str, model: str) -> Embedder:
+    client = genai.Client(api_key=api_key)
+
+    async def embed(texts: list[str]) -> list[list[float]]:
+        response = await client.aio.models.embed_content(model=model, contents=texts)
+        return [list(e.values) for e in response.embeddings]
+
+    return embed
+
+
+def chunk_text(text: str, *, target_words: int = 400, overlap_words: int = 40) -> list[str]:
+    words = text.split()
+    if not words:
+        return []
+    step = max(target_words - overlap_words, 1)
+    chunks = []
+    for start in range(0, len(words), step):
+        chunks.append(" ".join(words[start:start + target_words]))
+        if start + target_words >= len(words):
+            break
+    return chunks
+
+
+async def _embed_all(embedder: Embedder, texts: list[str]) -> list[list[float]]:
+    vectors: list[list[float]] = []
+    for start in range(0, len(texts), BATCH_SIZE):
+        batch = texts[start:start + BATCH_SIZE]
+        got = await embedder(batch)
+        if len(got) != len(batch):
+            raise ValueError("embedder returned the wrong number of vectors")
+        vectors.extend(got)
+    return vectors
+
+
+def _locator(page: Any) -> str:
+    return f"page {page}" if isinstance(page, int) else str(page)
+
+
+def _skipped_detail(skipped: list[str]) -> str:
+    numbers = [loc.removeprefix("page ") for loc in skipped]
+    if len(numbers) == 1:
+        return f"Couldn't read page {numbers[0]} (an image)"
+    return f"Couldn't read pages {', '.join(numbers)} (images)"
+
+
+async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages: list[tuple] | None = None) -> None:
+    """(Re)build a source's pages and chunks. `pages` is (page number or locator, text) and is supplied for links."""
+    source = db.get(KnowledgeSource, source_id)
+    if source is None:
+        return
+    try:
+        if pages is None:
+            if source.kind == "note":
+                pages = [("note", source.note_text or "")]
+            else:
+                data = storage.load(storage.path_for(source.tenant_id, source.id, source.file_name or ""))
+                pages = [tuple(p) for p in extract_pages(data, source.file_name or "")]
+
+        entries = [(_locator(loc), (text or "").strip()) for loc, text in pages]
+        pieces = [(loc, piece) for loc, text in entries for piece in chunk_text(text)]
+        skipped = [loc for loc, text in entries if not text]
+        vectors = await _embed_all(embedder, [piece for _, piece in pieces])
+
+        _clear(db, source.id)
+        for loc, text in entries:
+            db.add(KnowledgePage(
+                source_id=source.id, tenant_id=source.tenant_id, locator=loc,
+                status="read" if text else "failed", reason=None if text else "an image",
+            ))
+        for ordinal, ((loc, piece), vector) in enumerate(zip(pieces, vectors)):
+            db.add(KnowledgeChunk(
+                source_id=source.id, tenant_id=source.tenant_id, ordinal=ordinal, text=piece, locator=loc,
+                embedding=np.asarray(vector, dtype=np.float32).tobytes(),
+                embedding_model=settings.gemini_embedding_model,
+            ))
+        source.pages_read = len(entries) - len(skipped)
+        source.pages_skipped = len(skipped)
+        if not pieces:
+            source.status, source.status_detail = "failed", "Couldn't read any page (images only)"
+        elif skipped:
+            source.status, source.status_detail = "partial", _skipped_detail(skipped)
+        else:
+            source.status, source.status_detail = "ready", None
+        source.read_at = utcnow()
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if not isinstance(exc, UnreadableFile):
+            log.exception("Indexing knowledge source %s failed", source_id)
+        _fail(db, source_id, "Couldn't read this file" if isinstance(exc, UnreadableFile) else "Couldn't index this source")
+
+
+def _clear(db: Session, source_id: int) -> None:
+    db.query(KnowledgeChunk).filter_by(source_id=source_id).delete()
+    db.query(KnowledgePage).filter_by(source_id=source_id).delete()
+
+
+def _fail(db: Session, source_id: int, detail: str) -> None:
+    _clear(db, source_id)
+    source = db.get(KnowledgeSource, source_id)
+    source.status, source.status_detail = "failed", detail
+    source.pages_read = source.pages_skipped = 0
+    db.commit()
+
+
+@dataclass
+class Passage:
+    text: str
+    source_id: int
+    source_title: str
+    kind: str
+    locator: str
+    score: float
+
+
+async def search(db: Session, tenant_id: int, question: str, embedder: Embedder, *,
+                 k: int = 5, floor: float = 0.35) -> list[Passage]:
+    rows = db.execute(
+        select(KnowledgeChunk, KnowledgeSource)
+        .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
+        .where(
+            KnowledgeChunk.tenant_id == tenant_id,
+            KnowledgeSource.tenant_id == tenant_id,
+            KnowledgeChunk.embedding_model == settings.gemini_embedding_model,
+            KnowledgeChunk.embedding.is_not(None),
+        )
+    ).all()
+    if not rows:
+        return []
+    (query,) = await embedder([question])
+    q = np.asarray(query, dtype=np.float32)
+    q_norm = np.linalg.norm(q)
+    if q_norm == 0:
+        return []
+    matrix = np.stack([np.frombuffer(chunk.embedding, dtype=np.float32) for chunk, _ in rows])
+    norms = np.linalg.norm(matrix, axis=1)
+    norms[norms == 0] = 1.0
+    scores = matrix @ q / (norms * q_norm)
+    found = [
+        Passage(chunk.text, source.id, source.title, source.kind, chunk.locator, float(score))
+        for (chunk, source), score in zip(rows, scores) if score >= floor
+    ]
+    found.sort(key=lambda p: p.score, reverse=True)
+    found.sort(key=lambda p: p.kind != "note")  # stable: notes first, each group by score
+    return found[:k]
+
+
+def has_knowledge(db: Session, tenant_id: int) -> bool:
+    return db.query(KnowledgeSource.id).filter(
+        KnowledgeSource.tenant_id == tenant_id, KnowledgeSource.status.in_(("ready", "partial"))
+    ).first() is not None
+
+
+_background_tasks: set[asyncio.Task] = set()
+
+
+def run_in_background(coro: Coroutine) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+
+    def done(t: asyncio.Task) -> None:
+        _background_tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            log.error("Background task failed", exc_info=t.exception())
+
+    task.add_done_callback(done)
+    return task
