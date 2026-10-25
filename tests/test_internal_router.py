@@ -196,3 +196,50 @@ def test_ingest_accepts_unanswered_questions_in_the_payload(client, tenant):
     resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET,
                        json=_ingest_payload(unanswered_questions=["a"] * 21))
     assert resp.status_code == 422
+
+
+def test_internal_search_gives_up_on_a_slow_embedder_and_holds_no_connection(client, db, tenant, engine, monkeypatch):
+    import asyncio
+    import time
+
+    from sqlalchemy import event
+
+    from backend.services.knowledge import providers
+
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    tenant_id = tenant.id
+    db.close()  # the test's own session must not be the one holding a connection
+    out = {"n": 0}
+    event.listen(engine, "checkout", lambda *a: out.__setitem__("n", out["n"] + 1))
+    event.listen(engine, "checkin", lambda *a: out.__setitem__("n", out["n"] - 1))
+    held = []
+
+    async def slow(texts):
+        held.append(out["n"])
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(providers, "embedder", lambda: slow)
+    started = time.monotonic()
+    body = client.get(f"/internal/knowledge/{tenant_id}/search", params={"q": "X-200"}, headers=SECRET).json()
+    assert body == {"passages": []}
+    assert time.monotonic() - started < 4
+    assert held and held[0] == 0  # no pooled connection was checked out while the embedder ran
+
+
+def test_internal_search_caps_passage_size(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+
+    monkeypatch.setattr(providers, "embedder", lambda: _fake_embedder)
+    _note(db, tenant, "stainless " + "steel " * 1000)
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "stainless steel"}, headers=SECRET).json()
+    assert len(body["passages"][0]["text"]) <= 2000
+
+
+def test_the_embedder_is_built_once_per_key_and_model(monkeypatch):
+    from backend.services.knowledge import index, providers
+
+    built = []
+    monkeypatch.setattr(index, "gemini_embedder", lambda key, model: built.append((key, model)) or object())
+    providers._embedders.clear()
+    assert providers.embedder() is providers.embedder()
+    assert len(built) == 1

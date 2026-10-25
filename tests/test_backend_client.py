@@ -71,9 +71,28 @@ async def test_search_knowledge_returns_passages_with_secret():
 
 
 async def test_search_knowledge_fails_soft():
-    assert await client_with(lambda r: httpx.Response(500)).search_knowledge(7, "q") == []
+    assert await client_with(lambda r: httpx.Response(200, json={})).search_knowledge(7, "q") == []
+
+
+async def test_search_knowledge_outage_is_none_not_empty():
+    assert await client_with(lambda r: httpx.Response(500)).search_knowledge(7, "q") is None
+    assert await client_with(lambda r: httpx.Response(200, content=b"not json")).search_knowledge(7, "q") is None
 
     def boom(request):
         raise httpx.ConnectError("down")
 
-    assert await client_with(boom).search_knowledge(7, "q") == []
+    assert await client_with(boom).search_knowledge(7, "q") is None
+
+
+async def test_search_knowledge_has_a_hard_deadline(monkeypatch):
+    import asyncio
+
+    import telephony.backend_client as module
+
+    monkeypatch.setattr(module, "SEARCH_DEADLINE", 0.05)
+
+    async def slow(request):
+        await asyncio.sleep(5)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(slow), base_url="http://backend")
+    assert await BackendClient("http://backend", SECRET, http=http).search_knowledge(7, "q") is None

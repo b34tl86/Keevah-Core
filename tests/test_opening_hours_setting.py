@@ -85,3 +85,14 @@ def test_after_hours_the_ai_takes_a_message_instead_of_ringing_an_empty_office(m
 def test_without_hours_calls_behave_as_before(monkeypatch):
     bridge = _bridge_at(monkeypatch, "2026-10-23T18:00", opening_hours=None)
     assert "request_warm_transfer" in _tools(bridge)
+
+
+def test_knowledge_flag_adds_the_tool_and_the_sales_offer_by_hours(monkeypatch):
+    sales = {"department_extensions": {"Sales": "1001"}, "has_knowledge": True}
+    open_ = _bridge_at(monkeypatch, "2026-10-25T05:30", **sales)
+    assert "search_knowledge" in _tools(open_) and "offer to put them through to Sales" in open_.system_instruction
+    closed = _bridge_at(monkeypatch, "2026-10-23T18:00", **sales)
+    assert "search_knowledge" in _tools(closed)
+    assert "offer to take a message" in closed.system_instruction
+    plain = _bridge_at(monkeypatch, "2026-10-25T05:30", department_extensions={"Sales": "1001"})
+    assert "search_knowledge" not in _tools(plain) and "search_knowledge" not in plain.system_instruction
