@@ -40,6 +40,7 @@ export function makeCallLog(overrides: Partial<CallLog> = {}): CallLog {
     ended_at: "2026-10-23T10:05:12",
     transferred_to_extension: null,
     transfer_warm: false,
+    returned_at: null,
     created_at: "2026-10-23T10:05:20",
     ...overrides,
   };

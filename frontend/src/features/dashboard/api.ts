@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { BoardRow } from "@/features/board/api";
-import { callLogsQuery } from "@/features/call-logs/api";
+import { callLogKeys, callLogsQuery } from "@/features/call-logs/api";
 import { api } from "@/lib/api";
 import { isPreset, type PeriodParams } from "./period";
 
@@ -36,11 +36,19 @@ export interface Bucket {
   label: string;
   /** Organisation id (as a string: JSON object keys) -> calls; organisations with none are left out. */
   counts: Record<string, number>;
+  /** All organisations in view, for the headline tiles' sparklines. */
+  handled: number;
+  abandoned: number;
+  seconds: number;
 }
 
 export interface OrgStats {
   tenant_id: number;
   totals: Totals;
+  /** Calls that arrived while the organisation was closed; null when it has no opening hours. */
+  after_hours: number | null;
+  /** Calls that ended in a message (voicemail). */
+  messages: number;
 }
 
 export interface Stats {
@@ -57,6 +65,12 @@ export interface Stats {
   buckets: Bucket[];
   /** Busiest first; every organisation in view. */
   organisations: OrgStats[];
+  /** Calls by weekday (Monday first) and local hour, 7 x 24; empty for a single date. */
+  by_weekday_hour: number[][];
+  /** What callers wanted: intent ("none" when unrecorded) -> calls. */
+  intents: Record<string, number>;
+  /** Put through to staff: department name (or "ext 1001") -> calls. */
+  departments: Record<string, number>;
 }
 
 export interface DashboardData {
@@ -103,3 +117,37 @@ export const dashboardStatusQuery = (enabled: boolean) =>
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });
+
+// ---------------------------------------------------------------- messages to return (GET /api/call-logs/messages)
+
+/** backend/schemas/call_log.py MessageOut: a call that ended in a message nobody has marked as returned. */
+export interface Message {
+  id: number;
+  tenant_id: number;
+  caller_id: string;
+  caller_name: string | null;
+  caller_company: string | null;
+  callback_number: string | null;
+  voicemail_message: string | null;
+  started_at: string;
+}
+
+export interface MessagePage {
+  items: Message[];
+  /** Every unreturned message in scope, not just the ones listed. */
+  total: number;
+}
+
+/**
+ * The newest `limit` messages to return: one organisation's, or (a super admin with no scope) everyone's.
+ * Keyed under the call logs, so a call ending or a call marked returned refreshes it with them.
+ */
+export const messagesQuery = (scope: { tenant_id?: number }, limit: number) =>
+  queryOptions({
+    queryKey: [...callLogKeys.all, "messages", scope, limit],
+    queryFn: ({ signal }) => api.get<MessagePage>("/api/call-logs/messages", { ...scope, limit }, signal),
+  });
+
+/** Marks a message as returned (or, with `returned` false, as waiting again). Admins and super admins. */
+export const markReturned = (id: number, returned: boolean): Promise<void> =>
+  returned ? api.post<void>(`/api/call-logs/${id}/returned`) : api.delete(`/api/call-logs/${id}/returned`);

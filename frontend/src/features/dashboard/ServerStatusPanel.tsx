@@ -31,7 +31,8 @@ export function ServerStatusPanel({ panel, board, detailed }: { panel: StatusPan
   ].filter(Boolean).join(" · ");
 
   return (
-    <section aria-labelledby="server-status-title" className="rounded-md border bg-card">
+    // The status pill beside the page title links here; the margin keeps the heading clear of the sticky top bar.
+    <section id="server-status" aria-labelledby="server-status-title" className="scroll-mt-20 rounded-md border bg-card">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b px-4 py-3">
         <h2 id="server-status-title" className="text-base font-semibold">
           Server status

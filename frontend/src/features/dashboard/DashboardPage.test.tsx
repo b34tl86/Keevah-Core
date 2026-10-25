@@ -54,8 +54,18 @@ function makeData(rows: BoardRow[] = [row()], overrides: Partial<DashboardData> 
       previous: totals(40),
       change: { calls: 0.05, handled: 0.05, abandoned: null, seconds: 0.05, average_seconds: 0 },
       outcomes: { completed: 30, transferred: 8, voicemail: 4, abandoned: 0 },
-      buckets: [{ index: 9, label: "09", counts: Object.fromEntries(rows.map((r) => [String(r.id), r.calls_today])) }],
-      organisations: rows.map((r) => ({ tenant_id: r.id, totals: totals(r.calls_today) })),
+      buckets: [
+        {
+          index: 9,
+          label: "09",
+          counts: Object.fromEntries(rows.map((r) => [String(r.id), r.calls_today])),
+          ...totals(rows.reduce((sum, r) => sum + r.calls_today, 0)),
+        },
+      ],
+      organisations: rows.map((r) => ({ tenant_id: r.id, totals: totals(r.calls_today), after_hours: null, messages: 0 })),
+      by_weekday_hour: [],
+      intents: {},
+      departments: {},
     },
     board: rows,
     live_calls: 0,
@@ -153,6 +163,13 @@ describe("DashboardPage: the group", () => {
     expect(screen.getByRole("link", { name: "Add an organisation" })).toHaveAttribute("href", "/settings/organisations");
   });
 
+  it("the description says when it was updated", async () => {
+    withApi();
+    renderRoutes(routes, { path: "/", me: superMe });
+    const updated = await screen.findByText(/^updated \d+ s ago$/);
+    expect(updated.closest("p")).toHaveTextContent(/^1 organisation · Today · updated \d+ s ago$/);
+  });
+
   it("names each live call's organisation", async () => {
     stream([{ call_uuid: "u1", tenant_id: 8, caller_name: "Bob Builder", status: "in_progress" }]);
     withApi({ data: makeData([row(), row({ id: 8, name: "Wayne Trading" })]) });
@@ -193,6 +210,38 @@ describe("DashboardPage: one organisation", () => {
     expect(within(status).getByText("Working")).toBeInTheDocument();
     expect(within(status).getByText("Not set up")).toBeInTheDocument();
     expect(within(status).queryByRole("link", { name: /System health/ })).not.toBeInTheDocument();
+  });
+
+  it("client staff are told above the header when calls aren't being answered, in plain words", async () => {
+    const down: StatusPanel = {
+      ...statusPanel(null),
+      items: [{ name: "telephony", label: "Telephony service", status: "error", detail: null }],
+    };
+    withApi({ data: makeData([row()], { server_status_visible: true }), status: down });
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Calls aren't being answered");
+    expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
+    const title = screen.getByRole("heading", { level: 1, name: "Acme Corp" });
+    expect(alert.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The pill beside the title leads to the server status at the bottom.
+    expect(screen.getByRole("link", { name: "Calls aren't being answered" })).toHaveAttribute("href", "#server-status");
+    expect(screen.getByRole("region", { name: "Server status" })).toHaveAttribute("id", "server-status");
+  });
+
+  it("the live calls card leads with the count", async () => {
+    stream([
+      { call_uuid: "u1", tenant_id: 7, caller_name: "Alice Wong", status: "in_progress" },
+      { call_uuid: "u2", tenant_id: 7, caller_name: "Bob Builder", status: "in_progress" },
+    ]);
+    withApi();
+    renderRoutes(routes, { path: "/" });
+    const live = screen.getByRole("region", { name: /Live calls/ });
+    const first = await within(live).findByText("Alice Wong");
+    expect(live).toHaveTextContent("2 on the line now");
+    const countLine = within(live).getByText(/on the line now/);
+    expect(countLine.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "On the line now" })).not.toBeInTheDocument();
   });
 
   it("a super admin opening one organisation sees only its live calls, and a way back to the group", async () => {

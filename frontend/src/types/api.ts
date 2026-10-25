@@ -57,6 +57,8 @@ export interface CallLog {
   ended_at: string | null;
   transferred_to_extension: string | null;
   transfer_warm: boolean;
+  /** When someone marked the message as returned; null when it is still waiting (or the call left none). */
+  returned_at: string | null;
   created_at: string;
 }
 
