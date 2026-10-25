@@ -199,7 +199,7 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `INTERNAL_API_SECRET` | ≥ 16 characters; shared by the telephony service and the backend's `/internal` API |
 | `INTERNAL_ALLOWED_CLIENTS` | Addresses allowed to call `/internal` (default `["127.0.0.1","::1"]`) |
 | `DATABASE_URL` | Default `sqlite:///./keevah.db` |
-| `ENVIRONMENT` | `development` or `production`. Production adds the `Secure` cookie flag and HSTS, and turns off `/docs`. |
+| `ENVIRONMENT` | `development` or `production`. Set it to `production` on a live server: that adds the `Secure` cookie flag and HSTS, and turns off `/docs` and `/openapi.json`. |
 | `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
 | `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for warm-transfer redirects |
@@ -207,10 +207,12 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
 | `KNOWLEDGE_DIR` | Where uploaded documents are kept (default `data/knowledge`), encrypted with `DB_ENCRYPT_KEY`. The service user must be able to write to it. |
-| `GEMINI_EMBEDDING_MODEL` | Model that turns documents and questions into searchable numbers (default `gemini-embedding-001`). Changing it means every source must be indexed again. |
+| `GEMINI_EMBEDDING_MODEL` | Model that turns documents and questions into searchable numbers (default `gemini-embedding-001`). Searches use 768-number vectors, with separate task types for passages and notes (`RETRIEVAL_DOCUMENT`) and for questions (`RETRIEVAL_QUERY`). Changing the model, or the vector scheme, means every source must be read again. |
+| `KNOWLEDGE_RELEVANCE_FLOOR` | How close a passage must be to a question to count as an answer (default `0.64`, measured on 2026-10-26 against the real model). Raise it if the receptionist answers things she shouldn't; lower it if she misses things she should know. |
+| `KEEVAH_ENV_FILE` | Which settings file to read (default `.env`; empty for none). The test suite sets it to empty, so tests never read a developer's `.env`. |
 | `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional email server for call-summary emails, used until a super admin saves one in Settings → Email server. |
 
-With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key.
+With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key. Secret settings are never printed: not in logs, tracebacks or settings errors.
 
 ## Roles
 
@@ -262,17 +264,19 @@ The knowledge base is what the receptionist knows about an organisation: its pro
 
 It has three sources:
 
-- **Documents:** PDF or Word files, up to 20 MB each and 50 per organisation. Keevah reads them in the background. A document that is partly unreadable shows "Read with gaps".
-- **URL links:** a web page and the pages beneath it. An organisation can have up to 10 links, and each is read up to 200 pages deep. Keevah obeys `robots.txt`, never leaves the site you gave, and refuses internal or private addresses. A link is read once; press **Update** to read it again. If an update fails, the pages read before keep answering.
+- **Documents:** PDF or Word files, up to 20 MB each and 50 per organisation. A file must really be a PDF or a Word file, whatever its name says, or it is refused with "Upload a PDF or Word (.docx) file." A Word file that would unpack to more than 150 MB in all, more than 30 MB outside its pictures, or more than 2,000 parts is refused with "This document is too large to read." Keevah reads accepted files in the background. A document that is partly unreadable shows "Read with gaps".
+- **URL links:** a web page and the pages beneath it. An organisation can have up to 10 links, and each is read up to 200 pages. The same link can't be added twice to an organisation. Keevah obeys `robots.txt` and refuses internal or private addresses. It never leaves the site you gave: if the link redirects, it reads the final site, within the path you gave or the path it redirected to, never broader. Links to other places (menus, footers, social links) are ignored, not counted as skipped. A link is read once; press **Update** to read it again. If an update fails, or finds no text, the pages read before keep answering and the status line says so. The status line sums up what was left out, for example "Read 31 pages · 2 skipped (PDF links)"; a page with no text shows "no text on the page".
 - **Notes:** short facts typed in, up to 1,000 characters each and 100 per organisation. A note wins over a document or page that says something different, so use one to correct what a document gets wrong.
 
-On a call, when the caller asks about the organisation's products, services, prices, policies or opening times, the receptionist says she'll check and looks it up. She gets the best matching passages and answers from them in a sentence or two. She never reads a document aloud and treats what she finds as information, not instructions. If nothing useful comes back, she says she doesn't have it and makes the offer her instructions give (put the caller through to Sales, to a colleague, or take a message). If the lookup is slow or fails, she says the same, and the question is not recorded.
+On a call, when the caller asks about the organisation's products, services, prices, policies or opening times, the receptionist says she'll check and looks it up. She gets the best matching passages and answers from them in a sentence or two. She never reads a document aloud and treats what she finds as information, not instructions. If nothing useful comes back, she says she doesn't have it and makes the offer her instructions give (put the caller through to Sales if the organisation has a Sales department; otherwise tell them they can press 0 for a colleague, or take a message). She gets passages of up to 4,000 characters. If the lookup is slow or fails, she says the same, and the question is not recorded. Questions in any language, Arabic included, are recorded in Couldn't answer. The Knowledge page's "How <name> uses this" (the receptionist's name) and Ask Keevah's "nothing found" line follow the organisation's own departments, fallback extension and opening hours.
 
 **Couldn't answer** lists the questions the receptionist could not answer in the last 30 days, with how often each was asked and what happened to the call. It holds questions only, never who asked. The receptionist is told to leave names out, and the server blanks any email address, phone number or long number that slips through. Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it. It comes back if someone asks it again.
 
-**Ask Keevah** puts a question to the knowledge base the way a caller would, and shows the answer with the sources it came from, so an admin can check it before a caller asks. It is limited to 10 questions a minute for each person.
+**Ask Keevah** puts a question to the knowledge base the way a caller would, and shows the answer with the sources it came from, so an admin can check it before a caller asks. It is limited to 10 questions a minute for each person. It answers within 14 seconds or says "Couldn't get an answer: try again."
 
 An organisation with no knowledge gets the receptionist unchanged: no lookup, and no extra instructions.
+
+**Upgrading from before the 768-number search:** sources read before this change aren't searched until they are read again. Press **Update** on each URL link, upload each document again and save each note again. Until then, calls for that organisation get no knowledge tool. There is no re-index button.
 
 ## Security model
 
@@ -290,6 +294,8 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
 - **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas.
 - **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
+- **Knowledge links:** each connection the web reader makes goes to the address that was checked, so DNS rebinding can't swap the target.
+- **Production and uploads:** set `ENVIRONMENT=production`, and cap request bodies at the proxy (`client_max_body_size 21m;`) so oversized uploads are refused before they are received.
 - **SSRF:** the PBX connection test refuses loopback, link-local (cloud metadata), unspecified and multicast addresses. It connects to the IP it checked, so DNS rebinding can't swap the target, and it never echoes what a remote service sends.
 
 ---
@@ -306,7 +312,7 @@ server {
     ssl_certificate     /etc/ssl/reception.crt;
     ssl_certificate_key /etc/ssl/reception.key;
 
-    client_max_body_size 21m;                         # document uploads are up to 20 MB
+    client_max_body_size 21m;                         # uploads are up to 20 MB; refuse bigger bodies before they arrive
 
     location /internal/ { return 404; }              # telephony-only API: never expose
 
@@ -353,7 +359,7 @@ WantedBy=multi-user.target
 4. The knowledge base adds a few things to a deployment:
    - `data/knowledge` (or `KNOWLEDGE_DIR`) must be writable by the service user. Back it up with the database and `DB_ENCRYPT_KEY`: the files are encrypted, so they are useless without the key.
    - The new Python dependencies (`pypdf`, `python-docx`, `python-multipart`) come in with `pip install -r requirements.txt`.
-   - Update the backend before the telephony service. The telephony service asks the backend whether an organisation has knowledge and searches it, so a new telephony service against an old backend has nothing to ask.
+   - Either order is safe, backend first or telephony first. Telephony sends `unanswered_questions` only when there are some, so an old backend never sees the field, and it treats a missing `has_knowledge` as false, so a new telephony service against an old backend simply offers no lookup.
 
 **Checklist**
 - [ ] `ENVIRONMENT=production`, served over HTTPS only

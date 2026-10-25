@@ -104,7 +104,7 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
-| Knowledge: add and remove documents, URL links and notes; update a link; dismiss a question; Ask Keevah (audited) | any org | own org | |
+| Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |
 | Audit log | all events | own org's events only | |
 | Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
@@ -208,7 +208,7 @@ Backend:
 - `backend/schemas/knowledge.py` and `backend/routers/knowledge.py`: `GET /api/knowledge`, documents, URL links (add, update, pages), notes, dismissing a question, and `POST /api/knowledge/ask` (10 a minute per person). Admins only; every change is audited, never with note text.
 - `backend/services/knowledge/`: `storage.py` (encrypted files in `KNOWLEDGE_DIR`), `extract.py` (PDF and Word), `crawl.py` (the web reader), `index.py` (chunking, embedding, search), `jobs.py` (background reading), `providers.py` (Gemini), `ask.py` and `questions.py`.
 - `backend/routers/internal.py`: `GET /internal/knowledge/{tenant_id}/search`, and `has_knowledge` in the call's settings. Questions the receptionist couldn't answer travel in the call's ingest payload (`unanswered_questions`).
-- `GEMINI_EMBEDDING_MODEL` and `KNOWLEDGE_DIR` in `backend/config.py`; `pypdf`, `python-docx` and `python-multipart` in `requirements.txt`.
+- `GEMINI_EMBEDDING_MODEL`, `KNOWLEDGE_RELEVANCE_FLOOR` (default 0.64, measured 2026-10-26; changing the model or vector scheme means every source is read again) and `KNOWLEDGE_DIR` in `backend/config.py`; `KEEVAH_ENV_FILE` chooses the settings file (default `.env`, empty for none); `pypdf`, `python-docx` and `python-multipart` in `requirements.txt`.
 
 Telephony: `search_knowledge` in `telephony/gemini_audio_bridge.py` (offered only when the organisation has knowledge), `telephony/call_session.py` and `telephony/backend_client.py`.
 
