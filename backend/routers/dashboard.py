@@ -28,6 +28,11 @@ from backend.services.dashboard_stats import (
     build_stats,
     parse_period,
 )
+from backend.services.dashboard_status import (
+    StatusPanel,
+    organisation_status,
+    platform_status,
+)
 from backend.services.live_calls import LiveCallRegistry, registry
 
 router = APIRouter()
@@ -81,7 +86,7 @@ def dashboard(
         visible = True
     else:
         tenants = [user.tenant]
-        visible = bool(getattr(user.tenant, "show_server_status", False))
+        visible = user.tenant.show_server_status
     latest_today = max((local_time.today(local_time.zone(t.time_zone)) for t in tenants),
                        default=local_time.today(local_time.user_zone(user)))
     try:
@@ -94,6 +99,16 @@ def dashboard(
     live = len(registry.active(None if user.role == UserRole.super_admin and tenant_id is None else tenants[0].id))
     return DashboardOut(stats=build_stats(db, tenants, period, local_time.user_zone(user)), board=rows,
                         live_calls=live, server_status_visible=visible)
+
+
+@router.get("/api/dashboard/status", response_model=StatusPanel)
+async def dashboard_server_status(db: Session = Depends(get_db), user: User = Depends(require_role(ALL_ROLES))):
+    """The whole platform for the super admin; an organisation's own view when its switch is on."""
+    if user.role == UserRole.super_admin:
+        return await platform_status(db)
+    if not user.tenant.show_server_status:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Server status isn't shown for your organisation")
+    return await organisation_status(db, user.tenant)
 
 
 @router.get("/api/live-calls")

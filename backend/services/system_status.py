@@ -132,27 +132,42 @@ def check_whisper_dir() -> Check:
 AI_PROBLEM_END_REASONS = ("connect_failed", "bridge_closed")
 
 
-def check_ai_problems(db: Session) -> Check:
+def check_ai_problems(db: Session, tenant_id: int | None = None) -> Check:
+    """Every organisation's calls, or one organisation's (shown to its own staff, so no server paths)."""
     since = utcnow() - timedelta(hours=24)
-    count = db.scalar(select(func.count(CallLog.id)).where(
-        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS)))
+    query = select(func.count(CallLog.id)).where(
+        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS))
+    if tenant_id is not None:
+        query = query.where(CallLog.tenant_id == tenant_id)
+    count = db.scalar(query)
     if not count:
         return Check("ai_problems", "AI problems (24 h)", "ok", "No calls lost the AI in the last 24 hours")
     calls = f"{count} call{'s' if count != 1 else ''}"
+    detail = f"{calls} in the last 24 hours couldn't reach the AI or lost it mid-call"
     return Check("ai_problems", "AI problems (24 h)", "warning",
-                 f"{calls} in the last 24 hours couldn't reach the AI or lost it mid-call; see logs/telephony.log")
+                 detail if tenant_id is not None else f"{detail}; see logs/telephony.log")
 
 
-def check_email(db: Session) -> Check:
-    """Call-summary emails nobody received in the last 24 hours, or recipients waiting on a server that isn't set up."""
+def check_email(db: Session, tenant: Tenant | None = None) -> Check:
+    """Call-summary emails nobody received in the last 24 hours, or recipients waiting on a server that isn't set up.
+    With an organisation: only its own sends, and "not in use" means it has no recipient."""
     from backend.services.email_service import resolve_smtp_config
 
     name, label = "email", "Call summary emails (24 h)"
-    failed = db.scalar(select(func.count(AuditEvent.id)).where(
-        AuditEvent.action == "call_logs.email_failed", AuditEvent.created_at >= utcnow() - timedelta(hours=24)))
+    query = select(func.count(AuditEvent.id)).where(
+        AuditEvent.action == "call_logs.email_failed", AuditEvent.created_at >= utcnow() - timedelta(hours=24))
+    if tenant is not None:
+        query = query.where(AuditEvent.tenant_id == tenant.id)
+    failed = db.scalar(query)
     if failed:
         emails = f"{failed} email{'s' if failed != 1 else ''}"
         return Check(name, label, "warning", f"{emails} couldn't be sent in the last 24 hours; see the audit log")
+    if tenant is not None:
+        if not tenant.notification_email:
+            return Check(name, label, "not_configured", "Not in use: no summary recipient is set")
+        if resolve_smtp_config(db) is None:
+            return Check(name, label, "warning", "A recipient is set, but no email server is set up yet")
+        return Check(name, label, "ok", "None failed in the last 24 hours")
     waiting = db.scalar(select(func.count(Tenant.id)).where(Tenant.notification_email.is_not(None)))
     if not waiting:
         return Check(name, label, "not_configured", "Not in use: no organisation has a summary recipient")

@@ -141,6 +141,7 @@ class TenantUpdate(BaseModel):
     name: Name | None = None
     subdomain: Subdomain | None = None
     is_active: bool | None = None
+    show_server_status: bool | None = None
     pbx_host: Hostname | None = None
     pbx_port: Port | None = None
     ami_username: AmiUser | None = None
@@ -186,7 +187,7 @@ class TenantUpdate(BaseModel):
         return v
 
 
-SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active"})
+SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status"})
 
 
 class TenantOut(BaseModel):
@@ -211,6 +212,7 @@ class TenantOut(BaseModel):
     silence_hangup_seconds: int = 30
     ai_fallback_extension: str
     department_extensions: dict[str, str]
+    show_server_status: bool = False
 
     notification_email: str | None = None
     email_trigger: str = "all"

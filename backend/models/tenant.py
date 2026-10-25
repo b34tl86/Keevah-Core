@@ -36,6 +36,9 @@ class Tenant(Base):
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 
+    # Its admins and viewers see server status on their dashboard (plain states only); set by super admins.
+    show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)
+
     # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     email_trigger: Mapped[str] = mapped_column(String(32), default="all")  # "all" | "action_required"
