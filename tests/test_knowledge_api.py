@@ -474,3 +474,33 @@ def test_a_failed_first_read_that_set_read_at_is_read_afresh_by_an_update(admin_
     assert seen["status"] == "reading" and seen["detail"].startswith("Reading…")
     after = admin_client.get("/api/knowledge").json()["sources"][0]
     assert after["status"] == "ready" and after["pages_read"] == 2
+
+
+# ---- final fix pass A ----------------------------------------------------
+
+
+def _fetcher_of(pages, ctype="text/html"):
+    async def fetch(url, **_):
+        if url in pages:
+            return FetchResult(200, ctype, pages[url], url)
+        return FetchResult(404, "text/html", b"", url)
+
+    return fetch
+
+
+def test_an_update_that_finds_no_text_keeps_what_was_read_before(admin_client, db, tenant, monkeypatch):
+    link = read_link(admin_client)
+    assert link["status"] == "ready" and link["pages_read"] == 2
+    js_only = b"<html><body><script>render()</script></body></html>"
+    monkeypatch.setattr(providers, "fetcher", lambda: _fetcher_of({
+        "http://acme.example/docs": js_only,
+    }))
+    assert admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H).status_code == 202
+    after = admin_client.get("/api/knowledge").json()
+    kept = after["sources"][0]
+    assert kept["status"] == "ready" and kept["is_reading"] is False and kept["read_at"] == link["read_at"]
+    assert kept["status_detail"] == "Couldn't update: couldn't read any page · still using the 2 pages read before"
+    assert kept["pages_read"] == 2 and after["has_knowledge"] is True
+    assert db.query(KnowledgeChunk).filter_by(source_id=link["id"]).count() == 2
+    pages = admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()
+    assert {p["status"] for p in pages} == {"read"} and len(pages) == 2
