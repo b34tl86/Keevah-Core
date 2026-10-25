@@ -10,16 +10,38 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from backend.models import CallLog, CallTally, SystemSetting, Tenant
+from backend.models import CallLog, CallTally, CallTallyBreakdown, SystemSetting, Tenant
 from backend.services import local_time
+from telephony.hours import office_status
 
 BACKFILL_KEY = "call_tally_backfilled"
+BACKFILL_V2_KEY = "call_tally_backfilled_v2"
 
 
 def local_slot(started_at: datetime, tz: ZoneInfo) -> tuple[date, int]:
     """The local date and hour of a stored (naive UTC) timestamp."""
     local = started_at.replace(tzinfo=UTC).astimezone(tz)
     return local.date(), local.hour
+
+
+def is_after_hours(tenant: Tenant, started_at: datetime) -> bool | None:
+    """Whether a stored (naive UTC) time falls outside opening hours; None when no hours are set."""
+    if not tenant.opening_hours:
+        return None
+    return not office_status(tenant.opening_hours, tenant.time_zone, started_at.replace(tzinfo=UTC)).open
+
+
+def department_name(tenant: Tenant, extension: str) -> str:
+    """The department that owns an extension, or "ext NNNN" when none does."""
+    names = {ext: name for name, ext in (tenant.department_extensions or {}).items()}
+    return names.get(extension, f"ext {extension}")
+
+
+def _breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None) -> list[tuple[str, str]]:
+    keys = [("intent", intent or "none")]
+    if extension:
+        keys.append(("department", department_name(tenant, extension)))
+    return keys
 
 
 def _empty(tenant_id: int, slot: tuple[date, int]) -> CallTally:
@@ -43,17 +65,57 @@ def record(db: Session, tenant: Tenant, log: CallLog) -> None:
     outcome = log.disposition.value
     outcomes = {"completed": 0, "transferred": 0, "voicemail": 0, "abandoned": 0, outcome: 1}
     seconds = log.duration_seconds
+    after_hours = 1 if is_after_hours(tenant, log.started_at) else 0
     stmt = insert(CallTally).values(tenant_id=tenant.id, local_date=local_date, hour=hour, calls=1,
-                                    seconds=seconds, **outcomes)
+                                    seconds=seconds, after_hours=after_hours, **outcomes)
     db.execute(stmt.on_conflict_do_update(
         index_elements=["tenant_id", "local_date", "hour"],
         set_={"calls": CallTally.calls + 1, "seconds": CallTally.seconds + seconds,
-              outcome: getattr(CallTally, outcome) + 1},
+              "after_hours": CallTally.after_hours + after_hours, outcome: getattr(CallTally, outcome) + 1},
     ))
+    for kind, key in _breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension):
+        db.execute(insert(CallTallyBreakdown).values(
+            tenant_id=tenant.id, local_date=local_date, kind=kind, key=key, calls=1,
+        ).on_conflict_do_update(
+            index_elements=["tenant_id", "local_date", "kind", "key"],
+            set_={"calls": CallTallyBreakdown.calls + 1},
+        ))
 
 
 def backfill(db: Session) -> int:
-    """Tally every stored call, once (the first start after this feature ships). Returns how many were counted."""
+    """Tally every stored call, once (the first start after this feature ships). Returns how many were counted.
+
+    A second pass, also once, adds after-hours counts and the intent/department breakdowns to those rows.
+    """
+    counted = _backfill_hourly(db)
+    _backfill_v2(db)
+    return counted
+
+
+def _backfill_v2(db: Session) -> None:
+    if db.get(SystemSetting, BACKFILL_V2_KEY) is not None:
+        return
+    for tenant in db.scalars(select(Tenant)):
+        tz = local_time.zone(tenant.time_zone)
+        after_hours: dict[tuple[date, int], int] = {}
+        breakdowns: dict[tuple[date, str, str], int] = {}
+        calls = db.execute(select(CallLog.started_at, CallLog.intent_detected, CallLog.transferred_to_extension)
+                           .where(CallLog.tenant_id == tenant.id))
+        for started_at, intent, extension in calls:
+            slot = local_slot(started_at, tz)
+            if is_after_hours(tenant, started_at):
+                after_hours[slot] = after_hours.get(slot, 0) + 1
+            for kind, key in _breakdown_keys(tenant, intent, extension):
+                breakdowns[(slot[0], kind, key)] = breakdowns.get((slot[0], kind, key), 0) + 1
+        for row in db.scalars(select(CallTally).where(CallTally.tenant_id == tenant.id)):
+            row.after_hours = after_hours.get((row.local_date, row.hour), 0)
+        db.add_all(CallTallyBreakdown(tenant_id=tenant.id, local_date=day, kind=kind, key=key, calls=n)
+                   for (day, kind, key), n in breakdowns.items())
+    db.add(SystemSetting(key=BACKFILL_V2_KEY, value={"done": True}))
+    db.commit()
+
+
+def _backfill_hourly(db: Session) -> int:
     if db.get(SystemSetting, BACKFILL_KEY) is not None:
         return 0
     counted = 0
