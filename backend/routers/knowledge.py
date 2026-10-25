@@ -1,6 +1,7 @@
 import contextlib
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -55,6 +56,7 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 MAX_UPLOAD = 20 * 1024 * 1024
 LIMITS = {"document": 50, "link": 10, "note": 100}
 ASK_LIMIT = "10/minute"
+STALE_AFTER = timedelta(minutes=10)  # a read that has shown no progress for this long was lost (restart, crash)
 NOT_FOUND = "Not found."
 
 
@@ -67,10 +69,12 @@ class Scope:
 
 
 def get_scope(
+    request: Request,
     tenant_id: Annotated[int | None, Query()] = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_role(ADMIN_ROLES)),
 ) -> Scope:
+    request.state.user_id = user.id  # the rate limit on Ask is per person
     if user.role != UserRole.super_admin:
         return Scope(db, user, user.tenant_id)
     if tenant_id is None:
@@ -85,6 +89,11 @@ def _source(scope: Scope, source_id: int, *kinds: str) -> KnowledgeSource:
     if source is None or source.tenant_id != scope.tenant_id or (kinds and source.kind not in kinds):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     return source
+
+
+def _guard_not_reading(source: KnowledgeSource) -> None:
+    if source.is_reading and source.updated_at > utcnow() - STALE_AFTER:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This link is still being read")
 
 
 def _guard_count(scope: Scope, kind: str, plural: str) -> None:
@@ -108,7 +117,7 @@ def _source_out(source: KnowledgeSource, names: dict[int, str]) -> SourceOut:
 
 
 def _note_out(note: KnowledgeSource, names: dict[int, str]) -> NoteOut:
-    return NoteOut(id=note.id, text=note.note_text or "", status=note.status,
+    return NoteOut(id=note.id, text=note.note_text or "", status=note.status, status_detail=note.status_detail,
                    added_by_name=names.get(note.added_by_user_id), created_at=note.created_at,
                    updated_at=note.updated_at)
 
@@ -163,15 +172,17 @@ async def upload_document(request: Request, file: UploadFile, background_tasks: 
     name = Path((file.filename or "").replace("\\", "/")).name
     if Path(name).suffix.lower() not in (".pdf", ".docx"):
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Upload a PDF or Word (.docx) file.")
+    suffix = Path(name).suffix.lower()
+    name = Path(name).stem[:255 - len(suffix)] + suffix  # long names are cut, never their extension
     data = await file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Documents can be up to 20 MB.")
     _guard_count(scope, "document", "documents")
-    source = KnowledgeSource(tenant_id=scope.tenant_id, kind="document", title=name[:255], file_name=name[:255],
-                             bytes=len(data), status="reading", added_by_user_id=scope.user.id)
+    source = KnowledgeSource(tenant_id=scope.tenant_id, kind="document", title=name, file_name=name,
+                             bytes=len(data), status="reading", is_reading=True, added_by_user_id=scope.user.id)
     scope.db.add(source)
     scope.db.flush()
-    storage.save(scope.tenant_id, source.id, name, data)
+    storage.save(scope.tenant_id, source.id, source.file_name, data)
     _audit(scope, "knowledge.document_added", request, "knowledge_source", source.id, {"title": source.title})
     scope.db.commit()
     background_tasks.add_task(index_document_job, source.id, scope.db.get_bind())
@@ -181,6 +192,8 @@ async def upload_document(request: Request, file: UploadFile, background_tasks: 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_source(source_id: int, request: Request, scope: Scope = Depends(get_scope)):
     source = _source(scope, source_id, "document", "link")
+    if source.kind == "link":
+        _guard_not_reading(source)
     action = "knowledge.document_removed" if source.kind == "document" else "knowledge.link_removed"
     details = {"title": source.title} if source.kind == "document" else {"url": source.url}
     _audit(scope, action, request, "knowledge_source", source.id, details)
@@ -200,7 +213,7 @@ def add_link(payload: LinkIn, request: Request, background_tasks: BackgroundTask
     _guard_count(scope, "link", "links")
     shown = payload.url.split("://", 1)[1]
     source = KnowledgeSource(tenant_id=scope.tenant_id, kind="link", title=shown[:255], url=payload.url,
-                             status="reading", added_by_user_id=scope.user.id)
+                             status="reading", is_reading=True, added_by_user_id=scope.user.id)
     scope.db.add(source)
     scope.db.flush()
     _audit(scope, "knowledge.link_added", request, "knowledge_source", source.id, {"url": source.url})
@@ -212,18 +225,28 @@ def add_link(payload: LinkIn, request: Request, background_tasks: BackgroundTask
 @router.post("/links/{source_id}/update", status_code=status.HTTP_202_ACCEPTED)
 def update_link(source_id: int, request: Request, background_tasks: BackgroundTasks, scope: Scope = Depends(get_scope)):
     source = _source(scope, source_id, "link")
-    source.status, source.status_detail = "reading", None
+    _guard_not_reading(source)
+    # A link with content keeps its status (and stays searchable) while it is re-read.
+    if source.read_at is None:
+        source.status, source.status_detail = "reading", None
+    else:
+        source.status_detail = "Updating…"
+    source.is_reading = True
     _audit(scope, "knowledge.link_updated", request, "knowledge_source", source.id, {"url": source.url})
     scope.db.commit()
     background_tasks.add_task(read_link_job, source.id, scope.db.get_bind())
     return {"status": "reading"}
 
 
-async def _save_note(scope: Scope, note: KnowledgeSource, text: str) -> None:
-    note.note_text, note.title, note.status, note.status_detail = text, text[:60], "reading", None
+async def _save_note(scope: Scope, note: KnowledgeSource, text: str,
+                     question: KnowledgeQuestion | None = None) -> None:
+    note.note_text, note.status, note.status_detail = text, "reading", None
     scope.db.commit()
     await index_source(scope.db, note.id, providers.embedder())
     scope.db.refresh(note)
+    if question is not None and note.status in ("ready", "partial"):
+        question.answered_by_source_id = note.id
+        scope.db.commit()
 
 
 @router.post("/notes", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
@@ -234,14 +257,13 @@ async def add_note(payload: NoteIn, request: Request, scope: Scope = Depends(get
         question = scope.db.get(KnowledgeQuestion, payload.question_id)
         if question is None or question.tenant_id != scope.tenant_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
-    note = KnowledgeSource(tenant_id=scope.tenant_id, kind="note", title=payload.text[:60],
+    # The title is fixed: the text is encrypted at rest and must not leak into a plain column.
+    note = KnowledgeSource(tenant_id=scope.tenant_id, kind="note", title="Note",
                            note_text=payload.text, status="reading", added_by_user_id=scope.user.id)
     scope.db.add(note)
     scope.db.flush()
-    if question is not None:
-        question.answered_by_source_id = note.id
     _audit(scope, "knowledge.note_added", request, "knowledge_source", note.id)
-    await _save_note(scope, note, payload.text)
+    await _save_note(scope, note, payload.text, question)
     return _note_out(note, {scope.user.id: scope.user.full_name})
 
 
@@ -274,7 +296,7 @@ def dismiss_question(question_id: int, request: Request, scope: Scope = Depends(
 
 
 @router.post("/ask", response_model=AskOut)
-@limiter.limit(ASK_LIMIT)
+@limiter.limit(ASK_LIMIT, key_func=lambda request: f"user:{getattr(request.state, 'user_id', 'anonymous')}")
 async def ask_keevah(request: Request, payload: AskIn, scope: Scope = Depends(get_scope)):
     try:
         result = await ask.answer(

@@ -60,8 +60,8 @@ def _locator(page: Any) -> str:
     return f"page {page}" if isinstance(page, int) else str(page)
 
 
-def _skipped_detail(skipped: list[str]) -> str:
-    if skipped[0].startswith("http"):
+def _skipped_detail(skipped: list[str], is_link: bool) -> str:
+    if is_link:
         return f"Couldn't read {len(skipped)} page{'' if len(skipped) == 1 else 's'}"
     numbers = [loc.removeprefix("page ") for loc in skipped]
     if len(numbers) == 1:
@@ -79,9 +79,12 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
             if source.kind == "note":
                 pages = [("note", source.note_text or "")]
             else:
-                data = storage.load(storage.path_for(source.tenant_id, source.id, source.file_name or ""))
-                pages = [tuple(p) for p in extract_pages(data, source.file_name or "")]
+                path = storage.path_for(source.tenant_id, source.id, source.file_name or "")
+                # Reading and parsing are blocking work (pypdf is pure Python): keep them off the event loop.
+                data = await asyncio.to_thread(storage.load, path)
+                pages = [tuple(p) for p in await asyncio.to_thread(extract_pages, data, source.file_name or "")]
 
+        is_link = source.kind == "link"
         entries = [(_locator(loc), (text or "").strip()) for loc, text in pages]
         pieces = [(loc, piece) for loc, text in entries for piece in chunk_text(text)]
         skipped = [loc for loc, text in entries if not text]
@@ -102,11 +105,10 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         source.pages_read = len(entries) - len(skipped)
         source.pages_skipped = len(skipped)
         if not pieces:
-            is_link = bool(skipped) and skipped[0].startswith("http")
             source.status = "failed"
             source.status_detail = "Couldn't read any page" if is_link else "Couldn't read any page (images only)"
         elif skipped:
-            source.status, source.status_detail = "partial", _skipped_detail(skipped)
+            source.status, source.status_detail = "partial", _skipped_detail(skipped, is_link)
         else:
             source.status, source.status_detail = "ready", None
         source.read_at = utcnow()
@@ -176,8 +178,11 @@ async def search(db: Session, tenant_id: int, question: str, embedder: Embedder,
 
 
 def has_knowledge(db: Session, tenant_id: int) -> bool:
-    return db.query(KnowledgeSource.id).filter(
-        KnowledgeSource.tenant_id == tenant_id, KnowledgeSource.status.in_(("ready", "partial"))
+    """True when search could find something: the same chunks it looks at, whatever a source's status says."""
+    return db.query(KnowledgeChunk.id).filter(
+        KnowledgeChunk.tenant_id == tenant_id,
+        KnowledgeChunk.embedding_model == settings.gemini_embedding_model,
+        KnowledgeChunk.embedding.is_not(None),
     ).first() is not None
 
 

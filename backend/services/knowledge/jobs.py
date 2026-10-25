@@ -1,79 +1,128 @@
-"""Background work for documents and links. Each job opens its own session: the request's is long closed."""
+"""Background work for documents and links. Each job opens its own session: the request's is long closed.
+
+A link that already has content (`read_at` set) is re-read without leaving `ready`/`partial`: its status
+stays, `is_reading` is true, and progress shows in `status_detail` ("Updating… 3 of about 6 pages"). If the
+re-read fails, the previous pages and chunks stay and the detail says so; `failed` is only for a first read.
+"""
 import logging
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.models import KnowledgePage, KnowledgeSource
 from backend.services.knowledge import providers
-from backend.services.knowledge.crawl import CrawlError, crawl
+from backend.services.knowledge.crawl import CrawlError, CrawlResult, crawl
 from backend.services.knowledge.index import index_source
 
 log = logging.getLogger(__name__)
-COMMIT_EVERY = 3  # calls to on_progress between commits
+
+START_PAGE_PROBLEMS = {
+    "PDF link": "That's a PDF link: upload it as a document",
+    "too large": "That page is too large to read",
+    "not a web page": "That isn't a web page",
+}
+
+
+def _exists(db: Session, source_id: int) -> bool:
+    return db.scalar(select(KnowledgeSource.id).where(KnowledgeSource.id == source_id)) is not None
+
+
+def _finish(db: Session, source_id: int) -> None:
+    """The job is over, whatever happened: the source is no longer being read."""
+    try:
+        db.rollback()
+        db.expire_all()
+        source = db.get(KnowledgeSource, source_id)
+        if source is not None and source.is_reading:
+            source.is_reading = False
+            db.commit()
+    except SQLAlchemyError:
+        db.rollback()  # deleted while we ran: nothing left to update
+
+
+def _fail(db: Session, source_id: int, reason: str) -> None:
+    """A first read becomes failed; a source with earlier content keeps it and says the update failed."""
+    db.rollback()
+    db.expire_all()
+    source = db.get(KnowledgeSource, source_id)
+    if source is None:
+        return
+    if source.read_at is None:
+        source.status, source.status_detail = "failed", reason
+    else:
+        n = source.pages_read
+        source.status_detail = (
+            f"Couldn't update: {reason[:1].lower()}{reason[1:]} · still using the {n} page{'' if n == 1 else 's'} read before")
+    db.commit()
 
 
 async def index_document_job(source_id: int, engine: Any) -> None:
     with Session(engine) as db:
-        await index_source(db, source_id, providers.embedder())
-
-
-def _mark_failed(db: Session, source_id: int, detail: str) -> None:
-    source = db.get(KnowledgeSource, source_id)
-    if source is not None:
-        source.status, source.status_detail = "failed", detail
-        db.commit()
+        try:
+            await index_source(db, source_id, providers.embedder())
+        finally:
+            _finish(db, source_id)
 
 
 async def read_link_job(source_id: int, engine: Any) -> None:
     with Session(engine) as db:
-        source = db.get(KnowledgeSource, source_id)
-        if source is None or not source.url:
-            return
-        url = source.url
-        ticks = 0
-
-        def progress(read: int, discovered: int) -> None:
-            nonlocal ticks
-            current = db.get(KnowledgeSource, source_id)
-            if current is None:
-                return
-            current.pages_read = read
-            current.status_detail = f"Reading… {read} of about {max(discovered, read)} pages"
-            ticks += 1
-            if ticks % COMMIT_EVERY == 0:
-                db.commit()
-
         try:
-            result = await crawl(url, providers.fetcher(), on_progress=progress)
+            await _read_link(db, source_id)
         except CrawlError as exc:
-            db.rollback()
-            _mark_failed(db, source_id, str(exc))
-            return
+            _fail(db, source_id, str(exc))
         except Exception:
             log.exception("Reading link %s failed", source_id)
-            db.rollback()
-            _mark_failed(db, source_id, "Couldn't reach it")
+            _fail(db, source_id, "Couldn't read this link")
+        finally:
+            _finish(db, source_id)
+
+
+async def _read_link(db: Session, source_id: int) -> None:
+    source = db.get(KnowledgeSource, source_id)
+    if source is None or not source.url:
+        return
+    url, updating = source.url, source.read_at is not None
+    verb = "Updating" if updating else "Reading"
+
+    def progress(read: int, discovered: int) -> None:
+        if not _exists(db, source_id):
             return
+        current = db.get(KnowledgeSource, source_id)
+        if not updating:
+            current.pages_read = read
+        current.status_detail = f"{verb}… {read} of about {max(discovered, read)} pages"
         db.commit()
 
-        await index_source(db, source_id, providers.embedder(),
-                           pages=[(p.url, p.text) for p in result.pages])
-        source = db.get(KnowledgeSource, source_id)
-        if source is None:
-            return
-        titles = {p.url: p.title for p in result.pages}
-        for page in db.query(KnowledgePage).filter_by(source_id=source_id):
-            page.title = (titles.get(page.locator) or None)
-            if page.title:
-                page.title = page.title[:255]
-        for skipped_url, reason in result.skipped:
-            db.add(KnowledgePage(source_id=source_id, tenant_id=source.tenant_id, locator=skipped_url[:2048],
-                                 status="skipped", reason=reason[:500]))
-        source.pages_skipped += len(result.skipped)
-        if source.status == "ready":
-            detail = f"Read {source.pages_read} page{'' if source.pages_read == 1 else 's'}"
-            if source.pages_skipped:
-                detail += f" · {source.pages_skipped} skipped"
-            source.status_detail = detail
-        db.commit()
+    result = await crawl(url, providers.fetcher(), on_progress=progress)
+    db.expire_all()
+    if not _exists(db, source_id):
+        return
+    if not result.pages:
+        reason = next((START_PAGE_PROBLEMS[r] for _, r in result.skipped if r in START_PAGE_PROBLEMS), None)
+        raise CrawlError(reason or "Couldn't read any page")
+
+    await index_source(db, source_id, providers.embedder(), pages=[(p.url, p.text) for p in result.pages])
+    db.expire_all()
+    source = db.get(KnowledgeSource, source_id)
+    if source is not None:
+        _record_pages(db, source, result)
+
+
+def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> None:
+    titles = {p.url: p.title for p in result.pages}
+    for page in db.query(KnowledgePage).filter_by(source_id=source.id):
+        page.title = (titles.get(page.locator) or None)
+        if page.title:
+            page.title = page.title[:255]
+    for skipped_url, reason in result.skipped:
+        db.add(KnowledgePage(source_id=source.id, tenant_id=source.tenant_id, locator=skipped_url[:2048],
+                             status="skipped", reason=reason[:500]))
+    source.pages_skipped += len(result.skipped)
+    if source.status == "ready":
+        detail = f"Read {source.pages_read} page{'' if source.pages_read == 1 else 's'}"
+        if source.pages_skipped:
+            detail += f" · {source.pages_skipped} skipped"
+        source.status_detail = detail
+    db.commit()

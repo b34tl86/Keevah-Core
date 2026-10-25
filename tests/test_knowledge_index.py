@@ -185,13 +185,41 @@ async def test_search_ignores_chunks_from_another_embedding_model(db):
     assert await index.search(db, tenant.id, "stainless steel", fake) == []
 
 
-def test_has_knowledge_needs_a_ready_source(db):
+def test_has_knowledge_means_search_would_find_something(db):
     tenant = make_tenant(db)
-    add_source(db, tenant, status="reading")
-    add_source(db, tenant, status="failed")
+    source = add_source(db, tenant, status="reading")
     assert index.has_knowledge(db, tenant.id) is False
-    add_source(db, tenant, status="partial")
+    add_chunk(db, source, "old model", model="some-other-model")
+    assert index.has_knowledge(db, tenant.id) is False
+    add_chunk(db, source, "current model")
     assert index.has_knowledge(db, tenant.id) is True
+    assert index.has_knowledge(db, make_tenant(db, "Other", "other").id) is False
+
+
+async def test_a_link_with_only_empty_pages_is_not_called_images(db):
+    tenant = make_tenant(db)
+    link = add_source(db, tenant, kind="link", url="https://example.com")
+    await index.index_source(db, link.id, fake, pages=[("page one", "")])
+    db.refresh(link)
+    assert link.status_detail == "Couldn't read any page"
+
+
+async def test_documents_are_parsed_off_the_event_loop(db, tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(storage.settings, "knowledge_dir", str(tmp_path))
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="a.docx")
+    storage.save(tenant.id, source.id, "a.docx", b"anything")
+    seen = []
+
+    def spy(data, name):
+        seen.append(threading.current_thread())
+        return [PageText(1, "steel")]
+
+    monkeypatch.setattr(index, "extract_pages", spy)
+    await index.index_source(db, source.id, fake)
+    assert seen and seen[0] is not threading.main_thread()
 
 
 async def test_a_failed_reindex_keeps_no_chunks(db):
