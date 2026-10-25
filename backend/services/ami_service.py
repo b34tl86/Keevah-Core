@@ -67,15 +67,19 @@ class AmiClient:
                 pass
             self._writer = None
 
-    async def action(self, name: str, *, _timeout: float | None = None, **fields: str) -> dict[str, str]:
-        """Send an action and wait for its reply. `_timeout` overrides the client timeout (e.g. a ringing Originate)."""
-        timeout = self.timeout if _timeout is None else _timeout
+    async def _send(self, name: str, fields: dict[str, str]) -> str:
         action_id = f"ng-{next(self._ids)}"
         message = {"Action": name, "ActionID": action_id, **{k: str(v) for k, v in fields.items()}}
         if any(c in k or c in v for k, v in message.items() for c in "\r\n"):
             raise AmiError("AMI header values may not contain line breaks")
         self._writer.write(("".join(f"{k}: {v}\r\n" for k, v in message.items()) + "\r\n").encode())
         await self._writer.drain()
+        return action_id
+
+    async def action(self, name: str, *, _timeout: float | None = None, **fields: str) -> dict[str, str]:
+        """Send an action and wait for its reply. `_timeout` overrides the client timeout (e.g. a ringing Originate)."""
+        timeout = self.timeout if _timeout is None else _timeout
+        action_id = await self._send(name, fields)
 
         while True:
             reply = await asyncio.wait_for(self._read_message(), timeout)
@@ -86,6 +90,27 @@ class AmiClient:
             if reply["Response"].lower() in ("success", "goodbye", "follows"):
                 return reply
             raise AmiError(reply.get("Message", f"{name} failed"))
+
+    async def action_list(self, name: str, *, _timeout: float | None = None, **fields: str) -> list[dict[str, str]]:
+        """Send an action whose reply is an event list (PJSIPShowEndpoint, PJSIPShowRegistrationsOutbound, ...) and
+        return its events, in order, up to the closing one marked "EventList: Complete" (not included). Other
+        actions' events are skipped; a refused action raises AmiError with Asterisk's message."""
+        timeout = self.timeout if _timeout is None else _timeout
+        action_id = await self._send(name, fields)
+        events: list[dict[str, str]] = []
+        while True:
+            message = await asyncio.wait_for(self._read_message(), timeout)
+            if message is None:
+                raise AmiError("AMI connection closed")
+            if message.get("ActionID") != action_id:
+                continue
+            if "Response" in message:
+                if message["Response"].lower() not in ("success", "follows"):
+                    raise AmiError(message.get("Message", f"{name} failed"))
+            elif message.get("EventList", "").lower() != "complete":
+                events.append(message)
+            if message.get("EventList", "").lower() == "complete":
+                return events
 
     async def _read_message(self) -> dict[str, str] | None:
         message: dict[str, str] = {}
