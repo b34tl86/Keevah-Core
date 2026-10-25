@@ -1,10 +1,17 @@
 """Plain text out of uploaded PDF and Word files, one entry per page."""
+import zipfile
 from io import BytesIO
 from pathlib import Path
 from typing import NamedTuple
 
 import docx
 import pypdf
+
+# A Word file is a zip: a small upload can unpack to gigabytes. These are what its directory may declare.
+# (zipfile never unpacks a member past its declared size, so the directory is enough to go on.)
+DOCX_MAX_UNPACKED = 150 * 1024 * 1024  # everything, pictures included
+DOCX_MAX_UNPACKED_TEXT = 30 * 1024 * 1024  # everything outside word/media/
+DOCX_MAX_MEMBERS = 2_000
 
 
 class UnsupportedFile(ValueError):
@@ -13,6 +20,23 @@ class UnsupportedFile(ValueError):
 
 class UnreadableFile(ValueError):
     """The file is corrupt, empty, or not really the type its name says."""
+
+
+class TooLargeUnpacked(UnreadableFile):
+    """A Word file that would unpack to more than we read."""
+
+
+def check_docx(data: bytes) -> None:
+    """Refuse a Word file whose zip directory declares too much, without unpacking anything."""
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError) as exc:
+        raise UnreadableFile("This Word file could not be read") from exc
+    total = sum(m.file_size for m in members)
+    text = sum(m.file_size for m in members if not m.filename.startswith("word/media/"))
+    if len(members) > DOCX_MAX_MEMBERS or total > DOCX_MAX_UNPACKED or text > DOCX_MAX_UNPACKED_TEXT:
+        raise TooLargeUnpacked("This Word file is too large once unpacked")
 
 
 class PageText(NamedTuple):
@@ -39,6 +63,7 @@ def _pdf(data: bytes) -> list[PageText]:
 
 def _docx(data: bytes) -> list[PageText]:
     # Word has no fixed pages, so the whole document is page 1.
+    check_docx(data)
     try:
         document = docx.Document(BytesIO(data))
         lines = [p.text for p in document.paragraphs]

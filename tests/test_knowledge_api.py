@@ -585,3 +585,13 @@ def test_sources_are_embedded_as_documents_and_asks_as_questions(admin_client, m
     assert {"We close on Fridays.", "We close on Fridays at noon."} <= set(embedded["document"])
     assert any("X-200 comes in stainless steel" in t for t in embedded["document"])  # the upload
     assert any("ships in two days" in t for t in embedded["document"])  # the link's second page
+
+
+def test_a_word_zip_bomb_is_refused_at_upload_and_nothing_is_saved(admin_client, db, tmp_path):
+    from tests.test_knowledge_extract import hunters_bomb
+
+    response = upload(admin_client, name="bomb.docx", data=hunters_bomb())
+    assert response.status_code == 413 and response.json()["detail"] == "This document is too large to read."
+    assert db.query(KnowledgeSource).count() == 0
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert upload(admin_client).status_code == 201  # a normal Word file still goes in

@@ -1,3 +1,4 @@
+import functools
 from io import BytesIO
 
 import pytest
@@ -122,3 +123,130 @@ def test_models_cascade_from_the_organisation(db):
     db.commit()
     for model in (KnowledgeSource, KnowledgePage, KnowledgeChunk, KnowledgeQuestion):
         assert db.query(model).count() == 0
+
+
+# ---- final fix pass B ----------------------------------------------------
+
+MB = 1024 * 1024
+
+
+def _docx_bytes(text="Warranty is two years") -> bytes:
+    doc = Document()
+    doc.add_paragraph(text)
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _rezip(base: bytes, replace: dict[str, bytes] | None = None, declare: dict[str, int] | None = None) -> bytes:
+    """A copy of a zip with members replaced or added, and with sizes the central directory claims (declare)."""
+    import zipfile
+
+    replace, declare = replace or {}, declare or {}
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(base)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            dst.writestr(info.filename, replace.pop(info.filename, src.read(info.filename)))
+        for name, data in replace.items():
+            dst.writestr(name, data)
+        for info in dst.infolist():
+            if info.filename in declare:
+                info.file_size = declare[info.filename]  # written to the central directory on close
+    return out.getvalue()
+
+
+@functools.cache
+def hunters_bomb() -> bytes:
+    """Hunter's case: a small .docx whose word/document.xml is 50 MB of zeros once unpacked."""
+    return _rezip(_docx_bytes(), replace={"word/document.xml": b"\0" * (50 * 1000 * 1000)})
+
+
+def test_zipfile_never_unpacks_a_member_past_its_declared_size():
+    """The size check trusts the zip's directory, so this must hold: a member that claims to be small but whose
+    stream inflates far more is stopped at its claimed size (and fails its checksum), never expanded."""
+    import zipfile
+
+    data = _rezip(_docx_bytes(), replace={"word/document.xml": b"\0" * (10 * MB)},
+                  declare={"word/document.xml": 1000})
+    with zipfile.ZipFile(BytesIO(data)) as z:
+        assert z.getinfo("word/document.xml").file_size == 1000
+        got = 0
+        with pytest.raises(zipfile.BadZipFile), z.open("word/document.xml") as member:
+            while chunk := member.read(64 * 1024):
+                got += len(chunk)
+        assert got <= 1000
+    with pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(data, "liar.docx")
+
+
+def test_a_word_file_that_unpacks_too_large_is_refused_before_it_is_read(monkeypatch):
+    bomb = hunters_bomb()
+    assert len(bomb) < 200 * 1024
+    monkeypatch.setattr(extract.docx, "Document", lambda *_: pytest.fail("python-docx must not open it"))
+    with pytest.raises(extract.TooLargeUnpacked):
+        extract.check_docx(bomb)
+    with pytest.raises(extract.TooLargeUnpacked):
+        extract.extract_pages(bomb, "bomb.docx")
+    assert issubclass(extract.TooLargeUnpacked, extract.UnreadableFile)
+
+
+def test_the_word_unpacked_limits_are_150_mb_in_all_30_mb_outside_media_and_2000_members():
+    import zipfile
+
+    base = _rezip(_docx_bytes(), replace={"word/media/image1.png": b"png"})
+    with zipfile.ZipFile(BytesIO(base)) as z:
+        members = z.infolist()
+    total = sum(m.file_size for m in members)
+    outside = sum(m.file_size for m in members if not m.filename.startswith("word/media/"))
+    document = next(m.file_size for m in members if m.filename == "word/document.xml")
+
+    def refused(**kw) -> bool:
+        try:
+            extract.check_docx(_rezip(base, **kw))
+        except extract.TooLargeUnpacked:
+            return True
+        return False
+
+    image = "word/media/image1.png"
+    assert not refused(declare={image: 150 * MB - (total - 3)})  # exactly 150 MB in all
+    assert refused(declare={image: 150 * MB - (total - 3) + 1})
+    assert not refused(declare={"word/document.xml": 30 * MB - (outside - document)})  # exactly 30 MB outside media
+    assert refused(declare={"word/document.xml": 30 * MB - (outside - document) + 1})
+    assert not refused(replace={f"word/extra{i}.xml": b"x" for i in range(2000 - len(members))})  # 2,000 members
+    assert refused(replace={f"word/extra{i}.xml": b"x" for i in range(2001 - len(members))})
+
+
+def test_a_normal_word_file_passes_the_check_and_reads():
+    data = _docx_bytes()
+    extract.check_docx(data)
+    assert [p.text for p in extract.extract_pages(data, "terms.docx")] == ["Warranty is two years"]
+
+
+def _pdf_with_compressed_page(padding: int) -> bytes:
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(300, 300)
+    font = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica")}))
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 10 10 Td (Warranty is two years) Tj ET\n" + b" " * padding)
+    page[NameObject("/Contents")] = writer._add_object(content.flate_encode())
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_a_pdf_page_that_inflates_past_pypdfs_cap_is_refused_not_expanded():
+    import pypdf
+
+    assert pypdf.get_configuration().zlib_maximum_output_length == 75_000_000  # the installed per-stream cap
+    data = _pdf_with_compressed_page(200_000)  # a 1 KB file whose page inflates to about 200 KB
+    assert len(data) < 2048
+    assert [p.text for p in extract.extract_pages(data, "fine.pdf")] == ["Warranty is two years"]
+    with pypdf.apply_configuration(zlib_maximum_output_length=10_000), pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(data, "bomb.pdf")
