@@ -1,0 +1,217 @@
+import hashlib
+import re
+from io import BytesIO
+
+import numpy as np
+from docx import Document
+
+from backend.config import settings
+from backend.models import KnowledgeChunk, KnowledgePage, KnowledgeSource
+from backend.services.knowledge import index, storage
+from backend.services.knowledge.extract import PageText
+from tests.conftest import make_tenant
+
+DIM = 64
+
+
+def vector(text: str) -> list[float]:
+    v = [0.0] * DIM
+    for word in re.findall(r"[a-z]+", text.lower()):
+        v[int(hashlib.md5(word.encode()).hexdigest(), 16) % DIM] += 1.0
+    return v
+
+
+async def fake(texts):
+    return [vector(t) for t in texts]
+
+
+async def broken(texts):
+    raise RuntimeError("embedding service down")
+
+
+def add_source(db, tenant, **kw):
+    kw.setdefault("kind", "note")
+    kw.setdefault("title", "Source")
+    source = KnowledgeSource(tenant_id=tenant.id, **kw)
+    db.add(source)
+    db.commit()
+    return source
+
+
+def add_chunk(db, source, text, locator="page 1", model=None):
+    db.add(KnowledgeChunk(
+        source_id=source.id, tenant_id=source.tenant_id, ordinal=0, text=text, locator=locator,
+        embedding=np.asarray(vector(text), dtype=np.float32).tobytes(),
+        embedding_model=model or settings.gemini_embedding_model,
+    ))
+    db.commit()
+
+
+def test_chunks_respect_target_and_overlap():
+    words = [f"w{i}" for i in range(1000)]
+    chunks = index.chunk_text(" ".join(words))
+    assert len(chunks) == 3
+    first, second = chunks[0].split(), chunks[1].split()
+    assert len(first) == 400
+    assert first[-40:] == second[:40]
+    assert index.chunk_text("   ") == []
+    assert index.chunk_text("just a few words") == ["just a few words"]
+
+
+async def test_indexing_a_document_writes_chunks_and_pages(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage.settings, "knowledge_dir", str(tmp_path))
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", title="Terms", file_name="terms.docx", status="reading")
+    doc = Document()
+    doc.add_paragraph("Warranty is two years")
+    buf = BytesIO()
+    doc.save(buf)
+    storage.save(tenant.id, source.id, "terms.docx", buf.getvalue())
+
+    await index.index_source(db, source.id, fake)
+
+    db.refresh(source)
+    assert source.status == "ready" and source.pages_read == 1 and source.pages_skipped == 0
+    assert source.read_at is not None
+    chunks = db.query(KnowledgeChunk).filter_by(source_id=source.id).all()
+    assert [c.locator for c in chunks] == ["page 1"]
+    assert chunks[0].embedding_model == settings.gemini_embedding_model
+    assert len(np.frombuffer(chunks[0].embedding, dtype=np.float32)) == DIM
+    assert db.query(KnowledgePage).filter_by(source_id=source.id, status="read").count() == 1
+
+
+async def test_image_only_pages_are_reported(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="a.pdf")
+    await index.index_source(db, source.id, fake, pages=[(1, "text about steel"), (2, "")])
+    db.refresh(source)
+    assert source.status == "partial"
+    assert source.status_detail == "Couldn't read page 2 (an image)"
+    assert (source.pages_read, source.pages_skipped) == (1, 1)
+    failed = db.query(KnowledgePage).filter_by(source_id=source.id, status="failed").one()
+    assert failed.locator == "page 2" and failed.reason == "an image"
+
+
+async def test_several_image_pages_are_listed(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="a.pdf")
+    pages = [(1, "a"), (2, ""), (3, "b"), (4, "")]
+    await index.index_source(db, source.id, fake, pages=[PageText(*p) for p in pages])
+    db.refresh(source)
+    assert source.status_detail == "Couldn't read pages 2, 4 (images)"
+
+
+async def test_all_images_is_failed_with_no_chunks(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="a.pdf")
+    await index.index_source(db, source.id, fake, pages=[(1, ""), (2, "")])
+    db.refresh(source)
+    assert source.status == "failed"
+    assert source.status_detail == "Couldn't read any page (images only)"
+    assert db.query(KnowledgeChunk).filter_by(source_id=source.id).count() == 0
+
+
+async def test_an_unreadable_file_is_marked_failed(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage.settings, "knowledge_dir", str(tmp_path))
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="bad.pdf")
+    storage.save(tenant.id, source.id, "bad.pdf", b"%PDF-1.4 garbage")
+    await index.index_source(db, source.id, fake)
+    db.refresh(source)
+    assert source.status == "failed" and source.status_detail == "Couldn't read this file"
+
+
+async def test_a_note_is_one_chunk_and_a_link_uses_its_locators(db):
+    tenant = make_tenant(db)
+    note = add_source(db, tenant, note_text="We close on Fridays")
+    await index.index_source(db, note.id, fake)
+    chunk = db.query(KnowledgeChunk).filter_by(source_id=note.id).one()
+    assert chunk.locator == "note" and chunk.text == "We close on Fridays"
+    db.refresh(note)
+    assert note.status == "ready"
+
+    link = add_source(db, tenant, kind="link", url="https://example.com")
+    await index.index_source(db, link.id, fake, pages=[("https://example.com/a", "Page a text")])
+    assert db.query(KnowledgeChunk).filter_by(source_id=link.id).one().locator == "https://example.com/a"
+
+
+async def test_embedding_is_batched_in_32s(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="a.pdf")
+    sizes = []
+
+    async def spy(texts):
+        sizes.append(len(texts))
+        return await fake(texts)
+
+    pages = [(n, f"word{n} " * 5) for n in range(1, 71)]
+    await index.index_source(db, source.id, spy, pages=pages)
+    assert sizes == [32, 32, 6]
+
+
+async def test_search_returns_notes_first_then_best_matches(db):
+    tenant = make_tenant(db)
+    doc = add_source(db, tenant, kind="document", title="Brochure")
+    note = add_source(db, tenant, title="Steel note")
+    add_chunk(db, doc, "stainless steel finish options", "page 1")
+    add_chunk(db, doc, "stainless steel stainless steel", "page 2")
+    add_chunk(db, note, "we offer stainless on request and other things too", "note")
+    results = await index.search(db, tenant.id, "stainless steel", fake, floor=0.2)
+    assert results[0].kind == "note"
+    assert {r.locator for r in results} == {"note", "page 1", "page 2"}
+    rest = [r.score for r in results[1:]]
+    assert rest == sorted(rest, reverse=True)
+    assert results[0].source_title == "Steel note" and results[0].source_id == note.id
+    assert len(await index.search(db, tenant.id, "stainless steel", fake, k=2, floor=0.2)) == 2
+
+
+async def test_search_returns_nothing_below_the_floor(db):
+    tenant = make_tenant(db)
+    doc = add_source(db, tenant, kind="document")
+    add_chunk(db, doc, "stainless steel finish options")
+    assert await index.search(db, tenant.id, "parking", fake) == []
+
+
+async def test_search_never_crosses_organisations(db):
+    mine, other = make_tenant(db), make_tenant(db, "Other", "other")
+    add_chunk(db, add_source(db, other, title="Theirs"), "stainless steel")
+    assert await index.search(db, mine.id, "stainless steel", fake) == []
+    assert len(await index.search(db, other.id, "stainless steel", fake)) == 1
+
+
+async def test_search_ignores_chunks_from_another_embedding_model(db):
+    tenant = make_tenant(db)
+    add_chunk(db, add_source(db, tenant), "stainless steel", model="old-model")
+    assert await index.search(db, tenant.id, "stainless steel", fake) == []
+
+
+def test_has_knowledge_needs_a_ready_source(db):
+    tenant = make_tenant(db)
+    add_source(db, tenant, status="reading")
+    add_source(db, tenant, status="failed")
+    assert index.has_knowledge(db, tenant.id) is False
+    add_source(db, tenant, status="partial")
+    assert index.has_knowledge(db, tenant.id) is True
+
+
+async def test_a_failed_reindex_keeps_no_chunks(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, note_text="Old and good", status="ready")
+    add_chunk(db, source, "Old and good", "note")
+    await index.index_source(db, source.id, broken)
+    db.refresh(source)
+    assert source.status == "failed"
+    assert db.query(KnowledgeChunk).filter_by(source_id=source.id).count() == 0
+    assert db.query(KnowledgePage).filter_by(source_id=source.id).count() == 0
+
+
+async def test_run_in_background_logs_errors_and_keeps_a_reference(caplog):
+    async def boom():
+        raise RuntimeError("kaboom")
+
+    task = index.run_in_background(boom())
+    assert task in index._background_tasks
+    await __import__("asyncio").wait([task])
+    await __import__("asyncio").sleep(0)
+    assert task not in index._background_tasks
+    assert "kaboom" in caplog.text

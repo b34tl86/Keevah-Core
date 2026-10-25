@@ -52,6 +52,43 @@ def test_docx_paragraphs_join_into_one_page():
     assert [(p.number, p.text) for p in pages] == [(1, "Warranty is two years")]
 
 
+def test_corrupt_pdf_is_unreadable():
+    with pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(b"%PDF-1.4 garbage", "broken.pdf")
+
+
+def test_empty_file_is_unreadable():
+    with pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(b"", "empty.pdf")
+    with pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(b"", "empty.docx")
+
+
+def test_a_zip_that_is_not_a_word_file_is_unreadable():
+    import zipfile
+
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("hello.txt", "hi")
+    with pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(buf.getvalue(), "fake.docx")
+    with pytest.raises(extract.UnreadableFile):
+        extract.extract_pages(b"not a zip at all", "fake.docx")
+
+
+def test_docx_merged_table_cells_appear_once():
+    doc = Document()
+    table = doc.add_table(rows=1, cols=3)
+    merged = table.cell(0, 0).merge(table.cell(0, 1))
+    merged.text = "Delivery within ten days"
+    table.cell(0, 2).text = "Free"
+    buf = BytesIO()
+    doc.save(buf)
+    (page,) = extract.extract_pages(buf.getvalue(), "terms.docx")
+    assert page.text.count("Delivery within ten days") == 1
+    assert "Free" in page.text
+
+
 def test_unsupported_extension_is_refused():
     with pytest.raises(extract.UnsupportedFile):
         extract.extract_pages(b"data", "prices.xlsx")
