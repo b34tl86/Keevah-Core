@@ -28,7 +28,7 @@ from backend.services.knowledge import providers
 from backend.services.knowledge.index import (
     embed_question,
     has_knowledge,
-    search_with_vector,
+    search_in_thread,
 )
 from backend.services.live_calls import registry
 
@@ -94,7 +94,7 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Knowledge search timed out") from None
     if vector is None:
         return {"passages": []}
-    found = search_with_vector(db, tenant_id, vector)
+    found = await search_in_thread(db.get_bind(), tenant_id, vector)
     return {"passages": [{"text": p.text[:2000], "source": p.source_title, "locator": p.locator[:300], "kind": p.kind}
                          for p in found]}
 
