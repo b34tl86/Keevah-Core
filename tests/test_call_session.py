@@ -1187,3 +1187,16 @@ async def test_a_timed_out_search_is_not_recorded_as_unanswered():
     assert bridge.tool_results[0][1]["passages"] == []
     assert bridge.tool_results[0][1]["guidance"].startswith("You don't have this information.")
     assert "unanswered_questions" not in payload
+
+
+async def test_arabic_questions_that_find_nothing_are_kept_once_whatever_the_punctuation():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    for q in ("هل تشحنون إلى عمان؟", "ما هي ساعات العمل", "هل تشحنون إلى عمان"):  # Do you ship to Oman? / hours
+        bridge.tool("search_knowledge", question=q)
+    await asyncio.sleep(0.08)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["unanswered_questions"] == ["هل تشحنون إلى عمان؟", "ما هي ساعات العمل"]
+    assert_valid_ingest(payload)
