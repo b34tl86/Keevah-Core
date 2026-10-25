@@ -104,10 +104,11 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         vectors = await _embed_all(embedder, [piece for _, piece in pieces])
 
         _clear(db, source.id)
+        no_text = "no text on the page" if is_link else "an image"
         for loc, text in entries:
             db.add(KnowledgePage(
                 source_id=source.id, tenant_id=source.tenant_id, locator=loc,
-                status="read" if text else "failed", reason=None if text else "an image",
+                status="read" if text else "failed", reason=None if text else no_text,
             ))
         for ordinal, ((loc, piece), vector) in enumerate(zip(pieces, vectors)):
             db.add(KnowledgeChunk(
