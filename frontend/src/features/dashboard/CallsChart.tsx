@@ -217,7 +217,8 @@ export function CallsChart({ stats, organisations, single, zone }: {
             )}
           </>
         )}
-        <table className={cn("mt-4 w-full text-sm", !showTable && "sr-only")}>
+        {/* Full width only when shown: with sr-only, w-full would win over its 1px and push the page sideways. */}
+        <table className={cn("mt-4 text-sm", showTable ? "w-full" : "sr-only")}>
           <caption className="sr-only">{title}</caption>
           <thead>
             <tr className="text-left text-xs text-muted-foreground">

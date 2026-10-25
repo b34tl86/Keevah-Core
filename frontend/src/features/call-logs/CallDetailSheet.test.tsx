@@ -1,5 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
+import { server } from "@/test/msw";
 import { makeCallLog, makeCallLogDetail, makeMe, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { CallDetailRoute } from "./CallDetailSheet";
@@ -83,6 +85,61 @@ describe("CallDetailRoute", () => {
     expect(within(dialog).queryByRole("heading", { name: "Action items" })).not.toBeInTheDocument();
     expect(within(dialog).getByText("(warm)")).toBeInTheDocument();
     expect(await within(dialog).findByText("Globex")).toBeInTheDocument();
+  });
+
+  it("an admin marks a message as returned, and can undo it", async () => {
+    mockCallLogList();
+    let detail = makeCallLogDetail({ disposition: "voicemail", voicemail_message: "Call me back.", returned_at: null });
+    const sent: string[] = [];
+    server.use(
+      http.get("/api/call-logs/:id", () => HttpResponse.json(detail)),
+      http.post("/api/call-logs/:id/returned", ({ params }) => {
+        sent.push(`POST ${params.id}`);
+        detail = { ...detail, returned_at: "2026-10-25T08:00:00" };
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete("/api/call-logs/:id/returned", ({ params }) => {
+        sent.push(`DELETE ${params.id}`);
+        detail = { ...detail, returned_at: null };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Mark as returned" }));
+    const undo = await within(dialog).findByRole("button", { name: "Undo" });
+    expect(sent).toEqual(["POST 101"]);
+    expect(undo).toHaveAccessibleDescription("Returned");
+    // Focus stays on the control, which now offers the way back.
+    expect(undo).toHaveFocus();
+
+    await user.click(undo);
+    expect(await within(dialog).findByRole("button", { name: "Mark as returned" })).toHaveFocus();
+    expect(sent).toEqual(["POST 101", "DELETE 101"]);
+  });
+
+  it("only messages have the control, and viewers see the state without it", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ disposition: "voicemail", returned_at: "2026-10-25T08:00:00" }));
+    const { unmount } = renderCallLogs("/call-logs/101", makeMe("viewer"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Returned")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    unmount();
+
+    mockCallLogDetail(makeCallLogDetail({ disposition: "voicemail", returned_at: null }));
+    const viewer = renderCallLogs("/call-logs/101", makeMe("viewer"));
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(screen.queryByRole("button", { name: "Mark as returned" })).not.toBeInTheDocument();
+    viewer.unmount();
+
+    // A call that left no message has nothing to return.
+    mockCallLogDetail(makeCallLogDetail({ disposition: "completed" }));
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(screen.queryByRole("button", { name: "Mark as returned" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Returned")).not.toBeInTheDocument();
   });
 
   it.each([

@@ -8,12 +8,15 @@ export function useTableControls<T, K extends string>({
   searchText,
   sorters,
   initialSort,
+  firstDirection = "asc",
 }: {
   rows: readonly T[];
   /** Text a row is matched against (lower-cased internally). */
   searchText: (row: T) => string;
   sorters: Record<K, (row: T) => string | number>;
   initialSort: { key: K; direction: SortDirection };
+  /** The direction a column sorts in when first chosen: "asc" for names (A first), "desc" for counts (most first). */
+  firstDirection?: SortDirection;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState(initialSort);
@@ -32,7 +35,9 @@ export function useTableControls<T, K extends string>({
   }, [rows, query, sort, searchText, sorters]);
 
   const toggleSort = (key: K) =>
-    setSort((s) => (s.key === key ? { key, direction: s.direction === "asc" ? "desc" : "asc" } : { key, direction: "asc" }));
+    setSort((s) =>
+      s.key === key ? { key, direction: s.direction === "asc" ? "desc" : "asc" } : { key, direction: firstDirection },
+    );
 
   const ariaSort = (key: K): "ascending" | "descending" | "none" =>
     sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none";

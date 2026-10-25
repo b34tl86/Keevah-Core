@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinkIcon, SearchXIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -11,12 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { dashboardKeys, markReturned } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
-import { isSuper } from "@/lib/roles";
+import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLogDetail, TranscriptEntry } from "@/types/api";
-import { callLogQuery } from "./api";
+import { callLogKeys, callLogQuery } from "./api";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 
 const isCallId = (value: string) => /^\d{1,12}$/.test(value);
@@ -184,8 +185,9 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <DispositionBadge value={call.disposition} />
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
-        <div className="pt-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
           <CopyLinkButton />
+          {call.disposition === "voicemail" && <ReturnedControl call={call} />}
         </div>
       </SheetHeader>
 
@@ -269,6 +271,76 @@ function TranscriptTurn({ turn }: { turn: TranscriptEntry }) {
         <p className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
       </div>
     </li>
+  );
+}
+
+/**
+ * Whether someone has rung the caller back about their message. Admins and super admins mark it, or undo it
+ * (it is reversible, so there is no confirmation); viewers see the state only. Focus stays on the control.
+ */
+function ReturnedControl({ call }: { call: CallLogDetail }) {
+  const user = useUser();
+  const queryClient = useQueryClient();
+  const id = useId();
+  const returned = Boolean(call.returned_at);
+  const control = useRef<HTMLButtonElement>(null);
+  const keepFocus = useRef(false);
+  const toggle = useMutation({
+    mutationFn: (next: boolean) => markReturned(call.id, next),
+    onSuccess: async () => {
+      keepFocus.current = true;
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      // Pending until this call (and the messages list) have refreshed, so the button can't be pressed twice.
+      await queryClient.invalidateQueries({ queryKey: callLogKeys.all });
+    },
+  });
+  // The button swaps when the call comes back changed; put focus on the new one.
+  useEffect(() => {
+    if (!keepFocus.current) return;
+    keepFocus.current = false;
+    control.current?.focus();
+  }, [returned]);
+
+  const canChange = isAdmin(user.role);
+  if (returned) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-sm">
+        <span className="inline-flex items-center gap-1 font-medium text-tone-success-fg">
+          <span id={`${id}-state`}>Returned</span>
+          <span aria-hidden="true">✓</span>
+        </span>
+        {canChange && (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground">·</span>
+            <Button
+              ref={control}
+              type="button"
+              variant="link"
+              size="sm"
+              className="px-1"
+              aria-describedby={`${id}-state`}
+              disabled={toggle.isPending}
+              onClick={() => toggle.mutate(false)}
+            >
+              Undo
+            </Button>
+          </>
+        )}
+      </span>
+    );
+  }
+  if (!canChange) return null;
+  return (
+    <Button
+      ref={control}
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={toggle.isPending}
+      onClick={() => toggle.mutate(true)}
+    >
+      Mark as returned
+    </Button>
   );
 }
 
