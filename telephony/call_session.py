@@ -136,7 +136,8 @@ def _clean(value, max_len: int) -> str | None:
 
 
 def _question_key(text: str | None) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    """Words only, any script, case-folded: the same question asked twice, punctuated differently, is one."""
+    return " ".join(re.findall(r"\w+", (text or "").casefold()))
 
 
 def build_whisper_text(info: dict, reason: str | None, urgent: bool) -> str:
