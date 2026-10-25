@@ -476,3 +476,82 @@ async def test_an_unresolvable_start_host_says_it_could_not_be_reached():
 
     with pytest.raises(CrawlError, match="Couldn't reach it"):
         await crawl("https://nowhere.example/", make_fetcher({}), resolver=nowhere)
+
+
+# ---- final fix pass A ----------------------------------------------------
+
+
+async def test_a_start_redirect_to_a_broader_root_keeps_the_original_path():
+    site = {  # the fake serves a redirected page's body under the URL asked for
+        "https://acme.ae/products": (
+            200,
+            HTML,
+            page('<a href="/products/x200">x</a><a href="/about">a</a><p>Home</p>'),
+        ),
+        "https://www.acme.ae/products/x200": (200, HTML, page("X200")),
+        "https://www.acme.ae/about": (200, HTML, page("About")),
+    }
+    f = make_fetcher(site, {"https://acme.ae/products": "https://www.acme.ae/"})
+    result = await run("https://acme.ae/products", f)
+    assert [p.url for p in result.pages] == [
+        "https://www.acme.ae/",
+        "https://www.acme.ae/products/x200",
+    ]
+    assert "https://www.acme.ae/about" not in f.calls
+
+
+async def test_a_start_redirect_to_a_locale_path_reads_beneath_it():
+    site = {
+        "https://acme.ae/products": (
+            200,
+            HTML,
+            page(
+                '<a href="/en/products/x200">x</a><a href="/products/y">y</a>'
+                '<a href="/en/about">a</a>'
+            ),
+        ),
+        "https://www.acme.ae/en/products/x200": (200, HTML, page("X200")),
+        "https://www.acme.ae/products/y": (200, HTML, page("Y")),
+        "https://www.acme.ae/en/about": (200, HTML, page("About")),
+    }
+    f = make_fetcher(
+        site, {"https://acme.ae/products": "https://www.acme.ae/en/products"}
+    )
+    result = await run("https://acme.ae/products", f)
+    assert [p.url for p in result.pages] == [
+        "https://www.acme.ae/en/products",
+        "https://www.acme.ae/en/products/x200",
+    ]
+
+
+async def test_a_same_host_start_redirect_reads_beneath_where_it_landed():
+    site = {
+        "https://acme.ae/products": (
+            200,
+            HTML,
+            page('<a href="/about/team">t</a><a href="/products/x200">x</a>'),
+        ),
+        "https://acme.ae/about/team": (200, HTML, page("Team")),
+        "https://acme.ae/products/x200": (200, HTML, page("X200")),
+    }
+    f = make_fetcher(site, {"https://acme.ae/products": "https://acme.ae/about"})
+    result = await run("https://acme.ae/products", f)
+    assert [p.url for p in result.pages] == [
+        "https://acme.ae/about",
+        "https://acme.ae/about/team",
+    ]
+    assert "https://acme.ae/products/x200" not in f.calls
+
+
+async def test_a_same_host_start_redirect_still_honours_robots_txt():
+    site = {
+        "https://acme.ae/robots.txt": (
+            200,
+            "text/plain",
+            b"User-agent: *\nDisallow: /private\n",
+        ),
+        "https://acme.ae/": (200, HTML, page("secret")),
+    }
+    f = make_fetcher(site, {"https://acme.ae/": "https://acme.ae/private"})
+    with pytest.raises(CrawlError, match="That site asks not to be read"):
+        await run("https://acme.ae/", f)
