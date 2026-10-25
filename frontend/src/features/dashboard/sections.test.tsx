@@ -568,6 +568,9 @@ describe("ByOrganisation", () => {
     expect(head("Messages")).toHaveAttribute("aria-sort", "ascending");
     expect(phoneOrder()).toEqual(order());
     expect(screen.getByText("sorted by messages, fewest first")).toBeInTheDocument();
+
+    await user.click(within(table).getByRole("button", { name: "Handled" }));
+    expect(screen.getByText("sorted by calls handled, most first")).toBeInTheDocument();
   });
 
   it("after hours shows a dash without opening hours", async () => {
@@ -594,11 +597,13 @@ describe("ByOrganisation", () => {
     expect(within(none).getByText("—")).toHaveAttribute("aria-hidden", "true");
     expect(within(none).getByText("No opening hours set")).toHaveClass("sr-only");
 
-    // Busiest after hours first; an organisation without hours goes below one with none after hours.
+    // An organisation without hours has no count to rank, so it goes last whichever way the column sorts.
+    const order = () => within(table).getAllByRole("link").map((l) => l.textContent);
     await user.click(within(table).getByRole("button", { name: "After hours" }));
-    expect(within(table).getAllByRole("link").map((l) => l.textContent)).toEqual([
-      "Acme Corp", "Northwind Dental", "Wayne Trading",
-    ]);
+    expect(order()).toEqual(["Acme Corp", "Northwind Dental", "Wayne Trading"]);
+    await user.click(within(table).getByRole("button", { name: "After hours" }));
+    expect(order()).toEqual(["Northwind Dental", "Acme Corp", "Wayne Trading"]);
+    await user.click(within(table).getByRole("button", { name: "After hours" }));
 
     // Phones: both new figures in the summary line; after hours left out when there are no hours.
     const items = within(screen.getByRole("list", { name: "By organisation" })).getAllByRole("listitem");

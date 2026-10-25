@@ -20,7 +20,7 @@ type SortKey = "calls" | "handled" | "abandoned" | "seconds" | "average_seconds"
 /** The columns that sort, and how the note under the heading reads each way. */
 const SORTS: Record<SortKey, { noun: string; most: string; least: string }> = {
   calls: { noun: "calls", most: "most first", least: "fewest first" },
-  handled: { noun: "handled", most: "most first", least: "fewest first" },
+  handled: { noun: "calls handled", most: "most first", least: "fewest first" },
   abandoned: { noun: "hung up", most: "most first", least: "fewest first" },
   seconds: { noun: "minutes", most: "most first", least: "fewest first" },
   average_seconds: { noun: "average call", most: "longest first", least: "shortest first" },
@@ -29,14 +29,14 @@ const SORTS: Record<SortKey, { noun: string; most: string; least: string }> = {
 };
 
 // Module-level so useTableControls' memo isn't invalidated every render.
-const sorters: Record<SortKey, (r: OrgRow) => number> = {
+const sorters: Record<SortKey, (r: OrgRow) => number | null> = {
   calls: (r) => r.totals.calls,
   handled: (r) => r.totals.handled,
   abandoned: (r) => r.totals.abandoned,
   seconds: (r) => r.totals.seconds,
   average_seconds: (r) => r.totals.average_seconds,
-  // No opening hours: below an organisation that had none after hours.
-  after_hours: (r) => r.after_hours ?? -1,
+  // No opening hours: nothing to rank, so last either way.
+  after_hours: (r) => r.after_hours,
   messages: (r) => r.messages,
 };
 const noSearch = () => "";

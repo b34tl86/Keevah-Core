@@ -24,5 +24,9 @@ export const callLogQuery = (id: number | string) =>
     staleTime: 5 * 60_000, // a finished call doesn't change
   });
 
+/** Marks a message as returned (or, with `returned` false, as waiting again). Admins and super admins. */
+export const markReturned = (id: number, returned: boolean): Promise<void> =>
+  returned ? api.post<void>(`/api/call-logs/${id}/returned`) : api.delete(`/api/call-logs/${id}/returned`);
+
 /** CSV download link for the current filters. Admin+ only (the endpoint enforces it). */
 export const exportUrl = (filters: CallLogFilters) => `/api/call-logs/export${toQueryString({ ...filters })}`;

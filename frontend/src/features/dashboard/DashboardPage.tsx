@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cityOf } from "@/features/board/parts";
 import { callLogKeys } from "@/features/call-logs/api";
 import { pluralize } from "@/lib/format";
-import { isSuper as isSuperRole } from "@/lib/roles";
+import { isAdmin, isSuper as isSuperRole } from "@/lib/roles";
 import type { LiveCall } from "@/types/api";
 import { AlertStrip } from "./AlertStrip";
 import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery } from "./api";
@@ -260,7 +260,7 @@ export function DashboardPage() {
             : (
                 <>
                   <div className={ROW}>
-                    <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={user.role !== "viewer"} />
+                    <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={isAdmin(user.role)} />
                     {data && <WhatCallersWanted intents={data.stats.intents} />}
                   </div>
                   <div className={ROW}>

@@ -147,7 +147,3 @@ export const messagesQuery = (scope: { tenant_id?: number }, limit: number) =>
     queryKey: [...callLogKeys.all, "messages", scope, limit],
     queryFn: ({ signal }) => api.get<MessagePage>("/api/call-logs/messages", { ...scope, limit }, signal),
   });
-
-/** Marks a message as returned (or, with `returned` false, as waiting again). Admins and super admins. */
-export const markReturned = (id: number, returned: boolean): Promise<void> =>
-  returned ? api.post<void>(`/api/call-logs/${id}/returned`) : api.delete(`/api/call-logs/${id}/returned`);

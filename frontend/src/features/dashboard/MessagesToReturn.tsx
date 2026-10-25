@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, PhoneIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useUser } from "@/auth/auth";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { callLogKeys } from "@/features/call-logs/api";
+import { callLogKeys, markReturned } from "@/features/call-logs/api";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn, parseUtc } from "@/lib/format";
-import { dashboardKeys, markReturned, messagesQuery, type Message } from "./api";
+import { dashboardKeys, messagesQuery, type Message } from "./api";
 import { count } from "./figures";
 import { SectionHead } from "./SectionHead";
 
@@ -26,10 +26,14 @@ function whenIn(zone: string, startedAt: string, now: number): string {
   return `${day === dayLineIn(zone, now) ? "today" : day} ${clockIn(zone, at).time}`;
 }
 
-/** The number to ring back, as a `tel:` address (digits, a leading +); null when there is nothing to dial. */
-function dialable(number: string | null): string | null {
-  const digits = number?.replace(/[^\d+*#]/g, "") ?? "";
-  return /\d{3}/.test(digits) ? digits : null;
+/**
+ * The number to ring back as a `tel:` address ("+971 50 412 8890" -> "+971504128890"); null unless the whole
+ * text is one number (digits, spaces, hyphens, brackets, a leading +). Anything else is shown as written.
+ */
+function dialable(number: string): string | null {
+  if (!/^\+?[\d\s()-]+$/.test(number.trim())) return null;
+  const digits = number.replace(/\D/g, "");
+  return digits.length >= 3 ? `${number.trim().startsWith("+") ? "+" : ""}${digits}` : null;
 }
 
 /**
@@ -51,20 +55,29 @@ export function MessagesToReturn({ scope, zone, canMark }: {
   const messages = useQuery(messagesQuery(scope, SHOWN));
   const card = useRef<HTMLDivElement>(null);
   const [announcement, setAnnouncement] = useState("");
+  // Where focus goes once the marked row has left the list: the row that takes its place, or the list itself.
+  const refocus = useRef<{ id: number; index: number } | null>(null);
 
   const mark = useMutation({
     mutationFn: (message: Message) => markReturned(message.id, true),
     onSuccess: async (_, message) => {
-      const index = messages.data?.items.findIndex((m) => m.id === message.id) ?? 0;
+      refocus.current = { id: message.id, index: messages.data?.items.findIndex((m) => m.id === message.id) ?? 0 };
       setAnnouncement(`Message from ${who(message)} marked as returned.`);
       void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
       // Still pending until the list has refreshed, so the row can't be marked twice meanwhile.
       await queryClient.invalidateQueries({ queryKey: callLogKeys.all });
-      // The row has gone: carry on from the one that took its place, or the list itself.
-      const buttons = card.current?.querySelectorAll<HTMLButtonElement>("button[data-mark]");
-      (buttons?.[Math.min(index, buttons.length - 1)] ?? card.current)?.focus();
     },
   });
+
+  const items = messages.data?.items;
+  // After the refreshed list has rendered without the marked row (the row's own button would take focus with it).
+  useEffect(() => {
+    const target = refocus.current;
+    if (!target || !items || items.some((m) => m.id === target.id)) return;
+    refocus.current = null;
+    const buttons = card.current?.querySelectorAll<HTMLButtonElement>("button[data-mark]");
+    (buttons?.[Math.min(target.index, buttons.length - 1)] ?? card.current)?.focus();
+  }, [items]);
 
   const clock = zone ?? user.time_zone ?? "UTC";
   const allLink = `/call-logs?disposition=voicemail${scope.tenant_id ? `&tenant_id=${scope.tenant_id}` : ""}`;
@@ -82,7 +95,14 @@ export function MessagesToReturn({ scope, zone, canMark }: {
       <span role="status" className="sr-only">
         {announcement}
       </span>
-      <div ref={card} tabIndex={-1} className="overflow-hidden rounded-md border bg-card outline-none">
+      {/* A focus target when the last message goes, so focus stays in the list rather than falling to the page. */}
+      <div
+        ref={card}
+        tabIndex={-1}
+        role="group"
+        aria-labelledby={`${id}-title`}
+        className="overflow-hidden rounded-md border bg-card outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
         {messages.isPending ? (
           <div className="space-y-3 p-4" aria-hidden="true">
             {Array.from({ length: 3 }, (_, i) => (
@@ -101,6 +121,7 @@ export function MessagesToReturn({ scope, zone, canMark }: {
               {data!.items.map((m) => {
                 const number = m.callback_number || m.caller_id;
                 const tel = dialable(number);
+                const marking = mark.isPending && mark.variables?.id === m.id;
                 const firstLine = m.voicemail_message?.split("\n").find((line) => line.trim())?.trim();
                 return (
                   <li key={m.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
@@ -118,15 +139,18 @@ export function MessagesToReturn({ scope, zone, canMark }: {
                         <p className="line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">{firstLine}</p>
                       )}
                     </div>
-                    {(tel || canMark) && (
+                    {(number || canMark) && (
                       <div className="flex flex-wrap items-center gap-2">
-                        {tel && (
+                        {tel ? (
                           <Button variant="outline" asChild>
                             <a href={`tel:${tel}`} aria-label={`Call ${number}`} className="tabular-nums">
                               <PhoneIcon data-icon="inline-start" aria-hidden="true" />
                               {number}
                             </a>
                           </Button>
+                        ) : (
+                          // Not one number ("ask for Sam, after 5"): what they said, with nothing to dial.
+                          number && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{number}</span>
                         )}
                         {canMark && (
                           <Button
@@ -134,7 +158,8 @@ export function MessagesToReturn({ scope, zone, canMark }: {
                             variant="outline"
                             data-mark=""
                             aria-describedby={`${id}-${m.id}`}
-                            disabled={mark.isPending}
+                            // Only the row being marked: the one that takes its place can take focus.
+                            disabled={marking}
                             onClick={() => mark.mutate(m)}
                           >
                             Mark as returned

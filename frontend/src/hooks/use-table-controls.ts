@@ -13,7 +13,8 @@ export function useTableControls<T, K extends string>({
   rows: readonly T[];
   /** Text a row is matched against (lower-cased internally). */
   searchText: (row: T) => string;
-  sorters: Record<K, (row: T) => string | number>;
+  /** A sorter returns null for a row with nothing to rank; those go last whichever way the column sorts. */
+  sorters: Record<K, (row: T) => string | number | null>;
   initialSort: { key: K; direction: SortDirection };
   /** The direction a column sorts in when first chosen: "asc" for names (A first), "desc" for counts (most first). */
   firstDirection?: SortDirection;
@@ -29,6 +30,7 @@ export function useTableControls<T, K extends string>({
     return filtered.sort((a, b) => {
       const va = value(a);
       const vb = value(b);
+      if (va === null || vb === null) return va === vb ? 0 : va === null ? 1 : -1;
       if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
       return String(va).localeCompare(String(vb), undefined, { sensitivity: "base", numeric: true }) * dir;
     });
