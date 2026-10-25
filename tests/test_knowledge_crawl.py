@@ -518,10 +518,14 @@ async def test_a_start_redirect_to_a_broader_root_keeps_the_original_path():
         "https://acme.ae/products": (
             200,
             HTML,
-            page('<a href="/products/x200">x</a><a href="/about">a</a><p>Home</p>'),
+            page(
+                '<a href="/products/x200">x</a><a href="/about">a</a>'
+                '<a href="/careers">c</a><p>Home</p>'
+            ),
         ),
         "https://www.acme.ae/products/x200": (200, HTML, page("X200")),
         "https://www.acme.ae/about": (200, HTML, page("About")),
+        "https://www.acme.ae/careers": (200, HTML, page("Careers")),
     }
     f = make_fetcher(site, {"https://acme.ae/products": "https://www.acme.ae/"})
     result = await run("https://acme.ae/products", f)
@@ -530,21 +534,22 @@ async def test_a_start_redirect_to_a_broader_root_keeps_the_original_path():
         "https://www.acme.ae/products/x200",
     ]
     assert "https://www.acme.ae/about" not in f.calls
+    assert "https://www.acme.ae/careers" not in f.calls
 
 
-async def test_a_start_redirect_to_a_locale_path_reads_beneath_it():
+async def test_a_start_redirect_to_a_locale_path_reads_beneath_both_paths():
     site = {
         "https://acme.ae/products": (
             200,
             HTML,
             page(
                 '<a href="/en/products/x200">x</a><a href="/products/y">y</a>'
-                '<a href="/en/about">a</a>'
+                '<a href="/about">a</a>'
             ),
         ),
         "https://www.acme.ae/en/products/x200": (200, HTML, page("X200")),
         "https://www.acme.ae/products/y": (200, HTML, page("Y")),
-        "https://www.acme.ae/en/about": (200, HTML, page("About")),
+        "https://www.acme.ae/about": (200, HTML, page("About")),
     }
     f = make_fetcher(
         site, {"https://acme.ae/products": "https://www.acme.ae/en/products"}
@@ -553,26 +558,97 @@ async def test_a_start_redirect_to_a_locale_path_reads_beneath_it():
     assert [p.url for p in result.pages] == [
         "https://www.acme.ae/en/products",
         "https://www.acme.ae/en/products/x200",
+        "https://www.acme.ae/products/y",
     ]
+    assert "https://www.acme.ae/about" not in f.calls
 
 
-async def test_a_same_host_start_redirect_reads_beneath_where_it_landed():
+async def test_a_same_host_start_redirect_reads_beneath_both_paths():
     site = {
         "https://acme.ae/products": (
             200,
             HTML,
-            page('<a href="/about/team">t</a><a href="/products/x200">x</a>'),
+            page(
+                '<a href="/about/team">t</a><a href="/products/x200">x</a>'
+                '<a href="/careers">c</a>'
+            ),
         ),
         "https://acme.ae/about/team": (200, HTML, page("Team")),
         "https://acme.ae/products/x200": (200, HTML, page("X200")),
+        "https://acme.ae/careers": (200, HTML, page("Careers")),
     }
     f = make_fetcher(site, {"https://acme.ae/products": "https://acme.ae/about"})
     result = await run("https://acme.ae/products", f)
     assert [p.url for p in result.pages] == [
         "https://acme.ae/about",
         "https://acme.ae/about/team",
+        "https://acme.ae/products/x200",
     ]
-    assert "https://acme.ae/products/x200" not in f.calls
+    assert "https://acme.ae/careers" not in f.calls
+
+
+async def test_a_root_that_redirects_to_a_home_page_still_reads_the_whole_site():
+    site = {
+        "https://acme.ae/": (
+            200,
+            HTML,
+            page('<a href="/contact">c</a><a href="/products/x">x</a>'),
+        ),
+        "https://acme.ae/contact": (200, HTML, page("Contact")),
+        "https://acme.ae/products/x": (200, HTML, page("X")),
+    }
+    f = make_fetcher(site, {"https://acme.ae/": "https://acme.ae/home"})
+    result = await run("https://acme.ae/", f)
+    assert [p.url for p in result.pages] == [
+        "https://acme.ae/home",
+        "https://acme.ae/contact",
+        "https://acme.ae/products/x",
+    ]
+
+
+async def test_a_root_that_redirects_to_a_locale_still_reads_the_whole_site():
+    site = {
+        "https://acme.ae/": (
+            200,
+            HTML,
+            page('<a href="/en/about">a</a><a href="/contact">c</a>'),
+        ),
+        "https://acme.ae/en/about": (200, HTML, page("About")),
+        "https://acme.ae/contact": (200, HTML, page("Contact")),
+    }
+    f = make_fetcher(site, {"https://acme.ae/": "https://acme.ae/en"})
+    result = await run("https://acme.ae/", f)
+    assert [p.url for p in result.pages] == [
+        "https://acme.ae/en",
+        "https://acme.ae/en/about",
+        "https://acme.ae/contact",
+    ]
+
+
+async def test_a_start_redirect_to_a_sub_page_keeps_its_siblings():
+    site = {
+        "https://acme.ae/products": (
+            200,
+            HTML,
+            page(
+                '<a href="/products/x200">x</a><a href="/products/overview/a">a</a>'
+                '<a href="/about">b</a>'
+            ),
+        ),
+        "https://acme.ae/products/x200": (200, HTML, page("X200")),
+        "https://acme.ae/products/overview/a": (200, HTML, page("A")),
+        "https://acme.ae/about": (200, HTML, page("About")),
+    }
+    f = make_fetcher(
+        site, {"https://acme.ae/products": "https://acme.ae/products/overview"}
+    )
+    result = await run("https://acme.ae/products", f)
+    assert [p.url for p in result.pages] == [
+        "https://acme.ae/products/overview",
+        "https://acme.ae/products/x200",
+        "https://acme.ae/products/overview/a",
+    ]
+    assert "https://acme.ae/about" not in f.calls
 
 
 async def test_a_same_host_start_redirect_still_honours_robots_txt():

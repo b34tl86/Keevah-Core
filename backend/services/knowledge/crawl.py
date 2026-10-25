@@ -293,18 +293,25 @@ def in_scope(start_url: str, candidate: str) -> bool:
     return base == "" or path == base or path.startswith(base + "/")
 
 
-def _rebased_scope(start_url: str, final_url: str) -> str:
-    """The scope after the start link redirected: where it landed, but never broader than what was given.
+def _rebased_scopes(start_url: str, final_url: str) -> list[str]:
+    """The scopes after the start link redirected, all on the final URL's scheme and host.
 
-    The scope takes the final URL's scheme and host. Its path is the final URL's, unless that is an ancestor of
-    the original path (`/products` → `/` keeps `/products`), so a redirect can narrow or move the scope
-    (`/products` → `/en/products`) but never widen it.
+    A link is followed when it is inside either the original scope path or the final URL's, the final one only
+    when it isn't broader than the original (an ancestor of it, `/` included). So `/` → `/home` still reads the
+    whole site, `/products` → `/products/overview` keeps the siblings, `/products` → `/en/products` reads both,
+    and `/products` → `/` reads only `/products`.
     """
     final = urlsplit(final_url)
     original_there = urlunsplit(
         (final.scheme, final.netloc, urlsplit(start_url).path, "", "")
     )
-    return original_there if in_scope(final_url, original_there) else final_url
+    if in_scope(final_url, original_there):  # the final path is the same or broader
+        return [original_there]
+    return [original_there, final_url]
+
+
+def _in_any(scopes: list[str], candidate: str) -> bool:
+    return any(in_scope(scope, candidate) for scope in scopes)
 
 
 def _robots_parser(robots_txt: str) -> RobotFileParser:
@@ -503,19 +510,19 @@ async def crawl(
     result = CrawlResult()
     visited = {start}
     queue: deque[str] = deque([start])
-    state = {"discovered": 1, "scope": start}
+    state = {"discovered": 1, "scopes": [start]}
     parser = await robots_for(start)
     if not parser.can_fetch(USER_AGENT, start):
         raise CrawlError("That site asks not to be read")
 
     def may_follow(next_url: str) -> bool:
-        return in_scope(state["scope"], next_url)
+        return _in_any(state["scopes"], next_url)
 
     async def visit(url: str, is_start: bool) -> None:
         nonlocal parser
         try:
             async with asyncio.timeout(page_timeout):
-                # The start link may redirect anywhere (the scope then moves with it); pages beneath it may not.
+                # The start link may redirect anywhere (the scopes are rebased); pages beneath it may not.
                 fetched = await fetch(url, may_follow=None if is_start else may_follow)
         except TimeoutError:
             if is_start:
@@ -550,12 +557,12 @@ async def crawl(
             return
         if final != url:
             if is_start:
-                state["scope"] = _rebased_scope(url, final)
+                state["scopes"] = _rebased_scopes(url, final)
                 parser = await robots_for(final)
                 if not parser.can_fetch(USER_AGENT, final):
                     raise CrawlError("That site asks not to be read")
                 visited.add(final)
-            elif not in_scope(state["scope"], final):
+            elif not _in_any(state["scopes"], final):
                 return  # moved outside the link: not followed, not counted
             elif final in visited:
                 return
@@ -587,7 +594,7 @@ async def crawl(
             if link in visited:
                 continue
             visited.add(link)
-            if not in_scope(state["scope"], link):
+            if not _in_any(state["scopes"], link):
                 continue  # nav, footer and social links: never followed, not "skipped"
             if not parser.can_fetch(USER_AGENT, link):
                 result.skipped.append((link, "robots.txt"))
