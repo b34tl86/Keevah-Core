@@ -1,13 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeftIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { z } from "zod";
+import { NewPasswordFields } from "@/components/common/NewPasswordFields";
 import { OneTimeCodeField } from "@/components/common/OneTimeCodeField";
-import { isSixDigits, keepFieldFocus } from "@/lib/codes";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,8 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { applyFieldErrors } from "@/features/users/form-errors";
-import { passwordError } from "@/features/users/password";
-import { PasswordChecklist } from "@/components/common/PasswordChecklist";
+import { newPasswordSchema } from "@/features/users/password";
+import { keepFieldFocus, sixDigitCode, stripSpaces } from "@/lib/codes";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { signInApi } from "./api";
 import { AuthHeading, AuthLayout } from "./AuthLayout";
@@ -129,26 +129,7 @@ function EmailStep({ defaultEmail, onSent }: { defaultEmail: string; onSent: (em
   );
 }
 
-const resetSchema = z
-  .object({
-    code: z.string().superRefine((value, ctx) => {
-      const code = value.trim();
-      const problem = !code ? "Enter the code from the email." : isSixDigits(code) ? null : "The code is 6 digits.";
-      if (problem) ctx.addIssue({ code: "custom", message: problem });
-    }),
-    new_password: z.string().superRefine((value, ctx) => {
-      const problem = value ? passwordError(value) : "Enter a new password.";
-      if (problem) ctx.addIssue({ code: "custom", message: problem });
-    }),
-    confirm_password: z.string(),
-  })
-  .superRefine((v, ctx) => {
-    if (!v.confirm_password) {
-      ctx.addIssue({ code: "custom", path: ["confirm_password"], message: "Enter the new password again." });
-    } else if (v.confirm_password !== v.new_password) {
-      ctx.addIssue({ code: "custom", path: ["confirm_password"], message: "The passwords don't match." });
-    }
-  });
+const resetSchema = z.object({ code: sixDigitCode("Enter the code from the email.") }).and(newPasswordSchema);
 type ResetValues = z.infer<typeof resetSchema>;
 const SERVER_FIELDS = ["code", "new_password"] as const;
 
@@ -163,7 +144,6 @@ function ResetStep({
 }) {
   const id = useId();
   const [formError, setFormError] = useState<string | null>(null);
-  const [show, setShow] = useState(false);
   const form = useForm<ResetValues>({
     resolver: zodResolver(resetSchema),
     mode: "onTouched",
@@ -174,15 +154,13 @@ function ResetStep({
 
   const reset = useMutation({
     mutationFn: (v: ResetValues) =>
-      signInApi.confirmPasswordReset({ email, code: v.code.replace(/\s/g, ""), new_password: v.new_password }),
+      signInApi.confirmPasswordReset({ email, code: stripSpaces(v.code), new_password: v.new_password }),
     meta: { handlesErrors: true },
     onSuccess: onChanged,
     onError: (error) => {
-      if (isStatus(error, 400)) {
-        form.setError("code", { type: "server", message: errorMessage(error) });
-        form.setFocus("code");
-      } else if (isStatus(error, 422)) {
-        setFormError(applyFieldErrors(form, (error as ApiError).fieldErrors, SERVER_FIELDS));
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
+        // 400: a wrong or expired code. 422: a new password the server won't take.
+        setFormError(applyFieldErrors(form, error.fieldErrors, SERVER_FIELDS));
       } else {
         setFormError(requestErrorMessage(error));
       }
@@ -201,20 +179,6 @@ function ResetStep({
     setFormError(null);
     reset.mutate(values);
   });
-
-  const toggle = (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      className="absolute top-1/2 right-1 -translate-y-1/2"
-      aria-label={show ? "Hide passwords" : "Show passwords"}
-      aria-pressed={show}
-      onClick={() => setShow((s) => !s)}
-    >
-      {show ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
-    </Button>
-  );
 
   const codeHint = `${id}-code-hint`;
 
@@ -257,38 +221,11 @@ function ResetStep({
           <FieldError id={`${id}-code-error`}>{errors.code?.message}</FieldError>
         </Field>
 
-        <Field data-invalid={!!errors.new_password}>
-          <FieldLabel htmlFor={`${id}-new`}>New password</FieldLabel>
-          <div className="relative">
-            <Input
-              id={`${id}-new`}
-              type={show ? "text" : "password"}
-              autoComplete="new-password"
-              spellCheck={false}
-              className="pr-10"
-              aria-invalid={!!errors.new_password}
-              aria-describedby={`${id}-rules${errors.new_password ? ` ${id}-new-error` : ""}`}
-              {...form.register("new_password")}
-            />
-            {toggle}
-          </div>
-          <PasswordChecklist id={`${id}-rules`} value={newPassword} invalid={!!errors.new_password} />
-          <FieldError id={`${id}-new-error`}>{errors.new_password?.message}</FieldError>
-        </Field>
-
-        <Field data-invalid={!!errors.confirm_password}>
-          <FieldLabel htmlFor={`${id}-confirm`}>Confirm new password</FieldLabel>
-          <Input
-            id={`${id}-confirm`}
-            type={show ? "text" : "password"}
-            autoComplete="new-password"
-            spellCheck={false}
-            aria-invalid={!!errors.confirm_password}
-            aria-describedby={errors.confirm_password ? `${id}-confirm-error` : undefined}
-            {...form.register("confirm_password")}
-          />
-          <FieldError id={`${id}-confirm-error`}>{errors.confirm_password?.message}</FieldError>
-        </Field>
+        <NewPasswordFields
+          value={newPassword}
+          newPassword={{ ...form.register("new_password"), error: errors.new_password?.message }}
+          confirmPassword={{ ...form.register("confirm_password"), error: errors.confirm_password?.message }}
+        />
       </FieldGroup>
       <Button type="submit" size="lg" className="w-full" disabled={reset.isPending}>
         {reset.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}

@@ -44,7 +44,7 @@ from backend.services import (
     verification_codes,
 )
 from backend.services.auth_service import hash_password
-from backend.services.email_service import resolve_smtp_config
+from backend.services.errors import field_error
 from backend.services.security_policy import (
     get_policy,
     require_strong_password,
@@ -53,7 +53,6 @@ from backend.services.security_policy import (
 from backend.services.session_service import public_id
 
 router = APIRouter(tags=["account"])
-NO_STORE = {"Cache-Control": "no-store"}
 
 
 # ------------------------------------------------------------------ profile and email
@@ -61,7 +60,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 @router.put("/auth/profile", response_model=MeResponse)
 def update_profile(body: ProfileUpdate, request: Request, user: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    account_service.update_profile(db, request, user, body.model_dump(exclude_unset=True))
+    account_service.update_profile(db, request, user, body)
     return me_response(user)
 
 
@@ -78,9 +77,7 @@ def request_email_change(request: Request, body: EmailChangeRequest, response: R
 def confirm_email_change(request: Request, body: CodeOnly, response: Response, background: BackgroundTasks,
                          user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     old_email = account_service.confirm_email_change(db, request, response, user, body.code)
-    if config := resolve_smtp_config(db):
-        background.add_task(security_mail.send_notice, config, old_email, "Your Keevah email address was changed",
-                            f"The email address for your Keevah account was changed to {user.email}.")
+    security_mail.notify(db, background, old_email, security_mail.email_changed(user.email))
     return me_response(user)
 
 
@@ -88,7 +85,7 @@ def confirm_email_change(request: Request, body: CodeOnly, response: Response, b
 
 @router.post("/auth/password")
 @limiter.limit(LOGIN_LIMIT)
-def change_password(request: Request, body: ChangePasswordRequest, response: Response,
+def change_password(request: Request, body: ChangePasswordRequest, response: Response, background: BackgroundTasks,
                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Change your own password. Needs the current one, so a borrowed session can't take the account over."""
     account_service.require_current_password(db, request, user, body.current_password, "auth.password_change_failed")
@@ -99,6 +96,7 @@ def change_password(request: Request, body: ChangePasswordRequest, response: Res
     audit_service.record(db, "auth.password_changed", actor=user, request=request, target_type="user",
                          target_id=user.id)
     db.commit()
+    security_mail.notify(db, background, user.email, security_mail.PASSWORD_CHANGED)
     return {"message": "Password changed. Other devices have been signed out."}
 
 
@@ -118,15 +116,21 @@ def _status(db: Session, user: User) -> TwoStepStatusOut:
                             required=requires_two_step(get_policy(db), user))
 
 
+def _wrong_code(db: Session, request: Request, user: User, method: str,
+                message: str = two_step.WRONG_CODE) -> HTTPException:
+    """Counts toward the account lockout, like a wrong code at sign-in. Committed before the caller raises."""
+    audit_service.record(db, "auth.two_step_failed", actor=user, request=request, outcome="failure",
+                         subject=user.email, details={"method": method})
+    db.commit()
+    return field_error("code", message)
+
+
 def _check_second_step(db: Session, request: Request, user: User, body: ConfirmedChange) -> None:
-    """Password and a current code. A wrong code counts toward the account lockout, like at sign-in."""
+    """Password and a current code."""
     account_service.require_current_password(db, request, user, body.current_password, "auth.two_step_change_failed")
     sign_in.refuse_if_locked(db, request, user.email, user)
     if not two_step.verify(db, user, body.method, body.code):
-        audit_service.record(db, "auth.two_step_failed", actor=user, request=request, outcome="failure",
-                             subject=user.email, details={"method": body.method})
-        db.commit()
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right.")
+        raise _wrong_code(db, request, user, body.method)
 
 
 @router.get("/auth/two-step", response_model=TwoStepStatusOut)
@@ -145,32 +149,30 @@ def start_two_step_setup(request: Request, body: PasswordOnly, response: Respons
     except two_step.AlreadyEnrolled:
         raise HTTPException(status.HTTP_409_CONFLICT, "Two-step sign-in is already on.") from None
     db.commit()
-    response.headers.update(NO_STORE)
+    response.headers.update(sign_in.NO_STORE)
     return TwoStepSetupOut(secret=secret, otpauth_uri=uri)
 
 
 @router.post("/auth/two-step/enable", response_model=RecoveryCodesOut)
 @limiter.limit(CODE_LIMIT)
-def enable_two_step(request: Request, body: CodeOnly, response: Response,
+def enable_two_step(request: Request, body: CodeOnly, response: Response, background: BackgroundTasks,
                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     sign_in.refuse_if_locked(db, request, user.email, user)
     codes = two_step.confirm_enrolment(db, user, body.code)
     if codes is None:
-        audit_service.record(db, "auth.two_step_failed", actor=user, request=request, outcome="failure",
-                             subject=user.email, details={"method": two_step.TOTP})
-        db.commit()
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the app and try again.")
+        raise _wrong_code(db, request, user, two_step.TOTP, f"{two_step.WRONG_CODE} Check the app and try again.")
     audit_service.record(db, "auth.two_step_enabled", actor=user, request=request, target_type="user",
                          target_id=user.id)
     sign_in.renew_this_device(db, request, response, user)
     db.commit()
-    response.headers.update(NO_STORE)
+    security_mail.notify(db, background, user.email, security_mail.TWO_STEP_ON)
+    response.headers.update(sign_in.NO_STORE)
     return RecoveryCodesOut(recovery_codes=codes)
 
 
 @router.post("/auth/two-step/disable", response_model=TwoStepStatusOut)
 @limiter.limit(LOGIN_LIMIT)
-def disable_two_step(request: Request, body: ConfirmedChange, response: Response,
+def disable_two_step(request: Request, body: ConfirmedChange, response: Response, background: BackgroundTasks,
                      user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if requires_two_step(get_policy(db), user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Two-step sign-in is required for your role, so it can't be turned off.")
@@ -182,12 +184,13 @@ def disable_two_step(request: Request, body: ConfirmedChange, response: Response
                          target_id=user.id)
     sign_in.renew_this_device(db, request, response, user)
     db.commit()
+    security_mail.notify(db, background, user.email, security_mail.TWO_STEP_OFF)
     return _status(db, user)
 
 
 @router.post("/auth/two-step/recovery-codes", response_model=RecoveryCodesOut)
 @limiter.limit(LOGIN_LIMIT)
-def new_recovery_codes(request: Request, body: ConfirmedChange, response: Response,
+def new_recovery_codes(request: Request, body: ConfirmedChange, response: Response, background: BackgroundTasks,
                        user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not two_step.is_enrolled(db, user):
         raise HTTPException(status.HTTP_409_CONFLICT, "Turn on two-step sign-in first.")
@@ -196,7 +199,8 @@ def new_recovery_codes(request: Request, body: ConfirmedChange, response: Respon
     audit_service.record(db, "auth.recovery_codes_regenerated", actor=user, request=request, target_type="user",
                          target_id=user.id)
     db.commit()
-    response.headers.update(NO_STORE)
+    security_mail.notify(db, background, user.email, security_mail.NEW_RECOVERY_CODES)
+    response.headers.update(sign_in.NO_STORE)
     return RecoveryCodesOut(recovery_codes=codes)
 
 

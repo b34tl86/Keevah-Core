@@ -2,8 +2,11 @@
 import html
 import logging
 
+from fastapi import BackgroundTasks
+from sqlalchemy.orm import Session
+
 from backend.services import email_service
-from backend.services.email_service import SmtpConfig
+from backend.services.email_service import SmtpConfig, resolve_smtp_config
 
 log = logging.getLogger(__name__)
 
@@ -33,3 +36,41 @@ def send_code(config: SmtpConfig, to: str, purpose: str, code: str) -> bool:
 def send_notice(config: SmtpConfig, to: str, subject: str, message: str) -> bool:
     """"Your email address was changed", "Your password was reset" and the like: best effort."""
     return _send(config, to, subject, [message, _FOOTER])
+
+
+PASSWORD_CHANGED = ("Your Keevah password was changed",
+                    "The password for your Keevah account was just changed. Other devices were signed out.")
+PASSWORD_RESET_BY_EMAIL = ("Your Keevah password was reset",
+                           ("The password for your Keevah account was just reset using a code sent to this address. "
+                            "You were signed out everywhere."))
+PASSWORD_RESET_BY_ADMIN = ("Your Keevah password was reset",
+                           "An administrator reset the password for your Keevah account and signed you out everywhere.")
+TWO_STEP_ON = ("Two-step sign-in is on for your Keevah account",
+               ("Two-step sign-in was turned on for your Keevah account. From now on you'll need a code from your "
+                "authenticator app when you sign in."))
+TWO_STEP_OFF = ("Two-step sign-in is off for your Keevah account",
+                "Two-step sign-in was turned off for your Keevah account. Signing in now needs only your password.")
+TWO_STEP_RESET = ("Your Keevah two-step sign-in was reset",
+                  ("Two-step sign-in was turned off for your Keevah account by an administrator, and you were signed "
+                   "out everywhere. If it's required for your role, you'll set it up again at your next sign-in."))
+NEW_RECOVERY_CODES = ("New recovery codes for your Keevah account",
+                      "New recovery codes were made for your Keevah account. The old ones no longer work.")
+
+
+def email_changed(new_email: str) -> tuple[str, str]:
+    """Sent to the old address."""
+    return ("Your Keevah email address was changed",
+            f"The email address for your Keevah account was changed to {new_email}. Other devices were signed out.")
+
+
+def notify(db: Session, background: BackgroundTasks | None, to: str, notice: tuple[str, str]) -> None:
+    """Tell someone about a change to their account's security, when an email server is set up. Sent after the
+    response (or straight away without `background`, as from a server command); a failed send is only logged."""
+    config = resolve_smtp_config(db)
+    if config is None:
+        return
+    subject, message = notice
+    if background is None:
+        send_notice(config, to, subject, message)
+    else:
+        background.add_task(send_notice, config, to, subject, message)

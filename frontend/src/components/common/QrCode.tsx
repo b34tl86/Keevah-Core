@@ -1,9 +1,9 @@
 import qrcode from "qrcode-generator";
 
 /**
- * The otpauth:// link as a QR code for the authenticator app. Its own chunk: import it with React.lazy so
- * the library loads only when someone sets up two-step sign-in. Rendered as an <img> from a data URI
- * (allowed by the CSP), never as injected markup.
+ * The otpauth:// link as a QR code for the authenticator app. Its own chunk: AuthenticatorKey imports it with
+ * React.lazy, so the library loads only when someone sets up two-step sign-in. Rendered as an <img> from a
+ * data URI (allowed by the CSP), never as injected markup.
  */
 export default function QrCode({ value, size = 184 }: { value: string; size?: number }) {
   const qr = qrcode(0, "M");

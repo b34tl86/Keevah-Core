@@ -6,12 +6,13 @@ import logging
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import HTTPException, status
+from fastapi import status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from backend.models import SystemSetting, User, UserRole
 from backend.services.auth_service import validate_password_strength
+from backend.services.errors import field_error
 
 log = logging.getLogger(__name__)
 KEY = "security_policy"
@@ -91,5 +92,4 @@ def require_strong_password(db: Session, password: str, field: str = "password")
     try:
         validate_password_strength(password, policy.password_min_length, policy.password_require_mix)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            [{"loc": ["body", field], "msg": str(exc), "type": "value_error"}]) from None
+        raise field_error(field, str(exc), status.HTTP_422_UNPROCESSABLE_CONTENT) from None

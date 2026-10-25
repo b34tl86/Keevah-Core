@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { server } from "@/test/msw";
+import { fieldError, server } from "@/test/msw";
 import { renderRoutes } from "@/test/render";
 import { ForgotPasswordPage } from "./ForgotPasswordPage";
 
@@ -85,6 +85,28 @@ describe("ForgotPasswordPage", () => {
     expect(sent).toBe(false);
   });
 
+  it("asks for the same password again when the confirmation is left empty", async () => {
+    mockRequest();
+    const { user } = renderRoutes(routes, { path: "/forgot-password", me: null });
+    await requestCode(user);
+    await user.type(screen.getByLabelText("Code from the email"), "123456");
+    await user.type(screen.getByLabelText("New password"), NEW);
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("The passwords don't match.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Confirm new password")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("shows and hides each new password on its own", async () => {
+    mockRequest();
+    const { user } = renderRoutes(routes, { path: "/forgot-password", me: null });
+    await requestCode(user);
+    const toggles = screen.getAllByRole("button", { name: "Show password" });
+    expect(toggles).toHaveLength(2);
+    await user.click(toggles[1]!);
+    expect(screen.getByLabelText("Confirm new password")).toHaveAttribute("type", "text");
+    expect(screen.getByLabelText("New password")).toHaveAttribute("type", "password");
+  });
+
   it("says so when password reset by email isn't set up", async () => {
     server.use(
       http.post("/auth/password-reset/request", () => HttpResponse.json({ detail: NOT_SET_UP }, { status: 503 })),
@@ -113,9 +135,7 @@ describe("ForgotPasswordPage", () => {
   it("shows a wrong or expired code on the code field", async () => {
     mockRequest();
     server.use(
-      http.post("/auth/password-reset/confirm", () =>
-        HttpResponse.json({ detail: "That code is wrong or has expired." }, { status: 400 }),
-      ),
+      http.post("/auth/password-reset/confirm", () => fieldError("code", "That code is wrong or has expired.")),
     );
     const { user, router } = renderRoutes(routes, { path: "/forgot-password", me: null });
     await requestCode(user);
@@ -124,6 +144,7 @@ describe("ForgotPasswordPage", () => {
     const field = screen.getByLabelText("Code from the email");
     expect(field).toHaveAttribute("aria-invalid", "true");
     expect(field).toHaveFocus();
+    expect(screen.queryByText("Please fix the highlighted fields.")).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/forgot-password");
   });
 

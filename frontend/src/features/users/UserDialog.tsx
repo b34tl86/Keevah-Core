@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -8,6 +7,7 @@ import { z } from "zod";
 import { useUser } from "@/auth/auth";
 import { useConfirm } from "@/components/common/confirm";
 import { PasswordChecklist } from "@/components/common/PasswordChecklist";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -116,7 +116,6 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
     password: `${id}-password`,
   };
   const [formError, setFormError] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
 
   // Super admins have no organisation and everyone else needs one, so an existing user can't
   // cross that line (the API answers 422). Only a super admin may grant super admin.
@@ -343,33 +342,17 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
 
         <Field data-invalid={!!errors.password}>
           <FieldLabel htmlFor={ids.password}>{editing ? "New password" : "Password"}</FieldLabel>
-          <div className="relative">
-            <Input
-              id={ids.password}
-              type={showPassword ? "text" : "password"}
-              autoComplete="new-password"
-              spellCheck={false}
-              className="pr-10"
-              aria-invalid={!!errors.password}
-              aria-describedby={describe(
-                editing && `${ids.password}-hint`,
-                showRules && `${ids.password}-rules`,
-                errors.password && `${ids.password}-error`,
-              )}
-              {...form.register("password")}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-1/2 right-1 -translate-y-1/2"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-              aria-pressed={showPassword}
-              onClick={() => setShowPassword((s) => !s)}
-            >
-              {showPassword ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
-            </Button>
-          </div>
+          <PasswordInput
+            id={ids.password}
+            autoComplete="new-password"
+            aria-invalid={!!errors.password}
+            aria-describedby={describe(
+              editing && `${ids.password}-hint`,
+              showRules && `${ids.password}-rules`,
+              errors.password && `${ids.password}-error`,
+            )}
+            {...form.register("password")}
+          />
           {editing && (
             <FieldDescription id={`${ids.password}-hint`}>Leave blank to keep the current password.</FieldDescription>
           )}
@@ -478,7 +461,6 @@ function TwoStepRow({
   );
 }
 
-/** Live password rules. Met/unmet is stated in text and by icon shape, not only by colour. */
 function toCreateBody(values: UserFormValues, withTenant: boolean): UserCreate {
   const body: UserCreate = {
     email: values.email,

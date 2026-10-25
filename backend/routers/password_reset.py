@@ -21,6 +21,7 @@ from backend.services import (
 )
 from backend.services.auth_service import hash_password
 from backend.services.email_service import resolve_smtp_config
+from backend.services.errors import field_error
 from backend.services.security_policy import require_strong_password
 from backend.services.verification_codes import PASSWORD_RESET, CodeError, Cooldown
 
@@ -71,7 +72,7 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
                              subject=body.email, tenant_id=user.tenant_id if user else None,
                              details={"reason": problem.reason})
         db.commit()  # keeps the used-up attempt
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, BAD_CODE) from None
+        raise field_error("code", BAD_CODE) from None
     # A weak password is refused before the code is spent, so it can be tried again with a better one.
     require_strong_password(db, body.new_password, "new_password")
     user.hashed_password = hash_password(body.new_password)
@@ -79,7 +80,5 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
     verification_codes.consume(db, row)
     audit_service.record(db, "auth.password_reset_completed", actor=user, request=request, subject=user.email)
     db.commit()
-    if config := resolve_smtp_config(db):
-        background.add_task(security_mail.send_notice, config, user.email, "Your Keevah password was reset",
-                            "The password for your Keevah account was just reset using a code sent to this address.")
+    security_mail.notify(db, background, user.email, security_mail.PASSWORD_RESET_BY_EMAIL)
     return {"message": "Password changed. Sign in with your new password."}

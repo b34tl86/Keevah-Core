@@ -14,18 +14,19 @@ def reset(db, email: str) -> bool:
     from sqlalchemy import select
 
     from backend.models import User
-    from backend.services import audit_service, session_service, two_step
+    from backend.services import audit_service, security_mail, session_service, two_step
 
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
     if user is None:
         raise LookupError(f"No account uses {email}")
     if not two_step.is_enrolled(db, user):
         return False
-    two_step.reset(db, user)
+    two_step.disable(db, user)
     session_service.revoke_all_sessions(db, user)
     audit_service.record(db, "user.two_step_reset", tenant_id=user.tenant_id, target_type="user", target_id=user.id,
                          details={"email": user.email, "by": "server command"})
     db.commit()
+    security_mail.notify(db, None, user.email, security_mail.TWO_STEP_RESET)
     return True
 
 

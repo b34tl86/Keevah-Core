@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { ME_KEY } from "@/auth/auth";
-import { server } from "@/test/msw";
+import { fieldError, server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
 import type { Me } from "@/types/api";
 import type { ActivityEntry, DeviceSession, TwoStepStatus } from "./api";
@@ -225,7 +225,7 @@ describe("AccountPage", () => {
         http.post("/auth/email/request", () => HttpResponse.json({ status: "code_sent" })),
         http.post("/auth/email/confirm", async ({ request }) => {
           code = ((await request.json()) as { code: string }).code;
-          if (code !== "246810") return HttpResponse.json({ detail: "That code isn't right." }, { status: 400 });
+          if (code !== "246810") return fieldError("code", "That code isn't right.");
           return HttpResponse.json({ ...ME, email: "ada@new.example" });
         }),
       );
@@ -238,10 +238,12 @@ describe("AccountPage", () => {
       const dialog = await screen.findByRole("dialog", { name: "Check your email" });
       expect(dialog).toHaveTextContent("We sent a 6-digit code to ada@new.example. It works for 15 minutes.");
       const field = within(dialog).getByLabelText("Code from the email");
+      expect(field).toHaveFocus();
       await user.type(field, "111111");
       await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
       expect(await within(dialog).findByText("That code isn't right.")).toBeInTheDocument();
       expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(field).toHaveFocus();
 
       await user.clear(field);
       await user.type(field, "246810");
@@ -264,6 +266,7 @@ describe("AccountPage", () => {
       await user.click(within(second).getByRole("button", { name: "Back" }));
       const again = await screen.findByRole("dialog", { name: "Change email address" });
       expect(within(again).getByLabelText("New email address")).toHaveValue("ada@new.example");
+      expect(within(again).getByLabelText("New email address")).toHaveFocus();
       expect(within(again).getByLabelText("Current password")).toHaveValue("");
     });
 
@@ -273,8 +276,8 @@ describe("AccountPage", () => {
         http.post("/auth/email/request", async ({ request }) => {
           const { current_password } = (await request.json()) as { current_password: string };
           return current_password === CURRENT
-            ? HttpResponse.json({ detail: "That email address is already used by another account." }, { status: 409 })
-            : HttpResponse.json({ detail: "Your current password is incorrect" }, { status: 400 });
+            ? fieldError("new_email", "That email address is already used by another account.", 409)
+            : fieldError("current_password", "Your current password is incorrect");
         }),
       );
       const { user } = await renderAccount();
@@ -295,6 +298,22 @@ describe("AccountPage", () => {
       expect(await within(dialog).findByText("Your current password is incorrect")).toBeInTheDocument();
       expect(password).toHaveAttribute("aria-invalid", "true");
       expect(password).toHaveFocus();
+      expect(within(dialog).queryByText("Please fix the highlighted fields.")).not.toBeInTheDocument();
+    });
+
+    it("shows the address you already have on the email field", async () => {
+      mockAccount();
+      server.use(http.post("/auth/email/request", () => fieldError("new_email", "That's already your email address.")));
+      const { user } = await renderAccount();
+      const dialog = await openEmailDialog(user);
+      const email = within(dialog).getByLabelText("New email address");
+      await user.type(email, ME.email);
+      await user.type(within(dialog).getByLabelText("Current password"), CURRENT);
+      await user.click(within(dialog).getByRole("button", { name: "Change email" }));
+      expect(await within(dialog).findByText("That's already your email address.")).toBeInTheDocument();
+      expect(email).toHaveAttribute("aria-invalid", "true");
+      expect(email).toHaveFocus();
+      expect(within(dialog).getByLabelText("Current password")).toHaveAttribute("aria-invalid", "false");
     });
 
     it("shows a failed email in the banner", async () => {
@@ -324,24 +343,44 @@ describe("AccountPage", () => {
         }),
       );
       const { user } = await renderAccount();
+      const section = screen.getByRole("region", { name: "Password" });
+      await user.click(within(section).getAllByRole("button", { name: "Show password" })[0]!);
       await fillPassword(user, CURRENT, NEW);
       expect(await screen.findByText("Password changed. Your other devices have been signed out.")).toBeInTheDocument();
       expect(body).toEqual({ current_password: CURRENT, new_password: NEW });
-      expect(within(screen.getByRole("region", { name: "Password" })).getByLabelText("Current password")).toHaveValue("");
+      const current = within(section).getByLabelText("Current password");
+      expect(current).toHaveValue("");
+      // Hidden again for the next time.
+      expect(current).toHaveAttribute("type", "password");
+      expect(within(section).queryByRole("button", { name: "Hide password" })).not.toBeInTheDocument();
+    });
+
+    it("shows and hides each password on its own", async () => {
+      mockAccount();
+      const { user } = await renderAccount();
+      const section = screen.getByRole("region", { name: "Password" });
+      const toggles = within(section).getAllByRole("button", { name: "Show password" });
+      expect(toggles).toHaveLength(3);
+      await user.click(toggles[1]!);
+      expect(toggles[1]).toHaveAccessibleName("Hide password");
+      expect(toggles[1]).toHaveAttribute("aria-pressed", "true");
+      expect(within(section).getByLabelText("New password")).toHaveAttribute("type", "text");
+      expect(within(section).getByLabelText("Current password")).toHaveAttribute("type", "password");
+      expect(within(section).getByLabelText("Confirm new password")).toHaveAttribute("type", "password");
     });
 
     it("shows a wrong current password on that field", async () => {
       mockAccount();
       server.use(
-        http.post("/auth/password", () => HttpResponse.json({ detail: "Your current password is incorrect" }, { status: 400 })),
+        http.post("/auth/password", () => fieldError("current_password", "Your current password is incorrect")),
       );
       const { user } = await renderAccount();
       await fillPassword(user, "Not-My-Passw0rd!", NEW);
       expect(await screen.findByText("Your current password is incorrect")).toBeInTheDocument();
-      expect(within(screen.getByRole("region", { name: "Password" })).getByLabelText("Current password")).toHaveAttribute(
-        "aria-invalid",
-        "true",
-      );
+      const current = within(screen.getByRole("region", { name: "Password" })).getByLabelText("Current password");
+      expect(current).toHaveAttribute("aria-invalid", "true");
+      expect(current).toHaveFocus();
+      expect(screen.queryByText("Please fix the highlighted fields.")).not.toBeInTheDocument();
     });
 
     it("checks the new password locally before sending anything", async () => {

@@ -1,13 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { z } from "zod";
 import { fetchMe, useAuth } from "@/auth/auth";
-import { FormError } from "@/components/common/states";
 import { useDocumentTitle } from "@/components/common/PageHeader";
+import { PasswordInput } from "@/components/common/PasswordInput";
+import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -57,7 +57,6 @@ export function LoginPage() {
   const [methods, setMethods] = useState<SecondStepMethod[]>([]);
   const [account, setAccount] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
   const focusPasswordOnReturn = useRef(false);
   const expired = params.has("next");
   const options = useQuery(signInOptionsQuery());
@@ -86,7 +85,6 @@ export function LoginPage() {
   /** Back to the password, which the server needs again before another second step. */
   const restart = (message: string | null) => {
     form.setValue("password", "");
-    setShowPassword(false);
     setFormError(message);
     focusPasswordOnReturn.current = true;
     setStep("password");
@@ -95,7 +93,6 @@ export function LoginPage() {
   /** The password has done its job: don't keep it in the hidden form while a later step shows. */
   const leavePasswordStep = (email: string, to: Step) => {
     form.setValue("password", "");
-    setShowPassword(false);
     setAccount(email);
     setStep(to);
   };
@@ -182,28 +179,13 @@ export function LoginPage() {
               </Field>
               <Field data-invalid={!!errors.password}>
                 <FieldLabel htmlFor="password">Password</FieldLabel>
-                <div className="relative">
-                  <Input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    className="pr-10"
-                    aria-invalid={!!errors.password}
-                    aria-describedby={errors.password ? "password-error" : undefined}
-                    {...form.register("password")}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="absolute top-1/2 right-1 -translate-y-1/2"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    aria-pressed={showPassword}
-                    onClick={() => setShowPassword((s) => !s)}
-                  >
-                    {showPassword ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
-                  </Button>
-                </div>
+                <PasswordInput
+                  id="password"
+                  autoComplete="current-password"
+                  aria-invalid={!!errors.password}
+                  aria-describedby={errors.password ? "password-error" : undefined}
+                  {...form.register("password")}
+                />
                 <FieldError id="password-error">{errors.password?.message}</FieldError>
                 {options.data?.password_reset && (
                   <Link

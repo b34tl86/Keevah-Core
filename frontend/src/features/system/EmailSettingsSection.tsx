@@ -1,11 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { EyeIcon, EyeOffIcon, MailCheckIcon } from "lucide-react";
+import { MailCheckIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { useUser } from "@/auth/auth";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { TestResult } from "@/components/common/TestResult";
@@ -85,7 +86,6 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
   const me = useUser();
   const queryClient = useQueryClient();
   const [formError, setFormError] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
 
   const form = useForm<EmailSettingsFormValues>({
     resolver: zodResolver(emailSettingsSchema),
@@ -187,29 +187,15 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
 
             <Field data-invalid={!!errors.smtp_password} className="sm:col-span-2">
               <FieldLabel htmlFor={`${id}-pwd`}>SMTP password</FieldLabel>
-              <div className="relative">
-                <Input
-                  id={`${id}-pwd`}
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  placeholder={saved.has_smtp_password ? "Leave blank to keep saved password" : "Enter SMTP password"}
-                  className="pr-10 text-sm"
-                  aria-invalid={!!errors.smtp_password}
-                  aria-describedby={`${id}-pwd-desc${errors.smtp_password ? ` ${id}-pwd-err` : ""}`}
-                  {...form.register("smtp_password")}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="absolute top-1/2 right-1 -translate-y-1/2"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((s) => !s)}
-                >
-                  {showPassword ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
-                </Button>
-              </div>
+              <PasswordInput
+                id={`${id}-pwd`}
+                autoComplete="new-password"
+                placeholder={saved.has_smtp_password ? "Leave blank to keep saved password" : "Enter SMTP password"}
+                className="text-sm"
+                aria-invalid={!!errors.smtp_password}
+                aria-describedby={`${id}-pwd-desc${errors.smtp_password ? ` ${id}-pwd-err` : ""}`}
+                {...form.register("smtp_password")}
+              />
               <FieldDescription id={`${id}-pwd-desc`}>Stored securely encrypted.</FieldDescription>
               <FieldError id={`${id}-pwd-err`}>{errors.smtp_password?.message}</FieldError>
             </Field>

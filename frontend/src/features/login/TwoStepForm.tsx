@@ -6,7 +6,6 @@ import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { OneTimeCodeField } from "@/components/common/OneTimeCodeField";
-import { isSixDigits, keepFieldFocus } from "@/lib/codes";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,26 +13,16 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import type { SecondStepMethod } from "@/features/account/api";
 import { APP_NAME } from "@/lib/app";
+import { keepFieldFocus, sixDigitCode, stripSpaces } from "@/lib/codes";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { AuthHeading } from "./AuthLayout";
 import { signInApi } from "./api";
 
-const schema = z
-  .object({ method: z.enum(["totp", "recovery_code"]), code: z.string() })
-  .superRefine(({ method, code }, ctx) => {
-    const value = code.trim();
-    const problem =
-      method === "recovery_code"
-        ? value
-          ? null
-          : "Enter one of your recovery codes."
-        : !value
-          ? "Enter the 6-digit code from your app."
-          : isSixDigits(value)
-            ? null
-            : "The code is 6 digits.";
-    if (problem) ctx.addIssue({ code: "custom", path: ["code"], message: problem });
-  });
+// The code's rule depends on where it comes from: the app, or the saved recovery codes.
+const schema = z.discriminatedUnion("method", [
+  z.object({ method: z.literal("totp"), code: sixDigitCode("Enter the 6-digit code from your app.") }),
+  z.object({ method: z.literal("recovery_code"), code: z.string().trim().min(1, "Enter one of your recovery codes.") }),
+]);
 type Values = z.infer<typeof schema>;
 
 const WRONG_CODE = "That code isn't right.";
@@ -78,7 +67,7 @@ export function TwoStepForm({
   const canUseRecovery = methods.includes("recovery_code");
 
   const verify = useMutation({
-    mutationFn: (v: Values) => signInApi.verify({ code: v.code.replace(/\s/g, ""), method: v.method }),
+    mutationFn: (v: Values) => signInApi.verify({ code: stripSpaces(v.code), method: v.method }),
     meta: { handlesErrors: true },
     onSuccess: async ({ recovery_codes_remaining: left }) => {
       if (typeof left === "number") recoveryCodeUsed(left);
