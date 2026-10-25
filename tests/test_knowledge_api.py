@@ -417,3 +417,33 @@ def test_a_question_with_nothing_left_after_redaction_is_not_recorded(db, tenant
     assert questions.record(db, tenant.id, "4471 9982", "completed") is None
     assert questions.record(db, tenant.id, "?!", "completed") is None
     assert db.query(KnowledgeQuestion).count() == 0
+
+
+async def _broken(texts):
+    raise RuntimeError("embedding service down")
+
+
+def test_a_failed_re_embed_keeps_the_old_link_pages(admin_client, db, tenant, monkeypatch):
+    link = read_link(admin_client)
+    monkeypatch.setattr(providers, "embedder", lambda: _broken)
+    admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H)
+    kept = admin_client.get("/api/knowledge").json()["sources"][0]
+    assert kept["status"] == "ready" and kept["is_reading"] is False and kept["read_at"] == link["read_at"]
+    assert kept["status_detail"] == (
+        "Couldn't update: couldn't index the new pages · still using the 2 pages read before")
+    assert db.query(KnowledgeChunk).filter_by(source_id=link["id"]).count() == 2
+    monkeypatch.setattr(providers, "embedder", lambda: fake_embedder)
+    assert admin_client.post("/api/knowledge/ask", json={"question": "X-200 ships"}, headers=H).json()["found"]
+
+
+def test_a_failed_note_edit_keeps_the_old_note(admin_client, db, tenant, monkeypatch):
+    note = admin_client.post("/api/knowledge/notes", json={"text": "The X-200 comes in steel."}, headers=H).json()
+    monkeypatch.setattr(providers, "embedder", lambda: _broken)
+    response = admin_client.put(f"/api/knowledge/notes/{note['id']}", json={"text": "Now only in black."}, headers=H)
+    assert response.status_code == 503 and response.json()["detail"] == "Couldn't save the change: try again."
+    monkeypatch.setattr(providers, "embedder", lambda: fake_embedder)
+    (kept,) = admin_client.get("/api/knowledge").json()["notes"]
+    assert kept["text"] == "The X-200 comes in steel." and kept["status"] == "ready"
+    chunk = db.query(KnowledgeChunk).filter_by(source_id=note["id"]).one()
+    assert chunk.text == "The X-200 comes in steel."
+    assert not db.query(AuditEvent).filter_by(action="knowledge.note_edited").count()

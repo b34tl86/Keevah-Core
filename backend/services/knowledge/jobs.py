@@ -103,7 +103,10 @@ async def _read_link(db: Session, source_id: int) -> None:
         reason = next((START_PAGE_PROBLEMS[r] for _, r in result.skipped if r in START_PAGE_PROBLEMS), None)
         raise CrawlError(reason or "Couldn't read any page")
 
-    await index_source(db, source_id, providers.embedder(), pages=[(p.url, p.text) for p in result.pages])
+    done = await index_source(db, source_id, providers.embedder(), pages=[(p.url, p.text) for p in result.pages],
+                              keep_on_failure=updating)
+    if not done and updating:
+        return
     db.expire_all()
     source = db.get(KnowledgeSource, source_id)
     if source is not None:
