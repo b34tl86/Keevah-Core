@@ -51,6 +51,10 @@ export const routes: RouteObject[] = [
                 path: "reception",
                 lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).SettingsPage }),
               },
+              {
+                path: "knowledge",
+                lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }),
+              },
               { path: "users", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
               {
                 element: <RequireRole roles={SUPER_ADMIN_ONLY} />,

@@ -1,4 +1,4 @@
-// One place for every setting: the organisation's (reception, call handling, email, hours, retention, users),
+// One place for every setting: the organisation's (reception, call handling, email, hours, retention, knowledge, users),
 // the platform's (organisations, email server, AI models, sign-in security) and your own account.
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
@@ -26,6 +26,7 @@ function useGroups(isSuper: boolean): Array<{ label: string; items: Item[] }> {
       label: "Organisation",
       items: [
         { path: "/settings/reception", label: "Reception settings", scoped: true },
+        { path: "/settings/knowledge", label: "Knowledge", scoped: true },
         { path: "/settings/users", label: "Users", scoped: true },
       ],
     },
@@ -156,7 +157,8 @@ function OrganisationPicker({ tenantId, className }: { tenantId: number | null; 
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const list = tenants.data ?? [];
-  const scopedPath = pathname === "/settings/users" ? pathname : "/settings/reception";
+  // Switching organisation keeps you on the page you're on when it is one organisation's.
+  const scopedPath = pathname === "/settings/users" || pathname === "/settings/knowledge" ? pathname : "/settings/reception";
   // Once the plate names the organisation, the menu only offers the others, so the name isn't said twice.
   const options = chosen ? list.filter((t) => t.id !== chosen.id) : list;
   return (
