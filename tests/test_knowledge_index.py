@@ -44,7 +44,7 @@ def add_chunk(db, source, text, locator="page 1", model=None):
     db.add(KnowledgeChunk(
         source_id=source.id, tenant_id=source.tenant_id, ordinal=0, text=text, locator=locator,
         embedding=np.asarray(vector(text), dtype=np.float32).tobytes(),
-        embedding_model=model or settings.gemini_embedding_model,
+        embedding_model=model or index.embedding_tag(),
     ))
     db.commit()
 
@@ -77,7 +77,7 @@ async def test_indexing_a_document_writes_chunks_and_pages(db, tmp_path, monkeyp
     assert source.read_at is not None
     chunks = db.query(KnowledgeChunk).filter_by(source_id=source.id).all()
     assert [c.locator for c in chunks] == ["page 1"]
-    assert chunks[0].embedding_model == settings.gemini_embedding_model
+    assert chunks[0].embedding_model == index.embedding_tag()
     assert len(np.frombuffer(chunks[0].embedding, dtype=np.float32)) == DIM
     assert db.query(KnowledgePage).filter_by(source_id=source.id, status="read").count() == 1
 
@@ -289,10 +289,6 @@ async def test_a_link_page_with_no_text_says_so(db):
 # ---- final fix pass B ----------------------------------------------------
 
 
-def current_tag() -> str:
-    return settings.gemini_embedding_model
-
-
 def _on_event_loop() -> bool:
     try:
         asyncio.get_running_loop()
@@ -307,7 +303,7 @@ def _old_search(db, tenant_id, q, *, k, floor):
         select(KnowledgeChunk, KnowledgeSource)
         .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
         .where(KnowledgeChunk.tenant_id == tenant_id, KnowledgeSource.tenant_id == tenant_id,
-               KnowledgeChunk.embedding_model == current_tag(), KnowledgeChunk.embedding.is_not(None))
+               KnowledgeChunk.embedding_model == index.embedding_tag(), KnowledgeChunk.embedding.is_not(None))
     ).all()
     if not rows:
         return []
@@ -373,3 +369,74 @@ async def test_the_search_scan_runs_off_the_event_loop_in_its_own_session(db, mo
     monkeypatch.setattr(index, "search_with_vector", spy)
     results = await index.search(db, tenant.id, "stainless steel", fake, floor=0.2)
     assert seen == [(False, False)] and len(results) == 1
+
+
+async def test_the_gemini_embedder_asks_for_its_task_type_at_768_dimensions(monkeypatch):
+    from types import SimpleNamespace
+
+    built, calls = [], []
+
+    class Models:
+        async def embed_content(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.5, 0.25]) for _ in kwargs["contents"]])
+
+    class Client:
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+            self.aio = SimpleNamespace(models=Models())
+
+    monkeypatch.setattr(index.genai, "Client", Client)
+    embed = index.gemini_embedder("key", "gemini-embedding-001", "RETRIEVAL_DOCUMENT")
+    assert await embed(["a", "b"]) == [[0.5, 0.25], [0.5, 0.25]]
+    (call,) = calls
+    assert call["model"] == "gemini-embedding-001" and call["contents"] == ["a", "b"]
+    assert call["config"].task_type == "RETRIEVAL_DOCUMENT"
+    assert call["config"].output_dimensionality == 768 == index.EMBED_DIMENSIONS
+    assert built[0]["http_options"].timeout == index.EMBED_TIMEOUT_MS
+    await index.gemini_embedder("key", "gemini-embedding-001", "RETRIEVAL_QUERY")(["q"])
+    assert calls[1]["config"].task_type == "RETRIEVAL_QUERY"
+
+
+def test_documents_and_questions_each_have_one_embedder_per_key_and_model(monkeypatch):
+    from backend.services.knowledge import providers
+
+    built = []
+    monkeypatch.setattr(index, "gemini_embedder", lambda key, model, task: built.append((model, task)) or object())
+    monkeypatch.setattr(providers, "_embedders", {})
+    assert providers.document_embedder() is providers.document_embedder()
+    assert providers.question_embedder() is providers.question_embedder()
+    assert providers.document_embedder() is not providers.question_embedder()
+    model = settings.gemini_embedding_model
+    assert built == [(model, "RETRIEVAL_DOCUMENT"), (model, "RETRIEVAL_QUERY")]
+
+
+async def test_chunks_are_tagged_with_the_model_and_size_that_made_them(db, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_embedding_model", "gemini-embedding-001")
+    assert index.embedding_tag() == "gemini-embedding-001@768"
+    tenant = make_tenant(db)
+    note = add_source(db, tenant, note_text="We close on Fridays")
+    await index.index_source(db, note.id, fake)
+    assert db.query(KnowledgeChunk).filter_by(source_id=note.id).one().embedding_model == "gemini-embedding-001@768"
+
+
+async def test_chunks_from_before_the_768_tag_are_ignored(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant)
+    add_chunk(db, source, "stainless steel", model=settings.gemini_embedding_model)  # the old scheme's tag
+    assert index.has_knowledge(db, tenant.id) is False
+    assert await index.search(db, tenant.id, "stainless steel", fake, floor=0.0) == []
+    q = np.asarray(vector("stainless steel"), dtype=np.float32)
+    assert index.search_with_vector(db, tenant.id, q, floor=0.0) == []
+
+
+async def test_the_floor_comes_from_the_setting(db, monkeypatch):
+    tenant = make_tenant(db)
+    add_chunk(db, add_source(db, tenant, kind="document"), "stainless steel finish options")  # scores about 0.71
+    q = np.asarray(vector("stainless steel"), dtype=np.float32)
+    monkeypatch.setattr(settings, "knowledge_relevance_floor", 0.8)
+    assert await index.search(db, tenant.id, "stainless steel", fake) == []
+    assert index.search_with_vector(db, tenant.id, q) == []
+    monkeypatch.setattr(settings, "knowledge_relevance_floor", 0.6)
+    assert len(await index.search(db, tenant.id, "stainless steel", fake)) == 1
+    assert len(index.search_with_vector(db, tenant.id, q)) == 1

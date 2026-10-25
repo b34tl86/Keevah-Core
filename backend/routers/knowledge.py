@@ -265,7 +265,7 @@ async def _save_note(scope: Scope, note: KnowledgeSource, text: str,
     if not editing:
         note.status, note.status_detail = "reading", None
         scope.db.commit()
-    ok = await index_source(scope.db, note.id, providers.embedder(), keep_on_failure=editing)
+    ok = await index_source(scope.db, note.id, providers.document_embedder(), keep_on_failure=editing)
     if not ok and editing:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't save the change: try again.")
     scope.db.refresh(note)
@@ -325,7 +325,7 @@ def dismiss_question(question_id: int, request: Request, scope: Scope = Depends(
 async def ask_keevah(request: Request, payload: AskIn, scope: Scope = Depends(get_scope)):
     try:
         result = await ask.answer(
-            scope.db, scope.tenant_id, payload.question, providers.embedder(),
+            scope.db, scope.tenant_id, payload.question, providers.question_embedder(),
             providers.answerer(ai_models.get_models(scope.db).summary_model))
     except Exception:
         log.exception("Ask Keevah failed")

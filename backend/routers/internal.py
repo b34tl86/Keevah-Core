@@ -88,7 +88,7 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
         return {"passages": []}
     db.close()  # give the pooled connection back: the embedder can be slow, and others need the pool
     try:
-        vector = await asyncio.wait_for(embed_question(providers.embedder(), q.strip()), SEARCH_EMBED_SECONDS)
+        vector = await asyncio.wait_for(embed_question(providers.question_embedder(), q.strip()), SEARCH_EMBED_SECONDS)
     except TimeoutError:
         log.warning("Knowledge search embedding timed out for tenant %s", tenant_id)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Knowledge search timed out") from None

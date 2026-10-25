@@ -14,6 +14,12 @@ UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
 
 
 @pytest.fixture(autouse=True)
+def _hashing_fake_floor(monkeypatch):
+    """The floor these tests' bag-of-words vectors were written against (the real one is measured on Gemini's)."""
+    monkeypatch.setattr(settings, "knowledge_relevance_floor", 0.35)
+
+
+@pytest.fixture(autouse=True)
 def _clear_registry():
     registry.clear()
     yield
@@ -175,7 +181,7 @@ def test_internal_search_is_scoped_and_guarded(client, db, tenant, monkeypatch):
     from backend.services.knowledge import providers
     from tests.conftest import make_tenant
 
-    monkeypatch.setattr(providers, "embedder", lambda: _fake_embedder)
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
     other = make_tenant(db, name="Other", subdomain="other")
     _note(db, tenant, "The X-200 comes in stainless steel.")
     _note(db, other, "The X-200 secret other price list.")
@@ -218,7 +224,7 @@ def test_internal_search_gives_up_on_a_slow_embedder_and_holds_no_connection(cli
         held.append(out["n"])
         await asyncio.sleep(10)
 
-    monkeypatch.setattr(providers, "embedder", lambda: slow)
+    monkeypatch.setattr(providers, "question_embedder", lambda: slow)
     started = time.monotonic()
     resp = client.get(f"/internal/knowledge/{tenant_id}/search", params={"q": "X-200"}, headers=SECRET)
     assert resp.status_code == 503 and resp.json() == {"detail": "Knowledge search timed out"}
@@ -229,20 +235,11 @@ def test_internal_search_gives_up_on_a_slow_embedder_and_holds_no_connection(cli
 def test_internal_search_caps_passage_size(client, db, tenant, monkeypatch):
     from backend.services.knowledge import providers
 
-    monkeypatch.setattr(providers, "embedder", lambda: _fake_embedder)
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
     _note(db, tenant, "stainless " + "steel " * 1000)
     body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "stainless steel"}, headers=SECRET).json()
     assert len(body["passages"][0]["text"]) <= 2000
 
-
-def test_the_embedder_is_built_once_per_key_and_model(monkeypatch):
-    from backend.services.knowledge import index, providers
-
-    built = []
-    monkeypatch.setattr(index, "gemini_embedder", lambda key, model: built.append((key, model)) or object())
-    providers._embedders.clear()
-    assert providers.embedder() is providers.embedder()
-    assert len(built) == 1
 
 
 # ---- final fix pass B ----------------------------------------------------
@@ -253,7 +250,7 @@ def test_internal_search_scans_off_the_event_loop(client, db, tenant, monkeypatc
 
     from backend.services.knowledge import index, providers
 
-    monkeypatch.setattr(providers, "embedder", lambda: _fake_embedder)
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
     _note(db, tenant, "The X-200 comes in stainless steel.")
     seen = []
     original = index.search_with_vector
@@ -271,3 +268,23 @@ def test_internal_search_scans_off_the_event_loop(client, db, tenant, monkeypatc
                       headers=SECRET).json()
     assert seen == ["in a thread"]
     assert [p["text"] for p in body["passages"]] == ["The X-200 comes in stainless steel."]
+
+
+def test_a_calls_question_is_embedded_as_a_question(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+
+    asked = []
+
+    async def question_embedder(texts):
+        asked.extend(texts)
+        return await _fake_embedder(texts)
+
+    def no_document_embedder():
+        raise AssertionError("a call's lookup must not embed with the document embedder")
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: question_embedder)
+    monkeypatch.setattr(providers, "document_embedder", no_document_embedder)
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": " X-200 stainless steel "},
+                      headers=SECRET).json()
+    assert asked == ["X-200 stainless steel"] and len(body["passages"]) == 1

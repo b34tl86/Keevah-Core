@@ -22,13 +22,23 @@ log = logging.getLogger(__name__)
 Embedder = Callable[[list[str]], Awaitable[list[list[float]]]]
 BATCH_SIZE = 32
 EMBED_TIMEOUT_MS = 10_000  # a stuck call to Gemini must not hold a request open for ever
+EMBED_DIMENSIONS = 768
+# Gemini embeds what is searched and what is asked differently; each side must say which it is.
+DOCUMENT_TASK = "RETRIEVAL_DOCUMENT"  # chunks and notes
+QUESTION_TASK = "RETRIEVAL_QUERY"  # a caller's or an admin's question
 
 
-def gemini_embedder(api_key: str, model: str) -> Embedder:
+def embedding_tag() -> str:
+    """What a chunk's vector is comparable with: the model and the size it was made at."""
+    return f"{settings.gemini_embedding_model}@{EMBED_DIMENSIONS}"
+
+
+def gemini_embedder(api_key: str, model: str, task_type: str) -> Embedder:
     client = genai.Client(api_key=api_key, http_options=genai_types.HttpOptions(timeout=EMBED_TIMEOUT_MS))
+    config = genai_types.EmbedContentConfig(task_type=task_type, output_dimensionality=EMBED_DIMENSIONS)
 
     async def embed(texts: list[str]) -> list[list[float]]:
-        response = await client.aio.models.embed_content(model=model, contents=texts)
+        response = await client.aio.models.embed_content(model=model, contents=texts, config=config)
         return [list(e.values) for e in response.embeddings]
 
     return embed
@@ -114,7 +124,7 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
             db.add(KnowledgeChunk(
                 source_id=source.id, tenant_id=source.tenant_id, ordinal=ordinal, text=piece, locator=loc,
                 embedding=np.asarray(vector, dtype=np.float32).tobytes(),
-                embedding_model=settings.gemini_embedding_model,
+                embedding_model=embedding_tag(),
             ))
         source.pages_read = len(entries) - len(skipped)
         source.pages_skipped = len(skipped)
@@ -184,7 +194,7 @@ async def embed_question(embedder: Embedder, question: str) -> np.ndarray | None
 
 
 async def search(db: Session, tenant_id: int, question: str, embedder: Embedder, *,
-                 k: int = 5, floor: float = 0.35) -> list[Passage]:
+                 k: int = 5, floor: float | None = None) -> list[Passage]:
     if not has_knowledge(db, tenant_id):
         return []
     vector = await embed_question(embedder, question)
@@ -194,29 +204,33 @@ async def search(db: Session, tenant_id: int, question: str, embedder: Embedder,
 
 
 async def search_in_thread(bind: Any, tenant_id: int, q: np.ndarray, *, k: int = 5,
-                           floor: float = 0.35) -> list[Passage]:
+                           floor: float | None = None) -> list[Passage]:
     """search_with_vector in a worker thread, with a session of its own: the scan is blocking work (every chunk's
     vector is read and scored), and a live call's lookup must not queue behind it on the event loop."""
     return await asyncio.to_thread(_search_in_own_session, bind, tenant_id, q, k, floor)
 
 
-def _search_in_own_session(bind: Any, tenant_id: int, q: np.ndarray, k: int, floor: float) -> list[Passage]:
+def _search_in_own_session(bind: Any, tenant_id: int, q: np.ndarray, k: int, floor: float | None) -> list[Passage]:
     with Session(bind) as db:
         return search_with_vector(db, tenant_id, q, k=k, floor=floor)
 
 
-def search_with_vector(db: Session, tenant_id: int, q: np.ndarray, *, k: int = 5, floor: float = 0.35) -> list[Passage]:
-    """Up to k passages scoring at least the floor, notes first and each group best first.
+def search_with_vector(db: Session, tenant_id: int, q: np.ndarray, *, k: int = 5,
+                       floor: float | None = None) -> list[Passage]:
+    """Up to k passages scoring at least the floor (the KNOWLEDGE_RELEVANCE_FLOOR setting unless one is given),
+    notes first and each group best first.
 
     Only ids, kinds and vectors are read to score; text (encrypted) is loaded and decrypted for the chosen few.
     """
+    if floor is None:
+        floor = settings.knowledge_relevance_floor
     rows = db.execute(
         select(KnowledgeChunk.id, KnowledgeSource.kind, KnowledgeChunk.embedding)
         .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
         .where(
             KnowledgeChunk.tenant_id == tenant_id,
             KnowledgeSource.tenant_id == tenant_id,
-            KnowledgeChunk.embedding_model == settings.gemini_embedding_model,
+            KnowledgeChunk.embedding_model == embedding_tag(),
             KnowledgeChunk.embedding.is_not(None),
         )
     ).all()
@@ -252,7 +266,7 @@ def has_knowledge(db: Session, tenant_id: int) -> bool:
     """True when search could find something: the same chunks it looks at, whatever a source's status says."""
     return db.query(KnowledgeChunk.id).filter(
         KnowledgeChunk.tenant_id == tenant_id,
-        KnowledgeChunk.embedding_model == settings.gemini_embedding_model,
+        KnowledgeChunk.embedding_model == embedding_tag(),
         KnowledgeChunk.embedding.is_not(None),
     ).first() is not None
 
