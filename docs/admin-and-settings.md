@@ -37,7 +37,7 @@ read-only where useful).
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
-| Notifications | Failed emails in the audit log, on the board and in System health | Per organisation / platform | Added |
+| Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
 | Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
 | Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
 | Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Reception settings → Call handling) |

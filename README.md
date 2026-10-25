@@ -95,7 +95,7 @@ python -m scripts.seed_db
 
 `run.sh` builds the dashboard into `frontend/dist` (`npm ci && npm run build`) whenever it's missing or older than its sources, so the first start takes a minute. To build by hand: `cd frontend && npm ci && npm run build`.
 
-Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is the board of every organisation: its local time, open or closed, today's calls on a 24-hour strip, and what needs attention. Everything you can change is under **Settings**:
+Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is the group dashboard: every organisation's calls, minutes and live calls for the dates you choose, each organisation's local time and whether it's open, server status, and what needs fixing. Everything you can change is under **Settings**:
 
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
 2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
@@ -357,7 +357,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
 | Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
 | Calls are cut off when the telephony service restarts | Update the `[from-<tenant>]` contexts from `extensions.conf.example` (see *Connecting a PBX*). |
-| Call-summary emails don't arrive | The board's "Needs attention" list, System health's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check Settings → Email server and send yourself a test. |
+| Call-summary emails don't arrive | The dashboard's "Things to look at" list (under Server status), System health's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check Settings → Email server and send yourself a test. |
 | "Forgot password?" isn't on the sign-in page | It needs an email server: set one in Settings → Email server. |
 | Codes from the authenticator app are refused | The server's clock must be right (codes change every 30 seconds): keep NTP running. The phone's clock matters too. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
