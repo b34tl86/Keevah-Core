@@ -30,3 +30,12 @@ def keyed_digest(*parts: object) -> str:
     from a leaked database in seconds; without the key they can't. Tied to DB_ENCRYPT_KEY, like the secrets."""
     message = "\x1f".join(str(p) for p in parts).encode()
     return hmac.new(_digest_key(), message, hashlib.sha256).hexdigest()
+
+
+def encrypt_bytes(data: bytes) -> bytes:
+    """For uploaded files; same key as the text helpers."""
+    return _fernet().encrypt(data)
+
+
+def decrypt_bytes(token: bytes) -> bytes:
+    return _fernet().decrypt(token)

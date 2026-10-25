@@ -17,3 +17,7 @@ tzdata>=2024.1
 numpy>=2.1
 # stdlib audioop was removed in Python 3.13
 audioop-lts>=0.2.1; python_version >= "3.13"
+# knowledge base: reading uploaded PDF and Word files, and the upload form
+pypdf>=5
+python-docx>=1.1
+python-multipart>=0.0.12
