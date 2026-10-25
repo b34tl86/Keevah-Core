@@ -206,6 +206,8 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
+| `KNOWLEDGE_DIR` | Where uploaded documents are kept (default `data/knowledge`), encrypted with `DB_ENCRYPT_KEY`. The service user must be able to write to it. |
+| `GEMINI_EMBEDDING_MODEL` | Model that turns documents and questions into searchable numbers (default `gemini-embedding-001`). Changing it means every source must be indexed again. |
 | `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional email server for call-summary emails, used until a super admin saves one in Settings → Email server. |
 
 With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key.
@@ -227,6 +229,7 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Platform settings: organisations, email server, AI models, sign-in security; System health | ✓ | | |
 | My account: own name, phone, email, password, two-step sign-in, signed-in devices, recent activity | ✓ | ✓ | ✓ |
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | ✓ (own) | |
+| Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ (any) | ✓ (own) | |
 
 ### The dashboard
 
@@ -252,6 +255,24 @@ Each organisation has the same dashboard for itself at `/organisations/<id>`, wh
 It leaves out the table and, unless the super admin switches it on, server status.
 
 Days and hours are each organisation's own, in its time zone. The numbers come from an hourly tally that is kept when data retention deletes old call records. The dates are in the address, so a bookmark or a shared link opens the same view.
+
+### The knowledge base
+
+The knowledge base is what the receptionist knows about an organisation: its products, services, prices, policies and opening times. Admins add it in **Settings → Organisation → Knowledge** (super admins pick the organisation first). Viewers can't see the page.
+
+It has three sources:
+
+- **Documents:** PDF or Word files, up to 20 MB each and 50 per organisation. Keevah reads them in the background. A document that is partly unreadable shows "Read with gaps".
+- **URL links:** a web page and the pages beneath it. An organisation can have up to 10 links, and each is read up to 200 pages deep. Keevah obeys `robots.txt`, never leaves the site you gave, and refuses internal or private addresses. A link is read once; press **Update** to read it again. If an update fails, the pages read before keep answering.
+- **Notes:** short facts typed in, up to 1,000 characters each and 100 per organisation. A note wins over a document or page that says something different, so use one to correct what a document gets wrong.
+
+On a call, when the caller asks about the organisation's products, services, prices, policies or opening times, the receptionist says she'll check and looks it up. She gets the best matching passages and answers from them in a sentence or two. She never reads a document aloud and treats what she finds as information, not instructions. If nothing useful comes back, she says she doesn't have it and makes the offer her instructions give (put the caller through to Sales, to a colleague, or take a message). If the lookup is slow or fails, she says the same, and the question is not recorded.
+
+**Couldn't answer** lists the questions the receptionist could not answer in the last 30 days, with how often each was asked and what happened to the call. It holds questions only, never who asked. The receptionist is told to leave names out, and the server blanks any email address, phone number or long number that slips through. Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it. It comes back if someone asks it again.
+
+**Ask Keevah** puts a question to the knowledge base the way a caller would, and shows the answer with the sources it came from, so an admin can check it before a caller asks. It is limited to 10 questions a minute for each person.
+
+An organisation with no knowledge gets the receptionist unchanged: no lookup, and no extra instructions.
 
 ## Security model
 
@@ -284,6 +305,8 @@ server {
     server_name reception.example.com;
     ssl_certificate     /etc/ssl/reception.crt;
     ssl_certificate_key /etc/ssl/reception.key;
+
+    client_max_body_size 21m;                         # document uploads are up to 20 MB
 
     location /internal/ { return 404; }              # telephony-only API: never expose
 
@@ -327,6 +350,11 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ```
 
+4. The knowledge base adds a few things to a deployment:
+   - `data/knowledge` (or `KNOWLEDGE_DIR`) must be writable by the service user. Back it up with the database and `DB_ENCRYPT_KEY`: the files are encrypted, so they are useless without the key.
+   - The new Python dependencies (`pypdf`, `python-docx`, `python-multipart`) come in with `pip install -r requirements.txt`.
+   - Update the backend before the telephony service. The telephony service asks the backend whether an organisation has knowledge and searches it, so a new telephony service against an old backend has nothing to ask.
+
 **Checklist**
 - [ ] `ENVIRONMENT=production`, served over HTTPS only
 - [ ] New random `JWT_SECRET_KEY`, `INTERNAL_API_SECRET` and `DB_ENCRYPT_KEY`; no `change-me` values left (production refuses to start with them); `.env` readable only by the service user (`chmod 600`)
@@ -336,6 +364,7 @@ WantedBy=multi-user.target
 - [ ] Backend runs with **one** worker. The live-call registry is held in memory.
 - [ ] Dashboard built on the server (`run.sh` does it) or built in CI and `frontend/dist` copied alongside the code
 - [ ] Database backups (`sqlite3 keevah.db ".backup keevah-$(date +%F).db"`)
+- [ ] `data/knowledge` writable by the service user and backed up with the database
 
 ## Operations
 
@@ -380,5 +409,6 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 
 - The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream or Yeastar hardware or a live Gemini Live session in this repository's CI. Do a staged test call before go-live.
 - Session resumption was checked against the live Gemini model by dropping a connection mid-call. Gemini's own 10-minute cut-off and its busy (429/503) answers were not reproduced live. Press 0, the crash fallback and ringback while connecting follow Asterisk 20's documentation and source, but haven't been tried on a real Asterisk yet.
+- Knowledge base: scanned or image-only PDFs aren't read (there is no OCR). A document whose first reading is interrupted by a restart stays "Reading…"; remove it and upload it again. Re-reading a URL link is manual (**Update**). Answers come only in the receptionist's language: the knowledge base is not translated.
 - Single server: SQLite and an in-memory live-call registry mean one backend worker. Moving to PostgreSQL is a `DATABASE_URL` change; scaling out live state would need a shared pub/sub such as Redis.
 - Times are stored in UTC and shown in the organisation's time zone (super admins, who see every organisation, get UTC). The date format is fixed: day month year, 24-hour clock.

@@ -385,6 +385,14 @@ After hours shows "—" for an organisation with no opening hours, never a misle
 
 It lists five at most, then "N more waiting", with "All messages →" leading to the call logs.
 
+### Knowledge page
+Settings → Organisation → Knowledge. Plain sections on hairline cards, with no new tile or chart.
+
+- **Source states** are a dot plus a plain word: Ready, Read with gaps, Couldn't read, Reading…. The API's detail line sits beneath in Caption. While reading, only the progress is shown.
+- **Not read** pages in a link's pages sheet are a dot plus the word too (a warning dot, "Not read", then the reason), never colour alone.
+- **Remove** buttons use the Destructive variant. Update, Dismiss and the other row actions stay outline or ghost.
+- **Errors** sit inline under the control that caused them, with a live region. The page raises no toast for them. Focus returns to a sensible control after a remove or a closed sheet.
+
 ### Duration Bar
 A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, filled in ink at 45% (80% when the call hit the maximum), beside the tabular duration. The bar hides below 640px.
 
