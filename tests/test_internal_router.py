@@ -236,9 +236,19 @@ def test_internal_search_caps_passage_size(client, db, tenant, monkeypatch):
     from backend.services.knowledge import providers
 
     monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
-    _note(db, tenant, "stainless " + "steel " * 1000)
+    _note(db, tenant, "stainless steel " + "x" * 5000)  # one 5,016-character chunk
     body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "stainless steel"}, headers=SECRET).json()
-    assert len(body["passages"][0]["text"]) <= 2000
+    assert len(body["passages"][0]["text"]) == 4000
+
+
+def test_a_full_size_passage_reaches_the_call_whole(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
+    text = ("stainless steel " * 188)[:3000]  # 375 words: a 400-word chunk of prose runs to about this
+    _note(db, tenant, text)
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "stainless steel"}, headers=SECRET).json()
+    assert len(text) == 3000 and body["passages"][0]["text"] == text
 
 
 
