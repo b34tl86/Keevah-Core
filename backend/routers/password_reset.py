@@ -78,6 +78,7 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
     user.hashed_password = hash_password(body.new_password)
     session_service.revoke_all_sessions(db, user)  # every device, and any sign-in waiting for a code
     verification_codes.consume(db, row)
+    verification_codes.cancel_invite(db, user)  # they've chosen a password: an invite link must not change it
     audit_service.record(db, "auth.password_reset_completed", actor=user, request=request, subject=user.email)
     db.commit()
     security_mail.notify(db, background, user.email, security_mail.PASSWORD_RESET_BY_EMAIL)

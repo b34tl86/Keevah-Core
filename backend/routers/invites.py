@@ -1,0 +1,114 @@
+"""Invites: an admin adds someone by email, and they choose their own password from an emailed link.
+
+The link works once and lasts 72 hours. Its token sits after "#", so it never reaches server logs, and only a
+keyed digest of it is stored (verification_codes). Accepting follows the password-reset rules: the
+strong-password check, every session revoked, audited. Then the person signs in as usual, two-step rules
+included. Adding and resending are in routers/users.py, under the same role and organisation rules as
+setting a password.
+"""
+import secrets
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
+from sqlalchemy import Engine, delete
+from sqlalchemy.orm import Session
+
+from backend.database import utcnow
+from backend.dependencies import get_db
+from backend.middleware.rate_limit import CODE_LIMIT, limiter
+from backend.models import User, VerificationCode
+from backend.schemas.user import InviteAccept
+from backend.services import (
+    audit_service,
+    security_mail,
+    session_service,
+    sign_in,
+    verification_codes,
+)
+from backend.services.auth_service import hash_password
+from backend.services.email_service import resolve_smtp_config
+from backend.services.public_links import public_url
+from backend.services.security_policy import require_strong_password
+from backend.services.verification_codes import INVITE, INVITE_TTL, CodeError
+
+router = APIRouter(tags=["invites"])
+
+SET_PASSWORD_PAGE = "/set-password"
+UNAVAILABLE = ("Email invites aren't available: set up the email server and the public address, "
+               "or set a password instead.")
+ALREADY_SET = "This person has already set their password."
+LINK_DEAD = "This link has expired or was already used."
+WAIT = "Wait a minute before sending another invite."
+
+
+def available(db: Session) -> bool:
+    """An invite needs a way to send it and an address for its link."""
+    return resolve_smtp_config(db) is not None and public_url(SET_PASSWORD_PAGE) is not None
+
+
+def unusable_password() -> str:
+    """A hash of a random secret nobody is told: until they choose a password, signing in fails like any wrong
+    password (never an error)."""
+    return hash_password(secrets.token_urlsafe(32))
+
+
+def send(db: Session, background: BackgroundTasks, user: User) -> None:
+    """A new link, replacing any earlier one, emailed after the response. Raises Cooldown within a minute of the
+    last. The caller audits and commits (before the email goes)."""
+    token = verification_codes.issue_link(db, user, INVITE, INVITE_TTL)
+    user.invite_sent_at = utcnow()
+    user.invite_failed = False
+    background.add_task(deliver, db.get_bind(), token)
+
+
+def deliver(db_engine: Engine, token: str) -> None:
+    """Background: email the link. If it can't be sent, the link is dropped (nobody has it), the person shows as
+    "failed" and it's audited, so the admin can send it again straight away."""
+    with Session(db_engine) as db:
+        try:
+            user, row = verification_codes.verify_link(db, token, INVITE)
+        except CodeError:
+            return  # cancelled or replaced before it went out
+        config, base = resolve_smtp_config(db), public_url(SET_PASSWORD_PAGE)
+        organisation = user.tenant.name if user.tenant is not None else None
+        if config is not None and base is not None and security_mail.send_invite(
+                config, user.email, f"{base}#token={token}", organisation):
+            return
+        # Only this link: if it was cancelled or replaced while sending, that change decides how they show.
+        if not db.execute(delete(VerificationCode).where(VerificationCode.id == row.id)).rowcount:
+            return
+        user.invite_failed = True
+        audit_service.record(db, "user.invite_failed", tenant_id=user.tenant_id, outcome="failure",
+                             target_type="user", target_id=user.id, details={"email": user.email})
+        db.commit()
+
+
+@router.post("/auth/invite/accept", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(CODE_LIMIT)
+def accept_invite(request: Request, body: InviteAccept, db: Session = Depends(get_db)):
+    """Public: the Set your password page. Every unusable link gets the same answer, and never sets a password."""
+    try:
+        user, row = verification_codes.verify_link(db, body.token, INVITE)
+    except CodeError:
+        db.commit()  # an expired link's row is deleted for good
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD) from None
+    if sign_in.blocked_reason(user) is not None:  # deactivated, or their organisation is
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
+    # A weak password is refused before the link is spent, so it can be tried again with a better one.
+    require_strong_password(db, body.password, "password")
+    user.hashed_password = hash_password(body.password)
+    session_service.revoke_all_sessions(db, user)
+    verification_codes.consume(db, row)
+    user.invite_sent_at = None
+    user.invite_failed = False
+    audit_service.record(db, "user.invite_accepted", actor=user, request=request, target_type="user",
+                         target_id=user.id, details={"email": user.email})
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
