@@ -1,0 +1,89 @@
+import type { BoardRow } from "@/features/board/api";
+import { DayStrip } from "@/features/board/DayStrip";
+import { IdentityPlate, LastCall, LocalClock, StatusWord } from "@/features/board/parts";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useNow } from "@/hooks/use-now";
+import type { Stats } from "./api";
+import { count, minutesSeconds, wholeMinutes } from "./figures";
+
+/** Every organisation for the chosen dates, busiest first, with its status today; each opens its own dashboard. */
+export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow[] }) {
+  const now = useNow();
+  const rows = new Map(board.map((r) => [r.id, r]));
+  const most = Math.max(1, ...stats.organisations.map((o) => o.totals.seconds));
+  const day = stats.granularity === "hour";
+  return (
+    <section aria-labelledby="by-org-title" className="min-w-0 space-y-3">
+      <h2 id="by-org-title" className="text-xl font-semibold tracking-[-0.01em]">
+        By organisation
+      </h2>
+      <div className="overflow-x-auto rounded-md border bg-card">
+        <Table aria-label="By organisation">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Organisation</TableHead>
+              <TableHead scope="col">Status</TableHead>
+              <TableHead scope="col">Local time</TableHead>
+              {day && (
+                <TableHead scope="col" className="min-w-36">
+                  Day, 00–24
+                </TableHead>
+              )}
+              <TableHead scope="col" className="text-right">Calls</TableHead>
+              <TableHead scope="col" className="text-right">Handled</TableHead>
+              <TableHead scope="col" className="text-right">Hung up</TableHead>
+              <TableHead scope="col" className="min-w-36">Minutes</TableHead>
+              <TableHead scope="col" className="text-right">Avg call</TableHead>
+              <TableHead scope="col" className="text-right">Live</TableHead>
+              <TableHead scope="col" className="text-right">Last call</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {stats.organisations.map(({ tenant_id, totals }) => {
+              const row = rows.get(tenant_id);
+              if (!row) return null;
+              return (
+                <TableRow key={tenant_id} className="relative">
+                  <TableCell className="py-3.5">
+                    <IdentityPlate row={row} link={`/organisations/${row.id}`} />
+                  </TableCell>
+                  <TableCell>
+                    <StatusWord row={row} now={now} />
+                  </TableCell>
+                  <TableCell>
+                    <LocalClock zone={row.time_zone} now={now} />
+                  </TableCell>
+                  {day && (
+                    <TableCell>
+                      <DayStrip hours={row.hours_today} hoursSet={row.hours_set} callTimes={row.call_times_today}
+                                zone={row.time_zone} now={now} />
+                    </TableCell>
+                  )}
+                  <TableCell className="text-right text-base font-semibold tabular-nums">{count(totals.calls)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{count(totals.handled)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{count(totals.abandoned)}</TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden="true" className="h-2 flex-1 rounded-[2px] bg-muted">
+                        <span className="block h-full rounded-[2px] bg-muted-foreground/70"
+                              style={{ width: `${(totals.seconds / most) * 100}%` }} />
+                      </span>
+                      <span className="w-12 text-right tabular-nums">{count(wholeMinutes(totals.seconds))}</span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{minutesSeconds(totals.average_seconds)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {row.live_calls > 0 ? <span className="font-semibold text-tone-success-fg">{row.live_calls}</span> : 0}
+                  </TableCell>
+                  <TableCell className="text-right text-sm">
+                    <LastCall row={row} />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
+    </section>
+  );
+}
