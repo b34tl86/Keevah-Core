@@ -1,8 +1,14 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { RouteObject } from "react-router";
+import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router";
+import { AuthProvider, ME_KEY } from "@/auth/auth";
+import { ConfirmProvider } from "@/components/common/confirm";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { SettingsLayout } from "@/features/settings/SettingsLayout";
+import { createQueryClient } from "@/lib/query-client";
 import { routes as appRoutes } from "@/router";
 import { server, testFile, uploadedFileName } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
@@ -259,7 +265,7 @@ describe("KnowledgePage", () => {
     expect(within(doc).getByText("Couldn't read page 7 (an image)")).toBeInTheDocument();
     expect(within(doc).getByText("41")).toBeInTheDocument();
     expect(within(doc).getByText("24 Oct 2026 · Ada Admin")).toBeInTheDocument();
-    expect(within(doc).getByRole("button", { name: "Remove X-Series catalogue 2026.pdf" })).toBeInTheDocument();
+    expect(within(doc).getByRole("button", { name: "Remove X-Series catalogue 2026.pdf" })).toHaveAttribute("data-variant", "destructive");
     expect(within(region("Documents")).getByLabelText("Upload a document")).toHaveAttribute("accept", ".pdf,.docx");
 
     const link = itemWith(region("URL links"), "acme.ae/products");
@@ -412,7 +418,9 @@ describe("KnowledgePage", () => {
 
     await user.click(within(itemWith(links, "acme.ae/products")).getByRole("button", { name: "Update acme.ae/products" }));
     await waitFor(() => expect(within(itemWith(links, "acme.ae/products")).getByText("Reading…")).toBeInTheDocument());
-    expect(within(itemWith(links, "acme.ae/products")).getByText("Updating… 0 of about 31 pages")).toBeInTheDocument();
+    // The word says Reading… once; the line beneath keeps only the progress.
+    expect(within(itemWith(links, "acme.ae/products")).getByText("0 of about 31 pages")).toBeInTheDocument();
+    expect(within(itemWith(links, "acme.ae/products")).queryByText(/Updating…/)).not.toBeInTheDocument();
 
     expect(api.writes()).toEqual([
       { method: "POST", path: "/api/knowledge/links", tenantId: null, body: { url: "https://acme.ae/support" } },
@@ -453,7 +461,22 @@ describe("KnowledgePage", () => {
     const sheet = await screen.findByRole("dialog", { name: "Pages from acme.ae/products" });
     expect(await within(sheet).findByText("X-200")).toBeInTheDocument();
     expect(within(sheet).getByText("acme.ae/products/x200")).toBeInTheDocument();
-    expect(within(sheet).getByText("Not read: PDF link")).toBeInTheDocument();
+    const skipped = within(sheet).getByText("acme.ae/products/x200.pdf").closest("li")!;
+    expect(within(skipped).getByText("Not read")).toBeInTheDocument();
+    expect(within(skipped).getByText("PDF link")).toBeInTheDocument();
+  });
+
+  it("closing the pages puts focus back on the link's See the pages", async () => {
+    mockKnowledge();
+    const { user } = await renderKnowledge();
+    const seePages = within(itemWith(region("URL links"), "acme.ae/products")).getByRole("button", { name: /See the pages/ });
+
+    await user.click(seePages);
+    await screen.findByRole("dialog", { name: "Pages from acme.ae/products" });
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(seePages).toHaveFocus();
   });
 
   it("answering a question with a note hides it and posts question_id", async () => {
@@ -529,6 +552,19 @@ describe("KnowledgePage", () => {
 
     await waitFor(() => expect(within(region("Notes")).queryByText(/closed on Fridays/)).not.toBeInTheDocument());
     expect(api.writes()).toEqual([{ method: "DELETE", path: "/api/knowledge/notes/3", tenantId: null, body: undefined }]);
+    await waitFor(() => expect(within(region("Notes")).getByRole("button", { name: "Add a note" })).toHaveFocus());
+  });
+
+  it("after removing a note with the add form open, focus goes to the form's box", async () => {
+    mockKnowledge();
+    const { user } = await renderKnowledge();
+
+    await user.click(within(region("Notes")).getByRole("button", { name: "Add a note" }));
+    await user.click(within(itemWith(region("Notes"), "closed on Fridays")).getByRole("button", { name: /^Remove/ }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(within(region("Notes")).queryByText(/closed on Fridays/)).not.toBeInTheDocument());
+    await waitFor(() => expect(within(region("Notes")).getByRole("textbox", { name: "Note" })).toHaveFocus());
   });
 
   it("asking Keevah shows the answer and its source", async () => {
@@ -639,6 +675,57 @@ describe("KnowledgePage", () => {
     const { router } = renderRoutes(routes, { me: makeMe("super_admin"), path: "/settings/knowledge" });
     await waitFor(() => expect(router.state.location.search).toBe("?tenant_id=9"));
     expect(router.state.location.pathname).toBe("/settings/knowledge");
+  });
+});
+
+describe("KnowledgePage with the app's query client", () => {
+  /** As main.tsx renders it: the real createQueryClient(), whose MutationCache toasts unhandled errors. */
+  function renderWithAppClient() {
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ME_KEY, makeMe("admin"));
+    const router = createMemoryRouter(routes, { initialEntries: ["/settings/knowledge"] });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <TooltipProvider>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+              <Toaster />
+            </ConfirmProvider>
+          </TooltipProvider>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    return userEvent.setup({ applyAccept: false });
+  }
+  const toasts = () => document.querySelectorAll("[data-sonner-toast]");
+  /** Long enough for a toast the MutationCache raised to have rendered. */
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  it("shows a refused upload and a rate-limited question only where they happened, never as a toast", async () => {
+    mockKnowledge();
+    server.use(
+      http.post("/api/knowledge/documents", () =>
+        HttpResponse.json({ detail: "Upload a PDF or Word (.docx) file." }, { status: 415 }),
+      ),
+      http.post("/api/knowledge/ask", () =>
+        HttpResponse.json({ detail: "Rate limit exceeded: 10 per 1 minute" }, { status: 429 }),
+      ),
+    );
+    const user = renderWithAppClient();
+    await screen.findByRole("region", { name: "Documents" });
+
+    await user.upload(within(region("Documents")).getByLabelText("Upload a document"), testFile(["hi"], "notes.txt", "text/plain"));
+    expect(await within(region("Documents")).findByText("Upload a PDF or Word (.docx) file.")).toBeInTheDocument();
+
+    await user.type(within(region("Ask Keevah")).getByLabelText("Question"), "Do you sell boats?");
+    await user.click(within(region("Ask Keevah")).getByRole("button", { name: "Ask" }));
+    expect(await within(region("Ask Keevah")).findByText("That's 10 questions this minute: try again shortly.")).toBeInTheDocument();
+
+    await settle();
+    expect(toasts()).toHaveLength(0);
+    expect(screen.getAllByText("Upload a PDF or Word (.docx) file.")).toHaveLength(1);
+    expect(screen.queryByText("Rate limit exceeded: 10 per 1 minute")).not.toBeInTheDocument();
   });
 });
 

@@ -21,6 +21,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
 import { useTableControls } from "@/hooks/use-table-controls";
+import { refocusSoon } from "@/lib/focus";
 import { formatDateTime, parseUtc } from "@/lib/format";
 import { ALL_ROLES, isSuper } from "@/lib/roles";
 import { ROLES } from "@/lib/status";
@@ -47,13 +48,6 @@ const sorters: Record<SortKey, (u: User) => string | number> = {
   role: (u) => ROLE_RANK[u.role],
   lastLogin: (u) => parseUtc(u.last_login_at)?.getTime() ?? 0,
 };
-
-/** Puts focus back on `el` once a closing Radix dialog has finished its own focus handling. */
-function refocusSoon(el: HTMLElement | null | undefined) {
-  setTimeout(() => {
-    if (el?.isConnected) el.focus();
-  }, 0);
-}
 
 export function UsersPage() {
   const me = useUser();

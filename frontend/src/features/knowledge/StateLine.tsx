@@ -24,8 +24,8 @@ export function StateLine({
   className?: string;
 }) {
   const { label, tone } = stateOf(item);
-  // "Reading…" over "Reading… 3 of about 6 pages" says it twice: the line beneath keeps only the progress.
-  const detail = label === "Reading…" ? item.status_detail?.replace(/^Reading…\s*/, "") : item.status_detail;
+  // "Reading…" over "Reading… 3 of about 6 pages" (or "Updating… …") says it twice: keep only the progress.
+  const detail = label === "Reading…" ? item.status_detail?.replace(/^(Reading|Updating)…\s*/, "") : item.status_detail;
   return (
     <span className={cn("inline-flex min-w-0 items-start gap-2", className)}>
       {/* A still dot: nothing on this page moves. */}

@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatDate } from "@/lib/format";
 import type { KnowledgeSource } from "@/types/api";
 import { isReading, knowledgeApi, knowledgeKeys, type KnowledgeScope } from "./api";
-import { refocusSoon } from "./focus";
+import { refocusSoon } from "@/lib/focus";
 import { failureText, formatBytes, formatCount, MAX_DOCUMENT_BYTES, sentence, TOO_LARGE } from "./format";
 import { KnowledgeSection } from "./KnowledgeSection";
 import { StateLine } from "./StateLine";
@@ -39,6 +39,8 @@ export function Documents({
 
   const upload = useMutation({
     mutationFn: (file: File) => knowledgeApi.upload(scope, file),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: (file) => setNotice({ kind: "status", text: `Uploading ${file.name}…` }),
     onSuccess: async (doc) => {
       setNotice({ kind: "status", text: `${doc.title} uploaded. ${sentence(name)} can answer from it once it has been read.` });
@@ -49,6 +51,8 @@ export function Documents({
 
   const remove = useMutation({
     mutationFn: (doc: KnowledgeSource) => knowledgeApi.removeSource(scope, doc.id),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: () => setRowError(null),
     onSuccess: async (_data, doc) => {
       setNotice({ kind: "status", text: `${doc.title} removed.` });
@@ -174,9 +178,8 @@ export function Documents({
                   <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">{added}</TableCell>
                   <TableCell className="pr-(--card-spacing) text-right">
                     <Button
-                      variant="ghost"
+                      variant="destructive"
                       size="sm"
-                      className="text-destructive hover:text-destructive"
                       disabled={remove.isPending && remove.variables?.id === doc.id}
                       aria-label={`Remove ${doc.title}`}
                       onClick={(e) => void onRemove(doc, e.currentTarget)}

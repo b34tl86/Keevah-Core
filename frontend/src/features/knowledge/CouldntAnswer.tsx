@@ -33,6 +33,8 @@ export function CouldntAnswer({
 
   const dismiss = useMutation({
     mutationFn: (question: KnowledgeQuestion) => knowledgeApi.dismissQuestion(scope, question.id),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: () => setRowError(null),
     onSuccess: async (_data, question) => {
       refocus.current = { id: question.id, index: questions.findIndex((q) => q.id === question.id) };

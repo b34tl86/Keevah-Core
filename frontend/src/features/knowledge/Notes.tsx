@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
 import type { KnowledgeNote, KnowledgeQuestion } from "@/types/api";
 import { knowledgeApi, knowledgeKeys, type KnowledgeScope } from "./api";
-import { refocusSoon } from "./focus";
+import { refocusSoon } from "@/lib/focus";
 import { failureText, sentence } from "./format";
 import { NoteForm } from "./NoteForm";
 import { StateLine } from "./StateLine";
@@ -40,6 +40,7 @@ export function Notes({
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const list = useRef<HTMLDivElement>(null);
+  const formArea = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -58,6 +59,8 @@ export function Notes({
 
   const add = useMutation({
     mutationFn: ({ text, questionId }: { text: string; questionId?: number }) => knowledgeApi.addNote(scope, text, questionId),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onSuccess: async () => {
       setAnnouncement("Note saved.");
       await refresh();
@@ -68,6 +71,8 @@ export function Notes({
 
   const edit = useMutation({
     mutationFn: ({ note, text }: { note: KnowledgeNote; text: string }) => knowledgeApi.editNote(scope, note.id, text),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onSuccess: async (_data, { note }) => {
       setAnnouncement("Note saved.");
       await refresh();
@@ -78,11 +83,15 @@ export function Notes({
 
   const remove = useMutation({
     mutationFn: (note: KnowledgeNote) => knowledgeApi.removeNote(scope, note.id),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: () => setRowError(null),
     onSuccess: async () => {
       setAnnouncement("Note removed.");
       await refresh();
-      addButton.current?.focus();
+      // Its buttons are gone: focus the open add form's box, a note being edited, or else Add a note.
+      const box = formArea.current?.querySelector("textarea") ?? list.current?.querySelector("textarea");
+      (box ?? addButton.current)?.focus();
     },
     onError: (error, note) => setRowError({ id: note.id, text: failureText(error) }),
   });
@@ -115,7 +124,7 @@ export function Notes({
       flush
       description="Short facts in your own words, up to 1,000 characters each and 100 in all. A note wins over documents and URL links when they disagree."
     >
-      <div className="border-b border-board-rule px-(--card-spacing) py-3">
+      <div ref={formArea} className="border-b border-board-rule px-(--card-spacing) py-3">
         {draft ? (
           <NoteForm
             // A new question starts a new, empty form.
@@ -185,9 +194,8 @@ export function Notes({
                           Edit
                         </Button>
                         <Button
-                          variant="ghost"
+                          variant="destructive"
                           size="sm"
-                          className="text-destructive hover:text-destructive"
                           aria-describedby={textId}
                           disabled={remove.isPending && remove.variables?.id === note.id}
                           onClick={(e) => void onRemove(note, e.currentTarget)}

@@ -12,11 +12,14 @@ export function LinkPages({
   link,
   open,
   onOpenChange,
+  returnFocusTo,
 }: {
   scope: KnowledgeScope;
   link: KnowledgeSource | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The "See the pages" button that opened it: the sheet has no trigger of its own to return focus to. */
+  returnFocusTo: () => HTMLElement | null;
 }) {
   const pages = useQuery({ ...sourcePagesQuery(scope, link?.id ?? 0), enabled: open && link !== null });
   const summary = link
@@ -27,7 +30,16 @@ export function LinkPages({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-lg">
+      <SheetContent
+        side="right"
+        className="w-full gap-0 sm:max-w-lg"
+        onCloseAutoFocus={(event) => {
+          const target = returnFocusTo();
+          if (!target?.isConnected) return; // the link was removed meanwhile: let Radix decide
+          event.preventDefault();
+          target.focus();
+        }}
+      >
         <SheetHeader className="border-b pr-12">
           <SheetTitle className="text-lg font-semibold [overflow-wrap:anywhere]">Pages from {link?.title}</SheetTitle>
           <SheetDescription className="tabular-nums">{summary}</SheetDescription>
@@ -55,7 +67,15 @@ export function LinkPages({
                     <p className="font-medium [overflow-wrap:anywhere]">{page.title || address}</p>
                     {page.title && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{address}</p>}
                     {page.status !== "read" && (
-                      <p className="text-xs text-tone-warning-fg">Not read: {page.reason || "no text on the page"}</p>
+                      // A state is a dot and a word, with the reason beside it.
+                      <p className="flex flex-wrap items-center gap-x-1.5 text-xs">
+                        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-tone-warning-fg" />
+                        <span className="font-semibold text-tone-warning-fg">Not read</span>
+                        <span aria-hidden="true" className="text-muted-foreground">
+                          ·
+                        </span>
+                        <span className="text-muted-foreground">{page.reason || "no text on the page"}</span>
+                      </p>
                     )}
                   </li>
                 );

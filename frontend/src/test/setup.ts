@@ -28,8 +28,12 @@ Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
 
-// jsdom's FormData turns a file into the text "[object File]" on its way into Node's fetch, so uploads use
-// Node's own FormData, as a browser's fetch would. Tests make files with testFile() from ./msw.
+// Why the swap: in jsdom, FormData and File are jsdom's but fetch is Node's. jsdom's FormData turns a file into
+// the text "[object File]" (or Node's fetch fails with a content-length mismatch), so an upload would never reach
+// MSW as a file. Node's own FormData behaves as a browser's does with its fetch. Tests make files with testFile()
+// from ./msw, a Node File, and read the name back with uploadedFileName().
+// Limits: this FormData is not jsdom's, so `new FormData(formElement)` doesn't work in tests (Node's takes no
+// form); build it with append() instead, as api.upload does.
 globalThis.FormData = (
   await new Response("", { headers: { "Content-Type": "application/x-www-form-urlencoded" } }).formData()
 ).constructor as typeof FormData;
