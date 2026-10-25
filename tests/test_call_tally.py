@@ -171,9 +171,38 @@ def test_intent_and_department_are_counted_per_day(db):
                     ("department", "billing"): 1, ("department", "ext 1999"): 1}
 
 
+WEEKDAYS_9_TO_6 = {"mon": [["09:00", "18:00"]], "tue": [["09:00", "18:00"]], "wed": [["09:00", "18:00"]],
+                   "thu": [["09:00", "18:00"]], "fri": [["09:00", "18:00"]], "sat": [], "sun": []}
+
+
 def test_backfill_v2_fills_breakdowns_and_after_hours_once(db):
+    tenant = make_tenant(db)  # department_extensions {"billing": "1001", "support": "1002"}
+    tenant.time_zone = "Asia/Dubai"
+    tenant.opening_hours = WEEKDAYS_9_TO_6
+    db.commit()
+    make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 5, 30), intent_detected="sales")  # 09:30, open
+    make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 16, 30), intent_detected="billing_inquiry",
+                  disposition=Disposition.transferred, transferred_to_extension="1001")  # 20:30, closed
+    assert call_tally.backfill(db) == 2
+    assert {r.hour: r.after_hours for r in db.scalars(select(CallTally))} == {9: 0, 20: 1}
+    rows = {(r.local_date, r.kind, r.key): r.calls for r in db.scalars(select(CallTallyBreakdown))}
+    day = date(2026, 10, 20)
+    assert rows == {(day, "intent", "sales"): 1, (day, "intent", "billing_inquiry"): 1,
+                    (day, "department", "billing"): 1}
+
+    assert call_tally.backfill(db) == 0  # once: nothing is counted twice
+    assert {r.hour: r.after_hours for r in db.scalars(select(CallTally))} == {9: 0, 20: 1}
+    assert {(r.local_date, r.kind, r.key): r.calls for r in db.scalars(select(CallTallyBreakdown))} == rows
+
+
+def test_backfill_v2_adds_to_a_breakdown_already_there(db):
+    # A row for the same day and reason is already there: the pass adds to it rather than stopping start-up.
     tenant = make_tenant(db)
     make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 9, 30), intent_detected="sales")
+    db.add(CallTallyBreakdown(tenant_id=tenant.id, local_date=date(2026, 10, 20), kind="intent", key="sales", calls=2))
+    db.commit()
     assert call_tally.backfill(db) == 1
-    assert {r.key for r in db.scalars(select(CallTallyBreakdown)) if r.kind == "intent"} == {"sales"}
+    rows = {(r.kind, r.key): r.calls for r in db.scalars(select(CallTallyBreakdown))}
+    assert rows == {("intent", "sales"): 3}
     assert call_tally.backfill(db) == 0
+    assert db.scalars(select(CallTallyBreakdown)).one().calls == 3

@@ -73,13 +73,23 @@ def record(db: Session, tenant: Tenant, log: CallLog) -> None:
         set_={"calls": CallTally.calls + 1, "seconds": CallTally.seconds + seconds,
               "after_hours": CallTally.after_hours + after_hours, outcome: getattr(CallTally, outcome) + 1},
     ))
-    for kind, key in _breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension):
-        db.execute(insert(CallTallyBreakdown).values(
-            tenant_id=tenant.id, local_date=local_date, kind=kind, key=key, calls=1,
-        ).on_conflict_do_update(
-            index_elements=["tenant_id", "local_date", "kind", "key"],
-            set_={"calls": CallTallyBreakdown.calls + 1},
-        ))
+    keys = _breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension)
+    _add_breakdowns(db, tenant.id, {(local_date, kind, key): 1 for kind, key in keys})
+
+
+def _add_breakdowns(db: Session, tenant_id: int, counts: dict[tuple[date, str, str], int]) -> None:
+    """Add calls to the intent and department counts, keyed (local date, kind, key).
+
+    INSERT ... ON CONFLICT DO UPDATE adds to a row that is already there instead of hitting the unique key.
+    """
+    if not counts:
+        return
+    stmt = insert(CallTallyBreakdown)
+    db.execute(stmt.on_conflict_do_update(
+        index_elements=["tenant_id", "local_date", "kind", "key"],
+        set_={"calls": CallTallyBreakdown.calls + stmt.excluded.calls},
+    ), [{"tenant_id": tenant_id, "local_date": day, "kind": kind, "key": key, "calls": n}
+        for (day, kind, key), n in counts.items()])
 
 
 def backfill(db: Session) -> int:
@@ -109,8 +119,7 @@ def _backfill_v2(db: Session) -> None:
                 breakdowns[(slot[0], kind, key)] = breakdowns.get((slot[0], kind, key), 0) + 1
         for row in db.scalars(select(CallTally).where(CallTally.tenant_id == tenant.id)):
             row.after_hours = after_hours.get((row.local_date, row.hour), 0)
-        db.add_all(CallTallyBreakdown(tenant_id=tenant.id, local_date=day, kind=kind, key=key, calls=n)
-                   for (day, kind, key), n in breakdowns.items())
+        _add_breakdowns(db, tenant.id, breakdowns)
     db.add(SystemSetting(key=BACKFILL_V2_KEY, value={"done": True}))
     db.commit()
 
