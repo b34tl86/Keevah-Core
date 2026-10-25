@@ -51,6 +51,13 @@ def test_client_staff_need_the_switch(admin_client, super_admin_client, tenant):
     assert {i["name"]: i["detail"] for i in body["items"]}["telephony"] is None
 
 
+def test_client_staff_see_the_phone_exchange_in_plain_words(admin_client, super_admin_client, tenant):
+    _switch(super_admin_client, tenant)
+    labels = {i["name"]: i["label"] for i in admin_client.get("/api/dashboard/status").json()["items"]}
+    assert labels["asterisk_ami"] == "Phone exchange"
+    assert not any("asterisk" in label.lower() for label in labels.values())
+
+
 def test_viewers_see_it_too_when_switched_on(viewer_client, super_admin_client, tenant):
     _switch(super_admin_client, tenant)
     assert viewer_client.get("/api/dashboard/status").status_code == 200

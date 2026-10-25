@@ -74,3 +74,23 @@ def test_chosen_dates_are_used(super_admin_client, db, tenant):
     _tally(db, tenant, 4, day=date(2026, 10, 20))
     body = super_admin_client.get("/api/dashboard?from=2026-10-19&to=2026-10-21").json()
     assert body["stats"]["totals"]["calls"] == 4 and body["stats"]["granularity"] == "day"
+
+
+def test_one_organisation_reads_on_its_own_dates_for_the_super_admin(super_admin_client, db, tenant, monkeypatch):
+    # 22:30 UTC on 24 October is already 02:30 on 25 October in Dubai.
+    monkeypatch.setattr(local_time, "_now", lambda: datetime(2026, 10, 24, 22, 30, tzinfo=UTC))
+    tenant.time_zone = "Asia/Dubai"
+    db.commit()
+    _tally(db, tenant, 3, day=date(2026, 10, 25), hour=1)
+    stats = super_admin_client.get(f"/api/dashboard?tenant_id={tenant.id}&range=7d").json()["stats"]
+    assert (stats["first_day"], stats["last_day"]) == ("2026-10-19", "2026-10-25")
+    assert stats["buckets"][-1]["label"] == "2026-10-25"
+    assert stats["buckets"][-1]["counts"] == {str(tenant.id): 3}
+
+
+def test_a_group_on_one_time_zone_reads_on_that_zone_s_dates(super_admin_client, db, tenant, other, monkeypatch):
+    monkeypatch.setattr(local_time, "_now", lambda: datetime(2026, 10, 24, 22, 30, tzinfo=UTC))
+    tenant.time_zone = other.time_zone = "Asia/Dubai"
+    db.commit()
+    stats = super_admin_client.get("/api/dashboard?range=today").json()["stats"]
+    assert stats["first_day"] == "2026-10-25"
