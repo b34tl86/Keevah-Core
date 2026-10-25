@@ -1,3 +1,4 @@
+import { useLocation } from "react-router";
 import type { BoardRow } from "@/features/board/api";
 import { DayStrip } from "@/features/board/DayStrip";
 import { IdentityPlate, LastCall, LocalClock, StatusWord } from "@/features/board/parts";
@@ -6,9 +7,11 @@ import { useNow } from "@/hooks/use-now";
 import type { Stats } from "./api";
 import { count, minutesSeconds, wholeMinutes } from "./figures";
 
-/** Every organisation for the chosen dates, busiest first, with its status today; each opens its own dashboard. */
+/** Every organisation for the chosen dates, busiest first, with its status today; each opens its own dashboard
+ * for the same dates. */
 export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow[] }) {
   const now = useNow();
+  const { search } = useLocation();
   const rows = new Map(board.map((r) => [r.id, r]));
   const most = Math.max(1, ...stats.organisations.map((o) => o.totals.seconds));
   const day = stats.granularity === "hour";
@@ -45,7 +48,7 @@ export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow
               return (
                 <TableRow key={tenant_id} className="relative">
                   <TableCell className="py-3.5">
-                    <IdentityPlate row={row} link={`/organisations/${row.id}`} />
+                    <IdentityPlate row={row} link={`/organisations/${row.id}${search}`} />
                   </TableCell>
                   <TableCell>
                     <StatusWord row={row} now={now} />

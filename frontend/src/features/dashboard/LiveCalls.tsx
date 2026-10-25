@@ -1,0 +1,199 @@
+import { ArrowRightIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ToneBadge } from "@/components/common/badges";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { useNow } from "@/hooks/use-now";
+import { elapsedSince, formatClock, humanize, pluralize } from "@/lib/format";
+import { liveStatus } from "@/lib/status";
+import type { LiveCall } from "@/types/api";
+import { LiveCallDialog } from "./LiveCallDialog";
+import { SectionHead } from "./SectionHead";
+import type { LiveState } from "./use-live-calls";
+
+/**
+ * Who is on the line now, plus calls that just ended while their summary is written. In the group view
+ * (`organisationNames` given) each call also names its organisation.
+ */
+export function LiveCalls({
+  calls,
+  summarizingCalls,
+  status,
+  recentLogs,
+  organisationNames,
+}: {
+  calls: LiveCall[];
+  summarizingCalls: Map<string, LiveCall>;
+  status: LiveState;
+  recentLogs?: Array<{ id: number; call_uuid?: string | null }>;
+  organisationNames?: Map<number, string>;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const activeCount = calls.length;
+  const summarizingList = Array.from(summarizingCalls.values());
+  const totalCount = activeCount + summarizingList.length;
+  const announced = useAnnouncedCount(activeCount, status);
+
+  // Selected call can be either currently active or transitioning in summarizing state
+  const selected = calls.find((c) => c.call_uuid === open) ?? (open ? summarizingCalls.get(open) ?? null : null);
+  const isSummarizing = Boolean(open && summarizingCalls.has(open) && !calls.some((c) => c.call_uuid === open));
+  const matchingLog = open && recentLogs ? recentLogs.find((l) => l.call_uuid === open) : null;
+  const note = activeCount
+    ? `${activeCount} on the line`
+    : summarizingList.length
+      ? "wrapping up"
+      : undefined;
+
+  return (
+    <section aria-labelledby="live-calls-title" className="min-w-0 space-y-3">
+      <SectionHead id="live-calls-title" title="Live calls" note={note}>
+        <LiveIndicator status={status} />
+      </SectionHead>
+      <span className="sr-only" role="status">
+        {announced}
+      </span>
+      {status === "connecting" && !totalCount ? (
+        <div className="space-y-2 border-y py-3" aria-hidden="true">
+          <Skeleton className="h-4 w-48" />
+        </div>
+      ) : totalCount ? (
+        <ul className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
+          {calls.map((call) => (
+            <li key={call.call_uuid}>
+              <LiveCallRow
+                call={call}
+                organisation={organisationNames?.get(call.tenant_id)}
+                onOpen={() => setOpen(call.call_uuid)}
+              />
+            </li>
+          ))}
+          {summarizingList.map((call) => (
+            <li key={call.call_uuid}>
+              <SummarizingCallRow
+                call={call}
+                organisation={organisationNames?.get(call.tenant_id)}
+                onOpen={() => setOpen(call.call_uuid)}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="border-y py-3 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">No calls in progress.</span> When the receptionist answers,
+          the caller appears here with what they need.
+        </p>
+      )}
+      <LiveCallDialog
+        call={selected}
+        open={selected !== null}
+        onOpenChange={(o) => !o && setOpen(null)}
+        isSummarizing={isSummarizing}
+        matchingLogId={matchingLog?.id ?? null}
+      />
+    </section>
+  );
+}
+
+function LiveIndicator({ status }: { status: LiveState }) {
+  const map = {
+    live: { label: "Live", tone: "success" as const },
+    connecting: { label: "Connecting…", tone: "neutral" as const },
+    reconnecting: { label: "Reconnecting…", tone: "warning" as const },
+  }[status];
+  return (
+    <span role="status" aria-label={`Live updates: ${map.label}`}>
+      <ToneBadge tone={map.tone} dot>
+        {map.label}
+      </ToneBadge>
+    </span>
+  );
+}
+
+/** Announces only the active-call count, debounced, so screen readers aren't flooded. */
+function useAnnouncedCount(count: number, status: LiveState) {
+  const [announced, setAnnounced] = useState("");
+  useEffect(() => {
+    if (status !== "live") return;
+    const timer = setTimeout(() => setAnnounced(count ? `${pluralize(count, "active call")}` : "No active calls"), 1500);
+    return () => clearTimeout(timer);
+  }, [count, status]);
+  return announced;
+}
+
+function Elapsed({ startedAt }: { startedAt?: string | null }) {
+  const now = useNow();
+  if (!startedAt) return null;
+  const elapsed = formatClock(elapsedSince(startedAt, now));
+  return (
+    <time
+      dateTime={startedAt}
+      aria-label={`Duration: ${elapsed}`}
+      className="font-mono text-sm text-muted-foreground tabular-nums"
+    >
+      {elapsed}
+    </time>
+  );
+}
+
+/** The organisation a call came in for, above the caller (group view only). */
+function OrganisationLine({ name }: { name?: string }) {
+  return name ? <p className="truncate text-xs font-medium text-muted-foreground">{name}</p> : null;
+}
+
+function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisation?: string; onOpen: () => void }) {
+  const status = liveStatus(call.status);
+  const name = call.caller_name || call.caller_id || "Unknown caller";
+  const sub = [call.caller_company, call.caller_name ? call.caller_id : null].filter(Boolean).join(" · ");
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+    >
+      <div className="min-w-0 space-y-1.5">
+        <OrganisationLine name={organisation} />
+        <p className="truncate text-sm font-medium">{name}</p>
+        {sub && <p className="truncate text-xs text-muted-foreground">{sub}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <ToneBadge tone={status.tone} dot>
+            {status.label}
+          </ToneBadge>
+          {call.intent && <span className="text-xs text-muted-foreground">{humanize(call.intent)}</span>}
+          {call.department && (
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <ArrowRightIcon className="size-3" aria-hidden="true" />
+              {humanize(call.department)}
+            </span>
+          )}
+        </div>
+      </div>
+      <Elapsed startedAt={call.started_at} />
+    </button>
+  );
+}
+
+function SummarizingCallRow({ call, organisation, onOpen }: { call: LiveCall; organisation?: string; onOpen: () => void }) {
+  const name = call.caller_name || call.caller_id || "Unknown caller";
+  const sub = [call.caller_company, call.caller_name ? call.caller_id : null].filter(Boolean).join(" · ");
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-start justify-between gap-4 bg-muted/20 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+    >
+      <div className="min-w-0 space-y-1.5">
+        <OrganisationLine name={organisation} />
+        <p className="truncate text-sm font-medium">{name}</p>
+        {sub && <p className="truncate text-xs text-muted-foreground">{sub}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <ToneBadge tone="info" dot={false} className="gap-1">
+            <Spinner className="size-2.5" />
+            Summarizing…
+          </ToneBadge>
+          <span className="text-xs text-muted-foreground">Call ended · Posting to logs</span>
+        </div>
+      </div>
+      <span className="text-xs text-muted-foreground">Just now</span>
+    </button>
+  );
+}

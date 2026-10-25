@@ -1,19 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { BoardRow } from "@/features/board/api";
+import { callLogsQuery } from "@/features/call-logs/api";
 import { api } from "@/lib/api";
-import type { Metrics } from "@/types/api";
 import { isPreset, type PeriodParams } from "./period";
 
-export const metricsKey = ["metrics"] as const;
+/** How many calls "Recent calls" lists. */
+export const RECENT_LIMIT = 20;
 
-/** Today's figures; a super admin passes the organisation to scope them to. */
-export const metricsQuery = (tenantId?: number | null) =>
-  queryOptions({
-    queryKey: [...metricsKey, tenantId ?? "mine"],
-    queryFn: ({ signal }) => api.get<Metrics>("/api/metrics", tenantId ? { tenant_id: tenantId } : undefined, signal),
-    refetchInterval: 30_000,
-    refetchIntervalInBackground: false,
-  });
+/** The latest calls: one organisation's, or (a super admin with no scope) everyone's. */
+export const recentCallsQuery = (scope: { tenant_id?: number }) => callLogsQuery(scope, 1, RECENT_LIMIT);
 
 // ---------------------------------------------------------------- the dashboard (GET /api/dashboard)
 
