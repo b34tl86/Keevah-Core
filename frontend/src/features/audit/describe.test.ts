@@ -47,6 +47,13 @@ describe("data retention events", () => {
   });
 });
 
+describe("message events", () => {
+  it("say a message was marked returned, or waiting again", () => {
+    expect(eventLabel("call_logs.message_returned")).toBe("Marked a message as returned");
+    expect(eventLabel("call_logs.message_unreturned")).toBe("Marked a message as waiting again");
+  });
+});
+
 describe("email events", () => {
   it("say plainly when a call summary couldn't be emailed, and why", () => {
     expect(eventLabel("call_logs.email_failed")).toBe("Couldn't email a call summary");

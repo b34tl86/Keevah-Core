@@ -363,7 +363,7 @@ The series colours are validated for colour-blind separation in both themes; the
 - **Contrast:** steps 3 to 5 hold at least 3:1 against the card, checked by the contrast test:
   - light: 3.20, 5.11, 8.55;
   - dark: 3.86, 6.08, 9.30.
-- **Reading it:** a sentence above names the busiest hours ("Busiest: Tuesdays and Thursdays, 10:00–12:00."). A key gives the scale. "Show as a table" gives the numbers. A weekday the dates don't include reads "Not in these dates", never as a quiet day.
+- **Reading it:** a sentence above names the busiest hours ("Busiest: Tuesdays and Thursdays, 10:00–12:00."). A key gives the scale. "Show as a table" gives the numbers. A weekday the dates don't include reads "Not in these dates", never as a quiet day. When the dates end today, today's hours still to come average over the earlier such days, or read "Not yet" when there are none.
 
 **Bar lists** share one row grammar so lists side by side line up column for column: a label, then a square-ended bar in Quiet Ink at 70% on Quiet Fill, scaled to the largest row, then the figures.
 - How calls ended keeps its fixed order and shows counts.

@@ -103,7 +103,8 @@ export function DashboardPage() {
   const row = group ? undefined : data?.board.find((r) => r.id === tenantId);
   const liveCount = live.status === "live" ? calls.length : (data?.live_calls ?? 0);
   const organisations = useMemo(() => (data?.board ?? []).map((r) => ({ id: r.id, name: r.name })), [data?.board]);
-  // Today's tile trends stop at the current hour on these clocks: the organisation's, or every one in the group.
+  // Today's tile trends and busiest times stop at the current hour on these clocks: the organisation's, or every
+  // one in the group.
   const zones = useMemo(
     () => (group ? (data?.board ?? []).map((r) => r.time_zone) : row ? [row.time_zone] : []),
     [group, data?.board, row],
@@ -238,6 +239,8 @@ export function DashboardPage() {
                           grid={data.stats.by_weekday_hour}
                           firstDay={data.stats.first_day}
                           lastDay={data.stats.last_day}
+                          includesToday={data.stats.includes_today}
+                          zones={zones}
                           zoneNote="each organisation on its own clock"
                         />
                         <WhatCallersWanted intents={data.stats.intents} />
@@ -280,6 +283,8 @@ export function DashboardPage() {
                       grid={data.stats.by_weekday_hour}
                       firstDay={data.stats.first_day}
                       lastDay={data.stats.last_day}
+                      includesToday={data.stats.includes_today}
+                      zones={zones}
                       zoneNote={row ? `${cityOf(row.time_zone)} time` : "on the organisation's clock"}
                     />
                   )}

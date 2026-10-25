@@ -179,7 +179,7 @@ Dashboard:
 Dashboard v2 (same day; spec `docs/superpowers/specs/2026-10-25-dashboard-v2-design.md`):
 
 Backend:
-- `backend/models/call_tally_breakdown.py` (`call_tally_breakdowns`: calls by intent and by department per organisation and local date), `call_tallies.after_hours` and `call_logs.returned_at`. All three are added to existing databases at start-up, and backfilled once from the call records.
+- `backend/models/call_tally_breakdown.py` (`call_tally_breakdowns`: calls by intent and by department per organisation and local date), `call_tallies.after_hours` and `call_logs.returned_at`. All three are added to existing databases at start-up; `after_hours` and the breakdowns are backfilled once from the call records, and `returned_at` starts empty.
 - `backend/services/call_tally.py`: the new counts.
 - `backend/services/dashboard_stats.py`: the numbers behind the trends, busiest times, reasons and departments.
 - `backend/routers/call_logs.py`: `GET /api/call-logs/messages`, and `POST`/`DELETE /api/call-logs/{id}/returned` (audited as `call_logs.message_returned` and `call_logs.message_unreturned`).

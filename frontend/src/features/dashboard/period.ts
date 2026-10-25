@@ -2,6 +2,7 @@
 // today), chosen dates as YYYY-MM-DD. Matches backend/services/dashboard_stats.py.
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
+import { minutesInZone } from "@/lib/format";
 
 export const PRESETS = ["today", "yesterday", "7d", "30d"] as const;
 export type Preset = (typeof PRESETS)[number];
@@ -41,6 +42,15 @@ export function daysBetween(from: Date, to: Date): number {
 }
 
 export const isPreset = (p: PeriodParams): p is { range: Preset } => "range" in p;
+
+/**
+ * The current local hour on these clocks: the latest among `zones`, each organisation being on its own;
+ * null with none. Today's numbers stop here, since the hours after it haven't happened.
+ */
+export function latestHour(zones: string[], now: number): number | null {
+  if (!zones.length) return null;
+  return Math.max(...zones.map((zone) => Math.floor(minutesInZone(zone, now) / 60)));
+}
 
 /** What the address asks for; anything the API would refuse falls back to today. */
 export function readPeriod(params: URLSearchParams, today: Date = new Date()): PeriodParams {

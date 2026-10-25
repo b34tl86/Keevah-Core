@@ -353,6 +353,25 @@ describe("DashboardPage: one organisation", () => {
     }
   });
 
+  it("busiest times stops today's row at the current hour, for one organisation and for the group", async () => {
+    // makeWeek ends today, Sunday 25 October, which falls once in the dates.
+    const notYet = (busiest: HTMLElement) => within(busiest).getAllByTitle(/^Sunday \d\d:00: not yet$/);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-25T06:30:00Z")); // 10:30 in Dubai, Acme Corp's zone
+      withApi({ data: makeWeek() });
+      withMessages([]);
+      const one = renderRoutes(routes, { path: "/?range=7d" });
+      expect(notYet(await screen.findByRole("region", { name: "Busiest times" }))).toHaveLength(13); // 11:00 on
+      one.unmount();
+
+      renderRoutes(routes, { path: "/?range=7d", me: superMe });
+      expect(notYet(await screen.findByRole("region", { name: "Busiest times" }))).toHaveLength(13);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the live calls card leads with the count", async () => {
     stream([
       { call_uuid: "u1", tenant_id: 7, caller_name: "Alice Wong", status: "in_progress" },
