@@ -97,7 +97,11 @@ def dashboard(
     ids = {t.id for t in tenants}
     rows = [r for r in build_board(db, user).organisations if r.id in ids]
     live = len(registry.active(None if user.role == UserRole.super_admin and tenant_id is None else tenants[0].id))
-    return DashboardOut(stats=build_stats(db, tenants, period, local_time.user_zone(user)), board=rows,
+    # Read the dates on the organisations' own clock when they share one (always so for one organisation);
+    # a group spread over several zones reads on the viewer's.
+    zones = {t.time_zone for t in tenants}
+    viewer_zone = local_time.zone(zones.pop()) if len(zones) == 1 else local_time.user_zone(user)
+    return DashboardOut(stats=build_stats(db, tenants, period, viewer_zone), board=rows,
                         live_calls=live, server_status_visible=visible)
 
 

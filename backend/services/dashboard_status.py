@@ -44,8 +44,13 @@ async def _asterisk_cached() -> list[Check]:
     return value
 
 
-def _item(check: Check, *, detail: bool = True) -> StatusItem:
-    return StatusItem(name=check.name, label=check.label, status=check.status, detail=check.detail if detail else None)
+# Client staff read these shared services in plain words (the super admin keeps the technical names).
+PLAIN_LABELS = {"asterisk_ami": "Phone exchange"}
+
+
+def _item(check: Check, *, detail: bool = True, label: str | None = None) -> StatusItem:
+    return StatusItem(name=check.name, label=label or check.label, status=check.status,
+                      detail=check.detail if detail else None)
 
 
 async def platform_status(db: Session) -> StatusPanel:
@@ -56,4 +61,5 @@ async def platform_status(db: Session) -> StatusPanel:
 async def organisation_status(db: Session, tenant: Tenant) -> StatusPanel:
     shared = [await system_status.check_telephony(), *await _asterisk_cached()]
     own = [system_status.check_ai_problems(db, tenant.id), system_status.check_email(db, tenant)]
-    return StatusPanel(checked_at=utcnow(), items=[*(_item(c, detail=False) for c in shared), *(_item(c) for c in own)])
+    items = [_item(c, detail=False, label=PLAIN_LABELS.get(c.name)) for c in shared] + [_item(c) for c in own]
+    return StatusPanel(checked_at=utcnow(), items=items)
