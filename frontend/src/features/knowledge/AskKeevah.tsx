@@ -18,6 +18,8 @@ export function AskKeevah({ scope, organisation }: { scope: KnowledgeScope; orga
   const [problem, setProblem] = useState<string | null>(null);
   const ask = useMutation({
     mutationFn: (text: string) => knowledgeApi.ask(scope, text),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onError: (error) => setProblem(isStatus(error, 429) ? ASK_LIMITED : failureText(error, "question")),
   });
 

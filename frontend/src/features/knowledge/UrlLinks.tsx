@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { formatDateTime } from "@/lib/format";
 import type { KnowledgeSource } from "@/types/api";
 import { knowledgeApi, knowledgeKeys, type KnowledgeScope } from "./api";
-import { refocusSoon } from "./focus";
+import { refocusSoon } from "@/lib/focus";
 import { failureText, isWebAddress, sentence, withScheme } from "./format";
 import { KnowledgeSection } from "./KnowledgeSection";
 import { LinkPages } from "./LinkPages";
@@ -28,10 +28,13 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
   const [rowError, setRowError] = useState<{ id: number; text: string } | null>(null);
   // Kept while the sheet closes so its content doesn't blank out.
   const [pages, setPages] = useState<{ open: boolean; link: KnowledgeSource | null }>({ open: false, link: null });
+  const pagesTrigger = useRef<HTMLElement | null>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: knowledgeKeys.all });
 
   const add = useMutation({
     mutationFn: (url: string) => knowledgeApi.addLink(scope, url),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: () => setAddError(null),
     onSuccess: async (link) => {
       setAddress("");
@@ -43,6 +46,8 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
 
   const update = useMutation({
     mutationFn: (link: KnowledgeSource) => knowledgeApi.updateLink(scope, link.id),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: () => setRowError(null),
     onSuccess: async (_data, link) => {
       setAnnouncement(`Reading ${link.title} again.`);
@@ -53,6 +58,8 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
 
   const remove = useMutation({
     mutationFn: (link: KnowledgeSource) => knowledgeApi.removeSource(scope, link.id),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
     onMutate: () => setRowError(null),
     onSuccess: async (_data, link) => {
       setAnnouncement(`${link.title} removed.`);
@@ -155,7 +162,10 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
                             type="button"
                             className="font-medium text-foreground underline underline-offset-2 hover:no-underline"
                             aria-label={`See the pages from ${link.title}`}
-                            onClick={() => setPages({ open: true, link })}
+                            onClick={(e) => {
+                              pagesTrigger.current = e.currentTarget;
+                              setPages({ open: true, link });
+                            }}
                           >
                             See the pages
                           </button>
@@ -175,9 +185,8 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
                     Update
                   </Button>
                   <Button
-                    variant="ghost"
+                    variant="destructive"
                     size="sm"
-                    className="text-destructive hover:text-destructive"
                     disabled={remove.isPending && remove.variables?.id === link.id}
                     aria-label={`Remove ${link.title}`}
                     onClick={(e) => void onRemove(link, e.currentTarget)}
@@ -195,7 +204,13 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
           })}
         </ul>
       )}
-      <LinkPages scope={scope} link={pages.link} open={pages.open} onOpenChange={(open) => setPages((p) => ({ ...p, open }))} />
+      <LinkPages
+        scope={scope}
+        link={pages.link}
+        open={pages.open}
+        onOpenChange={(open) => setPages((p) => ({ ...p, open }))}
+        returnFocusTo={() => pagesTrigger.current}
+      />
     </KnowledgeSection>
   );
 }
