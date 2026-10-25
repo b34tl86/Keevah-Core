@@ -11,11 +11,12 @@ from backend.models import (
     KnowledgeChunk,
     KnowledgeQuestion,
     KnowledgeSource,
+    UserRole,
 )
 from backend.services.knowledge import crawl as crawl_module
-from backend.services.knowledge import providers, questions
+from backend.services.knowledge import jobs, providers, questions
 from backend.services.knowledge.crawl import FetchResult
-from tests.conftest import make_tenant
+from tests.conftest import authenticate, make_tenant, make_user
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 DIM = 64
@@ -261,3 +262,158 @@ def test_questions_are_redacted_grouped_and_listed_most_asked_first(db, tenant):
     db.commit()
     assert a.display_text == "Where is order …?" and a.times_asked == 2
     assert [q.display_text for q in questions.open_questions(db, tenant.id)] == ["Where is order …?", "Opening hours?"]
+
+
+def read_link(admin_client, url="http://acme.example/docs"):
+    admin_client.post("/api/knowledge/links", json={"url": url}, headers=H)
+    return admin_client.get("/api/knowledge").json()["sources"][0]
+
+
+def test_a_failed_update_keeps_what_was_read_before(admin_client, db, tenant, monkeypatch):
+    link = read_link(admin_client)
+    assert link["status"] == "ready"
+    monkeypatch.setattr(providers, "fetcher", lambda: _fetcher_returning(404))
+    assert admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H).status_code == 202
+    after = admin_client.get("/api/knowledge").json()
+    kept = after["sources"][0]
+    assert kept["status"] == "ready" and kept["is_reading"] is False and kept["read_at"] == link["read_at"]
+    assert kept["status_detail"] == "Couldn't update: couldn't reach it · still using the 2 pages read before"
+    assert kept["pages_read"] == 2 and after["has_knowledge"] is True
+    assert db.query(KnowledgeChunk).filter_by(source_id=link["id"]).count() == 2
+    asked = admin_client.post("/api/knowledge/ask", json={"question": "X-200 ships"}, headers=H).json()
+    assert asked["found"] is True
+
+
+def _fetcher_returning(code):
+    async def fetch(url):
+        return FetchResult(code, "text/html", b"", url)
+
+    return fetch
+
+
+def test_knowledge_stays_available_while_a_link_is_re_read(admin_client, db, tenant, monkeypatch):
+    link = read_link(admin_client)
+    seen = {}
+    original = site_fetcher()
+
+    async def watching(url):
+        if "docs/a" in url:
+            db.expire_all()
+            source = db.get(KnowledgeSource, link["id"])
+            seen["status"], seen["is_reading"], seen["detail"] = source.status, source.is_reading, source.status_detail
+            seen["has"] = admin_client.get("/api/knowledge").json()["has_knowledge"]
+        return await original(url)
+
+    monkeypatch.setattr(providers, "fetcher", lambda: watching)
+    admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H)
+    assert seen["status"] == "ready" and seen["is_reading"] is True and seen["has"] is True
+    assert seen["detail"].startswith("Updating…")
+
+
+def test_a_failed_first_read_is_failed(admin_client):
+    link = read_link(admin_client, "http://acme.example/missing")
+    assert link["status"] == "failed" and link["is_reading"] is False
+
+
+def test_a_pdf_link_says_to_upload_it(admin_client, monkeypatch):
+    async def pdf(url):
+        if url.endswith("robots.txt"):
+            return FetchResult(404, "text/html", b"", url)
+        return FetchResult(200, "application/pdf", b"%PDF", url)
+
+    monkeypatch.setattr(providers, "fetcher", lambda: pdf)
+    link = read_link(admin_client, "http://acme.example/guide.pdf")
+    assert link["status"] == "failed"
+    assert link["status_detail"] == "That's a PDF link: upload it as a document"
+
+
+def test_note_text_is_not_stored_in_the_clear_title(admin_client, db):
+    note = admin_client.post("/api/knowledge/notes", json={"text": "Our discount code is SECRET10"}, headers=H).json()
+    assert db.get(KnowledgeSource, note["id"]).title == "Note"
+    assert admin_client.get("/api/knowledge").json()["notes"][0]["text"] == "Our discount code is SECRET10"
+
+
+def test_a_note_that_cannot_be_indexed_leaves_the_question_open(admin_client, db, tenant, monkeypatch):
+    async def broken(texts):
+        raise RuntimeError("down")
+
+    q = questions.record(db, tenant.id, "Do you ship abroad?", "voicemail")
+    db.commit()
+    monkeypatch.setattr(providers, "embedder", lambda: broken)
+    response = admin_client.post("/api/knowledge/notes", json={"text": "Yes", "question_id": q.id}, headers=H)
+    assert response.status_code == 201
+    assert response.json()["status"] == "failed" and response.json()["status_detail"]
+    assert [x["id"] for x in admin_client.get("/api/knowledge").json()["questions"]] == [q.id]
+
+
+def test_ask_is_limited_per_user_not_per_address(app, admin_client, db):
+    from fastapi.testclient import TestClient
+
+    other_org = make_tenant(db, "Other", "other")
+    other = authenticate(TestClient(app), make_user(db, "other@test.com", UserRole.admin, other_org))
+    for client in (admin_client, other):
+        codes = [client.post("/api/knowledge/ask", json={"question": "warranty?"}, headers=H).status_code
+                 for _ in range(11)]
+        assert codes[:10] == [200] * 10 and codes[10] == 429
+
+
+async def test_a_link_deleted_mid_crawl_is_dropped_quietly(engine, db, tenant, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    source = KnowledgeSource(tenant_id=tenant.id, kind="link", title="acme.example/docs",
+                             url="http://acme.example/docs", status="reading", is_reading=True)
+    db.add(source)
+    db.commit()
+    source_id = source.id
+    original = site_fetcher()
+
+    async def deleting(url):
+        if url.endswith("/docs"):
+            with Session(engine) as other:
+                other.delete(other.get(KnowledgeSource, source_id))
+                other.commit()
+        return await original(url)
+
+    monkeypatch.setattr(providers, "fetcher", lambda: deleting)
+    await jobs.read_link_job(source_id, engine)
+    db.expire_all()
+    assert db.get(KnowledgeSource, source_id) is None
+    assert db.query(KnowledgeChunk).count() == 0
+
+
+async def test_an_unexpected_crash_says_so_plainly(engine, db, tenant, monkeypatch):
+    source = KnowledgeSource(tenant_id=tenant.id, kind="link", title="x", url="http://acme.example/docs",
+                             status="reading", is_reading=True)
+    db.add(source)
+    db.commit()
+
+    def boom():
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(providers, "fetcher", boom)
+    await jobs.read_link_job(source.id, engine)
+    db.refresh(source)
+    assert source.status == "failed" and source.status_detail == "Couldn't read this link"
+
+
+def test_a_link_still_being_read_cannot_be_updated_or_removed(admin_client, db, tenant):
+    link = KnowledgeSource(tenant_id=tenant.id, kind="link", title="x", url="http://acme.example/docs",
+                           status="reading", is_reading=True)
+    db.add(link)
+    db.commit()
+    for response in (admin_client.post(f"/api/knowledge/links/{link.id}/update", headers=H),
+                     admin_client.delete(f"/api/knowledge/sources/{link.id}", headers=H)):
+        assert response.status_code == 409 and response.json()["detail"] == "This link is still being read"
+
+
+def test_a_long_file_name_is_stored_and_removed_under_its_saved_name(admin_client, db, tenant):
+    name = "a" * 300 + ".docx"
+    saved = upload(admin_client, name=name).json()
+    assert admin_client.get("/api/knowledge").json()["sources"][0]["status"] in ("ready", "partial")
+    assert admin_client.delete(f"/api/knowledge/sources/{saved['id']}", headers=H).status_code == 204
+
+
+def test_a_question_with_nothing_left_after_redaction_is_not_recorded(db, tenant):
+    assert questions.record(db, tenant.id, "4471 9982", "completed") is None
+    assert questions.record(db, tenant.id, "?!", "completed") is None
+    assert db.query(KnowledgeQuestion).count() == 0

@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -14,7 +14,7 @@ class Base(DeclarativeBase):
 
 def utcnow() -> datetime:
     """Naive UTC timestamp (SQLite has no timezone storage)."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _is_memory_url(url: str) -> bool:
@@ -117,6 +117,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "show_server_status", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_tallies", "after_hours", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "returned_at", "DATETIME")
+        _ensure_column(conn, "knowledge_sources", "is_reading", "BOOLEAN NOT NULL DEFAULT 0")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

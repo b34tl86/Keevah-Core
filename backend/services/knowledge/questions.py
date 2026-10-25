@@ -25,10 +25,12 @@ def normalise(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", text.lower())).strip()
 
 
-def record(db: Session, tenant_id: int, text: str, outcome: str | None) -> KnowledgeQuestion:
-    """Count one more ask of this question. The caller commits."""
+def record(db: Session, tenant_id: int, text: str, outcome: str | None) -> KnowledgeQuestion | None:
+    """Count one more ask of this question. The caller commits. None when nothing is left to show."""
     shown = redact(text).strip()[:MAX_LENGTH]
     key = normalise(shown)[:MAX_LENGTH]
+    if not key:
+        return None
     now = utcnow()
     question = db.scalar(select(KnowledgeQuestion).where(
         KnowledgeQuestion.tenant_id == tenant_id, KnowledgeQuestion.normalised_text == key))

@@ -20,6 +20,8 @@ class KnowledgeSource(Base):
     bytes: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String(16), default="reading")  # ready | reading | failed | partial
     status_detail: Mapped[str | None] = mapped_column(String(500))
+    # True while a job is reading this source, including a re-read of one that is still ready.
+    is_reading: Mapped[bool] = mapped_column(default=False)
     pages_read: Mapped[int] = mapped_column(default=0)
     pages_skipped: Mapped[int] = mapped_column(default=0)
     note_text: Mapped[str | None] = mapped_column(EncryptedText)

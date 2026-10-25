@@ -57,6 +57,7 @@ class SourceOut(BaseModel):
     bytes: int
     status: str
     status_detail: str | None
+    is_reading: bool
     pages_read: int
     pages_skipped: int
     added_by_name: str | None = None
@@ -69,6 +70,7 @@ class NoteOut(BaseModel):
     id: int
     text: str
     status: str
+    status_detail: str | None
     added_by_name: str | None
     created_at: datetime
     updated_at: datetime
