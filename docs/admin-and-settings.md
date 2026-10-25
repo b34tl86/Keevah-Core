@@ -60,6 +60,9 @@ read-only where useful).
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
 | Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
+| Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
+| Knowledge | Couldn't answer: questions the receptionist couldn't answer, numbers blanked out | Per organisation | Added |
+| Knowledge | Ask Keevah: try a question and see its sources | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
 | Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
 | Data | CSV export | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
@@ -78,7 +81,8 @@ Navigation since the 2026-10-24 redesign:
 
 - **Organisation** (super admins pick any organisation at the top): Reception settings, one page with
   sections Organisation · PBX connection · AI receptionist · Call handling · Email notifications ·
-  Departments · Opening hours · Data retention; and Users.
+  Departments · Opening hours · Data retention; Users; and Knowledge (documents, URL links, notes,
+  Couldn't answer, Ask Keevah).
 - **Platform** (super admins): Organisations, Email server, AI models, Sign-in security.
 - **You:** My account.
 
@@ -100,6 +104,7 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
+| Knowledge: add and remove documents, URL links and notes; update a link; dismiss a question; Ask Keevah (audited) | any org | own org | |
 | Audit log | all events | own org's events only | |
 | Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
@@ -193,6 +198,21 @@ Dashboard, in `features/dashboard/`:
 Elsewhere:
 - the returned control is in `features/call-logs/CallDetailSheet.tsx`;
 - the heatmap shades are `--heat-0` to `--heat-5` in `index.css`, checked by `test/contrast.test.ts`.
+
+### Fourth round (2026-10-25): the knowledge base
+
+Spec: `docs/superpowers/specs/2026-10-25-knowledge-base-design.md`.
+
+Backend:
+- `backend/models/knowledge.py`: `knowledge_sources`, `knowledge_pages`, `knowledge_chunks` and `knowledge_questions`.
+- `backend/schemas/knowledge.py` and `backend/routers/knowledge.py`: `GET /api/knowledge`, documents, URL links (add, update, pages), notes, dismissing a question, and `POST /api/knowledge/ask` (10 a minute per person). Admins only; every change is audited, never with note text.
+- `backend/services/knowledge/`: `storage.py` (encrypted files in `KNOWLEDGE_DIR`), `extract.py` (PDF and Word), `crawl.py` (the web reader), `index.py` (chunking, embedding, search), `jobs.py` (background reading), `providers.py` (Gemini), `ask.py` and `questions.py`.
+- `backend/routers/internal.py`: `GET /internal/knowledge/{tenant_id}/search`, and `has_knowledge` in the call's settings. Questions the receptionist couldn't answer travel in the call's ingest payload (`unanswered_questions`).
+- `GEMINI_EMBEDDING_MODEL` and `KNOWLEDGE_DIR` in `backend/config.py`; `pypdf`, `python-docx` and `python-multipart` in `requirements.txt`.
+
+Telephony: `search_knowledge` in `telephony/gemini_audio_bridge.py` (offered only when the organisation has knowledge), `telephony/call_session.py` and `telephony/backend_client.py`.
+
+Dashboard: `features/knowledge/` (`KnowledgePage`, `Documents`, `UrlLinks`, `LinkPages`, `Notes`, `NoteForm`, `CouldntAnswer`, `AskKeevah`, `HowItAnswers`, `SummaryLine`, `StateLine`, `api.ts`, `format.ts`) and the Knowledge entry in `features/settings/`.
 
 ## 6. Verification
 

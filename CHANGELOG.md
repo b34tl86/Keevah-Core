@@ -7,6 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **A Knowledge page** (Settings → Organisation → Knowledge) where admins teach the receptionist about
+  their organisation. It shows what has been read and how many questions are still unanswered.
+  Super admins pick the organisation; viewers have no access.
+- **Documents:** upload PDF or Word files (up to 20 MB, 50 per organisation). Each shows Ready, Read
+  with gaps, Couldn't read or Reading…. Scanned PDFs aren't read.
+- **URL links:** add a web page and the pages beneath it (up to 10 links, 200 pages each). `robots.txt`
+  is respected, other sites are never followed, and internal or private addresses are refused. **See
+  the pages** lists what was read and what wasn't; **Update** reads the link again and keeps the old
+  pages if that fails.
+- **Notes:** short facts typed in (up to 1,000 characters, 100 per organisation). A note wins over a
+  document or page that says something different.
+- **Couldn't answer:** the questions callers asked that the receptionist couldn't answer, with how
+  often and how the call ended. Questions only, with numbers blanked out. Answer one with a note, or
+  dismiss it.
+- **Ask Keevah:** put a question to the knowledge base and see the answer with its sources.
+- **The receptionist looks things up on calls.** Asked about products, services, prices, policies or
+  opening times, she checks the knowledge base and answers in a sentence or two. An organisation with
+  no knowledge gets the receptionist unchanged.
 - **People manage their own account** (user menu → My account): name, phone number and email. Changing
   the email needs your password and, when an email server is set up, a code sent to the new address;
   other devices are signed out and the old address gets a notice. Role and organisation stay with
