@@ -1,9 +1,12 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -15,9 +18,16 @@ from backend.dependencies import (
     require_role,
     user_from_token,
 )
-from backend.models import User, UserRole
-from backend.services.board import Board, build_board
+from backend.models import Tenant, User, UserRole
+from backend.services import local_time
+from backend.services.board import Board, BoardRow, build_board
 from backend.services.call_service import compute_metrics
+from backend.services.dashboard_stats import (
+    PeriodError,
+    Stats,
+    build_stats,
+    parse_period,
+)
 from backend.services.live_calls import LiveCallRegistry, registry
 
 router = APIRouter()
@@ -42,6 +52,48 @@ def metrics(
 def board(db: Session = Depends(get_db), user: User = Depends(require_role(ALL_ROLES))):
     """Every organisation the caller may see, one row each: status, today's calls, what needs attention."""
     return build_board(db, user)
+
+
+class DashboardOut(BaseModel):
+    stats: Stats
+    board: list[BoardRow]  # the organisations in view: open or closed, local time, last call, problems
+    live_calls: int
+    server_status_visible: bool
+
+
+@router.get("/api/dashboard", response_model=DashboardOut)
+def dashboard(
+    range_: str | None = Query(None, alias="range"),
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+    tenant_id: int | None = None,
+    db: Session = Depends(get_db), user: User = Depends(require_role(ALL_ROLES)),
+):
+    """The super admin's group (or one organisation with tenant_id); everyone else their own, whatever they ask."""
+    if user.role == UserRole.super_admin:
+        if tenant_id is None:
+            tenants = list(db.scalars(select(Tenant).order_by(Tenant.name)))
+        else:
+            one = db.get(Tenant, tenant_id)
+            if one is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "Organisation not found")
+            tenants = [one]
+        visible = True
+    else:
+        tenants = [user.tenant]
+        visible = bool(getattr(user.tenant, "show_server_status", False))
+    latest_today = max((local_time.today(local_time.zone(t.time_zone)) for t in tenants),
+                       default=local_time.today(local_time.user_zone(user)))
+    try:
+        period = parse_period(range_, date_from, date_to, latest_today)
+    except PeriodError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            [{"loc": ["query", e.field], "msg": e.message, "type": "value_error"}]) from None
+    ids = {t.id for t in tenants}
+    rows = [r for r in build_board(db, user).organisations if r.id in ids]
+    live = len(registry.active(None if user.role == UserRole.super_admin and tenant_id is None else tenants[0].id))
+    return DashboardOut(stats=build_stats(db, tenants, period, local_time.user_zone(user)), board=rows,
+                        live_calls=live, server_status_visible=visible)
 
 
 @router.get("/api/live-calls")
