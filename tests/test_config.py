@@ -81,3 +81,62 @@ def test_the_encryption_key_must_be_a_real_fernet_key(monkeypatch):
 
     with pytest.raises(ValidationError, match="DB_ENCRYPT_KEY"):
         Settings(_env_file=None)
+
+
+# --- Secrets never shown (final fix pass B, F1) ----------------------------------------------
+
+def _secret_values() -> dict[str, tuple[str, str]]:
+    """Dummy secrets: env name -> (value, the random part a leak would show)."""
+    from uuid import uuid4
+
+    parts = {name: uuid4().hex + uuid4().hex for name in (
+        "GEMINI_API_KEY", "JWT_SECRET_KEY", "INTERNAL_API_SECRET", "ASTERISK_AMI_SECRET", "SUPER_ADMIN_PASSWORD",
+        "SMTP_PASSWORD", "DATABASE_URL")}
+    values = {name: (part, part) for name, part in parts.items()}
+    values["DATABASE_URL"] = (f"postgresql://keevah:{parts['DATABASE_URL']}@db.example/keevah", parts["DATABASE_URL"])
+    fernet = Fernet.generate_key().decode()
+    values["DB_ENCRYPT_KEY"] = (fernet, fernet)
+    return values
+
+
+def _shown(text: str, secrets: dict[str, tuple[str, str]]) -> list[str]:
+    """The names of the secrets any 8 characters of which appear in the text."""
+    return [name for name, (_, part) in secrets.items() if any(part[i:i + 8] in text for i in range(len(part) - 7))]
+
+
+def _with_secrets(monkeypatch, **overrides) -> dict[str, tuple[str, str]]:
+    secrets = _secret_values()
+    for name, (value, _) in secrets.items():
+        monkeypatch.setenv(name, value)
+    for name, value in overrides.items():
+        monkeypatch.setenv(name, value)
+    return secrets
+
+
+def test_printed_settings_never_show_a_secret(monkeypatch):
+    secrets = _with_secrets(monkeypatch)
+    from backend.config import Settings
+
+    s = Settings(_env_file=None)
+    assert s.asterisk_ami_secret == secrets["ASTERISK_AMI_SECRET"][0]  # really loaded, only not shown
+    assert _shown(repr(s), secrets) == [] and _shown(str(s), secrets) == []
+    assert "asterisk_ami_port" in repr(s)  # everything else still shows
+
+
+@pytest.mark.parametrize("bad", [
+    {"ASTERISK_AMI_PORT": "not-a-port"},  # an unrelated field
+    {"JWT_SECRET_KEY": "0123456789abcdef-short"},  # a secret that is itself wrong
+    {"ENVIRONMENT": "production", "SUPER_ADMIN_PASSWORD": "ChangeMe!2024Admin"},  # a check on the whole settings
+])
+def test_a_settings_error_never_shows_a_secret(monkeypatch, bad):
+    secrets = _with_secrets(monkeypatch, **bad)
+    if "JWT_SECRET_KEY" in bad:
+        secrets["JWT_SECRET_KEY"] = (bad["JWT_SECRET_KEY"], bad["JWT_SECRET_KEY"])
+    if "SUPER_ADMIN_PASSWORD" in bad:
+        del secrets["SUPER_ADMIN_PASSWORD"]  # the published example value, not a secret
+    from backend.config import Settings
+
+    with pytest.raises(ValidationError) as caught:
+        Settings(_env_file=None)
+    text = str(caught.value)
+    assert _shown(text, secrets) == [] and "input_value" not in text

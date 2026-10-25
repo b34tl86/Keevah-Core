@@ -14,9 +14,11 @@ _SECRETS = ("jwt_secret_key", "internal_api_secret", "asterisk_ami_secret", "smt
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Secrets are marked repr=False, and errors never echo what they were given: a printed Settings (a traceback,
+    # a log line, a failing test) must not show a key or password.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
-    gemini_api_key: str
+    gemini_api_key: str = Field(repr=False)
     # Google retires models; the System page's "Check Gemini models" confirms these still work.
     gemini_live_model: str = "gemini-3.8-live"
     gemini_summary_model: str = "gemini-3.5-flash"
@@ -30,25 +32,25 @@ class Settings(BaseSettings):
     # Uploaded documents live here, encrypted.
     knowledge_dir: str = "data/knowledge"
 
-    jwt_secret_key: str = Field(min_length=32)
-    db_encrypt_key: str
-    internal_api_secret: str = Field(min_length=16)
+    jwt_secret_key: str = Field(min_length=32, repr=False)
+    db_encrypt_key: str = Field(repr=False)
+    internal_api_secret: str = Field(min_length=16, repr=False)
     # /internal/* only answers callers on these addresses (run uvicorn with --proxy-headers
     # behind Nginx so proxied requests carry the real client IP and are refused).
     internal_allowed_clients: list[str] = ["127.0.0.1", "::1"]
 
-    database_url: str = "sqlite:///./keevah.db"
+    database_url: str = Field("sqlite:///./keevah.db", repr=False)  # a server database's URL carries its password
     environment: Literal["development", "production"] = "development"
     backend_url: str = "http://127.0.0.1:8000"
 
     super_admin_email: str | None = None
-    super_admin_password: str | None = None
+    super_admin_password: str | None = Field(None, repr=False)
     super_admin_name: str = "System Administrator"
 
     asterisk_ami_host: str = "127.0.0.1"
     asterisk_ami_port: int = 5038
     asterisk_ami_username: str = ""
-    asterisk_ami_secret: str = ""
+    asterisk_ami_secret: str = Field("", repr=False)
 
     fastagi_host: str = "127.0.0.1"
     fastagi_port: int = 4573
@@ -60,7 +62,7 @@ class Settings(BaseSettings):
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
-    smtp_password: str | None = None
+    smtp_password: str | None = Field(None, repr=False)
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
 
