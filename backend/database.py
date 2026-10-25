@@ -116,6 +116,7 @@ def run_migrations(eng: Engine) -> None:
         # Group dashboard: whether an organisation's staff see server status.
         _ensure_column(conn, "tenants", "show_server_status", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_tallies", "after_hours", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "call_logs", "returned_at", "DATETIME")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

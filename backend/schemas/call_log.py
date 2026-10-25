@@ -72,7 +72,26 @@ class CallLogOut(BaseModel):
     ended_at: datetime | None
     transferred_to_extension: str | None
     transfer_warm: bool
+    returned_at: datetime | None
     created_at: datetime
+
+
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    caller_id: str
+    caller_name: str | None
+    caller_company: str | None
+    callback_number: str | None
+    voicemail_message: str | None
+    started_at: datetime
+
+
+class MessagePage(BaseModel):
+    items: list[MessageOut]
+    total: int
 
 
 class CallLogDetail(CallLogOut):
