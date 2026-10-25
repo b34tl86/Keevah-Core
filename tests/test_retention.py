@@ -1,5 +1,4 @@
 """Data retention: an organisation can have its call history deleted automatically after a set time."""
-import asyncio
 from datetime import datetime, timedelta
 
 import pytest
@@ -97,27 +96,10 @@ def test_a_long_backlog_is_deleted_in_batches_and_recorded_once(db, tenant, monk
     assert event.details == {"deleted": 5, "retention_days": 30}
 
 
-def test_the_hourly_job_carries_on_after_a_failure(engine, monkeypatch):
-    factory = sessionmaker(bind=engine)
-    opened = []
-
-    def flaky_factory():
-        opened.append(1)
-        if len(opened) == 1:
-            raise RuntimeError("database is locked")
-        return factory()
-
-    slept = []
-
-    async def fake_sleep(seconds):
-        slept.append(seconds)
-        if len(slept) == 2:
-            raise asyncio.CancelledError  # stop the loop after its second round
-
-    monkeypatch.setattr(retention.asyncio, "sleep", fake_sleep)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(retention.purge_periodically(flaky_factory, interval=3600))
-    assert len(opened) == 2 and slept == [3600, 3600]
+def test_the_hourly_job_purges_through_its_own_session(engine, tenant, db):
+    tenant.retention_days = 30
+    make_call_log(db, tenant, started_at=datetime.now() - timedelta(days=40))
+    assert retention.purge_once(sessionmaker(bind=engine)) == {tenant.id: 1}
 
 
 def test_upgrading_an_existing_database_keeps_everything(engine, tenant):

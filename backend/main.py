@@ -1,5 +1,5 @@
-import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI
 
@@ -24,7 +24,8 @@ from backend.routers import (
     voices,
 )
 from backend.services import call_tally
-from backend.services.retention import purge_periodically
+from backend.services.retention import purge_once
+from backend.services.scheduler import Job, scheduler
 from backend.spa import register_spa
 
 
@@ -34,11 +35,12 @@ async def lifespan(_app: FastAPI):
     run_migrations(engine)
     with SessionLocal() as db:
         call_tally.backfill(db)
-    purge = asyncio.create_task(purge_periodically(SessionLocal))  # data retention, hourly
-    yield
-    purge.cancel()
-    with suppress(asyncio.CancelledError):
-        await purge
+    scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
+    await scheduler.start()
+    try:
+        yield
+    finally:
+        await scheduler.stop()
 
 
 def create_app() -> FastAPI:

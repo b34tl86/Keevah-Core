@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     database_url: str = Field("sqlite:///./keevah.db", repr=False)  # a server database's URL carries its password
     environment: Literal["development", "production"] = "development"
     backend_url: str = "http://127.0.0.1:8000"
+    # The address people reach the dashboard on; links in emails and alerts are built from it. Empty: no links.
+    public_base_url: str = ""
+    # Held by the one process that runs the timed jobs (retention, checks, backups).
+    scheduler_lock_file: str = "data/scheduler.lock"
 
     super_admin_email: str | None = None
     super_admin_password: str | None = Field(None, repr=False)
