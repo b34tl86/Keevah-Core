@@ -9,19 +9,27 @@ export function useDocumentTitle(title: string) {
   }, [title]);
 }
 
-/** Page title (the page's <h1>), optional description, back link and actions. Sets document.title. */
+/**
+ * Page title (the page's <h1>), optional description, back link and actions. `aside` sits beside the title
+ * (the dashboard's status pill). Sets document.title.
+ */
 export function PageHeader({
   title,
   description,
   actions,
   back,
+  aside,
 }: {
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
   back?: { to: string; label: string };
+  aside?: ReactNode;
 }) {
   useDocumentTitle(title);
+  const heading = (
+    <h1 className="font-heading text-[2rem] leading-tight font-semibold tracking-[-0.02em] text-balance">{title}</h1>
+  );
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0 space-y-1">
@@ -34,7 +42,14 @@ export function PageHeader({
             {back.label}
           </Link>
         )}
-        <h1 className="font-heading text-[2rem] leading-tight font-semibold tracking-[-0.02em] text-balance">{title}</h1>
+        {aside ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {heading}
+            {aside}
+          </div>
+        ) : (
+          heading
+        )}
         {description && <p className="max-w-prose text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

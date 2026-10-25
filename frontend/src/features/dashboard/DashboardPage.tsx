@@ -11,6 +11,7 @@ import { callLogKeys } from "@/features/call-logs/api";
 import { pluralize } from "@/lib/format";
 import { isSuper as isSuperRole } from "@/lib/roles";
 import type { LiveCall } from "@/types/api";
+import { AlertStrip } from "./AlertStrip";
 import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery } from "./api";
 import { ByOrganisation } from "./ByOrganisation";
 import { CallOutcomes } from "./CallOutcomes";
@@ -22,6 +23,8 @@ import { OrganisationBand } from "./OrganisationBand";
 import { describePeriod, usePeriod } from "./period";
 import { RecentCalls } from "./RecentCalls";
 import { ServerStatusPanel } from "./ServerStatusPanel";
+import { StatusPill } from "./StatusPill";
+import { UpdatedAgo } from "./UpdatedAgo";
 import { useLiveCalls } from "./use-live-calls";
 
 const ROW = "grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
@@ -84,6 +87,8 @@ export function DashboardPage() {
   const dashboard = useQuery(dashboardQuery(period, isSuper ? tenantId : null));
   const data = dashboard.data;
   const status = useQuery(dashboardStatusQuery(Boolean(data?.server_status_visible)));
+  // The header's pill and the alert strip read the same panel as the server status section.
+  const serverStatus = data?.server_status_visible ? status.data : undefined;
   const scope = isSuper && tenantId ? { tenant_id: tenantId } : {};
   const recent = useQuery(recentCallsQuery(scope));
   const row = group ? undefined : data?.board.find((r) => r.id === tenantId);
@@ -124,9 +129,21 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {serverStatus && <AlertStrip panel={serverStatus} detailed={isSuper} />}
       <PageHeader
         title={group ? "Group dashboard" : (row?.name ?? user.tenant_name ?? "Organisation")}
-        description={group && data ? `${pluralize(data.board.length, "organisation")} · ${dates}` : dates}
+        aside={serverStatus && <StatusPill panel={serverStatus} />}
+        description={
+          <>
+            <span>{group && data ? `${pluralize(data.board.length, "organisation")} · ${dates}` : dates}</span>
+            {dashboard.dataUpdatedAt > 0 && (
+              <>
+                {" · "}
+                <UpdatedAgo at={dashboard.dataUpdatedAt} />
+              </>
+            )}
+          </>
+        }
         back={isSuper && !group ? { to: `/${search}`, label: "Group dashboard" } : undefined}
         actions={
           <>
@@ -166,9 +183,10 @@ export function DashboardPage() {
       ) : (
         <>
           {data ? (
-            <HeadlineNumbers stats={data.stats} live={liveCount} />
+            <HeadlineNumbers stats={data.stats} />
           ) : (
-            !dashboard.isError && <Skeleton className="h-28 w-full" aria-hidden="true" />
+            // As tall as a row of tiles with their trends, so the page doesn't jump when the numbers arrive.
+            !dashboard.isError && <Skeleton className="h-40 w-full" aria-hidden="true" />
           )}
           <div className={ROW}>
             {data ? (
@@ -180,6 +198,7 @@ export function DashboardPage() {
             )}
             <LiveCalls
               calls={calls}
+              liveCount={liveCount}
               summarizingCalls={summarizingCalls}
               status={live.status}
               recentLogs={recent.data?.items}

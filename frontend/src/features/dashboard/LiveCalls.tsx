@@ -7,22 +7,27 @@ import { useNow } from "@/hooks/use-now";
 import { elapsedSince, formatClock, humanize, pluralize } from "@/lib/format";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
+import { count } from "./figures";
 import { LiveCallDialog } from "./LiveCallDialog";
 import { SectionHead } from "./SectionHead";
 import type { LiveState } from "./use-live-calls";
 
 /**
- * Who is on the line now, plus calls that just ended while their summary is written. In the group view
+ * Who is on the line now, plus calls that just ended while their summary is written. The card leads with how
+ * many ("3 on the line now · 1 wrapping up"): `liveCount` is the stream's count while it is live, else the
+ * dashboard's last figure, so the number is known before the list is. In the group view
  * (`organisationNames` given) each call also names its organisation.
  */
 export function LiveCalls({
   calls,
+  liveCount,
   summarizingCalls,
   status,
   recentLogs,
   organisationNames,
 }: {
   calls: LiveCall[];
+  liveCount: number;
   summarizingCalls: Map<string, LiveCall>;
   status: LiveState;
   recentLogs?: Array<{ id: number; call_uuid?: string | null }>;
@@ -38,51 +43,62 @@ export function LiveCalls({
   const selected = calls.find((c) => c.call_uuid === open) ?? (open ? summarizingCalls.get(open) ?? null : null);
   const isSummarizing = Boolean(open && summarizingCalls.has(open) && !calls.some((c) => c.call_uuid === open));
   const matchingLog = open && recentLogs ? recentLogs.find((l) => l.call_uuid === open) : null;
-  const note = activeCount
-    ? `${activeCount} on the line`
-    : summarizingList.length
-      ? "wrapping up"
-      : undefined;
+  const wrapping = summarizingList.length;
 
   return (
     <section aria-labelledby="live-calls-title" className="min-w-0 space-y-3">
-      <SectionHead id="live-calls-title" title="Live calls" note={note}>
+      <SectionHead id="live-calls-title" title="Live calls">
         <LiveIndicator status={status} />
       </SectionHead>
       <span className="sr-only" role="status">
         {announced}
       </span>
-      {status === "connecting" && !totalCount ? (
-        <div className="space-y-2 border-y py-3" aria-hidden="true">
-          <Skeleton className="h-4 w-48" />
-        </div>
-      ) : totalCount ? (
-        <ul className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
-          {calls.map((call) => (
-            <li key={call.call_uuid}>
-              <LiveCallRow
-                call={call}
-                organisation={organisationNames?.get(call.tenant_id)}
-                onOpen={() => setOpen(call.call_uuid)}
-              />
-            </li>
-          ))}
-          {summarizingList.map((call) => (
-            <li key={call.call_uuid}>
-              <SummarizingCallRow
-                call={call}
-                organisation={organisationNames?.get(call.tenant_id)}
-                onOpen={() => setOpen(call.call_uuid)}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="border-y py-3 text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">No calls in progress.</span> When the receptionist answers,
-          the caller appears here with what they need.
-        </p>
-      )}
+      <div className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
+        {(liveCount > 0 || wrapping > 0) && (
+          <p className="px-4 py-2.5 text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground tabular-nums">{count(liveCount)}</span> on the line now
+            {wrapping > 0 && (
+              <>
+                {" · "}
+                <span className="font-semibold text-foreground tabular-nums">{count(wrapping)}</span> wrapping up
+              </>
+            )}
+          </p>
+        )}
+        {status === "connecting" && !totalCount ? (
+          <div className="px-4 py-3" aria-hidden="true">
+            <Skeleton className="h-4 w-48" />
+          </div>
+        ) : totalCount ? (
+          <ul className="divide-y divide-board-rule">
+            {calls.map((call) => (
+              <li key={call.call_uuid}>
+                <LiveCallRow
+                  call={call}
+                  organisation={organisationNames?.get(call.tenant_id)}
+                  onOpen={() => setOpen(call.call_uuid)}
+                />
+              </li>
+            ))}
+            {summarizingList.map((call) => (
+              <li key={call.call_uuid}>
+                <SummarizingCallRow
+                  call={call}
+                  organisation={organisationNames?.get(call.tenant_id)}
+                  onOpen={() => setOpen(call.call_uuid)}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : liveCount > 0 ? null : (
+          // Nobody on the line: the plain words stand in for "0 on the line now". (A count from the dashboard
+          // with no list yet means the stream is reconnecting; the count line says it until the list returns.)
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">No calls in progress.</span> When the receptionist answers,
+            the caller appears here with what they need.
+          </p>
+        )}
+      </div>
       <LiveCallDialog
         call={selected}
         open={selected !== null}
