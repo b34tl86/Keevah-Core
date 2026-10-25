@@ -91,6 +91,8 @@ def update_tenant(
         setattr(tenant, field, value)
 
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
+    transcript_changed = "email_include_transcript" in changed
+    changed.pop("email_include_transcript", None)  # audited on its own below
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
         details["changes"] = plain
@@ -98,6 +100,9 @@ def update_tenant(
         details["edited"] = edited
     if credentials_updated:
         details["credentials_updated"] = credentials_updated
+    if transcript_changed:
+        _audit(db, "tenant.email_transcript_changed", user, tenant, request,
+               details={"include": tenant.email_include_transcript})
     if details:
         _audit(db, "tenant.updated", user, tenant, request, details=details)
     try:

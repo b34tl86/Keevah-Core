@@ -143,12 +143,67 @@ def _call(**overrides) -> CallLog:
     return log
 
 
-def test_the_email_has_the_call_details_and_transcript():
+def test_the_email_has_the_call_details():
     subject, plain, html_body = format_call_email(Tenant(name="Wayne Corp", subdomain="wayne"), _call())
     assert "[Wayne Corp]" in subject and "+15551234567" in subject
-    for text in ("Bruce Wayne", "REF-999", "Send receipt to Bruce", "Hello, thank you for calling"):
+    for text in ("Bruce Wayne", "REF-999", "Send receipt to Bruce"):
         assert text in plain
-    assert "Wayne Enterprises" in html_body and "Hello, thank you for calling Wayne Corp." in html_body
+    assert "Wayne Enterprises" in html_body
+
+
+TRANSCRIPT_LINES = ("Hello, thank you for calling Wayne Corp.", "Hi, I am checking on my invoice.")
+
+
+def test_summary_omits_transcript_by_default():
+    _, plain, html_body = format_call_email(Tenant(name="Wayne Corp", subdomain="wayne"), _call())
+    for line in TRANSCRIPT_LINES:
+        assert line not in plain and line not in html_body
+    assert "TRANSCRIPT" not in plain and "Transcript" not in html_body
+
+
+def test_summary_includes_transcript_when_enabled():
+    tenant = Tenant(name="Wayne Corp", subdomain="wayne", email_include_transcript=True)
+    _, plain, html_body = format_call_email(tenant, _call())
+    for line in TRANSCRIPT_LINES:
+        assert line in plain and line in html_body
+
+
+def test_summary_links_to_call_when_public_url_set(monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://app.keevah.ae")
+    log = _call()
+    log.id = 42
+    _, plain, html_body = format_call_email(Tenant(name="Wayne Corp", subdomain="wayne"), log)
+    for body in (plain, html_body):
+        assert "https://app.keevah.ae/call-logs/42" in body and "View in Keevah" in body
+    monkeypatch.setattr(settings, "public_base_url", "")
+    _, plain, html_body = format_call_email(Tenant(name="Wayne Corp", subdomain="wayne"), log)
+    assert "View in Keevah" not in plain and "View in Keevah" not in html_body
+
+
+def test_existing_tenant_defaults_to_false_after_migration(tmp_path):
+    from sqlalchemy import create_engine, text
+
+    from backend.database import run_migrations
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE tenants (id INTEGER PRIMARY KEY, name VARCHAR)"))
+        conn.execute(text("INSERT INTO tenants (id, name) VALUES (1, 'Old Co')"))
+    run_migrations(eng)
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT email_include_transcript FROM tenants")).scalar() == 0
+
+
+def test_transcript_setting_change_audited(admin_client, tenant, db):
+    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["email_include_transcript"] is False
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"email_include_transcript": True}, headers=H)
+    assert resp.status_code == 200 and resp.json()["email_include_transcript"] is True
+    db.expire_all()
+    (event,) = db.query(AuditEvent).filter_by(action="tenant.email_transcript_changed").all()
+    assert event.details == {"include": True} and event.tenant_id == tenant.id
+    admin_client.put(f"/api/tenants/{tenant.id}", json={"email_include_transcript": True}, headers=H)
+    db.expire_all()
+    assert db.query(AuditEvent).filter_by(action="tenant.email_transcript_changed").count() == 1
 
 
 def test_the_email_shows_the_time_in_the_organisations_time_zone():
