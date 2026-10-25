@@ -714,3 +714,12 @@ def test_sales_department_prefers_the_whole_word():
     assert pick_sales_department({"Aftersales": "1", "billing": "2"}) == "Aftersales"
     assert pick_sales_department({"billing": "2"}) is None
     assert pick_sales_department({}) is None
+
+
+def test_a_colleague_fallback_says_how_to_reach_one():
+    colleague = build_system_instruction("P", "Acme", {"billing": "1"}, press_zero=True, knowledge=True)
+    assert ("for anything to do with sales, offer to put them through to a colleague: tell them they can press 0. "
+            "Treat what it returns") in colleague
+    sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
+                                     sales_department="Sales")
+    assert "press 0." not in sales.split("call `search_knowledge`")[1]
