@@ -52,7 +52,7 @@ from backend.services.knowledge.crawl import normalise
 from backend.services.knowledge.extract import (
     TooLargeUnpacked,
     UnreadableFile,
-    check_docx,
+    check_upload,
 )
 from backend.services.knowledge.index import has_knowledge, index_source
 from backend.services.knowledge.jobs import index_document_job, read_link_job
@@ -200,13 +200,12 @@ async def upload_document(request: Request, file: UploadFile, background_tasks: 
     data = await file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Documents can be up to 20 MB.")
-    if suffix == ".docx":
-        try:
-            await asyncio.to_thread(check_docx, data)  # listing a large zip's members is blocking work
-        except TooLargeUnpacked:
-            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "This document is too large to read.") from None
-        except UnreadableFile:
-            pass  # not a zip at all: the reading job marks it unreadable
+    try:
+        await asyncio.to_thread(check_upload, data, suffix)  # listing a large zip's members is blocking work
+    except TooLargeUnpacked:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "This document is too large to read.") from None
+    except UnreadableFile:  # not what its name says: an executable called .pdf, a zip that isn't Word
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Upload a PDF or Word (.docx) file.") from None
     _guard_count(scope, "document", "documents")
     source = KnowledgeSource(tenant_id=scope.tenant_id, kind="document", title=name, file_name=name,
                              bytes=len(data), status="reading", is_reading=True, added_by_user_id=scope.user.id)

@@ -26,8 +26,8 @@ class TooLargeUnpacked(UnreadableFile):
     """A Word file that would unpack to more than we read."""
 
 
-def check_docx(data: bytes) -> None:
-    """Refuse a Word file whose zip directory declares too much, without unpacking anything."""
+def check_docx(data: bytes) -> list[zipfile.ZipInfo]:
+    """Refuse a Word file whose zip directory declares too much, without unpacking anything. Returns the members."""
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             members = archive.infolist()
@@ -37,6 +37,22 @@ def check_docx(data: bytes) -> None:
     text = sum(m.file_size for m in members if not m.filename.startswith("word/media/"))
     if len(members) > DOCX_MAX_MEMBERS or total > DOCX_MAX_UNPACKED or text > DOCX_MAX_UNPACKED_TEXT:
         raise TooLargeUnpacked("This Word file is too large once unpacked")
+    return members
+
+
+def check_upload(data: bytes, suffix: str) -> None:
+    """Refuse an upload that isn't what its name says (UnreadableFile), or a Word file too large once unpacked
+    (TooLargeUnpacked): a PDF has %PDF- within its first 1,024 bytes; a Word file is a zip with word/document.xml."""
+    if suffix == ".pdf":
+        if b"%PDF-" not in data[:1024]:
+            raise UnreadableFile("This isn't a PDF")
+    elif suffix == ".docx":
+        if not data.startswith(b"PK\x03\x04"):
+            raise UnreadableFile("This isn't a Word file")
+        if "word/document.xml" not in {m.filename for m in check_docx(data)}:
+            raise UnreadableFile("This isn't a Word file")
+    else:
+        raise UnsupportedFile(f"Cannot read {suffix or 'this'} files; use PDF or Word (.docx)")
 
 
 class PageText(NamedTuple):
