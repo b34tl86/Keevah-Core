@@ -48,7 +48,7 @@ def site_fetcher():
         "http://acme.example/docs/a": page("The X-200 ships in two days", "Shipping"),
     }
 
-    async def fetch(url):
+    async def fetch(url, **_):
         if url in pages:
             return FetchResult(200, html, pages[url], url)
         return FetchResult(404, html, b"", url)
@@ -285,7 +285,7 @@ def test_a_failed_update_keeps_what_was_read_before(admin_client, db, tenant, mo
 
 
 def _fetcher_returning(code):
-    async def fetch(url):
+    async def fetch(url, **_):
         return FetchResult(code, "text/html", b"", url)
 
     return fetch
@@ -296,13 +296,13 @@ def test_knowledge_stays_available_while_a_link_is_re_read(admin_client, db, ten
     seen = {}
     original = site_fetcher()
 
-    async def watching(url):
+    async def watching(url, **kw):
         if "docs/a" in url:
             db.expire_all()
             source = db.get(KnowledgeSource, link["id"])
             seen["status"], seen["is_reading"], seen["detail"] = source.status, source.is_reading, source.status_detail
             seen["has"] = admin_client.get("/api/knowledge").json()["has_knowledge"]
-        return await original(url)
+        return await original(url, **kw)
 
     monkeypatch.setattr(providers, "fetcher", lambda: watching)
     admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H)
@@ -316,7 +316,7 @@ def test_a_failed_first_read_is_failed(admin_client):
 
 
 def test_a_pdf_link_says_to_upload_it(admin_client, monkeypatch):
-    async def pdf(url):
+    async def pdf(url, **_):
         if url.endswith("robots.txt"):
             return FetchResult(404, "text/html", b"", url)
         return FetchResult(200, "application/pdf", b"%PDF", url)
@@ -367,12 +367,12 @@ async def test_a_link_deleted_mid_crawl_is_dropped_quietly(engine, db, tenant, m
     source_id = source.id
     original = site_fetcher()
 
-    async def deleting(url):
+    async def deleting(url, **kw):
         if url.endswith("/docs"):
             with Session(engine) as other:
                 other.delete(other.get(KnowledgeSource, source_id))
                 other.commit()
-        return await original(url)
+        return await original(url, **kw)
 
     monkeypatch.setattr(providers, "fetcher", lambda: deleting)
     await jobs.read_link_job(source_id, engine)
@@ -460,12 +460,12 @@ def test_a_failed_first_read_that_set_read_at_is_read_afresh_by_an_update(admin_
     seen = {}
     original = site_fetcher()
 
-    async def watching(url):
+    async def watching(url, **kw):
         if "docs/a" in url:
             db.expire_all()
             current = db.get(KnowledgeSource, link["id"])
             seen["status"], seen["detail"] = current.status, current.status_detail
-        return await original(url)
+        return await original(url, **kw)
 
     monkeypatch.setattr(providers, "fetcher", lambda: watching)
     source.url = "http://acme.example/docs"

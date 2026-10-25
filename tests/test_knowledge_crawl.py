@@ -37,7 +37,7 @@ def make_fetcher(site: dict, redirects: dict | None = None):
     redirects = redirects or {}
     calls: list[str] = []
 
-    async def fetch(url: str) -> FetchResult:
+    async def fetch(url: str, **_) -> FetchResult:
         calls.append(url)
         if url not in site:
             return FetchResult(404, HTML, b"", url)
@@ -254,7 +254,7 @@ async def test_unreachable_start_page_raises_a_plain_error():
 
 
 async def test_failing_fetcher_on_start_raises_a_plain_error():
-    async def boom(url):
+    async def boom(url, **_):
         raise OSError("down")
 
     with pytest.raises(CrawlError, match="Couldn't reach it"):
@@ -352,19 +352,44 @@ async def test_unsafe_hop_beneath_start_is_skipped_and_on_start_is_an_error():
             "https://acme.ae/", httpx_fetcher(resolver=public, transport=transport)
         )
 
+    # Beneath the start, a hop to a private address is outside the link: never requested, not counted.
     def handler(request):
-        url = str(request.url)
-        if url.endswith("/"):
+        if request.url.path == "/":
             return httpx.Response(
                 200, headers={"content-type": HTML}, content=page('<a href="/go">g</a>')
             )
-        if url.endswith("/go"):
+        if request.url.path == "/go":
             return httpx.Response(302, headers={"location": "http://10.0.0.1/"})
         return httpx.Response(404)
 
-    f = httpx_fetcher(resolver=public, transport=httpx.MockTransport(handler))
+    seen = capturing_transport(handler)
+    result = await run(
+        "https://acme.ae/", httpx_fetcher(resolver=public, transport=seen)
+    )
+    assert result.skipped == []
+    assert all(r.url.host != "10.0.0.1" for r in seen.seen)
+
+    # An in-scope page whose host now resolves to a private address is skipped as unsafe.
+    served = {"start": False}
+
+    def rebinding(host):
+        return ["10.0.0.1"] if served["start"] else ["93.184.216.34"]
+
+    def start_then_next(request):
+        if request.url.path == "/":
+            served["start"] = True
+            return httpx.Response(
+                200,
+                headers={"content-type": HTML},
+                content=page('<a href="/next">n</a>'),
+            )
+        return httpx.Response(200, headers={"content-type": HTML}, content=page("x"))
+
+    seen = capturing_transport(start_then_next)
+    f = httpx_fetcher(resolver=rebinding, transport=seen)
     result = await run("https://acme.ae/", f)
-    assert dict(result.skipped)["https://acme.ae/go"] == "unsafe address"
+    assert dict(result.skipped)["https://acme.ae/next"] == "unsafe address"
+    assert all(r.url.host != "10.0.0.1" for r in seen.seen)
 
 
 async def test_non_web_links_are_ignored_silently():
@@ -383,7 +408,7 @@ async def test_non_web_links_are_ignored_silently():
 
 
 async def test_slow_pages_time_out():
-    async def fetch(url):
+    async def fetch(url, **_):
         if url.endswith("/slow"):
             await asyncio.sleep(5)
         if url.endswith("/robots.txt"):
@@ -394,7 +419,7 @@ async def test_slow_pages_time_out():
     result = await run("https://acme.ae/", fetch, page_timeout=0.1)
     assert dict(result.skipped)["https://acme.ae/slow"] == "took too long"
 
-    async def hang(url):
+    async def hang(url, **_):
         await asyncio.sleep(5)
 
     with pytest.raises(CrawlError, match="Couldn't reach it"):
@@ -621,7 +646,9 @@ async def test_ipv6_and_literal_addresses_are_requested_as_checked():
     def no_dns(host):
         raise AssertionError("a literal address needs no lookup")
 
-    await httpx_fetcher(resolver=no_dns, transport=transport)("http://93.184.216.34/lit")
+    await httpx_fetcher(resolver=no_dns, transport=transport)(
+        "http://93.184.216.34/lit"
+    )
     v6, literal = transport.seen
     assert str(v6.url) == "http://[2606:2800:220:1::248]/v6"
     assert v6.headers["host"] == "acme.ae"
@@ -696,3 +723,106 @@ async def test_the_fetcher_ignores_environment_proxies(monkeypatch):
     f = httpx_fetcher(resolver=public, transport=capturing_transport())
     await f("https://acme.ae/")
     assert made and all(client.trust_env is False for client in made)
+
+
+async def test_an_off_scope_redirect_target_is_never_requested():
+    def handler(request):
+        url = asked_for(request)
+        if url == "https://acme.ae/products":
+            return httpx.Response(
+                200,
+                headers={"content-type": HTML},
+                content=page('<a href="/products/go">g</a>'),
+            )
+        if url == "https://acme.ae/products/go":
+            return httpx.Response(302, headers={"location": "https://other.com/x"})
+        return httpx.Response(404)
+
+    transport = capturing_transport(handler)
+    f = httpx_fetcher(resolver=public, transport=transport)
+    result = await run("https://acme.ae/products", f)
+    assert [p.url for p in result.pages] == ["https://acme.ae/products"]
+    assert result.skipped == []
+    assert all(r.headers["host"] != "other.com" for r in transport.seen)
+
+
+class Untouchable(httpx.AsyncByteStream):
+    """A body that fails the test if anyone reads it."""
+
+    async def __aiter__(self):
+        raise AssertionError("the body was read")
+        yield b""  # pragma: no cover
+
+
+async def test_a_pdf_or_other_non_web_response_body_is_not_read():
+    def handler(request):
+        if request.url.path == "/guide.pdf":
+            ctype = "application/pdf"
+        else:
+            ctype = "image/png"
+        return httpx.Response(
+            200, headers={"content-type": ctype}, stream=Untouchable()
+        )
+
+    f = httpx_fetcher(resolver=public, transport=httpx.MockTransport(handler))
+    pdf = await f("https://acme.ae/guide.pdf")
+    assert (
+        pdf.status == 200 and pdf.content_type == "application/pdf" and pdf.body == b""
+    )
+    image = await f("https://acme.ae/logo")
+    assert image.content_type == "image/png" and image.body == b""
+
+
+async def test_robots_txt_is_still_read_through_the_real_fetcher():
+    def handler(request):
+        path = request.url.path
+        if path == "/robots.txt":
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/octet-stream"},
+                content=b"User-agent: *\nDisallow: /products/private\n",
+            )
+        if path == "/products":
+            return httpx.Response(
+                200,
+                headers={"content-type": HTML},
+                content=page('<a href="/products/private">p</a>'),
+            )
+        return httpx.Response(200, headers={"content-type": HTML}, content=page("x"))
+
+    transport = capturing_transport(handler)
+    f = httpx_fetcher(resolver=public, transport=transport)
+    result = await run("https://acme.ae/products", f)
+    assert dict(result.skipped)["https://acme.ae/products/private"] == "robots.txt"
+    assert all(r.url.path != "/products/private" for r in transport.seen)
+
+
+async def test_fetches_are_capped_at_three_times_the_page_cap():
+    links = "".join(f'<a href="/f{i}.pdf">f</a>' for i in range(100))
+    site = {"https://acme.ae/": (200, HTML, page(links))}
+    for i in range(100):
+        site[f"https://acme.ae/f{i}.pdf"] = (200, "application/pdf", b"")
+    f = make_fetcher(site)
+    result = await run("https://acme.ae/", f, max_pages=5)
+    assert len(f.calls) == 15  # robots.txt included
+    assert len(result.pages) == 1 and len(result.skipped) == 13
+
+
+async def test_pages_are_parsed_off_the_event_loop(monkeypatch):
+    import threading
+
+    from backend.services.knowledge import crawl as crawl_module
+
+    loop_thread = threading.get_ident()
+    threads = []
+    real = crawl_module._parse
+
+    def watching(html):
+        threads.append(threading.get_ident())
+        return real(html)
+
+    monkeypatch.setattr(crawl_module, "_parse", watching)
+    site = {"https://acme.ae/": (200, HTML, page("hello"))}
+    result = await run("https://acme.ae/", make_fetcher(site))
+    assert result.pages[0].text == "hello"
+    assert threads and loop_thread not in threads

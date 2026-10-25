@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
@@ -22,6 +23,8 @@ MAX_HOPS = 5
 UNSAFE = "unsafe address"
 BAD_ADDRESS = "That address can't be read"
 UNREACHABLE = "Couldn't reach it"
+OUTSIDE = "outside the link"  # a redirect the fetcher was told not to follow; never shown or counted
+FETCHES_PER_PAGE = 3  # a crawl makes at most this many fetches (robots.txt included) per page it may read
 
 Resolver = Callable[[str], list[str]]
 
@@ -40,7 +43,20 @@ class FetchResult:
     blocked: str = ""  # a reason, when the fetcher refused to request a URL
 
 
-Fetcher = Callable[[str], Awaitable[FetchResult]]
+class Fetcher(Protocol):
+    def __call__(
+        self,
+        url: str,
+        *,
+        may_follow: Callable[[str], bool] | None = None,
+        any_type: bool = False,
+    ) -> Awaitable[FetchResult]:
+        """GET `url`, following redirects.
+
+        `may_follow(next_url)` is asked before each redirect hop; when it says no, nothing more is requested and
+        the result is `blocked=OUTSIDE`. The body is read only for HTML responses unless `any_type` (robots.txt).
+        """
+        ...
 
 
 @dataclass
@@ -113,7 +129,9 @@ async def _checked_addresses(
         return "couldn't be found", []
     if any(_address_is_unsafe(a) for a in addresses):
         return UNSAFE, []
-    return None, list(dict.fromkeys(str(ipaddress.ip_address(a.split("%")[0])) for a in addresses))
+    return None, list(
+        dict.fromkeys(str(ipaddress.ip_address(a.split("%")[0])) for a in addresses)
+    )
 
 
 async def safe_url(url: str, resolver: Resolver | None = None) -> str | None:
@@ -131,7 +149,8 @@ def _pinned_request(client: httpx.AsyncClient, url: str, address: str) -> httpx.
     host = target.raw_host.decode("ascii")
     try:
         ipaddress.ip_address(host)
-        return client.build_request("GET", target)  # a literal address: already what was checked
+        # A literal address: already what was checked.
+        return client.build_request("GET", target)
     except ValueError:
         pass
     host_header = host if target.port is None else f"{host}:{target.port}"
@@ -185,7 +204,12 @@ def httpx_fetcher(
                 await client.aclose()
             return
 
-    async def fetch(url: str) -> FetchResult:
+    async def fetch(
+        url: str,
+        *,
+        may_follow: Callable[[str], bool] | None = None,
+        any_type: bool = False,
+    ) -> FetchResult:
         current = url
         for _ in range(MAX_HOPS + 1):
             reason, addresses = await _checked_addresses(current, resolver)
@@ -194,8 +218,16 @@ def httpx_fetcher(
             async with pinned(current, addresses) as response:
                 location = response.headers.get("location")
                 if response.status_code in (301, 302, 303, 307, 308) and location:
-                    current = urljoin(current, location)  # against the name, not the address
+                    # Joined against the name, not the address.
+                    nxt = urljoin(current, location)
+                    if may_follow is not None and not may_follow(nxt):
+                        return FetchResult(0, "", b"", nxt, blocked=OUTSIDE)
+                    current = nxt
                     continue
+                content_type = response.headers.get("content-type", "")
+                if not any_type and "html" not in content_type.lower():
+                    # A PDF, an image, a download: the crawler skips it, so its body is never streamed.
+                    return FetchResult(response.status_code, content_type, b"", current)
                 chunks: list[bytes] = []
                 size = 0
                 too_large = False
@@ -207,7 +239,7 @@ def httpx_fetcher(
                     chunks.append(chunk)
                 return FetchResult(
                     status=response.status_code,
-                    content_type=response.headers.get("content-type", ""),
+                    content_type=content_type,
                     body=b"".join(chunks),
                     final_url=current,
                     too_large=too_large,
@@ -269,7 +301,9 @@ def _rebased_scope(start_url: str, final_url: str) -> str:
     (`/products` → `/en/products`) but never widen it.
     """
     final = urlsplit(final_url)
-    original_there = urlunsplit((final.scheme, final.netloc, urlsplit(start_url).path, "", ""))
+    original_there = urlunsplit(
+        (final.scheme, final.netloc, urlsplit(start_url).path, "", "")
+    )
     return original_there if in_scope(final_url, original_there) else final_url
 
 
@@ -398,6 +432,12 @@ def html_to_text(html: str) -> tuple[str, str]:
     return _title(parser), _clean(parser.parts)
 
 
+def _read_page(fetched: FetchResult) -> tuple[str, str, list[str]]:
+    """(title, text, links). CPU-bound: the crawler runs it in a worker thread."""
+    parser = _parse(_decode(fetched))
+    return _title(parser), _clean(parser.parts), parser.links
+
+
 def _decode(result: FetchResult) -> str:
     match = re.search(r"charset=([\w-]+)", result.content_type, re.IGNORECASE)
     for charset in (match.group(1) if match else None, "utf-8"):
@@ -435,6 +475,12 @@ async def crawl(
         raise CrawlError(UNREACHABLE if reason == "couldn't be found" else BAD_ADDRESS)
 
     robots: dict[str, RobotFileParser] = {}
+    fetches_left = FETCHES_PER_PAGE * max_pages
+
+    async def fetch(url: str, **options) -> FetchResult:
+        nonlocal fetches_left
+        fetches_left -= 1
+        return await fetcher(url, **options)
 
     async def robots_for(url: str) -> RobotFileParser:
         key = _host_key(url)
@@ -442,7 +488,7 @@ async def crawl(
             text = ""
             try:
                 async with asyncio.timeout(page_timeout):
-                    fetched = await fetcher(f"{key}/robots.txt")
+                    fetched = await fetch(f"{key}/robots.txt", any_type=True)
                 if (
                     fetched.status == 200
                     and not fetched.too_large
@@ -462,11 +508,15 @@ async def crawl(
     if not parser.can_fetch(USER_AGENT, start):
         raise CrawlError("That site asks not to be read")
 
+    def may_follow(next_url: str) -> bool:
+        return in_scope(state["scope"], next_url)
+
     async def visit(url: str, is_start: bool) -> None:
         nonlocal parser
         try:
             async with asyncio.timeout(page_timeout):
-                fetched = await fetcher(url)
+                # The start link may redirect anywhere (the scope then moves with it); pages beneath it may not.
+                fetched = await fetch(url, may_follow=None if is_start else may_follow)
         except TimeoutError:
             if is_start:
                 raise CrawlError(UNREACHABLE) from None
@@ -478,6 +528,8 @@ async def crawl(
             result.skipped.append((url, "couldn't reach it"))
             return
 
+        if fetched.blocked == OUTSIDE and not is_start:
+            return  # it redirected outside the link: not followed, not counted
         if fetched.blocked:
             if is_start:
                 raise CrawlError(
@@ -521,10 +573,10 @@ async def crawl(
             result.skipped.append((url, "not a web page"))
             return
 
-        page = _parse(_decode(fetched))
-        result.pages.append(CrawledPage(final, _title(page), _clean(page.parts)))
+        title, text, links = await asyncio.to_thread(_read_page, fetched)
+        result.pages.append(CrawledPage(final, title, text))
 
-        for href in page.links:
+        for href in links:
             try:
                 joined = urljoin(final, href)
                 if urlsplit(joined).scheme not in ("http", "https"):
@@ -544,7 +596,7 @@ async def crawl(
             state["discovered"] += 1
 
     first = True
-    while queue and len(result.pages) < max_pages:
+    while queue and len(result.pages) < max_pages and fetches_left > 0:
         url = queue.popleft()
         await visit(url, first)
         first = False
