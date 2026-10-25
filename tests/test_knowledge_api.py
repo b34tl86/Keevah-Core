@@ -595,3 +595,36 @@ def test_a_word_zip_bomb_is_refused_at_upload_and_nothing_is_saved(admin_client,
     assert db.query(KnowledgeSource).count() == 0
     assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     assert upload(admin_client).status_code == 201  # a normal Word file still goes in
+
+
+def _zip(members: dict[str, bytes]) -> bytes:
+    import zipfile
+
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_an_upload_must_be_what_its_name_says(admin_client, db):
+    from tests.test_knowledge_extract import _pdf_with_text_and_blank_page
+
+    refused = {
+        "evil.pdf": b"MZ\x90\x00\x03\x00\x00\x00" + b"\x00" * 200,  # a Windows program
+        "late.pdf": b" " * 1020 + b"%PDF-1.4",  # the marker must start within the first 1,024 bytes
+        "fake.docx": _zip({"hello.txt": b"hi"}),  # a zip, but not a Word document
+        "evil.docx": b"MZ\x90\x00" + _zip({"word/document.xml": b"<w:document/>"}),
+        "text.docx": b"just some text",
+    }
+    for name, data in refused.items():
+        response = upload(admin_client, name=name, data=data)
+        assert response.status_code == 415, name
+        assert response.json()["detail"] == "Upload a PDF or Word (.docx) file."
+    assert db.query(KnowledgeSource).count() == 0
+    pdf = _pdf_with_text_and_blank_page()
+    for name, data in {"brochure.pdf": pdf, "padded.pdf": b"\n" * 1000 + pdf, "terms.docx": docx_bytes()}.items():
+        assert upload(admin_client, name=name, data=data).status_code == 201, name
+    body = admin_client.get("/api/knowledge").json()
+    assert {s["title"]: s["status"] for s in body["sources"]} == {
+        "brochure.pdf": "partial", "padded.pdf": "partial", "terms.docx": "ready"}
