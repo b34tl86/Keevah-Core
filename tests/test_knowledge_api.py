@@ -504,3 +504,17 @@ def test_an_update_that_finds_no_text_keeps_what_was_read_before(admin_client, d
     assert db.query(KnowledgeChunk).filter_by(source_id=link["id"]).count() == 2
     pages = admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()
     assert {p["status"] for p in pages} == {"read"} and len(pages) == 2
+
+
+def test_the_same_url_link_cannot_be_added_twice(app, admin_client, db, tenant):
+    from fastapi.testclient import TestClient
+
+    first = admin_client.post("/api/knowledge/links", json={"url": "http://acme.example/docs"}, headers=H)
+    assert first.status_code == 201
+    for same in ("http://acme.example/docs", "HTTP://Acme.Example:80/docs/#top"):
+        again = admin_client.post("/api/knowledge/links", json={"url": same}, headers=H)
+        assert again.status_code == 409 and again.json()["detail"] == "That URL link is already in the list."
+    other_org = make_tenant(db, "Other", "other")
+    other = authenticate(TestClient(app), make_user(db, "other@test.com", UserRole.admin, other_org))
+    assert other.post("/api/knowledge/links", json={"url": "http://acme.example/docs"}, headers=H).status_code == 201
+    assert db.query(KnowledgeSource).filter_by(kind="link").count() == 2

@@ -47,6 +47,7 @@ from backend.schemas.knowledge import (
 )
 from backend.services import ai_models, audit_service
 from backend.services.knowledge import ask, providers, questions, storage
+from backend.services.knowledge.crawl import normalise
 from backend.services.knowledge.index import has_knowledge, index_source
 from backend.services.knowledge.jobs import index_document_job, read_link_job
 
@@ -101,6 +102,22 @@ def _guard_count(scope: Scope, kind: str, plural: str) -> None:
         KnowledgeSource.tenant_id == scope.tenant_id, KnowledgeSource.kind == kind))
     if count >= LIMITS[kind]:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This organisation already has {LIMITS[kind]} {plural}")
+
+
+def _same_link(url: str) -> str:
+    try:
+        return normalise(url)
+    except ValueError:
+        return url
+
+
+def _guard_new_link(scope: Scope, url: str) -> None:
+    """One organisation can't add the same URL link twice (compared as the crawler would read it)."""
+    wanted = _same_link(url)
+    existing = scope.db.scalars(select(KnowledgeSource.url).where(
+        KnowledgeSource.tenant_id == scope.tenant_id, KnowledgeSource.kind == "link"))
+    if any(_same_link(u or "") == wanted for u in existing):
+        raise HTTPException(status.HTTP_409_CONFLICT, "That URL link is already in the list.")
 
 
 def _names(db: Session, sources: list[KnowledgeSource]) -> dict[int, str]:
@@ -210,6 +227,7 @@ def source_pages(source_id: int, scope: Scope = Depends(get_scope)):
 
 @router.post("/links", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
 def add_link(payload: LinkIn, request: Request, background_tasks: BackgroundTasks, scope: Scope = Depends(get_scope)):
+    _guard_new_link(scope, payload.url)
     _guard_count(scope, "link", "links")
     shown = payload.url.split("://", 1)[1]
     source = KnowledgeSource(tenant_id=scope.tenant_id, kind="link", title=shown[:255], url=payload.url,
