@@ -34,6 +34,19 @@ DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; s
 # Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
+# The model sometimes asks "anything else?" and calls end_call in the same breath. That hang-up is refused
+# until the caller answers; after this many refusals it is obeyed, so the model can't get stuck retrying.
+MAX_REFUSED_HANG_UPS = 3
+
+
+def awaits_answer(transcripts: list[dict]) -> bool:
+    """True when the AI's latest question to the caller has had no reply from the caller yet."""
+    for entry in reversed(transcripts):
+        if entry["speaker"] == "caller":
+            return False
+        if entry["speaker"] == "ai" and entry["text"].rstrip(" \"'”’").endswith("?"):
+            return True
+    return False
 
 
 class Transferer(Protocol):
@@ -162,6 +175,7 @@ class CallSession:
         self._ringback = False
         self._ringback_pos = 0
         self._transferring = False
+        self._refused_hang_ups = 0
         self._caller_heard_at = 0.0  # last caller audio loud enough to be someone there
         self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
@@ -481,6 +495,20 @@ class CallSession:
         return False
 
     async def _on_end_call(self, call: ToolCall) -> bool:
+        await self._drain(wait_for_speech=False)  # let the AI's last words finish, and their transcript arrive
+        # A goodbye the call itself asked for (silence, time limit) is never refused.
+        if not self._end_reason and self._refused_hang_ups < MAX_REFUSED_HANG_UPS \
+                and awaits_answer(self.bridge.transcripts):
+            self._refused_hang_ups += 1
+            log.info("Call %s: the AI tried to hang up before the caller answered its question; keeping the line open",
+                     self.ctx.call_uuid)
+            await self.bridge.send_tool_result(call, {
+                "ended": False,
+                "reason": "The call is still open: the caller hasn't answered your last question yet. Stay quiet "
+                          "and wait for their answer. Only once they say they need nothing else, say goodbye, then "
+                          "call end_call.",
+            })
+            return False
         await self.bridge.send_tool_result(call, {"ok": True})
         await self._live(status="ending")
         await self._drain(wait_for_speech=False)  # let the goodbye finish playing

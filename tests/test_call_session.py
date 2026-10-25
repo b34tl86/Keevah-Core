@@ -367,6 +367,70 @@ async def test_end_call_hangs_up_without_caller_hangup():
     assert writer.closed
 
 
+ASKED = {"speaker": "ai", "text": "Your message has been recorded. Is there anything else I can help you with today?",
+         "timestamp_ms": 60_000}
+
+
+async def test_the_ai_cannot_hang_up_on_its_own_unanswered_question():
+    """Regression (call 14): the AI asked "anything else?" and called end_call in the same breath."""
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "Yes.", "timestamp_ms": 55_000}, ASKED]
+    session, reader, writer = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("leave_voicemail_note", message="I need to collect payment", callback_number="052 678 8772")
+    bridge.tool("end_call", reason="message taken")
+    await asyncio.sleep(0.1)
+    assert not task.done() and not writer.closed
+    name, result = bridge.tool_results[-1]
+    assert name == "end_call" and result["ended"] is False
+    assert "answer" in result["reason"]
+    hang_up(reader)
+    assert (await asyncio.wait_for(task, 3))["end_reason"] == "caller_hangup"
+
+
+async def test_the_line_stays_open_until_the_question_is_answered_not_just_until_the_ai_speaks_again():
+    bridge = FakeBridge()
+    bridge.transcripts = [ASKED]
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("end_call")
+    await asyncio.sleep(0.05)
+    bridge.transcripts.append({"speaker": "ai", "text": "Take your time.", "timestamp_ms": 66_000})
+    bridge.tool("end_call")
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    assert [r["ended"] for n, r in bridge.tool_results if n == "end_call"] == [False, False]
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_the_ai_hangs_up_once_the_caller_has_answered_and_heard_goodbye():
+    bridge = FakeBridge()
+    bridge.transcripts = [
+        ASKED,
+        {"speaker": "caller", "text": "No, that's all, thanks.", "timestamp_ms": 64_000},
+        {"speaker": "ai", "text": "Thanks for calling Credo Novus. Goodbye!", "timestamp_ms": 65_000},
+    ]
+    session, _reader, writer = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "end_call" and writer.closed
+
+
+async def test_a_model_that_keeps_insisting_is_eventually_obeyed():
+    """A safety valve: the refusal is advice to the model, not a loop it can get stuck in."""
+    bridge = FakeBridge()
+    bridge.transcripts = [ASKED]
+    session, _reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    for _ in range(4):
+        bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "end_call"
+    assert [r.get("ended") for n, r in bridge.tool_results if n == "end_call"] == [False, False, False, None]
+
+
 def transfer_result(bridge):
     return next(r for n, r in bridge.tool_results if n == "request_warm_transfer")
 
