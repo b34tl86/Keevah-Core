@@ -5,8 +5,10 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 import numpy as np
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,6 +22,11 @@ from backend.services.knowledge.extract import (
     UnreadableFile,
     extract_pages,
 )
+
+try:  # google-genai can run on httpx2 instead of httpx
+    import httpx2
+except ImportError:
+    httpx2 = None
 
 log = logging.getLogger(__name__)
 
@@ -61,11 +68,38 @@ def chunk_text(text: str, *, target_words: int = 400, overlap_words: int = 40) -
     return chunks
 
 
+# Indexing a large document is many batches; one passing hiccup must not fail the lot. (A live call's question is
+# never retried: it has to fit the call's 2.5 s.)
+EMBED_ATTEMPTS = 3
+EMBED_BACKOFF_SECONDS = (1, 3)  # before the second and the third attempt
+_sleep = asyncio.sleep  # tests replace it
+_TIMEOUTS = (TimeoutError, httpx.TimeoutException) + ((httpx2.TimeoutException,) if httpx2 else ())
+
+
+def _transient(exc: BaseException) -> bool:
+    """A timeout, or Gemini busy (429) or failing on its side (5xx): worth another try."""
+    if isinstance(exc, genai_errors.APIError):
+        return exc.code == 429 or 500 <= (exc.code or 0) < 600
+    return isinstance(exc, _TIMEOUTS)
+
+
+async def _embed_batch(embedder: Embedder, batch: list[str]) -> list[list[float]]:
+    for attempt in range(EMBED_ATTEMPTS):
+        try:
+            return await embedder(batch)
+        except Exception as exc:
+            if attempt == EMBED_ATTEMPTS - 1 or not _transient(exc):
+                raise
+            log.warning("Embedding a batch failed (%s); trying again", type(exc).__name__)
+            await _sleep(EMBED_BACKOFF_SECONDS[attempt])
+    raise AssertionError("unreachable")
+
+
 async def _embed_all(embedder: Embedder, texts: list[str]) -> list[list[float]]:
     vectors: list[list[float]] = []
     for start in range(0, len(texts), BATCH_SIZE):
         batch = texts[start:start + BATCH_SIZE]
-        got = await embedder(batch)
+        got = await _embed_batch(embedder, batch)
         if len(got) != len(batch):
             raise ValueError("embedder returned the wrong number of vectors")
         vectors.extend(got)

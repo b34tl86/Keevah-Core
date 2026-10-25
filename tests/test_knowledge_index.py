@@ -4,6 +4,7 @@ import re
 from io import BytesIO
 
 import numpy as np
+import pytest
 from docx import Document
 from sqlalchemy import select
 
@@ -453,3 +454,96 @@ async def test_a_word_zip_bomb_saved_before_the_check_fails_plainly(db, tmp_path
     db.refresh(source)
     assert source.status == "failed" and source.status_detail == "Couldn't read: too large once unpacked"
     assert db.query(KnowledgeChunk).filter_by(source_id=source.id).count() == 0
+
+
+def _busy() -> Exception:
+    from google.genai import errors
+
+    return errors.ClientError(429, {"error": {"code": 429, "message": "Resource exhausted", "status": "RESOURCE_EXHAUSTED"}})
+
+
+def _unavailable() -> Exception:
+    from google.genai import errors
+
+    return errors.ServerError(503, {"error": {"code": 503, "message": "Unavailable", "status": "UNAVAILABLE"}})
+
+
+def _failing(errors_first: list[Exception]):
+    """An embedder that raises each of these in turn, then works. Counts its calls."""
+    calls = []
+
+    async def embed(texts):
+        calls.append(len(texts))
+        if len(calls) <= len(errors_first):
+            raise errors_first[len(calls) - 1]
+        return await fake(texts)
+
+    return embed, calls
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    waited = []
+
+    async def no_wait(seconds):
+        waited.append(seconds)
+
+    monkeypatch.setattr(index, "_sleep", no_wait)
+    return waited
+
+
+async def test_an_index_embed_retries_a_busy_or_unavailable_gemini(db, sleeps):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, note_text="We close on Fridays")
+    embed, calls = _failing([_busy(), _unavailable()])
+    assert await index.index_source(db, source.id, embed) is True
+    db.refresh(source)
+    assert source.status == "ready" and len(calls) == 3 and sleeps == [1, 3]
+    assert db.query(KnowledgeChunk).filter_by(source_id=source.id).count() == 1
+
+
+async def test_an_index_embed_retries_a_timeout_and_each_batch_on_its_own(db, sleeps):
+    import httpx
+
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="a.pdf")
+    pages = [(n, f"word{n} " * 5) for n in range(1, 41)]  # two batches: 32 and 8
+    calls = []
+
+    async def embed(texts):
+        calls.append(len(texts))
+        if len(calls) in (1, 3):  # the first try of each batch times out
+            raise httpx.ReadTimeout("timed out")
+        return await fake(texts)
+
+    assert await index.index_source(db, source.id, embed, pages=pages) is True
+    assert calls == [32, 32, 8, 8] and sleeps == [1, 1]
+
+
+async def test_an_index_embed_gives_up_after_three_attempts(db, sleeps):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, note_text="We close on Fridays")
+    embed, calls = _failing([_unavailable()] * 10)
+    assert await index.index_source(db, source.id, embed) is False
+    db.refresh(source)
+    assert source.status == "failed" and len(calls) == 3 and sleeps == [1, 3]
+
+
+async def test_an_error_that_is_not_transient_is_not_retried(db, sleeps):
+    from google.genai import errors
+
+    tenant = make_tenant(db)
+    for error in (errors.ClientError(400, {"error": {"code": 400, "message": "Bad", "status": "INVALID_ARGUMENT"}}),
+                  RuntimeError("bug")):
+        source = add_source(db, tenant, note_text="We close on Fridays")
+        embed, calls = _failing([error])
+        assert await index.index_source(db, source.id, embed) is False
+        assert len(calls) == 1
+    assert sleeps == []
+
+
+async def test_a_calls_question_embed_is_never_retried(sleeps):
+    embed, calls = _failing([_unavailable()])
+    with pytest.raises(Exception, match="503"):
+        await index.embed_question(embed, "Do you close on Fridays?")
+    assert len(calls) == 1 and sleeps == []
