@@ -243,3 +243,31 @@ def test_the_embedder_is_built_once_per_key_and_model(monkeypatch):
     providers._embedders.clear()
     assert providers.embedder() is providers.embedder()
     assert len(built) == 1
+
+
+# ---- final fix pass B ----------------------------------------------------
+
+
+def test_internal_search_scans_off_the_event_loop(client, db, tenant, monkeypatch):
+    import asyncio
+
+    from backend.services.knowledge import index, providers
+
+    monkeypatch.setattr(providers, "embedder", lambda: _fake_embedder)
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    seen = []
+    original = index.search_with_vector
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            seen.append("on the loop")
+        except RuntimeError:
+            seen.append("in a thread")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(index, "search_with_vector", spy)
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "X-200 stainless steel"},
+                      headers=SECRET).json()
+    assert seen == ["in a thread"]
+    assert [p["text"] for p in body["passages"]] == ["The X-200 comes in stainless steel."]

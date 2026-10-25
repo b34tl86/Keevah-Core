@@ -1,9 +1,11 @@
+import asyncio
 import hashlib
 import re
 from io import BytesIO
 
 import numpy as np
 from docx import Document
+from sqlalchemy import select
 
 from backend.config import settings
 from backend.models import KnowledgeChunk, KnowledgePage, KnowledgeSource
@@ -282,3 +284,92 @@ async def test_a_link_page_with_no_text_says_so(db):
     assert link.status == "partial" and link.status_detail == "Couldn't read 1 page"
     failed = db.query(KnowledgePage).filter_by(source_id=link.id, status="failed").one()
     assert failed.locator == "https://example.com/app" and failed.reason == "no text on the page"
+
+
+# ---- final fix pass B ----------------------------------------------------
+
+
+def current_tag() -> str:
+    return settings.gemini_embedding_model
+
+
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _old_search(db, tenant_id, q, *, k, floor):
+    """The search as it was before the scan was split from loading text: the reference for same-results."""
+    rows = db.execute(
+        select(KnowledgeChunk, KnowledgeSource)
+        .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
+        .where(KnowledgeChunk.tenant_id == tenant_id, KnowledgeSource.tenant_id == tenant_id,
+               KnowledgeChunk.embedding_model == current_tag(), KnowledgeChunk.embedding.is_not(None))
+    ).all()
+    if not rows:
+        return []
+    matrix = np.stack([np.frombuffer(chunk.embedding, dtype=np.float32) for chunk, _ in rows])
+    norms = np.linalg.norm(matrix, axis=1)
+    norms[norms == 0] = 1.0
+    scores = matrix @ q / (norms * np.linalg.norm(q))
+    found = [index.Passage(chunk.text, source.id, source.title, source.kind, chunk.locator, float(score))
+             for (chunk, source), score in zip(rows, scores) if score >= floor]
+    found.sort(key=lambda p: p.score, reverse=True)
+    found.sort(key=lambda p: p.kind != "note")
+    return found[:k]
+
+
+async def test_search_gives_the_same_results_as_before(db):
+    tenant = make_tenant(db)
+    doc = add_source(db, tenant, kind="document", title="Brochure")
+    link = add_source(db, tenant, kind="link", title="acme.example")
+    note = add_source(db, tenant, title="Note")
+    for i, text in enumerate([
+        "stainless steel finish options", "stainless steel stainless steel", "warranty is two years on steel",
+        "delivery to dubai takes two days", "opening hours nine to five", "steel pump sizes and steel flanges",
+    ]):
+        add_chunk(db, doc, text, f"page {i + 1}")
+    add_chunk(db, link, "free delivery across the emirates", "https://acme.example/delivery")
+    add_chunk(db, link, "stainless pumps for food plants", "https://acme.example/food")
+    add_chunk(db, note, "we offer stainless on request", "note")
+    add_chunk(db, note, "warranty is three years from october", "note")
+    for question in ("stainless steel", "warranty years", "delivery dubai", "parking", "steel"):
+        for k, floor in ((5, 0.2), (2, 0.2), (5, 0.5), (10, 0.0)):
+            q = np.asarray(vector(question), dtype=np.float32)
+            if not np.linalg.norm(q):
+                continue
+            got = await index.search(db, tenant.id, question, fake, k=k, floor=floor)
+            assert got == _old_search(db, tenant.id, q, k=k, floor=floor), (question, k, floor)
+
+
+async def test_search_decrypts_only_the_passages_it_returns(db, monkeypatch):
+    from backend.models import types as model_types
+
+    tenant = make_tenant(db)
+    doc = add_source(db, tenant, kind="document", title="Brochure")
+    for i in range(8):
+        add_chunk(db, doc, f"stainless steel option {i}", f"page {i + 1}")
+    decrypted = []
+    real = model_types.decrypt_value
+    monkeypatch.setattr(model_types, "decrypt_value", lambda value: decrypted.append(value) or real(value))
+    results = await index.search(db, tenant.id, "stainless steel", fake, k=2, floor=0.2)
+    assert [r.text[:22] for r in results] == ["stainless steel option"] * 2
+    assert len(decrypted) == 2
+
+
+async def test_the_search_scan_runs_off_the_event_loop_in_its_own_session(db, monkeypatch):
+    tenant = make_tenant(db)
+    add_chunk(db, add_source(db, tenant), "stainless steel")
+    seen = []
+    original = index.search_with_vector
+
+    def spy(session, *args, **kwargs):
+        seen.append((_on_event_loop(), session is db))
+        return original(session, *args, **kwargs)
+
+    monkeypatch.setattr(index, "search_with_vector", spy)
+    results = await index.search(db, tenant.id, "stainless steel", fake, floor=0.2)
+    assert seen == [(False, False)] and len(results) == 1

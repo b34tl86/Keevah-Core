@@ -190,12 +190,28 @@ async def search(db: Session, tenant_id: int, question: str, embedder: Embedder,
     vector = await embed_question(embedder, question)
     if vector is None:
         return []
-    return search_with_vector(db, tenant_id, vector, k=k, floor=floor)
+    return await search_in_thread(db.get_bind(), tenant_id, vector, k=k, floor=floor)
+
+
+async def search_in_thread(bind: Any, tenant_id: int, q: np.ndarray, *, k: int = 5,
+                           floor: float = 0.35) -> list[Passage]:
+    """search_with_vector in a worker thread, with a session of its own: the scan is blocking work (every chunk's
+    vector is read and scored), and a live call's lookup must not queue behind it on the event loop."""
+    return await asyncio.to_thread(_search_in_own_session, bind, tenant_id, q, k, floor)
+
+
+def _search_in_own_session(bind: Any, tenant_id: int, q: np.ndarray, k: int, floor: float) -> list[Passage]:
+    with Session(bind) as db:
+        return search_with_vector(db, tenant_id, q, k=k, floor=floor)
 
 
 def search_with_vector(db: Session, tenant_id: int, q: np.ndarray, *, k: int = 5, floor: float = 0.35) -> list[Passage]:
+    """Up to k passages scoring at least the floor, notes first and each group best first.
+
+    Only ids, kinds and vectors are read to score; text (encrypted) is loaded and decrypted for the chosen few.
+    """
     rows = db.execute(
-        select(KnowledgeChunk, KnowledgeSource)
+        select(KnowledgeChunk.id, KnowledgeSource.kind, KnowledgeChunk.embedding)
         .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
         .where(
             KnowledgeChunk.tenant_id == tenant_id,
@@ -207,17 +223,29 @@ def search_with_vector(db: Session, tenant_id: int, q: np.ndarray, *, k: int = 5
     if not rows:
         return []
     q_norm = np.linalg.norm(q)
-    matrix = np.stack([np.frombuffer(chunk.embedding, dtype=np.float32) for chunk, _ in rows])
+    matrix = np.stack([np.frombuffer(embedding, dtype=np.float32) for _, _, embedding in rows])
     norms = np.linalg.norm(matrix, axis=1)
     norms[norms == 0] = 1.0
     scores = matrix @ q / (norms * q_norm)
-    found = [
-        Passage(chunk.text, source.id, source.title, source.kind, chunk.locator, float(score))
-        for (chunk, source), score in zip(rows, scores) if score >= floor
-    ]
-    found.sort(key=lambda p: p.score, reverse=True)
-    found.sort(key=lambda p: p.kind != "note")  # stable: notes first, each group by score
-    return found[:k]
+    picked = [(chunk_id, kind, float(score)) for (chunk_id, kind, _), score in zip(rows, scores) if score >= floor]
+    picked.sort(key=lambda p: p[2], reverse=True)
+    picked.sort(key=lambda p: p[1] != "note")  # stable: notes first, each group by score
+    picked = picked[:k]
+    if not picked:
+        return []
+    details = {row.id: row for row in db.execute(
+        select(KnowledgeChunk.id, KnowledgeChunk.text, KnowledgeChunk.locator, KnowledgeSource.id.label("source_id"),
+               KnowledgeSource.title)
+        .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
+        .where(
+            KnowledgeChunk.id.in_([chunk_id for chunk_id, _, _ in picked]),
+            KnowledgeChunk.tenant_id == tenant_id,
+            KnowledgeSource.tenant_id == tenant_id,
+        )
+    )}
+    # A chunk removed between the two reads (its source re-indexed or deleted) is simply left out.
+    return [Passage(d.text, d.source_id, d.title, kind, d.locator, score)
+            for chunk_id, kind, score in picked if (d := details.get(chunk_id)) is not None]
 
 
 def has_knowledge(db: Session, tenant_id: int) -> bool:
