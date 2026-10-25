@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.models import CallTally, Tenant
+from backend.models import CallTally, CallTallyBreakdown, Tenant
 from backend.services import local_time
 
 PRESETS = ("today", "yesterday", "7d", "30d")
@@ -88,11 +88,16 @@ class Bucket(BaseModel):
     index: int
     label: str  # "09" for an hour, an ISO date for a day
     counts: dict[int, int]  # tenant id -> calls; organisations with none are left out
+    handled: int  # completed + transferred + voicemail, all organisations
+    abandoned: int
+    seconds: int
 
 
 class OrgStats(BaseModel):
     tenant_id: int
     totals: Totals
+    after_hours: int | None  # None when the organisation has no opening hours
+    messages: int  # voicemail taken
 
 
 class Stats(BaseModel):
@@ -107,6 +112,9 @@ class Stats(BaseModel):
     outcomes: Outcomes
     buckets: list[Bucket]
     organisations: list[OrgStats]  # busiest first, every organisation in view
+    by_weekday_hour: list[list[int]]  # calls, Monday first, 7 x 24; empty for a single date
+    intents: dict[str, int]  # current period, all organisations in view
+    departments: dict[str, int]
 
 
 @dataclass
@@ -117,9 +125,10 @@ class _Sums:
     voicemail: int = 0
     abandoned: int = 0
     seconds: int = 0
+    after_hours: int = 0
 
     def add(self, row) -> None:
-        for name in ("calls", "completed", "transferred", "voicemail", "abandoned", "seconds"):
+        for name in ("calls", "completed", "transferred", "voicemail", "abandoned", "seconds", "after_hours"):
             setattr(self, name, getattr(self, name) + getattr(row, name))
 
     def totals(self) -> Totals:
@@ -161,7 +170,10 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
     first_day, last_day = org_days(period, local_time.today(viewer_zone))
     days = (last_day - first_day).days + 1
     hourly = days == 1
-    buckets: list[dict[int, int]] = [{} for _ in range(24 if hourly else days)]
+    size = 24 if hourly else days
+    buckets: list[dict[int, int]] = [{} for _ in range(size)]
+    bucket_sums = [_Sums() for _ in range(size)]
+    grid = [] if hourly else [[0] * 24 for _ in range(7)]
 
     rows = []
     if windows:
@@ -170,7 +182,8 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
                    func.sum(CallTally.calls).label("calls"), func.sum(CallTally.completed).label("completed"),
                    func.sum(CallTally.transferred).label("transferred"),
                    func.sum(CallTally.voicemail).label("voicemail"), func.sum(CallTally.abandoned).label("abandoned"),
-                   func.sum(CallTally.seconds).label("seconds"))
+                   func.sum(CallTally.seconds).label("seconds"),
+                   func.sum(CallTally.after_hours).label("after_hours"))
             .where(CallTally.tenant_id.in_(windows),
                    CallTally.local_date.between(min(w.prev_first for w in windows.values()),
                                                 max(w.last for w in windows.values())))
@@ -183,10 +196,31 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
             w.current.add(row)
             index = row.hour if hourly else (row.local_date - w.first).days
             buckets[index][row.tenant_id] = buckets[index].get(row.tenant_id, 0) + row.calls
+            bucket_sums[index].add(row)
+            if grid:
+                grid[row.local_date.weekday()][row.hour] += row.calls
         elif w.prev_first <= row.local_date <= w.prev_last:
             if w.cut_hour is not None and row.local_date == w.prev_last and row.hour > w.cut_hour:
                 continue  # later in the day than it is now: not comparable yet
             w.previous.add(row)
+
+    intents: dict[str, int] = {}
+    departments: dict[str, int] = {}
+    if windows:
+        crumbs = db.execute(
+            select(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
+                   CallTallyBreakdown.key, func.sum(CallTallyBreakdown.calls).label("calls"))
+            .where(CallTallyBreakdown.tenant_id.in_(windows),
+                   CallTallyBreakdown.local_date.between(min(w.first for w in windows.values()),
+                                                         max(w.last for w in windows.values())))
+            .group_by(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
+                      CallTallyBreakdown.key)
+        ).all()
+        for crumb in crumbs:
+            w = windows[crumb.tenant_id]
+            if w.first <= crumb.local_date <= w.last:
+                target = intents if crumb.kind == "intent" else departments
+                target[crumb.key] = target.get(crumb.key, 0) + crumb.calls
 
     group, previous = _Sums(), _Sums()
     for w in windows.values():
@@ -194,7 +228,10 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
         previous.add(w.previous)
     totals, before = group.totals(), previous.totals()
     names = {t.id: t.name.lower() for t in tenants}
-    organisations = sorted((OrgStats(tenant_id=tid, totals=w.current.totals()) for tid, w in windows.items()),
+    hours = {t.id: bool(t.opening_hours) for t in tenants}
+    organisations = sorted((OrgStats(tenant_id=tid, totals=w.current.totals(),
+                                     after_hours=w.current.after_hours if hours[tid] else None,
+                                     messages=w.current.voicemail) for tid, w in windows.items()),
                            key=lambda o: (-o.totals.calls, names[o.tenant_id]))
     return Stats(
         granularity="hour" if hourly else "day", first_day=first_day, last_day=last_day, days=days,
@@ -203,6 +240,9 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
         outcomes=Outcomes(completed=group.completed, transferred=group.transferred, voicemail=group.voicemail,
                           abandoned=group.abandoned),
         buckets=[Bucket(index=i, label=f"{i:02d}" if hourly else (first_day + timedelta(days=i)).isoformat(),
-                        counts=counts) for i, counts in enumerate(buckets)],
-        organisations=organisations,
+                        counts=counts,
+                        handled=bucket_sums[i].completed + bucket_sums[i].transferred + bucket_sums[i].voicemail,
+                        abandoned=bucket_sums[i].abandoned, seconds=bucket_sums[i].seconds)
+                 for i, counts in enumerate(buckets)],
+        organisations=organisations, by_weekday_hour=grid, intents=intents, departments=departments,
     )
