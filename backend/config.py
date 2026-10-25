@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import Literal
 
 from cryptography.fernet import Fernet
@@ -16,7 +17,10 @@ _SECRETS = ("jwt_secret_key", "internal_api_secret", "asterisk_ami_secret", "smt
 class Settings(BaseSettings):
     # Secrets are marked repr=False, and errors never echo what they were given: a printed Settings (a traceback,
     # a log line, a failing test) must not show a key or password.
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+    # KEEVAH_ENV_FILE names another file to read; empty reads none (the test suite sets it so, so it never sees a
+    # developer's real .env).
+    model_config = SettingsConfigDict(env_file=os.environ.get("KEEVAH_ENV_FILE", ".env") or None, extra="ignore",
+                                      hide_input_in_errors=True)
 
     gemini_api_key: str = Field(repr=False)
     # Google retires models; the System page's "Check Gemini models" confirms these still work.

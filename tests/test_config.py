@@ -140,3 +140,18 @@ def test_a_settings_error_never_shows_a_secret(monkeypatch, bad):
         Settings(_env_file=None)
     text = str(caught.value)
     assert _shown(text, secrets) == [] and "input_value" not in text
+
+
+# --- Tests never read a .env (final fix pass B, F2) ------------------------------------------
+
+def test_the_test_session_never_reads_a_dot_env(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from backend.config import Settings
+
+    sentinel = uuid4().hex
+    (tmp_path / ".env").write_text(f"ASTERISK_AMI_SECRET={sentinel}\nSMTP_PASSWORD={sentinel}\nSMTP_HOST={sentinel}\n")
+    monkeypatch.chdir(tmp_path)
+    built = Settings()  # the way the app builds its settings, from the working directory's .env
+    assert sentinel not in (built.asterisk_ami_secret, built.smtp_password, built.smtp_host)
+    assert Settings.model_config["env_file"] is None
