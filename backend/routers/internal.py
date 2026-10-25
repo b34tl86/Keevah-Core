@@ -91,7 +91,7 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
         vector = await asyncio.wait_for(embed_question(providers.embedder(), q.strip()), SEARCH_EMBED_SECONDS)
     except TimeoutError:
         log.warning("Knowledge search embedding timed out for tenant %s", tenant_id)
-        return {"passages": []}
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Knowledge search timed out") from None
     if vector is None:
         return {"passages": []}
     found = search_with_vector(db, tenant_id, vector)

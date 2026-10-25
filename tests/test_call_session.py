@@ -1164,3 +1164,26 @@ async def test_a_search_that_raises_gives_the_standard_error_result():
     payload = await asyncio.wait_for(task, 3)
     assert bridge.tool_results[0] == ("search_knowledge", {"error": "The system could not complete that action."})
     assert "unanswered_questions" not in payload
+
+
+async def test_a_timed_out_search_is_not_recorded_as_unanswered():
+    import httpx
+
+    from telephony.backend_client import BackendClient
+
+    class Backend(FakeBackend):  # the real client against a backend that answers 503, as on an embed timeout
+        async def search_knowledge(self, tenant_id, question):
+            http = httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda r: httpx.Response(503, json={"detail": "Knowledge search timed out"})), base_url="http://b")
+            return await BackendClient("http://b", "s", http=http).search_knowledge(tenant_id, question)
+
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, backend=Backend())
+    task = asyncio.create_task(session.run())
+    bridge.tool("search_knowledge", question="does it ship to oman")
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert bridge.tool_results[0][1]["passages"] == []
+    assert bridge.tool_results[0][1]["guidance"].startswith("You don't have this information.")
+    assert "unanswered_questions" not in payload
