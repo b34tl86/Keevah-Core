@@ -1,87 +1,225 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import type { BoardRow } from "@/features/board/api";
-import { makeCallLog, makeMe, makeTenant, renderRoutes } from "@/test/render";
+import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
+import type { CallLog } from "@/types/api";
+import type { DashboardData, StatusPanel, Totals } from "./api";
 import { DashboardPage } from "./DashboardPage";
 
-// Connects and immediately reports "no calls in progress".
-class EmptyEventSource {
-  addEventListener(type: string, fn: (e: MessageEvent) => void) {
-    if (type === "snapshot") setTimeout(() => fn(new MessageEvent("snapshot", { data: '{"calls":[]}' })), 0);
+/** A live-calls stream that connects with `calls` on the line, and can end one of them. */
+function stream(calls: object[] = []) {
+  const ended: ((e: MessageEvent) => void)[] = [];
+  class Source {
+    addEventListener(type: string, fn: (e: MessageEvent) => void) {
+      if (type === "snapshot") setTimeout(() => fn(new MessageEvent("snapshot", { data: JSON.stringify({ calls }) })), 0);
+      if (type === "call_ended") ended.push(fn);
+    }
+    close() {}
   }
-  close() {}
+  vi.stubGlobal("EventSource", Source);
+  return {
+    end: (uuid: string) =>
+      act(() => ended.forEach((fn) => fn(new MessageEvent("call_ended", { data: JSON.stringify({ call_uuid: uuid }) })))),
+  };
 }
 
-beforeEach(() => vi.stubGlobal("EventSource", EmptyEventSource));
+beforeEach(() => stream());
 afterEach(() => vi.unstubAllGlobals());
 
-const metrics = { calls_today: 42, active_calls: 3, avg_duration_seconds: 130, transfer_rate: 0.183 };
-const row: BoardRow = {
+const totals = (calls: number): Totals => ({
+  calls,
+  handled: calls,
+  abandoned: 0,
+  seconds: calls * 60,
+  average_seconds: calls ? 60 : 0,
+});
+
+const row = (overrides: Partial<BoardRow> = {}): BoardRow => ({
   id: 7, name: "Acme Corp", is_active: true, receptionist_name: "Sarah", ai_voice: "Kore", time_zone: "Asia/Dubai",
   open: true, hours_set: true, reopens: null, hours_today: [["09:00", "18:00"]], calls_today: 42,
   call_times_today: ["2026-10-24T06:00:00"], last_call_at: "2026-10-24T06:00:00", live_calls: 0,
-  ai_problems_24h: 0, failed_emails_24h: 0,
-};
+  ai_problems_24h: 0, failed_emails_24h: 0, ...overrides,
+});
 
-function withApi(items = [makeCallLog()]) {
+function makeData(rows: BoardRow[] = [row()], overrides: Partial<DashboardData> = {}): DashboardData {
+  return {
+    stats: {
+      granularity: "hour",
+      first_day: "2026-10-25",
+      last_day: "2026-10-25",
+      days: 1,
+      includes_today: true,
+      totals: totals(rows.reduce((sum, r) => sum + r.calls_today, 0)),
+      previous: totals(40),
+      change: { calls: 0.05, handled: 0.05, abandoned: null, seconds: 0.05, average_seconds: 0 },
+      outcomes: { completed: 30, transferred: 8, voicemail: 4, abandoned: 0 },
+      buckets: [{ index: 9, label: "09", counts: Object.fromEntries(rows.map((r) => [String(r.id), r.calls_today])) }],
+      organisations: rows.map((r) => ({ tenant_id: r.id, totals: totals(r.calls_today) })),
+    },
+    board: rows,
+    live_calls: 0,
+    server_status_visible: false,
+    ...overrides,
+  };
+}
+
+const statusPanel = (detail: string | null): StatusPanel => ({
+  checked_at: "2026-10-25T06:00:00",
+  items: [
+    { name: "telephony", label: "Telephony service", status: "ok", detail },
+    { name: "email", label: "Email notifications", status: "not_configured", detail },
+  ],
+});
+
+/** Mocks the page's API; returns what each dashboard request asked for, in order. */
+function withApi({
+  data = makeData(),
+  status = statusPanel(null),
+  items = [makeCallLog()],
+}: { data?: DashboardData; status?: StatusPanel; items?: CallLog[] } = {}) {
+  const asked: URLSearchParams[] = [];
   server.use(
-    http.get("/api/metrics", () => HttpResponse.json(metrics)),
-    http.get("/api/board", () => HttpResponse.json({ generated_at: "2026-10-24T06:00:00", organisations: [row] })),
+    http.get("/api/dashboard", ({ request }) => {
+      asked.push(new URL(request.url).searchParams);
+      return HttpResponse.json(data);
+    }),
+    http.get("/api/dashboard/status", () => HttpResponse.json(status)),
     http.get("/api/call-logs", ({ request }) => {
       const url = new URL(request.url);
       return HttpResponse.json({ items, total: items.length, page: 1, page_size: Number(url.searchParams.get("page_size")) });
     }),
-    http.get("/api/tenants", () => HttpResponse.json([makeTenant()])),
   );
+  return asked;
 }
 
 const routes = [
   { path: "/", element: <DashboardPage /> },
+  { path: "/organisations/:tenantId", element: <DashboardPage /> },
   { path: "/call-logs/:id", element: <p>Call detail</p> },
   { path: "/call-logs", element: <p>All logs</p> },
 ];
+const superMe = makeMe("super_admin");
 
-describe("DashboardPage", () => {
-  it("leads with the organisation's own row: who answers, open or closed, today's figures in a sentence", async () => {
+describe("DashboardPage: the group", () => {
+  it("the super admin sees the group dashboard with server status and the organisation table", async () => {
+    withApi({
+      data: makeData([row(), row({ id: 8, name: "Wayne Trading", calls_today: 3 })], { server_status_visible: true }),
+      status: statusPanel("Answering on 127.0.0.1:4573"),
+    });
+    renderRoutes(routes, { path: "/", me: superMe });
+    expect(screen.getByRole("heading", { level: 1, name: "Group dashboard" })).toBeInTheDocument();
+    expect(await screen.findByText("2 organisations · Today")).toBeInTheDocument();
+    const status = await screen.findByRole("region", { name: "Server status" });
+    expect(within(status).getByRole("link", { name: /System health/ })).toHaveAttribute("href", "/system");
+    const table = screen.getByRole("table", { name: "By organisation" });
+    expect(within(table).getAllByRole("link").map((l) => l.textContent)).toEqual(["Acme Corp", "Wayne Trading"]);
+    expect(screen.getByRole("group", { name: "Calls received" })).toHaveTextContent("45");
+    expect(screen.getByRole("link", { name: "New organisation" })).toHaveAttribute("href", "/settings/organisations");
+    expect(screen.queryByRole("region", { name: "Recent calls" })).not.toBeInTheDocument();
+  });
+
+  it("opens an organisation from its row", async () => {
+    withApi();
+    const { user, router } = renderRoutes(routes, { path: "/", me: superMe });
+    const table = await screen.findByRole("table", { name: "By organisation" });
+    await user.click(within(table).getByRole("link", { name: "Acme Corp" }));
+    expect(router.state.location.pathname).toBe("/organisations/7");
+  });
+
+  it("keeps the chosen dates when opening an organisation, and on the way back", async () => {
+    withApi();
+    const { user, router } = renderRoutes(routes, { path: "/?range=7d", me: superMe });
+    const table = await screen.findByRole("table", { name: "By organisation" });
+    await user.click(within(table).getByRole("link", { name: "Acme Corp" }));
+    expect(router.state.location.search).toBe("?range=7d");
+    expect(await screen.findByRole("link", { name: "Group dashboard" })).toHaveAttribute("href", "/?range=7d");
+  });
+
+  it("points to adding the first organisation when there are none", async () => {
+    withApi({ data: makeData([]) });
+    renderRoutes(routes, { path: "/", me: superMe });
+    expect(await screen.findByText("No organisations yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add an organisation" })).toHaveAttribute("href", "/settings/organisations");
+  });
+
+  it("names each live call's organisation", async () => {
+    stream([{ call_uuid: "u1", tenant_id: 8, caller_name: "Bob Builder", status: "in_progress" }]);
+    withApi({ data: makeData([row(), row({ id: 8, name: "Wayne Trading" })]) });
+    renderRoutes(routes, { path: "/", me: superMe });
+    const live = screen.getByRole("region", { name: /Live calls/ });
+    expect(await within(live).findByText("Bob Builder")).toBeInTheDocument();
+    expect(within(live).getByText("Wayne Trading")).toBeInTheDocument();
+  });
+});
+
+describe("DashboardPage: one organisation", () => {
+  it("leads with the organisation's own band: who answers, open or closed, today's strip", async () => {
     withApi();
     renderRoutes(routes, { path: "/" });
     const today = await screen.findByRole("region", { name: "Today" });
     expect(within(today).getByText("Sarah answers · Kore voice · Dubai")).toBeInTheDocument();
     expect(within(today).getByText("Open")).toBeInTheDocument();
-    expect(today).toHaveTextContent("42 calls today");
-    expect(today).toHaveTextContent("2m 10s average call");
-    expect(today).toHaveTextContent("18% put through to staff");
     expect(within(today).getByRole("img", { name: "Open 09:00 to 18:00; 1 call today" })).toBeInTheDocument();
     expect(document.title).toMatch(/^Acme Corp/);
   });
 
+  it("client staff see their organisation without the table or server status", async () => {
+    const asked = withApi();
+    renderRoutes(routes, { path: "/", me: makeMe("viewer") });
+    expect(screen.getByRole("heading", { level: 1, name: "Acme Corp" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Calls received" })).toHaveTextContent("42");
+    expect(screen.getByRole("region", { name: "How calls ended" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "By organisation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Server status" })).not.toBeInTheDocument();
+    expect(asked[0]?.get("tenant_id")).toBeNull();
+  });
+
+  it("client staff see server status when it is switched on", async () => {
+    withApi({ data: makeData([row()], { server_status_visible: true }) });
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const status = await screen.findByRole("region", { name: "Server status" });
+    expect(await within(status).findByText(/Calls are being answered/)).toBeInTheDocument();
+    expect(within(status).getByText("Working")).toBeInTheDocument();
+    expect(within(status).getByText("Not set up")).toBeInTheDocument();
+    expect(within(status).queryByRole("link", { name: /System health/ })).not.toBeInTheDocument();
+  });
+
+  it("a super admin opening one organisation sees only its live calls, and a way back to the group", async () => {
+    stream([
+      { call_uuid: "u1", tenant_id: 7, caller_name: "Alice Wong", status: "in_progress" },
+      { call_uuid: "u2", tenant_id: 8, caller_name: "Bob Builder", status: "in_progress" },
+    ]);
+    const asked = withApi();
+    renderRoutes(routes, { path: "/organisations/7", me: superMe });
+    expect(await screen.findByRole("heading", { level: 1, name: "Acme Corp" })).toBeInTheDocument();
+    const live = screen.getByRole("region", { name: /Live calls/ });
+    expect(await within(live).findByText("Alice Wong")).toBeInTheDocument();
+    expect(within(live).queryByText("Bob Builder")).not.toBeInTheDocument();
+    expect(asked[0]?.get("tenant_id")).toBe("7");
+    expect(screen.getByRole("link", { name: "Group dashboard" })).toHaveAttribute("href", "/");
+    expect(screen.queryByRole("table", { name: "By organisation" })).not.toBeInTheDocument();
+  });
+
   it("lists recent calls, each linking to its detail", async () => {
-    withApi([makeCallLog({ id: 9, caller_name: "Alice Wong", disposition: "voicemail" })]);
+    withApi({ items: [makeCallLog({ id: 9, caller_name: "Alice Wong", disposition: "voicemail" })] });
     const { user, router } = renderRoutes(routes, { path: "/" });
-    const link = await screen.findByRole("link", { name: "Alice Wong" });
-    expect(screen.getByText("Message taken")).toBeInTheDocument();
+    const recent = await screen.findByRole("region", { name: /Recent calls/ });
+    const link = await within(recent).findByRole("link", { name: "Alice Wong" });
+    expect(within(recent).getByText("Message taken")).toBeInTheDocument();
     await user.click(link);
     expect(router.state.location.pathname).toBe("/call-logs/9");
   });
 
   it("renders caller-supplied text as text", async () => {
-    withApi([makeCallLog({ caller_name: "<script>alert(1)</script>" })]);
+    withApi({ items: [makeCallLog({ caller_name: "<script>alert(1)</script>" })] });
     renderRoutes(routes, { path: "/" });
     expect(await screen.findByText("<script>alert(1)</script>")).toBeInTheDocument();
     expect(document.querySelector("script")).toBeNull();
   });
 
-  it("adds an organisation column for super admins", async () => {
-    withApi();
-    renderRoutes(routes, { path: "/", me: makeMe("super_admin") });
-    const table = await screen.findByRole("table");
-    expect(within(table).getByRole("columnheader", { name: "Organisation" })).toBeInTheDocument();
-    expect(await within(table).findByText("Acme Corp")).toBeInTheDocument();
-  });
-
   it("shows an empty state, pointing admins at the PBX settings", async () => {
-    withApi([]);
+    withApi({ items: [] });
     renderRoutes(routes, { path: "/", me: makeMe("admin") });
     expect(await screen.findByText("No calls yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Check the PBX connection" })).toHaveAttribute("href", "/settings/reception");
@@ -89,47 +227,53 @@ describe("DashboardPage", () => {
   });
 
   it("gracefully transitions ending calls to a summarizing state", async () => {
-    let callEndedListener: ((e: MessageEvent) => void) | undefined;
-    class ControllableEventSource {
-      addEventListener(type: string, fn: (e: MessageEvent) => void) {
-        if (type === "snapshot") {
-          setTimeout(() => {
-            fn(
-              new MessageEvent("snapshot", {
-                data: JSON.stringify({
-                  calls: [{ call_uuid: "uuid-1", caller_name: "Bob Builder", caller_id: "+15550100", status: "in_progress" }],
-                }),
-              }),
-            );
-          }, 0);
-        }
-        if (type === "call_ended") {
-          callEndedListener = fn;
-        }
-      }
-      close() {}
-    }
-    vi.stubGlobal("EventSource", ControllableEventSource);
-    withApi([]);
-
+    const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", caller_id: "+15550100", status: "in_progress" }]);
+    withApi({ items: [] });
     const { user } = renderRoutes(routes, { path: "/" });
     expect(await screen.findByText("Bob Builder")).toBeInTheDocument();
 
     await user.click(screen.getByText("Bob Builder"));
     expect(screen.getByText("Call in progress. Details fill in as the receptionist learns them.")).toBeInTheDocument();
 
-    // Trigger call ending while dialog is open
-    act(() => {
-      callEndedListener?.(
-        new MessageEvent("call_ended", {
-          data: JSON.stringify({ call_uuid: "uuid-1" }),
-        }),
-      );
-    });
-
-    // The dialog should NOT close; it should transition to the summarizing state
+    // The call ends while the dialog is open: it stays open and shows the summarizing state.
+    live.end("uuid-1");
     expect(screen.getByText("Call ended. Details gathered by the receptionist are preserved below.")).toBeInTheDocument();
     expect(screen.getByText("Call ended")).toBeInTheDocument();
     expect(screen.getByText(/The AI receptionist is generating the call transcript/)).toBeInTheDocument();
+  });
+
+  it("a call ending refreshes the numbers", async () => {
+    const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", status: "in_progress" }]);
+    const asked = withApi();
+    renderRoutes(routes, { path: "/" });
+    expect(await screen.findByText("Bob Builder")).toBeInTheDocument();
+    await waitFor(() => expect(asked).toHaveLength(1));
+    live.end("uuid-1");
+    await waitFor(() => expect(asked).toHaveLength(2));
+  });
+});
+
+describe("DashboardPage: dates", () => {
+  it("asks for today by default", async () => {
+    const asked = withApi();
+    renderRoutes(routes, { path: "/" });
+    await waitFor(() => expect(asked[0]?.get("range")).toBe("today"));
+  });
+
+  it("choosing 7 days puts it in the address and asks the API for it", async () => {
+    const asked = withApi();
+    const { user, router } = renderRoutes(routes, { path: "/" });
+    await screen.findByRole("group", { name: "Calls received" });
+    await user.click(screen.getByRole("button", { name: "7 days" }));
+    expect(router.state.location.search).toContain("range=7d");
+    await waitFor(() => expect(asked.at(-1)?.get("range")).toBe("7d"));
+    expect(screen.getByText("Last 7 days")).toBeInTheDocument();
+  });
+
+  it("a bad address falls back to today", async () => {
+    const asked = withApi();
+    renderRoutes(routes, { path: "/?from=x&to=y" });
+    await waitFor(() => expect(asked[0]?.get("range")).toBe("today"));
+    expect(asked[0]?.get("from")).toBeNull();
   });
 });

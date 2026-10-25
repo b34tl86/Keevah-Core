@@ -1,10 +1,6 @@
-import { useUser } from "@/auth/auth";
-import { BoardPage } from "@/features/board/BoardPage";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
-import { isSuper } from "@/lib/roles";
 
-/** "/": the operator gets the board of every organisation; everyone else their own organisation's page. */
+/** "/": the dashboard. The super admin's is the whole group; everyone else's is their own organisation. */
 export function HomePage() {
-  const user = useUser();
-  return isSuper(user.role) ? <BoardPage /> : <DashboardPage />;
+  return <DashboardPage />;
 }
