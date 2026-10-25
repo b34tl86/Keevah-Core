@@ -6,6 +6,7 @@ Listens (loopback only) for Asterisk:
 """
 import asyncio
 import logging
+import re
 import signal
 import sys
 from contextlib import suppress
@@ -32,6 +33,19 @@ LOG_DIR = PROJECT_DIR / "logs"
 log = logging.getLogger("telephony")
 
 
+def pick_sales_department(departments: dict[str, str]) -> str | None:
+    """The department callers are sent to for sales questions: "Sales" itself or a name with "sales" as a whole
+    word first, so "After-sales" never beats "Sales"; otherwise any name containing it."""
+    names = sorted(departments)
+    for test in (lambda n: n.lower().strip() == "sales",
+                 lambda n: "sales" in re.findall(r"[a-z0-9]+", n.lower()),
+                 lambda n: "sales" in n.lower()):
+        found = next((n for n in names if test(n)), None)
+        if found:
+            return found
+    return None
+
+
 def build_service(cfg: Settings = settings) -> TelephonyService:
     connector = gemini_connector(cfg.gemini_api_key)
 
@@ -42,7 +56,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         is_open = office_status(hours, time_zone).open
         departments = (config.get("department_extensions") or {}) if is_open else {}
         knowledge = bool(config.get("has_knowledge"))
-        sales_department = next((d for d in sorted(departments) if "sales" in d.lower()), None)
+        sales_department = pick_sales_department(departments)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page

@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 from google import genai
+from google.genai import types as genai_types
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,10 +21,11 @@ log = logging.getLogger(__name__)
 
 Embedder = Callable[[list[str]], Awaitable[list[list[float]]]]
 BATCH_SIZE = 32
+EMBED_TIMEOUT_MS = 10_000  # a stuck call to Gemini must not hold a request open for ever
 
 
 def gemini_embedder(api_key: str, model: str) -> Embedder:
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=genai_types.HttpOptions(timeout=EMBED_TIMEOUT_MS))
 
     async def embed(texts: list[str]) -> list[list[float]]:
         response = await client.aio.models.embed_content(model=model, contents=texts)
@@ -167,8 +169,24 @@ class Passage:
     score: float
 
 
+async def embed_question(embedder: Embedder, question: str) -> np.ndarray | None:
+    """The question's vector, or None when it has no usable direction."""
+    (query,) = await embedder([question])
+    q = np.asarray(query, dtype=np.float32)
+    return q if np.linalg.norm(q) > 0 else None
+
+
 async def search(db: Session, tenant_id: int, question: str, embedder: Embedder, *,
                  k: int = 5, floor: float = 0.35) -> list[Passage]:
+    if not has_knowledge(db, tenant_id):
+        return []
+    vector = await embed_question(embedder, question)
+    if vector is None:
+        return []
+    return search_with_vector(db, tenant_id, vector, k=k, floor=floor)
+
+
+def search_with_vector(db: Session, tenant_id: int, q: np.ndarray, *, k: int = 5, floor: float = 0.35) -> list[Passage]:
     rows = db.execute(
         select(KnowledgeChunk, KnowledgeSource)
         .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
@@ -181,11 +199,7 @@ async def search(db: Session, tenant_id: int, question: str, embedder: Embedder,
     ).all()
     if not rows:
         return []
-    (query,) = await embedder([question])
-    q = np.asarray(query, dtype=np.float32)
     q_norm = np.linalg.norm(q)
-    if q_norm == 0:
-        return []
     matrix = np.stack([np.frombuffer(chunk.embedding, dtype=np.float32) for chunk, _ in rows])
     norms = np.linalg.norm(matrix, axis=1)
     norms[norms == 0] = 1.0

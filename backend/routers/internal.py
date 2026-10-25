@@ -1,4 +1,6 @@
 """Endpoints for the local telephony service. Never expose /internal through the reverse proxy."""
+import asyncio
+import logging
 import secrets
 
 from fastapi import (
@@ -23,7 +25,11 @@ from backend.services import ai_models
 from backend.services.call_service import ingest_call
 from backend.services.email_service import send_call_summary_job
 from backend.services.knowledge import providers
-from backend.services.knowledge.index import has_knowledge, search
+from backend.services.knowledge.index import (
+    embed_question,
+    has_knowledge,
+    search_with_vector,
+)
 from backend.services.live_calls import registry
 
 
@@ -35,6 +41,9 @@ def verify_internal(request: Request) -> None:
     ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Forbidden")
 
+
+log = logging.getLogger(__name__)
+SEARCH_EMBED_SECONDS = 2.5
 
 router = APIRouter(prefix="/internal", dependencies=[Depends(verify_internal)], include_in_schema=False)
 
@@ -75,8 +84,18 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
     _active_tenant(db, tenant_id)
     if not q.strip():
         return {"passages": []}
-    found = await search(db, tenant_id, q.strip(), providers.embedder())
-    return {"passages": [{"text": p.text, "source": p.source_title, "locator": p.locator, "kind": p.kind}
+    if not has_knowledge(db, tenant_id):
+        return {"passages": []}
+    db.close()  # give the pooled connection back: the embedder can be slow, and others need the pool
+    try:
+        vector = await asyncio.wait_for(embed_question(providers.embedder(), q.strip()), SEARCH_EMBED_SECONDS)
+    except TimeoutError:
+        log.warning("Knowledge search embedding timed out for tenant %s", tenant_id)
+        return {"passages": []}
+    if vector is None:
+        return {"passages": []}
+    found = search_with_vector(db, tenant_id, vector)
+    return {"passages": [{"text": p.text[:2000], "source": p.source_title, "locator": p.locator[:300], "kind": p.kind}
                          for p in found]}
 
 

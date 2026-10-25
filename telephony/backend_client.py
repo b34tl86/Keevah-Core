@@ -5,6 +5,7 @@ import logging
 import httpx
 
 log = logging.getLogger(__name__)
+SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
 
 
 class BackendClient:
@@ -38,18 +39,20 @@ class BackendClient:
         except httpx.HTTPError:
             log.warning("Live update not delivered", exc_info=True)
 
-    async def search_knowledge(self, tenant_id: int, question: str) -> list[dict]:
-        """Passages from the organisation's knowledge base. Fails soft: any problem reads as "found nothing"."""
+    async def search_knowledge(self, tenant_id: int, question: str) -> list[dict] | None:
+        """Passages from the organisation's knowledge base. None = the lookup itself failed (an outage is not a
+        gap in the knowledge base); [] = it worked and found nothing."""
         try:
-            resp = await self._http.get(f"/internal/knowledge/{tenant_id}/search", params={"q": question},
-                                        headers=self._headers, timeout=3.0)
+            async with asyncio.timeout(SEARCH_DEADLINE):
+                resp = await self._http.get(f"/internal/knowledge/{tenant_id}/search", params={"q": question},
+                                            headers=self._headers, timeout=SEARCH_DEADLINE)
             if resp.status_code != 200:
                 log.warning("Knowledge search rejected (HTTP %s)", resp.status_code)
-                return []
+                return None
             return list(resp.json().get("passages") or [])
-        except (httpx.HTTPError, ValueError, AttributeError):
+        except (httpx.HTTPError, ValueError, AttributeError, TimeoutError):
             log.warning("Knowledge search failed", exc_info=True)
-            return []
+            return None
 
     async def ingest(self, tenant_id: int, payload: dict) -> bool:
         for attempt in range(1, self._retries + 1):
