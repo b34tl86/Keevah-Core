@@ -1,0 +1,604 @@
+"""Outage alerts to the super admins, and the incident history (System page → Alerts).
+
+The engine is driven with a fake clock and a fake sender: no SMTP, no network. Monitors read fake checks, and the
+line monitor talks to a fake local Asterisk manager on loopback, never to the organisation's PBX.
+"""
+import asyncio
+from datetime import datetime, time, timedelta
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from backend.models import AuditEvent, Incident, UserRole
+from backend.services import alerts
+from backend.services.alerts import monitors
+from backend.services.alerts.engine import AlertEngine, Observation
+from backend.services.notifications import Recipient
+from tests.conftest import make_call_log, make_tenant, make_user
+from tests.test_ami_service import ListingAmi
+
+H = {"X-CSRF-Token": "test-csrf-token"}
+START = datetime(2026, 10, 26, 9, 0, 0)  # naive UTC, like every stored time
+
+
+class Clock:
+    def __init__(self, start: datetime = START):
+        self.t = start
+
+    def __call__(self) -> datetime:
+        return self.t
+
+    def advance(self, **kw) -> None:
+        self.t += timedelta(**kw)
+
+
+class Outbox:
+    """Stands in for notify_operators: keeps every notice, and reports one super admin reached (or not)."""
+
+    def __init__(self):
+        self.notices = []
+        self.deliver = True
+
+    def __call__(self, db, notice):
+        self.notices.append(notice)
+        return [(Recipient("Root", "root@example.com"), self.deliver, "sent" if self.deliver else "refused")]
+
+    @property
+    def subjects(self) -> list[str]:
+        return [n.subject for n in self.notices]
+
+
+def down(key="telephony", tenant_id=None, title="Telephony service isn't answering", detail="Not reachable"):
+    return Observation(key, tenant_id, False, title, detail)
+
+
+def up(key="telephony", tenant_id=None, title="Telephony service isn't answering", detail="Answering"):
+    return Observation(key, tenant_id, True, title, detail)
+
+
+@pytest.fixture
+def factory(engine):
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def outbox():
+    return Outbox()
+
+
+@pytest.fixture
+def awake(factory, clock, outbox):
+    """An engine past its quiet first two minutes."""
+    eng = AlertEngine(factory, notify=outbox, now=clock)
+    clock.advance(minutes=3)
+    return eng
+
+
+def incidents(factory) -> list[Incident]:
+    with factory() as db:
+        return list(db.scalars(select(Incident).order_by(Incident.id)))
+
+
+# ------------------------------------------------------------------ storm control
+
+
+def test_alert_needs_two_failures(awake, outbox, factory):
+    awake.observe([down()])
+    assert outbox.notices == [] and incidents(factory) == []
+
+    awake.observe([down()])
+    [notice] = outbox.notices
+    assert notice.severity == "critical"
+    assert notice.subject == "Keevah: Critical · Telephony service isn't answering"
+    assert any(line.startswith("Down · Telephony service isn't answering") for line in notice.lines)
+    [incident] = incidents(factory)
+    assert incident.closed_at is None and incident.down_sent is True
+    assert incident.key == "telephony" and incident.tenant_id is None and incident.detail == "Not reachable"
+
+
+def test_recovery_after_two_ok(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])
+    outbox.notices.clear()
+
+    clock.advance(minutes=1)
+    awake.observe([up()])
+    assert outbox.notices == [] and incidents(factory)[0].closed_at is None
+
+    clock.advance(minutes=1)
+    awake.observe([up()])
+    [notice] = outbox.notices
+    assert notice.subject == "Keevah: Resolved · Telephony service isn't answering"
+    assert notice.severity == "info"
+    [incident] = incidents(factory)
+    assert incident.closed_at is not None and incident.recovered_sent is True
+
+
+def test_no_repeat_while_down(awake, outbox, factory, clock):
+    for _ in range(10):
+        awake.observe([down()])
+        clock.advance(minutes=1)
+    assert len(outbox.notices) == 1
+    assert len(incidents(factory)) == 1
+
+
+def test_transitions_in_one_round_one_email(awake, outbox, factory):
+    line = {"key": "line:7", "tenant_id": None, "title": "Phone line down for Globex"}
+    for _ in range(2):
+        awake.observe([down(), down("asterisk", title="Asterisk isn't answering"), down(**line)])
+    [notice] = outbox.notices
+    assert notice.subject == "Keevah: Critical · 3 down"
+    assert sum(line.startswith("Down · ") for line in notice.lines) == 3
+
+    # One recovering and one breaking in the same rounds: still one email for the round that changes both.
+    outbox.notices.clear()
+    for _ in range(2):
+        awake.observe([up(), down("gemini", title="Gemini can't be reached")])
+    [notice] = outbox.notices
+    assert notice.subject == "Keevah: Critical · 1 down, 1 resolved"
+    assert any(line.startswith("Down · Gemini can't be reached") for line in notice.lines)
+    assert any(line.startswith("Resolved · Telephony service isn't answering") for line in notice.lines)
+
+
+def test_hourly_cap_12(awake, outbox, factory, clock):
+    # 15 different problems, each opening in its own pair of rounds, all within half an hour.
+    for n in range(15):
+        for _ in range(2):
+            awake.observe([down(f"check-{n}", title=f"Check {n} failed")])
+            clock.advance(minutes=1)
+    assert len(outbox.notices) == 12
+    held = [i for i in incidents(factory) if not i.down_sent]
+    assert [i.key for i in held] == ["check-12", "check-13", "check-14"]
+
+    # An hour after the first email, the held ones go out together in one email.
+    clock.advance(minutes=31)
+    awake.observe([])
+    assert len(outbox.notices) == 13
+    assert outbox.notices[-1].subject == "Keevah: Critical · 3 down"
+    assert all(i.down_sent for i in incidents(factory))
+
+
+def test_quiet_first_two_minutes_then_sent(factory, clock, outbox):
+    eng = AlertEngine(factory, notify=outbox, now=clock)
+    eng.observe([down()])
+    clock.advance(seconds=60)
+    eng.observe([down()])
+    clock.advance(seconds=50)  # 110 s after start
+    eng.observe([down()])
+    assert outbox.notices == []
+    [incident] = incidents(factory)
+    assert incident.closed_at is None and incident.down_sent is False  # recorded, not yet sent
+
+    clock.advance(seconds=15)  # 125 s
+    eng.observe([down()])
+    [notice] = outbox.notices
+    assert notice.subject == "Keevah: Critical · Telephony service isn't answering"
+    assert incidents(factory)[0].down_sent is True
+
+
+def test_flapping_check_sends_one_down_one_recovered(awake, outbox, factory, clock):
+    # Down, up for one check, down, up, down ... then steady, then wobbling again without two failures in a row.
+    pattern = "FF" "OF" "OF" "OF" "F" "OO" "FO" "FO" "FO"
+    for result in pattern:
+        awake.observe([up() if result == "O" else down()])
+        clock.advance(minutes=1)
+    kinds = [n.subject.split(" · ")[0] for n in outbox.notices]
+    assert kinds == ["Keevah: Critical", "Keevah: Resolved"]
+    [incident] = incidents(factory)
+    assert incident.closed_at is not None
+
+
+def test_open_incidents_survive_restart(factory, clock, outbox):
+    first = AlertEngine(factory, notify=outbox, now=clock)
+    clock.advance(minutes=3)
+    first.observe([down()])
+    first.observe([down()])
+    assert len(outbox.notices) == 1
+
+    # The server restarts mid-outage: the same problem is still there, and no second "down" goes out.
+    clock.advance(minutes=1)
+    second = AlertEngine(factory, notify=outbox, now=clock)
+    for _ in range(5):
+        clock.advance(minutes=1)
+        second.observe([down()])
+    assert len(outbox.notices) == 1 and len(incidents(factory)) == 1
+
+    second.observe([up()])
+    second.observe([up()])
+    assert [n.subject for n in outbox.notices][1] == "Keevah: Resolved · Telephony service isn't answering"
+    assert len(outbox.notices) == 2
+
+    # A "down" still held by the quiet period when the server stopped goes out after the next start.
+    third = AlertEngine(factory, notify=outbox, now=clock)
+    third.observe([down("asterisk", title="Asterisk isn't answering")])
+    third.observe([down("asterisk", title="Asterisk isn't answering")])
+    clock.advance(minutes=1)
+    fourth = AlertEngine(factory, notify=outbox, now=clock)
+    fourth.observe([])
+    assert len(outbox.notices) == 2  # quiet after this start too
+    clock.advance(minutes=3)
+    fourth.observe([])
+    assert outbox.notices[-1].subject == "Keevah: Critical · Asterisk isn't answering"
+
+
+def test_email_outage_reported_on_recovery(awake, outbox, factory, clock):
+    mail = {"key": "email", "title": "Email server isn't working"}
+    awake.observe([down(**mail, detail="Couldn't connect to smtp.test:587")])
+    clock.advance(minutes=15)
+    awake.observe([down(**mail, detail="Couldn't connect to smtp.test:587")])  # opens at 09:03
+    # Something else breaks meanwhile: it can't be emailed either, and nothing is tried.
+    awake.observe([down()])
+    awake.observe([down()])
+    assert outbox.notices == []
+    assert {i.key for i in incidents(factory) if i.closed_at is None} == {"email", "telephony"}
+
+    clock.advance(minutes=15)
+    awake.observe([up(**mail)])  # 09:33
+    clock.advance(minutes=15)
+    awake.observe([up(**mail)])
+    [notice] = outbox.notices
+    text = "\n".join(notice.lines)
+    assert "Resolved · Email server isn't working" in text
+    assert "down from 26 Oct 09:03 to 26 Oct 09:33 UTC (30 min)" in text
+    assert "alerts couldn't be emailed" in text
+    assert "Down · Telephony service isn't answering" in text
+    assert all(i.down_sent for i in incidents(factory))
+
+
+def test_undelivered_alert_is_retried(awake, outbox, factory, clock):
+    outbox.deliver = False
+    awake.observe([down()])
+    awake.observe([down()])
+    assert len(outbox.notices) == 1 and incidents(factory)[0].down_sent is False
+    awake.observe([down()])
+    assert len(outbox.notices) == 1  # not retried every round
+    outbox.deliver = True
+    clock.advance(minutes=6)
+    awake.observe([down()])
+    assert len(outbox.notices) == 2 and incidents(factory)[0].down_sent is True
+
+
+def test_daily_reminder_while_open(awake, outbox, factory, clock):
+    awake.remind()
+    assert outbox.notices == []  # nothing open, nothing to say
+
+    awake.observe([down()])
+    awake.observe([down()])
+    clock.advance(hours=23)
+    awake.remind()
+    assert len(outbox.notices) == 2
+    reminder = outbox.notices[-1]
+    assert reminder.subject == "Keevah: Critical · Still down · Telephony service isn't answering"
+    assert any(line.startswith("Still down · Telephony service isn't answering, since 26 Oct 09:03 UTC")
+               for line in reminder.lines)
+    assert incidents(factory)[0].last_reminded_at == clock()
+
+    awake.observe([up()])
+    awake.observe([up()])
+    clock.advance(days=1)
+    awake.remind()
+    assert len(outbox.notices) == 3  # the "resolved" email only; no reminder once nothing is open
+
+
+def test_report_is_a_no_op_until_an_engine_runs(factory, clock, outbox):
+    alerts.report(down("backup", title="Backup failed"))  # before start: nothing, and no error
+    eng = AlertEngine(factory, notify=outbox, now=clock)
+    clock.advance(minutes=3)
+    alerts.install(eng)
+    try:
+        alerts.report(down("backup", title="Backup failed"))
+        alerts.report(down("backup", title="Backup failed"))
+    finally:
+        alerts.install(None)
+    assert outbox.subjects == ["Keevah: Critical · Backup failed"]
+
+
+# ------------------------------------------------------------------ monitors
+
+
+async def test_gemini_monitor_counts_calls_that_could_not_reach_gemini(factory, db, tenant):
+    async def gemini_fine(_models):
+        return []
+
+    now = datetime(2026, 10, 26, 9, 0)
+    for minutes in (2, 5, 30):
+        make_call_log(db, tenant, started_at=now - timedelta(minutes=minutes), end_reason="connect_failed")
+    make_call_log(db, tenant, started_at=now - timedelta(minutes=1), end_reason="caller_hangup")
+    obs = await monitors.gemini_observation(factory, check=gemini_fine, now=lambda: now)
+    assert obs.ok is True  # two in the last 10 minutes
+
+    make_call_log(db, tenant, started_at=now - timedelta(minutes=9), end_reason="connect_failed")
+    obs = await monitors.gemini_observation(factory, check=gemini_fine, now=lambda: now)
+    assert obs.ok is False and obs.key == "gemini"
+    assert obs.detail == "3 calls in the last 10 minutes couldn't connect to Gemini"
+
+
+def test_email_monitor_logs_in_and_sends_nothing(monkeypatch):
+    from backend.services import email_service
+
+    seen = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            seen.append(("connect", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            seen.append(("quit",))
+
+        def starttls(self, context):
+            seen.append(("starttls",))
+
+        def login(self, username, password):
+            seen.append(("login", username))
+
+        def send_message(self, *a, **kw):
+            raise AssertionError("the email check must not send anything")
+
+        sendmail = send_message
+
+    monkeypatch.setattr(monitors.smtplib, "SMTP", FakeSMTP)
+    config = email_service.SmtpConfig("smtp.test", 587, "keevah", "pw", "from@test", True)
+    assert monitors.smtp_login(config) == (True, "Signed in to smtp.test:587")
+    assert seen == [("connect", "smtp.test", 587), ("starttls",), ("login", "keevah"), ("quit",)]
+
+
+@pytest.fixture
+async def local_manager(monkeypatch):
+    """Keevah's own Asterisk manager (fake): Acme's trunk registers; Globex's and Initech's have no registration
+    and are judged by their contact; Hooli's trunk doesn't exist."""
+    from backend.config import settings
+
+    contacts = {"globex-trunk": "Unreachable", "initech-trunk": "Unknown", "acme-trunk": "Reachable"}
+
+    def endpoint(msg):
+        trunk = msg.get("Endpoint")
+        if trunk not in contacts:
+            return f"Unable to retrieve endpoint {trunk}"
+        return [{"Event": "EndpointDetail", "ObjectName": trunk},
+                {"Event": "ContactStatusDetail", "AOR": trunk, "Status": contacts[trunk]}]
+
+    server = ListingAmi({
+        "PJSIPShowRegistrationsOutbound": [
+            {"Event": "OutboundRegistrationDetail", "ObjectName": "acme-reg", "Endpoint": "acme-trunk",
+             "Status": "Registered"},
+        ],
+        "PJSIPShowEndpoint": endpoint,
+    })
+    await server.start()
+    monkeypatch.setattr(settings, "asterisk_ami_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "asterisk_ami_port", server.port)
+    monkeypatch.setattr(settings, "asterisk_ami_username", "keevah")
+    monkeypatch.setattr(settings, "asterisk_ami_secret", "local-secret")
+    yield server
+    await server.stop()
+
+
+class CustomerPbx:
+    """An organisation's own PBX manager. The line monitor must never connect to it."""
+
+    def __init__(self):
+        self.connections = 0
+
+    async def start(self) -> int:
+        async def handle(reader, writer):
+            self.connections += 1
+            writer.close()
+
+        self.server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        return self.server.sockets[0].getsockname()[1]
+
+    async def stop(self):
+        self.server.close()
+        await self.server.wait_closed()
+
+
+def wire(db, tenant, trunk):
+    # Task 7 adds the column; until then the monitor reads the attribute when it's there.
+    tenant.asterisk_trunk = trunk
+    db.commit()
+
+
+async def test_line_monitor_reads_local_trunk_status_never_customer_pbx(db, local_manager, monkeypatch):
+    from backend.services import ami_service
+
+    customer = CustomerPbx()
+    pbx_port = await customer.start()
+
+    async def no_customer_login(*_a, **_kw):
+        raise AssertionError("the line monitor must never log in to a customer PBX")
+
+    monkeypatch.setattr(ami_service, "check_ami", no_customer_login)
+
+    orgs = {}
+    for name, sub, trunk in (("Acme", "acme", "acme-trunk"), ("Globex", "globex", "globex-trunk"),
+                             ("Initech", "initech", "initech-trunk"), ("Hooli", "hooli", "hooli-trunk")):
+        t = make_tenant(db, name, sub)
+        t.pbx_host, t.pbx_port = "127.0.0.1", pbx_port
+        wire(db, t, trunk)
+        orgs[name] = t
+    try:
+        lines = monitors.watched_lines(db)
+        observations = await monitors.line_observations(lines)
+    finally:
+        await customer.stop()
+
+    by_org = {o.tenant_id: o for o in observations}
+    assert by_org[orgs["Acme"].id].ok is True  # registered
+    assert by_org[orgs["Globex"].id].ok is False  # no registration; its contact is unreachable
+    assert by_org[orgs["Globex"].id].detail == "Trunk globex-trunk is Unreachable"
+    assert by_org[orgs["Initech"].id].ok is True  # "Unknown" counts as ok
+    assert by_org[orgs["Hooli"].id].ok is False
+    assert by_org[orgs["Hooli"].id].detail == "Asterisk has no trunk called hooli-trunk."
+    assert {o.key for o in observations} == {f"line:{t.id}" for t in orgs.values()}
+    assert by_org[orgs["Globex"].id].title == "Phone line down for Globex"
+    assert customer.connections == 0
+    logins = [a for a in local_manager.actions if a["Action"] == "Login"]
+    assert logins and all(a["Username"] == "keevah" for a in logins)
+
+
+async def test_line_monitor_skips_unwired_and_inactive(db, factory, clock, outbox, local_manager):
+    wired = make_tenant(db, "Acme", "acme")
+    wire(db, wired, "acme-trunk")
+    make_tenant(db, "Unwired", "unwired")  # no trunk yet: not watched
+    gone = make_tenant(db, "Gone", "gone")
+    wire(db, gone, "gone-trunk")
+    gone.is_active = False
+    db.commit()
+
+    lines = monitors.watched_lines(db)
+    assert [(line.tenant_id, line.trunk) for line in lines] == [(wired.id, "acme-trunk")]
+    observations = await monitors.line_observations(lines)
+    assert [o.tenant_id for o in observations] == [wired.id]
+
+    # A line that stops being watched while down is closed quietly, not "resolved" and never reminded about;
+    # a watched one stays as it is.
+    eng = AlertEngine(factory, notify=outbox, now=clock)
+    clock.advance(minutes=3)
+    for _ in range(2):
+        eng.observe([down(f"line:{gone.id}", gone.id, title="Phone line down for Gone"),
+                     down(f"line:{wired.id}", wired.id, title="Phone line down for Acme")])
+    outbox.notices.clear()
+    # (The trunk is set on these objects only until Task 7 adds the column, so hand the round this session's view.)
+    await monitors.lines_round(eng, factory, find_lines=lambda _db: lines)
+    assert eng.open_keys("line:") == {(f"line:{wired.id}", wired.id)}
+    assert outbox.notices == []
+    eng.remind()
+    assert [n.subject for n in outbox.notices] == ["Keevah: Critical · Still down · Phone line down for Acme"]
+
+
+async def test_line_incidents_close_quietly_when_the_local_manager_is_not_set_up(db, factory, clock, outbox,
+                                                                                  monkeypatch):
+    from backend.config import settings
+
+    acme = make_tenant(db, "Acme", "acme")
+    wire(db, acme, "acme-trunk")
+    eng = AlertEngine(factory, notify=outbox, now=clock)
+    clock.advance(minutes=3)
+    for _ in range(2):
+        eng.observe([down(f"line:{acme.id}", acme.id, title="Phone line down for Acme")])
+    outbox.notices.clear()
+    lines = monitors.watched_lines(db)
+    assert [line.tenant_id for line in lines] == [acme.id]
+    monkeypatch.setattr(settings, "asterisk_ami_username", "")
+    await monitors.lines_round(eng, factory, find_lines=lambda _db: lines)
+    assert eng.open_keys() == set() and outbox.notices == []
+
+
+async def test_line_monitor_reports_nothing_when_the_local_manager_is_down(db, monkeypatch):
+    from backend.config import settings
+
+    probe = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+    port = probe.sockets[0].getsockname()[1]
+    probe.close()
+    await probe.wait_closed()
+    monkeypatch.setattr(settings, "asterisk_ami_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "asterisk_ami_port", port)
+    monkeypatch.setattr(settings, "asterisk_ami_username", "keevah")
+    acme = make_tenant(db, "Acme", "acme")
+    wire(db, acme, "acme-trunk")
+    lines = monitors.watched_lines(db)
+    assert [line.tenant_id for line in lines] == [acme.id]
+    # The Asterisk monitor reports the manager itself; every line going "down" with it would be noise.
+    assert await monitors.line_observations(lines) == []
+
+
+def test_lifespan_registers_the_monitors(engine, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import main
+    from backend.services.scheduler import Scheduler
+
+    sched = Scheduler(sessionmaker(bind=engine), lock_path=tmp_path / "s.lock")
+
+    async def no_run() -> bool:  # registration only: no check may touch the network here
+        return True
+
+    monkeypatch.setattr(sched, "start", no_run)
+    monkeypatch.setattr(main, "scheduler", sched)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    with TestClient(main.create_app()):
+        assert alerts.current() is not None
+    assert alerts.current() is None
+    jobs = {j.name: j for j in sched.jobs}
+    assert jobs["monitor_telephony"].every == timedelta(seconds=60)
+    assert jobs["monitor_asterisk"].every == timedelta(seconds=60)
+    assert jobs["monitor_gemini"].every == timedelta(minutes=5)
+    assert jobs["monitor_lines"].every == timedelta(minutes=5)
+    assert jobs["monitor_email"].every == timedelta(minutes=15)
+    assert jobs["alert_reminder"].daily_at == time(9, 0)
+
+
+# ------------------------------------------------------------------ routes and the System page
+
+
+def test_incidents_route_super_admin_only(super_admin_client, admin_client, viewer_client, client, db, tenant):
+    from backend.database import utcnow
+
+    now = utcnow()
+    db.add_all([
+        Incident(key="telephony", title="Telephony service isn't answering", detail="Not reachable",
+                 opened_at=now - timedelta(minutes=10), down_sent=True),
+        Incident(key=f"line:{tenant.id}", tenant_id=tenant.id, title="Phone line down for Test Corp",
+                 detail="Trunk t is Unreachable", opened_at=now - timedelta(days=3),
+                 closed_at=now - timedelta(days=2), down_sent=True, recovered_sent=True),
+        Incident(key="gemini", title="Gemini can't be reached", detail="x",
+                 opened_at=now - timedelta(days=41), closed_at=now - timedelta(days=40)),
+    ])
+    db.commit()
+
+    assert admin_client.get("/api/system/incidents").status_code == 403
+    assert viewer_client.get("/api/system/incidents").status_code == 403
+    assert client.get("/api/system/incidents").status_code == 401
+
+    body = super_admin_client.get("/api/system/incidents").json()
+    assert [i["key"] for i in body["open"]] == ["telephony"]
+    assert [i["key"] for i in body["recent"]] == [f"line:{tenant.id}"]
+    line = body["recent"][0]
+    assert line["tenant_id"] == tenant.id and line["tenant_name"] == "Test Corp"
+    assert set(line) == {"id", "key", "tenant_id", "tenant_name", "title", "detail", "opened_at", "closed_at"}
+    assert body["open"][0]["tenant_name"] is None and body["open"][0]["closed_at"] is None
+
+    longer = super_admin_client.get("/api/system/incidents?days=60").json()
+    assert [i["key"] for i in longer["recent"]] == [f"line:{tenant.id}", "gemini"]
+    assert super_admin_client.get("/api/system/incidents?days=0").status_code == 422
+
+
+def test_test_alert_sent_and_audited(super_admin_client, admin_client, viewer_client, db, mail_server):
+    make_user(db, "second@example.com", UserRole.super_admin)
+    assert admin_client.post("/api/system/alerts/test", headers=H).status_code == 403
+    assert viewer_client.post("/api/system/alerts/test", headers=H).status_code == 403
+
+    response = super_admin_client.post("/api/system/alerts/test", headers=H)
+    assert response.status_code == 202 and response.json() == {"sent": 2}
+    assert sorted(m["to"] for m in mail_server) == ["root@example.com", "second@example.com"]
+    assert all(m["subject"] == "Keevah: Test alert" for m in mail_server)
+    [event] = db.scalars(select(AuditEvent).where(AuditEvent.action == "alert.test_sent")).all()
+    assert event.actor_email == "root@example.com" and event.details == {"sent": 2, "recipients": 2}
+
+
+def test_test_alert_without_email_server_sends_none(super_admin_client, db, no_mail_server):
+    response = super_admin_client.post("/api/system/alerts/test", headers=H)
+    assert response.status_code == 202 and response.json() == {"sent": 0}
+    [event] = db.scalars(select(AuditEvent).where(AuditEvent.action == "alert.test_sent")).all()
+    assert event.outcome == "failure"
+
+
+def test_system_page_says_when_alerts_cannot_be_delivered(super_admin_client, no_mail_server):
+    checks = super_admin_client.get("/api/system/status").json()["checks"]
+    [row] = [c for c in checks if c["name"] == "alerts"]
+    assert row["status"] == "warning" and row["detail"] == "Alerts can't be delivered: no email server"
+
+
+def test_system_page_alerts_row_ok_with_email_server(super_admin_client, mail_server):
+    checks = super_admin_client.get("/api/system/status").json()["checks"]
+    [row] = [c for c in checks if c["name"] == "alerts"]
+    assert row["status"] == "ok" and row["detail"] == "Emailed to 1 super admin"

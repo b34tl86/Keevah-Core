@@ -1,7 +1,8 @@
 """Health checks for the super-admin System page. Every status comes from a real check; nothing is assumed.
 
 Local checks are cheap and run on every page load. Checks that call an outside service (Gemini, the
-local Asterisk manager) run only when a super-admin asks, because they take seconds and use quota.
+local Asterisk manager) run on the page only when a super-admin asks, because they take seconds and use quota;
+the outage alerts also run them on a timer (backend/services/alerts/monitors.py).
 """
 import asyncio
 import os
@@ -128,8 +129,10 @@ def check_whisper_dir() -> Check:
                  "Will be created on the first transfer" if parent_ok else "Missing, and its parent folder isn't writable")
 
 
+# The end reason the telephony service records when it couldn't connect to Gemini at all.
+GEMINI_UNREACHABLE_END_REASON = "connect_failed"
 # Call endings that mean the AI itself let the caller down (Gemini unreachable, or the session died mid-call).
-AI_PROBLEM_END_REASONS = ("connect_failed", "bridge_closed")
+AI_PROBLEM_END_REASONS = (GEMINI_UNREACHABLE_END_REASON, "bridge_closed")
 
 
 def check_ai_problems(db: Session, tenant_id: int | None = None) -> Check:
@@ -177,6 +180,22 @@ def check_email(db: Session, tenant: Tenant | None = None) -> Check:
     return Check(name, label, "ok", "None failed in the last 24 hours")
 
 
+def check_alerts(db: Session) -> Check:
+    """Whether outage alerts can reach the super admins at all (they go by email)."""
+    from backend.models import Incident, User, UserRole
+    from backend.services.email_service import resolve_smtp_config
+
+    name, label = "alerts", "Outage alerts"
+    if resolve_smtp_config(db) is None:
+        return Check(name, label, "warning", "Alerts can't be delivered: no email server")
+    email_down = db.scalar(select(Incident.id).where(
+        Incident.key == "email", Incident.tenant_id.is_(None), Incident.closed_at.is_(None)))
+    if email_down is not None:
+        return Check(name, label, "warning", "Alerts can't be delivered: the email server isn't working")
+    count = db.scalar(select(func.count(User.id)).where(User.role == UserRole.super_admin, User.is_active.is_(True)))
+    return Check(name, label, "ok", f"Emailed to {count} super admin{'s' if count != 1 else ''}")
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -184,7 +203,7 @@ def check_live_calls() -> Check:
 
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
-            check_live_calls(), check_ai_problems(db), check_email(db)]
+            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db)]
 
 
 async def check_gemini(chosen: "AiModels") -> list[Check]:

@@ -126,6 +126,7 @@ def test_retention_runs_through_scheduler(engine, tmp_path, monkeypatch):
     sched = make(engine, tmp_path, Clock(datetime(2026, 10, 26, 9, 0, 0)))
     monkeypatch.setattr(main, "scheduler", sched)
     monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(main.monitors, "jobs", lambda *_: [])  # the outage checks would reach out (Gemini)
     for _ in range(2):  # an app started twice in one process registers the job once
         with TestClient(main.create_app()):
             pass

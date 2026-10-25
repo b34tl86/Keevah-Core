@@ -11,6 +11,7 @@ from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.routers import (
     account,
+    alerts,
     audit,
     auth,
     call_logs,
@@ -25,7 +26,9 @@ from backend.routers import (
     users,
     voices,
 )
+from backend.services import alerts as alert_service
 from backend.services import call_tally
+from backend.services.alerts import AlertEngine, monitors
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.spa import register_spa
@@ -38,10 +41,15 @@ async def lifespan(_app: FastAPI):
     with SessionLocal() as db:
         call_tally.backfill(db)
     scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
-    await scheduler.start()
+    alert_engine = AlertEngine(SessionLocal)
+    for job in monitors.jobs(alert_engine, SessionLocal):
+        scheduler.add(job)
+    if await scheduler.start():
+        alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
     try:
         yield
     finally:
+        alert_service.install(None)
         await scheduler.stop()
 
 
@@ -74,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(system.router)
     app.include_router(knowledge.router)
     app.include_router(usage.router)
+    app.include_router(alerts.router)
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)
     return app
