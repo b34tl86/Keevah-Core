@@ -252,14 +252,44 @@ describe("DashboardPage: one organisation", () => {
     expect(screen.getByText(/The AI receptionist is generating the call transcript/)).toBeInTheDocument();
   });
 
-  it("a call ending refreshes the numbers", async () => {
-    const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", status: "in_progress" }]);
-    const asked = withApi();
+  it("a call ending refreshes the numbers, and again once its record is saved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", status: "in_progress" }]);
+      const asked = withApi();
+      renderRoutes(routes, { path: "/" });
+      expect(await screen.findByText("Bob Builder")).toBeInTheDocument();
+      await waitFor(() => expect(asked).toHaveLength(1));
+      live.end("uuid-1");
+      await waitFor(() => expect(asked).toHaveLength(2));
+      // The record (and so the tally) is posted a few seconds after hang-up, once the summary is written.
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      await waitFor(() => expect(asked).toHaveLength(3));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a super admin's view of one organisation leaves out another's ending call", async () => {
+    const live = stream([
+      { call_uuid: "u1", tenant_id: 7, caller_name: "Alice Wong", status: "in_progress" },
+      { call_uuid: "u2", tenant_id: 8, caller_name: "Bob Builder", status: "in_progress" },
+    ]);
+    withApi({ items: [] });
+    renderRoutes(routes, { path: "/organisations/7", me: superMe });
+    const calls = screen.getByRole("region", { name: /Live calls/ });
+    expect(await within(calls).findByText("Alice Wong")).toBeInTheDocument();
+    live.end("u2");
+    expect(within(calls).queryByText("Bob Builder")).not.toBeInTheDocument();
+    expect(within(calls).queryByText("Summarizing…")).not.toBeInTheDocument();
+  });
+
+  it("puts how calls ended before recent calls, so phones reach it before the long list", async () => {
+    withApi();
     renderRoutes(routes, { path: "/" });
-    expect(await screen.findByText("Bob Builder")).toBeInTheDocument();
-    await waitFor(() => expect(asked).toHaveLength(1));
-    live.end("uuid-1");
-    await waitFor(() => expect(asked).toHaveLength(2));
+    const outcomes = await screen.findByRole("region", { name: "How calls ended" });
+    const recent = screen.getByRole("region", { name: /Recent calls/ });
+    expect(outcomes.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

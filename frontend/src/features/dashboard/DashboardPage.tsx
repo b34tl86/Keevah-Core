@@ -58,20 +58,28 @@ export function DashboardPage() {
         });
       }
 
-      // The call record is posted after the summary is generated, a few seconds after hang-up.
-      setTimeout(() => void queryClient.invalidateQueries({ queryKey: callLogKeys.all }), 5_000);
+      // The call record (and so the numbers) is posted after the summary is written, a few seconds after hang-up.
+      setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: callLogKeys.all });
+        void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      }, 5_000);
     },
     [queryClient],
   );
 
   const live = useLiveCalls({ onCallEnded });
+  // A super admin's stream carries every organisation's calls; everyone else's is already their own.
+  const calls = useMemo(
+    () => (isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls),
+    [isSuper, tenantId, live.calls],
+  );
 
-  // Update known calls cache whenever live calls update
+  // Remember the calls in view, so one that ends can stay on screen while its summary is written.
   useEffect(() => {
-    for (const call of live.calls) {
+    for (const call of calls) {
       knownCallsRef.current.set(call.call_uuid, call);
     }
-  }, [live.calls]);
+  }, [calls]);
 
   const dashboard = useQuery(dashboardQuery(period, isSuper ? tenantId : null));
   const data = dashboard.data;
@@ -79,8 +87,6 @@ export function DashboardPage() {
   const scope = isSuper && tenantId ? { tenant_id: tenantId } : {};
   const recent = useQuery(recentCallsQuery(scope));
   const row = group ? undefined : data?.board.find((r) => r.id === tenantId);
-  // A super admin's stream carries every organisation's calls; everyone else's is already their own.
-  const calls = isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls;
   const liveCount = live.status === "live" ? calls.length : (data?.live_calls ?? 0);
   const organisations = useMemo(() => (data?.board ?? []).map((r) => ({ id: r.id, name: r.name })), [data?.board]);
   const organisationNames = useMemo(
@@ -181,12 +187,14 @@ export function DashboardPage() {
             />
           </div>
           <div className={ROW}>
-            {group ? (
-              data && <ByOrganisation stats={data.stats} board={data.board} />
-            ) : (
-              <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
-            )}
+            {group && data && <ByOrganisation stats={data.stats} board={data.board} />}
             {data && <CallOutcomes outcomes={data.stats.outcomes} />}
+            {!group && (
+              // After How calls ended in the page (phones reach it before the long list); left of it on wide screens.
+              <div className="min-w-0 xl:order-first">
+                <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
+              </div>
+            )}
           </div>
         </>
       )}
