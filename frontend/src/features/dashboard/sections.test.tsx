@@ -4,11 +4,15 @@ import type { BoardRow } from "@/features/board/api";
 import { renderPage } from "@/test/render";
 import { AlertStrip } from "./AlertStrip";
 import type { Bucket, OrgStats, Stats, StatusItem, StatusPanel, Totals } from "./api";
+import { busiestSentence } from "./breakdowns";
+import { BusiestTimes } from "./BusiestTimes";
+import { ByDepartment } from "./ByDepartment";
 import { ByOrganisation } from "./ByOrganisation";
 import { CallsChart } from "./CallsChart";
 import { HeadlineNumbers } from "./HeadlineNumbers";
 import { ServerStatusPanel } from "./ServerStatusPanel";
 import { StatusPill } from "./StatusPill";
+import { WhatCallersWanted } from "./WhatCallersWanted";
 
 const totals = (calls: number, seconds = calls * 60): Totals => ({
   calls,
@@ -222,6 +226,172 @@ describe("CallsChart", () => {
   it("says so when there were no calls", () => {
     renderPage(<CallsChart stats={makeStats({ totals: totals(0) })} organisations={orgs(1)} single />);
     expect(screen.getByText("No calls in these dates.")).toBeInTheDocument();
+  });
+
+  const twoOrganisations = () => ({
+    stats: makeStats({
+      totals: totals(5),
+      organisations: [org(1, totals(3)), org(2, totals(2))],
+      buckets: [bucket(0, "2026-10-01", { "1": 2, "2": 1 }), bucket(1, "2026-10-02", { "1": 1, "2": 1 })],
+    }),
+    organisations: [{ id: 1, name: "Acme Corp" }, { id: 2, name: "Wayne Trading" }],
+  });
+  /** The colour of every bar segment drawn, in order. */
+  const barColours = () =>
+    [...document.querySelectorAll<SVGRectElement>("svg rect")].map((r) => r.style.fill).filter(Boolean);
+  const tableTotal = () =>
+    within(within(screen.getByRole("table", { name: /Calls per day/ })).getByRole("row", { name: /^Total/ }))
+      .getAllByRole("cell").at(-1);
+
+  it("the legend hides and shows an organisation", async () => {
+    const { stats, organisations } = twoOrganisations();
+    const { user } = renderPage(<CallsChart stats={stats} organisations={organisations} single={false} />);
+    expect(screen.getByRole("img", { name: "Calls per day, stacked by organisation" })).toBeInTheDocument();
+    expect(barColours()).toEqual(["var(--series-1)", "var(--series-2)", "var(--series-1)", "var(--series-2)"]);
+
+    const wayne = screen.getByRole("button", { name: "Wayne Trading" });
+    expect(wayne).toHaveAttribute("aria-pressed", "true");
+    await user.click(wayne);
+    expect(wayne).toHaveAttribute("aria-pressed", "false");
+    // Wayne Trading's bars are gone; Acme Corp keeps its own colour.
+    expect(barColours()).toEqual(["var(--series-1)", "var(--series-1)"]);
+    // The table still lists every organisation, with the same totals.
+    const table = screen.getByRole("table", { name: /Calls per day/ });
+    expect(within(table).getByRole("columnheader", { name: "Wayne Trading" })).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: /^1 Oct/ })).toHaveTextContent(/^1 Oct213$/);
+    expect(tableTotal()).toHaveTextContent("5");
+
+    await user.click(wayne);
+    expect(wayne).toHaveAttribute("aria-pressed", "true");
+    expect(barColours()).toHaveLength(4);
+  });
+
+  it("hiding every organisation says so", async () => {
+    const { stats, organisations } = twoOrganisations();
+    const { user } = renderPage(<CallsChart stats={stats} organisations={organisations} single={false} />);
+    await user.click(screen.getByRole("button", { name: "Acme Corp" }));
+    await user.click(screen.getByRole("button", { name: "Wayne Trading" }));
+    expect(screen.getByText(/^Every organisation is hidden/)).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument(); // no empty axes
+    expect(barColours()).toEqual([]);
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(2); // still there, to show them again
+    expect(tableTotal()).toHaveTextContent("5");
+  });
+
+  it("a chart of one organisation has no legend and isn't called stacked", () => {
+    const stats = makeStats({ organisations: [org(1, totals(5))], buckets: [bucket(0, "2026-10-01", { "1": 5 })] });
+    renderPage(<CallsChart stats={stats} organisations={orgs(1)} single />);
+    expect(screen.queryByRole("list", { name: "Legend" })).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Calls per day" })).toBeInTheDocument();
+  });
+});
+
+/** A week of hours with no calls, Monday first, then `calls` set as [weekday, hour, n]. */
+function week(...calls: [number, number, number][]): number[][] {
+  const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  for (const [day, hour, n] of calls) grid[day]![hour] = n;
+  return grid;
+}
+
+describe("BusiestTimes", () => {
+  it("busiest times reads the grid in a sentence", async () => {
+    // Tuesday 10:00 and 11:00 are the busiest; Monday 09:00 is quiet.
+    const grid = week([1, 10, 9], [1, 11, 8], [0, 9, 2]);
+    expect(busiestSentence(grid)).toBe("Busiest: Tuesdays, 10:00–12:00.");
+
+    const { user } = renderPage(<BusiestTimes grid={grid} zoneNote="each organisation on its own clock" />);
+    const section = screen.getByRole("region", { name: "Busiest times" });
+    expect(section).toHaveTextContent("each organisation on its own clock");
+    expect(within(section).getByText(/Tuesdays, 10:00–12:00/)).toBeInTheDocument();
+    const heat = within(section).getByRole("img");
+    expect(heat).toHaveAccessibleName(/Tuesdays, 10:00–12:00/);
+    expect(heat.querySelectorAll(".bg-heat-0")).toHaveLength(7 * 24 - 3); // every hour without a call
+    // The legend: none, then the darkest shade from 8 calls (more than four fifths of the busiest hour).
+    expect(section).toHaveTextContent(/None.*8\+ calls an hour/);
+
+    // The same numbers as a table: an hour per row, a column per weekday.
+    const table = screen.getByRole("table", { name: /Busiest times/ });
+    expect(table).toHaveClass("sr-only");
+    await user.click(within(section).getByRole("button", { name: "Show as a table" }));
+    expect(table).not.toHaveClass("sr-only");
+    const ten = within(table).getByRole("row", { name: /^10:00/ });
+    expect(within(ten).getAllByRole("cell").map((c) => c.textContent)).toEqual(["0", "9", "0", "0", "0", "0", "0"]);
+    expect(within(table).getAllByRole("row")).toHaveLength(25); // the head and 24 hours
+  });
+
+  it("groups weekdays with the same busy hours", () => {
+    expect(busiestSentence(week([1, 10, 9], [1, 11, 9], [3, 10, 8], [3, 11, 9], [0, 9, 1])))
+      .toBe("Busiest: Tuesdays and Thursdays, 10:00–12:00.");
+    expect(busiestSentence(week([0, 9, 5], [4, 14, 5], [4, 15, 5], [5, 23, 5])))
+      .toBe("Busiest: Mondays, 09:00–10:00; Fridays, 14:00–16:00; Saturdays, 23:00–24:00.");
+    expect(busiestSentence(Array.from({ length: 7 }, (_, d) => week([d, 12, 4])[d]!)))
+      .toBe("Busiest: every day, 12:00–13:00.");
+  });
+
+  it("says so when there were no calls, or no clear busy time", () => {
+    expect(busiestSentence(week())).toBe("No calls in these dates.");
+    expect(busiestSentence([])).toBe("No calls in these dates.");
+    // One call here and there: no hour stands out.
+    expect(busiestSentence(week([0, 9, 1], [1, 13, 1], [2, 17, 1], [3, 8, 1], [4, 20, 1])))
+      .toBe("Calls were spread out: no hour of the week had more than 1 call.");
+
+    renderPage(<BusiestTimes grid={week()} zoneNote="Dubai time" />);
+    const section = screen.getByRole("region", { name: "Busiest times" });
+    expect(section).toHaveTextContent("No calls in these dates.");
+    expect(within(section).queryByRole("img")).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+/** The rows of a ranked list as [label, count, percentage]. */
+const rankedRows = (name: string) =>
+  within(screen.getByRole("region", { name })).getAllByRole("listitem").map((li) => {
+    const [label, figures] = [...li.children].filter((c) => c.getAttribute("aria-hidden") !== "true");
+    const [n, pct] = figures!.textContent!.split(" ");
+    return [label!.textContent, n, pct];
+  });
+
+describe("WhatCallersWanted", () => {
+  it("what callers wanted labels intents and ranks them", () => {
+    renderPage(<WhatCallersWanted intents={{ sales: 2, billing_inquiry: 5, none: 1, callback_request: 1 }} />);
+    const section = screen.getByRole("region", { name: "What callers wanted" });
+    expect(section).toHaveTextContent("9 calls");
+    const rows = rankedRows("What callers wanted");
+    // Busiest first; a reason we have no label for reads as words; "No reason recorded" comes last.
+    expect(rows.map(([label]) => label)).toEqual(["Billing question", "Sales", "Callback request", "No reason recorded"]);
+    expect(rows.map(([, n]) => n)).toEqual(["5", "2", "1", "1"]);
+    const percentages = rows.map(([, , pct]) => Number(pct!.replace("%", "")));
+    expect(percentages[0]).toBe(56);
+    expect(percentages.reduce((a, b) => a + b, 0)).toBe(100);
+  });
+
+  it("keeps the catch-alls after the reasons", () => {
+    renderPage(<WhatCallersWanted intents={{ other: 9, none: 7, support_request: 3, general: 2 }} />);
+    expect(rankedRows("What callers wanted").map(([label]) => label))
+      .toEqual(["Support", "General enquiry", "Something else", "No reason recorded"]);
+  });
+
+  it("says so when there were no calls", () => {
+    renderPage(<WhatCallersWanted intents={{}} />);
+    const section = screen.getByRole("region", { name: "What callers wanted" });
+    expect(section).toHaveTextContent("No calls in these dates.");
+    expect(within(section).queryByRole("list")).not.toBeInTheDocument();
+  });
+});
+
+describe("ByDepartment", () => {
+  it("transfers by department", () => {
+    renderPage(<ByDepartment departments={{ billing: 3, "ext 1999": 1 }} />);
+    const section = screen.getByRole("region", { name: "Put through to staff" });
+    expect(section).toHaveTextContent("4 calls, by department");
+    // A department reads as words; an extension that no longer maps to one is shown as given.
+    expect(rankedRows("Put through to staff")).toEqual([["Billing", "3", "75%"], ["ext 1999", "1", "25%"]]);
+  });
+
+  it("says so when nobody was put through", () => {
+    renderPage(<ByDepartment departments={{}} />);
+    expect(screen.getByRole("region", { name: "Put through to staff" }))
+      .toHaveTextContent("Nobody was put through to staff in these dates.");
   });
 });
 

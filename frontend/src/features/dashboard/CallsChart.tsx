@@ -53,7 +53,8 @@ function bucketName(label: string, hourly: boolean): string {
 
 /**
  * Calls per hour (one date) or per day (a range), stacked by organisation. Hover or focus a bar for its
- * counts; the same numbers are in a table, which can also be shown on screen.
+ * counts; the same numbers are in a table, which can also be shown on screen. With two or more
+ * organisations each legend entry hides or shows one; the colours stay put and the table keeps everyone.
  */
 export function CallsChart({ stats, organisations, single, zone }: {
   stats: Stats;
@@ -66,11 +67,16 @@ export function CallsChart({ stats, organisations, single, zone }: {
   const now = useNow();
   const [active, setActive] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
+  /** Organisation ids taken off the chart from the legend. */
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   const hourly = stats.granularity === "hour";
   const series = useMemo(() => seriesFor(stats, organisations), [stats, organisations]);
+  const stacked = series.length >= 2; // one organisation: no legend, nothing to hide
+  const shown = series.map((s) => !stacked || !s.ids.every((i) => hidden.has(i)));
   const values = stats.buckets.map((b) => series.map((s) => s.ids.reduce((sum, i) => sum + (b.counts[String(i)] ?? 0), 0)));
-  const totals = values.map((v) => v.reduce((a, b) => a + b, 0));
-  const top = niceMax(Math.max(0, ...totals));
+  const totals = values.map((v) => v.reduce((a, b) => a + b, 0)); // everyone, for the table
+  const drawn = values.map((v) => v.reduce((a, b, k) => a + (shown[k] ? b : 0), 0)); // the organisations shown
+  const top = niceMax(Math.max(0, ...drawn));
   const plotW = W - LEFT - RIGHT;
   const plotH = H - TOP - BOTTOM;
   const slot = plotW / Math.max(1, stats.buckets.length);
@@ -79,6 +85,15 @@ export function CallsChart({ stats, organisations, single, zone }: {
   const stride = hourly ? 3 : Math.max(1, Math.ceil(stats.buckets.length / 8));
   const nowX = single && hourly && stats.includes_today && zone ? LEFT + (minutesInZone(zone, now) / 60) * slot : null;
   const title = hourly ? "Calls per hour" : "Calls per day";
+  const toggle = (s: Series, show: boolean) =>
+    setHidden((before) => {
+      const next = new Set(before);
+      for (const i of s.ids) {
+        if (show) next.delete(i);
+        else next.add(i);
+      }
+      return next;
+    });
 
   return (
     <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3">
@@ -97,86 +112,109 @@ export function CallsChart({ stats, organisations, single, zone }: {
           <p className="py-10 text-center text-sm text-muted-foreground">No calls in these dates.</p>
         ) : (
           <>
-            {series.length >= 2 && (
-              <ul aria-label="Legend" className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {series.map((s) => (
-                  <li key={s.key} className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" className="size-2.5 rounded-[2px]" style={{ background: s.color }} />
-                    {s.name}
+            {stacked && (
+              <ul aria-label="Legend" className="mb-3 flex flex-wrap gap-2 text-xs">
+                {series.map((s, k) => (
+                  <li key={s.key}>
+                    <button
+                      type="button"
+                      aria-pressed={shown[k]}
+                      onClick={() => toggle(s, !shown[k])}
+                      className={cn(
+                        "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 outline-none hover:bg-muted",
+                        "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+                        !shown[k] && "text-muted-foreground line-through",
+                      )}
+                    >
+                      {/* Shown: a filled swatch. Hidden: its outline only, and the name struck through. */}
+                      <span
+                        aria-hidden="true"
+                        className="size-2.5 rounded-[2px] border-2"
+                        style={{ borderColor: s.color, background: shown[k] ? s.color : "transparent" }}
+                      />
+                      {s.name}
+                    </button>
                   </li>
                 ))}
               </ul>
             )}
-            <div className="relative">
-              <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`${title}, stacked by organisation`}>
-                {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-                  <g key={f}>
-                    <line x1={LEFT} x2={W - RIGHT} y1={y(top * f)} y2={y(top * f)} className="stroke-border" strokeWidth={1} />
-                    <text x={LEFT - 6} y={y(top * f) + 4} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
-                      {Math.round(top * f)}
-                    </text>
-                  </g>
-                ))}
-                {stats.buckets.map((bucket, i) => {
-                  const x = LEFT + i * slot + (slot - barW) / 2;
-                  let base = TOP + plotH;
-                  return (
-                    <g key={bucket.index}>
-                      {series.map((s, k) => {
-                        const v = values[i]![k]!;
-                        if (!v) return null;
-                        const h = (v / top) * plotH;
-                        base -= h;
-                        return <rect key={s.key} x={x} y={base + 1} width={barW} height={Math.max(h - 2, 1)} rx={2}
-                                     style={{ fill: s.color }} />;
-                      })}
-                      {i % stride === 0 && (
-                        <text x={x + barW / 2} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[11px] tabular-nums">
-                          {hourly ? bucket.label : bucketName(bucket.label, false)}
-                        </text>
-                      )}
-                      <rect
-                        x={LEFT + i * slot}
-                        y={TOP}
-                        width={slot}
-                        height={plotH}
-                        fill="transparent"
-                        tabIndex={0}
-                        aria-label={`${bucketName(bucket.label, hourly)}: ${count(totals[i]!)} calls`}
-                        className="outline-none focus-visible:stroke-ring"
-                        onMouseEnter={() => setActive(i)}
-                        onMouseLeave={() => setActive(null)}
-                        onFocus={() => setActive(i)}
-                        onBlur={() => setActive(null)}
-                      />
+            {shown.every((on) => !on) ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                Every organisation is hidden. Choose one above to show it.
+              </p>
+            ) : (
+              <div className="relative">
+                <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
+                     aria-label={stacked ? `${title}, stacked by organisation` : title}>
+                  {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                    <g key={f}>
+                      <line x1={LEFT} x2={W - RIGHT} y1={y(top * f)} y2={y(top * f)} className="stroke-border" strokeWidth={1} />
+                      <text x={LEFT - 6} y={y(top * f) + 4} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+                        {Math.round(top * f)}
+                      </text>
                     </g>
-                  );
-                })}
-                {nowX !== null && (
-                  <g aria-hidden="true">
-                    <line x1={nowX} x2={nowX} y1={TOP} y2={TOP + plotH} stroke="var(--wayfinding)" strokeWidth={2} />
-                    <text x={nowX + 4} y={TOP + 10} className="fill-muted-foreground text-[11px]">now</text>
-                  </g>
-                )}
-              </svg>
-              {active !== null && (
-                <div
-                  role="tooltip"
-                  className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1.5 text-xs text-background shadow-md"
-                  style={{ left: `${((LEFT + active * slot + slot / 2) / W) * 100}%` }}
-                >
-                  <p className="font-semibold">{bucketName(stats.buckets[active]!.label, hourly)}</p>
-                  {series.map((s, k) =>
-                    values[active]![k] ? (
-                      <p key={s.key} className="tabular-nums">
-                        {s.name}: {count(values[active]![k]!)}
-                      </p>
-                    ) : null,
+                  ))}
+                  {stats.buckets.map((bucket, i) => {
+                    const x = LEFT + i * slot + (slot - barW) / 2;
+                    let base = TOP + plotH;
+                    return (
+                      <g key={bucket.index}>
+                        {series.map((s, k) => {
+                          const v = values[i]![k]!;
+                          if (!v || !shown[k]) return null;
+                          const h = (v / top) * plotH;
+                          base -= h;
+                          return <rect key={s.key} x={x} y={base + 1} width={barW} height={Math.max(h - 2, 1)} rx={2}
+                                       style={{ fill: s.color }} />;
+                        })}
+                        {i % stride === 0 && (
+                          <text x={x + barW / 2} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[11px] tabular-nums">
+                            {hourly ? bucket.label : bucketName(bucket.label, false)}
+                          </text>
+                        )}
+                        <rect
+                          x={LEFT + i * slot}
+                          y={TOP}
+                          width={slot}
+                          height={plotH}
+                          fill="transparent"
+                          tabIndex={0}
+                          aria-label={`${bucketName(bucket.label, hourly)}: ${count(drawn[i]!)} calls`}
+                          className="outline-none focus-visible:stroke-ring"
+                          onMouseEnter={() => setActive(i)}
+                          onMouseLeave={() => setActive(null)}
+                          onFocus={() => setActive(i)}
+                          onBlur={() => setActive(null)}
+                        />
+                      </g>
+                    );
+                  })}
+                  {nowX !== null && (
+                    <g aria-hidden="true">
+                      <line x1={nowX} x2={nowX} y1={TOP} y2={TOP + plotH} stroke="var(--wayfinding)" strokeWidth={2} />
+                      <text x={nowX + 4} y={TOP + 10} className="fill-muted-foreground text-[11px]">now</text>
+                    </g>
                   )}
-                  <p className="tabular-nums">Total: {count(totals[active]!)}</p>
-                </div>
-              )}
-            </div>
+                </svg>
+                {active !== null && (
+                  <div
+                    role="tooltip"
+                    className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1.5 text-xs text-background shadow-md"
+                    style={{ left: `${((LEFT + active * slot + slot / 2) / W) * 100}%` }}
+                  >
+                    <p className="font-semibold">{bucketName(stats.buckets[active]!.label, hourly)}</p>
+                    {series.map((s, k) =>
+                      shown[k] && values[active]![k] ? (
+                        <p key={s.key} className="tabular-nums">
+                          {s.name}: {count(values[active]![k]!)}
+                        </p>
+                      ) : null,
+                    )}
+                    <p className="tabular-nums">Total: {count(drawn[active]!)}</p>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
         <table className={cn("mt-4 w-full text-sm", !showTable && "sr-only")}>

@@ -65,6 +65,14 @@
   --series-6: #008300;
   --series-7: #6250d6;
   --series-8: #e34948;
+  /* Busiest times: calls an hour as six shades. 0 is no calls; 1-5 one hue (series-1's, OKLCH 255.5),
+     light to dark, so the busiest hours carry the most contrast. Steps 3-5 are at least 3:1 on the card. */
+  --heat-0: var(--muted);
+  --heat-1: #c4d9f6;
+  --heat-2: #90b7ea;
+  --heat-3: #5792de;
+  --heat-4: #286ec3;
+  --heat-5: #174c8d;
 
   --tone-success-bg: #e2f2e9;
   --tone-success-fg: #146c43;
@@ -127,6 +135,13 @@
   --series-6: #008300;
   --series-7: #9085e9;
   --series-8: #e66767;
+  /* On the slate card the ramp runs dim to bright: the busiest hours still stand out most. */
+  --heat-0: var(--muted);
+  --heat-1: #274162;
+  --heat-2: #335d93;
+  --heat-3: #407dca;
+  --heat-4: #65a1ee;
+  --heat-5: #a0c7fb;
 
   --tone-success-bg: #10291d;
   --tone-success-fg: #74d6a3;
@@ -184,6 +199,12 @@
   --color-board-rule: var(--board-rule);
   --color-wayfinding: var(--wayfinding);
   --color-strip-open: var(--strip-open);
+  --color-heat-0: var(--heat-0);
+  --color-heat-1: var(--heat-1);
+  --color-heat-2: var(--heat-2);
+  --color-heat-3: var(--heat-3);
+  --color-heat-4: var(--heat-4);
+  --color-heat-5: var(--heat-5);
 
   --color-tone-success-bg: var(--tone-success-bg);
   --color-tone-success-fg: var(--tone-success-fg);

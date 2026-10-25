@@ -59,6 +59,10 @@ const UI_PAIRS: Array<[string, string]> = [
   ["ring", "card"],
   ["wayfinding", "sidebar"], // the "you are here" bar on the sign panel
   ["sidebar-ring", "sidebar"],
+  // Busiest times: the three busiest shades stand out from the card they sit on.
+  ["heat-3", "card"],
+  ["heat-4", "card"],
+  ["heat-5", "card"],
 ];
 
 describe.each([":root", ".dark"] as const)("design tokens %s", (selector) => {
