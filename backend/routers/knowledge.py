@@ -240,9 +240,16 @@ def update_link(source_id: int, request: Request, background_tasks: BackgroundTa
 
 async def _save_note(scope: Scope, note: KnowledgeSource, text: str,
                      question: KnowledgeQuestion | None = None) -> None:
-    note.note_text, note.status, note.status_detail = text, "reading", None
-    scope.db.commit()
-    await index_source(scope.db, note.id, providers.embedder())
+    """Index a new or edited note. A new note that can't be indexed is kept as failed. An edit that can't is
+    undone (old text and chunk stay) and answered with a 503, so the admin knows to try again."""
+    editing = note.read_at is not None
+    note.note_text = text
+    if not editing:
+        note.status, note.status_detail = "reading", None
+        scope.db.commit()
+    ok = await index_source(scope.db, note.id, providers.embedder(), keep_on_failure=editing)
+    if not ok and editing:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't save the change: try again.")
     scope.db.refresh(note)
     if question is not None and note.status in ("ready", "partial"):
         question.answered_by_source_id = note.id

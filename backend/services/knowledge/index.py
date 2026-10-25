@@ -69,11 +69,16 @@ def _skipped_detail(skipped: list[str], is_link: bool) -> str:
     return f"Couldn't read pages {', '.join(numbers)} (images)"
 
 
-async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages: list[tuple] | None = None) -> None:
-    """(Re)build a source's pages and chunks. `pages` is (page number or locator, text) and is supplied for links."""
+async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages: list[tuple] | None = None,
+                        keep_on_failure: bool = False) -> bool:
+    """(Re)build a source's pages and chunks. `pages` is (page number or locator, text) and is supplied for links.
+
+    Returns whether it worked. With `keep_on_failure`, a failure at any step rolls everything back and leaves
+    the earlier chunks, pages, status and read_at as they were (links also say the update failed).
+    """
     source = db.get(KnowledgeSource, source_id)
     if source is None:
-        return
+        return False
     try:
         if pages is None:
             if source.kind == "note":
@@ -113,11 +118,28 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
             source.status, source.status_detail = "ready", None
         source.read_at = utcnow()
         db.commit()
+        return True
     except Exception as exc:
         db.rollback()
         if not isinstance(exc, UnreadableFile):
             log.exception("Indexing knowledge source %s failed", source_id)
+        if keep_on_failure:
+            _keep_old(db, source_id)
+            return False
         _fail(db, source_id, "Couldn't read this file" if isinstance(exc, UnreadableFile) else "Couldn't index this source")
+        return False
+
+
+def _keep_old(db: Session, source_id: int) -> None:
+    db.expire_all()
+    source = db.get(KnowledgeSource, source_id)
+    if source is None or source.kind != "link":
+        return
+    n = source.pages_read
+    source.status_detail = (
+        f"Couldn't update: couldn't index the new pages · still using the {n} page{'' if n == 1 else 's'} read before")
+    source.is_reading = False
+    db.commit()
 
 
 def _clear(db: Session, source_id: int) -> None:
