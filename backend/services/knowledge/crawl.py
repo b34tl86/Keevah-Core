@@ -437,8 +437,7 @@ async def crawl(
                     raise CrawlError("That site asks not to be read")
                 visited.add(final)
             elif not in_scope(state["scope"], final):
-                result.skipped.append((url, "outside the link"))
-                return
+                return  # moved outside the link: not followed, not counted
             elif final in visited:
                 return
             else:
@@ -470,8 +469,7 @@ async def crawl(
                 continue
             visited.add(link)
             if not in_scope(state["scope"], link):
-                result.skipped.append((link, "outside the link"))
-                continue
+                continue  # nav, footer and social links: never followed, not "skipped"
             if not parser.can_fetch(USER_AGENT, link):
                 result.skipped.append((link, "robots.txt"))
                 continue
