@@ -297,9 +297,14 @@ async def test_bad_port_is_a_plain_error():
         await run("https://acme.ae:99999/", make_fetcher({}))
 
 
+def asked_for(request: httpx.Request) -> str:
+    """The URL a pinned request stands for: its path on the name in the Host header."""
+    return f"{request.url.scheme}://{request.headers['host']}{request.url.raw_path.decode()}"
+
+
 def redirecting_transport(table):
     def handler(request):
-        url = str(request.url)
+        url = asked_for(request)
         if url in table:
             status, loc = table[url]
             if loc:
@@ -557,3 +562,137 @@ async def test_a_same_host_start_redirect_still_honours_robots_txt():
     f = make_fetcher(site, {"https://acme.ae/": "https://acme.ae/private"})
     with pytest.raises(CrawlError, match="That site asks not to be read"):
         await run("https://acme.ae/", f)
+
+
+def capturing_transport(handler=None):
+    """A MockTransport that records every request it is sent."""
+    seen: list[httpx.Request] = []
+
+    def handle(request):
+        seen.append(request)
+        if handler:
+            return handler(request)
+        return httpx.Response(200, headers={"content-type": HTML}, content=page("ok"))
+
+    transport = httpx.MockTransport(handle)
+    transport.seen = seen
+    return transport
+
+
+def rebinding_resolver():
+    calls = []
+
+    def resolve(host):
+        calls.append(host)
+        return ["93.184.216.34"] if len(calls) == 1 else ["127.0.0.1"]
+
+    return resolve
+
+
+async def test_the_fetcher_connects_to_the_address_it_checked():
+    transport = capturing_transport()
+    f = httpx_fetcher(resolver=rebinding_resolver(), transport=transport)
+    result = await f("http://acme.ae/a?x=1")
+    (sent,) = transport.seen
+    assert sent.url.host == "93.184.216.34" and sent.url.raw_path == b"/a?x=1"
+    assert sent.headers["host"] == "acme.ae"
+    assert result.status == 200 and result.final_url == "http://acme.ae/a?x=1"
+
+
+async def test_https_is_pinned_with_the_name_for_tls_and_the_port_kept():
+    transport = capturing_transport()
+    f = httpx_fetcher(resolver=public, transport=transport)
+    await f("https://acme.ae/")
+    await f("https://acme.ae:8443/x")
+    first, second = transport.seen
+    assert str(first.url) == "https://93.184.216.34/"
+    assert first.extensions["sni_hostname"] == "acme.ae"
+    assert first.headers["host"] == "acme.ae"
+    assert str(second.url) == "https://93.184.216.34:8443/x"
+    assert second.headers["host"] == "acme.ae:8443"
+    assert second.extensions["sni_hostname"] == "acme.ae"
+
+
+async def test_ipv6_and_literal_addresses_are_requested_as_checked():
+    transport = capturing_transport()
+    f = httpx_fetcher(resolver=lambda h: ["2606:2800:220:1::248"], transport=transport)
+    await f("http://acme.ae/v6")
+
+    def no_dns(host):
+        raise AssertionError("a literal address needs no lookup")
+
+    await httpx_fetcher(resolver=no_dns, transport=transport)("http://93.184.216.34/lit")
+    v6, literal = transport.seen
+    assert str(v6.url) == "http://[2606:2800:220:1::248]/v6"
+    assert v6.headers["host"] == "acme.ae"
+    assert str(literal.url) == "http://93.184.216.34/lit"
+
+
+async def test_every_redirect_hop_is_resolved_checked_and_pinned():
+    addresses = {
+        "acme.ae": ["93.184.216.34"],
+        "www.acme.ae": ["93.184.216.35"],
+        "evil.example": ["10.0.0.7"],
+    }
+
+    def handler(request):
+        asked = (request.headers["host"], request.url.path)
+        moves = {
+            ("acme.ae", "/a"): "https://www.acme.ae/b",
+            ("acme.ae", "/r"): "/b2",
+            ("acme.ae", "/c"): "http://evil.example/",
+        }
+        if asked in moves:
+            return httpx.Response(302, headers={"location": moves[asked]})
+        return httpx.Response(200, headers={"content-type": HTML}, content=page("ok"))
+
+    transport = capturing_transport(handler)
+    f = httpx_fetcher(resolver=lambda h: addresses[h], transport=transport)
+
+    moved = await f("https://acme.ae/a")
+    assert moved.final_url == "https://www.acme.ae/b"
+    hop = transport.seen[-1]
+    assert str(hop.url) == "https://93.184.216.35/b"
+    assert hop.headers["host"] == "www.acme.ae"
+    assert hop.extensions["sni_hostname"] == "www.acme.ae"
+
+    relative = await f("https://acme.ae/r")
+    assert relative.final_url == "https://acme.ae/b2"
+    assert str(transport.seen[-1].url) == "https://93.184.216.34/b2"
+
+    before = len(transport.seen)
+    blocked = await f("https://acme.ae/c")
+    assert blocked.blocked == "unsafe address"
+    assert len(transport.seen) == before + 1  # the private hop is never requested
+    assert all(r.headers["host"] != "evil.example" for r in transport.seen)
+
+
+async def test_the_next_checked_address_is_tried_when_one_will_not_connect():
+    def handler(request):
+        if request.url.host == "93.184.216.34":
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(200, headers={"content-type": HTML}, content=page("ok"))
+
+    transport = capturing_transport(handler)
+    f = httpx_fetcher(
+        resolver=lambda h: ["93.184.216.34", "93.184.216.35"], transport=transport
+    )
+    result = await f("https://acme.ae/")
+    assert result.status == 200
+    assert [r.url.host for r in transport.seen] == ["93.184.216.34", "93.184.216.35"]
+
+
+async def test_the_fetcher_ignores_environment_proxies(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    made = []
+
+    class Recording(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Recording)
+    f = httpx_fetcher(resolver=public, transport=capturing_transport())
+    await f("https://acme.ae/")
+    assert made and all(client.trust_env is False for client in made)

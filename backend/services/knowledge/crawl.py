@@ -8,7 +8,8 @@ import ipaddress
 import re
 import socket
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
@@ -81,28 +82,66 @@ def _address_is_unsafe(raw: str) -> bool:
     )
 
 
-async def safe_url(url: str, resolver: Resolver | None = None) -> str | None:
-    """None when the URL may be requested, otherwise the reason it may not."""
+async def _checked_addresses(
+    url: str, resolver: Resolver | None
+) -> tuple[str | None, list[str]]:
+    """(reason, []) when the URL may not be requested, else (None, the addresses checked, in order).
+
+    The host is resolved once here; callers connect only to the addresses returned.
+    """
     try:
         parts = urlsplit(url)
         host = parts.hostname
         _ = parts.port
     except ValueError:
-        return UNSAFE
+        return UNSAFE, []
     if parts.scheme not in ("http", "https") or not host:
-        return UNSAFE
+        return UNSAFE, []
     try:
         addresses = [str(ipaddress.ip_address(host))]
     except ValueError:
         try:
-            addresses = await asyncio.to_thread(resolver or _system_resolver, host)
+            # Resolve the name exactly as it goes on the wire (IDNA), so the check and the request agree.
+            wire = httpx.URL(url).raw_host.decode("ascii")
+        except (httpx.InvalidURL, UnicodeError):
+            return UNSAFE, []
+        try:
+            addresses = await asyncio.to_thread(resolver or _system_resolver, wire)
         except OSError:
-            return "couldn't be found"
+            return "couldn't be found", []
     if not addresses:
-        return "couldn't be found"
+        return "couldn't be found", []
     if any(_address_is_unsafe(a) for a in addresses):
-        return UNSAFE
-    return None
+        return UNSAFE, []
+    return None, list(dict.fromkeys(str(ipaddress.ip_address(a.split("%")[0])) for a in addresses))
+
+
+async def safe_url(url: str, resolver: Resolver | None = None) -> str | None:
+    """None when the URL may be requested, otherwise the reason it may not."""
+    reason, _ = await _checked_addresses(url, resolver)
+    return reason
+
+
+def _pinned_request(client: httpx.AsyncClient, url: str, address: str) -> httpx.Request:
+    """A request for `url` sent to `address` (one already checked), never to a fresh lookup of the name.
+
+    The Host header carries the name, and for https so do TLS SNI and certificate verification.
+    """
+    target = httpx.URL(url)
+    host = target.raw_host.decode("ascii")
+    try:
+        ipaddress.ip_address(host)
+        return client.build_request("GET", target)  # a literal address: already what was checked
+    except ValueError:
+        pass
+    host_header = host if target.port is None else f"{host}:{target.port}"
+    extensions = {"sni_hostname": host} if target.scheme == "https" else {}
+    return client.build_request(
+        "GET",
+        target.copy_with(host=address),
+        headers={"Host": host_header},
+        extensions=extensions,
+    )
 
 
 def httpx_fetcher(
@@ -112,40 +151,68 @@ def httpx_fetcher(
     resolver: Resolver | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Fetcher:
+    # One TLS context for the whole fetcher, built without environment settings.
+    verify = httpx.create_ssl_context(trust_env=False) if transport is None else True
+
+    @asynccontextmanager
+    async def pinned(url: str, addresses: list[str]) -> AsyncIterator[httpx.Response]:
+        """The response from the first checked address that connects."""
+        for i, address in enumerate(addresses):
+            # A client per hop: a connection made for one name is never reused for another name.
+            client = httpx.AsyncClient(
+                follow_redirects=False,
+                timeout=timeout,
+                headers={"User-Agent": USER_AGENT},
+                transport=transport,
+                trust_env=False,  # no environment proxies, no .netrc
+                verify=verify,
+            )
+            try:
+                request = _pinned_request(client, url, address)
+                response = await client.send(request, stream=True)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                await client.aclose()
+                if i == len(addresses) - 1:
+                    raise
+                continue
+            except BaseException:
+                await client.aclose()
+                raise
+            try:
+                yield response
+            finally:
+                await response.aclose()
+                await client.aclose()
+            return
+
     async def fetch(url: str) -> FetchResult:
-        async with httpx.AsyncClient(
-            follow_redirects=False,
-            timeout=timeout,
-            headers={"User-Agent": USER_AGENT},
-            transport=transport,
-        ) as client:
-            current = url
-            for _ in range(MAX_HOPS + 1):
-                reason = await safe_url(current, resolver)
-                if reason:
-                    return FetchResult(0, "", b"", current, blocked=reason)
-                async with client.stream("GET", current) as response:
-                    location = response.headers.get("location")
-                    if response.status_code in (301, 302, 303, 307, 308) and location:
-                        current = urljoin(current, location)
-                        continue
-                    chunks: list[bytes] = []
-                    size = 0
-                    too_large = False
-                    async for chunk in response.aiter_bytes():
-                        size += len(chunk)
-                        if size > max_bytes:
-                            too_large = True
-                            break
-                        chunks.append(chunk)
-                    return FetchResult(
-                        status=response.status_code,
-                        content_type=response.headers.get("content-type", ""),
-                        body=b"".join(chunks),
-                        final_url=current,
-                        too_large=too_large,
-                    )
-            return FetchResult(0, "", b"", current, blocked="too many redirects")
+        current = url
+        for _ in range(MAX_HOPS + 1):
+            reason, addresses = await _checked_addresses(current, resolver)
+            if reason:
+                return FetchResult(0, "", b"", current, blocked=reason)
+            async with pinned(current, addresses) as response:
+                location = response.headers.get("location")
+                if response.status_code in (301, 302, 303, 307, 308) and location:
+                    current = urljoin(current, location)  # against the name, not the address
+                    continue
+                chunks: list[bytes] = []
+                size = 0
+                too_large = False
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > max_bytes:
+                        too_large = True
+                        break
+                    chunks.append(chunk)
+                return FetchResult(
+                    status=response.status_code,
+                    content_type=response.headers.get("content-type", ""),
+                    body=b"".join(chunks),
+                    final_url=current,
+                    too_large=too_large,
+                )
+        return FetchResult(0, "", b"", current, blocked="too many redirects")
 
     return fetch
 
