@@ -79,7 +79,7 @@ def update_tenant(
     tenant = get_tenant_in_scope(db, user, tenant_id)
     changes = body.model_dump(exclude_unset=True)
     if user.role != UserRole.super_admin and SUPER_ADMIN_TENANT_FIELDS & changes.keys():
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super-admin can change name, subdomain or status")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super-admin can change name, subdomain, status or server status")
     credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:

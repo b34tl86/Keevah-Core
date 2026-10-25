@@ -113,6 +113,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "users", "phone", "VARCHAR(32)")
         _ensure_column(conn, "user_sessions", "device_label", "VARCHAR(80)")
         _ensure_column(conn, "user_sessions", "ip", "VARCHAR(64)")
+        # Group dashboard: whether an organisation's staff see server status.
+        _ensure_column(conn, "tenants", "show_server_status", "BOOLEAN NOT NULL DEFAULT 0")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
