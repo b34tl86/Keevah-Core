@@ -290,7 +290,9 @@ describe("KnowledgePage", () => {
     const how = region("How Sarah uses this");
     expect(within(how).getByText(/never from general knowledge/)).toBeInTheDocument();
     expect(within(how).getByText(/let me check that for you/)).toBeInTheDocument();
-    expect(within(how).getByText(/Sales/)).toBeInTheDocument();
+    expect(
+      within(how).getByText("A sales question it can't answer is offered a colleague (press 0)."),
+    ).toBeInTheDocument();
     expect(within(how).getByText("Nothing here is ever shared with another organisation.")).toBeInTheDocument();
   });
 
@@ -625,7 +627,7 @@ describe("KnowledgePage", () => {
     await user.type(field, "Do you sell boats?");
     await user.click(within(ask).getByRole("button", { name: "Ask" }));
     expect(
-      await within(ask).findByText("I couldn't find that in Acme Corp's knowledge. A caller asking this would be offered Sales."),
+      await within(ask).findByText("I couldn't find that in Acme Corp's knowledge. A caller asking this would be told they can press 0 for a colleague."),
     ).toBeInTheDocument();
 
     limited = true;
@@ -736,5 +738,115 @@ describe("pollInterval", () => {
     expect(pollInterval(base)).toBe(60_000);
     expect(pollInterval({ ...base, sources: [makeSource({ status: "reading" })] })).toBe(3_000);
     expect(pollInterval({ ...base, sources: [{ ...LINK, is_reading: true }] })).toBe(3_000);
+  });
+});
+
+const HOURS = { mon: [["09:00", "17:00"]] };
+
+describe("where an unanswered sales question goes", () => {
+  const cases: { name: string; tenant: Partial<Tenant>; ask: string; how: string }[] = [
+    {
+      name: "a Sales department",
+      tenant: { department_extensions: { billing: "1", Sales: "2" }, opening_hours: HOURS },
+      ask: "A caller asking this would be offered Sales.",
+      how: "A sales question it can't answer goes to Sales, or becomes a message outside opening hours.",
+    },
+    {
+      name: "a sales department of another name",
+      tenant: { department_extensions: { "Sales & Marketing": "2" }, opening_hours: HOURS },
+      ask: "A caller asking this would be offered Sales & Marketing.",
+      how: "A sales question it can't answer goes to Sales & Marketing, or becomes a message outside opening hours.",
+    },
+    {
+      name: "only a fallback extension",
+      tenant: { department_extensions: { billing: "1" }, ai_fallback_extension: "100", opening_hours: HOURS },
+      ask: "A caller asking this would be told they can press 0 for a colleague.",
+      how: "A sales question it can't answer is offered a colleague (press 0), or a message outside opening hours.",
+    },
+    {
+      name: "neither",
+      tenant: { department_extensions: {}, ai_fallback_extension: "", opening_hours: HOURS },
+      ask: "A caller asking this would be offered to leave a message.",
+      how: "A sales question it can't answer becomes a message.",
+    },
+    {
+      name: "a Sales department and no opening hours",
+      tenant: { department_extensions: { Sales: "2" }, opening_hours: {} },
+      ask: "A caller asking this would be offered Sales.",
+      how: "A sales question it can't answer goes to Sales.",
+    },
+  ];
+
+  it.each(cases)("with $name", async ({ tenant, ask, how }) => {
+    mockKnowledge(sample(), { tenant: makeTenant({ receptionist_name: "Sarah", ...tenant }) });
+    const { user } = await renderKnowledge();
+    expect(within(region("How Sarah uses this")).getByText(how)).toBeInTheDocument();
+
+    server.use(
+      http.post("/api/knowledge/ask", () =>
+        HttpResponse.json<AskAnswer>({ answer: "x", sources: [], found: false, ms: 300 }),
+      ),
+    );
+    await user.type(within(region("Ask Keevah")).getByLabelText("Question"), "Do you sell boats?");
+    await user.click(within(region("Ask Keevah")).getByRole("button", { name: "Ask" }));
+    expect(
+      await within(region("Ask Keevah")).findByText(`I couldn't find that in Acme Corp's knowledge. ${ask}`),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a note that could not be taken in", () => {
+  const FAILED = { status: "failed" as const, status_detail: "Couldn't index this source" };
+
+  it("is not announced as simply saved when added", async () => {
+    mockKnowledge();
+    server.use(
+      http.post("/api/knowledge/notes", () => HttpResponse.json(makeNote({ id: 50, text: "Open late.", ...FAILED }), { status: 201 })),
+    );
+    const { user } = await renderKnowledge();
+    await user.click(within(region("Notes")).getByRole("button", { name: "Add a note" }));
+    await user.type(within(region("Notes")).getByRole("textbox", { name: "Note" }), "Open late.");
+    await user.click(within(region("Notes")).getByRole("button", { name: "Save note" }));
+
+    expect(
+      await within(region("Notes")).findByText("Note saved, but Sarah can't use it yet. Save it again to retry."),
+    ).toBeInTheDocument();
+  });
+
+  it("is announced the same way when edited, and its row says what to do", async () => {
+    const initial = sample();
+    initial.notes = [makeNote({ ...FAILED })];
+    mockKnowledge(initial);
+    server.use(
+      http.put("/api/knowledge/notes/:id", () => HttpResponse.json(makeNote({ text: "Closed Fridays.", ...FAILED }))),
+    );
+    const { user } = await renderKnowledge();
+    const row = itemWith(region("Notes"), "The showroom is closed on Fridays.");
+    expect(within(row).getByText("Couldn't read")).toBeInTheDocument();
+    expect(within(row).getByText("Not in use yet · save it again to retry")).toBeInTheDocument();
+    expect(within(row).queryByText("Couldn't index this source")).not.toBeInTheDocument();
+
+    await user.click(within(row).getByRole("button", { name: /^Edit/ }));
+    await user.click(within(region("Notes")).getByRole("button", { name: "Save note" }));
+    expect(
+      await within(region("Notes")).findByText("Note saved, but Sarah can't use it yet. Save it again to retry."),
+    ).toBeInTheDocument();
+  });
+
+  it("a note that is ready is announced Note saved.", async () => {
+    mockKnowledge();
+    const { user } = await renderKnowledge();
+    await user.click(within(region("Notes")).getByRole("button", { name: "Add a note" }));
+    await user.type(within(region("Notes")).getByRole("textbox", { name: "Note" }), "Open late.");
+    await user.click(within(region("Notes")).getByRole("button", { name: "Save note" }));
+    expect(await within(region("Notes")).findByText("Note saved.")).toBeInTheDocument();
+  });
+
+  it("a failed document still shows the API's detail", async () => {
+    const initial = sample();
+    initial.sources = [makeSource({ status: "failed", status_detail: "Couldn't read this PDF" })];
+    mockKnowledge(initial);
+    await renderKnowledge();
+    expect(within(region("Documents")).getByText("Couldn't read this PDF")).toBeInTheDocument();
   });
 });

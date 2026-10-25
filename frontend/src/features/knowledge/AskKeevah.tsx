@@ -5,14 +5,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isStatus } from "@/lib/errors";
 import { knowledgeApi, type KnowledgeScope } from "./api";
-import { ASK_LIMITED, answerSources, failureText, QUESTION_MAX, seconds, sentence } from "./format";
+import { ASK_LIMITED, answerSources, failureText, QUESTION_MAX, salesAdvice, seconds, sentence, type SalesRoute } from "./format";
 import { KnowledgeSection } from "./KnowledgeSection";
 
 /**
  * Try a question the way a caller would ask it: the answer they would hear, where it came from and how long it
  * took. The API allows 10 a minute per person.
  */
-export function AskKeevah({ scope, organisation }: { scope: KnowledgeScope; organisation: string }) {
+export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScope; organisation: string; route: SalesRoute }) {
   const id = useId();
   const [question, setQuestion] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -75,7 +75,7 @@ export function AskKeevah({ scope, organisation }: { scope: KnowledgeScope; orga
             <p className="max-w-prose text-sm whitespace-pre-line [overflow-wrap:anywhere]">
               {answer.found
                 ? answer.answer
-                : `I couldn't find that in ${organisation}'s knowledge. A caller asking this would be offered Sales.`}
+                : `I couldn't find that in ${organisation}'s knowledge. ${salesAdvice(route)}`}
             </p>
             {sources.length === 1 ? (
               <p className="text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]">

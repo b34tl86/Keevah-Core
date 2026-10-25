@@ -20,6 +20,7 @@ import { CouldntAnswer } from "./CouldntAnswer";
 import { Documents } from "./Documents";
 import { HowItAnswers } from "./HowItAnswers";
 import { Notes, type NoteDraft } from "./Notes";
+import { salesRoute } from "./format";
 import { SummaryLine } from "./SummaryLine";
 import { UrlLinks } from "./UrlLinks";
 
@@ -105,6 +106,7 @@ export function KnowledgePage() {
 
   const organisation = tenant.data?.name ?? user.tenant_name ?? "this organisation";
   const name = tenant.data?.receptionist_name?.trim() || "the receptionist";
+  const route = salesRoute(tenant.data ?? {});
   const openDraft = draft?.tenantId === tenantId ? draft : null;
   // Sections keyed by organisation, so a half-typed question or note never carries over to another one.
   const key = String(tenantId);
@@ -115,7 +117,7 @@ export function KnowledgePage() {
         title={PAGE_TITLE}
         description={<SummaryLine summary={data.summary} name={name} organisation={organisation} ready={data.has_knowledge} />}
       />
-      <AskKeevah key={`ask-${key}`} scope={scope} organisation={organisation} />
+      <AskKeevah key={`ask-${key}`} scope={scope} organisation={organisation} route={route} />
       <Documents key={`documents-${key}`} scope={scope} name={name} documents={data.sources.filter((s) => s.kind === "document")} />
       <UrlLinks key={`links-${key}`} scope={scope} name={name} links={data.sources.filter((s) => s.kind === "link")} />
       <Notes
@@ -134,7 +136,7 @@ export function KnowledgePage() {
         questions={data.questions}
         onAnswer={(question) => setDraft({ tenantId, question })}
       />
-      <HowItAnswers name={name} organisation={organisation} />
+      <HowItAnswers name={name} organisation={organisation} route={route} />
     </div>
   );
 }

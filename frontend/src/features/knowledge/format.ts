@@ -124,3 +124,52 @@ export function failureText(error: unknown, field?: string): string {
 
 /** "the receptionist stops…" at the start of a sentence: "The receptionist stops…". */
 export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * The department an unanswered sales question is offered to, chosen as the telephony server does
+ * (`pick_sales_department`): over the sorted names, one that is "sales" on its own, else one with "sales" as a whole
+ * word ("Sales & Marketing"), else one containing it ("Presales"). null when there is none.
+ */
+export function pickSalesDepartment(departments: Record<string, string>): string | null {
+  const names = Object.keys(departments).sort();
+  return (
+    names.find((n) => n.trim().toLowerCase() === "sales") ??
+    names.find((n) => n.toLowerCase().match(/[a-z0-9]+/g)?.includes("sales")) ??
+    names.find((n) => n.toLowerCase().includes("sales")) ??
+    null
+  );
+}
+
+/** What decides where a sales question the receptionist can't answer goes. */
+export interface SalesRoute {
+  department: string | null;
+  fallback: boolean;
+  hours: boolean;
+}
+
+export function salesRoute(tenant: {
+  department_extensions?: Record<string, string> | null;
+  ai_fallback_extension?: string | null;
+  opening_hours?: Record<string, unknown> | null;
+}): SalesRoute {
+  return {
+    department: pickSalesDepartment(tenant.department_extensions ?? {}),
+    fallback: !!tenant.ai_fallback_extension?.trim(),
+    hours: !!tenant.opening_hours && Object.keys(tenant.opening_hours).length > 0,
+  };
+}
+
+/** What a caller would be offered when Ask Keevah finds nothing. */
+export function salesAdvice({ department, fallback }: SalesRoute): string {
+  if (department) return `A caller asking this would be offered ${department}.`;
+  if (fallback) return "A caller asking this would be told they can press 0 for a colleague.";
+  return "A caller asking this would be offered to leave a message.";
+}
+
+/** The "How it answers" rule for a sales question it can't answer. */
+export function salesRule({ department, fallback, hours }: SalesRoute): string {
+  const after = hours ? ", or a message outside opening hours" : "";
+  if (department) return `A sales question it can't answer goes to ${department}${hours ? ", or becomes a message outside opening hours" : ""}.`;
+  if (fallback) return `A sales question it can't answer is offered a colleague (press 0)${after}.`;
+  return "A sales question it can't answer becomes a message.";
+}
