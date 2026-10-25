@@ -73,14 +73,14 @@ def chunk_text(text: str, *, target_words: int = 400, overlap_words: int = 40) -
 EMBED_ATTEMPTS = 3
 EMBED_BACKOFF_SECONDS = (1, 3)  # before the second and the third attempt
 _sleep = asyncio.sleep  # tests replace it
-_TIMEOUTS = (TimeoutError, httpx.TimeoutException) + ((httpx2.TimeoutException,) if httpx2 else ())
+TIMEOUTS = (TimeoutError, httpx.TimeoutException) + ((httpx2.TimeoutException,) if httpx2 else ())
 
 
 def _transient(exc: BaseException) -> bool:
     """A timeout, or Gemini busy (429) or failing on its side (5xx): worth another try."""
     if isinstance(exc, genai_errors.APIError):
         return exc.code == 429 or 500 <= (exc.code or 0) < 600
-    return isinstance(exc, _TIMEOUTS)
+    return isinstance(exc, TIMEOUTS)
 
 
 async def _embed_batch(embedder: Embedder, batch: list[str]) -> list[list[float]]:

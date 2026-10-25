@@ -3,6 +3,8 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from google import genai
+from google.genai import types
 from sqlalchemy.orm import Session
 
 from backend.services.knowledge.index import Embedder, Passage, search
@@ -15,13 +17,11 @@ INSTRUCTION = (
     "Passages marked as notes are the organisation's own corrections and win over the others."
 )
 NOT_FOUND = "I couldn't find that in this organisation's knowledge."
+ANSWER_TIMEOUT_MS = 12_000  # inside the page's 15 s, so a slow model gets a plain answer from us, not a browser timeout
 
 
 def gemini_answerer(api_key: str, model: str) -> Answerer:
-    from google import genai
-    from google.genai import types
-
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=ANSWER_TIMEOUT_MS))
 
     async def answer(question: str, passages: list[Passage]) -> str:
         blocks = "\n\n".join(f"[{p.kind}: {p.source_title}, {p.locator}]\n{p.text}" for p in passages)
