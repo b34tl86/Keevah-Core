@@ -44,6 +44,7 @@ def verify_internal(request: Request) -> None:
 
 log = logging.getLogger(__name__)
 SEARCH_EMBED_SECONDS = 2.5
+PASSAGE_CHARS = 4000  # a full 400-word chunk is about 2,200-2,800 characters: room to spare, never cut short
 
 router = APIRouter(prefix="/internal", dependencies=[Depends(verify_internal)], include_in_schema=False)
 
@@ -95,8 +96,9 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
     if vector is None:
         return {"passages": []}
     found = await search_in_thread(db.get_bind(), tenant_id, vector)
-    return {"passages": [{"text": p.text[:2000], "source": p.source_title, "locator": p.locator[:300], "kind": p.kind}
-                         for p in found]}
+    return {"passages": [
+        {"text": p.text[:PASSAGE_CHARS], "source": p.source_title, "locator": p.locator[:300], "kind": p.kind}
+        for p in found]}
 
 
 @router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
