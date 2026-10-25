@@ -146,16 +146,6 @@ export function DashboardPage() {
         }
       />
       {!group && <OrganisationBand row={row} />}
-      {data?.server_status_visible &&
-        (status.data ? (
-          <ServerStatusPanel panel={status.data} board={data.board} detailed={isSuper} />
-        ) : status.isError ? (
-          <p className="text-sm text-destructive" role="alert">
-            Couldn't check the server status. It'll try again in a minute.
-          </p>
-        ) : (
-          <Skeleton className="h-24 w-full" aria-hidden="true" />
-        ))}
       {noOrganisations ? (
         <EmptyState
           icon={Building2Icon}
@@ -200,6 +190,16 @@ export function DashboardPage() {
           </div>
         </>
       )}
+      {data?.server_status_visible &&
+        (status.data ? (
+          <ServerStatusPanel panel={status.data} board={data.board} detailed={isSuper} />
+        ) : status.isError ? (
+          <p className="text-sm text-destructive" role="alert">
+            Couldn't check the server status. It'll try again in a minute.
+          </p>
+        ) : (
+          <Skeleton className="h-24 w-full" aria-hidden="true" />
+        ))}
     </div>
   );
 }
