@@ -4,10 +4,11 @@ import type { BoardRow } from "@/features/board/api";
 import { renderPage } from "@/test/render";
 import { AlertStrip } from "./AlertStrip";
 import type { Bucket, OrgStats, Stats, StatusItem, StatusPanel, Totals } from "./api";
-import { busiestSentence } from "./breakdowns";
+import { averageByWeekday, busiestSentence, weekdaysIn } from "./breakdowns";
 import { BusiestTimes } from "./BusiestTimes";
 import { ByDepartment } from "./ByDepartment";
 import { ByOrganisation } from "./ByOrganisation";
+import { CallOutcomes } from "./CallOutcomes";
 import { CallsChart } from "./CallsChart";
 import { HeadlineNumbers } from "./HeadlineNumbers";
 import { ServerStatusPanel } from "./ServerStatusPanel";
@@ -293,30 +294,65 @@ function week(...calls: [number, number, number][]): number[][] {
   return grid;
 }
 
+/** Monday 19 to Sunday 25 October 2026: every weekday once, so the averages are the counts. */
+const oneWeek = { firstDay: "2026-10-19", lastDay: "2026-10-25" };
+
 describe("BusiestTimes", () => {
   it("busiest times reads the grid in a sentence", async () => {
     // Tuesday 10:00 and 11:00 are the busiest; Monday 09:00 is quiet.
     const grid = week([1, 10, 9], [1, 11, 8], [0, 9, 2]);
     expect(busiestSentence(grid)).toBe("Busiest: Tuesdays, 10:00–12:00.");
 
-    const { user } = renderPage(<BusiestTimes grid={grid} zoneNote="each organisation on its own clock" />);
+    const { user } = renderPage(<BusiestTimes grid={grid} {...oneWeek} zoneNote="each organisation on its own clock" />);
     const section = screen.getByRole("region", { name: "Busiest times" });
     expect(section).toHaveTextContent("each organisation on its own clock");
     expect(within(section).getByText(/Tuesdays, 10:00–12:00/)).toBeInTheDocument();
     const heat = within(section).getByRole("img");
     expect(heat).toHaveAccessibleName(/Tuesdays, 10:00–12:00/);
     expect(heat.querySelectorAll(".bg-heat-0")).toHaveLength(7 * 24 - 3); // every hour without a call
-    // The legend: none, then the darkest shade from 8 calls (more than four fifths of the busiest hour).
-    expect(section).toHaveTextContent(/None.*8\+ calls an hour/);
+    // The key: none, up to the busiest hour's average.
+    expect(section).toHaveTextContent(/None.*up to 9\.0 calls an hour, on average/);
 
     // The same numbers as a table: an hour per row, a column per weekday.
     const table = screen.getByRole("table", { name: /Busiest times/ });
     expect(table).toHaveClass("sr-only");
+    expect(table).not.toHaveAccessibleName(/added up/);
     await user.click(within(section).getByRole("button", { name: "Show as a table" }));
     expect(table).not.toHaveClass("sr-only");
     const ten = within(table).getByRole("row", { name: /^10:00/ });
-    expect(within(ten).getAllByRole("cell").map((c) => c.textContent)).toEqual(["0", "9", "0", "0", "0", "0", "0"]);
+    expect(within(ten).getAllByRole("cell").map((c) => c.textContent))
+      .toEqual(["0.0", "9.0", "0.0", "0.0", "0.0", "0.0", "0.0"]);
     expect(within(table).getAllByRole("row")).toHaveLength(25); // the head and 24 hours
+  });
+
+  it("averages each weekday over the times it falls in the dates", () => {
+    // Monday 19 to Monday 26 October: two Mondays, one of every other day. Monday 10:00 had 10 calls in all
+    // (5 a Monday), Tuesday 10:00 had 7: Tuesday is the busier hour, though Monday's total is higher.
+    const raw = week([0, 10, 10], [1, 10, 7]);
+    expect(weekdaysIn("2026-10-19", "2026-10-26")).toEqual([2, 1, 1, 1, 1, 1, 1]);
+    expect(busiestSentence(raw)).toBe("Busiest: Mondays, 10:00–11:00."); // what adding up would say
+    expect(busiestSentence(averageByWeekday(raw, "2026-10-19", "2026-10-26"))).toBe("Busiest: Tuesdays, 10:00–11:00.");
+    expect(weekdaysIn("2026-10-01", "2026-10-31")).toEqual([4, 4, 4, 5, 5, 5, 4]); // October 2026 starts on a Thursday
+
+    renderPage(<BusiestTimes grid={raw} firstDay="2026-10-19" lastDay="2026-10-26" zoneNote="Dubai time" />);
+    const section = screen.getByRole("region", { name: "Busiest times" });
+    expect(section).toHaveTextContent("Busiest: Tuesdays, 10:00–11:00.");
+    expect(section).toHaveTextContent(/up to 7\.0 calls an hour, on average/);
+    expect(within(section).getByTitle("Monday 10:00: 5.0 calls on average")).toBeInTheDocument();
+    const ten = within(screen.getByRole("table", { name: /Busiest times/ })).getByRole("row", { name: /^10:00/ });
+    expect(within(ten).getAllByRole("cell").map((c) => c.textContent).slice(0, 2)).toEqual(["5.0", "7.0"]);
+  });
+
+  it("a short range leaves out the weekdays it doesn't include", () => {
+    // Tuesday 20 to Thursday 22 October: no Monday, Friday, Saturday or Sunday.
+    const grid = week([1, 9, 3], [2, 9, 1]);
+    renderPage(<BusiestTimes grid={grid} firstDay="2026-10-20" lastDay="2026-10-22" zoneNote="Dubai time" />);
+    const heat = within(screen.getByRole("region", { name: "Busiest times" })).getByRole("img");
+    expect(within(heat).getAllByText("Not in these dates")).toHaveLength(4);
+    expect(heat.querySelectorAll("[class*='bg-heat-']")).toHaveLength(3 * 24); // three days drawn, not seven
+    const table = screen.getByRole("table", { name: /Busiest times/ });
+    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent))
+      .toEqual(["Hour", "TueTuesday", "WedWednesday", "ThuThursday"]);
   });
 
   it("groups weekdays with the same busy hours", () => {
@@ -331,15 +367,20 @@ describe("BusiestTimes", () => {
   it("says so when there were no calls, or no clear busy time", () => {
     expect(busiestSentence(week())).toBe("No calls in these dates.");
     expect(busiestSentence([])).toBe("No calls in these dates.");
-    // One call here and there: no hour stands out.
-    expect(busiestSentence(week([0, 9, 1], [1, 13, 1], [2, 17, 1], [3, 8, 1], [4, 20, 1])))
-      .toBe("Calls were spread out: no hour of the week had more than 1 call.");
+    // A call here and there: no hour stands out.
+    expect(busiestSentence(week([0, 9, 1.5], [1, 13, 1.5], [2, 17, 1.5], [3, 8, 1.5], [4, 20, 1.5])))
+      .toBe("Calls were spread out: no hour of the week averaged more than 1.5 calls.");
 
-    renderPage(<BusiestTimes grid={week()} zoneNote="Dubai time" />);
+    renderPage(<BusiestTimes grid={week()} {...oneWeek} zoneNote="Dubai time" />);
     const section = screen.getByRole("region", { name: "Busiest times" });
     expect(section).toHaveTextContent("No calls in these dates.");
     expect(within(section).queryByRole("img")).not.toBeInTheDocument();
     expect(within(section).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows nothing for a single date, which has no grid", () => {
+    renderPage(<BusiestTimes grid={[]} firstDay="2026-10-25" lastDay="2026-10-25" zoneNote="Dubai time" />);
+    expect(screen.queryByRole("region", { name: "Busiest times" })).not.toBeInTheDocument();
   });
 });
 
@@ -386,6 +427,19 @@ describe("ByDepartment", () => {
     expect(section).toHaveTextContent("4 calls, by department");
     // A department reads as words; an extension that no longer maps to one is shown as given.
     expect(rankedRows("Put through to staff")).toEqual([["Billing", "3", "75%"], ["ext 1999", "1", "25%"]]);
+  });
+
+  it("lines up with how calls ended beside it", () => {
+    renderPage(
+      <>
+        <CallOutcomes outcomes={{ completed: 3, transferred: 1, voicemail: 1, abandoned: 0 }} />
+        <ByDepartment departments={{ billing: 1 }} />
+      </>,
+    );
+    const ended = within(screen.getByRole("region", { name: "How calls ended" })).getAllByRole("listitem")[0]!;
+    const put = within(screen.getByRole("region", { name: "Put through to staff" })).getAllByRole("listitem")[0]!;
+    expect(ended.className).toBe(put.className); // the same label, bar and figure columns
+    expect(ended).toHaveTextContent(/^Answered and done3$/);
   });
 
   it("says so when nobody was put through", () => {

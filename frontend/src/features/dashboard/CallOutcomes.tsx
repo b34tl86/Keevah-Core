@@ -1,4 +1,5 @@
 import type { Outcomes } from "./api";
+import { BarRow } from "./RankedBars";
 import { count } from "./figures";
 
 const OUTCOMES: { key: keyof Outcomes; label: string }[] = [
@@ -18,16 +19,9 @@ export function CallOutcomes({ outcomes }: { outcomes: Outcomes }) {
       </h2>
       <ul className="space-y-2.5 rounded-md border bg-card p-4">
         {OUTCOMES.map(({ key, label }) => (
-          <li key={key} className="grid grid-cols-[9.5rem_minmax(0,1fr)_3rem] items-center gap-3 text-sm">
-            <span>{label}</span>
-            <span aria-hidden="true" className="h-2.5 rounded-[2px] bg-muted">
-              <span
-                className="block h-full rounded-[2px] bg-muted-foreground/70"
-                style={{ width: `${(outcomes[key] / most) * 100}%` }}
-              />
-            </span>
-            <span className="text-right font-semibold tabular-nums">{count(outcomes[key])}</span>
-          </li>
+          <BarRow key={key} label={label} fraction={outcomes[key] / most}>
+            <span className="font-semibold">{count(outcomes[key])}</span>
+          </BarRow>
         ))}
       </ul>
     </section>

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SectionHead } from "./SectionHead";
 import { shares } from "./breakdowns";
 import { count } from "./figures";
@@ -8,6 +9,22 @@ export interface RankedItem {
   count: number;
   /** A catch-all ("Something else"): listed after the ranked items, in the order given. */
   last?: boolean;
+}
+
+/**
+ * One row of a bar list: a label, a bar to scale (`fraction` of the track) and its figures. Shared by the
+ * ranked lists and How calls ended, so lists side by side line up column for column.
+ */
+export function BarRow({ label, fraction, children }: { label: ReactNode; fraction: number; children: ReactNode }) {
+  return (
+    <li className="grid grid-cols-[9.5rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm">
+      <span className="[overflow-wrap:anywhere]">{label}</span>
+      <span aria-hidden="true" className="h-2.5 rounded-[2px] bg-muted">
+        <span className="block h-full rounded-[2px] bg-muted-foreground/70" style={{ width: `${fraction * 100}%` }} />
+      </span>
+      <span className="text-right tabular-nums">{children}</span>
+    </li>
+  );
 }
 
 /**
@@ -39,19 +56,10 @@ export function RankedBars({ title, id, items, total, note, empty = "No calls in
       {shown ? (
         <ol className="space-y-2.5 rounded-md border bg-card p-4">
           {ranked.map((item, i) => (
-            <li key={item.key} className="grid grid-cols-[9.5rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm">
-              <span className="[overflow-wrap:anywhere]">{item.label}</span>
-              <span aria-hidden="true" className="h-2.5 rounded-[2px] bg-muted">
-                <span
-                  className="block h-full rounded-[2px] bg-muted-foreground/70"
-                  style={{ width: `${(item.count / most) * 100}%` }}
-                />
-              </span>
-              <span className="text-right tabular-nums">
-                <span className="font-semibold">{count(item.count)}</span>{" "}
-                <span className="text-muted-foreground">{percentages[i]! > 0 ? `${percentages[i]}%` : "<1%"}</span>
-              </span>
-            </li>
+            <BarRow key={item.key} label={item.label} fraction={item.count / most}>
+              <span className="font-semibold">{count(item.count)}</span>{" "}
+              <span className="text-muted-foreground">{percentages[i]! > 0 ? `${percentages[i]}%` : "<1%"}</span>
+            </BarRow>
           ))}
         </ol>
       ) : (
