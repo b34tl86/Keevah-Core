@@ -19,6 +19,7 @@ from backend.services.email_settings import (
     get_decrypted_smtp_password,
     get_raw_email_settings,
 )
+from backend.services.public_links import public_url
 
 log = logging.getLogger(__name__)
 
@@ -171,7 +172,13 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
         lines.append("--- VOICEMAIL MESSAGE ---")
         lines.append(log.voicemail_message)
 
-    if log.transcripts:
+    include_transcript = bool(tenant.email_include_transcript) and bool(log.transcripts)
+    call_link = public_url(f"/call-logs/{log.id}") if log.id else None
+    if call_link:
+        lines.append("")
+        lines.append(f"View in Keevah: {call_link}")
+
+    if include_transcript:
         lines.append("")
         lines.append("--- CONVERSATION TRANSCRIPT ---")
         for t in log.transcripts:
@@ -200,8 +207,14 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
         </div>
         """
 
+    link_html = ""
+    if call_link:
+        link_html = f"""
+        <p style="margin: 20px 0 0 0; font-size: 14px;"><a href="{html.escape(call_link, quote=True)}" style="color: #1d4ed8;">View in Keevah</a></p>
+        """
+
     transcripts_html = ""
-    if log.transcripts:
+    if include_transcript:
         dialog_rows = []
         for t in log.transcripts:
             is_ai = str(t.speaker).endswith("ai")
@@ -260,6 +273,7 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
 
                     {action_items_html}
                     {voicemail_html}
+                    {link_html}
                     {transcripts_html}
                 </td>
             </tr>

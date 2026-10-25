@@ -109,6 +109,7 @@ class TenantCreate(BaseModel):
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
     email_trigger: EmailTrigger = "all"
+    email_include_transcript: bool = False
 
     @field_validator("receptionist_name")
     @classmethod
@@ -163,6 +164,7 @@ class TenantUpdate(BaseModel):
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
     email_trigger: EmailTrigger | None = None
+    email_include_transcript: bool | None = None
 
     @field_validator("receptionist_name")
     @classmethod
@@ -216,6 +218,7 @@ class TenantOut(BaseModel):
 
     notification_email: str | None = None
     email_trigger: str = "all"
+    email_include_transcript: bool = False
 
     is_active: bool
     created_at: datetime
