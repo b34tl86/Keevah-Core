@@ -1,7 +1,4 @@
-import csv
 import dataclasses
-import io
-from collections.abc import Iterator
 from datetime import date
 from typing import Annotated
 
@@ -28,6 +25,7 @@ from backend.services.call_service import (
     list_call_logs,
     scoped_query,
 )
+from backend.services.csv_export import csv_lines, csv_safe
 
 router = APIRouter(prefix="/api/call-logs", tags=["call-logs"])
 
@@ -74,24 +72,6 @@ def list_logs(
     return CallLogPage(items=[CallLogOut.model_validate(i) for i in items], total=total, page=page, page_size=page_size)
 
 
-def _csv_safe(value) -> str:
-    if value is None:
-        return ""
-    text = "; ".join(value) if isinstance(value, list) else str(value)
-    # Spreadsheet formula injection: neutralise cells that start like a formula.
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
-
-def _csv_lines(rows: list[list[str]]) -> Iterator[str]:
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    for row in [CSV_COLUMNS, *rows]:
-        writer.writerow(row)
-        yield buffer.getvalue()
-        buffer.seek(0)
-        buffer.truncate(0)
-
-
 @router.get("/export")
 def export_logs(
     request: Request,
@@ -101,7 +81,7 @@ def export_logs(
 ):
     logs = db.scalars(scoped_query(user, filters).order_by(CallLog.started_at.desc()).limit(EXPORT_ROW_LIMIT)).all()
     # Materialise (and decrypt) before the session closes; the response streams afterwards.
-    rows = [[_csv_safe(getattr(log, col)) for col in CSV_COLUMNS] for log in logs]
+    rows = [[csv_safe(getattr(log, col)) for col in CSV_COLUMNS] for log in logs]
     # Exports take customer data out of the system, so record who exported what.
     used = {k: getattr(v, "value", v) for k, v in dataclasses.asdict(filters).items() if v is not None}
     audit_service.record(db, "call_logs.exported", actor=user, request=request, details={
@@ -109,7 +89,7 @@ def export_logs(
     db.commit()
     filename = f"call-logs-{utcnow():%Y%m%d-%H%M%S}.csv"
     return StreamingResponse(
-        _csv_lines(rows), media_type="text/csv; charset=utf-8",
+        csv_lines(CSV_COLUMNS, rows), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
