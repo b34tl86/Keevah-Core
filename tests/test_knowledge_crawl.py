@@ -1,3 +1,7 @@
+import asyncio
+import time
+
+import httpx
 import pytest
 
 from backend.services.knowledge.crawl import (
@@ -5,11 +9,22 @@ from backend.services.knowledge.crawl import (
     FetchResult,
     crawl,
     html_to_text,
+    httpx_fetcher,
     in_scope,
     robots_allows,
+    safe_url,
 )
 
 HTML = "text/html; charset=utf-8"
+
+
+def public(host):
+    return ["93.184.216.34"]
+
+
+async def run(start, fetcher, **kw):
+    kw.setdefault("resolver", public)
+    return await crawl(start, fetcher, **kw)
 
 
 def page(body: str, title: str = "T") -> bytes:
@@ -64,7 +79,7 @@ async def test_reads_the_start_page_and_pages_beneath_it():
         "https://acme.ae/products/x200": (200, HTML, page("<p>X200</p>")),
         "https://acme.ae/about": (200, HTML, page("<p>About</p>")),
     }
-    result = await crawl("https://acme.ae/products", make_fetcher(site))
+    result = await run("https://acme.ae/products", make_fetcher(site))
     assert [p.url for p in result.pages] == [
         "https://acme.ae/products",
         "https://acme.ae/products/x200",
@@ -90,7 +105,7 @@ async def test_respects_robots_txt():
         "https://acme.ae/products/private": (200, HTML, page("secret")),
     }
     f = make_fetcher(site)
-    result = await crawl("https://acme.ae/products", f)
+    result = await run("https://acme.ae/products", f)
     assert dict(result.skipped)["https://acme.ae/products/private"] == "robots.txt"
     assert "https://acme.ae/products/private" not in f.calls
     assert f.calls.count("https://acme.ae/robots.txt") == 1
@@ -98,7 +113,7 @@ async def test_respects_robots_txt():
 
 async def test_missing_robots_means_allowed():
     site = {"https://acme.ae/": (200, HTML, page("hi"))}
-    result = await crawl("https://acme.ae/", make_fetcher(site))
+    result = await run("https://acme.ae/", make_fetcher(site))
     assert len(result.pages) == 1
 
 
@@ -112,7 +127,7 @@ async def test_stops_at_the_page_cap_breadth_first():
             page(f'<p>{i}</p><a href="/deep{i}">d</a>'),
         )
         site[f"https://acme.ae/deep{i}"] = (200, HTML, page("deep"))
-    result = await crawl("https://acme.ae/", make_fetcher(site), max_pages=3)
+    result = await run("https://acme.ae/", make_fetcher(site), max_pages=3)
     assert [p.url for p in result.pages] == [
         "https://acme.ae/",
         "https://acme.ae/p0",
@@ -130,7 +145,7 @@ async def test_pdf_links_are_counted_as_skipped():
         "https://acme.ae/a.pdf": (200, "application/pdf", b"%PDF"),
         "https://acme.ae/b": (200, "image/png", b"x"),
     }
-    result = await crawl("https://acme.ae/", make_fetcher(site))
+    result = await run("https://acme.ae/", make_fetcher(site))
     reasons = dict(result.skipped)
     assert reasons["https://acme.ae/a.pdf"] == "PDF link"
     assert reasons["https://acme.ae/b"] == "not a web page"
@@ -142,7 +157,7 @@ async def test_redirect_off_scope_is_skipped():
         "https://acme.ae/go": (200, HTML, page("elsewhere")),
     }
     f = make_fetcher(site, {"https://acme.ae/go": "https://other.com/x"})
-    result = await crawl("https://acme.ae/", f)
+    result = await run("https://acme.ae/", f)
     assert [p.url for p in result.pages] == ["https://acme.ae/"]
     assert "https://acme.ae/go" in dict(result.skipped)
 
@@ -175,7 +190,7 @@ async def test_nofollow_links_are_not_followed():
         "https://acme.ae/n": (200, HTML, page("n")),
     }
     f = make_fetcher(site)
-    result = await crawl("https://acme.ae/", f)
+    result = await run("https://acme.ae/", f)
     assert len(result.pages) == 1
     assert "https://acme.ae/n" not in f.calls
 
@@ -192,7 +207,7 @@ async def test_query_kept_fragment_dropped_and_no_duplicates():
         "https://acme.ae/a?x=1": (200, HTML, page("one")),
         "https://acme.ae/a?x=2": (200, HTML, page("two")),
     }
-    result = await crawl("https://acme.ae/", make_fetcher(site))
+    result = await run("https://acme.ae/", make_fetcher(site))
     assert sorted(p.url for p in result.pages) == [
         "https://acme.ae/",
         "https://acme.ae/a?x=1",
@@ -205,13 +220,13 @@ async def test_error_status_beneath_start_is_skipped():
         "https://acme.ae/": (200, HTML, page('<a href="/gone">g</a>')),
         "https://acme.ae/gone": (404, HTML, b""),
     }
-    result = await crawl("https://acme.ae/", make_fetcher(site))
+    result = await run("https://acme.ae/", make_fetcher(site))
     assert dict(result.skipped)["https://acme.ae/gone"] == "couldn't reach it (404)"
 
 
 async def test_empty_page_is_still_returned():
     site = {"https://acme.ae/": (200, HTML, page("<script>x</script>"))}
-    result = await crawl("https://acme.ae/", make_fetcher(site))
+    result = await run("https://acme.ae/", make_fetcher(site))
     assert result.pages[0].text == ""
 
 
@@ -222,7 +237,7 @@ async def test_progress_reports_read_and_discovered():
         "https://acme.ae/b": (200, HTML, page("b")),
     }
     seen = []
-    await crawl(
+    await run(
         "https://acme.ae/",
         make_fetcher(site),
         on_progress=lambda r, d: seen.append((r, d)),
@@ -233,7 +248,7 @@ async def test_progress_reports_read_and_discovered():
 async def test_unreachable_start_page_raises_a_plain_error():
     site = {"https://acme.ae/": (503, HTML, b"")}
     with pytest.raises(CrawlError, match="Couldn't reach it"):
-        await crawl("https://acme.ae/", make_fetcher(site))
+        await run("https://acme.ae/", make_fetcher(site))
 
 
 async def test_failing_fetcher_on_start_raises_a_plain_error():
@@ -241,4 +256,215 @@ async def test_failing_fetcher_on_start_raises_a_plain_error():
         raise OSError("down")
 
     with pytest.raises(CrawlError, match="Couldn't reach it"):
-        await crawl("https://acme.ae/", boom)
+        await run("https://acme.ae/", boom)
+
+
+# ---- fix round 1 ---------------------------------------------------------
+
+
+def test_in_scope_file_like_start_covers_its_directory():
+    s = "https://acme.ae/docs/intro.html"
+    assert in_scope(s, "https://acme.ae/docs/other")
+    assert in_scope(s, "https://acme.ae/docs/a/b")
+    assert not in_scope(s, "https://acme.ae/blog")
+    assert in_scope("https://acme.ae/intro.html", "https://acme.ae/anything")
+
+
+async def test_safe_url_rejects_private_and_odd_targets():
+    assert await safe_url("https://acme.ae/", public) is None
+    assert await safe_url("http://127.0.0.1/", public) == "unsafe address"
+    assert await safe_url("http://169.254.169.254/x", public) == "unsafe address"
+    assert await safe_url("http://[::1]/", public) == "unsafe address"
+    assert await safe_url("http://[fd00::1]/", public) == "unsafe address"
+    assert await safe_url("http://[::ffff:10.0.0.1]/", public) == "unsafe address"
+    assert await safe_url("ftp://acme.ae/", public) == "unsafe address"
+    assert (
+        await safe_url("https://acme.ae/", lambda h: ["93.184.216.34", "10.0.0.5"])
+        == "unsafe address"
+    )
+
+
+async def test_start_url_on_a_private_address_is_refused():
+    for url in ("http://127.0.0.1/", "ftp://acme.ae/", "http://169.254.169.254/"):
+        with pytest.raises(CrawlError, match="That address can't be read"):
+            await run(url, make_fetcher({}))
+
+
+async def test_bad_port_is_a_plain_error():
+    with pytest.raises(CrawlError, match="That address can't be read"):
+        await run("https://acme.ae:99999/", make_fetcher({}))
+
+
+def redirecting_transport(table):
+    def handler(request):
+        url = str(request.url)
+        if url in table:
+            status, loc = table[url]
+            if loc:
+                return httpx.Response(status, headers={"location": loc})
+            return httpx.Response(
+                200, headers={"content-type": HTML}, content=page("ok")
+            )
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+async def test_fetcher_checks_every_redirect_hop():
+    f = httpx_fetcher(
+        resolver=public,
+        transport=redirecting_transport(
+            {
+                "https://acme.ae/a": (302, "/b"),
+                "https://acme.ae/b": (302, "http://169.254.169.254/latest"),
+            }
+        ),
+    )
+    result = await f("https://acme.ae/a")
+    assert result.blocked == "unsafe address"
+
+
+async def test_fetcher_follows_safe_redirects_and_caps_hops():
+    table = {"https://acme.ae/a": (301, "/b"), "https://acme.ae/b": (200, None)}
+    f = httpx_fetcher(resolver=public, transport=redirecting_transport(table))
+    result = await f("https://acme.ae/a")
+    assert result.status == 200 and result.final_url == "https://acme.ae/b"
+    loop = {"https://acme.ae/a": (302, "/a")}
+    f = httpx_fetcher(resolver=public, transport=redirecting_transport(loop))
+    assert (await f("https://acme.ae/a")).blocked
+
+
+async def test_unsafe_hop_beneath_start_is_skipped_and_on_start_is_an_error():
+    transport = redirecting_transport(
+        {
+            "https://acme.ae/": (302, "http://169.254.169.254/"),
+        }
+    )
+    with pytest.raises(CrawlError, match="That address can't be read"):
+        await run(
+            "https://acme.ae/", httpx_fetcher(resolver=public, transport=transport)
+        )
+
+    def handler(request):
+        url = str(request.url)
+        if url.endswith("/"):
+            return httpx.Response(
+                200, headers={"content-type": HTML}, content=page('<a href="/go">g</a>')
+            )
+        if url.endswith("/go"):
+            return httpx.Response(302, headers={"location": "http://10.0.0.1/"})
+        return httpx.Response(404)
+
+    f = httpx_fetcher(resolver=public, transport=httpx.MockTransport(handler))
+    result = await run("https://acme.ae/", f)
+    assert dict(result.skipped)["https://acme.ae/go"] == "unsafe address"
+
+
+async def test_non_web_links_are_ignored_silently():
+    site = {
+        "https://acme.ae/": (
+            200,
+            HTML,
+            page(
+                '<a href="mailto:a@b.c">m</a><a href="tel:123">t</a>'
+                '<a href="javascript:void(0)">j</a><a href="data:text/html,hi">d</a>'
+            ),
+        )
+    }
+    result = await run("https://acme.ae/", make_fetcher(site))
+    assert result.skipped == []
+
+
+async def test_slow_pages_time_out():
+    async def fetch(url):
+        if url.endswith("/slow"):
+            await asyncio.sleep(5)
+        if url.endswith("/robots.txt"):
+            return FetchResult(404, HTML, b"", url)
+        body = page('<a href="/slow">s</a>') if url.endswith("acme.ae/") else page("x")
+        return FetchResult(200, HTML, body, url)
+
+    result = await run("https://acme.ae/", fetch, page_timeout=0.1)
+    assert dict(result.skipped)["https://acme.ae/slow"] == "took too long"
+
+    async def hang(url):
+        await asyncio.sleep(5)
+
+    with pytest.raises(CrawlError, match="Couldn't reach it"):
+        await run("https://acme.ae/", hang, page_timeout=0.1)
+
+
+def test_title_inside_svg_is_ignored():
+    html = "<html><head><title>Home</title></head><body><svg><title>icon</title></svg><p>x</p></body></html>"
+    assert html_to_text(html) == ("Home", "x")
+
+
+def test_unclosed_list_items_parse_quickly():
+    html = "<ul>" + "<li>item" * 20000 + "</ul>"
+    start = time.perf_counter()
+    _, text = html_to_text(html)
+    assert time.perf_counter() - start < 0.5
+    assert text.count("item") == 20000
+
+
+def test_skipped_element_with_stray_end_tags_does_not_leak():
+    _, text = html_to_text("<nav><div>gone</nav>after</div><p>kept</p>")
+    assert "gone" not in text and "kept" in text
+
+
+async def test_trailing_slash_is_one_page():
+    site = {
+        "https://acme.ae/products": (200, HTML, page('<a href="/products/">self</a>')),
+    }
+    f = make_fetcher(site)
+    result = await run("https://acme.ae/products/", f)
+    assert len(result.pages) == 1
+    assert f.calls.count("https://acme.ae/products") == 1
+
+
+async def test_start_page_disallowed_by_robots_is_an_error():
+    site = {
+        "https://acme.ae/robots.txt": (
+            200,
+            "text/plain",
+            b"User-agent: *\nDisallow: /\n",
+        ),
+        "https://acme.ae/": (200, HTML, page("hi")),
+    }
+    with pytest.raises(CrawlError):
+        await run("https://acme.ae/", make_fetcher(site))
+
+
+async def test_start_redirect_to_another_host_rebases_and_refetches_robots():
+    site = {
+        "https://acme.ae/": (200, HTML, page('<a href="/a">a</a><a href="/b">b</a>')),
+        "https://www.acme.ae/robots.txt": (
+            200,
+            "text/plain",
+            b"User-agent: *\nDisallow: /b\n",
+        ),
+        "https://www.acme.ae/a": (200, HTML, page("a")),
+        "https://www.acme.ae/b": (200, HTML, page("b")),
+    }
+    f = make_fetcher(site, {"https://acme.ae/": "https://www.acme.ae/"})
+    result = await run("https://acme.ae/", f)
+    assert [p.url for p in result.pages] == [
+        "https://www.acme.ae/",
+        "https://www.acme.ae/a",
+    ]
+    assert dict(result.skipped)["https://www.acme.ae/b"] == "robots.txt"
+    assert "https://www.acme.ae/robots.txt" in f.calls
+
+
+async def test_progress_is_reported_after_skipped_pages_too():
+    site = {
+        "https://acme.ae/": (200, HTML, page('<a href="/a.pdf">a</a>')),
+        "https://acme.ae/a.pdf": (200, "application/pdf", b"%PDF"),
+    }
+    seen = []
+    await run(
+        "https://acme.ae/",
+        make_fetcher(site),
+        on_progress=lambda r, d: seen.append((r, d)),
+    )
+    assert seen == [(1, 2), (1, 2)]
