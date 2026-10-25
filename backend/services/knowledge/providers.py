@@ -3,6 +3,7 @@ from backend.config import settings
 from backend.services.knowledge import ask, crawl, index
 
 _embedders: dict[tuple[str, str, str], index.Embedder] = {}
+_answerers: dict[tuple[str, str], ask.Answerer] = {}
 
 
 def _embedder(task_type: str) -> index.Embedder:
@@ -24,7 +25,11 @@ def question_embedder() -> index.Embedder:
 
 
 def answerer(model: str) -> ask.Answerer:
-    return ask.gemini_answerer(settings.gemini_api_key, model)
+    """One client per (key, model), reused, like the embedders."""
+    key = (settings.gemini_api_key, model)
+    if key not in _answerers:
+        _answerers[key] = ask.gemini_answerer(*key)
+    return _answerers[key]
 
 
 def fetcher() -> crawl.Fetcher:

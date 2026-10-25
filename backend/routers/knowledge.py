@@ -54,7 +54,7 @@ from backend.services.knowledge.extract import (
     UnreadableFile,
     check_upload,
 )
-from backend.services.knowledge.index import has_knowledge, index_source
+from backend.services.knowledge.index import TIMEOUTS, has_knowledge, index_source
 from backend.services.knowledge.jobs import index_document_job, read_link_job
 
 log = logging.getLogger(__name__)
@@ -339,6 +339,9 @@ async def ask_keevah(request: Request, payload: AskIn, scope: Scope = Depends(ge
         result = await ask.answer(
             scope.db, scope.tenant_id, payload.question, providers.question_embedder(),
             providers.answerer(ai_models.get_models(scope.db).summary_model))
+    except TIMEOUTS:
+        log.warning("Ask Keevah timed out")
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't get an answer: try again.") from None
     except Exception:
         log.exception("Ask Keevah failed")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,

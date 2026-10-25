@@ -56,6 +56,9 @@ def site_fetcher():
     return fetch
 
 
+_real_answerer = providers.answerer
+
+
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "knowledge_dir", str(tmp_path))
@@ -628,3 +631,52 @@ def test_an_upload_must_be_what_its_name_says(admin_client, db):
     body = admin_client.get("/api/knowledge").json()
     assert {s["title"]: s["status"] for s in body["sources"]} == {
         "brochure.pdf": "partial", "padded.pdf": "partial", "terms.docx": "ready"}
+
+
+def test_the_answerer_is_built_once_per_key_and_model(monkeypatch):
+    from backend.services.knowledge import ask
+
+    built = []
+    monkeypatch.setattr(ask, "gemini_answerer", lambda key, model: built.append(model) or object())
+    monkeypatch.setattr(providers, "answerer", _real_answerer)
+    monkeypatch.setattr(providers, "_answerers", {})
+    assert providers.answerer("gemini-3.5-flash") is providers.answerer("gemini-3.5-flash")
+    assert providers.answerer("gemini-3.1-flash-lite") is not providers.answerer("gemini-3.5-flash")
+    assert built == ["gemini-3.5-flash", "gemini-3.1-flash-lite"]
+
+
+async def test_the_answerer_gives_up_after_12_seconds(monkeypatch):
+    from types import SimpleNamespace
+
+    import google.genai
+
+    from backend.services.knowledge import ask
+    from backend.services.knowledge.index import Passage
+
+    built = []
+
+    class Models:
+        async def generate_content(self, **kwargs):
+            return SimpleNamespace(text=" Two years. ")
+
+    class Client:
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+            self.aio = SimpleNamespace(models=Models())
+
+    monkeypatch.setattr(google.genai, "Client", Client)
+    answer = ask.gemini_answerer("key", "gemini-3.5-flash")
+    assert built[0]["http_options"].timeout == 12_000
+    assert await answer("Warranty?", [Passage("Two years", 1, "Terms", "document", "page 1", 0.9)]) == "Two years."
+
+
+def test_an_answer_that_times_out_says_to_try_again(admin_client, monkeypatch):
+    import httpx
+
+    async def slow(question, passages):
+        raise httpx.ReadTimeout("timed out")
+
+    admin_client.post("/api/knowledge/notes", json={"text": "The warranty is two years."}, headers=H)
+    monkeypatch.setattr(providers, "answerer", lambda model: slow)
+    response = admin_client.post("/api/knowledge/ask", json={"question": "warranty two years"}, headers=H)
+    assert response.status_code == 503 and response.json()["detail"] == "Couldn't get an answer: try again."
