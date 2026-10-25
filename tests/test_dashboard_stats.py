@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.models import CallTally
+from backend.models import CallTally, CallTallyBreakdown
 from backend.services import dashboard_stats, local_time
 from backend.services.dashboard_stats import (
     Period,
@@ -35,10 +35,12 @@ def _tenant(db, name, zone="UTC"):
     return tenant
 
 
-def _tally(db, tenant, day, hour, *, completed=0, transferred=0, voicemail=0, abandoned=0, seconds=0):
+def _tally(db, tenant, day, hour, *, completed=0, transferred=0, voicemail=0, abandoned=0, seconds=0,
+           after_hours=0):
     db.add(CallTally(tenant_id=tenant.id, local_date=day, hour=hour,
                      calls=completed + transferred + voicemail + abandoned, completed=completed,
-                     transferred=transferred, voicemail=voicemail, abandoned=abandoned, seconds=seconds))
+                     transferred=transferred, voicemail=voicemail, abandoned=abandoned, seconds=seconds,
+                     after_hours=after_hours))
     db.commit()
 
 
@@ -168,3 +170,48 @@ def test_busiest_organisation_first(db, now):
 
 def test_max_days_is_a_year():
     assert dashboard_stats.MAX_DAYS == 366 and dashboard_stats.PRESETS == ("today", "yesterday", "7d", "30d")
+
+
+# ------------------------------------------------------------------ v2 additions
+
+def test_buckets_carry_handled_abandoned_and_seconds(db):
+    tenant = _tenant(db, "Acme")
+    _tally(db, tenant, date(2026, 10, 20), 9, completed=2, abandoned=1, seconds=180)
+    stats = build_stats(db, [tenant], Period(None, date(2026, 10, 19), date(2026, 10, 21)), UTC_ZONE)
+    b = stats.buckets[1]
+    assert (b.handled, b.abandoned, b.seconds) == (2, 1, 180)
+
+
+def test_weekday_hour_grid_is_seven_by_twenty_four(db):
+    tenant = _tenant(db, "Acme")
+    _tally(db, tenant, date(2026, 10, 20), 10, completed=4)  # a Tuesday
+    stats = build_stats(db, [tenant], Period(None, date(2026, 10, 19), date(2026, 10, 25)), UTC_ZONE)
+    assert len(stats.by_weekday_hour) == 7 and all(len(r) == 24 for r in stats.by_weekday_hour)
+    assert stats.by_weekday_hour[1][10] == 4
+
+
+def test_a_single_date_has_no_weekday_grid(db, now):
+    now(2026, 10, 25, 12)
+    tenant = _tenant(db, "Acme")
+    stats = build_stats(db, [tenant], _today(), UTC_ZONE)
+    assert stats.by_weekday_hour == []
+
+
+def test_intents_departments_after_hours_and_messages(db):
+    tenant = _tenant(db, "Acme")
+    db.add_all([CallTallyBreakdown(tenant_id=tenant.id, local_date=date(2026, 10, 20), kind="intent", key="sales", calls=2),
+                CallTallyBreakdown(tenant_id=tenant.id, local_date=date(2026, 10, 20), kind="department", key="billing", calls=1)])
+    _tally(db, tenant, date(2026, 10, 20), 9, completed=1, voicemail=2, after_hours=1)
+    tenant.opening_hours = {"mon": [["09:00", "18:00"]]}
+    db.commit()
+    stats = build_stats(db, [tenant], Period(None, date(2026, 10, 20), date(2026, 10, 21)), UTC_ZONE)
+    assert stats.intents == {"sales": 2} and stats.departments == {"billing": 1}
+    org = stats.organisations[0]
+    assert (org.after_hours, org.messages) == (1, 2)
+
+
+def test_after_hours_is_null_without_opening_hours(db):
+    tenant = _tenant(db, "Acme")
+    _tally(db, tenant, date(2026, 10, 20), 9, completed=3, after_hours=0)
+    stats = build_stats(db, [tenant], Period(None, date(2026, 10, 20), date(2026, 10, 21)), UTC_ZONE)
+    assert stats.organisations[0].after_hours is None
