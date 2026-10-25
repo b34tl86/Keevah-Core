@@ -111,3 +111,11 @@ describe("account security events", () => {
     );
   });
 });
+
+describe("knowledge events", () => {
+  it("have plain-language labels", () => {
+    expect(eventLabel("knowledge.document_added")).toBe("Added a knowledge document");
+    expect(eventLabel("knowledge.note_added")).toBe("Added a knowledge note");
+    expect(eventLabel("knowledge.question_dismissed")).toBe("Dismissed an unanswered question");
+  });
+});

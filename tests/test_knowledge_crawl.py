@@ -468,3 +468,11 @@ async def test_progress_is_reported_after_skipped_pages_too():
         on_progress=lambda r, d: seen.append((r, d)),
     )
     assert seen == [(1, 2), (1, 2)]
+
+
+async def test_an_unresolvable_start_host_says_it_could_not_be_reached():
+    def nowhere(host):
+        raise OSError("no such host")
+
+    with pytest.raises(CrawlError, match="Couldn't reach it"):
+        await crawl("https://nowhere.example/", make_fetcher({}), resolver=nowhere)
