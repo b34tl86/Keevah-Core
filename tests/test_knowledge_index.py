@@ -270,3 +270,15 @@ async def test_link_status_never_mentions_images(db):
     await index.index_source(db, other.id, fake, pages=[("https://example.org/a", ""), ("https://example.org/b", "")])
     db.refresh(other)
     assert other.status == "failed" and other.status_detail == "Couldn't read any page"
+
+
+async def test_a_link_page_with_no_text_says_so(db):
+    tenant = make_tenant(db)
+    link = add_source(db, tenant, kind="link", url="https://example.com")
+    await index.index_source(db, link.id, fake, pages=[
+        ("https://example.com", "Opening hours are nine to five"), ("https://example.com/app", ""),
+    ])
+    db.refresh(link)
+    assert link.status == "partial" and link.status_detail == "Couldn't read 1 page"
+    failed = db.query(KnowledgePage).filter_by(source_id=link.id, status="failed").one()
+    assert failed.locator == "https://example.com/app" and failed.reason == "no text on the page"
