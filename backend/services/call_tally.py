@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from backend.models import CallLog, CallTally, SystemSetting, Tenant
@@ -33,14 +34,22 @@ def _count(row: CallTally, disposition: str, seconds: int) -> None:
 
 
 def record(db: Session, tenant: Tenant, log: CallLog) -> None:
-    """Count one call in its slot. The caller commits it with the call."""
-    slot = local_slot(log.started_at, local_time.zone(tenant.time_zone))
-    row = db.scalar(select(CallTally).where(
-        CallTally.tenant_id == tenant.id, CallTally.local_date == slot[0], CallTally.hour == slot[1]))
-    if row is None:
-        row = _empty(tenant.id, slot)
-        db.add(row)
-    _count(row, log.disposition.value, log.duration_seconds)
+    """Count one call in its slot. The caller commits it with the call.
+
+    One INSERT ... ON CONFLICT DO UPDATE that adds to the stored numbers, so two calls saved at the same
+    moment both count (a read, then a write of the new total, would lose one or hit the unique key).
+    """
+    local_date, hour = local_slot(log.started_at, local_time.zone(tenant.time_zone))
+    outcome = log.disposition.value
+    outcomes = {"completed": 0, "transferred": 0, "voicemail": 0, "abandoned": 0, outcome: 1}
+    seconds = log.duration_seconds
+    stmt = insert(CallTally).values(tenant_id=tenant.id, local_date=local_date, hour=hour, calls=1,
+                                    seconds=seconds, **outcomes)
+    db.execute(stmt.on_conflict_do_update(
+        index_elements=["tenant_id", "local_date", "hour"],
+        set_={"calls": CallTally.calls + 1, "seconds": CallTally.seconds + seconds,
+              outcome: getattr(CallTally, outcome) + 1},
+    ))
 
 
 def backfill(db: Session) -> int:
