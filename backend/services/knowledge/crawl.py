@@ -194,6 +194,18 @@ def in_scope(start_url: str, candidate: str) -> bool:
     return base == "" or path == base or path.startswith(base + "/")
 
 
+def _rebased_scope(start_url: str, final_url: str) -> str:
+    """The scope after the start link redirected: where it landed, but never broader than what was given.
+
+    The scope takes the final URL's scheme and host. Its path is the final URL's, unless that is an ancestor of
+    the original path (`/products` → `/` keeps `/products`), so a redirect can narrow or move the scope
+    (`/products` → `/en/products`) but never widen it.
+    """
+    final = urlsplit(final_url)
+    original_there = urlunsplit((final.scheme, final.netloc, urlsplit(start_url).path, "", ""))
+    return original_there if in_scope(final_url, original_there) else final_url
+
+
 def _robots_parser(robots_txt: str) -> RobotFileParser:
     parser = RobotFileParser()
     parser.parse(robots_txt.splitlines())
@@ -419,12 +431,10 @@ async def crawl(
             return
         if final != url:
             if is_start:
-                if _host_key(final) != _host_key(url):
-                    # The start link moved to another host (for example www.).
-                    state["scope"] = final
-                    parser = await robots_for(final)
-                    if not parser.can_fetch(USER_AGENT, final):
-                        raise CrawlError("That site asks not to be read")
+                state["scope"] = _rebased_scope(url, final)
+                parser = await robots_for(final)
+                if not parser.can_fetch(USER_AGENT, final):
+                    raise CrawlError("That site asks not to be read")
                 visited.add(final)
             elif not in_scope(state["scope"], final):
                 result.skipped.append((url, "outside the link"))
