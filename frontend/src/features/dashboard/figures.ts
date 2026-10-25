@@ -2,6 +2,9 @@
 
 export const count = (n: number) => n.toLocaleString("en-GB");
 
+/** 2.5 -> "2.5", 3 -> "3.0": an average, always to one decimal so a column of them lines up. */
+export const oneDecimal = (n: number) => n.toLocaleString("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 export const wholeMinutes = (seconds: number) => Math.round(seconds / 60);
 
 export function hoursAndMinutes(minutes: number): string {

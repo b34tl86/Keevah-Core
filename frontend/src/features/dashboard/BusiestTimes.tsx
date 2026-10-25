@@ -1,10 +1,10 @@
-import { Fragment, useId, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SectionHead } from "./SectionHead";
-import { WEEKDAYS, busiestIn, busiestSentence, darkestFrom, heatStep } from "./breakdowns";
-import { count } from "./figures";
+import { WEEKDAYS, averageByWeekday, busiestIn, busiestSentence, heatStep } from "./breakdowns";
+import { oneDecimal } from "./figures";
 
 // Whole class names, so Tailwind finds them.
 const HEAT = ["bg-heat-0", "bg-heat-1", "bg-heat-2", "bg-heat-3", "bg-heat-4", "bg-heat-5"];
@@ -12,21 +12,26 @@ const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hh = (h: number) => String(h).padStart(2, "0");
 
 /**
- * Calls by day of the week and hour over the chosen dates, as six shades of one blue, with a sentence
- * reading it above and the same numbers as a table. The grid is a picture; the table is the way through it
- * by keyboard and screen reader.
+ * Calls an hour by day of the week, on an average such day in the chosen dates, as six shades of one
+ * blue, with a sentence reading it above and the same numbers as a table. The grid is a picture; the table
+ * is the way through it by keyboard and screen reader. A single date has no grid, and shows nothing.
  */
-export function BusiestTimes({ grid, zoneNote }: {
-  /** Calls, Monday first, 7 x 24 (by_weekday_hour). */
+export function BusiestTimes({ grid, firstDay, lastDay, zoneNote }: {
+  /** Calls added up over the dates, Monday first, 7 x 24 (`by_weekday_hour`); empty for a single date. */
   grid: number[][];
+  /** The dates the grid covers (`first_day`, `last_day`), to count how often each weekday falls in them. */
+  firstDay: string;
+  lastDay: string;
   /** Whose clock the hours are on: "each organisation on its own clock", "Dubai time". */
   zoneNote: string;
 }) {
   const id = useId();
   const [showTable, setShowTable] = useState(false);
-  const busiest = busiestIn(grid);
-  const sentence = busiestSentence(grid);
-  const rows = WEEKDAYS.map((_, day) => grid[day] ?? []);
+  const average = useMemo(() => averageByWeekday(grid, firstDay, lastDay), [grid, firstDay, lastDay]);
+  if (average.length === 0) return null;
+  const busiest = busiestIn(average);
+  const sentence = busiestSentence(average);
+  const inDates = WEEKDAYS.flatMap((_, day) => (average[day]![0] === null ? [] : [day]));
 
   return (
     <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3">
@@ -46,7 +51,7 @@ export function BusiestTimes({ grid, zoneNote }: {
             <p className="text-sm font-semibold">{sentence}</p>
             <div
               role="img"
-              aria-label={`Calls by day of the week and hour. ${sentence}`}
+              aria-label={`Calls an hour by day of the week, on average. ${sentence}`}
               className="grid grid-cols-[2.25rem_repeat(24,minmax(0,1fr))] items-center gap-0.5"
             >
               <span />
@@ -55,19 +60,23 @@ export function BusiestTimes({ grid, zoneNote }: {
                   {hh(h)}
                 </span>
               ))}
-              {rows.map((row, day) => (
+              {average.map((row, day) => (
                 <Fragment key={WEEKDAYS[day]}>
                   <span className="text-xs text-muted-foreground">{WEEKDAYS[day]!.slice(0, 3)}</span>
-                  {HOURS.map((h) => {
-                    const calls = row[h] ?? 0;
-                    return (
+                  {row[0] === null ? (
+                    // A weekday these dates don't include: not a quiet day, so no shade at all.
+                    <span className="col-span-24 flex h-3.5 items-center text-[11px] text-muted-foreground md:h-[18px]">
+                      Not in these dates
+                    </span>
+                  ) : (
+                    row.map((calls, h) => (
                       <div
                         key={h}
-                        title={`${WEEKDAYS[day]} ${hh(h)}:00: ${count(calls)} ${calls === 1 ? "call" : "calls"}`}
-                        className={cn("h-3.5 rounded-[2px] md:h-[18px]", HEAT[heatStep(calls, busiest)])}
+                        title={`${WEEKDAYS[day]} ${hh(h)}:00: ${oneDecimal(calls ?? 0)} calls on average`}
+                        className={cn("h-3.5 rounded-[2px] md:h-[18px]", HEAT[heatStep(calls ?? 0, busiest)])}
                       />
-                    );
-                  })}
+                    ))
+                  )}
                 </Fragment>
               ))}
             </div>
@@ -77,24 +86,22 @@ export function BusiestTimes({ grid, zoneNote }: {
               {HEAT.map((shade) => (
                 <span key={shade} className={cn("h-3 w-[18px] rounded-[2px]", shade)} />
               ))}
-              <span className="ml-0.5">
-                {count(darkestFrom(busiest))}+ {darkestFrom(busiest) === 1 ? "call" : "calls"} an hour
-              </span>
+              <span className="ml-0.5">up to {oneDecimal(busiest)} calls an hour, on average</span>
             </p>
           </>
         )}
         {busiest > 0 && (
           <Table className={cn("text-sm", !showTable && "sr-only")}>
             <caption className="sr-only">
-              Busiest times: calls in each hour of each day of the week, added up over these dates
+              Busiest times: calls in each hour of each day of the week, on average over these dates
             </caption>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col" className="px-2">Hour</TableHead>
-                {WEEKDAYS.map((name) => (
-                  <TableHead key={name} scope="col" className="px-2 text-right">
-                    <span aria-hidden="true">{name.slice(0, 3)}</span>
-                    <span className="sr-only">{name}</span>
+                {inDates.map((day) => (
+                  <TableHead key={day} scope="col" className="px-2 text-right">
+                    <span aria-hidden="true">{WEEKDAYS[day]!.slice(0, 3)}</span>
+                    <span className="sr-only">{WEEKDAYS[day]}</span>
                   </TableHead>
                 ))}
               </TableRow>
@@ -103,8 +110,8 @@ export function BusiestTimes({ grid, zoneNote }: {
               {HOURS.map((h) => (
                 <TableRow key={h}>
                   <th scope="row" className="px-2 py-1 text-left font-normal">{hh(h)}:00</th>
-                  {rows.map((row, day) => (
-                    <TableCell key={WEEKDAYS[day]} className="px-2 py-1 text-right">{count(row[h] ?? 0)}</TableCell>
+                  {inDates.map((day) => (
+                    <TableCell key={day} className="px-2 py-1 text-right">{oneDecimal(average[day]![h] ?? 0)}</TableCell>
                   ))}
                 </TableRow>
               ))}

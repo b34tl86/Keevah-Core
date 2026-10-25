@@ -1,19 +1,51 @@
 // How the dashboard reads its breakdowns: the busiest times as shades and a sentence, what callers wanted
 // and where they were put through as labelled shares.
 import { humanize } from "@/lib/format";
+import { daysBetween, parseIsoDate } from "./period";
+import { oneDecimal } from "./figures";
 
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-/** The shade (0 to 5) for an hour's calls: 0 is none; 1 to 5 split the busiest hour's count in fifths. */
-export function heatStep(calls: number, busiest: number): number {
-  if (calls <= 0 || busiest <= 0) return 0;
-  return Math.min(5, Math.ceil((5 * calls) / busiest));
+/** Calls an hour by weekday (Monday first) and hour; null for a weekday the dates don't include. */
+export type WeekGrid = (number | null)[][];
+
+/** How many times each weekday (Monday first) falls in `firstDay`..`lastDay`, both YYYY-MM-DD, inclusive. */
+export function weekdaysIn(firstDay: string, lastDay: string): number[] {
+  const times = Array<number>(7).fill(0);
+  const first = parseIsoDate(firstDay); // a local calendar date, so its weekday is the one written
+  const last = parseIsoDate(lastDay);
+  if (!first || !last || last < first) return times;
+  const monday = (first.getDay() + 6) % 7;
+  for (let i = 0; i < daysBetween(first, last); i++) {
+    const day = (monday + i) % 7;
+    times[day] = times[day]! + 1;
+  }
+  return times;
 }
 
-/** The fewest calls drawn in the darkest shade: more than four fifths of the busiest hour. */
-export const darkestFrom = (busiest: number) => Math.floor((4 * busiest) / 5) + 1;
+/**
+ * The API adds calls up across every Tuesday (say) in the dates, so a weekday that falls five times in a
+ * month would look busier than one that falls four times. Divide each weekday by the times it falls, for
+ * calls an hour on an average such day; a weekday that isn't in the dates becomes a row of nulls.
+ * Today counts as a whole day.
+ */
+export function averageByWeekday(grid: number[][], firstDay: string, lastDay: string): WeekGrid {
+  if (grid.length === 0) return [];
+  const times = weekdaysIn(firstDay, lastDay);
+  return WEEKDAYS.map((_, day) => {
+    const row = grid[day] ?? [];
+    return Array.from({ length: 24 }, (_, h) => (times[day] ? (row[h] ?? 0) / times[day]! : null));
+  });
+}
 
-export const busiestIn = (grid: number[][]) => Math.max(0, ...grid.flat());
+/** The shade (0 to 5) for an hour's calls: 0 is none; 1 to 5 split the busiest hour in fifths. */
+export function heatStep(calls: number, busiest: number): number {
+  if (calls <= 0 || busiest <= 0) return 0;
+  // Averages are fractions: allow for rounding, so exactly four fifths stays in the fourth shade.
+  return Math.min(5, Math.max(1, Math.ceil((5 * calls) / busiest - 1e-9)));
+}
+
+export const busiestIn = (grid: WeekGrid) => Math.max(0, ...grid.flat().map((calls) => calls ?? 0));
 
 const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
@@ -35,10 +67,10 @@ function days(list: number[]): string {
 }
 
 /** "Tuesdays and Thursdays, 10:00–12:00" for each set of weekdays sharing the same hours; null if too many. */
-function phrases(grid: number[][], keep: (calls: number) => boolean): string[] | null {
+function phrases(grid: WeekGrid, keep: (calls: number) => boolean): string[] | null {
   const groups = new Map<string, number[]>();
   for (const [day, row] of grid.entries()) {
-    const busy = runs(row.flatMap((calls, h) => (keep(calls) ? [h] : [])));
+    const busy = runs(row.flatMap((calls, h) => (calls !== null && keep(calls) ? [h] : [])));
     if (busy.length > 2) return null; // too scattered to say in one sentence
     if (busy.length === 0) continue;
     const key = busy.map(([a, b]) => `${hour(a)}–${hour(b)}`).join(" and ");
@@ -48,17 +80,17 @@ function phrases(grid: number[][], keep: (calls: number) => boolean): string[] |
 }
 
 /**
- * One sentence for the weekday x hour grid (Monday first): the hours in the darkest shade, grouped by
+ * One sentence for the averaged weekday x hour grid (Monday first): the hours in the darkest shade, grouped by
  * weekday. "Busiest: Tuesdays and Thursdays, 10:00–12:00." When those are too scattered to say in a
  * sentence it names only the hours with the most calls, and failing that says the calls were spread out.
  */
-export function busiestSentence(grid: number[][]): string {
+export function busiestSentence(grid: WeekGrid): string {
   const busiest = busiestIn(grid);
   if (busiest === 0) return "No calls in these dates.";
   const parts =
     phrases(grid, (calls) => heatStep(calls, busiest) === 5) ?? phrases(grid, (calls) => calls === busiest);
   if (!parts) {
-    return `Calls were spread out: no hour of the week had more than ${busiest} ${busiest === 1 ? "call" : "calls"}.`;
+    return `Calls were spread out: no hour of the week averaged more than ${oneDecimal(busiest)} calls.`;
   }
   return `Busiest: ${parts.join("; ")}.`;
 }
