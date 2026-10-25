@@ -100,6 +100,7 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     notification_email: null,
     email_trigger: "all",
     is_active: true,
+    show_server_status: false,
     created_at: "2026-09-01T09:00:00",
     ...overrides,
   };

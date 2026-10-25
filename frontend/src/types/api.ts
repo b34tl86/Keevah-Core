@@ -158,6 +158,8 @@ export interface Tenant {
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
   is_active: boolean;
+  /** Its admins and viewers see server status on their dashboard; only super admins change it. */
+  show_server_status: boolean;
   created_at: string;
 }
 
@@ -188,6 +190,7 @@ export interface TenantCreate {
 export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   ami_password?: string;
   is_active?: boolean;
+  show_server_status?: boolean;
 };
 
 export interface VoiceInfo {
