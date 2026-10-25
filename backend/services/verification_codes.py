@@ -1,10 +1,13 @@
-"""Short codes emailed to prove someone controls an address: a password reset, or a new email address.
+"""Short codes emailed to prove someone controls an address: a password reset, or a new email address. And
+links emailed for the same reason: an invite to choose your own password.
 
-Six digits, 15 minutes, five tries; one live code per user and purpose; a minute between requests.
-Only a keyed digest is stored, so a leaked database doesn't reveal live codes.
+Codes: six digits, 15 minutes, five tries. Links: a long random token, a set lifetime, no try limit (it can't
+be guessed, and a limit would let anyone who knows a user id spoil someone's link). Either way one live code
+per user and purpose, a minute between requests, and only a keyed digest is stored, so a leaked database
+doesn't reveal live codes or links.
 """
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
@@ -15,7 +18,9 @@ from backend.services.crypto import keyed_digest
 
 PASSWORD_RESET = "password_reset"
 EMAIL_CHANGE = "email_change"
+INVITE = "invite"
 TTL = timedelta(minutes=15)
+INVITE_TTL = timedelta(hours=72)
 MAX_ATTEMPTS = 5
 COOLDOWN = timedelta(seconds=60)
 
@@ -34,8 +39,13 @@ def _digest(user_id: int, purpose: str, code: str) -> str:
     return keyed_digest("verify", purpose, user_id, code.strip())
 
 
-def issue(db: Session, user: User, purpose: str, *, target: str | None = None) -> str:
-    """A new code replacing any earlier one. Raises Cooldown when asked again within a minute."""
+def _link_digest(user_id: int, purpose: str, secret: str) -> str:
+    return keyed_digest("link", purpose, user_id, secret)
+
+
+def _make_room(db: Session, user: User, purpose: str) -> datetime:
+    """Clear the way for a new code or link: drops this one's predecessor (and any expired rows). Raises
+    Cooldown when the predecessor is less than a minute old. Returns now."""
     now = utcnow()
     db.execute(delete(VerificationCode).where(VerificationCode.expires_at < now))
     previous = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user.id,
@@ -45,10 +55,49 @@ def issue(db: Session, user: User, purpose: str, *, target: str | None = None) -
             raise Cooldown
         db.delete(previous)
         db.flush()
+    return now
+
+
+def issue(db: Session, user: User, purpose: str, *, target: str | None = None) -> str:
+    """A new code replacing any earlier one. Raises Cooldown when asked again within a minute."""
+    now = _make_room(db, user, purpose)
     code = f"{secrets.randbelow(10 ** 6):06d}"
     db.add(VerificationCode(user_id=user.id, purpose=purpose, code_hash=_digest(user.id, purpose, code),
                             target=target, created_at=now, expires_at=now + TTL))
     return code
+
+
+def issue_link(db: Session, user: User, purpose: str, ttl: timedelta) -> str:
+    """A token for an emailed link, "<user id>.<secret>", replacing any earlier one. Raises Cooldown when asked
+    again within a minute. The token is returned once, to be emailed; only its keyed digest is kept."""
+    now = _make_room(db, user, purpose)
+    secret = secrets.token_urlsafe(32)
+    db.add(VerificationCode(user_id=user.id, purpose=purpose, code_hash=_link_digest(user.id, purpose, secret),
+                            created_at=now, expires_at=now + ttl))
+    return f"{user.id}.{secret}"
+
+
+def verify_link(db: Session, token: str, purpose: str) -> tuple[User, VerificationCode]:
+    """The person and live row a link's token belongs to. Raises CodeError("invalid") for a malformed, wrong,
+    spent or cancelled token, and CodeError("expired") for the right token too late (the row is deleted: the
+    caller commits). Not spent here, so the caller can still refuse (a weak password, say) without wasting it."""
+    user_part, _, secret = token.partition(".")
+    well_formed = user_part.isascii() and user_part.isdigit() and len(user_part) <= 18 and bool(secret)
+    user_id = int(user_part) if well_formed else 0
+    row = None
+    if well_formed:
+        row = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user_id,
+                                                       VerificationCode.purpose == purpose))
+    offered = _link_digest(user_id, purpose, secret)  # always computed, so a missing row takes as long
+    if row is None or not secrets.compare_digest(row.code_hash, offered):
+        raise CodeError("invalid")
+    if row.expires_at < utcnow():
+        db.delete(row)
+        raise CodeError("expired")
+    user = db.get(User, row.user_id)
+    if user is None:
+        raise CodeError("invalid")
+    return user, row
 
 
 def verify(db: Session, user: User, purpose: str, code: str) -> VerificationCode:
@@ -85,3 +134,11 @@ def burn() -> None:
 def discard(db: Session, user: User, purpose: str) -> None:
     """Drop the live code, e.g. when its email couldn't be sent or the address was changed another way."""
     db.execute(delete(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.purpose == purpose))
+
+
+def cancel_invite(db: Session, user: User) -> None:
+    """Their password was set another way (by an admin, or a reset), or their address changed: an invite link
+    already emailed must stop working, and they no longer show as invited."""
+    discard(db, user, INVITE)
+    user.invite_sent_at = None
+    user.invite_failed = False

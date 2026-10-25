@@ -119,6 +119,9 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "call_tallies", "after_hours", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "returned_at", "DATETIME")
         _ensure_column(conn, "knowledge_sources", "is_reading", "BOOLEAN NOT NULL DEFAULT 0")
+        # Invites by email.
+        _ensure_column(conn, "users", "invite_sent_at", "DATETIME")
+        _ensure_column(conn, "users", "invite_failed", "BOOLEAN NOT NULL DEFAULT 0")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

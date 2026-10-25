@@ -13,11 +13,13 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import Tenant, User, UserRole
+from backend.routers import invites
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
 from backend.services import audit_service, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
+from backend.services.verification_codes import Cooldown
 
 
 def _audit(db: Session, action: str, actor: User, target: User, request: Request, **details) -> None:
@@ -45,6 +47,26 @@ def _revoke_sessions(db: Session, user: User) -> None:
     revoke_all_sessions(db, user)
 
 
+def _placement(db: Session, actor: User, role: UserRole, tenant_id: int | None) -> int | None:
+    """Whether `actor` may add someone with `role`, and to which organisation (returned). The same rules whether
+    they set a password or send an invite: an admin adds only to their own organisation and never a super
+    admin; a super admin names an active organisation for every role but super admin."""
+    if not _is_super(actor):
+        if role == UserRole.super_admin:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins cannot create super-admins")
+        if tenant_id is not None and tenant_id != actor.tenant_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins can only add users to their own organisation")
+        tenant_id = actor.tenant_id
+
+    if role == UserRole.super_admin and tenant_id is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Super-admins cannot belong to a tenant")
+    if role != UserRole.super_admin:
+        tenant = db.get(Tenant, tenant_id) if tenant_id is not None else None
+        if tenant is None or not tenant.is_active:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "An active tenant_id is required for this role")
+    return tenant_id
+
+
 @router.get("", response_model=list[UserOut])
 def list_users(
     tenant_id: int | None = None,
@@ -60,27 +82,20 @@ def list_users(
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def create_user(
-    body: UserCreate, request: Request,
+    body: UserCreate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
 ):
-    tenant_id = body.tenant_id
-    if not _is_super(actor):
-        if body.role == UserRole.super_admin:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins cannot create super-admins")
-        if tenant_id is not None and tenant_id != actor.tenant_id:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins can only add users to their own organisation")
-        tenant_id = actor.tenant_id
-
-    if body.role == UserRole.super_admin and tenant_id is not None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Super-admins cannot belong to a tenant")
-    if body.role != UserRole.super_admin:
-        tenant = db.get(Tenant, tenant_id) if tenant_id is not None else None
-        if tenant is None or not tenant.is_active:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "An active tenant_id is required for this role")
-
-    require_strong_password(db, body.password)
+    """With a password set now, or with `invite`: they're emailed a link to choose their own."""
+    tenant_id = _placement(db, actor, body.role, body.tenant_id)
+    if body.invite:
+        if not invites.available(db):
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
+        hashed_password = invites.unusable_password()
+    else:
+        require_strong_password(db, body.password)
+        hashed_password = hash_password(body.password)
     user = User(
-        email=body.email, hashed_password=hash_password(body.password), full_name=body.full_name,
+        email=body.email, hashed_password=hashed_password, full_name=body.full_name,
         role=body.role, tenant_id=tenant_id, phone=body.phone,
     )
     db.add(user)
@@ -90,9 +105,34 @@ def create_user(
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
     _audit(db, "user.created", actor, user, request, role=user.role.value)
+    if body.invite:
+        invites.send(db, background, user)  # a brand-new person has no earlier link, so no cooldown
+        _audit(db, "user.invited", actor, user, request, role=user.role.value)
     db.commit()
     db.refresh(user)
     return user
+
+
+@router.post("/{user_id}/invite", response_model=UserOut, status_code=status.HTTP_202_ACCEPTED)
+def resend_invite(
+    user_id: int, request: Request, background: BackgroundTasks,
+    db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
+):
+    """Email a pending (or undelivered) invite again, with a new link: the earlier one stops working."""
+    target = _get_user_in_scope(db, actor, user_id)
+    _placement(db, actor, target.role, target.tenant_id)
+    if target.invite_status is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, invites.ALREADY_SET)
+    if not invites.available(db):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
+    try:
+        invites.send(db, background, target)
+    except Cooldown:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, invites.WAIT) from None
+    _audit(db, "user.invite_resent", actor, target, request)
+    db.commit()
+    db.refresh(target)
+    return target
 
 
 @router.get("/{user_id}", response_model=UserOut)
@@ -139,9 +179,11 @@ def update_user(
         # Their sign-in address moved: sign them out everywhere, and drop any address change they had pending.
         verification_codes.discard(db, target, verification_codes.EMAIL_CHANGE)
         verification_codes.discard(db, target, verification_codes.PASSWORD_RESET)  # it went to the old address
+        verification_codes.cancel_invite(db, target)  # so did an invite link
         _revoke_sessions(db, target)
     if changes.get("password") is not None:
         target.hashed_password = hash_password(changes["password"])
+        verification_codes.cancel_invite(db, target)  # an invite link still out would overwrite it
         _revoke_sessions(db, target)
         _audit(db, "user.password_reset", actor, target, request)
     if changes.get("is_active") is not None and changes["is_active"] != target.is_active:

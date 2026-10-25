@@ -33,6 +33,10 @@ class User(Base):
     session_version: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_login_at: Mapped[datetime | None]
+    # An emailed link to choose their own password: when the latest went out (None once it's accepted or
+    # cancelled), and whether that email couldn't be sent.
+    invite_sent_at: Mapped[datetime | None]
+    invite_failed: Mapped[bool] = mapped_column(default=False)
 
     tenant: Mapped[Tenant | None] = relationship()
     # Second sign-in steps (an authenticator app today). Load with selectinload when listing users.
@@ -41,3 +45,11 @@ class User(Base):
     @property
     def two_step_enabled(self) -> bool:
         return any(f.confirmed_at is not None for f in self.factors)
+
+    @property
+    def invite_status(self) -> str | None:
+        """"pending": invited and not yet accepted. "failed": the latest invite email couldn't be sent.
+        None: never invited, or the invite was accepted or cancelled."""
+        if self.invite_sent_at is None:
+            return None
+        return "failed" if self.invite_failed else "pending"
