@@ -158,6 +158,19 @@ describe("ByOrganisation", () => {
     expect(links[0]).toHaveAttribute("href", "/organisations/8");
   });
 
+  it("shows today's strip only when the chosen date is today", () => {
+    const board = [row(7, "Acme Corp", { hours_set: true, hours_today: [["09:00", "18:00"]] })];
+    const one = { organisations: [{ tenant_id: 7, totals: totals(2) }], granularity: "hour" as const, days: 1 };
+    const { unmount } = renderPage(<ByOrganisation stats={makeStats({ ...one, includes_today: false })} board={board} />);
+    expect(screen.queryByRole("columnheader", { name: /00–24/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Open 09:00 to 18:00/ })).not.toBeInTheDocument();
+    unmount();
+
+    renderPage(<ByOrganisation stats={makeStats({ ...one, includes_today: true })} board={board} />);
+    expect(screen.getByRole("columnheader", { name: "Today, 00–24" })).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: /Open 09:00 to 18:00/ }).length).toBeGreaterThan(0);
+  });
+
   it("stacks each organisation on phones, so nothing scrolls sideways", () => {
     const stats = makeStats({
       organisations: [{ tenant_id: 8, totals: totals(9) }, { tenant_id: 7, totals: totals(5) }],

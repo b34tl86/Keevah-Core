@@ -14,7 +14,8 @@ export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow
   const { search } = useLocation();
   const rows = new Map(board.map((r) => [r.id, r]));
   const most = Math.max(1, ...stats.organisations.map((o) => o.totals.seconds));
-  const day = stats.granularity === "hour";
+  // The strip is today's (the board's hours and calls), so it shows only when the chosen date is today.
+  const day = stats.granularity === "hour" && stats.includes_today;
   return (
     <section aria-labelledby="by-org-title" className="min-w-0 space-y-3">
       <h2 id="by-org-title" className="text-xl font-semibold tracking-[-0.01em]">
@@ -58,7 +59,7 @@ export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow
               <TableHead scope="col">Local time</TableHead>
               {day && (
                 <TableHead scope="col" className="min-w-36">
-                  Day, 00–24
+                  Today, 00–24
                 </TableHead>
               )}
               <TableHead scope="col" className="text-right">Calls</TableHead>
