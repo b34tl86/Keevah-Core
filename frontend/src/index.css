@@ -56,6 +56,15 @@
   --board-rule: #e6e8e3;
   --wayfinding: #f2b705;
   --strip-open: #a9d8bc; /* opening hours on a 24-hour strip */
+  /* Chart series, one per organisation in a fixed order (validated: dataviz palette, light surface). */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
 
   --tone-success-bg: #e2f2e9;
   --tone-success-fg: #146c43;
@@ -110,6 +119,14 @@
   --board-rule: #262c33;
   --wayfinding: #f2b705;
   --strip-open: #2f6b4b;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #008300;
+  --series-7: #9085e9;
+  --series-8: #e66767;
 
   --tone-success-bg: #10291d;
   --tone-success-fg: #74d6a3;
