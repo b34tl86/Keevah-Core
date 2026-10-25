@@ -12,6 +12,10 @@ import { NoteForm } from "./NoteForm";
 import { StateLine } from "./StateLine";
 import { KnowledgeSection } from "./KnowledgeSection";
 
+/** What is announced after a save; a note that was stored but couldn't be prepared for calls says so. */
+const savedText = (note: KnowledgeNote, name: string) =>
+  note.status === "failed" ? `Note saved, but ${name} can't use it yet. Save it again to retry.` : "Note saved.";
+
 /** An open "Add a note" form; answering a caller's question carries the question. */
 export interface NoteDraft {
   question: KnowledgeQuestion | null;
@@ -61,8 +65,8 @@ export function Notes({
     mutationFn: ({ text, questionId }: { text: string; questionId?: number }) => knowledgeApi.addNote(scope, text, questionId),
     // Errors are shown where the action happened; no toast as well.
     meta: { handlesErrors: true },
-    onSuccess: async () => {
-      setAnnouncement("Note saved.");
+    onSuccess: async (saved) => {
+      setAnnouncement(savedText(saved, name));
       await refresh();
       focusNext.current = "add";
       onClose();
@@ -73,8 +77,8 @@ export function Notes({
     mutationFn: ({ note, text }: { note: KnowledgeNote; text: string }) => knowledgeApi.editNote(scope, note.id, text),
     // Errors are shown where the action happened; no toast as well.
     meta: { handlesErrors: true },
-    onSuccess: async (_data, { note }) => {
-      setAnnouncement("Note saved.");
+    onSuccess: async (saved, { note }) => {
+      setAnnouncement(savedText(saved, name));
       await refresh();
       focusNext.current = note.id;
       setEditing(null);
@@ -174,7 +178,7 @@ export function Notes({
                         <p id={textId} className="max-w-prose whitespace-pre-line [overflow-wrap:anywhere]">
                           {note.text}
                         </p>
-                        {note.status !== "ready" && <StateLine item={note} />}
+                        {note.status !== "ready" && <StateLine item={note.status === "failed" ? { ...note, status_detail: "Not in use yet · save it again to retry" } : note} />}
                         <p className="text-xs text-muted-foreground tabular-nums">
                           {[note.added_by_name, formatDate(note.created_at)].filter(Boolean).join(" · ")}
                         </p>
