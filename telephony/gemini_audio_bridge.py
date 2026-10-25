@@ -126,7 +126,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
         if sales_department:
             fallback = f"put them through to {sales_department}"
         elif press_zero:
-            fallback = "put them through to a colleague"
+            fallback = "put them through to a colleague: tell them they can press 0"
         else:
             fallback = "take a message"
         lookup = (
