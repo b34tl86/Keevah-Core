@@ -22,6 +22,7 @@ from backend.routers import (
     users,
     voices,
 )
+from backend.services import call_tally
 from backend.services.retention import purge_periodically
 from backend.spa import register_spa
 
@@ -30,6 +31,8 @@ from backend.spa import register_spa
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     run_migrations(engine)
+    with SessionLocal() as db:
+        call_tally.backfill(db)
     purge = asyncio.create_task(purge_periodically(SessionLocal))  # data retention, hourly
     yield
     purge.cancel()
