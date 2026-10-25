@@ -135,6 +135,31 @@ function EditableOrganisation({ form, tenant }: { form: UseFormReturn<SettingsVa
           </Field>
         )}
       />
+
+      <Controller
+        control={control}
+        name="show_server_status"
+        render={({ field }) => (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="org-server-status"
+              ref={field.ref}
+              name={field.name}
+              checked={field.value}
+              onBlur={field.onBlur}
+              aria-describedby="org-server-status-description"
+              onCheckedChange={(checked) => field.onChange(checked === true)}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="org-server-status">Show server status on this organisation's dashboard</FieldLabel>
+              <FieldDescription id="org-server-status-description">
+                Its admins and viewers see whether calls are being answered and their own problems, never other
+                organisations' or the server's details.
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+        )}
+      />
     </FieldGroup>
   );
 }

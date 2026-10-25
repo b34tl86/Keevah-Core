@@ -639,7 +639,7 @@
       },
       "body": {
         "displayName": "Body",
-        "purpose": "Descriptions, remarks, table cells, the platform strip."
+        "purpose": "Descriptions, remarks, table cells, the server status panel."
       },
       "label": {
         "displayName": "Label",
@@ -732,7 +732,7 @@
       "kind": "nav",
       "refersTo": "nav-item-active",
       "description": "Charcoal sign-panel rail; the active item carries the 3px signage-yellow location bar.",
-      "html": "<nav class=\"ds-nav\"><p class=\"ds-nav-label\">Reception</p><a class=\"ds-nav-item is-active\" href=\"#\">All organisations</a><a class=\"ds-nav-item\" href=\"#\">Call logs</a><p class=\"ds-nav-label\">Manage</p><a class=\"ds-nav-item\" href=\"#\">Settings</a></nav>",
+      "html": "<nav class=\"ds-nav\"><p class=\"ds-nav-label\">Reception</p><a class=\"ds-nav-item is-active\" href=\"#\">Group dashboard</a><a class=\"ds-nav-item\" href=\"#\">Call logs</a><p class=\"ds-nav-label\">Manage</p><a class=\"ds-nav-item\" href=\"#\">Settings</a></nav>",
       "css": ".ds-nav{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;width:232px;padding:8px;background:var(--sidebar,#262b33);display:grid;gap:2px}.ds-nav-label{margin:12px 8px 6px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--sidebar-muted-foreground,#aeb6bf)}.ds-nav-item{display:block;padding:8px;border-radius:4.8px;font-size:14px;color:var(--sidebar-foreground,#e6e9ec);text-decoration:none;transition:background .15s}.ds-nav-item:hover{background:var(--sidebar-accent,#323944);color:#fff}.ds-nav-item:focus-visible{outline:none;box-shadow:0 0 0 2px var(--sidebar-ring,#f2b705)}.ds-nav-item.is-active{background:var(--sidebar-accent,#323944);color:#fff;font-weight:600;box-shadow:inset 3px 0 0 var(--wayfinding,#f2b705)}"
     },
     {
@@ -766,6 +766,14 @@
       "description": "Name over receptionist · voice · city; a leading dot flags trouble.",
       "html": "<div class=\"ds-plate\"><a href=\"#\"><span class=\"warn\" aria-hidden=\"true\"></span>Credo Novus</a><p>Sarah · Aoede voice · Dubai</p></div>",
       "css": ".ds-plate{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;min-width:0}.ds-plate a{display:block;font-size:16px;font-weight:600;color:var(--foreground,#16191d);text-decoration:none;text-underline-offset:.2em}.ds-plate a:hover{text-decoration:underline}.ds-plate a:focus-visible{outline:2px solid var(--ring,#262b33);outline-offset:2px;border-radius:4px}.ds-plate .warn{display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;vertical-align:middle;background:var(--tone-warning-fg,#84480a)}.ds-plate p{margin:0;font-size:12px;color:var(--muted-foreground,#565d66)}"
+    },
+    {
+      "name": "Headline Tile",
+      "kind": "card",
+      "refersTo": "board-row",
+      "description": "Dashboard only: a label, the figure, and a plain change line; one row of six.",
+      "html": "<div class=\"ds-tile\" role=\"group\" aria-labelledby=\"ds-tile-l\"><p id=\"ds-tile-l\">Calls received</p><p class=\"fig\">1,284</p><p class=\"chg\">↑ 18% on the 24 days before</p></div>",
+      "css": ".ds-tile{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;padding:12px 16px;border:1px solid var(--border,#dcdfd8);border-radius:4.8px;background:var(--card,#fff)}.ds-tile p{margin:0;font-size:14px;color:var(--muted-foreground,#565d66)}.ds-tile .fig{margin-top:4px;font-size:28px;line-height:1.25;font-weight:600;letter-spacing:-0.02em;color:var(--foreground,#16191d);font-variant-numeric:tabular-nums}.ds-tile .chg{margin-top:2px;font-size:12px;font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Duration Bar",
@@ -836,7 +844,7 @@
       "**Do** collapse board rows into stacked items below 768px so nothing scrolls sideways at 390px."
     ],
     "donts": [
-      "**Don't** build the admin-template pattern of a row of stat tiles over a card grid; today's figures go in a sentence or on the board row.",
+      "**Don't** build the admin-template pattern of a row of stat tiles over a card grid anywhere but the dashboard; elsewhere figures go in a sentence or on the board row. The dashboard's one row of headline tiles is the exception, built as in Dashboard.",
       "**Don't** turn the board into an airport costume: no black flap cells, no LED or dot-matrix type, no split-flap animation.",
       "**Don't** make the dark theme a black \"hacker\" console; keep panels and rows on the slate ground.",
       "**Don't** add a second display face or use monospace for anything but identifiers.",

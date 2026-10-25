@@ -207,7 +207,7 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 - **Departure Ink** (ink): body text, row names, figures, call ticks on the day strip.
 - **Board Row White** (board-row): rows, lists, the top bar and contained surfaces.
 - **Board Rule** (board-rule): the hairline between rows and list items.
-- **Hairline Grey** (hairline): container borders, the platform strip's top and bottom rules, day-strip hour marks.
+- **Hairline Grey** (hairline): container borders, the server status panel's cell rules, day-strip hour marks.
 - **Quiet Fill** (quiet-fill): row hover, the empty day strip, neutral tone pills.
 - **Quiet Ink** (quiet-ink): secondary lines (receptionist · voice · city, remarks, descriptions).
 - **Field Stroke** (field-stroke): input borders and the scrollbar thumb.
@@ -227,11 +227,11 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 **Character:** A humanist signage sans with open apertures that stays legible small and calm large, set in weights 400 to 700 and tabular figures, so a column of times and counts reads like a departures board.
 
 ### Hierarchy
-- **Display** (600, 2rem, 1.25, -0.02em): the page title, one per page ("All organisations", an organisation's name on its page). Balanced wrapping.
-- **Headline** (600, 1.25rem, -0.01em): section titles inside a page ("Needs attention", "Live calls", "Recent calls") and the calls-today figure on a board row.
+- **Display** (600, 2rem, 1.25, -0.02em): the page title, one per page ("Group dashboard", an organisation's name on its page). Balanced wrapping.
+- **Headline** (600, 1.25rem, -0.01em): section titles inside a page ("Calls per day", "Live calls", "By organisation", "Recent calls") and the calls figure on a board row.
 - **Title** (600, 1rem): the organisation name in an identity plate, list-item names.
 - **Figure** (600, 1.125rem, tabular): local clocks on the board.
-- **Body** (400, 0.875rem, 1.43): descriptions, remarks, table cells, the platform strip. Descriptions cap at 65ch.
+- **Body** (400, 0.875rem, 1.43): descriptions, remarks, table cells, the server status panel. Descriptions cap at 65ch.
 - **Label** (600, 0.75rem, 0.06em, uppercase): table column labels on the board head, sidebar and Settings group labels. Nowhere else.
 - **Caption** (400, 0.75rem): the identity plate's second line, time-zone abbreviations, "last 23:04".
 
@@ -244,9 +244,7 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 
 A collapsible sidebar rail (collapses to icons, Ctrl/⌘ B) beside a 56px sticky top bar holding the sidebar toggle, the organisation in context, the user's own day and clock, the theme switch and the account menu. Content sits in a centred column capped at 80rem, padded 16px on phones, 24px from 640px and 32px from 1024px (24px top on phones, 32px from 1024px). Sections stack on a 24px rhythm.
 
-The board is a two-column grid from 1280px: the organisations board takes the remaining width and a 20rem "Needs attention" column sits on the right; below 1280px the column drops under the board. From 768px the board is a table (Organisation, Local time, Status, Today 00–24 at about a quarter of the width, Calls today right-aligned); below 768px each organisation becomes a stacked list item with the same parts, so nothing scrolls sideways at 390px.
-
-A platform strip runs above the board between two hairlines: a row of dot-plus-label health checks with "System health →" at the far end.
+The dashboard is one page for the group and for each organisation. Top to bottom: the page header with the dates (quick choices and a calendar) on the right; the organisation band (one organisation only); the server status panel (when shown); one row of headline tiles (six across from 1280px, three from 768px, two on phones); then two rows split 1.6 : 1 from 1280px: the calls chart beside Live calls, and the By organisation table (group) or Recent calls (one organisation) beside How calls ended. Below 1280px each row stacks. From 768px By organisation is a board table (Organisation, Status, Local time, Day 00–24 for a single date, Calls, Handled, Hung up, Minutes, Avg call, Live, Last call); below 768px each organisation becomes a stacked list item, so nothing scrolls sideways at 390px.
 
 Settings is one area with a 13.5rem left rail and a 40px gap from 1024px, grouped as Organisation, Platform and You; the rail is sticky. Below 1024px the rail becomes a single native select with option groups.
 
@@ -307,6 +305,9 @@ The same identity on every screen: the organisation name (Title on the board, Di
 ### Day Strip
 An organisation's day as a fixed 24-hour strip, 16px tall at 3px radius, on Quiet Fill: hairline marks at 06, 12 and 18; opening hours as Open-Hours Green spans; each call as a 2px ink tick; now as a 5px signage-yellow bar edged in ink. The organisation page adds a 00 / 06 / 12 / 18 / 24 scale beneath; the board keeps it bare. It carries a text alternative ("Open 09:00 to 18:00; 5 calls today").
 
+### Dashboard
+The one place figures stand alone. **Headline tiles** are a single row of six hairline cards (4.8px radius, Board Row White, 16px by 12px): a Body label in Quiet Ink, the figure at 1.75rem semibold tabular, an optional Caption note, and a change line in Caption ("↑ 18% on the 24 days before", "↓ 5% on yesterday by this time"). The change line is text, never a green or red badge, and is left out when there was nothing to compare with. "On the line now" turns Open-Hours Green only while a call is live. **Charts** are hand-drawn SVG on a hairline card: stacked bars, one series per organisation in the fixed order `--series-1` to `--series-7` (by organisation id, so an organisation keeps its colour), the smallest beyond seven folding into "Other" (`--series-8`); recessive grid and axis in Hairline Grey and Quiet Ink; a legend for two or more series; a tooltip on hover and focus; and "Show as a table" for the same numbers. The series colours are validated for colour-blind separation in both themes; they never stand for a state. How calls ended uses square-ended bars in ink at 70% on Quiet Fill.
+
 ### Duration Bar
 A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, filled in ink at 45% (80% when the call hit the maximum), beside the tabular duration. The bar hides below 640px.
 
@@ -332,7 +333,7 @@ The board's one motion. When a value on the board changes (a clock minute, a sta
 - **Do** collapse board rows into stacked items below 768px so nothing scrolls sideways at 390px.
 
 ### Don't:
-- **Don't** build the admin-template pattern of a row of stat tiles over a card grid; today's figures go in a sentence or on the board row.
+- **Don't** build the admin-template pattern of a row of stat tiles over a card grid anywhere but the dashboard; elsewhere figures go in a sentence or on the board row. The dashboard's one row of headline tiles is the exception, built as in Dashboard above.
 - **Don't** turn the board into an airport costume: no black flap cells, no LED or dot-matrix type, no split-flap animation.
 - **Don't** make the dark theme a black "hacker" console; keep panels and rows on the slate ground.
 - **Don't** add a second display face or use monospace for anything but identifiers.

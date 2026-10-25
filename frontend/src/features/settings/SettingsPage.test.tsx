@@ -91,6 +91,7 @@ describe("SettingsPage: which organisation", () => {
     expect(within(org).getByText("Contact a platform administrator to rename your organisation.")).toBeInTheDocument();
     expect(within(org).queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Organisation is active" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Show server status/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Organisations" })).not.toBeInTheDocument();
   });
 
@@ -228,7 +229,7 @@ describe("SettingsPage: saving", () => {
       email_trigger: "all",
       department_extensions: { billing: "1001", support: "1002" },
     });
-    for (const key of ["name", "subdomain", "is_active", "ami_password", "smtp_host", "smtp_password"])
+    for (const key of ["name", "subdomain", "is_active", "show_server_status", "ami_password", "smtp_host", "smtp_password"])
       expect(puts[0]).not.toHaveProperty(key);
   });
 
@@ -585,6 +586,31 @@ describe("SettingsPage: organisation status", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ is_active: false });
+  });
+});
+
+describe("SettingsPage: server status on the dashboard", () => {
+  it("the super admin can show server status on an organisation's dashboard", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const show = await screen.findByRole("checkbox", { name: "Show server status on this organisation's dashboard" });
+    expect(show).not.toBeChecked();
+    expect(show).toHaveAccessibleDescription(
+      "Its admins and viewers see whether calls are being answered and their own problems, never other organisations' or the server's details.",
+    );
+    await user.click(show);
+    expect(show).toBeChecked();
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ show_server_status: true });
+  });
+
+  it("shows the switch ticked when it is already on", async () => {
+    mockTenantApi({ tenant: makeTenant({ show_server_status: true }) });
+    renderSettings({ me: makeMe("super_admin") });
+    expect(await screen.findByRole("checkbox", { name: /Show server status/ })).toBeChecked();
   });
 });
 
