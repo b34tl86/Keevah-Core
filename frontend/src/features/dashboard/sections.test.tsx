@@ -157,4 +157,18 @@ describe("ByOrganisation", () => {
     expect(links.map((l) => l.textContent)).toEqual(["Wayne Trading", "Acme Corp"]);
     expect(links[0]).toHaveAttribute("href", "/organisations/8");
   });
+
+  it("stacks each organisation on phones, so nothing scrolls sideways", () => {
+    const stats = makeStats({
+      organisations: [{ tenant_id: 8, totals: totals(9) }, { tenant_id: 7, totals: totals(5) }],
+    });
+    renderPage(<ByOrganisation stats={stats} board={[row(7, "Acme Corp"), row(8, "Wayne Trading")]} />);
+    const list = screen.getByRole("list", { name: "By organisation" });
+    expect(list).toHaveClass("md:hidden");
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((li) => within(li).getByRole("link").textContent)).toEqual(["Wayne Trading", "Acme Corp"]);
+    expect(items[0]).toHaveTextContent("9 calls");
+    expect(items[0]).toHaveTextContent("9 min");
+    expect(screen.getByRole("table", { name: "By organisation" }).closest(".hidden")).toHaveClass("md:block");
+  });
 });
