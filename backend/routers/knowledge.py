@@ -63,6 +63,7 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 MAX_UPLOAD = 20 * 1024 * 1024
 LIMITS = {"document": 50, "link": 10, "note": 100}
 ASK_LIMIT = "10/minute"
+ASK_DEADLINE_SECONDS = 14  # the whole ask (question embed, search, answer): the page gives up at 15 s
 STALE_AFTER = timedelta(minutes=10)  # a read that has shown no progress for this long was lost (restart, crash)
 NOT_FOUND = "Not found."
 
@@ -336,10 +337,10 @@ def dismiss_question(question_id: int, request: Request, scope: Scope = Depends(
 @limiter.limit(ASK_LIMIT, key_func=lambda request: f"user:{getattr(request.state, 'user_id', 'anonymous')}")
 async def ask_keevah(request: Request, payload: AskIn, scope: Scope = Depends(get_scope)):
     try:
-        result = await ask.answer(
+        result = await asyncio.wait_for(ask.answer(
             scope.db, scope.tenant_id, payload.question, providers.question_embedder(),
-            providers.answerer(ai_models.get_models(scope.db).summary_model))
-    except TIMEOUTS:
+            providers.answerer(ai_models.get_models(scope.db).summary_model)), ASK_DEADLINE_SECONDS)
+    except TIMEOUTS:  # the deadline, or the embed's or the answer's own timeout
         log.warning("Ask Keevah timed out")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't get an answer: try again.") from None
     except Exception:
