@@ -215,6 +215,9 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Capability | Super-admin | Admin | Viewer |
 |---|:-:|:-:|:-:|
 | Create, rename or deactivate organisations | ✓ | | |
+| Dashboard for any dates: calls, minutes, outcomes, live calls | ✓ (the group, or any organisation) | ✓ (own) | ✓ (own) |
+| Server status on the dashboard | ✓ (whole platform, with details) | when switched on (own, plain states) | when switched on (own, plain states) |
+| Show server status on an organisation's dashboard | ✓ | | |
 | Manage users in an organisation | ✓ (any) | ✓ (own) | |
 | Reception settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
 | View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
@@ -223,6 +226,19 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Platform settings: organisations, email server, AI models, sign-in security; System health | ✓ | | |
 | My account: own name, phone, email, password, two-step sign-in, signed-in devices, recent activity | ✓ | ✓ | ✓ |
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | ✓ (own) | |
+
+### The dashboard
+
+The super admin's first screen is the **group dashboard**: every organisation for the chosen dates (Today, Yesterday, 7 days, 30 days, or any dates up to a year from the calendar). It shows:
+
+- six headline numbers: calls received, handled by the receptionist, hung up early, minutes on the phone, the average call (each compared with the same length of time before; today is compared with yesterday up to the same hour), and who is on the line now;
+- calls per hour for a single date, or per day for a range, stacked by organisation;
+- live calls, each with its organisation;
+- a table by organisation, busiest first;
+- how calls ended;
+- server status.
+
+Each organisation has the same dashboard for itself at `/organisations/<id>`, which is also its staff's home. It adds the organisation's band (local time, open or closed, today's 24-hour strip) and its recent calls, and leaves out the table and, unless the super admin switches it on, server status. Days and hours are each organisation's own, in its time zone. The numbers come from an hourly tally that is kept when data retention deletes old call records. The dates are in the address, so a bookmark or a shared link opens the same view.
 
 ## Security model
 

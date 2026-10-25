@@ -26,11 +26,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A new look** for the whole dashboard: a charcoal sign-panel sidebar with a yellow "you are here"
   bar, board-style tables with a near-black header strip, Fira Sans with tabular figures, light and
   dark themes (every text colour pair meets WCAG AA in both). The sign-in page carries the same panel.
-- **The board of every organisation** is the super admin's first screen: each organisation's local
-  time, open or closed (and when it reopens), today's calls on a 24-hour strip, calls and last call,
-  plus a platform strip and a "Needs attention" list linking to the fix. Changed values roll in
-  place. `GET /api/board` serves it. Each organisation also has its own page (`/organisations/<id>`),
-  which is client staff's home.
+- **The group dashboard** is the super admin's first screen, for any dates (Today, Yesterday, 7 days,
+  30 days, or a range from the calendar, kept in the address): calls received, handled, hung up early,
+  minutes on the phone and the average call, each compared with the time before; calls per hour or per
+  day stacked by organisation; live calls with their organisation; a table by organisation (local
+  time, open or closed, today's 24-hour strip, calls, minutes, last call); how calls ended; and
+  server status with what needs fixing. `GET /api/dashboard` and `GET /api/dashboard/status` serve
+  it. Each organisation has the same dashboard for itself (`/organisations/<id>`), which is client
+  staff's home, with its recent calls.
+- **Server status for an organisation's staff**, one switch per organisation (super admins: Settings →
+  Reception settings → Organisation). They see plain states only: whether calls are being answered
+  and their own AI and email problems, never addresses, ports, model names or other organisations.
+- **Call history that outlives retention:** an hourly tally per organisation feeds the dashboard, so
+  its numbers stay when old call records are deleted. Existing calls are counted once at start-up.
 - **One Settings area** with its own menu: pick any organisation, then its reception settings and
   its users; the platform's organisations, email server, AI models and sign-in security; and My
   account. Old addresses (`/tenants`, `/users`, `/settings?tenant_id=`) redirect.

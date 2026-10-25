@@ -163,6 +163,7 @@ export function makeSchema(isSuper: boolean) {
     name,
     subdomain,
     is_active: z.boolean(),
+    show_server_status: z.boolean(),
     pbx_host: z
       .string()
       .trim()
@@ -237,6 +238,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     name: tenant.name,
     subdomain: tenant.subdomain,
     is_active: tenant.is_active,
+    show_server_status: tenant.show_server_status,
     pbx_host: tenant.pbx_host,
     pbx_port: String(tenant.pbx_port),
     ami_username: tenant.ami_username,
@@ -273,7 +275,7 @@ export function departmentsDict(rows: DepartmentRow[]): Record<string, string> {
 }
 
 /**
- * The PUT body. Admins never send name/subdomain/is_active (the API answers 403), and a blank
+ * The PUT body. Admins never send name/subdomain/is_active/show_server_status (the API answers 403), and a blank
  * password means "keep the current one", so it's left out.
  */
 export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUpdate {
@@ -304,6 +306,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     body.name = values.name.trim();
     body.subdomain = values.subdomain.trim().toLowerCase();
     body.is_active = values.is_active;
+    body.show_server_status = values.show_server_status;
   }
   return body;
 }
@@ -330,11 +333,12 @@ const DIRECT_FIELDS = [
   "notification_email",
   "email_trigger",
 ] as const satisfies readonly SettingsPath[];
-const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active"]);
+const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status"]);
 const FIELD_LABELS: Record<string, string> = {
   name: "Organisation name",
   subdomain: "Subdomain",
   is_active: "Organisation is active",
+  show_server_status: "Show server status on this organisation's dashboard",
   pbx_host: "PBX host",
   pbx_port: "AMI port",
   ami_username: "AMI username",

@@ -29,6 +29,7 @@ read-only where useful).
 | Area | Setting | Scope | Status |
 |---|---|---|---|
 | Organisation | Name, subdomain, active | Per organisation (super admin) | Working |
+| Organisation | Show server status on its dashboard: its staff see plain states (calls answered, their own AI and email problems), never addresses, ports, model names or other organisations | Per organisation (super admin, Settings → Reception settings → Organisation) | Added |
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
@@ -67,8 +68,9 @@ read-only where useful).
 
 Navigation since the 2026-10-24 redesign:
 
-- **Reception:** All organisations (super admins: the board) or Overview (everyone else: their own
-  organisation's page), Call logs
+- **Reception:** Group dashboard (super admins: every organisation, server status and a table by
+  organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs.
+  A super admin opens one organisation's dashboard at `/organisations/<id>`.
 - **Manage:** Settings, Audit log, System health (super admins)
 - **User menu:** My account, Sign out
 
@@ -88,14 +90,15 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | Capability | Super admin | Admin | Viewer |
 |---|:-:|:-:|:-:|
 | Dashboard, call logs, live calls | all orgs | own org | own org |
+| Server status on the dashboard | whole platform, with details | own org's plain states, when switched on | same as admin |
 | Export call logs (audited) | ✓ | own org | |
 | Users: add, edit, deactivate, reset passwords (audited) | ✓ (any) | own org, never super admins | |
 | Change own role or active state | | | |
 | Change own password | My account (needs current password) | same | same |
 | Change own name, phone, email; two-step sign-in; devices; activity | My account (email and two-step changes need the password) | same | same |
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
-| Reception settings, including call handling | any org | own org (not name/subdomain/active) | |
-| Organisations: create, deactivate | ✓ | | |
+| Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
+| Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Audit log | all events | own org's events only | |
 | Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
@@ -156,6 +159,21 @@ Dashboard:
 - Settings sections `HoursSection` and `RetentionSection`, plus the receptionist name field.
 - `components/ui/native-select.tsx`.
 - `lib/format.ts` shows every time in the organisation's zone.
+
+### Third round (2026-10-25): the group dashboard
+
+Backend:
+- `backend/models/call_tally.py` and `backend/services/call_tally.py`: `call_tallies`, one row per organisation, local date and hour. Each call is counted when its record arrives; existing calls are counted once at start-up. Retention doesn't touch it, so the dashboard's history outlives deleted call records.
+- `backend/services/dashboard_stats.py`: the numbers for any dates (quick choices or 1 to 366 days), in each organisation's own days and hours, compared with the same length of time before (today: with yesterday up to the same hour).
+- `backend/services/dashboard_status.py`: the server status panel. The whole platform for super admins; for an organisation with the switch on, plain states only. The phone-exchange check runs at most once a minute.
+- `backend/routers/dashboard.py`: `GET /api/dashboard` (the group or one organisation for super admins; always their own for everyone else) and `GET /api/dashboard/status`.
+- `tenants.show_server_status`, added to existing databases at start-up.
+
+Dashboard:
+- `features/dashboard/DashboardPage.tsx`: one page for the group and each organisation, replacing the board (`features/board/BoardPage.tsx`).
+- The dates live in the address (`?range=7d`, `?from=2026-10-01&to=2026-10-24`), with `period.ts` and `DateRangePicker.tsx`.
+- `HeadlineNumbers`, `CallsChart`, `CallOutcomes`, `ByOrganisation` and `ServerStatusPanel`; `LiveCalls`, `RecentCalls` and `OrganisationBand` moved into their own files.
+- The switch is in `features/settings/OrganisationSection.tsx`.
 
 ## 6. Verification
 
