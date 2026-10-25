@@ -179,7 +179,7 @@ def update_user(
         # Their sign-in address moved: sign them out everywhere, and drop any address change they had pending.
         verification_codes.discard(db, target, verification_codes.EMAIL_CHANGE)
         verification_codes.discard(db, target, verification_codes.PASSWORD_RESET)  # it went to the old address
-        verification_codes.cancel_invite(db, target)  # so did an invite link
+        verification_codes.readdress_invite(db, target)  # so did an invite link: it's sent again from here
         _revoke_sessions(db, target)
     if changes.get("password") is not None:
         target.hashed_password = hash_password(changes["password"])

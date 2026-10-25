@@ -27,11 +27,15 @@ _YOURS = {
     "auth.recovery_code_used": "Signed in with a recovery code",
     "auth.session_revoked": "A device was signed out",
     "auth.sessions_revoked": "Other devices were signed out",
+    "user.invite_accepted": "Password set from your invite",
 }
 _BY_ADMIN = {
     "user.updated": "An administrator changed your details",
     "user.password_reset": "An administrator reset your password",
     "user.two_step_reset": "An administrator reset your two-step sign-in",
+    "user.invited": "An administrator invited you",
+    "user.invite_resent": "An administrator sent your invite again",
+    "user.invite_failed": "Your invite email couldn't be sent",  # recorded by the server, not an administrator
 }
 MAX_LIMIT = 50
 

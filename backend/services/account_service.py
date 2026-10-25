@@ -108,7 +108,7 @@ def _apply_email(db: Session, request: Request, response: Response, user: User, 
     old_email = user.email
     user.email = new_email
     verification_codes.discard(db, user, verification_codes.PASSWORD_RESET)  # it went to the old address
-    verification_codes.cancel_invite(db, user)  # so did any invite link
+    verification_codes.readdress_invite(db, user)  # so did any invite link
     audit_service.record(db, "auth.email_changed", actor=user, request=request, target_type="user",
                          target_id=user.id, details={"from": old_email, "to": new_email})
     sign_in.renew_this_device(db, request, response, user)
