@@ -1,4 +1,6 @@
 import { useId } from "react";
+import { useNow } from "@/hooks/use-now";
+import { minutesInZone } from "@/lib/format";
 import type { Bucket, Stats } from "./api";
 import { count, hoursAndMinutes, minutesSeconds, wholeMinutes } from "./figures";
 import { Sparkline } from "./Sparkline";
@@ -16,6 +18,17 @@ function changeLine(ratio: number | null, versus: string): string | undefined {
   return `${ratio > 0 ? "↑" : "↓"} ${Math.round(Math.abs(ratio) * 100)}% on ${versus}`;
 }
 
+/**
+ * The buckets that have happened. A single date always comes back as 24 hours; when that date is today, the
+ * hours still to come aren't "no calls", so the trend stops at the current local hour (the latest among
+ * `zones`, each organisation being on its own clock).
+ */
+function bucketsSoFar(stats: Stats, zones: string[], now: number): Bucket[] {
+  if (stats.granularity !== "hour" || !stats.includes_today || !zones.length) return stats.buckets;
+  const hour = Math.max(...zones.map((zone) => Math.floor(minutesInZone(zone, now) / 60)));
+  return stats.buckets.filter((b) => b.index <= hour);
+}
+
 /** Each tile's trend, one point per chart bucket (the same buckets the calls chart draws). */
 function trends(buckets: Bucket[]) {
   const calls = buckets.map((b) => Object.values(b.counts).reduce((sum, n) => sum + n, 0));
@@ -30,13 +43,15 @@ function trends(buckets: Bucket[]) {
 
 /**
  * The five numbers at the top of the dashboard, for the chosen dates, each with its trend across the chart's
- * hours or days. Who is on the line now is in Live calls.
+ * hours or days. `zones` are the time zones in view (the organisation's, or every organisation's in the
+ * group), so today's trends end at the current hour. Who is on the line now is in Live calls.
  */
-export function HeadlineNumbers({ stats }: { stats: Stats }) {
+export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: string[] }) {
+  const now = useNow();
   const { totals, change } = stats;
   const versus = comparedWith(stats);
   const minutes = wholeMinutes(totals.seconds);
-  const trend = trends(stats.buckets);
+  const trend = trends(bucketsSoFar(stats, zones, now));
   const by = stats.granularity === "hour" ? "by hour" : "by day";
   return (
     <section aria-label="Headline numbers" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">

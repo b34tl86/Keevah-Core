@@ -94,6 +94,11 @@ export function DashboardPage() {
   const row = group ? undefined : data?.board.find((r) => r.id === tenantId);
   const liveCount = live.status === "live" ? calls.length : (data?.live_calls ?? 0);
   const organisations = useMemo(() => (data?.board ?? []).map((r) => ({ id: r.id, name: r.name })), [data?.board]);
+  // Today's tile trends stop at the current hour on these clocks: the organisation's, or every one in the group.
+  const zones = useMemo(
+    () => (group ? (data?.board ?? []).map((r) => r.time_zone) : row ? [row.time_zone] : []),
+    [group, data?.board, row],
+  );
   const organisationNames = useMemo(
     () => (group ? new Map(organisations.map((o) => [o.id, o.name])) : undefined),
     [group, organisations],
@@ -183,7 +188,7 @@ export function DashboardPage() {
       ) : (
         <>
           {data ? (
-            <HeadlineNumbers stats={data.stats} />
+            <HeadlineNumbers stats={data.stats} zones={zones} />
           ) : (
             // As tall as a row of tiles with their trends, so the page doesn't jump when the numbers arrive.
             !dashboard.isError && <Skeleton className="h-40 w-full" aria-hidden="true" />

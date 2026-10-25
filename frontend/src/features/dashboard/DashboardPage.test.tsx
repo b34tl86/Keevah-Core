@@ -229,6 +229,25 @@ describe("DashboardPage: one organisation", () => {
     expect(screen.getByRole("region", { name: "Server status" })).toHaveAttribute("id", "server-status");
   });
 
+  it("today's tile trends stop at the organisation's current hour", async () => {
+    const data = makeData();
+    data.stats.buckets = Array.from({ length: 24 }, (_, h) => ({
+      index: h, label: String(h).padStart(2, "0"), counts: { "7": 1 }, ...totals(1),
+    }));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-25T06:30:00Z")); // 10:30 in Dubai, Acme Corp's zone
+      withApi({ data });
+      renderRoutes(routes, { path: "/" });
+      const tiles = await screen.findByRole("region", { name: "Headline numbers" });
+      const lines = [...tiles.querySelectorAll("polyline")];
+      expect(lines).toHaveLength(5);
+      for (const line of lines) expect(line.getAttribute("points")!.split(" ")).toHaveLength(11);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the live calls card leads with the count", async () => {
     stream([
       { call_uuid: "u1", tenant_id: 7, caller_name: "Alice Wong", status: "in_progress" },

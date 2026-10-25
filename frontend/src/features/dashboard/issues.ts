@@ -13,6 +13,18 @@ interface Issue {
 
 export type CheckLike = Pick<StatusItem, "name" | "label" | "status"> & { detail: string | null };
 
+/**
+ * The telephony check when it is failing, so calls aren't being answered (callers go to the fallback
+ * extension); undefined while it answers. The pill, the alert strip and the server status panel all ask this.
+ */
+export function failingTelephony<T extends CheckLike>(checks: T[]): T | undefined {
+  return checks.find((c) => c.name === "telephony" && c.status === "error");
+}
+
+/** How many checks need a look: warnings and failures. */
+export const checksToLookAt = (checks: CheckLike[]) =>
+  checks.filter((c) => c.status === "warning" || c.status === "error").length;
+
 /** What needs fixing, failures first, each with a link to fix it. AI and email problems are listed per organisation. */
 export function issuesFrom(rows: BoardRow[], checks: CheckLike[] = []): Issue[] {
   const issues: Issue[] = [];
