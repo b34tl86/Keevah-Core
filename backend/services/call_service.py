@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from backend.models import CallLog, Disposition, Tenant, Transcript, User, UserRole
 from backend.schemas.call_log import CallLogIngest
 from backend.services import call_tally, local_time
+from backend.services.knowledge import questions as knowledge_questions
 
 
 @dataclass
@@ -103,10 +104,12 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         if existing is not None:
             return existing, False
 
-    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts"}))
+    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts", "unanswered_questions"}))
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     db.add(log)
     call_tally.record(db, db.get(Tenant, tenant_id), log)
+    for question in data.unanswered_questions:  # same transaction as the call; replays returned above
+        knowledge_questions.record(db, tenant_id, question, data.disposition.value)
     db.commit()
     db.refresh(log)
     return log, True

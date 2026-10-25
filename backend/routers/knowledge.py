@@ -227,7 +227,7 @@ def update_link(source_id: int, request: Request, background_tasks: BackgroundTa
     source = _source(scope, source_id, "link")
     _guard_not_reading(source)
     # A link with content keeps its status (and stays searchable) while it is re-read.
-    if source.read_at is None:
+    if source.status not in ("ready", "partial"):
         source.status, source.status_detail = "reading", None
     else:
         source.status_detail = "Updating…"

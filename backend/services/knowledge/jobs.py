@@ -1,6 +1,6 @@
 """Background work for documents and links. Each job opens its own session: the request's is long closed.
 
-A link that already has content (`read_at` set) is re-read without leaving `ready`/`partial`: its status
+A link that already has content (status `ready` or `partial`) is re-read without leaving `ready`/`partial`: its status
 stays, `is_reading` is true, and progress shows in `status_detail` ("Updating… 3 of about 6 pages"). If the
 re-read fails, the previous pages and chunks stay and the detail says so; `failed` is only for a first read.
 """
@@ -49,7 +49,7 @@ def _fail(db: Session, source_id: int, reason: str) -> None:
     source = db.get(KnowledgeSource, source_id)
     if source is None:
         return
-    if source.read_at is None:
+    if source.status not in ("ready", "partial"):
         source.status, source.status_detail = "failed", reason
     else:
         n = source.pages_read
@@ -83,7 +83,7 @@ async def _read_link(db: Session, source_id: int) -> None:
     source = db.get(KnowledgeSource, source_id)
     if source is None or not source.url:
         return
-    url, updating = source.url, source.read_at is not None
+    url, updating = source.url, source.status in ("ready", "partial")
     verb = "Updating" if updating else "Reading"
 
     def progress(read: int, discovered: int) -> None:

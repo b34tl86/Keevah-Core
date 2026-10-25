@@ -68,6 +68,7 @@ class Transferer(Protocol):
 class Backend(Protocol):
     async def post_live(self, update: dict) -> None: ...
     async def ingest(self, tenant_id: int, payload: dict) -> bool: ...
+    async def search_knowledge(self, tenant_id: int, question: str) -> list[dict]: ...
 
 
 @dataclass
@@ -166,6 +167,7 @@ class CallSession:
         self.callback_number: str | None = None
         self.transferred_to: str | None = None
         self.transfer_warm = False
+        self.unanswered: list[str] = []  # questions the knowledge base could not answer, for the admins' list
 
         self._end_reason: str | None = None
         self._outbuf = bytearray()
@@ -451,6 +453,7 @@ class CallSession:
             "request_warm_transfer": self._on_transfer,
             "leave_voicemail_note": self._on_voicemail,
             "end_call": self._on_end_call,
+            "search_knowledge": self._on_search_knowledge,
         }
         while True:
             call = await self.bridge.get_tool_call()
@@ -480,6 +483,20 @@ class CallSession:
         await self.bridge.send_tool_result(call, {"recorded": True})
         await self._live(caller_name=self.info.get("caller_name"), caller_company=self.info.get("caller_company"),
                          intent=self.info.get("intent"))
+        return False
+
+    async def _on_search_knowledge(self, call: ToolCall) -> bool:
+        question = _clean(call.args.get("question"), 200)
+        passages = await self.backend.search_knowledge(self.ctx.tenant_id, question) if question else []
+        if passages:
+            result = {"passages": passages, "guidance": "Answer in one or two sentences from these passages only."}
+        else:
+            if question and len(self.unanswered) < 20 and (not self.unanswered or self.unanswered[-1] != question):
+                self.unanswered.append(question)
+            result = {"passages": [], "guidance": (
+                "You don't have this information. Say so plainly. If it concerns sales, offer to put the caller "
+                "through to Sales (or take a message outside opening hours).")}
+        await self.bridge.send_tool_result(call, result)
         return False
 
     async def _on_voicemail(self, call: ToolCall) -> bool:
@@ -662,6 +679,7 @@ class CallSession:
             "voicemail_message": self.voicemail_message,
             "end_reason": (self._end_reason or "")[:40] or None,
             "transcripts": transcripts,
+            "unanswered_questions": self.unanswered[:20],
         }
         try:
             if not await self.backend.ingest(self.ctx.tenant_id, payload):

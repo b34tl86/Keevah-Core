@@ -40,6 +40,7 @@ class CallLogIngest(BaseModel):
     voicemail_message: LongText | None = None
     end_reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
     transcripts: Annotated[list[TranscriptEntry], Field(max_length=5000)] = Field(default_factory=list)
+    unanswered_questions: Annotated[list[ShortText], Field(max_length=20)] = Field(default_factory=list)
 
     @field_validator("call_uuid")
     @classmethod

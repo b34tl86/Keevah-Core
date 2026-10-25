@@ -665,3 +665,36 @@ async def test_summarize_call_skips_empty_transcript():
         pytest.fail("should not call the model without a transcript")
 
     assert await summarize_call(generate, [], {}) == (None, [])
+
+
+def test_search_tool_is_declared_only_with_knowledge():
+    names = lambda tools: [d["name"] for d in tools[0]["function_declarations"]]
+    assert "search_knowledge" not in names(build_tools({}))
+    assert "search_knowledge" not in names(build_tools({}, knowledge=False))
+    tools = build_tools({"sales": "1001"}, knowledge=True)
+    tool = next(d for d in tools[0]["function_declarations"] if d["name"] == "search_knowledge")
+    assert tool["description"] == (
+        "Look up the organisation's own information (products, services, prices, policies, hours). Tell the caller "
+        "you're checking first. Pass the question only, without the caller's name, numbers or references.")
+    assert tool["parameters"]["required"] == ["question"]
+    assert tool["parameters"]["properties"]["question"]["type"] == "string"
+    without = build_tools({"sales": "1001"})
+    assert [d for d in tools[0]["function_declarations"] if d["name"] != "search_knowledge"] == without[0]["function_declarations"]
+
+
+def test_instruction_without_knowledge_is_unchanged():
+    base = build_system_instruction("Be kind.", "Acme", {"sales": "1"}, press_zero=True)
+    assert build_system_instruction("Be kind.", "Acme", {"sales": "1"}, press_zero=True, knowledge=False,
+                                    sales_department="sales") == base
+    assert "search_knowledge" not in base
+
+
+def test_instruction_mentions_sales_department_or_a_colleague():
+    sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
+                                     sales_department="Sales")
+    assert "call `search_knowledge`" in sales and "Acme's products, services, prices, policies or opening times" in sales
+    assert "offer to put them through to Sales" in sales
+    colleague = build_system_instruction("P", "Acme", {"billing": "1"}, press_zero=True, knowledge=True)
+    assert "offer to put them through to a colleague" in colleague
+    message = build_system_instruction("P", "Acme", {}, press_zero=False, knowledge=True)
+    assert "offer to take a message" in message and "put them through" not in message.split("search_knowledge")[1]

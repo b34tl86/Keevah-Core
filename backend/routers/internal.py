@@ -6,6 +6,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -21,6 +22,8 @@ from backend.schemas.internal import LiveCallUpdate, TelephonyConfig
 from backend.services import ai_models
 from backend.services.call_service import ingest_call
 from backend.services.email_service import send_call_summary_job
+from backend.services.knowledge import providers
+from backend.services.knowledge.index import has_knowledge, search
 from backend.services.live_calls import registry
 
 
@@ -61,7 +64,20 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
         summary_fallback_model=models.summary_fallback_model,
+        has_knowledge=has_knowledge(db, tenant.id),
     )
+
+
+@router.get("/knowledge/{tenant_id}/search")
+@limiter.exempt
+async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", max_length=500),
+                           db: Session = Depends(get_db)):
+    _active_tenant(db, tenant_id)
+    if not q.strip():
+        return {"passages": []}
+    found = await search(db, tenant_id, q.strip(), providers.embedder())
+    return {"passages": [{"text": p.text, "source": p.source_title, "locator": p.locator, "kind": p.kind}
+                         for p in found]}
 
 
 @router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
