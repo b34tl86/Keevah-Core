@@ -5,7 +5,8 @@ import type { BoardRow } from "@/features/board/api";
 import { useNow } from "@/hooks/use-now";
 import { parseUtc, pluralize } from "@/lib/format";
 import type { StatusItem, StatusPanel } from "./api";
-import { issuesFrom, type CheckLike } from "./issues";
+import { ago } from "./figures";
+import { checksToLookAt, failingTelephony, issuesFrom, type CheckLike } from "./issues";
 
 const STATES: Record<StatusItem["status"], { word: string; dot: string }> = {
   ok: { word: "Working", dot: "bg-tone-success-fg" },
@@ -20,14 +21,14 @@ const STATES: Record<StatusItem["status"], { word: string; dot: string }> = {
  */
 export function ServerStatusPanel({ panel, board, detailed }: { panel: StatusPanel; board?: BoardRow[]; detailed: boolean }) {
   const now = useNow();
-  const answering = panel.items.find((i) => i.name === "telephony")?.status === "ok";
-  const trouble = panel.items.filter((i) => i.status === "warning" || i.status === "error").length;
+  const answering = !failingTelephony(panel.items);
+  const trouble = checksToLookAt(panel.items);
   const checkedAt = parseUtc(panel.checked_at);
-  const ago = checkedAt ? Math.max(0, Math.round((now - checkedAt.getTime()) / 1000)) : null;
+  const seconds = checkedAt ? Math.max(0, Math.round((now - checkedAt.getTime()) / 1000)) : null;
   const overall = [
     answering ? "Calls are being answered" : "Calls aren't being answered",
     trouble ? pluralize(trouble, "thing to look at", "things to look at") : null,
-    ago !== null ? `checked ${ago}s ago` : null,
+    seconds !== null ? `checked ${ago(seconds)}` : null,
   ].filter(Boolean).join(" · ");
 
   return (

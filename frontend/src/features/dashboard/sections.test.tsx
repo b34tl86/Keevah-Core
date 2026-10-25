@@ -96,6 +96,32 @@ describe("HeadlineNumbers", () => {
     expect(screen.getByRole("region", { name: "Headline numbers" }).querySelectorAll("svg")).toHaveLength(0);
   });
 
+  it("today's trends stop at the current hour", () => {
+    // 24 hourly buckets always come back for one date; the hours still to come are not zero calls.
+    const hours = Array.from({ length: 24 }, (_, h) => bucket(h, String(h).padStart(2, "0"), { "1": h + 1 }));
+    const today = makeStats({ granularity: "hour", days: 1, includes_today: true, buckets: hours });
+    const pointsPerLine = () =>
+      [...document.querySelectorAll("polyline")].map((line) => line.getAttribute("points")!.split(" ").length);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-25T06:30:00Z")); // 10:30 in Dubai, 06:30 in London
+      const one = renderPage(<HeadlineNumbers stats={today} zones={["Asia/Dubai"]} />);
+      expect(pointsPerLine()).toEqual([11, 11, 11, 11, 11]); // 00 to 10
+      one.unmount();
+
+      // The group: the latest local hour among its organisations.
+      const group = renderPage(<HeadlineNumbers stats={today} zones={["Europe/London", "Asia/Dubai"]} />);
+      expect(pointsPerLine()).toEqual([11, 11, 11, 11, 11]);
+      group.unmount();
+
+      // A past date keeps all 24 hours.
+      renderPage(<HeadlineNumbers stats={{ ...today, includes_today: false }} zones={["Asia/Dubai"]} />);
+      expect(pointsPerLine()).toEqual([24, 24, 24, 24, 24]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the headline numbers no longer include on the line now", () => {
     renderPage(<HeadlineNumbers stats={makeStats()} />);
     expect(screen.queryByRole("group", { name: "On the line now" })).not.toBeInTheDocument();
@@ -145,6 +171,12 @@ describe("AlertStrip", () => {
     expect(alert).toHaveTextContent("Not reachable on 127.0.0.1:4573");
     expect(within(alert).getByRole("link", { name: /Open System health/ })).toHaveAttribute("href", "/system");
     second.unmount();
+
+    // The check's own detail already says where callers go; the strip doesn't say it twice.
+    const said = panelOf(check("telephony", "error", "Not reachable on 127.0.0.1:4573; calls go to the fallback"));
+    const third = renderPage(<AlertStrip panel={said} detailed />);
+    expect(screen.getByRole("alert").textContent!.match(/fallback/g)).toHaveLength(1);
+    third.unmount();
 
     // Client staff get the plain state, never an address or port, and no way to System health.
     renderPage(<AlertStrip panel={down} detailed={false} />);
@@ -208,6 +240,8 @@ describe("ServerStatusPanel", () => {
     down.items[0] = { ...down.items[0]!, status: "error" };
     renderPage(<ServerStatusPanel panel={down} detailed />);
     expect(screen.getByText(/Calls aren't being answered/)).toBeInTheDocument();
+    // Spaced like the page's "updated N s ago".
+    expect(screen.getByText(/Calls aren't being answered/)).toHaveTextContent(/checked \d+ s ago$/);
     expect(screen.getByText("Not working")).toBeInTheDocument();
     expect(screen.getByText(/2 things to look at/)).toBeInTheDocument();
   });

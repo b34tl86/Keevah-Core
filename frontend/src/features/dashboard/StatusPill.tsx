@@ -2,16 +2,16 @@ import { cn } from "cn";
 import { pluralize } from "@/lib/format";
 import { TONE_CLASSES, type Tone } from "@/lib/status";
 import type { StatusPanel } from "./api";
+import { checksToLookAt, failingTelephony } from "./issues";
 
 /**
  * The server status in plain words beside the page title, as a dot and a phrase: whether calls are being
  * answered, or how many checks need a look. It leads to the server status panel at the bottom of the page.
  */
 export function StatusPill({ panel }: { panel: StatusPanel }) {
-  const telephony = panel.items.find((i) => i.name === "telephony");
-  const trouble = panel.items.filter((i) => i.status === "warning" || i.status === "error").length;
+  const trouble = checksToLookAt(panel.items);
   const [tone, words]: [Tone, string] =
-    telephony?.status === "error"
+    failingTelephony(panel.items)
       ? ["danger", "Calls aren't being answered"]
       : trouble
         ? ["warning", pluralize(trouble, "thing to look at", "things to look at")]

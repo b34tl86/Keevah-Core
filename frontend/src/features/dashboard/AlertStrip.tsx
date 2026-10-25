@@ -1,6 +1,7 @@
 import { ArrowRightIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { StatusPanel } from "./api";
+import { failingTelephony } from "./issues";
 
 /** "Not reachable on …" -> "Not reachable on ….", leaving a sentence that already ends alone. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -11,10 +12,16 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
  * never an address or a port.
  */
 export function AlertStrip({ panel, detailed }: { panel: StatusPanel; detailed: boolean }) {
-  const telephony = panel.items.find((i) => i.name === "telephony");
-  if (telephony?.status !== "error") return null;
+  const telephony = failingTelephony(panel.items);
+  if (!telephony) return null;
   // "Not working" is the server status panel's word for a failing check.
   const state = (detailed && telephony.detail) || "Not working";
+  // The super admin's detail may already say where callers go ("…; calls go to the fallback"); say it once.
+  const whereCallersGo = /fallback/i.test(state)
+    ? null
+    : detailed
+      ? "Callers are going to each organisation's fallback extension."
+      : "Callers are going to your fallback extension.";
   return (
     <div
       role="alert"
@@ -24,10 +31,8 @@ export function AlertStrip({ panel, detailed }: { panel: StatusPanel; detailed: 
       <p className="flex min-w-0 grow basis-80 gap-2.5">
         <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-tone-danger-fg" />
         <span>
-          <strong className="font-semibold">Calls aren't being answered.</strong> {telephony.label}: {sentence(state)}{" "}
-          {detailed
-            ? "Callers are going to each organisation's fallback extension."
-            : "Callers are going to your fallback extension."}
+          <strong className="font-semibold">Calls aren't being answered.</strong> {telephony.label}: {sentence(state)}
+          {whereCallersGo && ` ${whereCallersGo}`}
         </span>
       </p>
       {detailed && (
