@@ -220,8 +220,8 @@ def test_internal_search_gives_up_on_a_slow_embedder_and_holds_no_connection(cli
 
     monkeypatch.setattr(providers, "embedder", lambda: slow)
     started = time.monotonic()
-    body = client.get(f"/internal/knowledge/{tenant_id}/search", params={"q": "X-200"}, headers=SECRET).json()
-    assert body == {"passages": []}
+    resp = client.get(f"/internal/knowledge/{tenant_id}/search", params={"q": "X-200"}, headers=SECRET)
+    assert resp.status_code == 503 and resp.json() == {"detail": "Knowledge search timed out"}
     assert time.monotonic() - started < 4
     assert held and held[0] == 0  # no pooled connection was checked out while the embedder ran
 
