@@ -351,8 +351,9 @@ async def crawl(
         start = normalise(start_url)
     except ValueError:
         raise CrawlError(BAD_ADDRESS) from None
-    if await safe_url(start, resolver):
-        raise CrawlError(BAD_ADDRESS)
+    reason = await safe_url(start, resolver)
+    if reason:
+        raise CrawlError(UNREACHABLE if reason == "couldn't be found" else BAD_ADDRESS)
 
     robots: dict[str, RobotFileParser] = {}
 

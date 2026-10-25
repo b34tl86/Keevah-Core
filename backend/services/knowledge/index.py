@@ -61,6 +61,8 @@ def _locator(page: Any) -> str:
 
 
 def _skipped_detail(skipped: list[str]) -> str:
+    if skipped[0].startswith("http"):
+        return f"Couldn't read {len(skipped)} page{'' if len(skipped) == 1 else 's'}"
     numbers = [loc.removeprefix("page ") for loc in skipped]
     if len(numbers) == 1:
         return f"Couldn't read page {numbers[0]} (an image)"
@@ -100,7 +102,9 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         source.pages_read = len(entries) - len(skipped)
         source.pages_skipped = len(skipped)
         if not pieces:
-            source.status, source.status_detail = "failed", "Couldn't read any page (images only)"
+            is_link = bool(skipped) and skipped[0].startswith("http")
+            source.status = "failed"
+            source.status_detail = "Couldn't read any page" if is_link else "Couldn't read any page (images only)"
         elif skipped:
             source.status, source.status_detail = "partial", _skipped_detail(skipped)
         else:
@@ -122,6 +126,8 @@ def _clear(db: Session, source_id: int) -> None:
 def _fail(db: Session, source_id: int, detail: str) -> None:
     _clear(db, source_id)
     source = db.get(KnowledgeSource, source_id)
+    if source is None:
+        return
     source.status, source.status_detail = "failed", detail
     source.pages_read = source.pages_skipped = 0
     db.commit()

@@ -215,3 +215,30 @@ async def test_run_in_background_logs_errors_and_keeps_a_reference(caplog):
     await __import__("asyncio").sleep(0)
     assert task not in index._background_tasks
     assert "kaboom" in caplog.text
+
+
+async def test_a_source_deleted_during_indexing_is_left_alone(db):
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, note_text="Gone soon")
+    source_id = source.id
+
+    async def delete_then_fail(texts):
+        db.delete(db.get(KnowledgeSource, source_id))
+        db.commit()
+        raise RuntimeError("embedding service down")
+
+    await index.index_source(db, source_id, delete_then_fail)
+    assert db.get(KnowledgeSource, source_id) is None
+
+
+async def test_link_status_never_mentions_images(db):
+    tenant = make_tenant(db)
+    link = add_source(db, tenant, kind="link", url="https://example.com")
+    await index.index_source(db, link.id, fake, pages=[("https://example.com/a", "text"), ("https://example.com/b", "")])
+    db.refresh(link)
+    assert link.status == "partial" and link.status_detail == "Couldn't read 1 page"
+
+    other = add_source(db, tenant, kind="link", url="https://example.org")
+    await index.index_source(db, other.id, fake, pages=[("https://example.org/a", ""), ("https://example.org/b", "")])
+    db.refresh(other)
+    assert other.status == "failed" and other.status_detail == "Couldn't read any page"
