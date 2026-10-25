@@ -58,3 +58,22 @@ async def test_post_live_is_best_effort():
         raise httpx.ConnectError("refused")
 
     await client_with(handler).post_live({"call_uuid": "x", "tenant_id": 1})  # must not raise
+
+
+async def test_search_knowledge_returns_passages_with_secret():
+    def handler(request):
+        assert request.headers["X-Internal-Secret"] == SECRET
+        assert request.url.path == "/internal/knowledge/7/search"
+        assert request.url.params["q"] == "does it ship?"
+        return httpx.Response(200, json={"passages": [{"text": "Yes", "source": "FAQ", "locator": "1", "kind": "document"}]})
+
+    assert (await client_with(handler).search_knowledge(7, "does it ship?"))[0]["text"] == "Yes"
+
+
+async def test_search_knowledge_fails_soft():
+    assert await client_with(lambda r: httpx.Response(500)).search_knowledge(7, "q") == []
+
+    def boom(request):
+        raise httpx.ConnectError("down")
+
+    assert await client_with(boom).search_knowledge(7, "q") == []

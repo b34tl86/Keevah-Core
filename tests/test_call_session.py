@@ -110,9 +110,15 @@ class FakeWriter:
 
 
 class FakeBackend:
-    def __init__(self, ingest_ok=True):
+    def __init__(self, ingest_ok=True, search=None):
         self.live, self.ingested = [], []
         self.ingest_ok = ingest_ok
+        self.searches = []
+        self._search = search or (lambda question: [])
+
+    async def search_knowledge(self, tenant_id, question):
+        self.searches.append((tenant_id, question))
+        return self._search(question)
 
     async def post_live(self, update):
         self.live.append(update)
@@ -1066,3 +1072,50 @@ async def test_background_noise_is_turned_down_before_gemini_hears_it():
     settled = slice(16000 * 2, None)  # after the first two seconds, at Gemini's 16 kHz
     reduction_db = 20 * np.log10(np.sqrt(np.mean(on[settled] ** 2)) / np.sqrt(np.mean(off[settled] ** 2)))
     assert reduction_db < -8
+
+
+async def test_search_tool_returns_passages_and_guidance():
+    bridge = FakeBridge()
+    backend = FakeBackend(search=lambda q: [{"text": "Ships to Oman.", "source": "FAQ", "locator": "2", "kind": "document"}])
+    session, reader, _ = build(bridge, backend=backend)
+    task = asyncio.create_task(session.run())
+    bridge.tool("search_knowledge", question="does the x-200 ship to oman")
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    name, result = bridge.tool_results[0]
+    assert name == "search_knowledge"
+    assert result == {"passages": [{"text": "Ships to Oman.", "source": "FAQ", "locator": "2", "kind": "document"}],
+                      "guidance": "Answer in one or two sentences from these passages only."}
+    assert backend.searches == [(7, "does the x-200 ship to oman")]
+    assert payload["unanswered_questions"] == []
+
+
+async def test_unanswered_questions_ride_in_the_ingest_payload():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("search_knowledge", question="  does the x-200\nship to oman ")
+    bridge.tool("search_knowledge", question="does the x-200 ship to oman")  # consecutive duplicate
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert bridge.tool_results[0][1]["passages"] == []
+    assert bridge.tool_results[0][1]["guidance"].startswith("You don't have this information.")
+    assert payload["unanswered_questions"] == ["does the x-200 ship to oman"]
+    assert_valid_ingest(payload)
+
+
+async def test_unanswered_questions_are_capped_and_blank_ones_ignored():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    for i in range(25):
+        bridge.tool("search_knowledge", question=f"question {i}")
+    bridge.tool("search_knowledge", question="   ")
+    await asyncio.sleep(0.15)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert len(payload["unanswered_questions"]) == 20
+    assert payload["unanswered_questions"][0] == "question 0"
+    assert_valid_ingest(payload)

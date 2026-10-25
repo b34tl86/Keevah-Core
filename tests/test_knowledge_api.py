@@ -447,3 +447,30 @@ def test_a_failed_note_edit_keeps_the_old_note(admin_client, db, tenant, monkeyp
     chunk = db.query(KnowledgeChunk).filter_by(source_id=note["id"]).one()
     assert chunk.text == "The X-200 comes in steel."
     assert not db.query(AuditEvent).filter_by(action="knowledge.note_edited").count()
+
+
+def test_a_failed_first_read_that_set_read_at_is_read_afresh_by_an_update(admin_client, db, tenant, monkeypatch):
+    from backend.database import utcnow
+
+    link = read_link(admin_client, "http://acme.example/missing")
+    assert link["status"] == "failed"
+    source = db.get(KnowledgeSource, link["id"])
+    source.read_at = utcnow()  # an index pass that found nothing sets read_at but leaves the link failed
+    db.commit()
+    seen = {}
+    original = site_fetcher()
+
+    async def watching(url):
+        if "docs/a" in url:
+            db.expire_all()
+            current = db.get(KnowledgeSource, link["id"])
+            seen["status"], seen["detail"] = current.status, current.status_detail
+        return await original(url)
+
+    monkeypatch.setattr(providers, "fetcher", lambda: watching)
+    source.url = "http://acme.example/docs"
+    db.commit()
+    assert admin_client.post(f"/api/knowledge/links/{link['id']}/update", headers=H).status_code == 202
+    assert seen["status"] == "reading" and seen["detail"].startswith("Reading…")
+    after = admin_client.get("/api/knowledge").json()["sources"][0]
+    assert after["status"] == "ready" and after["pages_read"] == 2

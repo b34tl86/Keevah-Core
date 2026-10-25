@@ -41,14 +41,17 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # and takes a message instead. Pressing 0 itself still rings the fallback extension.
         is_open = office_status(hours, time_zone).open
         departments = (config.get("department_extensions") or {}) if is_open else {}
+        knowledge = bool(config.get("has_knowledge"))
+        sales_department = next((d for d in sorted(departments) if "sales" in d.lower()), None)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name"),
-                                     press_zero=is_open and bool(config.get("ai_fallback_extension"))),
-            build_tools(departments),
+                                     press_zero=is_open and bool(config.get("ai_fallback_extension")),
+                                     knowledge=knowledge, sales_department=sales_department),
+            build_tools(departments, knowledge=knowledge),
             voice=config.get("ai_voice") or "Aoede",
         )
 

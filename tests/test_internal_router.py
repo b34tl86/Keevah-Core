@@ -1,3 +1,6 @@
+import hashlib
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
@@ -105,6 +108,7 @@ def test_live_update_tracked_until_ingest(client, tenant):
 def test_ingest_triggers_email_notification_job(client, tenant, monkeypatch):
     import uuid
     from unittest.mock import MagicMock
+
     from backend.routers import internal as internal_router
 
     mock_job = MagicMock()
@@ -130,3 +134,65 @@ def test_live_ended_status_clears_the_call(client, tenant):
                        headers=SECRET)
     assert resp.status_code == 202
     assert registry.active(tenant.id) == []
+
+
+def _vec(text):
+    v = [0.0] * 64
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        v[int(hashlib.md5(word.encode()).hexdigest(), 16) % 64] += 1.0
+    return v
+
+
+async def _fake_embedder(texts):
+    return [_vec(t) for t in texts]
+
+
+def _note(db, tenant, text):
+    import asyncio
+
+    from backend.models import KnowledgeSource
+    from backend.services.knowledge.index import index_source
+
+    source = KnowledgeSource(tenant_id=tenant.id, kind="note", title="Note", note_text=text, status="reading")
+    db.add(source)
+    db.commit()
+    asyncio.run(index_source(db, source.id, _fake_embedder))
+    return source
+
+
+def test_config_reports_has_knowledge(client, db, tenant):
+    from backend.models import KnowledgeSource
+
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["has_knowledge"] is False
+    db.add(KnowledgeSource(tenant_id=tenant.id, kind="link", title="Site", url="http://a.example", status="reading"))
+    db.commit()
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["has_knowledge"] is False
+    _note(db, tenant, "We open at nine.")
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["has_knowledge"] is True
+
+
+def test_internal_search_is_scoped_and_guarded(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+    from tests.conftest import make_tenant
+
+    monkeypatch.setattr(providers, "embedder", lambda: _fake_embedder)
+    other = make_tenant(db, name="Other", subdomain="other")
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    _note(db, other, "The X-200 secret other price list.")
+    url = f"/internal/knowledge/{tenant.id}/search"
+    assert client.get(url, params={"q": "X-200 stainless steel"}).status_code == 403
+    body = client.get(url, params={"q": "X-200 stainless steel"}, headers=SECRET).json()
+    assert [p["text"] for p in body["passages"]] == ["The X-200 comes in stainless steel."]
+    assert set(body["passages"][0]) == {"text", "source", "locator", "kind"}
+    assert body["passages"][0]["source"] == "Note" and body["passages"][0]["kind"] == "note"
+    assert client.get(url, params={"q": "   "}, headers=SECRET).json() == {"passages": []}
+    assert client.get("/internal/knowledge/99999/search", params={"q": "x"}, headers=SECRET).status_code == 404
+    tenant.is_active = False
+    db.commit()
+    assert client.get(url, params={"q": "x"}, headers=SECRET).status_code == 404
+
+
+def test_ingest_accepts_unanswered_questions_in_the_payload(client, tenant):
+    resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET,
+                       json=_ingest_payload(unanswered_questions=["a"] * 21))
+    assert resp.status_code == 422

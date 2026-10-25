@@ -38,6 +38,19 @@ class BackendClient:
         except httpx.HTTPError:
             log.warning("Live update not delivered", exc_info=True)
 
+    async def search_knowledge(self, tenant_id: int, question: str) -> list[dict]:
+        """Passages from the organisation's knowledge base. Fails soft: any problem reads as "found nothing"."""
+        try:
+            resp = await self._http.get(f"/internal/knowledge/{tenant_id}/search", params={"q": question},
+                                        headers=self._headers, timeout=3.0)
+            if resp.status_code != 200:
+                log.warning("Knowledge search rejected (HTTP %s)", resp.status_code)
+                return []
+            return list(resp.json().get("passages") or [])
+        except (httpx.HTTPError, ValueError, AttributeError):
+            log.warning("Knowledge search failed", exc_info=True)
+            return []
+
     async def ingest(self, tenant_id: int, payload: dict) -> bool:
         for attempt in range(1, self._retries + 1):
             try:

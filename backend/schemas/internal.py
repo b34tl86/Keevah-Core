@@ -26,6 +26,7 @@ class TelephonyConfig(BaseModel):
     live_model: str
     summary_model: str
     summary_fallback_model: str | None = None
+    has_knowledge: bool = False
 
 
 class LiveCallUpdate(BaseModel):
