@@ -127,6 +127,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Hide an organisation in the chart** by pressing its name in the legend; colours stay put.
 - The dashboard says how long ago its numbers were updated ("updated 12 s ago").
 
+- **Upgrade note (knowledge base):** sources read before the 768-number search aren't searched until
+  they are read again. Press **Update** on each URL link, upload each document again and save each note
+  again. Until then, calls for that organisation get no knowledge tool. Search now uses separate task
+  types for passages and questions; the relevance cutoff is `KNOWLEDGE_RELEVANCE_FLOOR` (default 0.64).
+- `KEEVAH_ENV_FILE` chooses the settings file (default `.env`; empty for none). Secret settings are
+  never printed, and the tests never read a developer's `.env`.
+
 ### Changed
 - `POST /auth/login` now answers with a `status`: `signed_in`, `two_step_required` or
   `two_step_setup_required`. Saving the sign-in security policy needs the new
@@ -154,6 +161,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   service now keeps answering that question until its calls have finished.
 
 ### Fixed
+- **Knowledge base, after review:**
+  - Uploads must really be a PDF or Word file; a Word file that unpacks past 150 MB, 30 MB outside
+    pictures or 2,000 parts is refused ("This document is too large to read.").
+  - The same URL link can't be added twice. A start link that redirects is read on the final site, within
+    the path given or the path it redirected to. Menu, footer and social links aren't counted as skipped;
+    the status line sums up skips by reason ("Read 31 pages · 2 skipped (PDF links)"); a page with no
+    text says so. An update that finds no text keeps the pages read before. Each connection goes to the
+    address that was checked, closing a DNS-rebinding gap.
+  - On calls, passages are up to 4,000 characters, Arabic and other non-Latin questions are recorded in
+    Couldn't answer, and without a Sales department callers are told they can press 0 for a colleague.
+    The Knowledge page's copy follows the organisation's departments.
+  - Ask Keevah answers within 14 seconds or says "Couldn't get an answer: try again."
+  - Either deploy order is safe, backend or telephony first.
+  - Production needs `ENVIRONMENT=production` (it hides `/docs` and `/openapi.json`); the proxy should
+    cap bodies at about 21 MB.
 - **The dashboard scrolled sideways on a laptop screen.** The chart's hidden table took the width of
   the page, and a wide table by organisation pushed the page out. The page now fits, and the table
   scrolls inside its own box when it must.

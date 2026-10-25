@@ -771,7 +771,7 @@
       "name": "Headline Tile",
       "kind": "card",
       "refersTo": "board-row",
-      "description": "Dashboard only: a label, the figure, and a plain change line; one row of six.",
+      "description": "Dashboard only: a label, the figure, and a plain change line; one row of five.",
       "html": "<div class=\"ds-tile\" role=\"group\" aria-labelledby=\"ds-tile-l\"><p id=\"ds-tile-l\">Calls received</p><p class=\"fig\">1,284</p><p class=\"chg\">↑ 18% on the 24 days before</p></div>",
       "css": ".ds-tile{font-family:\"Fira Sans\", ui-sans-serif, system-ui, sans-serif;padding:12px 16px;border:1px solid var(--border,#dcdfd8);border-radius:4.8px;background:var(--card,#fff)}.ds-tile p{margin:0;font-size:14px;color:var(--muted-foreground,#565d66)}.ds-tile .fig{margin-top:4px;font-size:28px;line-height:1.25;font-weight:600;letter-spacing:-0.02em;color:var(--foreground,#16191d);font-variant-numeric:tabular-nums}.ds-tile .chg{margin-top:2px;font-size:12px;font-variant-numeric:tabular-nums}"
     },
