@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /** A heading in the board's voice: a plain title, an optional quiet note, and an optional way onward. */
-export function SectionHead({ id, title, note, children }: { id: string; title: string; note?: string; children?: ReactNode }) {
+export function SectionHead({ id, title, note, children }: { id: string; title: string; note?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <div className="flex items-baseline gap-3">

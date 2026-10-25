@@ -4,7 +4,7 @@ import { server } from "@/test/msw";
 import type { BoardRow } from "@/features/board/api";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
 import type { CallLog } from "@/types/api";
-import type { DashboardData, StatusPanel, Totals } from "./api";
+import type { DashboardData, Message, StatusPanel, Totals } from "./api";
 import { DashboardPage } from "./DashboardPage";
 
 /** A live-calls stream that connects with `calls` on the line, and can end one of them. */
@@ -100,7 +100,70 @@ function withApi({
       return HttpResponse.json({ items, total: items.length, page: 1, page_size: Number(url.searchParams.get("page_size")) });
     }),
   );
+  withMessages();
   return asked;
+}
+
+const message = (overrides: Partial<Message> = {}): Message => ({
+  id: 11,
+  tenant_id: 7,
+  caller_id: "+971501234567",
+  caller_name: "Alice Wong",
+  caller_company: "Wong Trading",
+  callback_number: "+971 50 412 8890",
+  voicemail_message: "Invoice 4471 was charged twice.\nPlease call before Tuesday.",
+  started_at: "2026-10-20T12:40:00",
+  ...overrides,
+});
+
+/**
+ * Mocks the messages to return (`waiting` in all, the newest of them listed) and marking one returned, which
+ * takes it off the list. Returns what each list request asked for and the ids marked returned.
+ */
+function withMessages(messages: Message[] = [], waiting = messages.length) {
+  const asked: URLSearchParams[] = [];
+  const returned: number[] = [];
+  let listed = [...messages];
+  let total = waiting;
+  server.use(
+    http.get("/api/call-logs/messages", ({ request }) => {
+      asked.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ items: listed, total });
+    }),
+    http.post("/api/call-logs/:id/returned", ({ params }) => {
+      returned.push(Number(params.id));
+      listed = listed.filter((m) => m.id !== Number(params.id));
+      total -= 1;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return { asked, returned };
+}
+
+/** A week's numbers, so the sections that need several days (busiest times) are there too. */
+function makeWeek(overrides: Partial<DashboardData> = {}): DashboardData {
+  const data = makeData([row()], overrides);
+  data.stats = {
+    ...data.stats,
+    granularity: "day",
+    first_day: "2026-10-19",
+    last_day: "2026-10-25",
+    days: 7,
+    buckets: Array.from({ length: 7 }, (_, day) => ({
+      index: day, label: `2026-10-${19 + day}`, counts: { "7": 6 }, ...totals(6),
+    })),
+    by_weekday_hour: Array.from({ length: 7 }, (_, day) => Array.from({ length: 24 }, (_, h) => (h === 10 ? day + 1 : 0))),
+    intents: { sales: 3, billing_inquiry: 5 },
+    departments: { billing: 2 },
+  };
+  return data;
+}
+
+/** Each of `regions` comes after the one before it in the page. */
+function expectInOrder(regions: HTMLElement[]) {
+  regions.slice(1).forEach((region, i) => {
+    expect(regions[i]!.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 }
 
 const routes = [
@@ -168,6 +231,48 @@ describe("DashboardPage: the group", () => {
     renderRoutes(routes, { path: "/", me: superMe });
     const updated = await screen.findByText(/^updated \d+ s ago$/);
     expect(updated.closest("p")).toHaveTextContent(/^1 organisation · Today · updated \d+ s ago$/);
+  });
+
+  it("sections come in the approved order", async () => {
+    withApi({ data: makeWeek({ server_status_visible: true }) });
+    renderRoutes(routes, { path: "/?range=7d", me: superMe });
+    const status = await screen.findByRole("region", { name: "Server status" });
+    expectInOrder([
+      // Live calls lead on phones; from 768px the tiles come first and Live calls sits beside the chart.
+      screen.getByRole("region", { name: /Live calls/ }),
+      screen.getByRole("region", { name: "Headline numbers" }),
+      screen.getByRole("region", { name: /^Calls per day/ }),
+      screen.getByRole("region", { name: "By organisation" }),
+      screen.getByRole("region", { name: "Busiest times" }),
+      screen.getByRole("region", { name: "What callers wanted" }),
+      screen.getByRole("region", { name: "How calls ended" }),
+      screen.getByRole("region", { name: "Put through to staff" }),
+      status,
+    ]);
+    expect(screen.getByRole("region", { name: "Busiest times" })).toHaveTextContent("each organisation on its own clock");
+  });
+
+  it("a single date has no busiest times, and what callers wanted joins how calls ended", async () => {
+    withApi({ data: makeData([row()], { server_status_visible: true }) });
+    renderRoutes(routes, { path: "/", me: superMe });
+    await screen.findByRole("region", { name: "Server status" });
+    expect(screen.queryByRole("region", { name: "Busiest times" })).not.toBeInTheDocument();
+    const wanted = screen.getByRole("region", { name: "What callers wanted" });
+    const outcomes = screen.getByRole("region", { name: "How calls ended" });
+    const staff = screen.getByRole("region", { name: "Put through to staff" });
+    expectInOrder([screen.getByRole("region", { name: "By organisation" }), wanted, outcomes, staff]);
+    // One row of three from 1280px, rather than a lone list beside a gap.
+    expect(wanted.parentElement).toBe(outcomes.parentElement);
+    expect(wanted.parentElement).toBe(staff.parentElement);
+  });
+
+  it("the group view has no messages section", async () => {
+    withApi();
+    const messages = withMessages([message()]);
+    renderRoutes(routes, { path: "/", me: superMe });
+    await screen.findByRole("table", { name: "By organisation" });
+    expect(screen.queryByRole("region", { name: "Messages to return" })).not.toBeInTheDocument();
+    expect(messages.asked).toHaveLength(0);
   });
 
   it("names each live call's organisation", async () => {
@@ -358,6 +463,116 @@ describe("DashboardPage: one organisation", () => {
     const outcomes = await screen.findByRole("region", { name: "How calls ended" });
     const recent = screen.getByRole("region", { name: /Recent calls/ });
     expect(outcomes.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("one organisation's sections come in the approved order", async () => {
+    withApi({ data: makeWeek({ server_status_visible: true }) });
+    withMessages([message()]);
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const status = await screen.findByRole("region", { name: "Server status" });
+    expectInOrder([
+      screen.getByRole("region", { name: "Today" }),
+      screen.getByRole("region", { name: /Live calls/ }),
+      screen.getByRole("region", { name: "Headline numbers" }),
+      screen.getByRole("region", { name: /^Calls per day/ }),
+      screen.getByRole("region", { name: "Messages to return" }),
+      screen.getByRole("region", { name: "What callers wanted" }),
+      screen.getByRole("region", { name: "How calls ended" }),
+      screen.getByRole("region", { name: "Put through to staff" }),
+      screen.getByRole("region", { name: /Recent calls/ }),
+      screen.getByRole("region", { name: "Busiest times" }),
+      status,
+    ]);
+    // On the organisation's own clock.
+    expect(screen.getByRole("region", { name: "Busiest times" })).toHaveTextContent("Dubai time");
+  });
+
+  it("an admin sees messages to return and can mark one returned", async () => {
+    withApi();
+    const messages = withMessages(
+      [
+        message(),
+        message({
+          id: 12, caller_name: null, caller_company: null, caller_id: "+97143382017", callback_number: null,
+          voicemail_message: "Asked for a quote for 40 units.", started_at: "2026-10-19T09:05:00",
+        }),
+      ],
+      4,
+    );
+    const { user } = renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const section = await screen.findByRole("region", { name: "Messages to return" });
+    const list = await within(section).findByRole("list");
+    const [first, second] = within(list).getAllByRole("listitem");
+
+    // Who, from where, when (on the organisation's clock), the first line of what they said, and a number to ring.
+    expect(within(first!).getByRole("link", { name: "Alice Wong" })).toHaveAttribute("href", "/call-logs/11");
+    expect(first).toHaveTextContent("Alice Wong · Wong Trading · Tue 20 Oct 16:40");
+    expect(first).toHaveTextContent("Invoice 4471 was charged twice.");
+    expect(first).not.toHaveTextContent("Please call before Tuesday");
+    expect(within(first!).getByRole("link", { name: "Call +971 50 412 8890" })).toHaveAttribute("href", "tel:+971504128890");
+    // No name: the number stands in, and it is the number to ring back.
+    expect(within(second!).getByRole("link", { name: "+97143382017" })).toHaveAttribute("href", "/call-logs/12");
+    expect(within(second!).getByRole("link", { name: "Call +97143382017" })).toHaveAttribute("href", "tel:+97143382017");
+
+    expect(within(section).getByText("4 waiting")).toBeInTheDocument();
+    expect(section).toHaveTextContent("2 more waiting");
+    expect(within(section).getByRole("link", { name: "All messages" })).toHaveAttribute(
+      "href",
+      "/call-logs?disposition=voicemail",
+    );
+    expect(messages.asked[0]?.get("limit")).toBe("5");
+    expect(messages.asked[0]?.get("tenant_id")).toBeNull();
+
+    const asked = messages.asked.length;
+    await user.click(within(first!).getByRole("button", { name: "Mark as returned" }));
+    await waitFor(() => expect(within(section).queryByText("Alice Wong")).not.toBeInTheDocument());
+    expect(messages.returned).toEqual([11]);
+    expect(messages.asked.length).toBeGreaterThan(asked);
+    expect(within(section).getByText("3 waiting")).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "+97143382017" })).toBeInTheDocument();
+  });
+
+  it("a viewer sees the messages without the button", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-25T08:00:00Z")); // 12:00 in Dubai
+      withApi();
+      withMessages([message({ started_at: "2026-10-25T06:00:00" })]);
+      renderRoutes(routes, { path: "/", me: makeMe("viewer") });
+      const section = await screen.findByRole("region", { name: "Messages to return" });
+      const item = await within(section).findByRole("listitem");
+      expect(item).toHaveTextContent("Alice Wong · Wong Trading · today 10:00");
+      expect(within(item).getByRole("link", { name: "Call +971 50 412 8890" })).toBeInTheDocument();
+      expect(within(section).queryByRole("button", { name: "Mark as returned" })).not.toBeInTheDocument();
+      expect(section).not.toHaveTextContent("more waiting");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when no messages are waiting", async () => {
+    withApi();
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const section = await screen.findByRole("region", { name: "Messages to return" });
+    expect(
+      await within(section).findByText(
+        "Nothing waiting. Messages callers leave appear here until someone returns them.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "All messages" })).toBeInTheDocument();
+  });
+
+  it("a super admin's view of one organisation lists only its messages", async () => {
+    withApi();
+    const messages = withMessages([message()]);
+    renderRoutes(routes, { path: "/organisations/7", me: superMe });
+    const section = await screen.findByRole("region", { name: "Messages to return" });
+    expect(await within(section).findByRole("button", { name: "Mark as returned" })).toBeInTheDocument();
+    expect(messages.asked[0]?.get("tenant_id")).toBe("7");
+    expect(within(section).getByRole("link", { name: "All messages" })).toHaveAttribute(
+      "href",
+      "/call-logs?disposition=voicemail&tenant_id=7",
+    );
   });
 });
 

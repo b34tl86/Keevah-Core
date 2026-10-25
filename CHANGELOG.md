@@ -90,6 +90,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Why each call ended** is stored with the call (`end_reason`) and shown in the call details ("How
   it ended"). System health has an "AI problems (24 h)" check counting calls that couldn't reach
   the AI or lost it.
+- **Whether calls are being answered, beside the dashboard's title**: "Calls are being answered", "N
+  things to look at" or "Calls aren't being answered", leading to server status. When telephony is
+  down, a red strip across the top says so and where callers are going.
+- **A trend line in each headline tile**, across the same hours or days as the chart. Who is on the
+  line now moved from the tiles to the top of Live calls ("3 on the line now · 1 wrapping up").
+- **Busiest times** (two dates or more): calls an hour by weekday and hour, on each organisation's own
+  clock, with a sentence naming the busiest hours and a table of the same numbers.
+- **What callers wanted**: the reasons the receptionist recorded, ranked, with counts and shares.
+- **Put through to staff, by department**: transfers by department name; an extension no longer in
+  the list shows as "ext 1001".
+- **Messages to return** on an organisation's dashboard: the newest five messages nobody has rung
+  back yet, with the number to ring, and "Mark as returned" for admins (undo it from the call's
+  page). `GET /api/call-logs/messages`, `POST` and `DELETE /api/call-logs/{id}/returned`; both
+  changes are audited.
+- **The table by organisation sorts** on any number, and has two new columns: **After hours** (calls
+  that came in while the organisation was closed; "—" when it has no opening hours) and **Messages**.
+- **Hide an organisation in the chart** by pressing its name in the legend; colours stay put.
+- The dashboard says how long ago its numbers were updated ("updated 12 s ago").
 
 ### Changed
 - `POST /auth/login` now answers with a `status`: `signed_in`, `two_step_required` or
@@ -118,6 +136,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   service now keeps answering that question until its calls have finished.
 
 ### Fixed
+- **The dashboard scrolled sideways on a laptop screen.** The chart's hidden table took the width of
+  the page, and a wide table by organisation pushed the page out. The page now fits, and the table
+  scrolls inside its own box when it must.
 - **Voice samples all sounded alike.** Each sample was generated in the default voice, and a sample
   that failed was saved as a chime and served from then on. Samples now use their own voice, failures
   aren't saved, and previews are limited to 10 a minute per address.

@@ -244,7 +244,30 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 
 A collapsible sidebar rail (collapses to icons, Ctrl/⌘ B) beside a 56px sticky top bar holding the sidebar toggle, the organisation in context, the user's own day and clock, the theme switch and the account menu. Content sits in a centred column capped at 80rem, padded 16px on phones, 24px from 640px and 32px from 1024px (24px top on phones, 32px from 1024px). Sections stack on a 24px rhythm.
 
-The dashboard is one page for the group and for each organisation. Top to bottom: the page header with the dates (quick choices and a calendar) on the right; the organisation band (one organisation only); one row of headline tiles (six across from 1280px, three from 768px, two on phones); then two rows split 1.6 : 1 from 1280px: the calls chart beside Live calls, and the By organisation table (group) or Recent calls (one organisation) beside How calls ended; and last, the server status panel (when shown). Below 1280px each row stacks, with How calls ended before Recent calls. From 768px By organisation is a board table (Organisation, Status, Local time, Today 00–24 when the chosen date is today, Calls, Handled, Hung up, Minutes, Avg call, Live, Last call); below 768px each organisation becomes a stacked list item, so nothing scrolls sideways at 390px.
+The dashboard is one page for the group and for each organisation. While the telephony service is down, an alert strip runs across the top of the content, above the page header.
+- **The group**, top to bottom:
+  - the page header: the title with its status pill, "N organisations · dates · updated N s ago", and the dates (quick choices and a calendar) and New organisation on the right;
+  - one row of five headline tiles (five across from 1280px, three from 768px, two on phones);
+  - the calls chart beside Live calls;
+  - the By organisation table;
+  - Busiest times beside What callers wanted;
+  - How calls ended beside Put through to staff;
+  - and last, the server status panel.
+
+  A single date has no busiest times, so What callers wanted, How calls ended and Put through to staff share one row of three.
+- **One organisation**, top to bottom:
+  - the header (its name with the pill, the dates, Settings);
+  - the organisation band;
+  - the tiles;
+  - the chart beside Live calls;
+  - Messages to return beside What callers wanted;
+  - Recent calls beside How calls ended, with Put through to staff under it;
+  - Busiest times across the page;
+  - and the server status panel when it is switched on.
+
+From 1280px a wide section and a narrow one split 1.6 : 1, and lists side by side split evenly. Below 1280px each row stacks, with How calls ended before Recent calls. On phones (below 768px) Live calls comes before the tiles.
+
+From 768px By organisation is a board table (Organisation, Status, Local time, Today 00–24 when the chosen date is today, Calls, Handled, Hung up, Minutes, Avg call, After hours, Messages, Live, Last call). Every number sorts, and the table scrolls inside its own box rather than widening the page. Below 768px each organisation becomes a stacked list item in the same order, so nothing scrolls sideways at 390px.
 
 Settings is one area with a 13.5rem left rail and a 40px gap from 1024px, grouped as Organisation, Platform and You; the rail is sticky. Below 1024px the rail becomes a single native select with option groups.
 
@@ -279,6 +302,7 @@ Restrained and compact.
 ### Chips
 - **Style:** tone pills: fully round, 20px tall, 8px side padding, 0.75rem at 500, a tone background with its paired foreground. Used for call dispositions, roles and the Live indicator.
 - **State:** the optional leading dot uses the text colour.
+- **Link variant:** the dashboard's status pill is the one tone pill that is a link. It is 24px tall with 10px side padding and a 6px dot, and is underlined on hover (see Dashboard).
 
 ### Cards / Containers
 - **Corner Style:** 4.8px for board containers and lists.
@@ -306,7 +330,60 @@ The same identity on every screen: the organisation name (Title on the board, Di
 An organisation's day as a fixed 24-hour strip, 16px tall at 3px radius, on Quiet Fill: hairline marks at 06, 12 and 18; opening hours as Open-Hours Green spans; each call as a 2px ink tick; now as a 5px signage-yellow bar edged in ink. The organisation page adds a 00 / 06 / 12 / 18 / 24 scale beneath; the board keeps it bare. It carries a text alternative ("Open 09:00 to 18:00; 5 calls today").
 
 ### Dashboard
-The one place figures stand alone. **Headline tiles** are a single row of six hairline cards (4.8px radius, Board Row White, 16px by 12px): a Body label in Quiet Ink, the figure at 1.75rem semibold tabular, an optional Caption note, and a change line in Caption ("↑ 18% on the 24 days before", "↓ 5% on yesterday by this time"). The change line is text, never a green or red badge, and is left out when there was nothing to compare with. "On the line now" turns Open-Hours Green only while a call is live. **Charts** are hand-drawn SVG on a hairline card: stacked bars, one series per organisation in the fixed order `--series-1` to `--series-7` (by organisation id, so an organisation keeps its colour), the smallest beyond seven folding into "Other" (`--series-8`); recessive grid and axis in Hairline Grey and Quiet Ink; a legend for two or more series; a tooltip on hover and focus; and "Show as a table" for the same numbers. The series colours are validated for colour-blind separation in both themes; they never stand for a state. How calls ended uses square-ended bars in ink at 70% on Quiet Fill.
+The one place figures stand alone.
+
+**Header status.** Beside the title sits the status pill, the tone pill's one link variant: 24px tall, 10px side padding, a 6px dot and a plain phrase. It reads "Calls are being answered" in green, "2 things to look at" in amber, or "Calls aren't being answered" in red. It is underlined on hover and leads to the server status panel at the foot of the page. The page description ends "· updated N s ago".
+
+**Alert strip.** While the telephony service is down, the alert strip sits above the header:
+- Failure Red text on its wash, with a hairline at 30% red;
+- the dot, then "Calls aren't being answered." in semibold;
+- the check's state in plain words, and where callers are going.
+
+Client staff read the state only, never an address or a port. The super admin also gets "Open System health →".
+
+**Headline tiles** are a single row of five hairline cards (4.8px radius, Board Row White, 16px by 12px):
+- a Body label in Quiet Ink;
+- the figure at 1.75rem semibold tabular;
+- an optional Caption note;
+- a change line in Caption ("↑ 18% on the 24 days before", "↓ 5% on yesterday by this time");
+- a sparkline: a 96 by 28 line in Quiet Ink at 1.5px, scaled from zero, its latest point an ink dot. It has one point per chart bucket, so it is drawn from the same numbers as the chart, and today's line stops at the current hour.
+
+The change line is text, never a green or red badge, and is left out when there was nothing to compare with. Who is on the line now is not a tile: it leads the Live calls card ("3 on the line now · 1 wrapping up").
+
+**Charts** are hand-drawn SVG on a hairline card:
+- stacked bars, one series per organisation in the fixed order `--series-1` to `--series-7` (by organisation id, so an organisation keeps its colour), the smallest beyond seven folding into "Other" (`--series-8`);
+- a recessive grid and axis in Hairline Grey and Quiet Ink;
+- a tooltip on hover and focus, and "Show as a table" for the same numbers;
+- for two or more series, a legend whose entries are buttons (28px hairline pills) that hide and show an organisation. A hidden one keeps its place with a hollow swatch and its name struck through. The others keep their colours, and the table still lists everyone.
+
+The series colours are validated for colour-blind separation in both themes; they never stand for a state.
+
+**Busiest times** is a 7 × 24 grid of weekday by local hour: calls an hour on an average such day, each organisation on its own clock. It shows only for two dates or more, since a single date already has the hourly chart.
+- **Shades:** six shades of the series-1 blue, `--heat-0` to `--heat-5`, where None is Quiet Fill. They run light to dark in the light theme and dim to bright in the dark one, so the busiest hours carry the most contrast in both.
+- **Contrast:** steps 3 to 5 hold at least 3:1 against the card, checked by the contrast test:
+  - light: 3.20, 5.11, 8.55;
+  - dark: 3.86, 6.08, 9.30.
+- **Reading it:** a sentence above names the busiest hours ("Busiest: Tuesdays and Thursdays, 10:00–12:00."). A key gives the scale. "Show as a table" gives the numbers. A weekday the dates don't include reads "Not in these dates", never as a quiet day.
+
+**Bar lists** share one row grammar so lists side by side line up column for column: a label, then a square-ended bar in Quiet Ink at 70% on Quiet Fill, scaled to the largest row, then the figures.
+- How calls ended keeps its fixed order and shows counts.
+- The ranked lists (What callers wanted, Put through to staff) put the busiest first. Each row shows its count in semibold and its share in Quiet Ink. The catch-alls ("Something else", "No reason recorded") go last.
+
+**By organisation** sorts on every number:
+- the head label is the button, and the sorted column carries its arrow and `aria-sort`;
+- a number sorts most first on its first press, and the next press flips it;
+- the note under the heading says the order ("sorted by calls, most first").
+
+After hours shows "—" for an organisation with no opening hours, never a misleading 0. When the table is squeezed, two-word labels break onto two lines inside the 40px strip.
+
+**Messages to return** (one organisation) is a list on a hairline card. Each row shows:
+- the caller, as a link to the call;
+- their company, and when they called on the organisation's clock ("today 14:27", "Sat 24 Oct 16:40");
+- the first line of the message, in Quiet Ink;
+- the number to ring, as an outline button with a phone icon (a `tel:` link);
+- for admins, "Mark as returned" (outline, no confirmation: the call's own page undoes it, "Returned ✓ · Undo").
+
+It lists five at most, then "N more waiting", with "All messages →" leading to the call logs.
 
 ### Duration Bar
 A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, filled in ink at 45% (80% when the call hit the maximum), beside the tabular duration. The bar hides below 640px.

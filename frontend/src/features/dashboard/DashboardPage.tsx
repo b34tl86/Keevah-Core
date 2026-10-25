@@ -2,23 +2,28 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2Icon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
+import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cityOf } from "@/features/board/parts";
 import { callLogKeys } from "@/features/call-logs/api";
 import { pluralize } from "@/lib/format";
 import { isSuper as isSuperRole } from "@/lib/roles";
 import type { LiveCall } from "@/types/api";
 import { AlertStrip } from "./AlertStrip";
 import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery } from "./api";
+import { BusiestTimes } from "./BusiestTimes";
+import { ByDepartment } from "./ByDepartment";
 import { ByOrganisation } from "./ByOrganisation";
 import { CallOutcomes } from "./CallOutcomes";
 import { CallsChart } from "./CallsChart";
 import { DateRangePicker } from "./DateRangePicker";
 import { HeadlineNumbers } from "./HeadlineNumbers";
 import { LiveCalls } from "./LiveCalls";
+import { MessagesToReturn } from "./MessagesToReturn";
 import { OrganisationBand } from "./OrganisationBand";
 import { describePeriod, usePeriod } from "./period";
 import { RecentCalls } from "./RecentCalls";
@@ -26,8 +31,12 @@ import { ServerStatusPanel } from "./ServerStatusPanel";
 import { StatusPill } from "./StatusPill";
 import { UpdatedAgo } from "./UpdatedAgo";
 import { useLiveCalls } from "./use-live-calls";
+import { WhatCallersWanted } from "./WhatCallersWanted";
 
+// From 1280px: a wide section beside a narrow one, two lists side by side, or three.
 const ROW = "grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
+const PAIR = "grid gap-6 xl:grid-cols-2";
+const TRIO = "grid gap-6 xl:grid-cols-3";
 
 /**
  * The dashboard for the chosen dates. A super admin on "/" sees the group: every organisation, server status
@@ -131,6 +140,14 @@ export function DashboardPage() {
   const dates = describePeriod(period);
   const loading = <Skeleton className="h-72 w-full" aria-hidden="true" />;
   const failed = <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />;
+  const tiles = data ? (
+    <HeadlineNumbers stats={data.stats} zones={zones} />
+  ) : (
+    // As tall as a row of tiles with their trends, so the page doesn't jump when the numbers arrive.
+    !dashboard.isError && <Skeleton className="h-40 w-full" aria-hidden="true" />
+  );
+  // Busiest times needs two dates or more; a single date already has the hourly chart.
+  const severalDays = Boolean(data?.stats.by_weekday_hour.length);
 
   return (
     <div className="space-y-6">
@@ -187,39 +204,87 @@ export function DashboardPage() {
         />
       ) : (
         <>
-          {data ? (
-            <HeadlineNumbers stats={data.stats} zones={zones} />
-          ) : (
-            // As tall as a row of tiles with their trends, so the page doesn't jump when the numbers arrive.
-            !dashboard.isError && <Skeleton className="h-40 w-full" aria-hidden="true" />
-          )}
+          {/* Live calls lead on phones. From 768px the tiles come first; from 1280px Live calls sits beside the chart. */}
           <div className={ROW}>
-            {data ? (
-              <CallsChart stats={data.stats} organisations={organisations} single={!group} zone={row?.time_zone} />
-            ) : dashboard.isError ? (
-              failed
-            ) : (
-              loading
-            )}
-            <LiveCalls
-              calls={calls}
-              liveCount={liveCount}
-              summarizingCalls={summarizingCalls}
-              status={live.status}
-              recentLogs={recent.data?.items}
-              organisationNames={organisationNames}
-            />
+            <div className={cn("min-w-0 md:order-last xl:order-none xl:col-start-2", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
+              <LiveCalls
+                calls={calls}
+                liveCount={liveCount}
+                summarizingCalls={summarizingCalls}
+                status={live.status}
+                recentLogs={recent.data?.items}
+                organisationNames={organisationNames}
+              />
+            </div>
+            {tiles && <div className="min-w-0 xl:col-span-2 xl:row-start-1">{tiles}</div>}
+            <div className={cn("min-w-0 xl:col-start-1", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
+              {data ? (
+                <CallsChart stats={data.stats} organisations={organisations} single={!group} zone={row?.time_zone} />
+              ) : dashboard.isError ? (
+                failed
+              ) : (
+                loading
+              )}
+            </div>
           </div>
-          <div className={ROW}>
-            {group && data && <ByOrganisation stats={data.stats} board={data.board} />}
-            {data && <CallOutcomes outcomes={data.stats.outcomes} />}
-            {!group && (
-              // After How calls ended in the page (phones reach it before the long list); left of it on wide screens.
-              <div className="min-w-0 xl:order-first">
-                <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
-              </div>
-            )}
-          </div>
+          {group
+            ? data && (
+                <>
+                  <ByOrganisation stats={data.stats} board={data.board} />
+                  {severalDays ? (
+                    <>
+                      <div className={ROW}>
+                        <BusiestTimes
+                          grid={data.stats.by_weekday_hour}
+                          firstDay={data.stats.first_day}
+                          lastDay={data.stats.last_day}
+                          zoneNote="each organisation on its own clock"
+                        />
+                        <WhatCallersWanted intents={data.stats.intents} />
+                      </div>
+                      <div className={PAIR}>
+                        <CallOutcomes outcomes={data.stats.outcomes} />
+                        <ByDepartment departments={data.stats.departments} />
+                      </div>
+                    </>
+                  ) : (
+                    // A single date has the hourly chart and no busiest times, so the three lists share a row.
+                    <div className={TRIO}>
+                      <WhatCallersWanted intents={data.stats.intents} />
+                      <CallOutcomes outcomes={data.stats.outcomes} />
+                      <ByDepartment departments={data.stats.departments} />
+                    </div>
+                  )}
+                </>
+              )
+            : (
+                <>
+                  <div className={ROW}>
+                    <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={user.role !== "viewer"} />
+                    {data && <WhatCallersWanted intents={data.stats.intents} />}
+                  </div>
+                  <div className={ROW}>
+                    {data && (
+                      <div className="min-w-0 space-y-6">
+                        <CallOutcomes outcomes={data.stats.outcomes} />
+                        <ByDepartment departments={data.stats.departments} />
+                      </div>
+                    )}
+                    {/* After How calls ended in the page (phones reach it before the long list); left of it on wide screens. */}
+                    <div className="min-w-0 xl:order-first">
+                      <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
+                    </div>
+                  </div>
+                  {data && (
+                    <BusiestTimes
+                      grid={data.stats.by_weekday_hour}
+                      firstDay={data.stats.first_day}
+                      lastDay={data.stats.last_day}
+                      zoneNote={row ? `${cityOf(row.time_zone)} time` : "on the organisation's clock"}
+                    />
+                  )}
+                </>
+              )}
         </>
       )}
       {data?.server_status_visible &&

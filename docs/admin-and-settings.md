@@ -91,6 +91,7 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 |---|:-:|:-:|:-:|
 | Dashboard, call logs, live calls | all orgs | own org | own org |
 | Server status on the dashboard | whole platform, with details | own org's plain states, when switched on | same as admin |
+| Messages to return: mark returned, or undo it (audited) | any org | own org | read-only (sees the list) |
 | Export call logs (audited) | ✓ | own org | |
 | Users: add, edit, deactivate, reset passwords (audited) | ✓ (any) | own org, never super admins | |
 | Change own role or active state | | | |
@@ -174,6 +175,24 @@ Dashboard:
 - The dates live in the address (`?range=7d`, `?from=2026-10-01&to=2026-10-24`), with `period.ts` and `DateRangePicker.tsx`.
 - `HeadlineNumbers`, `CallsChart`, `CallOutcomes`, `ByOrganisation` and `ServerStatusPanel`; `LiveCalls`, `RecentCalls` and `OrganisationBand` moved into their own files.
 - The switch is in `features/settings/OrganisationSection.tsx`.
+
+Dashboard v2 (same day; spec `docs/superpowers/specs/2026-10-25-dashboard-v2-design.md`):
+
+Backend:
+- `backend/models/call_tally_breakdown.py` (`call_tally_breakdowns`: calls by intent and by department per organisation and local date), `call_tallies.after_hours` and `call_logs.returned_at`. All three are added to existing databases at start-up, and backfilled once from the call records.
+- `backend/services/call_tally.py`: the new counts.
+- `backend/services/dashboard_stats.py`: the numbers behind the trends, busiest times, reasons and departments.
+- `backend/routers/call_logs.py`: `GET /api/call-logs/messages`, and `POST`/`DELETE /api/call-logs/{id}/returned` (audited as `call_logs.message_returned` and `call_logs.message_unreturned`).
+
+Dashboard, in `features/dashboard/`:
+- the status pill, alert strip and "updated" line: `StatusPill.tsx`, `AlertStrip.tsx`, `UpdatedAgo.tsx`;
+- the tile trends: `Sparkline.tsx`;
+- the new sections: `BusiestTimes.tsx`, `WhatCallersWanted.tsx`, `ByDepartment.tsx` (both on `RankedBars.tsx`), and `MessagesToReturn.tsx`;
+- the helpers behind them: `breakdowns.ts`.
+
+Elsewhere:
+- the returned control is in `features/call-logs/CallDetailSheet.tsx`;
+- the heatmap shades are `--heat-0` to `--heat-5` in `index.css`, checked by `test/contrast.test.ts`.
 
 ## 6. Verification
 
