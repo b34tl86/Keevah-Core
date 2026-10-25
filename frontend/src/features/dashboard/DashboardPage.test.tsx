@@ -532,17 +532,43 @@ describe("DashboardPage: one organisation", () => {
     expect(within(section).getByRole("link", { name: "+97143382017" })).toBeInTheDocument();
   });
 
+  it("marking a message returned keeps focus in the list", async () => {
+    withApi();
+    withMessages([message(), message({ id: 12, caller_name: "Bob Builder" })]);
+    const { user } = renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const section = await screen.findByRole("region", { name: "Messages to return" });
+    await within(section).findByRole("link", { name: "Bob Builder" });
+
+    // The row goes; focus moves to the one that took its place, ready for the next.
+    await user.click(within(section).getAllByRole("button", { name: "Mark as returned" })[0]!);
+    await waitFor(() => expect(within(section).queryByText("Alice Wong")).not.toBeInTheDocument());
+    const next = within(section).getByRole("button", { name: "Mark as returned" });
+    expect(next).toHaveAccessibleDescription("Bob Builder");
+    await waitFor(() => expect(next).toHaveFocus());
+
+    // The last one goes: focus rests on the list, not the page.
+    await user.click(next);
+    await within(section).findByText(/^Nothing waiting/);
+    await waitFor(() => expect(within(section).getByRole("group", { name: "Messages to return" })).toHaveFocus());
+  });
+
   it("a viewer sees the messages without the button", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date("2026-10-25T08:00:00Z")); // 12:00 in Dubai
       withApi();
-      withMessages([message({ started_at: "2026-10-25T06:00:00" })]);
+      withMessages([
+        message({ started_at: "2026-10-25T06:00:00" }),
+        // Words, not a number: shown as given, with nothing to dial.
+        message({ id: 12, caller_name: "Bob Builder", callback_number: "ask for Sam, after 5 #2", started_at: "2026-10-25T05:00:00" }),
+      ]);
       renderRoutes(routes, { path: "/", me: makeMe("viewer") });
       const section = await screen.findByRole("region", { name: "Messages to return" });
-      const item = await within(section).findByRole("listitem");
+      const [item, words] = await within(section).findAllByRole("listitem");
       expect(item).toHaveTextContent("Alice Wong · Wong Trading · today 10:00");
-      expect(within(item).getByRole("link", { name: "Call +971 50 412 8890" })).toBeInTheDocument();
+      expect(within(item!).getByRole("link", { name: "Call +971 50 412 8890" })).toBeInTheDocument();
+      expect(within(words!).getByText("ask for Sam, after 5 #2")).toBeInTheDocument();
+      expect(within(words!).queryByRole("link", { name: /^Call/ })).not.toBeInTheDocument();
       expect(within(section).queryByRole("button", { name: "Mark as returned" })).not.toBeInTheDocument();
       expect(section).not.toHaveTextContent("more waiting");
     } finally {

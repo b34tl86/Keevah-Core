@@ -380,7 +380,7 @@ After hours shows "—" for an organisation with no opening hours, never a misle
 - the caller, as a link to the call;
 - their company, and when they called on the organisation's clock ("today 14:27", "Sat 24 Oct 16:40");
 - the first line of the message, in Quiet Ink;
-- the number to ring, as an outline button with a phone icon (a `tel:` link);
+- the number to ring, as an outline button with a phone icon (a `tel:` link). A callback that isn't one number is shown as written;
 - for admins, "Mark as returned" (outline, no confirmation: the call's own page undoes it, "Returned ✓ · Undo").
 
 It lists five at most, then "N more waiting", with "All messages →" leading to the call logs.

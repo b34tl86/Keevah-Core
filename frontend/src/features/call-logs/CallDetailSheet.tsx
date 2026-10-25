@@ -11,13 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { dashboardKeys, markReturned } from "@/features/dashboard/api";
+import { dashboardKeys } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
 import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLogDetail, TranscriptEntry } from "@/types/api";
-import { callLogKeys, callLogQuery } from "./api";
+import { callLogKeys, callLogQuery, markReturned } from "./api";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 
 const isCallId = (value: string) => /^\d{1,12}$/.test(value);
