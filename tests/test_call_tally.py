@@ -2,15 +2,17 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 
-from backend.models import CallTally, Disposition
+from backend.models import CallTally, CallTallyBreakdown, Disposition
 from backend.schemas.call_log import CallLogIngest
 from backend.services import call_service, call_tally, retention
 from tests.conftest import make_call_log, make_tenant
 
 
-def _ingest(db, tenant, started_at, disposition=Disposition.completed, seconds=60, call_uuid=None):
+def _ingest(db, tenant, started_at, disposition=Disposition.completed, seconds=60, call_uuid=None,
+            intent=None, extension=None):
     data = CallLogIngest(caller_id="+15550001111", disposition=disposition, duration_seconds=seconds,
-                         started_at=started_at, call_uuid=call_uuid)
+                         started_at=started_at, call_uuid=call_uuid, intent_detected=intent,
+                         transferred_to_extension=extension)
     return call_service.ingest_call(db, tenant.id, data)
 
 
@@ -136,3 +138,42 @@ def test_two_calls_saved_at_once_in_a_counted_hour_both_count(tmp_path):
     calls, errors = _saved_at_once(tmp_path, already_counted=5)
     assert errors == []
     assert calls == 7
+
+
+def test_a_call_outside_opening_hours_counts_as_after_hours(db):
+    tenant = make_tenant(db)
+    tenant.time_zone = "Asia/Dubai"
+    tenant.opening_hours = {"mon": [["09:00", "18:00"]], "tue": [["09:00", "18:00"]], "wed": [["09:00", "18:00"]],
+                            "thu": [["09:00", "18:00"]], "fri": [["09:00", "18:00"]], "sat": [], "sun": []}
+    db.commit()
+    _ingest(db, tenant, datetime(2026, 10, 20, 5, 0))   # 09:00 Dubai, Tuesday: open
+    _ingest(db, tenant, datetime(2026, 10, 20, 16, 0))  # 20:00 Dubai: closed
+    rows = {r.hour: r for r in db.scalars(select(CallTally))}
+    assert rows[9].after_hours == 0 and rows[20].after_hours == 1
+
+
+def test_no_opening_hours_means_nothing_is_after_hours(db):
+    tenant = make_tenant(db)
+    _ingest(db, tenant, datetime(2026, 10, 20, 2, 0))
+    assert db.scalars(select(CallTally)).one().after_hours == 0
+    assert call_tally.is_after_hours(tenant, datetime(2026, 10, 20, 2, 0)) is None
+
+
+def test_intent_and_department_are_counted_per_day(db):
+    tenant = make_tenant(db)  # department_extensions {"billing": "1001", "support": "1002"}
+    _ingest(db, tenant, datetime(2026, 10, 20, 9, 0), intent="billing_inquiry")
+    _ingest(db, tenant, datetime(2026, 10, 20, 10, 0), intent="billing_inquiry",
+            disposition=Disposition.transferred, extension="1001")
+    _ingest(db, tenant, datetime(2026, 10, 20, 11, 0), intent=None,
+            disposition=Disposition.transferred, extension="1999")
+    rows = {(r.kind, r.key): r.calls for r in db.scalars(select(CallTallyBreakdown))}
+    assert rows == {("intent", "billing_inquiry"): 2, ("intent", "none"): 1,
+                    ("department", "billing"): 1, ("department", "ext 1999"): 1}
+
+
+def test_backfill_v2_fills_breakdowns_and_after_hours_once(db):
+    tenant = make_tenant(db)
+    make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 9, 30), intent_detected="sales")
+    assert call_tally.backfill(db) == 1
+    assert {r.key for r in db.scalars(select(CallTallyBreakdown)) if r.kind == "intent"} == {"sales"}
+    assert call_tally.backfill(db) == 0
