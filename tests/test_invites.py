@@ -228,13 +228,70 @@ def test_invite_cancelled_by_email_change(admin_client, client, invites_on, db):
     created = _invite(admin_client).json()
     token = _token(invites_on[0])
     moved = admin_client.put(f"/api/users/{created['id']}", json={"email": "moved@test.com"}, headers=H)
-    assert moved.status_code == 200 and moved.json()["invite_status"] is None
+    assert moved.status_code == 200 and moved.json()["invite_status"] == "failed"  # ready to send again
 
     assert _refused(_accept(client, token))
     db.expire_all()
     user = db.get(User, created["id"])
     assert not verify_password(NEW_PASSWORD, user.hashed_password)
     assert user.invite_sent_at is None
+
+
+def test_email_change_leaves_the_invite_ready_to_resend_to_the_new_address(admin_client, client, invites_on, db,
+                                                                           viewer):
+    created = _invite(admin_client).json()
+    old = _token(invites_on[0])
+    moved = admin_client.put(f"/api/users/{created['id']}", json={"email": "moved@test.com"}, headers=H)
+    assert moved.json()["invite_status"] == "failed"
+
+    resent = _resend(admin_client, created["id"])  # no wait: the old link is already gone
+    assert resent.status_code == 202 and resent.json()["invite_status"] == "pending"
+    invites = [m for m in invites_on if "#token=" in m["text"]]
+    assert [m["to"] for m in invites] == ["new@test.com", "moved@test.com"]
+    assert _refused(_accept(client, old))
+    assert _accept(client, _token(invites[-1])).status_code == 204
+
+    # Someone who was never invited isn't marked as needing one when their address changes.
+    plain = admin_client.put(f"/api/users/{viewer.id}", json={"email": "renamed@test.com"}, headers=H)
+    assert plain.status_code == 200 and plain.json()["invite_status"] is None
+    # An admin setting the password still ends the invite.
+    admin_client.put(f"/api/users/{created['id']}", json={"password": "Br4nd!NewPassw0rd"}, headers=H)
+    assert admin_client.get(f"/api/users/{created['id']}").json()["invite_status"] is None
+
+
+def test_failed_invite_email_change_still_resendable(admin_client, client, invites_on, db, monkeypatch):
+    monkeypatch.setattr(email_service, "_sync_send_email", lambda *args, **kwargs: (False, "Connection refused"))
+    created = _invite(admin_client).json()
+    assert admin_client.get(f"/api/users/{created['id']}").json()["invite_status"] == "failed"
+    moved = admin_client.put(f"/api/users/{created['id']}", json={"email": "moved@test.com"}, headers=H)
+    assert moved.json()["invite_status"] == "failed"
+    assert _resend(admin_client, created["id"]).status_code == 202
+
+
+def test_invite_events_show_in_the_persons_recent_activity(app, admin_client, client, invites_on, monkeypatch):
+    server_up = {"ok": False}
+
+    def flaky_send(config, to_email, subject, text_content, html_content, timeout=12):
+        if not server_up["ok"]:
+            return False, "Connection refused"
+        invites_on.append({"to": to_email, "subject": subject, "text": text_content})
+        return True, "sent"
+
+    monkeypatch.setattr(email_service, "_sync_send_email", flaky_send)
+    created = _invite(admin_client).json()
+    server_up["ok"] = True
+    _resend(admin_client, created["id"])
+    assert _accept(client, _token(invites_on[-1])).status_code == 204
+
+    person = TestClient(app)
+    assert login(person, "new@test.com", NEW_PASSWORD).json()["status"] == "signed_in"
+    summaries = [e["summary"] for e in person.get("/auth/activity").json()]
+    assert summaries[1:5] == [
+        "Password set from your invite",
+        "An administrator sent your invite again",
+        "Your invite email couldn't be sent",
+        "An administrator invited you",
+    ]
 
 
 def test_invite_refused_for_inactive_user(admin_client, client, invites_on, db, tenant):

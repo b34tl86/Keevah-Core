@@ -137,8 +137,16 @@ def discard(db: Session, user: User, purpose: str) -> None:
 
 
 def cancel_invite(db: Session, user: User) -> None:
-    """Their password was set another way (by an admin, or a reset), or their address changed: an invite link
-    already emailed must stop working, and they no longer show as invited."""
+    """Their password was set another way (by an admin, or a reset): an invite link already emailed must stop
+    working, and they no longer show as invited."""
     discard(db, user, INVITE)
     user.invite_sent_at = None
     user.invite_failed = False
+
+
+def readdress_invite(db: Session, user: User) -> None:
+    """Their address changed: an invite link already emailed went to the old one, so it stops working. Someone
+    still invited then shows as "failed", ready for it to be sent again, to the new address."""
+    invited = user.invite_status is not None
+    cancel_invite(db, user)
+    user.invite_failed = invited

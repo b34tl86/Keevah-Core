@@ -57,7 +57,8 @@ class UserOut(BaseModel):
     two_step_enabled: bool
     created_at: datetime
     last_login_at: datetime | None
-    invite_status: Literal["pending", "failed"] | None  # "failed": the invite email couldn't be sent
+    # "failed": the invite didn't reach them (the email couldn't be sent, or their address changed): send it again
+    invite_status: Literal["pending", "failed"] | None
 
 
 class InviteAccept(BaseModel):

@@ -33,8 +33,9 @@ class User(Base):
     session_version: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_login_at: Mapped[datetime | None]
-    # An emailed link to choose their own password: when the latest went out (None once it's accepted or
-    # cancelled), and whether that email couldn't be sent.
+    # An emailed link to choose their own password: when the latest went out (None once it's accepted, cancelled
+    # or sent to an old address), and whether the invite needs sending again (its email couldn't be sent, or
+    # their address changed since).
     invite_sent_at: Mapped[datetime | None]
     invite_failed: Mapped[bool] = mapped_column(default=False)
 
@@ -48,8 +49,9 @@ class User(Base):
 
     @property
     def invite_status(self) -> str | None:
-        """"pending": invited and not yet accepted. "failed": the latest invite email couldn't be sent.
-        None: never invited, or the invite was accepted or cancelled."""
-        if self.invite_sent_at is None:
-            return None
-        return "failed" if self.invite_failed else "pending"
+        """"pending": invited and not yet accepted. "failed": the invite didn't reach them (its email couldn't
+        be sent, or their address changed since), so it needs sending again. None: never invited, or the
+        invite was accepted or cancelled."""
+        if self.invite_failed:
+            return "failed"
+        return "pending" if self.invite_sent_at is not None else None
