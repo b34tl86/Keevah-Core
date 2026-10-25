@@ -1,5 +1,5 @@
 import { http, HttpResponse, delay } from "msw";
-import { server } from "@/test/msw";
+import { server, testFile, uploadedFileName } from "@/test/msw";
 import { api, request, toQueryString } from "./api";
 import { ApiError, NetworkError, TimeoutError, parseFieldErrors } from "./errors";
 import { onSessionExpired, sessionFlag } from "./session";
@@ -35,6 +35,42 @@ describe("request", () => {
     expect(seen.get).toBeNull();
     expect(seen.post).toBe("tok-1");
     expect(seen.body).toBe('{"a":1}');
+  });
+
+  it("uploads a file as multipart with the CSRF header, the query and no JSON content type", async () => {
+    const seen: { type?: string | null; csrf?: string | null; name?: string; tenant?: string | null } = {};
+    server.use(
+      http.post("/api/upload-here", async ({ request }) => {
+        seen.type = request.headers.get("Content-Type");
+        seen.csrf = request.headers.get("X-CSRF-Token");
+        seen.tenant = new URL(request.url).searchParams.get("tenant_id");
+        seen.name = (await uploadedFileName(request, "document")) ?? undefined;
+        return HttpResponse.json({ id: 1 }, { status: 201 });
+      }),
+    );
+    const file = testFile(["%PDF"], "Menu.pdf", "application/pdf");
+    await expect(api.upload("/api/upload-here", file, "document", { tenant_id: 9 })).resolves.toEqual({ id: 1 });
+    expect(seen.type).toMatch(/^multipart\/form-data; boundary=/);
+    expect(seen.csrf).toBe("tok-1");
+    expect(seen.tenant).toBe("9");
+    expect(seen.name).toBe("Menu.pdf");
+  });
+
+  it("refreshes and sends an upload again after a 401", async () => {
+    let authed = false;
+    const names: string[] = [];
+    server.use(
+      http.post("/auth/refresh", () => {
+        authed = true;
+        return HttpResponse.json({ message: "Session refreshed" });
+      }),
+      http.post("/api/upload-here", async ({ request }) => {
+        names.push((await uploadedFileName(request)) ?? "");
+        return authed ? HttpResponse.json({ ok: true }) : new HttpResponse(null, { status: 401 });
+      }),
+    );
+    await expect(api.upload("/api/upload-here", testFile(["x"], "a.docx"))).resolves.toEqual({ ok: true });
+    expect(names).toEqual(["a.docx", "a.docx"]);
   });
 
   it("refreshes once on 401, shares one refresh across concurrent calls, and retries", async () => {

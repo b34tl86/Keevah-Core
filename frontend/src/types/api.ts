@@ -221,3 +221,85 @@ export interface SmtpTestResult {
   ok: boolean;
   detail: string;
 }
+
+/** Knowledge base (backend/schemas/knowledge.py). A source is a document or a URL link; notes come separately. */
+export type KnowledgeStatus = "ready" | "reading" | "failed" | "partial";
+
+/** SourceOut */
+export interface KnowledgeSource {
+  id: number;
+  kind: "document" | "link";
+  /** A document's file name; a link's address without https://. */
+  title: string;
+  url: string | null;
+  file_name: string | null;
+  bytes: number;
+  status: KnowledgeStatus;
+  /** A plain line under the status: "Couldn't read page 7 (an image)", "Updating… 3 of about 6 pages". */
+  status_detail: string | null;
+  /** True while a link is being read or re-read (a re-read keeps status ready or partial). */
+  is_reading: boolean;
+  pages_read: number;
+  pages_skipped: number;
+  added_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+  read_at: string | null;
+}
+
+/** NoteOut */
+export interface KnowledgeNote {
+  id: number;
+  text: string;
+  status: KnowledgeStatus;
+  status_detail: string | null;
+  added_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** PageOut: one page of a document or a URL link, for "See the pages". */
+export interface KnowledgePage {
+  /** "page 3" for a document; the page's address for a link. */
+  locator: string;
+  title: string | null;
+  /** "read", "failed" or "skipped". */
+  status: string;
+  reason: string | null;
+}
+
+/** QuestionOut: something callers asked that the knowledge base couldn't answer. */
+export interface KnowledgeQuestion {
+  id: number;
+  text: string;
+  times_asked: number;
+  last_asked_at: string;
+  last_outcome: Disposition | null;
+}
+
+/** SummaryOut */
+export interface KnowledgeSummary {
+  documents: number;
+  /** Pages read from URL links. */
+  pages: number;
+  links: number;
+  notes: number;
+  last_change_at: string | null;
+}
+
+/** KnowledgeOut: GET /api/knowledge */
+export interface Knowledge {
+  summary: KnowledgeSummary;
+  sources: KnowledgeSource[];
+  notes: KnowledgeNote[];
+  questions: KnowledgeQuestion[];
+  has_knowledge: boolean;
+}
+
+/** AskOut: POST /api/knowledge/ask */
+export interface AskAnswer {
+  answer: string;
+  sources: Array<{ title: string; locator: string; kind: "document" | "link" | "note" }>;
+  found: boolean;
+  ms: number;
+}

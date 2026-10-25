@@ -28,6 +28,12 @@ Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
 
+// jsdom's FormData turns a file into the text "[object File]" on its way into Node's fetch, so uploads use
+// Node's own FormData, as a browser's fetch would. Tests make files with testFile() from ./msw.
+globalThis.FormData = (
+  await new Response("", { headers: { "Content-Type": "application/x-www-form-urlencoded" } }).formData()
+).constructor as typeof FormData;
+
 // jsdom lacks HTMLMediaElement play/pause implementation
 if (typeof window !== "undefined") {
   if (window.HTMLMediaElement) {
