@@ -57,20 +57,21 @@ def build_board(db: Session, user: User) -> Board:
     ids = [t.id for t in tenants]
 
     ai_problems = _per_tenant(db, select(CallLog.tenant_id, func.count()).where(
-        CallLog.tenant_id.in_(ids), CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS),
+        CallLog.tenant_id.in_(ids), CallLog.is_test.is_(False), CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS),
     ).group_by(CallLog.tenant_id))
     failed_emails = _per_tenant(db, select(AuditEvent.tenant_id, func.count()).where(
         AuditEvent.tenant_id.in_(ids), AuditEvent.action == "call_logs.email_failed", AuditEvent.created_at >= since,
     ).group_by(AuditEvent.tenant_id))
     last_calls = dict(db.execute(select(CallLog.tenant_id, func.max(CallLog.started_at)).where(
-        CallLog.tenant_id.in_(ids)).group_by(CallLog.tenant_id)).all())
+        CallLog.tenant_id.in_(ids), CallLog.is_test.is_(False)).group_by(CallLog.tenant_id)).all())
 
     rows = []
     for tenant in tenants:
         tz = local_time.zone(tenant.time_zone or "UTC")
         local = now.astimezone(tz)
         midnight = local_time.start_of_day(local.date(), tz)
-        today = select(CallLog.started_at).where(CallLog.tenant_id == tenant.id, CallLog.started_at >= midnight)
+        today = select(CallLog.started_at).where(CallLog.tenant_id == tenant.id, CallLog.is_test.is_(False),
+                                                   CallLog.started_at >= midnight)
         status = office_status(tenant.opening_hours, tenant.time_zone, now)
         rows.append(BoardRow(
             id=tenant.id, name=tenant.name, is_active=tenant.is_active,

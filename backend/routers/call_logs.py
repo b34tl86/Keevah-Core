@@ -103,7 +103,7 @@ def list_messages(
 ):
     """Voicemails nobody has rung back yet, newest first."""
     unreturned = scoped_query(user, CallLogFilters(tenant_id=tenant_id)).where(
-        CallLog.disposition == Disposition.voicemail, CallLog.returned_at.is_(None))
+        CallLog.disposition == Disposition.voicemail, CallLog.returned_at.is_(None), CallLog.is_test.is_(False))
     total = db.scalar(select(func.count()).select_from(unreturned.subquery()))
     items = db.scalars(unreturned.order_by(CallLog.started_at.desc(), CallLog.id.desc()).limit(limit)).all()
     return MessagePage(items=[MessageOut.model_validate(i) for i in items], total=total)

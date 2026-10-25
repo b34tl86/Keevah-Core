@@ -22,3 +22,4 @@ class CallTally(Base):
     abandoned: Mapped[int] = mapped_column(default=0)
     seconds: Mapped[int] = mapped_column(default=0)
     after_hours: Mapped[int] = mapped_column(default=0)  # calls that came while the office was closed
+    rounded_minutes: Mapped[int] = mapped_column(default=0)  # each call rounded up to a whole minute, summed
