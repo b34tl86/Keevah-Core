@@ -119,6 +119,16 @@ describe("DashboardPage: the group", () => {
     expect(screen.queryByRole("region", { name: "Recent calls" })).not.toBeInTheDocument();
   });
 
+  it("puts server status at the bottom, after the numbers and the table", async () => {
+    withApi({ data: makeData([row()], { server_status_visible: true }) });
+    renderRoutes(routes, { path: "/", me: superMe });
+    const status = await screen.findByRole("region", { name: "Server status" });
+    const outcomes = screen.getByRole("region", { name: "How calls ended" });
+    const numbers = screen.getByRole("region", { name: "Headline numbers" });
+    expect(numbers.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(outcomes.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("opens an organisation from its row", async () => {
     withApi();
     const { user, router } = renderRoutes(routes, { path: "/", me: superMe });
