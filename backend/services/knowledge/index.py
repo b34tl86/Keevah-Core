@@ -15,7 +15,11 @@ from backend.config import settings
 from backend.database import utcnow
 from backend.models import KnowledgeChunk, KnowledgePage, KnowledgeSource
 from backend.services.knowledge import storage
-from backend.services.knowledge.extract import UnreadableFile, extract_pages
+from backend.services.knowledge.extract import (
+    TooLargeUnpacked,
+    UnreadableFile,
+    extract_pages,
+)
 
 log = logging.getLogger(__name__)
 
@@ -145,8 +149,16 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         if keep_on_failure:
             _keep_old(db, source_id)
             return False
-        _fail(db, source_id, "Couldn't read this file" if isinstance(exc, UnreadableFile) else "Couldn't index this source")
+        _fail(db, source_id, _failure_detail(exc))
         return False
+
+
+def _failure_detail(exc: Exception) -> str:
+    if isinstance(exc, TooLargeUnpacked):
+        return "Couldn't read: too large once unpacked"
+    if isinstance(exc, UnreadableFile):
+        return "Couldn't read this file"
+    return "Couldn't index this source"
 
 
 def _keep_old(db: Session, source_id: int, reason: str = "couldn't index the new pages") -> None:

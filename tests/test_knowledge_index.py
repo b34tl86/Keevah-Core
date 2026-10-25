@@ -440,3 +440,16 @@ async def test_the_floor_comes_from_the_setting(db, monkeypatch):
     monkeypatch.setattr(settings, "knowledge_relevance_floor", 0.6)
     assert len(await index.search(db, tenant.id, "stainless steel", fake)) == 1
     assert len(index.search_with_vector(db, tenant.id, q)) == 1
+
+
+async def test_a_word_zip_bomb_saved_before_the_check_fails_plainly(db, tmp_path, monkeypatch):
+    from tests.test_knowledge_extract import hunters_bomb
+
+    monkeypatch.setattr(storage.settings, "knowledge_dir", str(tmp_path))
+    tenant = make_tenant(db)
+    source = add_source(db, tenant, kind="document", file_name="bomb.docx", status="reading")
+    storage.save(tenant.id, source.id, "bomb.docx", hunters_bomb())
+    assert await index.index_source(db, source.id, fake) is False
+    db.refresh(source)
+    assert source.status == "failed" and source.status_detail == "Couldn't read: too large once unpacked"
+    assert db.query(KnowledgeChunk).filter_by(source_id=source.id).count() == 0
