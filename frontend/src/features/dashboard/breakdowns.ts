@@ -1,0 +1,100 @@
+// How the dashboard reads its breakdowns: the busiest times as shades and a sentence, what callers wanted
+// and where they were put through as labelled shares.
+import { humanize } from "@/lib/format";
+
+export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** The shade (0 to 5) for an hour's calls: 0 is none; 1 to 5 split the busiest hour's count in fifths. */
+export function heatStep(calls: number, busiest: number): number {
+  if (calls <= 0 || busiest <= 0) return 0;
+  return Math.min(5, Math.ceil((5 * calls) / busiest));
+}
+
+/** The fewest calls drawn in the darkest shade: more than four fifths of the busiest hour. */
+export const darkestFrom = (busiest: number) => Math.floor((4 * busiest) / 5) + 1;
+
+export const busiestIn = (grid: number[][]) => Math.max(0, ...grid.flat());
+
+const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
+
+/** [start, end) runs of consecutive hours: [10, 11, 14] -> [[10, 12], [14, 15]]. */
+function runs(hours: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const h of hours) {
+    const last = out.at(-1);
+    if (last && last[1] === h) last[1] = h + 1;
+    else out.push([h, h + 1]);
+  }
+  return out;
+}
+
+function days(list: number[]): string {
+  if (list.length === 7) return "every day";
+  const names = list.map((d) => `${WEEKDAYS[d]}s`);
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** "Tuesdays and Thursdays, 10:00–12:00" for each set of weekdays sharing the same hours; null if too many. */
+function phrases(grid: number[][], keep: (calls: number) => boolean): string[] | null {
+  const groups = new Map<string, number[]>();
+  for (const [day, row] of grid.entries()) {
+    const busy = runs(row.flatMap((calls, h) => (keep(calls) ? [h] : [])));
+    if (busy.length > 2) return null; // too scattered to say in one sentence
+    if (busy.length === 0) continue;
+    const key = busy.map(([a, b]) => `${hour(a)}–${hour(b)}`).join(" and ");
+    groups.set(key, [...(groups.get(key) ?? []), day]);
+  }
+  return groups.size > 3 ? null : [...groups].map(([hours, list]) => `${days(list)}, ${hours}`);
+}
+
+/**
+ * One sentence for the weekday x hour grid (Monday first): the hours in the darkest shade, grouped by
+ * weekday. "Busiest: Tuesdays and Thursdays, 10:00–12:00." When those are too scattered to say in a
+ * sentence it names only the hours with the most calls, and failing that says the calls were spread out.
+ */
+export function busiestSentence(grid: number[][]): string {
+  const busiest = busiestIn(grid);
+  if (busiest === 0) return "No calls in these dates.";
+  const parts =
+    phrases(grid, (calls) => heatStep(calls, busiest) === 5) ?? phrases(grid, (calls) => calls === busiest);
+  if (!parts) {
+    return `Calls were spread out: no hour of the week had more than ${busiest} ${busiest === 1 ? "call" : "calls"}.`;
+  }
+  return `Busiest: ${parts.join("; ")}.`;
+}
+
+/** What the receptionist recorded as the reason for a call. */
+export const INTENT_LABELS: Record<string, string> = {
+  billing_inquiry: "Billing question",
+  support_request: "Support",
+  sales: "Sales",
+  general: "General enquiry",
+  other: "Something else",
+  none: "No reason recorded",
+};
+
+/** Catch-alls go after the reasons, however many calls they had. */
+export const CATCH_ALL_INTENTS = ["other", "none"];
+
+export const intentLabel = (key: string) => INTENT_LABELS[key] ?? humanize(key);
+
+/** A department name as words ("customer_care" -> "Customer care"); an unmapped "ext 1999" as given. */
+export const departmentLabel = (key: string) => (/^ext \S+$/.test(key) ? key : humanize(key));
+
+/**
+ * Whole-number percentages of `total` that add up as the exact shares do (largest remainder), so a list
+ * of every call reads 100% rather than 99% or 101%.
+ */
+export function shares(counts: number[], total: number): number[] {
+  if (total <= 0) return counts.map(() => 0);
+  const exact = counts.map((n) => (100 * n) / total);
+  const out = exact.map((x) => Math.floor(x));
+  let left = Math.round(exact.reduce((a, b) => a + b, 0)) - out.reduce((a, b) => a + b, 0);
+  const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (const [, i] of order) {
+    if (left <= 0) break;
+    out[i] = out[i]! + 1;
+    left -= 1;
+  }
+  return out;
+}
