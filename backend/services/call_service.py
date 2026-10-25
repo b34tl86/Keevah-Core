@@ -5,9 +5,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from backend.models import CallLog, Disposition, Transcript, User, UserRole
+from backend.models import CallLog, Disposition, Tenant, Transcript, User, UserRole
 from backend.schemas.call_log import CallLogIngest
-from backend.services import local_time
+from backend.services import call_tally, local_time
 
 
 @dataclass
@@ -106,6 +106,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts"}))
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     db.add(log)
+    call_tally.record(db, db.get(Tenant, tenant_id), log)
     db.commit()
     db.refresh(log)
     return log, True
