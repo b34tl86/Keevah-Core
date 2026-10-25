@@ -79,14 +79,16 @@ async def test_reads_the_start_page_and_pages_beneath_it():
         "https://acme.ae/products/x200": (200, HTML, page("<p>X200</p>")),
         "https://acme.ae/about": (200, HTML, page("<p>About</p>")),
     }
-    result = await run("https://acme.ae/products", make_fetcher(site))
+    f = make_fetcher(site)
+    result = await run("https://acme.ae/products", f)
     assert [p.url for p in result.pages] == [
         "https://acme.ae/products",
         "https://acme.ae/products/x200",
     ]
-    reasons = dict(result.skipped)
-    assert reasons["https://acme.ae/about"] == "outside the link"
-    assert reasons["https://cdn.acme.ae/products/y"] == "outside the link"
+    # Links outside the given URL are simply not followed: not fetched, not "skipped".
+    assert result.skipped == []
+    assert "https://acme.ae/about" not in f.calls
+    assert "https://cdn.acme.ae/products/y" not in f.calls
 
 
 async def test_respects_robots_txt():
@@ -151,7 +153,7 @@ async def test_pdf_links_are_counted_as_skipped():
     assert reasons["https://acme.ae/b"] == "not a web page"
 
 
-async def test_redirect_off_scope_is_skipped():
+async def test_redirect_off_scope_is_ignored():
     site = {
         "https://acme.ae/": (200, HTML, page('<a href="/go">g</a>')),
         "https://acme.ae/go": (200, HTML, page("elsewhere")),
@@ -159,7 +161,7 @@ async def test_redirect_off_scope_is_skipped():
     f = make_fetcher(site, {"https://acme.ae/go": "https://other.com/x"})
     result = await run("https://acme.ae/", f)
     assert [p.url for p in result.pages] == ["https://acme.ae/"]
-    assert "https://acme.ae/go" in dict(result.skipped)
+    assert result.skipped == []
 
 
 async def test_boilerplate_is_dropped():

@@ -5,6 +5,7 @@ stays, `is_reading` is true, and progress shows in `status_detail` ("Updating…
 re-read fails, the previous pages and chunks stay and the detail says so; `failed` is only for a first read.
 """
 import logging
+from collections import Counter
 from typing import Any
 
 from sqlalchemy import select
@@ -23,6 +24,18 @@ START_PAGE_PROBLEMS = {
     "too large": "That page is too large to read",
     "not a web page": "That isn't a web page",
 }
+
+# A skipped page's reason, as the link's status line counts it: (one, several).
+SKIP_LABELS = {
+    "PDF link": ("PDF link", "PDF links"),
+    "not a web page": ("not a web page", "not web pages"),
+    "robots.txt": ("robots.txt", "robots.txt"),
+    "too large": ("too large", "too large"),
+    "took too long": ("took too long", "took too long"),
+    "couldn't reach it": ("unreachable", "unreachable"),
+    "couldn't be found": ("unreachable", "unreachable"),
+}
+BLOCKED = ("blocked", "blocked")  # an unsafe address, too many redirects
 
 
 def _exists(db: Session, source_id: int) -> bool:
@@ -113,6 +126,22 @@ async def _read_link(db: Session, source_id: int) -> None:
         _record_pages(db, source, result)
 
 
+def skipped_summary(reasons: list[str]) -> str:
+    """The skips for the link's status line, largest first and at most three reasons.
+
+    One reason: `2 skipped (PDF links)`. Several: `5 skipped (3 PDF links, 1 robots.txt, 1 too large)`.
+    """
+    counts = Counter(SKIP_LABELS.get(r.split(" (", 1)[0], BLOCKED) for r in reasons)
+    ranked = sorted(counts.items(), key=lambda item: -item[1])  # stable: ties keep the order they were met
+    if len(ranked) == 1:
+        parts = [ranked[0][0][1]]
+    else:
+        parts = [f"{n} {one if n == 1 else several}" for (one, several), n in ranked[:3]]
+        if len(ranked) > 3:
+            parts.append("…")
+    return f"{len(reasons)} skipped ({', '.join(parts)})"
+
+
 def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> None:
     titles = {p.url: p.title for p in result.pages}
     for page in db.query(KnowledgePage).filter_by(source_id=source.id):
@@ -125,7 +154,7 @@ def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> 
     source.pages_skipped += len(result.skipped)
     if source.status == "ready":
         detail = f"Read {source.pages_read} page{'' if source.pages_read == 1 else 's'}"
-        if source.pages_skipped:
-            detail += f" · {source.pages_skipped} skipped"
+        if result.skipped:
+            detail += f" · {skipped_summary([reason for _, reason in result.skipped])}"
         source.status_detail = detail
     db.commit()

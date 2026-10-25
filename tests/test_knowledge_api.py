@@ -518,3 +518,40 @@ def test_the_same_url_link_cannot_be_added_twice(app, admin_client, db, tenant):
     other = authenticate(TestClient(app), make_user(db, "other@test.com", UserRole.admin, other_org))
     assert other.post("/api/knowledge/links", json={"url": "http://acme.example/docs"}, headers=H).status_code == 201
     assert db.query(KnowledgeSource).filter_by(kind="link").count() == 2
+
+
+def test_links_outside_the_url_are_not_counted_as_skipped(admin_client, db, monkeypatch):
+    home = (b'<html><head><title>Docs</title></head><body>'
+            b'<nav><a href="/about">About</a><a href="/">Home</a></nav>'
+            b'<p>The X-200 is stainless steel.</p><a href="/docs/guide.pdf">Guide</a>'
+            b'<footer><a href="https://social.example/acme">Follow</a><a href="/contact">Contact</a></footer>'
+            b'</body></html>')
+    pages = {"http://acme.example/docs": (200, "text/html", home),
+             "http://acme.example/docs/guide.pdf": (200, "application/pdf", b"%PDF")}
+    seen = []
+
+    async def fetch(url, **_):
+        seen.append(url)
+        status_code, ctype, body = pages.get(url, (404, "text/html", b""))
+        return FetchResult(status_code, ctype, body, url)
+
+    monkeypatch.setattr(providers, "fetcher", lambda: fetch)
+    link = read_link(admin_client)
+    assert link["status"] == "ready" and link["pages_skipped"] == 1
+    assert link["status_detail"] == "Read 1 page · 1 skipped (PDF links)"
+    rows = admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()
+    assert [(r["locator"], r["status"], r["reason"]) for r in rows if r["status"] == "skipped"] == [
+        ("http://acme.example/docs/guide.pdf", "skipped", "PDF link")]
+    assert not {"http://acme.example/about", "http://acme.example/contact", "https://social.example/acme"} & set(seen)
+
+
+def test_skips_are_summarised_by_reason_largest_first():
+    assert jobs.skipped_summary(["PDF link", "PDF link"]) == "2 skipped (PDF links)"
+    assert jobs.skipped_summary(["robots.txt"]) == "1 skipped (robots.txt)"
+    assert jobs.skipped_summary(
+        ["PDF link", "robots.txt", "PDF link", "too large", "PDF link"]
+    ) == "5 skipped (3 PDF links, 1 robots.txt, 1 too large)"  # ties keep the order they were met
+    assert jobs.skipped_summary(
+        ["not a web page", "not a web page", "PDF link", "couldn't reach it (404)", "couldn't reach it",
+         "took too long", "unsafe address"]
+    ) == "7 skipped (2 not web pages, 2 unreachable, 1 PDF link, …)"
