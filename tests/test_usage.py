@@ -105,6 +105,25 @@ def test_cost_uses_rate_in_force_for_that_month(db, super_admin, tenant, monkeyp
     assert usage.by_organisation(db, "2026-09")[0].estimated_cost is None  # before any rate
 
 
+def test_rates_current_month_is_the_latest_time_zones(super_admin_client, db, super_admin, monkeypatch):
+    """At 21:00 UTC on 31 October it's already 1 November in UTC+4 (and up to UTC+14): October has ended there, so a
+    rate saved then starts in November and never rewrites October's estimates."""
+    monkeypatch.setattr(local_time, "_now", lambda: datetime(2026, 10, 5, 9, 0, tzinfo=UTC))
+    ai_cost.save_rates(db, "USD", 0.10, 0.0, super_admin)
+    db.commit()
+
+    monkeypatch.setattr(local_time, "_now", lambda: datetime(2026, 10, 31, 21, 0, tzinfo=UTC))
+    resp = super_admin_client.put("/api/system/ai-cost-rates", headers=H,
+                                  json={"currency": "USD", "per_minute": 0.5, "per_call": 0.0})
+    assert [(p["from_month"], p["per_minute"]) for p in resp.json()["periods"]] == [("2026-10", 0.1), ("2026-11", 0.5)]
+    assert super_admin_client.get("/api/system/usage").json()["month"] == "2026-11"  # the page opens on it too
+
+    # Still October everywhere at 09:59 UTC on the 31st (23:59 in UTC+14).
+    monkeypatch.setattr(local_time, "_now", lambda: datetime(2026, 10, 31, 9, 59, tzinfo=UTC))
+    assert ai_cost.current_month() == "2026-10"
+    assert super_admin_client.get("/api/system/usage").json()["month"] == "2026-10"
+
+
 def test_no_rates_means_null_cost(super_admin_client, db, tenant):
     _ingest(db, tenant, datetime(2026, 10, 20, 9, 0))
     body = super_admin_client.get("/api/system/usage?month=2026-10").json()

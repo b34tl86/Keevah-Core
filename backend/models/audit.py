@@ -26,6 +26,8 @@ class AuditEvent(Base):
     details: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+# Append-only. The one exception is services/org_erasure.py: removing an organisation blanks its earlier lines'
+# details with a Core UPDATE (which these ORM listeners don't see).
 @event.listens_for(AuditEvent, "before_update")
 def _refuse_update(*_args) -> None:
     raise PermissionError("Audit events are append-only")

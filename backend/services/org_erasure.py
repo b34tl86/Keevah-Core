@@ -1,8 +1,9 @@
 """Erase an organisation's history ("Clear history"), or the organisation itself ("Remove organisation"), for good.
 
 Both are super admin only, and each leaves one line in the audit log, which has no foreign key to tenants and so
-outlives what it describes (the organisation's earlier audit lines stay as they are). Copies in earlier nightly backups
-age out within BACKUP_KEEP days.
+outlives what it describes. Clear history leaves the organisation's earlier audit lines as they are; Remove keeps
+what each says happened, who did it, when and to what, but blanks its details (names, addresses, numbers, the
+reasons). Copies in earlier nightly backups go once the last BACKUP_KEEP backups have been replaced.
 
 Rows go first, in one transaction. Files are deleted only after the commit, best-effort with errors logged: a failed
 commit must never lose the files of rows that still exist. A leftover file is harmless; a leftover row isn't.
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from cryptography.fernet import InvalidToken
 from fastapi import Request
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -77,7 +78,8 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
 def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None = None) -> dict[str, int]:
     """Erase the organisation and everything about it: every row with its tenant_id (its people with their sessions,
     codes and two-step factors, its calls, knowledge, incidents...), its knowledge files, its AI notice recording and
-    its unsaved call records. Only once it is switched off. Platform-wide settings are never touched."""
+    its unsaved call records. Its audit lines stay, with their details blanked. Only once it is switched off.
+    Platform-wide settings are never touched."""
     if tenant.is_active:
         raise StillActive
     _require_cascades(db)
@@ -103,6 +105,7 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
         # Still off as it is deleted, whatever the copy in hand says: switched back on meanwhile, nothing goes.
         if db.execute(delete(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(False))).rowcount != 1:
             raise StillActive
+        _blank_audit_details(db, tenant_id)
         audit_service.record(db, "tenant.removed", actor=actor, request=request, tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id,
                              details={"name": name, "id": tenant_id, "erased": erased})
@@ -139,6 +142,16 @@ def _count(db: Session, model, tenant_id: int) -> int:
 
 def _delete(db: Session, model, tenant_id: int) -> int:
     return db.execute(delete(model).where(model.tenant_id == tenant_id)).rowcount
+
+
+def _blank_audit_details(db: Session, tenant_id: int) -> None:
+    """The removed organisation's earlier audit lines keep what happened, who did it, when and to what; what they
+    said about it (names, addresses, numbers, reasons) goes. The one change ever made to an audit line, so it's a
+    Core UPDATE on the table: the ORM listeners in models/audit.py refuse updates to AuditEvent rows, on purpose,
+    and nothing else may bypass them. Details become {} (the column's own "no details", as the API and the audit
+    page expect a dict). It runs before the removal's own line is written, which keeps its details."""
+    table = AuditEvent.__table__
+    db.execute(update(table).where(table.c.tenant_id == tenant_id).values(details={}))
 
 
 # ------------------------------------------------------------------ files (deleted after the commit)

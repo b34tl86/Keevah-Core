@@ -463,8 +463,7 @@ def test_audit_line_survives_removal(super_admin_client, db, two_orgs):
     events = {e.action: e for e in db.scalars(select(AuditEvent).where(AuditEvent.tenant_id == org_id))}
     assert {"tenant.created", "tenant.history_cleared", "tenant.removed"} <= events.keys()  # earlier lines stay
     cleared, removed = events["tenant.history_cleared"], events["tenant.removed"]
-    assert cleared.details == {"erased": {"calls": 3, "questions": 2, "usage_hours": 2, "test_calls": 1,
-                                          "dead_letters": 1}}
+    assert cleared.details == {} and cleared.actor_email == "root@example.com"  # their details blanked by Remove
     assert removed.details["name"] == "Test Corp" and removed.details["id"] == org_id
     assert removed.details["erased"]["users"] == 1 and removed.details["erased"]["calls"] == 0
     assert removed.actor_email == "root@example.com"
@@ -473,6 +472,51 @@ def test_audit_line_survives_removal(super_admin_client, db, two_orgs):
     for event in (cleared, removed):
         written = json.dumps(event.details)
         assert not any(words in written for words in CALL_CONTENT), written
+
+
+def test_remove_blanks_the_details_of_the_organisations_earlier_audit_lines(super_admin_client, db, two_orgs,
+                                                                           super_admin):
+    org, made, other, theirs = two_orgs
+    org_id, other_id = org.id, other.id
+    audit_service.record(db, "user.updated", actor=made["staff"], tenant_id=org_id, target_type="user",
+                         target_id=made["staff"].id, details={"email": "staff-a@example.com",
+                                                               "changes": {"phone": ["+971501111111", None]}})
+    audit_service.record(db, "auth.login_failed", tenant_id=org_id, subject="staff-a@example.com",
+                         details={"reason": "bad_password"}, outcome="failure")
+    audit_service.record(db, "user.updated", actor=theirs["staff"], tenant_id=other_id, target_type="user",
+                         target_id=theirs["staff"].id, details={"email": "staff-b@example.com"})
+    audit_service.record(db, "backup.failed", actor=super_admin, tenant_id=None, details={"detail": "disk full"})
+    db.commit()
+
+    def lines(tenant_id):
+        db.expire_all()
+        query = select(AuditEvent).where(AuditEvent.tenant_id.is_(None) if tenant_id is None
+                                         else AuditEvent.tenant_id == tenant_id)
+        return {e.id: e for e in db.scalars(query.order_by(AuditEvent.id))}
+
+    def kept(event):  # what a blanked line still says: what happened, who did it, when, and to what
+        return (event.action, event.outcome, event.actor_email, event.created_at, event.target_type, event.target_id,
+                event.subject)
+
+    earlier = {i: kept(e) for i, e in lines(org_id).items()}
+    others_before = {i: (kept(e), e.details) for i, e in lines(other_id).items()}
+    platform_before = {i: (kept(e), e.details) for i, e in lines(None).items()}
+    assert len(earlier) >= 3 and sum(bool(e.details) for e in lines(org_id).values()) >= 2
+    _switch_off(db, org)
+
+    assert _remove(super_admin_client, org_id).status_code == 204
+
+    after = lines(org_id)
+    removal = [e for e in after.values() if e.action == "tenant.removed"]
+    assert [e.id for e in removal] == [max(after)]  # the removal's own line, written last ...
+    assert removal[0].details["name"] == "Test Corp" and removal[0].details["id"] == org_id  # ... keeps its details
+    assert removal[0].details["erased"]["users"] == 1
+    blanked = {i: e for i, e in after.items() if i != removal[0].id}
+    assert blanked.keys() == earlier.keys()
+    assert all(e.details == {} for e in blanked.values())  # nothing they said is left ...
+    assert {i: kept(e) for i, e in blanked.items()} == earlier  # ... but what, who, when and to what are
+    assert {i: (kept(e), e.details) for i, e in lines(other_id).items()} == others_before  # others untouched
+    assert {i: (kept(e), e.details) for i, e in lines(None).items() if i in platform_before} == platform_before
 
 
 def test_late_ingest_after_removal_is_refused_cleanly(client, super_admin_client, db, tenant):
