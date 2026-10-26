@@ -21,3 +21,5 @@ audioop-lts>=0.2.1; python_version >= "3.13"
 pypdf>=5
 python-docx>=1.1
 python-multipart>=0.0.12
+# age encryption for backups (backend/services/backup); a binding, so no system install of age
+pyrage==1.4.0

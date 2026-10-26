@@ -29,6 +29,7 @@ from backend.routers import (
 from backend.services import alerts as alert_service
 from backend.services import call_tally
 from backend.services.alerts import AlertEngine, monitors
+from backend.services.backup import runner as backups
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.spa import register_spa
@@ -43,6 +44,8 @@ async def lifespan(_app: FastAPI):
     scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
     alert_engine = AlertEngine(SessionLocal)
     for job in monitors.jobs(alert_engine, SessionLocal):
+        scheduler.add(job)
+    for job in backups.jobs(SessionLocal):
         scheduler.add(job)
     if await scheduler.start():
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
