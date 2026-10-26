@@ -20,6 +20,10 @@ log = logging.getLogger(__name__)
 INPUT_MIME = "audio/pcm;rate=16000"
 OUTPUT_RATE = 24000
 GREETING_PROMPT = "[A caller has just been connected. Greet them now.]"
+# When the AI notice's recording is missing, the AI says it: its first turn asks for exactly that.
+NOTICE_GREETING_PROMPT = ("[A caller has just been connected. Say the notice now, word for word, then ask how "
+                          "you can help.]")
+FIRST_TURN_TIMEOUT = 30.0  # the longest the caller is held back while the AI says the notice
 ANNOUNCER_INSTRUCTION = (
     "You are a text-to-speech announcer for an internal phone system. Read the user's text aloud "
     "exactly as written, in a calm, clear, professional voice. Do not add or omit anything."
@@ -252,7 +256,11 @@ class GeminiLiveBridge:
 
     def __init__(self, connect: Connector, model: str, system_instruction: str, tools: list[dict],
                  voice: str | None = None, *, resume_attempts: int = 2, resume_timeout: float = 5.0,
-                 resume_pause: float = 0.5, max_resumes: int = 6) -> None:
+                 resume_pause: float = 0.5, max_resumes: int = 6, greeting: str = GREETING_PROMPT,
+                 hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT) -> None:
+        """greeting: the user turn that starts the conversation. hold_caller_until_first_turn: send no caller audio
+        until the AI's first turn is complete (at most first_turn_timeout seconds), so Gemini's voice detection can't
+        cut it short; used when that turn is the AI notice, said by the AI because its recording is missing."""
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
@@ -263,6 +271,10 @@ class GeminiLiveBridge:
         self.resume_pause = resume_pause
         self.max_resumes = max_resumes  # per call: a connection that keeps dying means the AI is unusable
         self.resumes = 0
+        self.greeting = greeting
+        self._hold_caller = hold_caller_until_first_turn
+        self._first_turn_timeout = first_turn_timeout
+        self._hold_until = 0.0
         self.caller_heard_at = 0.0  # monotonic time Gemini last transcribed the caller's speech
         self._audio: asyncio.Queue = asyncio.Queue()
         self._tool_calls: asyncio.Queue = asyncio.Queue()
@@ -301,12 +313,13 @@ class GeminiLiveBridge:
         """Open the session and (by default) prompt the greeting. If anything fails, nothing is left open,
         so the caller may simply try again."""
         self._t0 = time.monotonic()
+        self._hold_until = self._t0 + self._first_turn_timeout
         try:
             self._cm = self._connect(self.model, self._config())
             self._session = await self._cm.__aenter__()
             if greet:
                 await self._session.send_client_content(
-                    turns={"role": "user", "parts": [{"text": GREETING_PROMPT}]}, turn_complete=True
+                    turns={"role": "user", "parts": [{"text": self.greeting}]}, turn_complete=True
                 )
         except BaseException:
             await self._discard()
@@ -336,7 +349,7 @@ class GeminiLiveBridge:
         return [{**e, "text": e["text"].strip()} for e in self._entries if e["text"].strip()]
 
     async def send_audio(self, pcm_16k: bytes) -> None:
-        if self.closed:
+        if self.closed or self._holding_caller():
             return
         if self._handle:
             self._remember_unheard(pcm_16k)
@@ -350,6 +363,15 @@ class GeminiLiveBridge:
                 return
             log.warning("Gemini session rejected audio; closing bridge", exc_info=True)
             self._finish()
+
+    def _holding_caller(self) -> bool:
+        """True while the caller is held back for the AI's first turn (see __init__). Dropped, not queued: the caller
+        is hearing the notice, and Gemini mustn't take their voice as an interruption."""
+        if self._hold_caller and time.monotonic() >= self._hold_until:
+            log.warning("The AI's first turn didn't complete within %.0f s; the caller is heard again",
+                        self._first_turn_timeout)
+            self._hold_caller = False
+        return self._hold_caller
 
     def _remember_unheard(self, pcm: bytes) -> None:
         self._unheard.append(pcm)
@@ -519,6 +541,7 @@ class GeminiLiveBridge:
                 self._transcribe("ai", content.output_transcription.text)
             if content.turn_complete:
                 self._turn_boundary = True
+                self._hold_caller = False  # the first turn (the notice) is complete: the caller is heard from now
             if content.turn_complete or content.interrupted:
                 self._model_busy = False
         if message.tool_call and message.tool_call.function_calls:

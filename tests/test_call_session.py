@@ -1353,3 +1353,59 @@ async def test_notice_in_transcript_at_zero():
     await asyncio.sleep(0.02)
     hang_up(reader)
     assert (await asyncio.wait_for(task, 3))["transcripts"] == bridge.transcripts
+
+
+async def test_a_notice_only_transcript_costs_no_summary():
+    asked = []
+
+    async def counting(transcripts, info, config=None):
+        asked.append(transcripts)
+        return "Summary.", []
+
+    # The caller hung up during the notice; the AI never said a word.
+    session, reader, _ = build(FakeBridge(), notice=notice_audio(5), summarize=counting)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.02)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert asked == [] and payload["ai_summary"] is None
+    assert payload["transcripts"] == [{"speaker": "ai", "text": NOTICE_TEXT, "timestamp_ms": 0}]
+
+    # The AI never connected: still no summary to pay for.
+    session, _reader, _ = build(FakeBridge(fail_connect=True), notice=notice_audio(5), summarize=counting)
+    payload = await asyncio.wait_for(session.run(), 3)
+    assert asked == [] and payload["end_reason"] == "connect_failed"
+
+    # A real conversation is summarised, notice and all.
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "Opening hours, please.", "timestamp_ms": 4000}]
+    session, reader, _ = build(bridge, notice=notice_audio(5), summarize=counting)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert asked == [[{"speaker": "ai", "text": NOTICE_TEXT, "timestamp_ms": 0}, *bridge.transcripts]]
+    assert payload["ai_summary"] == "Summary."
+
+
+async def test_the_notice_starts_before_the_dashboard_hears_of_the_call():
+    class SlowDashboard(FakeBackend):
+        def __init__(self):
+            super().__init__()
+            self.release = asyncio.Event()
+
+        async def post_live(self, update):
+            if update.get("status") == "answered":
+                await self.release.wait()  # the backend is slow to take the live update
+            await super().post_live(update)
+
+    backend = SlowDashboard()
+    session, reader, writer = build(FakeBridge(), backend=backend, notice=notice_audio(10))
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.03)
+    assert backend.live == [] and NOTICE_FRAME in audio_frames(writer)
+    backend.release.set()
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+    assert backend.live[0]["status"] == "answered"

@@ -1,5 +1,3 @@
-import logging
-
 from cryptography.fernet import InvalidToken
 from fastapi import (
     APIRouter,
@@ -31,7 +29,6 @@ from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
 from backend.services.voice_service import pcm_to_wav
 
-log = logging.getLogger(__name__)
 PBX_TEST_LIMIT = "10/minute"
 # Listening to the AI notice can cost a Gemini recording; per person, so one admin's clicking holds up nobody else.
 NOTICE_PREVIEW_LIMIT = "10/minute"
@@ -178,7 +175,7 @@ def get_ai_notice(tenant_id: int, db: Session = Depends(get_db), user: User = De
     tenant = get_tenant_in_scope(db, user, tenant_id)
     notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
     return AiNoticeOut(text=notice.text, is_default=ai_notice.normalise(tenant.ai_notice_template) is None,
-                       audio_ready=ai_notice.audio_ready(notice.key))
+                       audio_ready=ai_notice.audio_ready(notice.key), problem=ai_notice.problem(tenant))
 
 
 def _per_person(request: Request, user: User = Depends(require_role(ADMIN_ROLES))) -> User:
@@ -193,19 +190,17 @@ async def preview_ai_notice(
     db: Session = Depends(get_db), user: User = Depends(_per_person),
 ):
     """The notice spoken as callers would hear it with this wording (null or "": the default). Nothing is saved;
-    the wording is checked first, with the same plain messages as saving it."""
+    the wording is checked first, with the same plain messages as saving it. Only the saved wording's or the
+    default's recording is kept for calls; a draft is spoken for this request alone."""
     tenant = get_tenant_in_scope(db, user, tenant_id)
     template = ai_notice.normalise(body.template if body else None)
     if template is not None and (problem := ai_notice.validate(template, tenant)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
-    notice = ai_notice.draft(tenant, template, ai_models.get_models(db).live_model)
+    model = ai_models.get_models(db).live_model
+    notice = ai_notice.draft(tenant, template, model)
+    playable = {ai_notice.for_tenant(tenant, model).key, ai_notice.draft(tenant, None, model).key}
     db.close()  # give the pooled connection back: the recording can take seconds
-    recording = await ai_notice.ensure_audio(notice.text, notice.voice, notice.model)
-    try:
-        pcm = recording.read_bytes() if recording is not None else b""
-    except OSError:
-        log.warning("Couldn't read the AI notice recording back for a preview")
-        pcm = b""
+    pcm = await ai_notice.listen(notice, keep=notice.key in playable)
     if not pcm:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "The notice can't be played right now. Try again in a moment.")

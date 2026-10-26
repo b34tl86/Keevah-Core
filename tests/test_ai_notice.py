@@ -330,7 +330,7 @@ async def test_every_active_organisation_is_recorded_at_start_up(engine, synth, 
 
 
 async def test_old_recordings_are_tidied_up(engine, synth, monkeypatch):
-    """Previews and earlier wordings leave files; ones no organisation uses go after a day."""
+    """Earlier wordings leave files; ones no organisation uses go after a day."""
     factory = sessionmaker(bind=engine)
     with factory() as db:
         make_tenant(db, name="Acme", subdomain="acme")
@@ -357,24 +357,73 @@ async def test_old_recordings_are_tidied_up(engine, synth, monkeypatch):
     assert f"{current}.pcm" in {p.name for p in folder.iterdir()}  # in use: kept however old
 
 
+async def test_tidying_keeps_a_wording_put_back_while_the_job_ran(engine, monkeypatch):
+    factory = sessionmaker(bind=engine)
+    with factory() as db:
+        acme = make_tenant(db, name="Acme", subdomain="acme")
+        acme.ai_notice_template = "You're speaking with Acme's AI, and calls are recorded."
+        db.commit()
+        acme_id = acme.id
+    earlier = ai_notice.path(ai_notice.key("You're through to Acme's AI receptionist. Calls are recorded.", "Aoede",
+                                           live_model()))
+    earlier.parent.mkdir(parents=True, exist_ok=True)
+    earlier.write_bytes(PCM_24K)
+    two_days_ago = time.time() - 48 * 3600
+    os.utime(earlier, (two_days_ago, two_days_ago))
+
+    async def meanwhile(text, voice, model):
+        with factory() as db:  # an admin puts the earlier wording back while the new one is being recorded
+            db.get(Tenant, acme_id).ai_notice_template = GOOD
+            db.commit()
+        return PCM_24K
+
+    monkeypatch.setattr(ai_notice, "_synthesize", meanwhile)
+    (job,) = ai_notice.jobs(factory)
+    await job.run()
+    assert earlier.exists()  # in use again, so kept however old
+
+
+def test_relative_notice_folder_is_anchored_at_the_project_root(tmp_path, monkeypatch):
+    """The backend and the telephony service must find the same folder whatever directory each was started in."""
+    from backend import config
+
+    root = Path(config.__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+    assert config.Settings(ai_notice_dir="data/ai-notice").ai_notice_dir == str(root / "data" / "ai-notice")
+    assert config.Settings().ai_notice_dir == str(root / "data" / "ai-notice")  # the default too
+    elsewhere = tmp_path / "notices"
+    assert config.Settings(ai_notice_dir=str(elsewhere)).ai_notice_dir == str(elsewhere)
+
+
 # ------------------------------------------------------------------ routes
 
 
 def test_ai_notice_route_reports_text_default_and_audio(admin_client, super_admin_client, viewer_client, db, tenant,
                                                          synth):
     body = admin_client.get(notice_route(tenant)).json()
-    assert body == {"text": DEFAULT_TEST_CORP, "is_default": True, "audio_ready": False}
+    assert body == {"text": DEFAULT_TEST_CORP, "is_default": True, "audio_ready": False, "problem": None}
     asyncio.run(ai_notice.ensure_audio(DEFAULT_TEST_CORP, "Aoede", live_model()))
     assert admin_client.get(notice_route(tenant)).json()["audio_ready"] is True
     admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": GOOD}, headers=H)
     body = admin_client.get(notice_route(tenant)).json()
     assert body == {"text": "You're through to Test Corp's AI receptionist. Calls are recorded.", "is_default": False,
-                    "audio_ready": True}
+                    "audio_ready": True, "problem": None}
     assert super_admin_client.get(notice_route(tenant)).status_code == 200
     assert viewer_client.get(notice_route(tenant)).status_code == 403
     other = make_tenant(db, name="Globex", subdomain="globex")
     assert admin_client.get(notice_route(other)).status_code == 404
     assert admin_client.post(f"{notice_route(other)}/preview", json={"template": None}, headers=H).status_code == 404
+
+
+def test_the_route_says_why_a_saved_wording_falls_back(admin_client, super_admin_client, tenant):
+    admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": GOOD}, headers=H)
+    assert admin_client.get(notice_route(tenant)).json()["problem"] is None
+    super_admin_client.put(f"/api/tenants/{tenant.id}", json={"name": "L" * 200}, headers=H)  # now it doesn't fit
+    body = admin_client.get(notice_route(tenant)).json()
+    assert body["problem"] == LENGTH_ERROR and body["is_default"] is False
+    assert body["text"] == f"Hello, you're through to {'L' * 200}'s AI assistant. This call is transcribed."
+    admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": None}, headers=H)
+    assert admin_client.get(notice_route(tenant)).json()["problem"] is None  # the default always works
 
 
 def test_saved_wording_is_audited(admin_client, db, tenant):
@@ -415,6 +464,26 @@ def test_preview_validates_and_rate_limited(app, admin_client, viewer_client, db
     colleague = authenticate(TestClient(app), make_user(db, "admin2@test.com", UserRole.admin, tenant))
     assert colleague.post(url, json={"template": None}, headers=H).status_code == 200  # someone else isn't held up
     assert viewer_client.post(url, json={"template": None}, headers=H).status_code == 403
+
+
+def test_a_draft_preview_isnt_kept(admin_client, tenant, synth):
+    """Only what calls can play (the saved wording, or the default) is kept; a draft is spoken and forgotten."""
+    url = f"{notice_route(tenant)}/preview"
+    folder = ai_notice.path("0" * 64).parent
+    draft = "Hi, {organisation}'s AI here. Calls are recorded."
+    for _ in range(2):
+        resp = admin_client.post(url, json={"template": draft}, headers=H)
+        assert resp.status_code == 200 and resp.headers["content-type"] == "audio/wav"
+    assert [t for t, _, _ in synth] == ["Hi, Test Corp's AI here. Calls are recorded."] * 2  # nothing was kept
+    assert not folder.exists() or list(folder.iterdir()) == []
+
+    assert admin_client.post(url, json={"template": None}, headers=H).status_code == 200
+    assert ai_notice.audio_ready(ai_notice.key(DEFAULT_TEST_CORP, "Aoede", live_model()))  # the default: kept
+    admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": GOOD}, headers=H)  # recorded on save
+    count = len(synth)
+    assert admin_client.post(url, json={"template": GOOD}, headers=H).status_code == 200
+    assert len(synth) == count  # the saved wording's recording is the one played
+    assert not [p for p in folder.iterdir() if p.name.endswith(".part")]
 
 
 def test_preview_says_plainly_when_gemini_cant_speak(admin_client, tenant, monkeypatch):

@@ -204,9 +204,9 @@ class CallSession:
         self._t0 = time.monotonic()
         cancelled = False
         try:
-            await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
-            self._pacer = asyncio.create_task(self._pace_outbound(), name="pacer")
+            self._pacer = asyncio.create_task(self._pace_outbound(), name="pacer")  # first: the notice starts at once
             self._tasks = [self._pacer]
+            await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
             try:
                 await self._connect_bridge()
             except Exception:
@@ -690,19 +690,21 @@ class CallSession:
 
     async def _finish(self) -> dict:
         duration = int(time.monotonic() - self._t0)
-        entries = list(getattr(self.bridge, "transcripts", None) or [])
-        if self._notice_text:  # the recording opened the call: the receptionist's first words, at 0 ms
-            entries.insert(0, {"speaker": "ai", "text": self._notice_text, "timestamp_ms": 0})
+        spoken = list(getattr(self.bridge, "transcripts", None) or [])
+        # The recording opened the call: the receptionist's first words, at 0 ms.
+        entries = [{"speaker": "ai", "text": self._notice_text, "timestamp_ms": 0}] if self._notice_text else []
         transcripts = [
             {"speaker": t["speaker"], "text": t["text"][:10000], "timestamp_ms": max(0, int(t["timestamp_ms"]))}
-            for t in entries[:5000]
+            for t in [*entries, *spoken][:5000]
         ]
-        try:
-            summary, action_items = await asyncio.wait_for(
-                self.summarizer(transcripts, self.info, self.ctx.config), self.timing.summary_timeout)
-        except Exception:
-            log.exception("Call %s: summary unavailable; storing the call without it", self.ctx.call_uuid)
-            summary, action_items = None, []
+        summary, action_items = None, []
+        if spoken:  # nothing said beyond the notice (hung up during it, the AI never connected): nothing to summarise
+            try:
+                summary, action_items = await asyncio.wait_for(
+                    self.summarizer(transcripts, self.info, self.ctx.config), self.timing.summary_timeout)
+            except Exception:
+                log.exception("Call %s: summary unavailable; storing the call without it", self.ctx.call_uuid)
+                summary, action_items = None, []
         # Clamp to the ingest schema: one oversized item would otherwise get the whole record rejected.
         summary = summary[:20000] if summary else None
         action_items = [str(i).strip()[:500] for i in (action_items or []) if str(i).strip()][:50]

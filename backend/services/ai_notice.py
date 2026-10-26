@@ -40,7 +40,7 @@ LONGEST_NAME = 40  # RECEPTIONIST_NAME_MAX: a wording's {receptionist_name} is m
 SYNTH_TIMEOUT = 20.0
 RECORDING_VERSION = "v1"  # part of every key: bump it when the recording changes, so old files are never played
 RERECORD_EVERY = timedelta(hours=1)
-UNUSED_KEPT_FOR = 24 * 3600  # seconds a recording no organisation uses (an old wording, a preview) is kept
+UNUSED_KEPT_FOR = 24 * 3600  # seconds a recording no organisation uses (an earlier wording) is kept
 PART_KEPT_FOR = 3600  # seconds a half-written file left by a crash is kept
 
 ONE_LINE = "The notice must fit on one line."
@@ -182,6 +182,20 @@ def _write_whole(target: Path, data: bytes) -> None:
         raise
 
 
+async def _speak(text: str, voice: str, model: str) -> bytes | None:
+    """Gemini's 24 kHz PCM for `text`; None (logged, the provider's message left out) when it can't."""
+    try:
+        pcm = await _synthesize(text, voice, model)
+    except Exception as exc:  # noqa: BLE001 - busy, retired model, network: the provider's message stays out
+        log.warning("AI notice recording failed (%s); calls fall back to the AI saying it", type(exc).__name__)
+        return None
+    pcm = pcm[:len(pcm) - len(pcm) % 2]
+    if not pcm:
+        log.warning("AI notice recording came back empty; calls fall back to the AI saying it")
+        return None
+    return pcm
+
+
 async def ensure_audio(text: str, voice: str, model: str) -> Path | None:
     """The recording of `text`, made now if there isn't one. None when Gemini or the disk failed: nothing is
     saved then, so the next attempt tries again."""
@@ -193,14 +207,8 @@ async def ensure_audio(text: str, voice: str, model: str) -> Path | None:
     async with lock:
         if target.is_file():
             return target
-        try:
-            pcm = await _synthesize(text, voice, model)
-        except Exception as exc:  # noqa: BLE001 - busy, retired model, network: the provider's message stays out
-            log.warning("AI notice recording failed (%s); calls fall back to the AI saying it", type(exc).__name__)
-            return None
-        pcm = pcm[:len(pcm) - len(pcm) % 2]
-        if not pcm:
-            log.warning("AI notice recording came back empty; calls fall back to the AI saying it")
+        pcm = await _speak(text, voice, model)
+        if pcm is None:
             return None
         try:
             await asyncio.to_thread(_write_whole, target, pcm)
@@ -209,6 +217,30 @@ async def ensure_audio(text: str, voice: str, model: str) -> Path | None:
             return None
         log.info("AI notice recorded (%s, %s)", voice, model)
         return target
+
+
+async def listen(notice: Notice, *, keep: bool) -> bytes | None:
+    """The notice's audio (24 kHz PCM) for Listen. Kept in the shared folder only when `keep` (it is what calls can
+    play: the saved wording or the default); any other draft is spoken and not saved, unless already recorded."""
+    target: Path | None = path(notice.key)
+    if keep:
+        target = await ensure_audio(notice.text, notice.voice, notice.model)
+    elif not target.is_file():
+        return await _speak(notice.text, notice.voice, notice.model)
+    if target is None:
+        return None
+    try:
+        return target.read_bytes() or None
+    except OSError:
+        log.warning("Couldn't read the AI notice recording back to play it")
+        return None
+
+
+def problem(tenant) -> str | None:
+    """Why the organisation's saved wording isn't what callers hear (they hear the default), in the words saving it
+    would have used; None when there is no saved wording, or it is in use."""
+    template = normalise(tenant.ai_notice_template)
+    return validate(template, tenant) if template is not None else None
 
 
 async def ensure_all(notices: Iterable[Notice]) -> None:
@@ -228,7 +260,7 @@ def active_notices(db: Session) -> list[tuple[Tenant, Notice]]:
 
 
 def _tidy(keep: set[str], now: float) -> None:
-    """Remove recordings no organisation uses (old wordings, previews) after a day, and files a crash left
+    """Remove recordings no organisation uses (earlier wordings) after a day, and files a crash left
     half-written after an hour. Anything else in the folder is left alone."""
     folder = Path(settings.ai_notice_dir)
     if not folder.is_dir():
@@ -253,9 +285,11 @@ async def record_all(session_factory: Callable[[], Session]) -> None:
         with session_factory() as db:
             return [notice for _, notice in active_notices(db)]
 
-    notices = await asyncio.to_thread(current)
-    await ensure_all(notices)
-    await asyncio.to_thread(_tidy, {n.key for n in notices}, time.time())
+    await ensure_all(await asyncio.to_thread(current))
+    # What is in use is read again just before tidying: a wording put back while the recordings were being made
+    # keeps its recording, however old.
+    in_use = {notice.key for notice in await asyncio.to_thread(current)}
+    await asyncio.to_thread(_tidy, in_use, time.time())
 
 
 def jobs(session_factory: Callable[[], Session]) -> list:

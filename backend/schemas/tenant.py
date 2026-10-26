@@ -244,6 +244,8 @@ class AiNoticeOut(BaseModel):
     text: str  # what callers hear now
     is_default: bool  # no wording of the organisation's own is saved
     audio_ready: bool  # recorded; until then the AI says it on each call
+    # Why the saved wording isn't used (callers hear the default), e.g. after a rename made it too long; else None.
+    problem: str | None = None
 
 
 class AiNoticePreview(BaseModel):
