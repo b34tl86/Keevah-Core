@@ -116,11 +116,19 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
 
 export function renderRoutes(
   routes: RouteObject[],
-  { path = "/", me = makeMe() }: { path?: string; me?: Me | null } = {},
+  {
+    path = "/",
+    me = makeMe(),
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+    }),
+  }: {
+    path?: string;
+    me?: Me | null;
+    /** The app's own createQueryClient() when a test depends on its defaults (a 30 s staleTime). */
+    queryClient?: QueryClient;
+  } = {},
 ) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
-  });
   queryClient.setQueryData(ME_KEY, me);
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const utils = render(

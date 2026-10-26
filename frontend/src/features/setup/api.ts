@@ -18,11 +18,15 @@ export const TEST_CALL_POLL_MS = 2_000;
 const ACTIVE: ReadonlySet<TestCallStatus> = new Set(["checking", "ringing", "answered", "talking"]);
 export const isActive = (test: Pick<TestCall, "status"> | null | undefined) => Boolean(test && ACTIVE.has(test.status));
 
-/** Shared by the Setup page and the dashboard's banner, so finishing a step updates both. */
+/**
+ * Shared by the Setup page and the dashboard's banner. Asked again each time either opens (staleTime 0): a step is
+ * done on another page (a settings save, a PBX test, knowledge, the email server), and the endpoint is cheap.
+ */
 export const setupQuery = (tenantId: number) =>
   queryOptions({
     queryKey: setupKeys.checklist(tenantId),
     queryFn: ({ signal }) => api.get<Setup>(`/api/tenants/${tenantId}/setup`, undefined, signal),
+    staleTime: 0,
   });
 
 /** The latest few tests, newest first: picks up one still under way after a reload. */

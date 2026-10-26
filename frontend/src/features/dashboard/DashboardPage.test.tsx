@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
+import { createQueryClient } from "@/lib/query-client";
 import { server } from "@/test/msw";
 import type { BoardRow } from "@/features/board/api";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
@@ -700,6 +701,40 @@ describe("DashboardPage: the setup banner", () => {
     await screen.findByText("1 organisation · Today");
     expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument();
     expect(asked).toEqual([]);
+  });
+
+  it("is up to date when you come back to the dashboard", async () => {
+    withApi();
+    let setup = setupHalfway;
+    server.use(http.get("/api/tenants/:id/setup", () => HttpResponse.json(setup)));
+    // The app's own client: everything else stays fresh for 30 s.
+    const { router } = renderRoutes(routes, { path: "/", me: makeMe("admin"), queryClient: createQueryClient() });
+    await screen.findByRole("link", { name: "Finish setting up Keevah: 4 of 6 done" });
+
+    await act(() => router.navigate("/call-logs"));
+    await screen.findByText("All logs");
+    setup = { ...setupHalfway, required_done: 5 }; // a step done meanwhile
+    await act(() => router.navigate("/"));
+    expect(await screen.findByRole("link", { name: "Finish setting up Keevah: 5 of 6 done" })).toBeInTheDocument();
+  });
+
+  it("Hide for now puts focus on the page, not nowhere", async () => {
+    withApi();
+    withSetup(setupHalfway);
+    const inShell = [
+      {
+        path: "/",
+        element: (
+          <main id="main" tabIndex={-1}>
+            <DashboardPage />
+          </main>
+        ),
+      },
+    ];
+    const { user } = renderRoutes(inShell, { path: "/", me: makeMe("admin") });
+
+    await user.click(await screen.findByRole("button", { name: "Hide for now" }));
+    expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it("Hide for now hides it for this browser", async () => {
