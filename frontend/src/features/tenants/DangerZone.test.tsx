@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { SettingsLayout } from "@/features/settings/SettingsLayout";
@@ -7,6 +7,8 @@ import { routes as appRoutes } from "@/router";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
+import { knowledgeKeys } from "@/features/knowledge/api";
+import { setupKeys } from "@/features/setup/api";
 import type { AiNotice, Me, Tenant } from "@/types/api";
 import { TenantsPage } from "./TenantsPage";
 
@@ -60,6 +62,36 @@ function renderEditView({ me = makeMe("super_admin"), path = "/settings/receptio
 }
 
 const dangerZone = () => screen.findByRole("region", { name: "Danger zone" });
+
+/** Opens an action's dialog from the zone, types the name and presses the danger button. */
+async function confirmByName(
+  user: ReturnType<typeof renderEditView>["user"],
+  zone: HTMLElement,
+  { open, name, confirm }: { open: string; name: string; confirm: string },
+) {
+  await user.click(within(zone).getByRole("button", { name: open }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.type(within(dialog).getByLabelText("Type the organisation's name to confirm"), name);
+  await user.click(within(dialog).getByRole("button", { name: confirm }));
+  return dialog;
+}
+
+const CLEAR = { open: "Clear history…", name: "Globex", confirm: "Clear history" };
+const REMOVE = { open: "Remove organisation…", name: "Globex", confirm: "Remove organisation" };
+
+/** Acme (on) and Globex (off, its edit view open), with Remove answered by `answer`; the API forgets on a 204/404. */
+function mockRemovable(answer: () => Response = () => new HttpResponse(null, { status: 204 })) {
+  const list = [makeTenant(), makeTenant({ id: 8, name: "Globex", subdomain: "globex", is_active: false })];
+  const asked = mockOrganisations(list);
+  server.use(
+    http.post("/api/tenants/:id/remove", ({ params }) => {
+      const response = answer();
+      if (response.status === 204 || response.status === 404) list.splice(list.findIndex((t) => t.id === Number(params.id)), 1);
+      return response;
+    }),
+  );
+  return asked;
+}
 
 describe("Danger zone: who sees it", () => {
   it("is at the foot of a super admin's edit view, and never on an admin's own settings", async () => {
@@ -151,6 +183,15 @@ describe("Danger zone: Remove organisation", () => {
       server_status_visible: false,
     });
     queryClient.setQueryData(own, { stats: { organisations: [{ tenant_id: 8 }] }, board: [boardRow(globex)] });
+    // A test call followed, and a link's pages opened, for Globex and for Acme.
+    for (const key of [
+      setupKeys.testCall(8, 40),
+      knowledgeKeys.pages({ tenant_id: 8 }, 3),
+      setupKeys.testCall(7, 41),
+      knowledgeKeys.pages({ tenant_id: 7 }, 3),
+    ]) {
+      queryClient.setQueryData(key, { cached: true });
+    }
     const zone = await dangerZone();
     // An unsaved change doesn't hold it up: there's nothing left to save it to.
     await user.type(screen.getByLabelText("Receptionist name"), "Sarah");
@@ -177,11 +218,16 @@ describe("Danger zone: Remove organisation", () => {
     expect(within(table).getByRole("row", { name: /Initech/ })).toBeInTheDocument();
     expect(asked).toContain("list"); // asked again, not only edited in place
 
-    // The settings picker had Globex; it falls back to the first organisation, and offers only the others.
-    expect(new URLSearchParams(router.state.location.search).get("tenant_id")).toBe("7");
-    const switchers = screen.getAllByRole("combobox", { name: "Switch organisation" });
-    for (const switcher of switchers) {
-      expect(within(switcher).getAllByRole("option").map((o) => o.textContent)).toEqual(["Switch organisation…", "Initech"]);
+    // The list names no organisation; the settings picker had Globex and now offers only the others (Reception
+    // settings opens the first by itself).
+    expect(router.state.location.search).toBe("");
+    const pickers = screen.getAllByRole("combobox", { name: "Organisation" });
+    for (const picker of pickers) {
+      expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Choose an organisation",
+        "Acme Corp",
+        "Initech",
+      ]);
     }
     expect(screen.queryByRole("option", { name: /Globex/ })).not.toBeInTheDocument();
 
@@ -191,6 +237,64 @@ describe("Danger zone: Remove organisation", () => {
     expect(groupData?.stats.organisations.map((o) => o.tenant_id)).toEqual([7, 9]);
     expect(queryClient.getQueryData(own)).toBeUndefined();
     expect(queryClient.getQueryData(["tenants", "detail", 8])).toBeUndefined();
+    expect(queryClient.getQueryData(setupKeys.testCall(8, 40))).toBeUndefined();
+    expect(queryClient.getQueryData(knowledgeKeys.pages({ tenant_id: 8 }, 3))).toBeUndefined();
+    // Nobody else's.
+    expect(queryClient.getQueryData(setupKeys.testCall(7, 41))).toEqual({ cached: true });
+    expect(queryClient.getQueryData(knowledgeKeys.pages({ tenant_id: 7 }, 3))).toEqual({ cached: true });
+  });
+
+  it("asks again about unsaved changes when Back returns to the list it landed on", async () => {
+    mockRemovable();
+    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    await confirmByName(user, await dangerZone(), REMOVE);
+    await screen.findByRole("table", { name: "Organisations" });
+
+    // Another organisation's settings, edited, then the browser's Back to the list.
+    await act(() => router.navigate("/settings/reception?tenant_id=7"));
+    await user.type(await screen.findByLabelText("Receptionist name"), "Sarah");
+    await act(() => router.navigate(-1));
+
+    expect(await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/reception");
+  });
+
+  it("takes a 404 as done: the server finished after the page had stopped waiting", async () => {
+    mockRemovable(() => HttpResponse.json({ detail: "Tenant not found" }, { status: 404 }));
+    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    await confirmByName(user, await dangerZone(), REMOVE);
+
+    const table = await screen.findByRole("table", { name: "Organisations" });
+    expect(router.state.location.pathname).toBe("/settings/organisations");
+    expect(await screen.findByText("Globex was removed.")).toBeInTheDocument();
+    expect(within(table).queryByRole("row", { name: /Globex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Globex/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Clear history", CLEAR, "clear-history"],
+    ["Remove", REMOVE, "remove"],
+  ] as const)("%s: too many tries or no connection land in the dialog's alert", async (_action, action, route) => {
+    let failure = () => HttpResponse.json({ detail: "Rate limit exceeded. Try again later." }, { status: 429 });
+    mockRemovable();
+    server.use(http.post(`/api/tenants/:id/${route}`, () => failure()));
+    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+
+    const dialog = await confirmByName(user, await dangerZone(), action);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Rate limit exceeded. Try again later.");
+    const field = within(dialog).getByLabelText("Type the organisation's name to confirm");
+    expect(field).toHaveAttribute("aria-invalid", "false"); // not about the name
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/reception");
+
+    failure = () => HttpResponse.error();
+    await user.click(within(dialog).getByRole("button", { name: action.confirm }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Can't reach the server. Check your connection and try again.",
+      ),
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
   it("shows the API's refusal in the dialog when it was switched back on meanwhile", async () => {

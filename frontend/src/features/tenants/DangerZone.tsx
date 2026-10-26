@@ -134,16 +134,21 @@ function RemoveOrganisation({ tenant }: { tenant: Tenant }) {
   const on = tenant.is_active;
 
   const remove = useMutation({
-    mutationFn: (confirmName: string) => tenantApi.remove(tenant.id, confirmName),
+    mutationFn: async (confirmName: string) => {
+      try {
+        await tenantApi.remove(tenant.id, confirmName);
+      } catch (error) {
+        // Already gone: an earlier try finished on the server after this page had stopped waiting for it.
+        if (!isStatus(error, 404)) throw error;
+      }
+    },
     meta: { handlesErrors: true },
     onSuccess: async () => {
-      const left = dropFromLists(queryClient, tenant.id);
-      // Back to the list. The settings picker had this organisation: it falls back to the first one left. Unsaved
-      // edits to its settings don't hold that up; there's nothing left to save them to.
-      const first = left[0];
-      await navigate(first ? `/settings/organisations?tenant_id=${first.id}` : "/settings/organisations", {
-        state: LEAVE_WITHOUT_ASKING,
-      });
+      dropFromLists(queryClient, tenant.id);
+      // Back to the list, which names no organisation: the settings picker no longer has one chosen, and Reception
+      // settings opens the first by itself. Unsaved edits to its settings don't hold that up; there's nothing left
+      // to save them to.
+      await navigate("/settings/organisations", { state: LEAVE_WITHOUT_ASKING });
       forgetOrganisation(queryClient, tenant.id);
       toast.success(`${tenant.name} was removed.`);
     },

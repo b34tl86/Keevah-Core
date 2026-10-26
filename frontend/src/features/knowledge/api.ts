@@ -12,10 +12,14 @@ export interface KnowledgeScope {
 
 const q = (scope: KnowledgeScope): Query => ({ tenant_id: scope.tenant_id });
 
+/** Every source's pages for one organisation: the prefix of each source's key. */
+const pagesPrefix = (scope: KnowledgeScope) => ["knowledge", "pages", scope.tenant_id ?? "own"] as const;
+
 export const knowledgeKeys = {
   all: ["knowledge"] as const,
   overview: (scope: KnowledgeScope) => ["knowledge", "overview", scope.tenant_id ?? "own"] as const,
-  pages: (scope: KnowledgeScope, sourceId: number) => ["knowledge", "pages", scope.tenant_id ?? "own", sourceId] as const,
+  pages: (scope: KnowledgeScope, sourceId: number) => [...pagesPrefix(scope), sourceId] as const,
+  pagesPrefix,
 };
 
 const READING_POLL_MS = 3_000;
