@@ -676,8 +676,13 @@ class CallSession:
         return raw[:64] if raw and raw.lower() != "unknown" else "unknown"
 
     async def _live(self, **fields) -> None:
+        """The dashboard's live view. Best effort: whatever goes wrong here (not only a failed request) is logged and
+        the call carries on, so it can never skip the teardown and leave the pacer running."""
         update = {k: v for k, v in fields.items() if v is not None}
-        await self.backend.post_live({"call_uuid": self.ctx.call_uuid, "tenant_id": self.ctx.tenant_id, **update})
+        try:
+            await self.backend.post_live({"call_uuid": self.ctx.call_uuid, "tenant_id": self.ctx.tenant_id, **update})
+        except Exception:
+            log.exception("Call %s: live update failed; the call carries on", self.ctx.call_uuid)
 
     def _disposition(self, transcripts: list[dict]) -> str:
         if self.transferred_to:

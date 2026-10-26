@@ -121,6 +121,8 @@ def resend_invite(
     """Email a pending (or undelivered) invite again, with a new link: the earlier one stops working."""
     target = _get_user_in_scope(db, actor, user_id)
     _placement(db, actor, target.role, target.tenant_id)
+    if not target.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, invites.SWITCHED_OFF)
     if target.invite_status is None:
         raise HTTPException(status.HTTP_409_CONFLICT, invites.ALREADY_SET)
     if not invites.available(db):
@@ -179,7 +181,7 @@ def update_user(
         # Their sign-in address moved: sign them out everywhere, and drop any address change they had pending.
         verification_codes.discard(db, target, verification_codes.EMAIL_CHANGE)
         verification_codes.discard(db, target, verification_codes.PASSWORD_RESET)  # it went to the old address
-        verification_codes.readdress_invite(db, target)  # so did an invite link: it's sent again from here
+        verification_codes.withdraw_invite(db, target)  # so did an invite link: it's sent again from here
         _revoke_sessions(db, target)
     if changes.get("password") is not None:
         target.hashed_password = hash_password(changes["password"])
@@ -189,6 +191,8 @@ def update_user(
     if changes.get("is_active") is not None and changes["is_active"] != target.is_active:
         target.is_active = changes["is_active"]
         _revoke_sessions(db, target)
+        if not target.is_active:
+            verification_codes.withdraw_invite(db, target)  # switched on again, an old link mustn't come back
         _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
     try:
         db.commit()
@@ -233,6 +237,7 @@ def deprovision_user(
     if target.is_active:
         target.is_active = False
         _revoke_sessions(db, target)
+        verification_codes.withdraw_invite(db, target)
         _audit(db, "user.deactivated", actor, target, request)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

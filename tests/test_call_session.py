@@ -1409,3 +1409,20 @@ async def test_the_notice_starts_before_the_dashboard_hears_of_the_call():
     hang_up(reader)
     await asyncio.wait_for(task, 3)
     assert backend.live[0]["status"] == "answered"
+
+
+async def test_an_unexpected_error_in_a_live_update_never_stops_the_call(caplog):
+    class BrokenDashboard(FakeBackend):
+        async def post_live(self, update):
+            raise RuntimeError("a bug in the live update")
+
+    backend = BrokenDashboard()
+    session, reader, _ = build(FakeBridge(), backend=backend)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert backend.ingested == [(7, payload)]  # the call ran its course and its record went in
+    assert payload["disposition"] == "abandoned"
+    assert session._pacer.done()  # torn down with the rest, not left running
+    assert "live update" in caplog.text

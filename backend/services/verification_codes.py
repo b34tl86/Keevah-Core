@@ -144,9 +144,10 @@ def cancel_invite(db: Session, user: User) -> None:
     user.invite_failed = False
 
 
-def readdress_invite(db: Session, user: User) -> None:
-    """Their address changed: an invite link already emailed went to the old one, so it stops working. Someone
-    still invited then shows as "failed", ready for it to be sent again, to the new address."""
+def withdraw_invite(db: Session, user: User) -> None:
+    """An invite link already emailed stops working (cancel_invite), though they still need one: their address
+    changed (it went to the old one), or they were switched off (switching them on again within its 72 hours mustn't
+    bring it back). Someone still invited then shows as "failed", ready for a new one to be sent."""
     invited = user.invite_status is not None
     cancel_invite(db, user)
     user.invite_failed = invited

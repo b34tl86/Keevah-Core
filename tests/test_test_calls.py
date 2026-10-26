@@ -337,13 +337,15 @@ async def test_every_failure_ends_the_test_with_a_plain_reason(db, engine, wired
     assert test_calls.start(db, wired, admin, "202").status == "checking"  # the slot is free
 
 
-async def test_test_call_rejects_unsafe_target(admin_client, db, engine, wired, admin, scheduled, local_manager):
+async def test_test_call_rejects_unsafe_target(admin_client, super_admin_client, db, engine, wired, admin, scheduled,
+                                               local_manager):
     url = f"/api/tenants/{wired.id}/test-calls"
     for target in ("123;Hangup", "1", "1" * 21, "+", "12 34", "+12\n", "١٢٣", "201@evil", "201,x=1", "", 201):
-        resp = admin_client.post(url, json={"target": target}, headers=H)
-        assert resp.status_code == 422, target
+        for client in (admin_client, super_admin_client):
+            resp = client.post(url, json={"target": target}, headers=H)
+            assert resp.status_code == 422, target
     assert db.scalars(select(TestCall)).all() == [] and scheduled == []
-    assert admin_client.post(url, json={"target": "+" + "9" * 20}, headers=H).status_code == 202
+    assert super_admin_client.post(url, json={"target": "+" + "9" * 20}, headers=H).status_code == 202
 
     # Checked again before anything reaches an AMI header: a row that got past start() is still refused.
     db.query(TestCall).delete()
@@ -358,6 +360,48 @@ async def test_test_call_rejects_unsafe_target(admin_client, db, engine, wired, 
         assert stored(db, row).status == "failed"
         assert stored(db, row).detail == "The number or the phone wiring isn't in a form Keevah can dial."
     assert local_manager.actions == []
+
+
+# ------------------------------------------------------------------ who may ring what
+
+
+LOCAL = ["12", "201", "123456", "04234567", "042345678", "0501234567", "+97142345678", "+971501234567",
+         "0097142345678", "00971501234567"]
+NOT_LOCAL = ["1234567", "+201", "+441234567890", "00441234567890", "0012025550123", "0900123456", "09001234",
+             "+971900123456", "00971900123456", "+9710501234567", "0501234567890", "+97150123"]
+OPERATOR_ONLY = "Ask the platform operator to ring this number."
+
+
+@pytest.mark.parametrize("target", LOCAL)
+def test_admin_may_ring_extensions_and_local_numbers(target):
+    assert test_calls.local_target(target) is True
+
+
+@pytest.mark.parametrize("target", NOT_LOCAL)
+def test_international_and_premium_numbers_are_not_local(target):
+    assert test_calls.local_target(target) is False
+
+
+def test_admin_test_calls_only_local_numbers(admin_client, super_admin_client, db, wired, scheduled):
+    url = f"/api/tenants/{wired.id}/test-calls"
+    for target in ("+441234567890", "0900123456", "+971900123456"):  # international, premium, premium from abroad
+        resp = admin_client.post(url, json={"target": target}, headers=H)
+        assert resp.status_code == 403 and resp.json()["detail"] == OPERATOR_ONLY, target
+    assert db.scalars(select(TestCall)).all() == [] and scheduled == []
+    assert events(db, "test_call.requested") == []
+
+    def finish_last():
+        db.query(TestCall).update({"status": "finished"})
+        db.commit()
+
+    assert admin_client.post(url, json={"target": "0501234567"}, headers=H).status_code == 202
+    finish_last()
+    # A super admin may ring anything that is a number.
+    for target in ("+441234567890", "0900123456"):
+        assert super_admin_client.post(url, json={"target": target}, headers=H).status_code == 202, target
+        finish_last()
+    assert [e.details["target"] for e in events(db, "test_call.requested")] == [
+        "0501234567", "+441234567890", "0900123456"]
 
 
 # ------------------------------------------------------------------ limits and scope
@@ -635,7 +679,8 @@ def test_ingest_marks_test_and_skips_tally_and_unanswered(client, db, wired, adm
     after = stored(db, test)
     assert (after.status, after.call_log_id) == ("finished", log.id)
     (finished,) = events(db, "test_call.finished")
-    assert finished.details == {"target": "201", "call_log_id": log.id} and finished.tenant_id == wired.id
+    assert finished.details == {"target": "201", "outcome": "finished", "call_log_id": log.id}
+    assert finished.tenant_id == wired.id
     # A replay changes nothing.
     assert client.post(f"/internal/calls/ingest?tenant_id={wired.id}", json=_ingest_payload(),
                        headers=SECRET).status_code == 200
@@ -667,6 +712,62 @@ def test_a_long_test_call_closed_as_stuck_still_finishes_with_its_record(client,
     client.post(f"/internal/calls/ingest?tenant_id={wired.id}", json=_ingest_payload(), headers=SECRET)
     assert db.scalar(select(CallLog).where(CallLog.call_uuid == UUID)).is_test is True
     assert stored(db, test).status == "finished"
+
+
+# ------------------------------------------------------------------ the audit log: how every test ended
+
+
+def ended(db) -> list[tuple[int, dict]]:
+    return [(e.target_id, e.details) for e in events(db, "test_call.finished")]
+
+
+async def test_every_way_the_dial_ends_is_audited_with_its_outcome(db, engine, wired, admin):
+    unanswered = test_calls.start(db, wired, admin, "201")
+    ticks = iter([100.0, 125.0])
+    await run(unanswered.id, engine, ami_factory=lambda: ScriptedManager(originate=AmiError("Originate failed")),
+              clock=lambda: next(ticks))
+    turned_down = test_calls.start(db, wired, admin, "202")
+    ticks = iter([100.0, 101.5])
+    await run(turned_down.id, engine, ami_factory=lambda: ScriptedManager(originate=AmiError("Originate failed")),
+              clock=lambda: next(ticks))
+    no_manager = test_calls.start(db, wired, admin, "203")
+    await run(no_manager.id, engine, ami_factory=lambda: None)
+    answered = test_calls.start(db, wired, admin, "204")
+    await run(answered.id, engine, ami_factory=lambda: ScriptedManager())  # "answered": not over yet
+
+    assert ended(db) == [
+        (str(unanswered.id), {"target": "201", "outcome": "no_answer", "detail": "Nobody answered within 25 seconds."}),
+        (str(turned_down.id), {"target": "202", "outcome": "failed", "detail": test_calls.TURNED_DOWN}),
+        (str(no_manager.id), {"target": "203", "outcome": "failed", "detail": test_calls.NO_MANAGER}),
+    ]
+    assert all(e.tenant_id == wired.id and e.actor_id is None for e in events(db, "test_call.finished"))
+
+
+def test_a_test_ended_by_its_claim_the_clean_up_or_its_record_is_audited(client, db, engine, wired, admin):
+    other = make_tenant(db, "Globex", "globex")
+    wrong, token = ringing(db, wired, admin, "201")
+    client.post("/internal/test-calls/claim", json={"token": token, "tenant_id": other.id, "call_uuid": UUID},
+                headers=SECRET)
+    unconfirmed, token = ringing(db, wired, admin, "202")
+    test_calls.unconfirmed(db, token, UUID)
+    stuck, _ = ringing(db, wired, admin, "203")
+    assert test_calls.close_stuck(sessionmaker(bind=engine), now=lambda: utcnow() + timedelta(minutes=11)) == 1
+    finished, token = ringing(db, wired, admin, "204")
+    client.post("/internal/test-calls/claim", json={"token": token, "tenant_id": wired.id, "call_uuid": UUID},
+                headers=SECRET)
+    client.post(f"/internal/calls/ingest?tenant_id={wired.id}", json=_ingest_payload(), headers=SECRET)
+    log = db.scalar(select(CallLog).where(CallLog.call_uuid == UUID))
+
+    assert ended(db) == [
+        (str(wrong.id), {"target": "201", "outcome": "failed", "detail": test_calls.WRONG_ORGANISATION}),
+        (str(unconfirmed.id), {"target": "202", "outcome": "failed", "detail": test_calls.UNCONFIRMED}),
+        (str(stuck.id), {"target": "203", "outcome": "failed", "detail": test_calls.STUCK["ringing"]}),
+        (str(finished.id), {"target": "204", "outcome": "finished", "call_log_id": log.id}),
+    ]
+    # Ending twice is said once: a claim or a clean-up that finds the test already over audits nothing.
+    test_calls.unconfirmed(db, token, OTHER_UUID)
+    assert test_calls.close_stuck(sessionmaker(bind=engine), now=lambda: utcnow() + timedelta(minutes=30)) == 0
+    assert len(ended(db)) == 4
 
 
 # ------------------------------------------------------------------ the summary email, and the System page
