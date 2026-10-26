@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useBlocker } from "react-router";
+import { NavigationType, useBlocker } from "react-router";
 import { useConfirm } from "@/components/common/confirm";
 
 /**
@@ -18,8 +18,12 @@ const leavesWithoutAsking = (state: unknown) =>
 export function useUnsavedChangesGuard(dirty: boolean) {
   const confirm = useConfirm();
   const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      dirty && currentLocation.pathname !== nextLocation.pathname && !leavesWithoutAsking(nextLocation.state),
+    ({ currentLocation, nextLocation, historyAction }) =>
+      dirty &&
+      currentLocation.pathname !== nextLocation.pathname &&
+      // The state stays on the history entry, so Back or Forward to that entry would carry it too: honour it only
+      // on the navigation that set it.
+      !(historyAction !== NavigationType.Pop && leavesWithoutAsking(nextLocation.state)),
   );
 
   useEffect(() => {

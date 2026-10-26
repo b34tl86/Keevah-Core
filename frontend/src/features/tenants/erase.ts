@@ -50,11 +50,10 @@ export function refreshAfterClear(queryClient: QueryClient, tenantId: number) {
 
 /**
  * After Remove, at once: off every list and picker (Organisations, the settings picker, call-log and user filters,
- * the board, the group dashboard's By organisation table), before anything is asked again. Returns the organisations
- * left, in the API's order.
+ * the board, the group dashboard's By organisation table), before anything is asked again.
  */
-export function dropFromLists(queryClient: QueryClient, tenantId: number): Tenant[] {
-  const left = queryClient.setQueryData<Tenant[]>(tenantKeys.list(), (list) => list?.filter((t) => t.id !== tenantId));
+export function dropFromLists(queryClient: QueryClient, tenantId: number) {
+  queryClient.setQueryData<Tenant[]>(tenantKeys.list(), (list) => list?.filter((t) => t.id !== tenantId));
   queryClient.setQueryData<Board>(
     boardKey,
     (board) => board && { ...board, organisations: board.organisations.filter((r) => r.id !== tenantId) },
@@ -68,7 +67,6 @@ export function dropFromLists(queryClient: QueryClient, tenantId: number): Tenan
         stats: { ...data.stats, organisations: data.stats.organisations.filter((o) => o.tenant_id !== tenantId) },
       },
   );
-  return left ?? [];
 }
 
 /**
@@ -83,10 +81,10 @@ export function forgetOrganisation(queryClient: QueryClient, tenantId: number) {
     tenantKeys.notice(tenantId),
     setupKeys.checklist(tenantId),
     setupKeys.testCalls(tenantId),
-    ["setup", "test-call", tenantId], // each of its test calls (setupKeys.testCall without the id)
+    setupKeys.testCallPrefix(tenantId),
     usageKeys.organisation(tenantId),
     knowledgeKeys.overview({ tenant_id: tenantId }),
-    ["knowledge", "pages", tenantId], // each of its sources' pages
+    knowledgeKeys.pagesPrefix({ tenant_id: tenantId }),
   ]) {
     queryClient.removeQueries({ queryKey });
   }

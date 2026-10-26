@@ -5,12 +5,16 @@ import { api } from "@/lib/api";
 import { isStatus } from "@/lib/errors";
 import type { Setup, TestCall, TestCallStatus } from "@/types/api";
 
+/** Every test call followed for one organisation: the prefix of each one's key. */
+const testCallPrefix = (tenantId: number) => ["setup", "test-call", tenantId] as const;
+
 export const setupKeys = {
   all: ["setup"] as const,
   checklist: (tenantId: number) => ["setup", "checklist", tenantId] as const,
   testCalls: (tenantId: number) => ["setup", "test-calls", tenantId] as const,
   // Not under testCalls: refreshing the list mustn't ask about the followed test again.
-  testCall: (tenantId: number, id: number) => ["setup", "test-call", tenantId, id] as const,
+  testCall: (tenantId: number, id: number) => [...testCallPrefix(tenantId), id] as const,
+  testCallPrefix,
 };
 
 /** While a test is under way its status is asked for this often; once it has ended, never again. */

@@ -418,7 +418,7 @@ describe("Setup: the test call", () => {
   it("drops an old error once it starts following a test found under way", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let recent: TestCall[] = [];
-    mockSetup({
+    const asked = mockSetup({
       start: () => HttpResponse.json({ detail: "Up to 5 test calls an hour." }, { status: 429 }),
       sequence: [testCall("ringing", { id: 40, target: "305" })],
     });
@@ -434,6 +434,10 @@ describe("Setup: the test call", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: ["setup", "test-calls"] }));
     await waitFor(() => expect(within(card()).getByRole("status")).toHaveTextContent("Ringing 305…"));
     expect(within(card()).queryByRole("alert")).not.toBeInTheDocument();
+    // It follows that test: its status is asked for. Let the answer land before the page closes: closing it aborts a
+    // request still on its way, and MSW, having already answered it, then throws "already handled" after the test.
+    await waitFor(() => expect(asked.polls).toContain("40"));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   });
 
   it("talks of the receptionist when it has no name", async () => {
