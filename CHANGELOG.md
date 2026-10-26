@@ -7,6 +7,79 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+
+The commercial launch pack: what the operator needs to sell Keevah and run it as a business.
+
+- **Usage per organisation** (Settings → Organisation → Usage, admins): calls and call minutes for this
+  month and the last 12. Each call is rounded up to the whole minute, and a call counts in the month of
+  the organisation's own calendar (23:30 on 31 October there is October). The figures come from the
+  hourly tally, so they don't shrink when old calls are deleted. Test calls are never counted.
+- **AI cost estimate** (Settings → Platform → Usage & AI cost, super admins only): pick a month and see
+  calls, minutes and an estimated AI cost for every organisation, with totals and a CSV download
+  (audited). The super admin enters a rate per minute and per call, and a currency (USD to start); a
+  new rate applies from the month it is saved and earlier months keep theirs. It is an estimate, not a
+  bill, and admins never see it.
+- **Every call opens with an AI notice.** "Hello, you're through to Sarah, Acme's AI assistant. This
+  call is transcribed." (without the name when none is set). It is recorded in the organisation's voice,
+  played the moment the call connects while the AI starts up, can't be cut short by the caller
+  speaking, and is the first line of the transcript. Admins can reword it (Reception settings → AI
+  receptionist: one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, and it
+  must say AI and say the call is transcribed or recorded), listen to it and reset it. **It can't be
+  switched off.** If the recording is missing, the AI says the notice word for word as its first words
+  instead, and System health shows "AI notice audio missing for …".
+- **Summary emails can include the transcript, off by default** (Reception settings → Email
+  notifications). With it off, the email has the summary, action items and message, and a "View in
+  Keevah" link to the call when `PUBLIC_BASE_URL` is set.
+- **Nightly encrypted backups** to a folder or mounted NAS (`BACKUP_DIR`), encrypted to an age public
+  key (`BACKUP_AGE_RECIPIENT`) so the server never holds the key that opens them. Each archive holds a
+  consistent copy of the database, the knowledge files, the unsaved call records and `.env`. The newest
+  `BACKUP_KEEP` (14) are kept. It runs at `BACKUP_TIME` (02:30), at start-up when the last good one is
+  over 26 hours old, and on demand (System → Backups → Back up now, super admins). `python -m
+  scripts.restore_backup` checks an archive and swaps it in; the README has the restore drill. New
+  dependency `pyrage`.
+- **Outage alerts.** Every active super admin is emailed when the telephony service, Keevah's own
+  Asterisk, Gemini, the email server, an organisation's phone line or the backups stop working, and again
+  when they recover, with a history of incidents (System → Alerts) and a Send test alert button. A
+  problem opens after two failed checks and closes after two good ones, so a check that flaps sends one
+  "down" and one "recovered"; there are at most 12 alert emails an hour, none in the first two minutes
+  after a start-up, and one reminder a day (09:00) while something is still open. Open incidents survive a
+  restart. Keevah never logs in to a customer's PBX on a timer.
+- **A setup checklist for every organisation** (Settings → Organisation → Setup): phone system wiring,
+  PBX connection tested, receptionist named with a voice, a department, a summary-email recipient with an
+  email server, and a completed test call, plus opening hours and knowledge as optional. Admins see
+  "Finish setting up Keevah: 4 of 6 done" on their dashboard until the required items are done, and can
+  hide it for now in that browser.
+- **Test calls.** On the Setup page an admin enters a number or extension and Keevah rings it through the
+  organisation's own phone line, so they hear exactly what a caller hears. Super admins enter the
+  organisation's **trunk** and **route** names (Reception settings → PBX connection); before every
+  test call Keevah checks that its Asterisk sends that trunk's calls to that route, so a test can't ring
+  through, or reach the receptionist of, another organisation. The card shows Ringing, Answered, Talking,
+  Finished, No answer or why the call couldn't be placed. One test at a time per organisation, at most 5
+  an hour, every one audited with the number dialled. A test call shows a "Test" badge in Call logs, is
+  never counted as usage or in the dashboard, and is left out of Messages to return and Couldn't
+  answer. Its summary email is always sent, with the subject starting "[Test call]".
+- **Invite people by email.** In Settings → Users, "Invite by email" (the default once an email server
+  and `PUBLIC_BASE_URL` are set) emails a link where the person sets their own password; "Set a password"
+  stays as before. The link works once and lasts 72 hours. Its token sits after `#`, so it never reaches
+  a server log. Users who haven't accepted show "Invited · Resend"; if the email couldn't be sent, "Invite
+  not sent · Resend". An admin setting a password, or a password reset, cancels the pending invite.
+- **Clear history and Remove organisation** (Danger zone, at the foot of an organisation's Reception
+  settings; super admins only). Clear history erases the organisation's calls and transcripts,
+  messages to return, Couldn't answer questions, usage figures, test calls and unsaved call records,
+  and keeps its settings, users, knowledge and incidents. Remove organisation erases the organisation
+  and everything about it, including its users, knowledge files and notice recording, and only works
+  once it is switched off. Both need the organisation's name typed, cannot be undone, and leave one line
+  in the audit log. Copies in earlier nightly backups age out within `BACKUP_KEEP` nights. After a clear,
+  the checklist's "Test call completed" goes back to "To do".
+- **A shared scheduler** runs the timed jobs (data retention, outage checks, backups, test-call
+  clean-up). A lock file (`SCHEDULER_LOCK_FILE`) makes sure only one process runs them.
+- New audit events: `usage.exported`, `ai_cost_rates.changed`, `tenant.ai_notice_changed`,
+  `tenant.email_transcript_changed`, `tenant.wiring_changed`, `test_call.requested`,
+  `test_call.finished`, `backup.run_requested`, `backup.failed`, `alert.test_sent`, `user.invited`,
+  `user.invite_resent`, `user.invite_accepted`, `user.invite_failed`, `tenant.history_cleared` and
+  `tenant.removed`.
+- New `.env` settings, all optional: `PUBLIC_BASE_URL`, `AI_NOTICE_DIR`, `BACKUP_DIR`, `BACKUP_KEEP`,
+  `BACKUP_TIME`, `BACKUP_AGE_RECIPIENT` and `SCHEDULER_LOCK_FILE`.
 - **A Knowledge page** (Settings → Organisation → Knowledge) where admins teach the receptionist about
   their organisation. It shows what has been read and how many questions are still unanswered.
   Super admins pick the organisation; viewers have no access.
@@ -135,6 +208,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   never printed, and the tests never read a developer's `.env`.
 
 ### Changed
+- **Summary emails no longer include the transcript, for every organisation, existing ones too.** The
+  email now carries the summary, action items and message, with a "View in Keevah" link to the call when
+  `PUBLIC_BASE_URL` is set. To switch the transcript back on for an organisation, an admin (or a super
+  admin) ticks **Include the transcript in summary emails** in Settings → Reception settings → Email
+  notifications. The whole conversation is always in Call logs.
+- **Every call now opens with the AI notice**, for every organisation, as described above. Callers
+  hear a few seconds of recorded speech before the receptionist's own greeting, and the notice is the
+  first line of each transcript. Nothing needs to be set up: an organisation without its own wording
+  uses the standard one. Recordings are made in the background after the upgrade (at start-up, then
+  hourly), and a call that comes before its recording is ready has the AI say the notice instead.
+- **A new manager permission.** Keevah's own Asterisk manager user needs `read = call,system`
+  (it was `call`), so Keevah can read each trunk's settings and state for test calls and line alerts.
+  Without it a test call stops with "Keevah's Asterisk wouldn't show the trunk's settings" and line alerts
+  stay quiet. Update `/etc/asterisk/manager.conf` from `asterisk/manager.conf.example` and run
+  `asterisk -rx "manager reload"`.
+- **Upgrading.** Install the new dependency (`pip install -r requirements.txt` adds `pyrage`) and restart
+  the backend and the telephony service; new columns and tables are added at start-up. Nothing is
+  backed up until `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT` are both set; in production the System page and
+  an alert say "Backups aren't set up" until then. Test calls and line alerts wait until a super admin has
+  entered an organisation's trunk and route names. Start-up is never refused because of any of this.
+- `POST /api/users` takes `invite: true` instead of a password. The call-log API gains `is_test`.
+- The `.env` setting `PUBLIC_BASE_URL` makes links in emails and alerts; empty means no links, and invites
+  by email are not offered.
 - `POST /auth/login` now answers with a `status`: `signed_in`, `two_step_required` or
   `two_step_setup_required`. Saving the sign-in security policy needs the new
   `require_two_step_for_admins` field. My account's endpoints moved to their own module; their
