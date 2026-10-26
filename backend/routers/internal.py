@@ -26,7 +26,7 @@ from backend.schemas.internal import (
     TestCallClaim,
     TestCallClaimOut,
 )
-from backend.services import ai_models, test_calls
+from backend.services import ai_models, ai_notice, test_calls
 from backend.services.call_service import ingest_call
 from backend.services.email_service import send_call_summary_job
 from backend.services.knowledge import providers
@@ -66,6 +66,7 @@ def _active_tenant(db: Session, tenant_id: int) -> Tenant:
 def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
     models = ai_models.get_models(db)
+    notice = ai_notice.for_tenant(tenant, models.live_model)
     return TelephonyConfig(
         tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
         ai_voice=tenant.ai_voice or "Aoede",
@@ -80,6 +81,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         live_model=models.live_model, summary_model=models.summary_model,
         summary_fallback_model=models.summary_fallback_model,
         has_knowledge=has_knowledge(db, tenant.id),
+        ai_notice_text=notice.text, ai_notice_key=notice.key,
     )
 
 

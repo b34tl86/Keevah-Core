@@ -1,0 +1,268 @@
+"""The AI notice every call opens with: "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed."
+
+It is always on. Admins may reword it (Reception settings), but an empty wording means the default, and no setting
+turns it off. It is recorded once per (wording, voice, model) in the organisation's voice, with the speech path the
+voice samples use, and kept in AI_NOTICE_DIR as 24 kHz 16-bit mono PCM named by its key. The telephony service plays
+it as each call's first audio (telephony/notice.py); a call whose recording is missing has the AI say it instead.
+
+Recorded in the background whenever the wording, receptionist name, organisation name, voice or live model changes,
+and for every active organisation at start-up, then hourly (which also retries a recording that failed).
+"""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import tempfile
+import time
+import weakref
+from collections.abc import Callable, Iterable
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.config import settings
+from backend.models import Tenant
+from backend.services import ai_models
+
+log = logging.getLogger(__name__)
+
+DEFAULT = "Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. This call is transcribed."
+DEFAULT_NO_NAME = "Hello, you're through to {organisation}'s AI assistant. This call is transcribed."
+DEFAULT_VOICE = "Aoede"  # as the telephony service: an organisation without a voice speaks in this one
+MAX_LENGTH = 240
+LONGEST_NAME = 40  # RECEPTIONIST_NAME_MAX: a wording's {receptionist_name} is measured at this length
+SYNTH_TIMEOUT = 20.0
+RECORDING_VERSION = "v1"  # part of every key: bump it when the recording changes, so old files are never played
+RERECORD_EVERY = timedelta(hours=1)
+UNUSED_KEPT_FOR = 24 * 3600  # seconds a recording no organisation uses (an old wording, a preview) is kept
+PART_KEPT_FOR = 3600  # seconds a half-written file left by a crash is kept
+
+ONE_LINE = "The notice must fit on one line."
+TOO_LONG = "The notice can be up to 240 characters."
+PLACEHOLDERS = "Only {receptionist_name} and {organisation} can be filled in."
+SAYS_AI = "The notice must say the caller is speaking with an AI."
+SAYS_TRANSCRIBED = "The notice must say the call is transcribed or recorded."
+
+_PLACEHOLDER = re.compile(r"\{(receptionist_name|organisation)\}")
+_LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
+_AI = re.compile(r"\bAI\b")
+_TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
+_KEY = re.compile(r"[0-9a-f]{64}")
+_RECORDING = re.compile(r"[0-9a-f]{64}\.pcm")
+# One lock per key while it is in use (a lock nobody holds goes away), so a wording is recorded once at a time.
+_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+@dataclass(frozen=True)
+class Notice:
+    text: str
+    voice: str
+    model: str
+
+    @property
+    def key(self) -> str:
+        return key(self.text, self.voice, self.model)
+
+
+# ------------------------------------------------------------------ wording
+
+
+def normalise(template: str | None) -> str | None:
+    """What a saved wording means: None (the default) for nothing, or nothing but spaces."""
+    text = (template or "").strip()
+    return text or None
+
+
+def _name(tenant) -> str | None:
+    return " ".join((tenant.receptionist_name or "").split()) or None
+
+
+def fill(template: str, organisation: str, receptionist_name: str | None) -> str:
+    """The two placeholders filled in as plain text. Never str.format: a wording's other braces could reach into
+    objects, and a name's braces or backslashes are words, not more placeholders. Always one line."""
+    values = {"organisation": organisation or "", "receptionist_name": receptionist_name or ""}
+    return " ".join(_PLACEHOLDER.sub(lambda m: values[m.group(1)], template).split())
+
+
+def validate(template: str, tenant) -> str | None:
+    """Why this wording can't be saved for `tenant`, in plain words; None when it can.
+
+    What it must say is judged on the wording's own words, so an organisation called "AI Labs" or "Record Shop"
+    doesn't say it for them. The length is of the text as spoken with the organisation's current name, with a
+    receptionist name counted at the longest allowed, so setting a name later can't push it over."""
+    text = template.strip()
+    if _LINE_BREAK.search(text):
+        return ONE_LINE
+    words = _PLACEHOLDER.sub(" ", text)
+    if "{" in words or "}" in words:
+        return PLACEHOLDERS
+    if not _AI.search(words):
+        return SAYS_AI
+    if not _TRANSCRIBED.search(words):
+        return SAYS_TRANSCRIBED
+    if len(fill(text, tenant.name, "x" * LONGEST_NAME)) > MAX_LENGTH:
+        return TOO_LONG
+    return None
+
+
+def wording(template: str | None, tenant) -> str:
+    """The notice `tenant`'s callers hear with this wording: the default when it is empty, or when it can't be used
+    as it stands (e.g. the organisation was renamed and it no longer fits); the default without a name when it
+    needs a receptionist name and none is set."""
+    template = normalise(template)
+    if template is not None and validate(template, tenant) is not None:
+        template = None
+    template = template or DEFAULT
+    name = _name(tenant)
+    if name is None and "{receptionist_name}" in template:
+        template = DEFAULT_NO_NAME
+    return fill(template, tenant.name, name)
+
+
+def render(tenant) -> str:
+    return wording(tenant.ai_notice_template, tenant)
+
+
+def for_tenant(tenant, live_model: str) -> Notice:
+    """The notice `tenant`'s calls open with, in its voice, from this live model."""
+    return draft(tenant, tenant.ai_notice_template, live_model)
+
+
+def draft(tenant, template: str | None, live_model: str) -> Notice:
+    """The notice as it would be with this wording (Listen, before saving)."""
+    return Notice(wording(template, tenant), tenant.ai_voice or DEFAULT_VOICE, live_model)
+
+
+# ------------------------------------------------------------------ the recording
+
+
+def key(text: str, voice: str, model: str) -> str:
+    raw = json.dumps([RECORDING_VERSION, text, voice, model], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def path(key: str) -> Path:
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise ValueError("Not an AI notice key")
+    return Path(settings.ai_notice_dir) / f"{key}.pcm"
+
+
+def audio_ready(key: str) -> bool:
+    return path(key).is_file()
+
+
+async def _synthesize(text: str, voice: str, model: str) -> bytes:
+    """24 kHz PCM spoken by Gemini: the path the voice samples and the transfer announcements use."""
+    from telephony.gemini_audio_bridge import gemini_connector, synthesize_announcement
+
+    return await synthesize_announcement(gemini_connector(settings.gemini_api_key), model, text,
+                                         timeout=SYNTH_TIMEOUT, voice=voice)
+
+
+def _write_whole(target: Path, data: bytes) -> None:
+    """Write beside the target, then swap it in: the telephony service never reads half a file."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=target.parent, prefix=f".{target.stem[:12]}-", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(part, 0o644)  # not secret; readable by a telephony service running as another user
+        os.replace(part, target)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(part)
+        raise
+
+
+async def ensure_audio(text: str, voice: str, model: str) -> Path | None:
+    """The recording of `text`, made now if there isn't one. None when Gemini or the disk failed: nothing is
+    saved then, so the next attempt tries again."""
+    notice_key = key(text, voice, model)
+    target = path(notice_key)
+    lock = _locks.get(notice_key)
+    if lock is None:
+        lock = _locks[notice_key] = asyncio.Lock()
+    async with lock:
+        if target.is_file():
+            return target
+        try:
+            pcm = await _synthesize(text, voice, model)
+        except Exception as exc:  # noqa: BLE001 - busy, retired model, network: the provider's message stays out
+            log.warning("AI notice recording failed (%s); calls fall back to the AI saying it", type(exc).__name__)
+            return None
+        pcm = pcm[:len(pcm) - len(pcm) % 2]
+        if not pcm:
+            log.warning("AI notice recording came back empty; calls fall back to the AI saying it")
+            return None
+        try:
+            await asyncio.to_thread(_write_whole, target, pcm)
+        except OSError as exc:
+            log.warning("Couldn't save the AI notice recording in %s (%s)", target.parent, exc.strerror or exc)
+            return None
+        log.info("AI notice recorded (%s, %s)", voice, model)
+        return target
+
+
+async def ensure_all(notices: Iterable[Notice]) -> None:
+    """Record each notice that isn't recorded yet, one at a time (they share Gemini's quota)."""
+    seen: set[str] = set()
+    for notice in notices:
+        if notice.key not in seen:
+            seen.add(notice.key)
+            await ensure_audio(notice.text, notice.voice, notice.model)
+
+
+def active_notices(db: Session) -> list[tuple[Tenant, Notice]]:
+    """Every active organisation with the notice its calls use now."""
+    model = ai_models.get_models(db).live_model
+    tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name, Tenant.id))
+    return [(tenant, for_tenant(tenant, model)) for tenant in tenants]
+
+
+def _tidy(keep: set[str], now: float) -> None:
+    """Remove recordings no organisation uses (old wordings, previews) after a day, and files a crash left
+    half-written after an hour. Anything else in the folder is left alone."""
+    folder = Path(settings.ai_notice_dir)
+    if not folder.is_dir():
+        return
+    for entry in folder.iterdir():
+        name = entry.name
+        if _RECORDING.fullmatch(name):
+            if name[:-4] in keep:
+                continue
+            kept_for = UNUSED_KEPT_FOR
+        elif name.startswith(".") and name.endswith(".part"):
+            kept_for = PART_KEPT_FOR
+        else:
+            continue
+        with suppress(OSError):
+            if entry.is_file() and now - entry.stat().st_mtime > kept_for:
+                entry.unlink()
+
+
+async def record_all(session_factory: Callable[[], Session]) -> None:
+    def current() -> list[Notice]:
+        with session_factory() as db:
+            return [notice for _, notice in active_notices(db)]
+
+    notices = await asyncio.to_thread(current)
+    await ensure_all(notices)
+    await asyncio.to_thread(_tidy, {n.key for n in notices}, time.time())
+
+
+def jobs(session_factory: Callable[[], Session]) -> list:
+    """Records every active organisation's notice at start-up, then each hour retries any that are missing."""
+    from backend.services.scheduler import Job
+
+    async def record_missing() -> None:
+        await record_all(session_factory)
+
+    return [Job("ai_notice", record_missing, every=RERECORD_EVERY)]

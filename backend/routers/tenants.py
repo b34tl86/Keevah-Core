@@ -1,5 +1,15 @@
+import logging
+
 from cryptography.fernet import InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -9,16 +19,22 @@ from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User, UserRole
 from backend.schemas.tenant import (
     SUPER_ADMIN_TENANT_FIELDS,
+    AiNoticeOut,
+    AiNoticePreview,
     PbxTestRequest,
     TenantCreate,
     TenantOut,
     TenantUpdate,
 )
-from backend.services import audit_service, setup_checklist
+from backend.services import ai_models, ai_notice, audit_service, setup_checklist
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
+from backend.services.voice_service import pcm_to_wav
 
+log = logging.getLogger(__name__)
 PBX_TEST_LIMIT = "10/minute"
+# Listening to the AI notice can cost a Gemini recording; per person, so one admin's clicking holds up nobody else.
+NOTICE_PREVIEW_LIMIT = "10/minute"
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
 CREDENTIAL_FIELDS = ("ami_password",)
 LONG_TEXT_FIELDS = ("ai_persona_prompt",)
@@ -49,7 +65,7 @@ def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_ro
 
 @router.post("", response_model=TenantOut, status_code=status.HTTP_201_CREATED)
 def create_tenant(
-    body: TenantCreate, request: Request,
+    body: TenantCreate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
     tenant = Tenant(**body.model_dump(exclude={"ami_password"}), ami_password_enc=encrypt_value(body.ami_password))
@@ -62,6 +78,7 @@ def create_tenant(
     _audit(db, "tenant.created", user, tenant, request, details={"name": tenant.name, "subdomain": tenant.subdomain})
     db.commit()
     db.refresh(tenant)
+    _record_notice(db, tenant, background)
     return tenant
 
 
@@ -70,7 +87,18 @@ def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depen
     return get_tenant_in_scope(db, user, tenant_id)
 
 
-NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", *WIRING_FIELDS}
+NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
+                   *WIRING_FIELDS}
+
+
+def _record_notice(db: Session, tenant: Tenant, background: BackgroundTasks) -> None:
+    """Record the organisation's AI notice after the response when what it sounds like has changed (its key, made
+    from the wording, receptionist name, organisation name, voice and live model, has no recording yet)."""
+    if not tenant.is_active:
+        return
+    notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
+    if not ai_notice.audio_ready(notice.key):
+        background.add_task(ai_notice.ensure_audio, notice.text, notice.voice, notice.model)
 
 
 def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
@@ -84,11 +112,13 @@ def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
 
 @router.put("/{tenant_id}", response_model=TenantOut)
 def update_tenant(
-    tenant_id: int, body: TenantUpdate, request: Request,
+    tenant_id: int, body: TenantUpdate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
 ):
     tenant = get_tenant_in_scope(db, user, tenant_id)
     changes = body.model_dump(exclude_unset=True)
+    if "ai_notice_template" in changes:
+        changes["ai_notice_template"] = ai_notice.normalise(changes["ai_notice_template"])  # empty: the default
     if user.role != UserRole.super_admin and SUPER_ADMIN_TENANT_FIELDS & changes.keys():
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Only a super-admin can change name, subdomain, status, server status or phone wiring")
@@ -103,10 +133,16 @@ def update_tenant(
         if value is None and field not in NULLABLE_FIELDS:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be null")
         setattr(tenant, field, value)
+    # Checked with this request's other changes applied (a new organisation name counts towards its length). Nothing
+    # is saved when it fails: the session is never committed.
+    if changes.get("ai_notice_template") and (problem := ai_notice.validate(tenant.ai_notice_template, tenant)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
 
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below
+    notice_changed = "ai_notice_template" in changed
+    notice_before = changed.pop("ai_notice_template", None)  # and this
     wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in WIRING_FIELDS if f in changed}  # and this
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
@@ -120,6 +156,9 @@ def update_tenant(
                details={"include": tenant.email_include_transcript})
     if wiring:
         _audit(db, "tenant.wiring_changed", user, tenant, request, details={"changes": wiring})
+    if notice_changed:
+        _audit(db, "tenant.ai_notice_changed", user, tenant, request,
+               details={"before": notice_before, "after": tenant.ai_notice_template})
     if details:
         _audit(db, "tenant.updated", user, tenant, request, details=details)
     try:
@@ -129,7 +168,50 @@ def update_tenant(
         raise HTTPException(status.HTTP_409_CONFLICT,
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
+    _record_notice(db, tenant, background)
     return tenant
+
+
+@router.get("/{tenant_id}/ai-notice", response_model=AiNoticeOut)
+def get_ai_notice(tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES))):
+    """What callers hear first, whether it is the default wording, and whether its recording is ready."""
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
+    return AiNoticeOut(text=notice.text, is_default=ai_notice.normalise(tenant.ai_notice_template) is None,
+                       audio_ready=ai_notice.audio_ready(notice.key))
+
+
+def _per_person(request: Request, user: User = Depends(require_role(ADMIN_ROLES))) -> User:
+    request.state.user_id = user.id  # the preview's rate limit is per person, not per address
+    return user
+
+
+@router.post("/{tenant_id}/ai-notice/preview")
+@limiter.limit(NOTICE_PREVIEW_LIMIT, key_func=lambda request: f"user:{getattr(request.state, 'user_id', 'anonymous')}")
+async def preview_ai_notice(
+    tenant_id: int, request: Request, body: AiNoticePreview | None = None,
+    db: Session = Depends(get_db), user: User = Depends(_per_person),
+):
+    """The notice spoken as callers would hear it with this wording (null or "": the default). Nothing is saved;
+    the wording is checked first, with the same plain messages as saving it."""
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    template = ai_notice.normalise(body.template if body else None)
+    if template is not None and (problem := ai_notice.validate(template, tenant)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    notice = ai_notice.draft(tenant, template, ai_models.get_models(db).live_model)
+    db.close()  # give the pooled connection back: the recording can take seconds
+    recording = await ai_notice.ensure_audio(notice.text, notice.voice, notice.model)
+    try:
+        pcm = recording.read_bytes() if recording is not None else b""
+    except OSError:
+        log.warning("Couldn't read the AI notice recording back for a preview")
+        pcm = b""
+    if not pcm:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "The notice can't be played right now. Try again in a moment.")
+    return Response(content=pcm_to_wav(pcm, 24000), media_type="audio/wav",
+                    headers={"Cache-Control": "private, no-store",
+                             "Content-Disposition": 'inline; filename="ai-notice.wav"'})
 
 
 @router.get("/{tenant_id}/setup", response_model=setup_checklist.Setup)

@@ -198,6 +198,28 @@ def check_alerts(db: Session) -> Check:
     return Check(name, label, "ok", f"Emailed to {count} super admin{'s' if count != 1 else ''}")
 
 
+AI_NOTICE_NAMED = 5  # organisations named in the AI notice check; the rest are counted
+
+
+def check_ai_notice(db: Session) -> Check:
+    """Each active organisation's AI notice recording, for its current wording, voice and live model. Without one,
+    its calls still open with the notice: the AI says it (telephony/server.py)."""
+    from backend.services import ai_notice
+
+    name, label = "ai_notice", "AI notice audio"
+    notices = ai_notice.active_notices(db)
+    if not notices:
+        return Check(name, label, "not_configured", "Not in use: no active organisation")
+    missing = [tenant.name for tenant, notice in notices if not ai_notice.audio_ready(notice.key)]
+    if not missing:
+        return Check(name, label, "ok", "Recorded for every organisation")
+    detail = "; ".join(f"AI notice audio missing for {org}" for org in missing[:AI_NOTICE_NAMED])
+    if len(missing) > AI_NOTICE_NAMED:
+        detail += f"; and {len(missing) - AI_NOTICE_NAMED} more"
+    return Check(name, label, "warning", f"{detail}. Until it's recorded the AI says it on each call; it's tried "
+                                         "again every hour.")
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -205,7 +227,7 @@ def check_live_calls() -> Check:
 
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
-            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db)]
+            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db)]
 
 
 async def check_gemini(chosen: "AiModels") -> list[Check]:

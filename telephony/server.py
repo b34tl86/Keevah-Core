@@ -58,13 +58,17 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         knowledge = bool(config.get("has_knowledge"))
         sales_department = pick_sales_department(departments)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
+        # The AI notice: its recording opened the call, or (missing) the AI says it first, word for word.
+        notice_played = bool(config.get("notice_played"))
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name"),
                                      press_zero=is_open and bool(config.get("ai_fallback_extension")),
-                                     knowledge=knowledge, sales_department=sales_department),
+                                     knowledge=knowledge, sales_department=sales_department,
+                                     notice_played=notice_played,
+                                     notice_text=None if notice_played else config.get("ai_notice_text")),
             build_tools(departments, knowledge=knowledge),
             voice=config.get("ai_voice") or "Aoede",
         )
@@ -89,7 +93,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
-        dead_letter_dir=LOG_DIR / "failed_ingest",
+        dead_letter_dir=LOG_DIR / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
     )
 
 

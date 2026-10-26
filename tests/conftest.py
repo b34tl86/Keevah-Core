@@ -52,6 +52,20 @@ def _reset_rate_limits():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _ai_notice_offline(tmp_path_factory, monkeypatch):
+    """The AI notice is recorded into a folder of the test's own, by a stand-in for Gemini: saving an organisation
+    records it in the background, and tests never reach the network."""
+    from backend.config import settings
+    from backend.services import ai_notice
+
+    async def fake_synthesize(text: str, voice: str, model: str) -> bytes:
+        return b"\x10\x00" * 4800  # 0.2 s at 24 kHz
+
+    monkeypatch.setattr(settings, "ai_notice_dir", str(tmp_path_factory.mktemp("ai-notice")))
+    monkeypatch.setattr(ai_notice, "_synthesize", fake_synthesize)
+
+
 @pytest.fixture
 def engine():
     eng = get_engine("sqlite://")

@@ -3,7 +3,8 @@
 1. Dialplan runs AGI(agi://.../session,<tenant_id>)  -> register(): fetch tenant config, mint CALL_UUID. A test
    call from Setup carries a one-off token (KEEVAH_TEST), claimed with the backend here; a refused claim (the
    route brought it to another organisation), or one that can't be made after a second try, is hung up.
-2. Dialplan runs AudioSocket(${CALL_UUID},...)       -> handle_audiosocket(): look the call up, run it.
+2. Dialplan runs AudioSocket(${CALL_UUID},...)       -> handle_audiosocket(): look the call up, run it, opening with
+   the AI notice's recording (or, when it is missing, with the AI told to say the notice itself).
 3. Dialplan runs AGI(agi://.../ended,${CALL_UUID})   -> call_ended(): did the AI end it on purpose? If not
    (we crashed, restarted, or a fallback redirect failed), the dialplan rings the fallback extension.
 """
@@ -16,6 +17,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from telephony import notice
 from telephony.audiosocket import KIND_UUID, parse_uuid, read_frame
 from telephony.call_session import CallContext, CallSession, Summarizer, Timing, Transferer
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
@@ -33,13 +35,17 @@ CLAIM_RETRY_SECONDS = 0.3  # before asking the backend about a test call a secon
 
 class TelephonyService:
     def __init__(self, backend, bridge_factory: Callable[[dict], object], transferer: Transferer,
-                 summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None) -> None:
+                 summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None,
+                 notice_dir: Path | None = None) -> None:
+        """bridge_factory gets the call's settings plus caller_number and notice_played (False: the AI must say the
+        notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
         self.transferer = transferer
         self.summarizer = summarizer
         self.timing = timing
         self.dead_letter_dir = dead_letter_dir
+        self.notice_dir = notice_dir
         self.pending: dict[str, CallContext] = {}
         self._registered_at: dict[str, float] = {}
         self._hung_up: dict[str, float] = {}  # calls the AI ended on purpose, until the dialplan asks
@@ -142,11 +148,13 @@ class TelephonyService:
             if ctx is None:
                 log.warning("AudioSocket for unknown or expired call %s; dropping", call_uuid)
                 return
-            bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id})
+            recording = await self._notice_recording(ctx)
+            bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id,
+                                          "notice_played": recording is not None})
             session = CallSession(ctx, bridge, reader, writer, self.backend,
                                   self.transferer, self.summarizer, timing=self.timing.for_call(ctx.config),
                                   dead_letter_dir=self.dead_letter_dir,
-                                  on_hang_up=lambda: self._mark_hung_up(call_uuid))
+                                  on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording)
             task = asyncio.current_task()
             self._active.add(task)
             try:
@@ -157,6 +165,20 @@ class TelephonyService:
             log.exception("AudioSocket handler crashed")
         finally:
             writer.close()
+
+    async def _notice_recording(self, ctx: CallContext) -> bytes | None:
+        """The AI notice's recording for this call, at 8 kHz. Read and converted in a worker thread the first time
+        (tens of milliseconds), then kept, so other calls' audio never waits on it."""
+        recording = None
+        if self.notice_dir is not None and ctx.config.get("ai_notice_key"):
+            try:
+                recording = await asyncio.to_thread(notice.load, ctx.config["ai_notice_key"], self.notice_dir)
+            except Exception:
+                log.exception("Call %s: couldn't read the AI notice recording", ctx.call_uuid)
+        if recording is None:
+            log.warning("Call %s: the AI notice recording isn't available; the AI is told to say the notice itself",
+                        ctx.call_uuid)
+        return recording
 
     async def shutdown(self, servers: list[asyncio.Server], grace: float = SHUTDOWN_GRACE_SECONDS) -> None:
         """Stop taking calls, give live ones `grace` seconds to finish, then hand the rest to the
