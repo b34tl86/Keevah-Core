@@ -76,6 +76,10 @@ function mockTenantApi({
       testSmtp ? testSmtp() : HttpResponse.json<SmtpTestResult>({ ok: true, detail: "SMTP connected" }),
     ),
     http.get("/api/tenants/:id/ai-notice", () => HttpResponse.json(notice)),
+    // A super admin's Danger zone says how many backups keep a copy.
+    http.get("/api/system/backups", () =>
+      HttpResponse.json({ configured: true, last: null, next_run_at: null, keep: 14, copies: 3 }),
+    ),
     http.post("/api/tenants/:id/ai-notice/preview", async ({ request }) => {
       const body = await request.json().catch(() => null);
       return preview ? preview(body) : new HttpResponse(WAV, { headers: { "Content-Type": "audio/wav" } });
