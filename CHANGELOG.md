@@ -17,8 +17,10 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
 - **AI cost estimate** (Settings → Platform → Usage & AI cost, super admins only): pick a month and see
   calls, minutes and an estimated AI cost for every organisation, with totals and a CSV download
   (audited). The super admin enters a rate per minute and per call, and a currency (USD to start); a
-  new rate applies from the month it is saved and earlier months keep theirs. It is an estimate, not a
-  bill, and admins never see it.
+  new rate applies from the month it is saved and earlier months keep theirs. "The month it is saved" is
+  the month in the latest time zone (UTC+14), so a rate saved late on the 31st (UTC) starts the next
+  month rather than rewriting one that has already ended east of UTC; the page opens on that month too.
+  It is an estimate, not a bill, and admins never see it.
 - **Every call opens with an AI notice.** "Hello, you're through to Sarah, Acme's AI assistant. This
   call is transcribed." (without the name when none is set). It is recorded in the organisation's voice,
   played the moment the call connects while the AI starts up, can't be cut short by the caller
@@ -32,18 +34,27 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   Keevah" link to the call when `PUBLIC_BASE_URL` is set.
 - **Nightly encrypted backups** to a folder or mounted NAS (`BACKUP_DIR`), encrypted to an age public
   key (`BACKUP_AGE_RECIPIENT`) so the server never holds the key that opens them. Each archive holds a
-  consistent copy of the database, the knowledge files, the unsaved call records and `.env`. The newest
-  `BACKUP_KEEP` (14) are kept. It runs at `BACKUP_TIME` (02:30), at start-up when the last good one is
-  over 26 hours old, and on demand (System → Backups → Back up now, super admins). `python -m
-  scripts.restore_backup` checks an archive and swaps it in; the README has the restore drill. New
-  dependency `pyrage`.
+  consistent copy of the database, the knowledge files, the unsaved call records and `.env`.
+  `BACKUP_KEEP` (14) is a count of archives, not days: after each successful backup the oldest beyond it
+  are deleted, and a failed run deletes nothing. It runs at `BACKUP_TIME` (02:30), at start-up when the
+  last good one is over 26 hours old, and on demand (System → Backups → Back up now, super admins).
+  Plain copies and half-written archives left by a run that was killed half way are deleted by the next
+  run and at every start-up, once they haven't changed for an hour. `python -m scripts.restore_backup`
+  checks an archive, prints where each part goes, and swaps it in; it refuses a destination a backup
+  never has (a database that isn't a `.db` file, settings not named `.env`, the Keevah folder itself, one
+  part inside another, or anything in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or
+  `.venv/`), leaving everything in `restore-staging/`. The README has the restore drill. New dependency
+  `pyrage`.
 - **Outage alerts.** Every active super admin is emailed when the telephony service, Keevah's own
   Asterisk, Gemini, the email server, an organisation's phone line or the backups stop working, and again
   when they recover, with a history of incidents (System → Alerts) and a Send test alert button. A
-  problem opens after two failed checks and closes after two good ones, so a check that flaps sends one
-  "down" and one "recovered"; there are at most 12 alert emails an hour, none in the first two minutes
-  after a start-up, and one reminder a day (09:00) while something is still open. Open incidents survive a
-  restart. Keevah never logs in to a customer's PBX on a timer.
+  problem opens after two failed checks and closes after two good ones. A check that flaps sends one
+  "Down" and one "Resolved": failing again within an hour of recovering opens the same incident again,
+  with no new email, and "Resolved" waits until the check has stayed good for 15 minutes, once per
+  incident. There are at most 12 alert emails an hour, none in the first two minutes after a start-up,
+  and one reminder a day (09:00) while something is still open, for incidents last emailed at least 12
+  hours before. Open incidents, and these rules, survive a restart. An organisation's line is watched
+  once both its trunk and route names are entered. Keevah never logs in to a customer's PBX on a timer.
 - **A setup checklist for every organisation** (Settings → Organisation → Setup): phone system wiring,
   PBX connection tested, receptionist named with a voice, a department, a summary-email recipient with an
   email server, and a completed test call, plus opening hours and knowledge as optional. Admins see
@@ -55,21 +66,29 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   test call Keevah checks that its Asterisk sends that trunk's calls to that route, so a test can't ring
   through, or reach the receptionist of, another organisation. The card shows Ringing, Answered, Talking,
   Finished, No answer or why the call couldn't be placed. One test at a time per organisation, at most 5
-  an hour, every one audited with the number dialled. A test call shows a "Test" badge in Call logs, is
-  never counted as usage or in the dashboard, and is left out of Messages to return and Couldn't
-  answer. Its summary email is always sent, with the subject starting "[Test call]".
+  an hour, every one audited with the number dialled and again with how it ended (finished, no answer or
+  failed, and why). An organisation's admin can ring extensions and UAE numbers only (not `0900`/`900`
+  premium numbers); anything else needs the platform operator ("Ask the platform operator to ring this
+  number."), and a super admin can ring any number. A test call shows a "Test" badge in Call logs (and
+  `yes` in the export's `test_call` column), is never counted as usage, in the dashboard or by the
+  Gemini outage check, and is left out of Messages to return and Couldn't answer. Its summary email is
+  always sent, with the subject starting "[Test call]".
 - **Invite people by email.** In Settings → Users, "Invite by email" (the default once an email server
   and `PUBLIC_BASE_URL` are set) emails a link where the person sets their own password; "Set a password"
   stays as before. The link works once and lasts 72 hours. Its token sits after `#`, so it never reaches
   a server log. Users who haven't accepted show "Invited · Resend"; if the email couldn't be sent, "Invite
   not sent · Resend". An admin setting a password, or a password reset, cancels the pending invite.
+  Switching someone off cancels it too, so switching them on again within the 72 hours can't revive the
+  old link (they show "Invite not sent · Resend"), and an invite can't be resent to someone switched off.
 - **Clear history and Remove organisation** (Danger zone, at the foot of an organisation's Reception
   settings; super admins only). Clear history erases the organisation's calls and transcripts,
   messages to return, Couldn't answer questions, usage figures, test calls and unsaved call records,
   and keeps its settings, users, knowledge and incidents. Remove organisation erases the organisation
   and everything about it, including its users, knowledge files and notice recording, and only works
   once it is switched off. Both need the organisation's name typed, cannot be undone, and leave one line
-  in the audit log. Copies in earlier nightly backups age out within `BACKUP_KEEP` nights. After a clear,
+  in the audit log. Remove also blanks the details of the organisation's earlier audit lines, keeping
+  what happened, who did it, when and to what; its own `tenant.removed` line keeps its details. Copies in
+  earlier nightly backups remain until the last `BACKUP_KEEP` backups have been replaced. After a clear,
   the checklist's "Test call completed" goes back to "To do".
 - **A shared scheduler** runs the timed jobs (data retention, outage checks, backups, test-call
   clean-up). A lock file (`SCHEDULER_LOCK_FILE`) makes sure only one process runs them.
@@ -79,7 +98,8 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   `user.invite_resent`, `user.invite_accepted`, `user.invite_failed`, `tenant.history_cleared` and
   `tenant.removed`.
 - New `.env` settings, all optional: `PUBLIC_BASE_URL`, `AI_NOTICE_DIR`, `BACKUP_DIR`, `BACKUP_KEEP`,
-  `BACKUP_TIME`, `BACKUP_AGE_RECIPIENT` and `SCHEDULER_LOCK_FILE`.
+  `BACKUP_TIME`, `BACKUP_AGE_RECIPIENT` and `SCHEDULER_LOCK_FILE`. A relative `AI_NOTICE_DIR`,
+  `BACKUP_DIR` or `SCHEDULER_LOCK_FILE` is from the Keevah folder, whatever folder a process starts in.
 - **A Knowledge page** (Settings → Organisation → Knowledge) where admins teach the receptionist about
   their organisation. It shows what has been read and how many questions are still unanswered.
   Super admins pick the organisation; viewers have no access.
@@ -228,7 +248,8 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   backed up until `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT` are both set; in production the System page and
   an alert say "Backups aren't set up" until then. Test calls and line alerts wait until a super admin has
   entered an organisation's trunk and route names. Start-up is never refused because of any of this.
-- `POST /api/users` takes `invite: true` instead of a password. The call-log API gains `is_test`.
+- `POST /api/users` takes `invite: true` instead of a password. The call-log API gains `is_test`, and the
+  call-log CSV export a `test_call` column (`yes` or empty).
 - The `.env` setting `PUBLIC_BASE_URL` makes links in emails and alerts; empty means no links, and invites
   by email are not offered.
 - `POST /auth/login` now answers with a `status`: `signed_in`, `two_step_required` or
@@ -257,6 +278,9 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   service now keeps answering that question until its calls have finished.
 
 ### Fixed
+- **CSV exports and spreadsheet formulas, behind spaces.** A cell that starts with spaces and then `=`,
+  `+`, `-` or `@`, or with their full-width forms (`＝＋－＠`), is now neutralised like one that starts with
+  them.
 - **Knowledge base, after review:**
   - Uploads must really be a PDF or Word file; a Word file that unpacks past 150 MB, 30 MB outside
     pictures or 2,000 parts is refused ("This document is too large to read.").

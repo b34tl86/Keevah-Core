@@ -66,19 +66,19 @@ read-only where useful).
 | Knowledge | Ask Keevah: try a question and see its sources | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
 | Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
-| Data | CSV export | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
+| Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
 | Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
-| Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
+| Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
 | AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. **No off switch.** | Per organisation | Added |
 | Notifications | Include the transcript in summary emails (off for every organisation) | Per organisation (Reception settings → Email notifications) | Added |
 | Phone system | Trunk name and route name on Keevah's Asterisk, unique across organisations | Per organisation (super admin; Reception settings → PBX connection) | Added |
-| Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour) | Per organisation (Settings → Organisation → Setup) | Added |
-| Users | Invite by email (link works once, 72 hours), resend, pending status | Per organisation (when an email server and `PUBLIC_BASE_URL` are set) | Added |
-| Data | Clear history and Remove organisation (Danger zone), each with the name typed | Per organisation (super admin; Reception settings) | Added |
+| Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour; admins ring extensions and UAE numbers only) | Per organisation (Settings → Organisation → Setup) | Added |
+| Users | Invite by email (link works once, 72 hours), resend, pending status; switching someone off cancels their link | Per organisation (when an email server and `PUBLIC_BASE_URL` are set) | Added |
+| Data | Clear history and Remove organisation (Danger zone), each with the name typed; Remove blanks the details of the organisation's earlier audit lines | Per organisation (super admin; Reception settings) | Added |
 | System | Backups: last run, size, next run, Back up now | Platform (super admin; System page) | Added |
 | System | Outage alerts: open incidents, the last 30 days, Send test alert | Platform (super admin; System page) | Added |
-| Backups | `BACKUP_DIR`, `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP` (14), `BACKUP_TIME` (02:30) | Deployment | Deployment (never editable from the web) |
-| Links and jobs | `PUBLIC_BASE_URL` (empty: no links), `AI_NOTICE_DIR` (`data/ai-notice`), `SCHEDULER_LOCK_FILE` (`data/scheduler.lock`) | Deployment | Deployment |
+| Backups | `BACKUP_DIR` (relative: from the Keevah folder), `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP` (14 archives, a count; older ones are deleted after each successful run), `BACKUP_TIME` (02:30) | Deployment | Deployment (never editable from the web) |
+| Links and jobs | `PUBLIC_BASE_URL` (empty: no links), `AI_NOTICE_DIR` (`data/ai-notice`), `SCHEDULER_LOCK_FILE` (`data/scheduler.lock`); both paths, when relative, are from the Keevah folder | Deployment | Deployment |
 
 ## 3. Where things live in the dashboard
 
@@ -126,7 +126,7 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | AI notice wording: edit, listen, reset (audited) | any org | own org | |
 | Include the transcript in summary emails (audited) | any org | own org | |
 | Setup checklist and dashboard banner | any org | own org | |
-| Place a test call (audited, with the number dialled) | any org | own org | |
+| Place a test call (audited, with the number dialled, and how it ended) | any org, any number | own org; extensions (2–6 digits) and UAE numbers only, never `0900`/`+971 900` premium or international numbers (403 "Ask the platform operator to ring this number.") | |
 | Phone system wiring: trunk and route names (audited) | ✓ | can't change (403) | |
 | Invite users by email, resend an invite (audited) | ✓ (any role) | own org, roles they may already create | |
 | Backups: status, Back up now (audited); outage alerts: incidents, Send test alert (audited) | ✓ | | |
@@ -245,20 +245,20 @@ Spec: `docs/superpowers/specs/2026-10-26-commercial-launch-pack-design.md`. Ever
 Foundations:
 - `backend/services/scheduler.py`: the one scheduler for timed jobs, with a lock file (`SCHEDULER_LOCK_FILE`) so only one process runs them.
 - `backend/services/notifications/`: the alert sender (email today) and `notify_operators` for every active super admin.
-- `backend/services/alerts/` (`engine.py`, `monitors.py`) and `incidents`: the outage checks and their history. A problem opens after 2 failed checks and closes after 2 good ones; at most 12 alert emails an hour; none in the first 2 minutes after start-up; one reminder a day at 09:00.
+- `backend/services/alerts/` (`engine.py`, `monitors.py`) and `incidents`: the outage checks and their history. A problem opens after 2 failed checks and closes after 2 good ones. Failing again within 60 minutes of closing opens the same incident again (no second "Down"); "Resolved" goes out once the check has stayed good for 15 minutes after closing, once per incident; both count from the incident rows, so they hold across a restart. At most 12 alert emails an hour; none in the first 2 minutes after start-up; one reminder a day at 09:00, for incidents whose last email is at least 12 hours older than that 09:00. A line is watched once the organisation is active and both its trunk and route are set; the Gemini check's "calls couldn't connect" count leaves out test calls.
 - `backend/services/public_links.py`: links built from `PUBLIC_BASE_URL`.
 
 Features:
 - Usage: `backend/services/usage.py`, `ai_cost.py`, `backend/routers/usage.py` (`GET /api/usage`, `GET /api/system/usage`, `GET`/`PUT /api/system/ai-cost-rates`). `call_tallies.rounded_minutes` holds each call rounded up.
 - AI notice: `backend/services/ai_notice.py` (wording, recording, health check), `GET /api/tenants/{id}/ai-notice` and `POST …/ai-notice/preview`; `telephony/notice.py` and `telephony/call_session.py` play it. `tenants.ai_notice_template`.
 - Transcript in emails: `tenants.email_include_transcript` (false); `backend/services/email_service.py`.
-- Backups: `backend/services/backup/` (`archive.py`, `targets.py`, `runner.py`), `GET /api/system/backups`, `POST /api/system/backups/run` (one every 10 minutes for everyone together), `scripts/backup_now.py`, `scripts/restore_backup.py`. New dependency `pyrage`.
+- Backups: `backend/services/backup/` (`archive.py`, `targets.py`, `runner.py`), `GET /api/system/backups`, `POST /api/system/backups/run` (one every 10 minutes for everyone together), `scripts/backup_now.py`, `scripts/restore_backup.py`. New dependency `pyrage`. Each run, and the hourly watch's first run at start-up, deletes `.keevah-backup-<8 characters>` staging folders beside the database and `keevah-backup-<time>Z.tar.gz.age.part` files in `BACKUP_DIR` not changed for an hour (those names only, links never followed). The restore script prints every destination before `--apply` moves anything and refuses (everything stays in `restore-staging/`) a database not ending `.db`, settings not named `.env`, a folder part that is a file, `--root` itself, one part inside another, or anything under `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/`, `.venv/` or `restore-staging/`.
 - Alerts: `GET /api/system/incidents`, `POST /api/system/alerts/test`.
 - Setup and test calls: `backend/services/setup_checklist.py`, `test_calls.py`; `GET /api/tenants/{id}/setup`; `POST`/`GET /api/tenants/{id}/test-calls`; `POST /internal/test-calls/claim`; `tenants.asterisk_trunk` and `asterisk_context` (each unique); `call_logs.is_test`; `test_calls` table.
 - Invites: `backend/routers/invites.py` (`POST /auth/invite/accept`), `POST /api/users/{id}/invite`, `invite: true` on `POST /api/users`; `users.invite_sent_at`, `invite_failed`.
 - Clear history and Remove organisation: `backend/services/org_erasure.py`; `POST /api/tenants/{id}/clear-history` and `…/remove` (10 a minute each), the typed name in `confirm_name`.
 
-Limits, checked against the code: 5 test calls an hour per organisation and one at a time, a test stuck 10 minutes is closed; invites last 72 hours and can be resent after a minute; 14 backups kept by default; 26 hours without a good backup is an incident; the notice is at most 240 characters; 12 alert emails an hour.
+Limits, checked against the code: 5 test calls an hour per organisation and one at a time, a test stuck 10 minutes is closed; invites last 72 hours and can be resent after a minute; 14 backups kept by default (a count of archives); backup leftovers are deleted after an hour unchanged; 26 hours without a good backup is an incident; the notice is at most 240 characters; 12 alert emails an hour; an incident reopens within 60 minutes of closing, "Resolved" waits 15 minutes, reminders are at least 12 hours apart.
 
 Audited events (details never include passwords, tokens, transcripts or file contents):
 
@@ -270,7 +270,7 @@ Audited events (details never include passwords, tokens, transcripts or file con
 | `tenant.email_transcript_changed` | admin, super admin | on or off |
 | `tenant.wiring_changed` | super admin | trunk and route, before and after |
 | `test_call.requested` | admin, super admin | the number dialled |
-| `test_call.finished` | system | how the test ended |
+| `test_call.finished` | system | however the test ended: `outcome` (`finished`, `no_answer`, `failed`) with the reason (`detail`) or the call record (`call_log_id`); never the token |
 | `backup.run_requested` | super admin | "Back up now" |
 | `backup.failed` | system or the person who pressed the button | the reason and what started it |
 | `alert.test_sent` | super admin | how many were sent |
@@ -278,7 +278,7 @@ Audited events (details never include passwords, tokens, transcripts or file con
 | `user.invite_accepted` | the invited person | |
 | `user.invite_failed` | system | the email couldn't be sent |
 | `tenant.history_cleared` | super admin | what was erased, by kind |
-| `tenant.removed` | super admin | name, id and what was erased; the audit log keeps it |
+| `tenant.removed` | super admin | name, id and what was erased; the audit log keeps it. The organisation's earlier lines stay with their details blanked (`{}`): action, outcome, actor, time and target are kept |
 
 ## 6. Verification
 
