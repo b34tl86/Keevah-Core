@@ -17,6 +17,12 @@ EXAMPLE_ADMIN_PASSWORD = "ChangeMe!2024Admin"
 _SECRETS = ("jwt_secret_key", "internal_api_secret", "asterisk_ami_secret", "smtp_password")
 
 
+def _anchored(value: str) -> str:
+    """A relative path is from the Keevah folder, whatever directory the process was started in."""
+    path = Path(value)
+    return str(path if path.is_absolute() else PROJECT_DIR / path)
+
+
 class Settings(BaseSettings):
     # Secrets are marked repr=False, and errors never echo what they were given: a printed Settings (a traceback,
     # a log line, a failing test) must not show a key or password.
@@ -55,13 +61,17 @@ class Settings(BaseSettings):
     backend_url: str = "http://127.0.0.1:8000"
     # The address people reach the dashboard on; links in emails and alerts are built from it. Empty: no links.
     public_base_url: str = ""
-    # Held by the one process that runs the timed jobs (retention, checks, backups).
+    # Held by the one process that runs the timed jobs (retention, checks, backups). A relative path is from the
+    # Keevah folder, so every process takes the same lock whatever directory it was started in.
     scheduler_lock_file: str = "data/scheduler.lock"
 
     # Backups: deployment settings, never editable from the web. Off until BACKUP_DIR and BACKUP_AGE_RECIPIENT are
     # both set. The archive is encrypted to this age public key; its private key never comes near the server.
-    backup_dir: str = ""  # a folder or mounted NAS that already exists (owned by the service user, mode 700)
-    backup_keep: int = Field(14, ge=1)  # archives kept in backup_dir; older ones are deleted
+    # A folder or mounted NAS that already exists (owned by the service user, mode 700); relative: from the Keevah
+    # folder. Empty: backups are off.
+    backup_dir: str = ""
+    # How many archives backup_dir keeps (a count, not days): older ones are deleted after each successful backup.
+    backup_keep: int = Field(14, ge=1)
     backup_time: time = time(2, 30)  # the nightly run, server local time ("HH:MM")
     backup_age_recipient: str = ""  # age1…
 
@@ -92,11 +102,16 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.environment == "production"
 
-    @field_validator("ai_notice_dir")
+    @field_validator("ai_notice_dir", "scheduler_lock_file")
     @classmethod
     def _from_the_project_folder(cls, value: str) -> str:
-        path = Path(value)
-        return str(path if path.is_absolute() else PROJECT_DIR / path)
+        return _anchored(value)
+
+    @field_validator("backup_dir")
+    @classmethod
+    def _backup_folder_from_the_project_folder(cls, value: str) -> str:
+        value = value.strip()
+        return _anchored(value) if value else ""  # empty stays off: never the Keevah folder itself
 
     @field_validator("db_encrypt_key")
     @classmethod

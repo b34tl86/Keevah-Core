@@ -15,6 +15,12 @@ Nothing is changed until the whole archive has been checked: the manifest, every
 integrity. --apply refuses while the backend still answers on BACKEND_URL (stop the backend and the telephony
 service first). Every file it replaces is kept beside the new one as <name>.before-restore-<time>; it only ever
 writes inside --root. It doesn't read Keevah's settings, so it works on a new machine before a .env exists.
+
+Where each part goes back to comes from the manifest, which nothing signs, so it's checked too, and printed before
+anything moves: the database must be a .db file and the settings a file named .env; the knowledge files and unsaved
+call records are folders; none may be --root itself, sit inside another part, or sit inside Keevah's own code
+(backend/, frontend/, telephony/, scripts/, .git/, .venv/) or the staging folder. Otherwise nothing is swapped in:
+every part stays in restore-staging, to be copied by hand.
 """
 import argparse
 import getpass
@@ -45,6 +51,8 @@ STAGING = "restore-staging"
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 KEY_PREFIX = "AGE-SECRET-KEY-1"
 LABELS = {"database": "database", "env": ".env", "knowledge": "knowledge files", "failed_ingest": "unsaved call records"}
+# A backup never puts anything here (compared without case: a Mac's disk doesn't tell Backend/ from backend/).
+NEVER_UNDER = ("backend", "frontend", "telephony", "scripts", ".git", ".venv", STAGING)
 
 
 class RestoreError(Exception):
@@ -128,20 +136,55 @@ def _key_note(manifest: dict, staging: Path) -> str:
             "settings and knowledge files won't open.")
 
 
+def _wrong_place(part: str, dest: Path, root: Path) -> str | None:
+    """Why `dest` (resolved) isn't somewhere this part of a backup can go back to, or None when it is."""
+    if not dest.is_relative_to(root):
+        return f"outside {root}"
+    if dest == root:
+        return "which is the Keevah folder itself"
+    top = dest.relative_to(root).parts[0]
+    if top.lower() in NEVER_UNDER:
+        return f"inside {top}/, where a backup never puts anything"
+    if part in FOLDERS and (dest.exists() or dest.is_symlink()) and not dest.is_dir():
+        return "where there's a file, not a folder"
+    if part not in FOLDERS and dest.is_dir():
+        return "where there's a folder, not a file"
+    if part == "database" and dest.suffix != ".db":
+        return "which isn't a .db file"
+    if part == "env" and dest.name != ".env":
+        return "which isn't a file named .env"
+    return None
+
+
+def _refused(part: str, recorded: str, why: str, staging: Path) -> RestoreError:
+    return RestoreError(f"The backup's {LABELS[part]} lived at {recorded}, {why}, so nothing was swapped in. Copy "
+                        f"each part from {staging} to where it belongs yourself.", keep_staging=True)
+
+
 def _plan(manifest: dict, root: Path, staging: Path) -> list[tuple[str, Path, Path]]:
     """(part, staged, destination) for every part this backup holds, all checked before anything moves."""
-    plan = []
+    plan, recorded_at = [], {}
     for part, member in MEMBERS.items():
         recorded = manifest["paths"].get(part)
         if not recorded:
             continue  # e.g. a backup made without a .env: the current one stays
         dest = (root / recorded).resolve()
-        if not dest.is_relative_to(root):
-            raise RestoreError(f"The backup's {LABELS[part]} lived at {recorded}, outside {root}, so nothing was "
-                               f"swapped in. Copy each part from {staging} to where it belongs yourself.",
-                               keep_staging=True)
+        if why := _wrong_place(part, dest, root):
+            raise _refused(part, recorded, why, staging)
         plan.append((part, staging / member, dest))
+        recorded_at[part] = recorded
+    for part, _, dest in plan:  # one part swapped in inside another would be moved aside, or moved away, with it
+        for other, _, other_dest in plan:
+            if other != part and dest.is_relative_to(other_dest):
+                raise _refused(part, recorded_at[part], f"inside the {LABELS[other]} at {recorded_at[other]}",
+                               staging)
     return plan
+
+
+def _print_plan(plan: list[tuple[str, Path, Path]], applying: bool) -> None:
+    print("Swapping each part in:" if applying else "With --apply, each part goes back to:")
+    for part, _, dest in plan:
+        print(f"  {LABELS[part]} → {dest}")
 
 
 def _swap(plan: list[tuple[str, Path, Path]], stamp: str) -> list[str]:
@@ -206,13 +249,14 @@ def main(argv: list[str] | None = None, stdin=None) -> int:
         print(f"Checked · {count} file{'s' if count != 1 else ''}, backup made {manifest.get('created_at', '?')} UTC "
               f"(Keevah {manifest.get('app_version', '?')}).")
         print(_key_note(manifest, staging))
+        plan = _plan(manifest, root, staging)
+        _print_plan(plan, args.apply)
 
         if not args.apply:
             print(f"Staged in {staging}. It holds your .env and database: delete it when you're done. To swap it "
                   "in, stop the backend and the telephony service and run this again with --apply.")
             return 0
 
-        plan = _plan(manifest, root, staging)
         _refuse_while_backend_answers(root)  # again, right before anything moves
         stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
         try:
