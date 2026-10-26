@@ -1135,16 +1135,49 @@ describe("SettingsPage: phone system wiring", () => {
     expect(await screen.findByLabelText("Trunk name")).toHaveValue("acme-pbx");
     expect(screen.getByLabelText("Route name")).toHaveValue("from-acme");
     expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+    // Already wired: nothing to suggest.
+    expect(screen.queryByRole("button", { name: "Use suggested names" })).not.toBeInTheDocument();
   });
 
-  it("empty wiring fields are pre-filled from the subdomain", async () => {
-    const { puts } = mockTenantApi({ tenant: makeTenant({ asterisk_trunk: null, asterisk_context: null }) });
+  const unwired = () => makeTenant({ asterisk_trunk: null, asterisk_context: null });
+
+  it("saving another setting on an unwired organisation sends no wiring", async () => {
+    const { puts } = mockTenantApi({ tenant: unwired() });
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    // Empty, with the subdomain's names only as suggestions: a guessed name would start line monitoring.
+    const trunk = await screen.findByLabelText("Trunk name");
+    const route = screen.getByLabelText("Route name");
+    expect(trunk).toHaveValue("");
+    expect(route).toHaveValue("");
+    expect(trunk).toHaveAttribute("placeholder", "acme-pbx");
+    expect(route).toHaveAttribute("placeholder", "from-acme");
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Receptionist name"), "Sarah");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toMatchObject({ receptionist_name: "Sarah" });
+    expect(puts[0]).not.toHaveProperty("asterisk_trunk");
+    expect(puts[0]).not.toHaveProperty("asterisk_context");
+  });
+
+  it("the suggestion button fills both fields, as unsaved changes", async () => {
+    const { puts } = mockTenantApi({ tenant: unwired() });
     const { user } = renderSettings({ me: makeMe("super_admin") });
 
     const trunk = await screen.findByLabelText("Trunk name");
     const route = screen.getByLabelText("Route name");
-    await waitFor(() => expect(trunk).toHaveValue("acme-pbx"));
+    const suggest = screen.getByRole("button", { name: "Use suggested names" });
+    expect(suggest).toHaveAccessibleDescription("From the subdomain: acme-pbx and from-acme.");
+    await user.click(suggest);
+
+    expect(trunk).toHaveValue("acme-pbx");
     expect(route).toHaveValue("from-acme");
+    // The button has gone with its job done: focus lands on what it filled in.
+    expect(trunk).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Use suggested names" })).not.toBeInTheDocument();
     expect(trunk).toHaveAccessibleDescription(/Suggested from the subdomain\. Not saved yet\./);
     expect(route).toHaveAccessibleDescription(/Suggested from the subdomain\. Not saved yet\./);
     // Nothing is saved until Save.
@@ -1154,6 +1187,23 @@ describe("SettingsPage: phone system wiring", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ asterisk_trunk: "acme-pbx", asterisk_context: "from-acme" });
+  });
+
+  it("Discard clears the suggested names", async () => {
+    const { puts } = mockTenantApi({ tenant: unwired() });
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const trunk = await screen.findByLabelText("Trunk name");
+    const route = screen.getByLabelText("Route name");
+    await user.click(screen.getByRole("button", { name: "Use suggested names" }));
+    expect(trunk).toHaveValue("acme-pbx");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+
+    expect(trunk).toHaveValue("");
+    expect(route).toHaveValue("");
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use suggested names" })).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
   });
 
   it.each([

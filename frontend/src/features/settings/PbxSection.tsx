@@ -170,12 +170,22 @@ const WIRING = [
 
 /**
  * Super admins only (the API refuses anyone else): which trunk and route on Keevah's own Asterisk belong to this
- * organisation. Empty names start from the subdomain's, as unsaved changes, so nothing is saved until Save.
+ * organisation. Empty names stay empty: the subdomain's names (acme-pbx, from-acme) are only suggested, as
+ * placeholders and a button that fills both in as unsaved changes. A guess is never saved by a save for another
+ * reason, since once both names are set the line is watched.
  */
 function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
   const { errors } = form.formState;
   const values = useWatch({ control: form.control, name: ["asterisk_trunk", "asterisk_context"] });
   const suggested = suggestedWiring(tenant.subdomain);
+  const canSuggest =
+    !!suggested.asterisk_trunk && !!suggested.asterisk_context && values.every((value) => !value.trim());
+
+  const fillSuggested = () => {
+    for (const { name } of WIRING) form.setValue(name, suggested[name], { shouldDirty: true, shouldValidate: true });
+    // The button goes once both are filled in: carry on from the first of them.
+    form.setFocus("asterisk_trunk");
+  };
 
   return (
     <div className="mt-6 space-y-4 border-t pt-4">
@@ -198,6 +208,7 @@ function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; t
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
+                placeholder={suggested[name] || undefined}
                 className="font-mono"
                 aria-invalid={!!error}
                 aria-describedby={describedBy(
@@ -216,6 +227,23 @@ function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; t
           );
         })}
       </div>
+      {canSuggest && (
+        <div className="flex flex-col gap-x-4 gap-y-2 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            variant="outline"
+            className="self-start"
+            aria-describedby="wiring-suggestion"
+            onClick={fillSuggested}
+          >
+            Use suggested names
+          </Button>
+          <p id="wiring-suggestion" className="text-sm text-muted-foreground">
+            From the subdomain: <span className="font-mono">{suggested.asterisk_trunk}</span> and{" "}
+            <span className="font-mono">{suggested.asterisk_context}</span>.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

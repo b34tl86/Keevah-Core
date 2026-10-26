@@ -504,7 +504,7 @@ Setup → **Ring this number** makes Keevah's Asterisk ring a number or extensio
 
 Set it up once per organisation:
 1. In `pjsip.conf` the trunk is a PJSIP endpoint (for example `acme-pbx`), and in `extensions.conf` the route is that endpoint's `context` (for example `from-acme`).
-2. A super admin enters both names under Settings → Reception settings → PBX connection → Phone system wiring (they start from the subdomain: `<subdomain>-pbx` and `from-<subdomain>`, as unsaved changes until saved). Admins can't change them. No two organisations can share a trunk name or a route name.
+2. A super admin enters both names under Settings → Reception settings → PBX connection → Phone system wiring. Empty fields show the subdomain's names as suggestions (`<subdomain>-pbx` and `from-<subdomain>`), and **Use suggested names** fills both in, as unsaved changes until saved. Nothing is filled in by itself, so saving another setting never enters a guessed name (once both names are set, the line is watched). Admins can't change them. No two organisations can share a trunk name or a route name.
 3. The route must match **extension `0`**: the test calls the route with extension 0. The example's `exten => _X!` does; a route that only matches certain numbers doesn't.
 4. `manager.conf` must give Keevah's manager user `read = call,system` (and `write = call,originate`, as before), and `asterisk -rx "manager reload"`.
 5. The AI extension (8000) must be allowed to dial out on the PBX if the test should reach a mobile or landline. Without an outbound route, only internal extensions can be tested.

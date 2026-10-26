@@ -369,8 +369,12 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     body.subdomain = values.subdomain.trim().toLowerCase();
     body.is_active = values.is_active;
     body.show_server_status = values.show_server_status;
-    body.asterisk_trunk = values.asterisk_trunk.trim() || null;
-    body.asterisk_context = values.asterisk_context.trim() || null;
+    // A wiring name goes only when it changed (blank is none): a save for another reason never touches the wiring,
+    // which starts line monitoring once both names are set.
+    for (const field of WIRING_FIELDS) {
+      const name = values[field].trim() || null;
+      if (name !== (saved[field] ?? null)) body[field] = name;
+    }
   }
   return body;
 }
