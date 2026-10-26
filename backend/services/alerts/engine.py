@@ -2,21 +2,23 @@
 
 - A problem opens after two failed checks in a row and closes after two good ones. Nothing repeats while it stays
   down, so a check that wobbles (down, up once, down) stays one incident.
-- A check that flaps sends one "Down" and one "Resolved": "Resolved" waits until the check has stayed good for 15
-  minutes after closing, and failing again (two in a row) while it still waits opens that same incident again,
-  with no new "Down". Once its "Resolved" has gone out, the incident is over: a new failure is a new incident, with
-  its own "Down".
+- A check that flaps sends one "Down" and one "Resolved". "Resolved" waits until the check's own results show 15
+  minutes of good results in a row, counted from the one that closed the incident: never while its latest result
+  is a failure, and a failure in those 15 minutes starts them again (from the second good result after it). It's
+  judged from that check's results, not the clock, so another check reporting in the same moment can't release
+  it. Failing again (two in a row) while it still waits opens that same incident again, with no new "Down". Once
+  its "Resolved" has gone out, the incident is over: a new failure is a new incident, with its own "Down".
 - Every change from one call to `observe` goes into one notice.
 - At most 12 notices go out in any rolling hour, and none in the first two minutes after start.
 - While the email server itself is down nothing is tried; its "resolved" line says when it was down.
 - One reminder a day while anything is open: at 09:00 server time (`remind`, run by the scheduler), for every open
   incident the super admins were last told about (its "down" or a reminder) at least 12 hours before that 09:00.
 
-What hasn't gone out yet is kept on the incident rows (closed_at / down_sent / recovered_sent / last_reminded_at),
-not in memory, so it goes out with the next notice that can be sent, and the 15 minutes before "Resolved" (and
-whether an incident can still open again) count from the rows, after a restart too. Counts of results in a row live in memory: after a
-restart a check needs two results in a row again before anything changes, and an incident that was open stays open
-without a second "down".
+What hasn't gone out yet is kept on the incident rows (closed_at / down_sent / recovered_sent / last_reminded_at /
+steady_since), not in memory, so it goes out with the next notice that can be sent, after a restart too. Counts
+of results in a row live in memory: after a restart a check needs two results in a row again before anything
+changes, and an incident that was open stays open without a second "down". A held "Resolved" whose check hasn't
+reported since the restart goes by the clock, from steady_since (cleared by a failure before the restart).
 
 Delivery is at least once: a notice is marked sent only after it went out, so if saving that mark fails (the error
 is logged) the same lines go out again with the next notice.
@@ -51,7 +53,7 @@ REMIND_AT = time(9, 0)  # server local time
 REMIND_GAP = timedelta(hours=12)  # a reminder only when the last word about the incident is at least this old
 # Failing again this soon after closing, while its "Resolved" is still held back, opens the same incident again.
 REOPEN_WITHIN = timedelta(minutes=60)
-RECOVERY_HOLD = timedelta(minutes=15)  # "Resolved" waits until the check has stayed good this long after closing
+RECOVERY_HOLD = timedelta(minutes=15)  # "Resolved" waits for this long of good results from the one that closed it
 EMAIL_KEY = "email"  # the email server's own check: while it's down, nothing can be emailed
 TITLE_MAX, DETAIL_MAX = 300, 2000
 # `forget` closes an incident with this at the start of its detail, so the notice says "No longer watched", not
@@ -70,10 +72,11 @@ class Observation:
 
 @dataclass
 class _Run:
-    """The latest results in a row for one check: all good or all failed, how many, and since when."""
+    """The latest results in a row for one check: all good or all failed, how many, since when, and the last one."""
     ok: bool
     count: int
     since: datetime
+    last: datetime
 
 
 def _when(at: datetime) -> str:
@@ -142,6 +145,11 @@ def _same_tenant(tenant_id: int | None):
     return Incident.tenant_id.is_(None) if tenant_id is None else Incident.tenant_id == tenant_id
 
 
+def _followed():
+    """Incidents still being followed: open, or closed with their "Resolved" (or "No longer watched") not sent."""
+    return Incident.closed_at.is_(None) | Incident.recovered_sent.is_(False)
+
+
 class AlertEngine:
     def __init__(self, session_factory: Callable[[], Session], notify=notify_operators,
                  now: Callable[[], datetime] = utcnow, tz: tzinfo | None = None):
@@ -175,34 +183,51 @@ class AlertEngine:
             self._flush(db, self._now())
 
     def forget(self, key: str, tenant_id: int | None = None, why: str = "not set up any more") -> None:
-        """Stop watching a check (not set up any more, organisation deactivated). Its open incident closes; if
-        the super admins were told it was down, the next notice says it's no longer watched."""
+        """Stop watching a check (not set up any more, organisation deactivated). Its open incident closes, and one
+        whose "Resolved" was still held back can't be judged any more: if the super admins were told it was down,
+        the next notice says it's no longer watched."""
         with self._lock, self._session_factory() as db:
             self._runs.pop((key, tenant_id), None)
-            incident = db.scalar(select(Incident).where(
-                Incident.key == key, _same_tenant(tenant_id), Incident.closed_at.is_(None)))
-            if incident is None:
-                return
-            incident.closed_at = self._now()
-            incident.detail = f"{UNWATCHED}: {why}"[:DETAIL_MAX]
-            if not incident.down_sent:  # nobody heard about it: nothing to say now either
-                incident.down_sent = incident.recovered_sent = True
+            now = self._now()
+            for incident in db.scalars(select(Incident).where(Incident.key == key, _same_tenant(tenant_id),
+                                                              _followed())):
+                if incident.closed_at is None:
+                    incident.closed_at = now
+                elif _unwatched(incident):
+                    continue
+                incident.detail = f"{UNWATCHED}: {why}"[:DETAIL_MAX]
+                incident.steady_since = None
+                if not incident.down_sent:  # nobody heard about it: nothing to say now either
+                    incident.down_sent = incident.recovered_sent = True
             db.commit()
 
     def open_keys(self, prefix: str = "") -> set[tuple[str, int | None]]:
+        """Checks with an incident still open, or whose "Resolved" is still held back."""
         with self._session_factory() as db:
-            rows = db.execute(select(Incident.key, Incident.tenant_id).where(
-                Incident.closed_at.is_(None), Incident.key.startswith(prefix, autoescape=True)))
-            return {(key, tenant_id) for key, tenant_id in rows}
+            rows = db.execute(select(Incident.key, Incident.tenant_id, Incident.detail).where(
+                _followed(), Incident.key.startswith(prefix, autoescape=True)))
+            return {(key, tenant_id) for key, tenant_id, detail in rows if not detail.startswith(f"{UNWATCHED}: ")}
 
     def _record(self, db: Session, observations: list[Observation], now: datetime) -> None:
-        open_ = {(i.key, i.tenant_id): i for i in db.scalars(select(Incident).where(Incident.closed_at.is_(None)))}
+        open_: dict[tuple[str, int | None], Incident] = {}
+        held: dict[tuple[str, int | None], list[Incident]] = {}  # closed, "Resolved" not yet sent
+        for i in db.scalars(select(Incident).where(_followed())):
+            if i.closed_at is None:
+                open_[(i.key, i.tenant_id)] = i
+            elif not _unwatched(i):
+                held.setdefault((i.key, i.tenant_id), []).append(i)
         for obs in observations:
             ident = (obs.key, obs.tenant_id)
             run = self._runs.get(ident)
             if run is None or run.ok != obs.ok:
-                run = self._runs[ident] = _Run(obs.ok, 0, now)
+                run = self._runs[ident] = _Run(obs.ok, 0, now, now)
             run.count += 1
+            run.last = now
+            for waiting in held.get(ident, []):
+                if not obs.ok:
+                    waiting.steady_since = None  # a failure starts its 15 good minutes again
+                elif waiting.steady_since is None and run.count >= OKS_TO_CLOSE:
+                    waiting.steady_since = now  # good again, two in a row: they start from here
             incident = open_.get(ident)
             if not obs.ok:
                 if incident is not None:  # still down: keep the latest words, say nothing
@@ -219,7 +244,8 @@ class AlertEngine:
                         db.add(incident)
                     open_[ident] = incident
             elif incident is not None and run.count >= OKS_TO_CLOSE:
-                incident.closed_at = run.since
+                incident.closed_at = run.since  # when it came back, for the "Resolved" line
+                incident.steady_since = now  # the result that closes it: the 15 minutes count from here
                 del open_[ident]
 
     def _recently_closed(self, db: Session, obs: Observation, now: datetime) -> Incident | None:
@@ -233,6 +259,17 @@ class AlertEngine:
                 or now - latest.closed_at >= REOPEN_WITHIN):
             return None
         return latest
+
+    def _held_long_enough(self, incident: Incident, now: datetime) -> bool:
+        """Whether a closed incident's "Resolved" can go: its check's own results have been good for 15 minutes
+        from the one that closed it (or confirmed it good again after a failure), and its latest result isn't a
+        failure. Not heard from since a restart, the clock decides from the same moment."""
+        if incident.steady_since is None:
+            return False
+        run = self._runs.get((incident.key, incident.tenant_id))
+        if run is None:
+            return now - incident.steady_since >= RECOVERY_HOLD
+        return run.ok and run.last - incident.steady_since >= RECOVERY_HOLD
 
     def _last_reminder_time(self, now: datetime) -> datetime:
         """The latest REMIND_AT at or before `now`, in the reminder's zone, as naive UTC."""
@@ -259,11 +296,11 @@ class AlertEngine:
         is_open = Incident.closed_at.is_(None)
         new = list(db.scalars(select(Incident).where(is_open, Incident.down_sent.is_(False))
                               .order_by(Incident.opened_at, Incident.id)))
-        # Closed and not yet said: "No longer watched" at once, "Resolved" once it has held for 15 minutes.
+        # Closed and not yet said: "No longer watched" at once, "Resolved" once it has held for 15 good minutes.
         ended = [i for i in db.scalars(select(Incident).where(Incident.closed_at.is_not(None),
                                                               Incident.recovered_sent.is_(False))
                                        .order_by(Incident.closed_at, Incident.id))
-                 if _unwatched(i) or now - i.closed_at >= RECOVERY_HOLD]
+                 if _unwatched(i) or self._held_long_enough(i, now)]
         # Due a reminder: open, already told, and last told (the "down" or a reminder) at least 12 hours before the
         # latest 09:00. Measured from that 09:00, not from now, so a reminder held back still goes out late, but
         # one never falls due in the evening.

@@ -52,9 +52,10 @@ TARGET = re.compile(r"\+?[0-9]{2,20}")
 # dialled nationally (one leading 0, 8-10 digits, not a premium 0900 number); or the same from abroad (+971 or 00971,
 # then the number without its 0, not 900). Anything else costs the organisation more than a test call should.
 LOCAL_TARGET = re.compile(r"[0-9]{2,6}|0(?!0|900)[0-9]{7,9}|(?:\+|00)971(?!0|900)[0-9]{7,9}")
-# Never rung by a test call, whoever asks: emergency numbers, as dialled or after +, 00, +971 or 00971.
+# Never rung by a test call, whoever asks: emergency numbers, as dialled or behind any number of dialling prefixes
+# (+ or 00, the UAE's 971, a trunk 0), e.g. +00971999 or +9710999.
 EMERGENCY_NUMBERS = frozenset({"112", "911", "999", "998", "997", "996", "000"})
-EMERGENCY_PREFIXES = ("+971", "00971", "+", "00")
+DIALLING_PREFIXES = ("00", "971", "0")
 WIRING_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 TOKEN = re.compile(r"[A-Za-z0-9_\-]{20,128}")  # secrets.token_urlsafe(32) is 43 of these
 CLAIMABLE = ("ringing", "answered")  # the dialplan can reach the telephony service before we read "answered"
@@ -101,9 +102,15 @@ def token_digest(token: str) -> str:
 
 
 def emergency_number(target: str) -> bool:
-    """Whether `target` is an emergency number (EMERGENCY_NUMBERS), as it is or behind a dialling prefix."""
-    return target in EMERGENCY_NUMBERS or any(
-        target.startswith(prefix) and target[len(prefix):] in EMERGENCY_NUMBERS for prefix in EMERGENCY_PREFIXES)
+    """Whether `target` is an emergency number (EMERGENCY_NUMBERS), as it is or once its dialling prefixes are taken
+    off one at a time ("+" counts as "00"), until none is left."""
+    number = "00" + target[1:] if target.startswith("+") else target
+    while number not in EMERGENCY_NUMBERS:
+        prefix = next((p for p in DIALLING_PREFIXES if number.startswith(p) and len(number) > len(p)), None)
+        if prefix is None:
+            return False
+        number = number[len(prefix):]
+    return True
 
 
 def local_target(target: str) -> bool:

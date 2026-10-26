@@ -405,7 +405,9 @@ def test_admin_test_calls_only_local_numbers(admin_client, super_admin_client, d
 
 
 EMERGENCY = ["112", "911", "999", "998", "997", "996", "000", "+112", "00112", "+911", "+000", "00000", "+971999",
-             "00971999", "+971112", "+971000"]
+             "00971999", "+971112", "+971000",
+             # however many prefixes, and a trunk 0 after the country code
+             "+00999", "+00971999", "0000971999", "+00112", "+9710999", "009710999", "+0000971000", "0999", "971999"]
 NO_EMERGENCY = "Test calls can't ring emergency numbers."
 
 
@@ -418,11 +420,14 @@ def test_test_calls_never_ring_emergency_numbers(admin_client, super_admin_clien
     assert db.scalars(select(TestCall)).all() == [] and scheduled == []
     assert events(db, "test_call.requested") == []
     # A number that only contains one is a number like any other.
+    for target in ("+9719990000", "0501120000", "+441129990000"):
+        assert test_calls.emergency_number(target) is False, target
     assert super_admin_client.post(url, json={"target": "+9719990000"}, headers=H).status_code == 202
 
 
-async def test_an_emergency_number_stored_anyway_is_never_dialled(db, engine, wired, local_manager):
-    db.add(row := TestCall(tenant_id=wired.id, target="999", status="checking"))
+@pytest.mark.parametrize("target", ["999", "+00999", "+9710999", "0000971112"])
+async def test_an_emergency_number_stored_anyway_is_never_dialled(db, engine, wired, local_manager, target):
+    db.add(row := TestCall(tenant_id=wired.id, target=target, status="checking"))
     db.commit()
     await run(row.id, engine)
     assert (stored(db, row).status, stored(db, row).detail) == ("failed", NO_EMERGENCY)

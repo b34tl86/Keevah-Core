@@ -156,6 +156,12 @@ def _wrong_place(part: str, dest: Path, root: Path) -> str | None:
     return None
 
 
+def _inside(path: Path, folder: Path) -> bool:
+    """`path` is `folder` or inside it, compared without case (a Mac's disk doesn't tell Data/ from data/)."""
+    parts, within = [p.casefold() for p in path.parts], [p.casefold() for p in folder.parts]
+    return parts[:len(within)] == within
+
+
 def _refused(part: str, recorded: str, why: str, staging: Path) -> RestoreError:
     return RestoreError(f"The backup's {LABELS[part]} lived at {recorded}, {why}, so nothing was swapped in. Copy "
                         f"each part from {staging} to where it belongs yourself.", keep_staging=True)
@@ -175,7 +181,7 @@ def _plan(manifest: dict, root: Path, staging: Path) -> list[tuple[str, Path, Pa
         recorded_at[part] = recorded
     for part, _, dest in plan:  # one part swapped in inside another would be moved aside, or moved away, with it
         for other, _, other_dest in plan:
-            if other != part and dest.is_relative_to(other_dest):
+            if other != part and _inside(dest, other_dest):
                 raise _refused(part, recorded_at[part], f"inside the {LABELS[other]} at {recorded_at[other]}",
                                staging)
     return plan
