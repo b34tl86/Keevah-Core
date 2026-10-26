@@ -74,6 +74,7 @@ class CallLogOut(BaseModel):
     transferred_to_extension: str | None
     transfer_warm: bool
     returned_at: datetime | None
+    is_test: bool
     created_at: datetime
 
 
