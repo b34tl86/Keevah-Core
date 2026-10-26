@@ -35,10 +35,12 @@ export interface AuditFilters {
 
 export const AUDIT_PAGE_SIZE = 50;
 
+export const auditKeys = { all: ["audit-events"] as const };
+
 /** Admins get their own organisation's events; super admins get everything (the API enforces both). */
 export const auditQuery = (filters: AuditFilters) =>
   queryOptions({
-    queryKey: ["audit-events", filters] as const,
+    queryKey: [...auditKeys.all, filters] as const,
     queryFn: ({ signal }) =>
       api.get<AuditPage>("/api/audit-events", { ...filters, page_size: AUDIT_PAGE_SIZE } as Query, signal),
     placeholderData: keepPreviousData,

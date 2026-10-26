@@ -9,6 +9,7 @@ import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { tenantApi, tenantKeys } from "@/features/tenants/api";
+import { DangerZone } from "@/features/tenants/DangerZone";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
@@ -157,7 +158,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
         title={tenant.name}
         description={`How the AI receptionist answers calls for ${tenant.name}.`}
       />
-      <div>
+      <div className="space-y-6">
         <form
           ref={formRef}
           onSubmit={(event) => void form.handleSubmit(submit)(event)}
@@ -180,6 +181,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <RetentionSection form={form} />
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
         </form>
+        {/* Outside the form: these act at once, on the saved organisation, and are never part of a save. */}
+        {isSuper && <DangerZone tenant={tenant} />}
       </div>
     </div>
   );

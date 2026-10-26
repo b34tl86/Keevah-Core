@@ -1,8 +1,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/auth/auth";
-import { api } from "@/lib/api";
+import { api, request } from "@/lib/api";
 import type {
   AiNotice,
+  HistoryCleared,
   PbxTestDraft,
   PbxTestResult,
   SmtpTestResult,
@@ -20,6 +21,9 @@ export const tenantKeys = {
 
 // Recording a wording can take Gemini up to 20 seconds; leave room beyond the usual 15.
 const NOTICE_PREVIEW_TIMEOUT_MS = 45_000;
+// Erasing a busy organisation's years of calls can outlast the usual 15 seconds; giving up early would report a
+// failure while the server carries on erasing.
+const ERASE_TIMEOUT_MS = 60_000;
 
 /** Super admin only. */
 export const tenantsQuery = () =>
@@ -51,6 +55,20 @@ export const tenantApi = {
   /** The notice spoken with this wording (null: the standard one), as WAV bytes. Nothing is saved. */
   previewNotice: (id: number, template: string | null) =>
     api.postForBytes(`/api/tenants/${id}/ai-notice/preview`, { template }, NOTICE_PREVIEW_TIMEOUT_MS),
+  /** Erases its calls, questions, usage figures and test calls for good; settings, users and knowledge stay. */
+  clearHistory: (id: number, confirmName: string) =>
+    request<HistoryCleared>(`/api/tenants/${id}/clear-history`, {
+      method: "POST",
+      body: { confirm_name: confirmName },
+      timeoutMs: ERASE_TIMEOUT_MS,
+    }),
+  /** Erases the organisation and everything about it, for good. Only once it is switched off (409 otherwise). */
+  remove: (id: number, confirmName: string) =>
+    request<void>(`/api/tenants/${id}/remove`, {
+      method: "POST",
+      body: { confirm_name: confirmName },
+      timeoutMs: ERASE_TIMEOUT_MS,
+    }),
 };
 
 /**

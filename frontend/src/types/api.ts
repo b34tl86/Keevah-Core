@@ -214,6 +214,24 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   asterisk_context?: string | null;
 };
 
+/** What Clear history erased, by kind (backend/schemas/tenant.py ErasedCounts). */
+export interface ErasedCounts {
+  /** Call records with their transcripts, messages to return included. */
+  calls: number;
+  /** "Couldn't answer" questions. */
+  questions: number;
+  /** Hourly usage figures. */
+  usage_hours: number;
+  test_calls: number;
+  /** Unsaved call records the phone service was waiting to send again. */
+  dead_letters: number;
+}
+
+/** POST /api/tenants/{id}/clear-history. */
+export interface HistoryCleared {
+  erased: ErasedCounts;
+}
+
 /** GET /api/tenants/{id}/ai-notice: what callers hear first. */
 export interface AiNotice {
   /** The words as callers hear them now. */
