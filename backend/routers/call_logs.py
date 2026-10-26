@@ -81,7 +81,7 @@ def export_logs(
 ):
     logs = db.scalars(scoped_query(user, filters).order_by(CallLog.started_at.desc()).limit(EXPORT_ROW_LIMIT)).all()
     # Materialise (and decrypt) before the session closes; the response streams afterwards.
-    rows = [[csv_safe(getattr(log, col)) for col in CSV_COLUMNS] for log in logs]
+    rows = [[*(csv_safe(getattr(log, col)) for col in CSV_COLUMNS), "yes" if log.is_test else ""] for log in logs]
     # Exports take customer data out of the system, so record who exported what.
     used = {k: getattr(v, "value", v) for k, v in dataclasses.asdict(filters).items() if v is not None}
     audit_service.record(db, "call_logs.exported", actor=user, request=request, details={
@@ -89,7 +89,7 @@ def export_logs(
     db.commit()
     filename = f"call-logs-{utcnow():%Y%m%d-%H%M%S}.csv"
     return StreamingResponse(
-        csv_lines(CSV_COLUMNS, rows), media_type="text/csv; charset=utf-8",
+        csv_lines([*CSV_COLUMNS, "test_call"], rows), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

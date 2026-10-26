@@ -1,6 +1,5 @@
 """Usage per organisation: admins see their own calls and minutes; the super admin sees every organisation and an AI cost estimate."""
 from dataclasses import asdict
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -36,7 +35,7 @@ def system_usage(
     format: Annotated[str, Query(pattern="^(json|csv)$")] = "json",
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
-    month = month or datetime.now(UTC).strftime("%Y-%m")
+    month = month or ai_cost.current_month()
     rates = ai_cost.get_rates(db)
     period = ai_cost.rate_for(rates, month)
     rows = usage.by_organisation(db, month)
