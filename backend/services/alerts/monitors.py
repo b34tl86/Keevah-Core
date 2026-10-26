@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.database import utcnow
 from backend.models import CallLog, Tenant
-from backend.services import ai_models, system_status
+from backend.services import ai_models, system_status, test_calls
 from backend.services.alerts.engine import REMIND_AT, AlertEngine, Observation
 from backend.services.ami_service import AmiClient, AmiError
 from backend.services.scheduler import Job
@@ -54,12 +54,13 @@ async def asterisk_observation() -> Observation | None:
 
 async def gemini_observation(session_factory: Callable[[], Session], check=system_status.check_gemini,
                              now: Callable[[], datetime] = utcnow) -> Observation:
-    """The models check, or calls that couldn't connect to Gemini: either one failing means Gemini is down."""
+    """The models check, or calls that couldn't connect to Gemini: either one failing means Gemini is down. Test
+    calls aren't counted, as on the System page."""
     def read() -> tuple[ai_models.AiModels, int]:
         with session_factory() as db:
             failed = db.scalar(select(func.count(CallLog.id)).where(
                 CallLog.end_reason == system_status.GEMINI_UNREACHABLE_END_REASON,
-                CallLog.started_at >= now() - GEMINI_WINDOW))
+                CallLog.started_at >= now() - GEMINI_WINDOW, CallLog.is_test.is_(False)))
             return ai_models.get_models(db), failed or 0
 
     chosen, failed_calls = await asyncio.to_thread(read)
@@ -118,10 +119,10 @@ def line_key(tenant_id: int) -> str:
 
 
 def watched_lines(db: Session) -> list[Line]:
-    """Active organisations whose trunk is set. (The trunk field arrives with the test call; until it's there, no
-    organisation is watched.)"""
+    """Active organisations whose phone wiring is complete: both the trunk and its route are entered, as a test call
+    needs. A trunk alone may be a guess still being typed in; watching it could raise a false "Phone line down"."""
     tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.id))
-    return [Line(t.id, t.name, trunk) for t in tenants if (trunk := (getattr(t, "asterisk_trunk", None) or "").strip())]
+    return [Line(t.id, t.name, wired[0]) for t in tenants if (wired := test_calls.wiring(t))]
 
 
 def local_manager() -> AmiClient | None:
@@ -214,7 +215,7 @@ async def lines_round(engine: AlertEngine, session_factory: Callable[[], Session
             return find_lines(db)
 
     lines = await asyncio.to_thread(read)
-    why = "the organisation was deactivated or its trunk removed"
+    why = "the organisation was deactivated or its phone wiring removed"
     if ami_factory() is None:  # without the local manager nothing can read a trunk
         lines, why = [], "Keevah's Asterisk manager isn't set up"
     watched = {(line_key(line.tenant_id), line.tenant_id) for line in lines}

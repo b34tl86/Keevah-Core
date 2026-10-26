@@ -2,16 +2,20 @@
 
 - A problem opens after two failed checks in a row and closes after two good ones. Nothing repeats while it stays
   down, so a check that wobbles (down, up once, down) stays one incident.
+- A check that flaps sends one "Down" and one "Resolved": failing again (two in a row) within an hour of its incident
+  closing opens that same incident again, and "Resolved" waits until the check has stayed good for 15 minutes
+  after closing. Each goes out once per incident: an incident that opens again says nothing more.
 - Every change from one call to `observe` goes into one notice.
 - At most 12 notices go out in any rolling hour, and none in the first two minutes after start.
 - While the email server itself is down nothing is tried; its "resolved" line says when it was down.
 - One reminder a day while anything is open: at 09:00 server time (`remind`, run by the scheduler), for every open
-  incident the super admins were last told about before that 09:00.
+  incident the super admins were last told about (its "down" or a reminder) at least 12 hours before that 09:00.
 
-What hasn't gone out yet is kept on the incident rows (down_sent / recovered_sent / last_reminded_at), not in
-memory, so it goes out with the next notice that can be sent, after a restart too. Counts of results in a row live
-in memory: after a restart a check needs two results in a row again before anything changes, and an incident that
-was open stays open without a second "down".
+What hasn't gone out yet is kept on the incident rows (closed_at / down_sent / recovered_sent / last_reminded_at),
+not in memory, so it goes out with the next notice that can be sent, and the hour to open again and the 15 minutes
+before "Resolved" count from the rows, after a restart too. Counts of results in a row live in memory: after a
+restart a check needs two results in a row again before anything changes, and an incident that was open stays open
+without a second "down".
 
 Delivery is at least once: a notice is marked sent only after it went out, so if saving that mark fails (the error
 is logged) the same lines go out again with the next notice.
@@ -43,6 +47,9 @@ QUIET = timedelta(seconds=120)  # after start: the first checks of a restart dec
 RETRY_AFTER = timedelta(minutes=5)  # after a notice that reached nobody
 MAX_LINES = 20
 REMIND_AT = time(9, 0)  # server local time
+REMIND_GAP = timedelta(hours=12)  # a reminder only when the last word about the incident is at least this old
+REOPEN_WITHIN = timedelta(minutes=60)  # failing again this soon after closing opens the same incident again
+RECOVERY_HOLD = timedelta(minutes=15)  # "Resolved" waits until the check has stayed good this long after closing
 EMAIL_KEY = "email"  # the email server's own check: while it's down, nothing can be emailed
 TITLE_MAX, DETAIL_MAX = 300, 2000
 # `forget` closes an incident with this at the start of its detail, so the notice says "No longer watched", not
@@ -199,13 +206,28 @@ class AlertEngine:
                 if incident is not None:  # still down: keep the latest words, say nothing
                     incident.title, incident.detail = obs.title[:TITLE_MAX], obs.detail[:DETAIL_MAX]
                 elif run.count >= FAILS_TO_OPEN:
-                    incident = Incident(key=obs.key, tenant_id=obs.tenant_id, title=obs.title[:TITLE_MAX],
-                                        detail=obs.detail[:DETAIL_MAX], opened_at=run.since)
-                    db.add(incident)
+                    incident = self._recently_closed(db, obs, now)
+                    if incident is not None:  # flapping: the same incident again, with no second "Down"
+                        incident.closed_at = None
+                        incident.title, incident.detail = obs.title[:TITLE_MAX], obs.detail[:DETAIL_MAX]
+                    else:
+                        incident = Incident(key=obs.key, tenant_id=obs.tenant_id, title=obs.title[:TITLE_MAX],
+                                            detail=obs.detail[:DETAIL_MAX], opened_at=run.since)
+                        db.add(incident)
                     open_[ident] = incident
             elif incident is not None and run.count >= OKS_TO_CLOSE:
                 incident.closed_at = run.since
                 del open_[ident]
+
+    def _recently_closed(self, db: Session, obs: Observation, now: datetime) -> Incident | None:
+        """The check's latest incident when it recovered less than an hour ago (one closed as no longer watched
+        never opens again: the super admins were told it isn't watched)."""
+        latest = db.scalar(select(Incident).where(Incident.key == obs.key, _same_tenant(obs.tenant_id),
+                                                  Incident.closed_at.is_not(None))
+                           .order_by(Incident.closed_at.desc(), Incident.id.desc()).limit(1))
+        if latest is None or _unwatched(latest) or now - latest.closed_at >= REOPEN_WITHIN:
+            return None
+        return latest
 
     def _last_reminder_time(self, now: datetime) -> datetime:
         """The latest REMIND_AT at or before `now`, in the reminder's zone, as naive UTC."""
@@ -232,13 +254,17 @@ class AlertEngine:
         is_open = Incident.closed_at.is_(None)
         new = list(db.scalars(select(Incident).where(is_open, Incident.down_sent.is_(False))
                               .order_by(Incident.opened_at, Incident.id)))
-        ended = list(db.scalars(select(Incident).where(Incident.closed_at.is_not(None),
-                                                       Incident.recovered_sent.is_(False))
-                                .order_by(Incident.closed_at, Incident.id)))
-        # Due a reminder: open, already told, and last told (the "down" or a reminder) before the latest 09:00.
+        # Closed and not yet said: "No longer watched" at once, "Resolved" once it has held for 15 minutes.
+        ended = [i for i in db.scalars(select(Incident).where(Incident.closed_at.is_not(None),
+                                                              Incident.recovered_sent.is_(False))
+                                       .order_by(Incident.closed_at, Incident.id))
+                 if _unwatched(i) or now - i.closed_at >= RECOVERY_HOLD]
+        # Due a reminder: open, already told, and last told (the "down" or a reminder) at least 12 hours before the
+        # latest 09:00. Measured from that 09:00, not from now, so a reminder held back still goes out late, but
+        # one never falls due in the evening.
         last_told = func.coalesce(Incident.last_reminded_at, Incident.opened_at)
         still = list(db.scalars(select(Incident).where(is_open, Incident.down_sent.is_(True),
-                                                       last_told < self._last_reminder_time(now))
+                                                       last_told <= self._last_reminder_time(now) - REMIND_GAP)
                                 .order_by(Incident.opened_at, Incident.id)))
         if not (new or ended or still):
             return

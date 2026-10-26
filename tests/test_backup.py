@@ -499,7 +499,7 @@ def test_failure_opens_backup_incident_and_audits(tmp_path, live, factory, db, c
 
 
 def test_no_success_in_26_hours_opens_incident_and_a_good_run_closes_it(live, factory, db, configured, recipient,
-                                                                        alert_engine, outbox):
+                                                                        alert_engine, outbox, clock):
     store_status(factory, at=(NOW - timedelta(hours=27)).isoformat(), ok=True, size_bytes=10, name=OLD_NAMES[0],
                  detail="Saved", last_success_at=(NOW - timedelta(hours=27)).isoformat())
 
@@ -512,6 +512,8 @@ def test_no_success_in_26_hours_opens_incident_and_a_good_run_closes_it(live, fa
     runner.check_health(factory, NOW + timedelta(hours=2))
     db.expire_all()
     assert db.get(Incident, incident.id).closed_at is not None
+    clock.advance(minutes=15)  # "Resolved" goes out once backups have stayed good for 15 minutes
+    alert_engine.observe([])
     assert outbox.subjects == ["Keevah: Critical · No backup in 26 hours", "Keevah: Resolved · No backup in 26 hours"]
 
 
