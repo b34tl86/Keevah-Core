@@ -53,13 +53,17 @@ CLAIMABLE = ("ringing", "answered")  # the dialplan can reach the telephony serv
 
 BAD_TARGET = "Enter a number or extension: 2 to 20 digits, with a + in front if needed."
 UNWIRED = "Ask the operator to enter this organisation's phone wiring first."
+INACTIVE = "This organisation is switched off."
 IN_PROGRESS = "A test call is already in progress."
 TOO_MANY = "Up to 5 test calls an hour."
 WRONG_ORGANISATION = "This line is set up for another organisation."
 UNKNOWN_TOKEN = "This test call has already ended or isn't one Keevah placed."
+UNCONFIRMED = "Couldn't confirm the line: try again."
 NO_MANAGER = "Keevah's Asterisk manager isn't set up, so it can't place calls."
 UNREACHABLE = "Couldn't reach Keevah's Asterisk."
 BAD_LOGIN = "Keevah's Asterisk refused its manager user name or secret (ASTERISK_AMI_*)."
+LOST_BEFORE_RINGING = "Lost the connection to Keevah's Asterisk before the phone rang."
+CHECK_TIMED_OUT = "Keevah's Asterisk didn't answer in time, so no call was placed."
 CANT_READ_TRUNK = "Keevah's Asterisk wouldn't show the trunk's settings: its manager user needs read = call,system."
 REFUSED = "Keevah's Asterisk refused to place the call."
 TURNED_DOWN = "The call didn't go through: the line was busy, turned it down or couldn't be reached."
@@ -117,6 +121,8 @@ def start(db: Session, tenant: Tenant, user: User, target: str, *, request: Requ
     hour."""
     if not isinstance(target, str) or not TARGET.fullmatch(target):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_TARGET)
+    if not tenant.is_active:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, INACTIVE)
     if wiring(tenant) is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNWIRED)
     if _active(db, tenant.id) is not None:
@@ -164,7 +170,9 @@ def _plan(engine, test_id: int) -> _Plan | str | None:
         if test is None or test.status != "checking":
             return None
         tenant = db.get(Tenant, test.tenant_id)
-        wired = wiring(tenant) if tenant is not None else None
+        if tenant is None or not tenant.is_active:
+            return INACTIVE
+        wired = wiring(tenant)
         if wired is None:
             return UNWIRED
         trunk, route = wired
@@ -203,6 +211,8 @@ async def _route_problem(ami: AmiClient, trunk: str, route: str) -> str | None:
     except AmiError as exc:
         if "unable to retrieve endpoint" in str(exc).lower():
             return f"Asterisk has no trunk called {trunk}."
+        if "connection closed" in str(exc).lower():
+            return LOST_BEFORE_RINGING
         log.warning("Test call: the manager refused PJSIPShowEndpoint for %s: %s", trunk, exc)
         return CANT_READ_TRUNK
     contexts = [e.get("Context", "") for e in events if e.get("Event") == "EndpointDetail"]
@@ -217,9 +227,9 @@ async def _check_and_ring(ami: AmiClient, engine, test_id: int, plan: _Plan, clo
     try:
         problem = await _route_problem(ami, plan.trunk, plan.route)
     except TimeoutError:
-        problem = NO_REPLY
+        problem = CHECK_TIMED_OUT
     except OSError:
-        problem = UNREACHABLE
+        problem = LOST_BEFORE_RINGING
     if problem:
         await _fail(engine, test_id, problem)
         return
@@ -305,6 +315,8 @@ def claim(db: Session, token: str, tenant_id: int, call_uuid: str) -> ClaimResul
     # Read fresh from the database: this session may hold the row from before the phone rang.
     test = db.scalar(select(TestCall).where(TestCall.token_hash == token_digest(token))
                      .execution_options(populate_existing=True))
+    if test is not None and test.status == "talking" and (test.tenant_id, test.call_uuid) == (tenant_id, call_uuid):
+        return ClaimResult(True, None)  # the same call asking again: its first answer was lost on the way
     if test is None or test.status not in CLAIMABLE:
         return ClaimResult(False, UNKNOWN_TOKEN)
     where = (TestCall.id == test.id, TestCall.status.in_(CLAIMABLE))
@@ -319,6 +331,17 @@ def claim(db: Session, token: str, tenant_id: int, call_uuid: str) -> ClaimResul
                                                                 updated_at=utcnow()))
     db.commit()
     return ClaimResult(True, None) if claimed.rowcount == 1 else ClaimResult(False, UNKNOWN_TOKEN)
+
+
+def unconfirmed(db: Session, token: str, call_uuid: str) -> None:
+    """A claim reached the backend but couldn't be processed: the telephony service is told no and hangs up, so the
+    test ends now rather than at the clean-up. The caller has rolled back; this commits."""
+    if not isinstance(token, str) or not TOKEN.fullmatch(token):
+        return
+    mine = TestCall.status.in_(CLAIMABLE) | ((TestCall.status == "talking") & (TestCall.call_uuid == call_uuid))
+    db.execute(update(TestCall).where(TestCall.token_hash == token_digest(token), mine)
+               .values(status="failed", detail=UNCONFIRMED, updated_at=utcnow()))
+    db.commit()
 
 
 def claimed_by(db: Session, tenant_id: int, call_uuid: str | None) -> TestCall | None:

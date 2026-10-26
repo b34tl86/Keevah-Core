@@ -85,8 +85,10 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
             try:
                 variables = await register(env)
             except Exception:
-                log.exception("FastAGI registration failed; leaving call to the dialplan fallback")
-                variables = {}
+                # A test call is never left to the fallback: that rings whoever the (unconfirmed) route belongs to.
+                variables = {HANGUP: "1"} if token else {}
+                log.exception("FastAGI registration failed; %s", "hanging up the test call" if token
+                              else "leaving call to the dialplan fallback")
         if variables.get(HANGUP):
             # e.g. a test call that reached the wrong organisation: end it before the dialplan goes any further.
             writer.write(b"HANGUP\n")

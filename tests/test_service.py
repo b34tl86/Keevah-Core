@@ -1,6 +1,8 @@
 import asyncio
 import uuid
 
+import pytest
+
 from telephony.audiosocket import KIND_HANGUP, KIND_UUID, encode_frame
 from telephony.call_session import Timing
 from telephony.service import TelephonyService
@@ -251,15 +253,23 @@ TEST_TOKEN = "q3Jz8x-Tn_4bYw2LkPa9sVd0eRf7GhUc1MiNo5Xy6Zt"
 
 
 class ClaimingBackend(Backend):
-    """The backend's answer to a test call's claim: {"ok": ..., "reason": ...}, or None when it can't be reached."""
+    """The backend's answers to a test call's claims, in turn (the last one repeats): {"ok": ..., "reason": ...},
+    or None when it can't be reached."""
 
-    def __init__(self, answer):
+    def __init__(self, *answers):
         super().__init__()
-        self.answer, self.claims = answer, []
+        self.answers, self.claims = list(answers), []
 
     async def claim_test_call(self, token, tenant_id, call_uuid):
         self.claims.append((token, tenant_id, call_uuid))
-        return self.answer
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+@pytest.fixture(autouse=True)
+def _no_claim_retry_pause(monkeypatch):
+    from telephony import service as service_module
+
+    monkeypatch.setattr(service_module, "CLAIM_RETRY_SECONDS", 0, raising=False)
 
 
 async def test_refused_claim_hangs_up(caplog):
@@ -291,9 +301,74 @@ async def test_claimed_test_call_runs_like_any_call(caplog):
     assert TEST_TOKEN not in caplog.text
 
 
-async def test_claim_unreachable_continues_as_normal_call(caplog):
+async def test_claim_unreachable_twice_hangs_up(caplog):
+    """A test call whose line can't be confirmed must not reach a receptionist: its route might be another
+    organisation's."""
     caplog.set_level("INFO")
-    service = make_service(ClaimingBackend(None))
+    backend = ClaimingBackend(None)
+    service = make_service(backend)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    agi_port = servers[0].sockets[0].getsockname()[1]
+    commands = await agi(agi_port, "/session", "3", "acme-pbx", test_token=TEST_TOKEN)
+    await stop(servers)
+
+    assert commands == ["GET VARIABLE KEEVAH_TEST", "HANGUP"]
+    assert service.pending == {}  # no session registered
+    (first, second) = backend.claims
+    assert first == second and first[:2] == (TEST_TOKEN, 3)  # asked again for the same call
+    assert "couldn't confirm" in caplog.text.lower() and TEST_TOKEN not in caplog.text
+
+
+async def test_claim_that_fails_once_then_succeeds_is_a_normal_test_call(caplog):
+    caplog.set_level("INFO")
+    backend = ClaimingBackend(None, {"ok": True, "reason": None})
+    service = make_service(backend)
     variables = await service.register({**ENV, "keevah_test": TEST_TOKEN})
-    assert variables["CALL_UUID"] in service.pending  # the person who answered still reaches the receptionist
-    assert "normal call" in caplog.text and TEST_TOKEN not in caplog.text
+    assert variables["CALL_UUID"] in service.pending and variables["FALLBACK_EXT"] == "100"
+    assert backend.claims == [(TEST_TOKEN, 3, variables["CALL_UUID"])] * 2
+    assert TEST_TOKEN not in caplog.text
+
+
+async def test_a_call_without_a_token_claims_nothing():
+    backend = ClaimingBackend(None)  # would hang up a test call
+    service = make_service(backend)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    agi_port = servers[0].sockets[0].getsockname()[1]
+    commands = await agi(agi_port, "/session", "3", "acme-pbx")
+    await stop(servers)
+    assert commands[0] == "GET VARIABLE KEEVAH_TEST" and commands[1].startswith("SET VARIABLE CALL_UUID")
+    assert backend.claims == [] and len(service.pending) == 1
+
+
+class DownBackend(ClaimingBackend):
+    """The backend can't be reached at all: no config, no claim."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.config_asked = 0
+
+    async def get_config(self, tenant_id):  # None: no config
+        self.config_asked += 1
+
+
+async def test_test_call_never_falls_back_before_its_line_is_confirmed():
+    """The dialplan's fallback rings the fallback extension of whichever organisation's route ran: an unconfirmed
+    test call must be hung up instead. Ordinary calls keep their fallback."""
+    token_env = {**ENV, "keevah_test": TEST_TOKEN}
+    down = DownBackend()
+    assert await make_service(down).register(token_env) == {"_hangup": "1"}  # the claim comes before the config
+    assert len(down.claims) == 2 and down.config_asked == 0
+    assert await make_service(DownBackend()).register(ENV) == {}  # ordinary call: the fallback, as before
+
+    service = make_service(ClaimingBackend({"ok": True, "reason": None}))
+    assert await service.register({**token_env, "agi_arg_1": "abc"}) == {"_hangup": "1"}
+    assert await service.register({**ENV, "agi_arg_1": "abc"}) == {}
+    service._stopping = True
+    assert await service.register(token_env) == {"_hangup": "1"}
+    assert await service.register(ENV) == {}
+
+    # A confirmed test call whose config can't be fetched goes to its own organisation's fallback, like any call.
+    confirmed = ClaimingBackend({"ok": True, "reason": None})
+    confirmed.config = None
+    assert await make_service(confirmed).register(token_env) == {}
+    assert len(confirmed.claims) == 1

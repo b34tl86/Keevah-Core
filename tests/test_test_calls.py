@@ -15,6 +15,7 @@ from backend.config import settings
 from backend.database import utcnow
 from backend.models import AuditEvent, CallLog, CallTally, KnowledgeQuestion, Tenant
 from backend.services import system_status, test_calls
+from backend.services.ami_service import AmiError
 from backend.services.email_service import send_call_summary_job
 from tests.conftest import make_call_log, make_tenant
 from tests.test_alerts import CustomerPbx
@@ -258,6 +259,84 @@ async def test_a_claim_before_asterisk_says_answered_is_kept(db, engine, wired, 
     assert (after.status, after.call_uuid) == ("talking", UUID)
 
 
+async def test_switched_off_organisation_cant_test(super_admin_client, db, engine, wired, admin, scheduled,
+                                                  local_manager):
+    wired.is_active = False
+    db.commit()
+    resp = super_admin_client.post(f"/api/tenants/{wired.id}/test-calls", json={"target": "201"}, headers=H)
+    assert resp.status_code == 422 and resp.json()["detail"] == "This organisation is switched off."
+    assert scheduled == [] and db.query(TestCall).count() == 0
+
+    # Switched off between the request and the dial: no call is placed.
+    wired.is_active = True
+    db.commit()
+    test = test_calls.start(db, wired, admin, "201")
+    wired.is_active = False
+    db.commit()
+    await run(test.id, engine)
+    assert (stored(db, test).status, stored(db, test).detail) == ("failed", "This organisation is switched off.")
+    assert local_manager.actions == []
+
+
+class ScriptedManager:
+    """Keevah's manager as a script: what PJSIPShowEndpoint and Originate do (a reply, or an exception to raise)."""
+
+    def __init__(self, endpoint=None, originate=None):
+        self.endpoint = endpoint if endpoint is not None else [{"Event": "EndpointDetail", "Context": "from-acme"}]
+        self.originate = originate
+        self.actions: list[str] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return None
+
+    async def action_list(self, name, **_fields):
+        self.actions.append(name)
+        if isinstance(self.endpoint, BaseException):
+            raise self.endpoint
+        return self.endpoint
+
+    async def action(self, name, *, _timeout=None, **_fields):
+        self.actions.append(name)
+        if isinstance(self.originate, BaseException):
+            raise self.originate
+        return {"Response": "Success"}
+
+
+@pytest.mark.parametrize(("problem", "detail"), [
+    (AmiError("AMI connection closed"), "Lost the connection to Keevah's Asterisk before the phone rang."),
+    (TimeoutError(), "Keevah's Asterisk didn't answer in time, so no call was placed."),
+], ids=["dropped", "timed-out"])
+async def test_pre_dial_check_dropped_or_timed_out_places_no_call(db, engine, wired, admin, problem, detail):
+    manager = ScriptedManager(endpoint=problem)
+    test = test_calls.start(db, wired, admin, "201")
+    await run(test.id, engine, ami_factory=lambda: manager)
+    assert (stored(db, test).status, stored(db, test).detail) == ("failed", detail)
+    assert manager.actions == ["PJSIPShowEndpoint"]  # never dialled
+
+
+@pytest.mark.parametrize(("endpoint", "originate", "detail"), [
+    (AmiError("Permission denied"), None,
+     "Keevah's Asterisk wouldn't show the trunk's settings: its manager user needs read = call,system."),
+    (ConnectionResetError(), None, "Lost the connection to Keevah's Asterisk before the phone rang."),
+    (None, AmiError("Permission denied"), "Keevah's Asterisk refused to place the call."),
+    (None, AmiError("AMI connection closed"), "Lost the connection to Keevah's Asterisk while the phone was ringing."),
+    (None, ConnectionResetError(), "Lost the connection to Keevah's Asterisk while the phone was ringing."),
+    (None, TimeoutError(), "Keevah's Asterisk didn't say how the call went."),
+    (None, RuntimeError("a bug"), "Something went wrong placing the call. Try again."),
+], ids=["check-refused", "check-reset", "originate-refused", "originate-closed", "originate-reset",
+        "originate-no-reply", "unexpected"])
+async def test_every_failure_ends_the_test_with_a_plain_reason(db, engine, wired, admin, endpoint, originate, detail):
+    manager = ScriptedManager(endpoint=endpoint, originate=originate)
+    test = test_calls.start(db, wired, admin, "201")
+    await run(test.id, engine, ami_factory=lambda: manager)
+    after = stored(db, test)
+    assert (after.status, after.detail) == ("failed", detail)
+    assert test_calls.start(db, wired, admin, "202").status == "checking"  # the slot is free
+
+
 async def test_test_call_rejects_unsafe_target(admin_client, db, engine, wired, admin, scheduled, local_manager):
     url = f"/api/tenants/{wired.id}/test-calls"
     for target in ("123;Hangup", "1", "1" * 21, "+", "12 34", "+12\n", "١٢٣", "201@evil", "201,x=1", "", 201):
@@ -493,12 +572,33 @@ def test_claim_wrong_tenant_fails_test(client, db, wired, admin):
     assert resp.json() == {"ok": True, "reason": None}
     after = stored(db, test)
     assert (after.status, after.call_uuid) == ("talking", UUID)
-    assert client.post("/internal/test-calls/claim", json={**claim, "token": token, "tenant_id": wired.id},
+    # The same call asking again (its first answer was lost on the way) is still this test; any other call isn't.
+    again = {**claim, "token": token, "tenant_id": wired.id}
+    assert client.post("/internal/test-calls/claim", json=again, headers=SECRET).json() == {"ok": True, "reason": None}
+    assert client.post("/internal/test-calls/claim", json={**again, "call_uuid": OTHER_UUID},
                        headers=SECRET).json()["ok"] is False  # once only
+    assert stored(db, test).call_uuid == UUID
 
     unknown = client.post("/internal/test-calls/claim", json={**claim, "token": secrets.token_urlsafe(32)},
                           headers=SECRET)
     assert unknown.json()["ok"] is False and unknown.json()["reason"]
+
+
+def test_claim_that_fails_on_the_backend_fails_the_test(client, db, wired, admin, monkeypatch):
+    """A claim that reached the backend but couldn't be processed: the test ends at once, and the telephony
+    service is told no, so it hangs up rather than letting the call through unconfirmed."""
+    test, token = ringing(db, wired, admin)
+
+    def broken(*_args):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(test_calls, "claim", broken)
+    resp = client.post("/internal/test-calls/claim", json={"token": token, "tenant_id": wired.id, "call_uuid": UUID},
+                       headers=SECRET)
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": False, "reason": "Couldn't confirm the line: try again."}
+    after = stored(db, test)
+    assert (after.status, after.detail) == ("failed", "Couldn't confirm the line: try again.")
 
 
 def test_claim_while_still_ringing_or_answered(db, wired, admin):
