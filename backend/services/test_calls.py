@@ -52,12 +52,16 @@ TARGET = re.compile(r"\+?[0-9]{2,20}")
 # dialled nationally (one leading 0, 8-10 digits, not a premium 0900 number); or the same from abroad (+971 or 00971,
 # then the number without its 0, not 900). Anything else costs the organisation more than a test call should.
 LOCAL_TARGET = re.compile(r"[0-9]{2,6}|0(?!0|900)[0-9]{7,9}|(?:\+|00)971(?!0|900)[0-9]{7,9}")
+# Never rung by a test call, whoever asks: emergency numbers, as dialled or after +, 00, +971 or 00971.
+EMERGENCY_NUMBERS = frozenset({"112", "911", "999", "998", "997", "996", "000"})
+EMERGENCY_PREFIXES = ("+971", "00971", "+", "00")
 WIRING_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 TOKEN = re.compile(r"[A-Za-z0-9_\-]{20,128}")  # secrets.token_urlsafe(32) is 43 of these
 CLAIMABLE = ("ringing", "answered")  # the dialplan can reach the telephony service before we read "answered"
 FINAL = ("finished", "no_answer", "failed")
 
 BAD_TARGET = "Enter a number or extension: 2 to 20 digits, with a + in front if needed."
+EMERGENCY = "Test calls can't ring emergency numbers."
 OPERATOR_ONLY = "Ask the platform operator to ring this number."
 UNWIRED = "Ask the operator to enter this organisation's phone wiring first."
 INACTIVE = "This organisation is switched off."
@@ -96,6 +100,12 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def emergency_number(target: str) -> bool:
+    """Whether `target` is an emergency number (EMERGENCY_NUMBERS), as it is or behind a dialling prefix."""
+    return target in EMERGENCY_NUMBERS or any(
+        target.startswith(prefix) and target[len(prefix):] in EMERGENCY_NUMBERS for prefix in EMERGENCY_PREFIXES)
+
+
 def local_target(target: str) -> bool:
     """Whether an organisation's admin may ring `target` (see LOCAL_TARGET)."""
     return LOCAL_TARGET.fullmatch(target) is not None
@@ -129,10 +139,13 @@ def _requested_since(db: Session, tenant_id: int, since: datetime) -> int:
 
 def start(db: Session, tenant: Tenant, user: User, target: str, *, request: Request | None = None) -> TestCall:
     """A new test for `tenant`, in "checking"; the caller then schedules run(). Raises HTTPException: 422 for a
-    number that isn't one or an organisation without wiring, 403 for an admin ringing a number that isn't an
-    extension or a local UAE one, 409 while a test is in progress, 429 after five in an hour."""
+    number that isn't one, an emergency number (for everyone) or an organisation without wiring, 403 for an admin
+    ringing a number that isn't an extension or a local UAE one, 409 while a test is in progress, 429 after five in
+    an hour."""
     if not isinstance(target, str) or not TARGET.fullmatch(target):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_TARGET)
+    if emergency_number(target):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, EMERGENCY)
     if user.role != UserRole.super_admin and not local_target(target):
         raise HTTPException(status.HTTP_403_FORBIDDEN, OPERATOR_ONLY)
     if not tenant.is_active:
@@ -194,6 +207,8 @@ def _plan(engine, test_id: int) -> _Plan | str | None:
         if not TARGET.fullmatch(test.target or "") or not WIRING_NAME.fullmatch(trunk) or not WIRING_NAME.fullmatch(route):
             log.error("Test call %s refused: an unsafe number or wiring name is stored", test_id)
             return UNSAFE
+        if emergency_number(test.target):  # whatever start() let through
+            return EMERGENCY
         return _Plan(test.target, trunk, route, tenant.ring_seconds or 25)
 
 

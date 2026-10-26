@@ -2,9 +2,10 @@
 
 - A problem opens after two failed checks in a row and closes after two good ones. Nothing repeats while it stays
   down, so a check that wobbles (down, up once, down) stays one incident.
-- A check that flaps sends one "Down" and one "Resolved": failing again (two in a row) within an hour of its incident
-  closing opens that same incident again, and "Resolved" waits until the check has stayed good for 15 minutes
-  after closing. Each goes out once per incident: an incident that opens again says nothing more.
+- A check that flaps sends one "Down" and one "Resolved": "Resolved" waits until the check has stayed good for 15
+  minutes after closing, and failing again (two in a row) while it still waits opens that same incident again,
+  with no new "Down". Once its "Resolved" has gone out, the incident is over: a new failure is a new incident, with
+  its own "Down".
 - Every change from one call to `observe` goes into one notice.
 - At most 12 notices go out in any rolling hour, and none in the first two minutes after start.
 - While the email server itself is down nothing is tried; its "resolved" line says when it was down.
@@ -12,8 +13,8 @@
   incident the super admins were last told about (its "down" or a reminder) at least 12 hours before that 09:00.
 
 What hasn't gone out yet is kept on the incident rows (closed_at / down_sent / recovered_sent / last_reminded_at),
-not in memory, so it goes out with the next notice that can be sent, and the hour to open again and the 15 minutes
-before "Resolved" count from the rows, after a restart too. Counts of results in a row live in memory: after a
+not in memory, so it goes out with the next notice that can be sent, and the 15 minutes before "Resolved" (and
+whether an incident can still open again) count from the rows, after a restart too. Counts of results in a row live in memory: after a
 restart a check needs two results in a row again before anything changes, and an incident that was open stays open
 without a second "down".
 
@@ -48,7 +49,8 @@ RETRY_AFTER = timedelta(minutes=5)  # after a notice that reached nobody
 MAX_LINES = 20
 REMIND_AT = time(9, 0)  # server local time
 REMIND_GAP = timedelta(hours=12)  # a reminder only when the last word about the incident is at least this old
-REOPEN_WITHIN = timedelta(minutes=60)  # failing again this soon after closing opens the same incident again
+# Failing again this soon after closing, while its "Resolved" is still held back, opens the same incident again.
+REOPEN_WITHIN = timedelta(minutes=60)
 RECOVERY_HOLD = timedelta(minutes=15)  # "Resolved" waits until the check has stayed good this long after closing
 EMAIL_KEY = "email"  # the email server's own check: while it's down, nothing can be emailed
 TITLE_MAX, DETAIL_MAX = 300, 2000
@@ -208,6 +210,7 @@ class AlertEngine:
                 elif run.count >= FAILS_TO_OPEN:
                     incident = self._recently_closed(db, obs, now)
                     if incident is not None:  # flapping: the same incident again, with no second "Down"
+                        # (and its held-back "Resolved" never goes out for the minutes it was up)
                         incident.closed_at = None
                         incident.title, incident.detail = obs.title[:TITLE_MAX], obs.detail[:DETAIL_MAX]
                     else:
@@ -220,12 +223,14 @@ class AlertEngine:
                 del open_[ident]
 
     def _recently_closed(self, db: Session, obs: Observation, now: datetime) -> Incident | None:
-        """The check's latest incident when it recovered less than an hour ago (one closed as no longer watched
-        never opens again: the super admins were told it isn't watched)."""
+        """The check's latest incident, when it recovered less than an hour ago and its "Resolved" hasn't gone out
+        yet. Once the super admins were told it's resolved (or no longer watched), it's over: a new failure is a
+        new incident, so they're told it's down again."""
         latest = db.scalar(select(Incident).where(Incident.key == obs.key, _same_tenant(obs.tenant_id),
                                                   Incident.closed_at.is_not(None))
                            .order_by(Incident.closed_at.desc(), Incident.id.desc()).limit(1))
-        if latest is None or _unwatched(latest) or now - latest.closed_at >= REOPEN_WITHIN:
+        if (latest is None or latest.recovered_sent or _unwatched(latest)
+                or now - latest.closed_at >= REOPEN_WITHIN):
             return None
         return latest
 

@@ -234,15 +234,29 @@ def test_reopen_within_hour_sends_nothing(awake, outbox, factory, clock):
     assert incident.closed_at is None and incident.down_sent is True and incident.recovered_sent is False
     assert len(outbox.notices) == 1  # no second "Down", and no "Resolved" for the 10 minutes it was up
 
-    # Up for 20 minutes ("Resolved" goes out), then down again within the hour: still the same incident, and the
-    # super admins aren't emailed again ("Down" and "Resolved" go out once per incident).
+    # Then it stays up: the one incident's one "Resolved".
     five_minute_checks(awake, clock, "OOOOO")
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering",
+                               "Keevah: Resolved · Telephony service isn't answering"]
+    assert len(incidents(factory)) == 1
+
+
+def test_failing_again_after_its_resolved_went_out_is_a_new_incident(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])  # 09:03
+    clock.advance(minutes=5)
+    five_minute_checks(awake, clock, "OOOO")  # good from 09:08; "Resolved" at 09:23
     assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
-    five_minute_checks(awake, clock, "FFF")
-    [incident] = incidents(factory)
-    assert incident.closed_at is None
-    five_minute_checks(awake, clock, "O" * 6)
-    assert len(outbox.notices) == 2 and len(incidents(factory)) == 1
+    clock.t = datetime(2026, 10, 26, 9, 43)  # 20 minutes after the "Resolved", within the hour of recovering
+    awake.observe([down()])
+    clock.advance(minutes=5)
+    awake.observe([down()])
+    first, second = incidents(factory)
+    assert first.closed_at == datetime(2026, 10, 26, 9, 8) and first.recovered_sent is True  # left as it was
+    assert second.closed_at is None and second.opened_at == datetime(2026, 10, 26, 9, 43)
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering",
+                               "Keevah: Resolved · Telephony service isn't answering",
+                               "Keevah: Critical · Telephony service isn't answering"]
 
 
 def test_recovered_sent_after_stable_15_minutes(awake, outbox, factory, clock):
