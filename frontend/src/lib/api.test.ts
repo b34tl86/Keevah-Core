@@ -174,6 +174,28 @@ describe("request", () => {
     await expect(api.delete("/api/users/3")).resolves.toBeUndefined();
   });
 
+  it("posts JSON and hands back the bytes of a recording, with the CSRF header, and the API's error when refused", async () => {
+    const seen: { csrf?: string | null; body?: unknown } = {};
+    let refuse = false;
+    server.use(
+      http.post("/api/notice/preview", async ({ request }) => {
+        seen.csrf = request.headers.get("X-CSRF-Token");
+        seen.body = await request.json();
+        if (refuse) return HttpResponse.json({ detail: "The notice must fit on one line." }, { status: 422 });
+        return new HttpResponse(new Uint8Array([82, 73, 70, 70]), { headers: { "Content-Type": "audio/wav" } });
+      }),
+    );
+    const bytes = await api.postForBytes("/api/notice/preview", { template: null });
+    expect([...new Uint8Array(bytes)]).toEqual([82, 73, 70, 70]);
+    expect(seen).toEqual({ csrf: "tok-1", body: { template: null } });
+
+    refuse = true;
+    await expect(api.postForBytes("/api/notice/preview", { template: "a\nb" })).rejects.toMatchObject({
+      status: 422,
+      message: "The notice must fit on one line.",
+    });
+  });
+
   it("falls back to a readable message for non-JSON errors", async () => {
     server.use(http.get("/api/boom", () => new HttpResponse("<html>Bad gateway</html>", { status: 502 })));
     await expect(api.get("/api/boom")).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/server/i) });

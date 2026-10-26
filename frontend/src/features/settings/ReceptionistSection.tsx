@@ -8,6 +8,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import type { Tenant } from "@/types/api";
+import { NoticeField } from "./NoticeField";
 import {
   charCount,
   describedBy,
@@ -19,7 +21,7 @@ import {
 import { SettingsSection } from "./SettingsSection";
 import { VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
 
-export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValues> }) {
+export function ReceptionistSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
   const { register } = form;
   const { errors } = form.formState;
 
@@ -73,6 +75,8 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           </FieldDescription>
           <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
         </Field>
+
+        <NoticeField form={form} tenant={tenant} />
 
         <Field data-invalid={!!errors.ai_voice}>
           <FieldLabel id="ai-voice-label">Receptionist voice</FieldLabel>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { humanize } from "@/lib/format";
 import type { AuditEvent } from "./api";
 import { eventLabel, eventSummary } from "./describe";
 
@@ -117,5 +118,62 @@ describe("knowledge events", () => {
     expect(eventLabel("knowledge.document_added")).toBe("Added a knowledge document");
     expect(eventLabel("knowledge.note_added")).toBe("Added a knowledge note");
     expect(eventLabel("knowledge.question_dismissed")).toBe("Dismissed an unanswered question");
+  });
+});
+
+describe("commercial launch pack events", () => {
+  // Every action the launch pack and the organisation clean-up added (global-constraints.md, add-on A).
+  const NEW_ACTIONS = [
+    "usage.exported",
+    "ai_cost_rates.changed",
+    "tenant.ai_notice_changed",
+    "tenant.email_transcript_changed",
+    "tenant.wiring_changed",
+    "test_call.requested",
+    "test_call.finished",
+    "backup.run_requested",
+    "backup.failed",
+    "alert.test_sent",
+    "user.invited",
+    "user.invite_resent",
+    "user.invite_accepted",
+    "user.invite_failed",
+    "tenant.history_cleared",
+    "tenant.removed",
+  ];
+
+  it.each(NEW_ACTIONS)("%s has its own plain-language label", (action) => {
+    const fallback = humanize(action.replace(".", " "));
+    expect(eventLabel(action)).not.toBe(fallback);
+    expect(eventLabel(action)).not.toMatch(/[._]/);
+  });
+
+  it("read as the rest of the log does", () => {
+    expect(eventLabel("user.invited")).toBe("Invited a user");
+    expect(eventLabel("user.invite_accepted")).toBe("Set their password from an invite");
+    expect(eventLabel("tenant.wiring_changed")).toBe("Changed the phone system wiring");
+    expect(eventLabel("tenant.removed")).toBe("Removed an organisation");
+  });
+
+  it("summarise a notice wording change in words, never character by character", () => {
+    expect(eventSummary(event("tenant.ai_notice_changed", { before: "Old AI words. Recorded.", after: "New AI words. Recorded." }))).toBe(
+      "“New AI words. Recorded.”",
+    );
+    expect(eventSummary(event("tenant.ai_notice_changed", { before: "Old AI words. Recorded.", after: null }))).toBe(
+      "Back to the standard wording",
+    );
+  });
+
+  it("summarise the transcript setting, the wiring and a test call", () => {
+    expect(eventSummary(event("tenant.email_transcript_changed", { include: true }))).toBe("Transcript included");
+    expect(eventSummary(event("tenant.email_transcript_changed", { include: false }))).toBe("Transcript left out");
+    expect(eventSummary(event("tenant.wiring_changed", { changes: { asterisk_trunk: [null, "acme-pbx"] } }))).toBe(
+      "Trunk: — → acme-pbx",
+    );
+    expect(eventSummary(event("test_call.requested", { target: "+97142345678" }))).toBe("To +97142345678");
+    expect(eventSummary(event("backup.failed", { detail: "The backup folder is full.", trigger: "nightly" }))).toBe(
+      "The backup folder is full.",
+    );
+    expect(eventSummary(event("tenant.removed", { name: "Globex", id: 9, erased: { calls: 3 } }))).toBe("Globex");
   });
 });

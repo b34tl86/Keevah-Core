@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
-import type { Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
+import type { AiNotice, Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
 import { SettingsHome, SettingsLayout } from "./SettingsLayout";
 import { SettingsPage } from "./SettingsPage";
 
@@ -25,6 +25,9 @@ const routes: RouteObject[] = [
 ];
 
 const SAVED = "Settings saved. New calls use them immediately.";
+const DEFAULT_TEMPLATE = "Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. This call is transcribed.";
+const DEFAULT_HEARD = "Hello, you're through to Acme Corp's AI assistant. This call is transcribed.";
+const defaultNotice: AiNotice = { text: DEFAULT_HEARD, is_default: true, audio_ready: true, problem: null };
 
 // Sonner keeps toasts in a module-level store and replays active ones to the next <Toaster>.
 afterEach(() => {
@@ -38,12 +41,17 @@ function mockTenantApi({
   put,
   testPbx,
   testSmtp,
+  notice = defaultNotice,
+  preview,
 }: {
   tenant?: Tenant;
   get?: () => Response;
   put?: (body: TenantUpdate) => Response;
   testPbx?: (body?: unknown) => Response;
   testSmtp?: () => Response;
+  /** What GET /api/tenants/:id/ai-notice answers. */
+  notice?: AiNotice;
+  preview?: (body: unknown) => Response;
 } = {}) {
   const puts: TenantUpdate[] = [];
   const gets: string[] = [];
@@ -67,6 +75,11 @@ function mockTenantApi({
     http.post("/api/tenants/:id/test-smtp", () =>
       testSmtp ? testSmtp() : HttpResponse.json<SmtpTestResult>({ ok: true, detail: "SMTP connected" }),
     ),
+    http.get("/api/tenants/:id/ai-notice", () => HttpResponse.json(notice)),
+    http.post("/api/tenants/:id/ai-notice/preview", async ({ request }) => {
+      const body = await request.json().catch(() => null);
+      return preview ? preview(body) : new HttpResponse(WAV, { headers: { "Content-Type": "audio/wav" } });
+    }),
   );
   return { puts, gets };
 }
@@ -227,9 +240,14 @@ describe("SettingsPage: saving", () => {
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
+      email_include_transcript: false,
       department_extensions: { billing: "1001", support: "1002" },
     });
-    for (const key of ["name", "subdomain", "is_active", "show_server_status", "ami_password", "smtp_host", "smtp_password"])
+    // Nor the wiring (super admins only), nor an unchanged notice wording.
+    for (const key of [
+      "name", "subdomain", "is_active", "show_server_status", "ami_password", "smtp_host", "smtp_password",
+      "asterisk_trunk", "asterisk_context", "ai_notice_template",
+    ])
       expect(puts[0]).not.toHaveProperty(key);
   });
 
@@ -855,3 +873,311 @@ describe("SettingsPage: voice selection", () => {
   });
 });
 
+
+// A tiny WAV header ("RIFF....WAVE"): what the preview route answers with.
+const WAV = new Uint8Array([82, 73, 70, 70, 36, 0, 0, 0, 87, 65, 86, 69]);
+
+/**
+ * Web Audio as Listen uses it: the page's Content-Security-Policy (media-src falls back to 'self') refuses blob:
+ * and data: audio, so the recording is decoded and played through an AudioContext, not an <audio> element.
+ */
+class FakeAudioContext {
+  static last: FakeAudioContext | null = null;
+  state = "running";
+  destination = {};
+  decoded: number[][] = [];
+  playing = false;
+  constructor() {
+    FakeAudioContext.last = this;
+  }
+  decodeAudioData(data: ArrayBuffer) {
+    this.decoded.push([...new Uint8Array(data)]);
+    return Promise.resolve({ duration: 6 });
+  }
+  createBufferSource() {
+    return {
+      buffer: null as unknown,
+      onended: null as null | (() => void),
+      connect: () => {},
+      start: () => {
+        this.playing = true;
+      },
+      stop: () => {
+        this.playing = false;
+      },
+    };
+  }
+  resume() {
+    return Promise.resolve();
+  }
+  close() {
+    this.state = "closed";
+    this.playing = false;
+    return Promise.resolve();
+  }
+}
+
+const wav = () => new HttpResponse(WAV, { headers: { "Content-Type": "audio/wav" } });
+
+describe("SettingsPage: AI notice", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    FakeAudioContext.last = null;
+  });
+
+  it("notice field shows the default when empty and saves a custom wording", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    expect(notice).toHaveValue("");
+    expect(notice).toHaveAttribute("placeholder", DEFAULT_TEMPLATE);
+    expect(await screen.findByText(`“${DEFAULT_HEARD}”`)).toBeInTheDocument();
+    expect(screen.getByText("Standard wording")).toBeInTheDocument();
+    expect(screen.getByText("Recorded")).toBeInTheDocument();
+
+    const wording = "You're speaking with {organisation}'s AI assistant. Calls are recorded.";
+    await user.click(notice);
+    await user.paste(wording);
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ ai_notice_template: wording });
+  });
+
+  it("notice validation message appears under the field", async () => {
+    const message = "The notice must say the caller is speaking with an AI.";
+    const { puts } = mockTenantApi({ put: () => HttpResponse.json({ detail: message }, { status: 422 }) });
+    const { user } = renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    await user.click(notice);
+    await user.paste("Hello, this call is recorded.");
+    await user.click(saveButton());
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(puts[0]).toMatchObject({ ai_notice_template: "Hello, this call is recorded." });
+    expect(notice).toHaveAttribute("aria-invalid", "true");
+    expect(notice).toHaveAccessibleDescription(/must say the caller is speaking with an AI\./);
+    expect(notice).toHaveFocus();
+    // On the field, not in the banner at the top.
+    expect(screen.queryByText("Your changes weren't saved")).not.toBeInTheDocument();
+  });
+
+  it("Listen plays the preview", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    const bodies: unknown[] = [];
+    mockTenantApi({
+      preview: (body) => {
+        bodies.push(body);
+        return wav();
+      },
+    });
+    const { user } = renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    const listen = screen.getByRole("button", { name: "Listen" });
+    await user.click(listen);
+    await waitFor(() => expect(listen).toHaveAccessibleName("Stop"));
+    expect(bodies).toEqual([{ template: null }]); // an empty field is the standard wording
+    const audio = FakeAudioContext.last!;
+    expect(audio.decoded).toEqual([[...WAV]]);
+    expect(audio.playing).toBe(true);
+    expect(listen).toHaveFocus();
+
+    await user.click(listen);
+    expect(audio.state).toBe("closed");
+    expect(listen).toHaveAccessibleName("Listen");
+
+    // A draft is spoken as typed, without saving it.
+    const draft = "You're through to {organisation}'s AI assistant. Calls are recorded.";
+    await user.click(notice);
+    await user.paste(draft);
+    await user.click(listen);
+    await waitFor(() => expect(listen).toHaveAccessibleName("Stop"));
+    expect(bodies[1]).toEqual({ template: draft });
+    expect(FakeAudioContext.last!.playing).toBe(true);
+  });
+
+  it("Listen shows a wording it can't play under the field, and a rate limit beside the button", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    const message = "Only {receptionist_name} and {organisation} can be filled in.";
+    let answer = () => HttpResponse.json({ detail: message }, { status: 422 });
+    mockTenantApi({ preview: () => answer() });
+    const { user } = renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    await user.click(notice);
+    await user.paste("Hi from {company}, an AI line. Calls are recorded.");
+    await user.click(screen.getByRole("button", { name: "Listen" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(notice).toHaveAttribute("aria-invalid", "true");
+    expect(FakeAudioContext.last!.playing).toBe(false);
+
+    answer = () => HttpResponse.json({ detail: "Rate limit exceeded" }, { status: 429 });
+    await user.click(screen.getByRole("button", { name: "Listen" }));
+    expect(await screen.findByText("Too many previews. Wait a minute and try again.")).toBeInTheDocument();
+  });
+
+  it("Reset to default clears the template", async () => {
+    const custom = "You're through to Acme's AI assistant. Calls are recorded.";
+    const { puts } = mockTenantApi({
+      tenant: makeTenant({ ai_notice_template: custom }),
+      notice: { text: custom, is_default: false, audio_ready: true, problem: null },
+    });
+    const { user } = renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    expect(notice).toHaveValue(custom);
+    expect(await screen.findByText("Your wording")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reset to default" }));
+
+    expect(notice).toHaveValue("");
+    expect(notice).toHaveFocus(); // the button goes away with the wording
+    expect(screen.queryByRole("button", { name: "Reset to default" })).not.toBeInTheDocument();
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ ai_notice_template: null });
+  });
+
+  it("no control turns the notice off", async () => {
+    mockTenantApi();
+    renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    const section = screen.getByRole("region", { name: "AI receptionist" });
+    expect(within(section).queryAllByRole("switch")).toHaveLength(0);
+    expect(within(section).queryAllByRole("checkbox", { name: /notice/i })).toHaveLength(0);
+    // Its only checkbox is background-noise reduction.
+    expect(within(section).getAllByRole("checkbox")).toHaveLength(1);
+    expect(notice).toHaveAccessibleDescription(/can't be turned off/);
+  });
+
+  it("counts the notice as it's spoken, with a receptionist name at its longest", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+
+    const notice = await screen.findByLabelText("AI notice");
+    await user.click(notice);
+    // 40 for any name + ", " + "Acme Corp" + "'s AI. Recorded." = 40 + 2 + 9 + 16
+    await user.paste("{receptionist_name}, {organisation}'s AI. Recorded.");
+    expect(notice).toHaveAccessibleDescription(/67 \/ 240 characters/);
+
+    await user.paste(" More words".repeat(20)); // 67 + 220 = 287
+    expect(notice).toHaveAccessibleDescription(/287 \/ 240 characters \(47 over the limit\)/);
+  });
+
+  it("asks for a receptionist name when the wording uses one and none is set", async () => {
+    const wording = "{receptionist_name} here, {organisation}'s AI assistant. Calls are recorded.";
+    mockTenantApi({
+      tenant: makeTenant({ ai_notice_template: wording, receptionist_name: null }),
+      notice: { text: DEFAULT_HEARD, is_default: false, audio_ready: true, problem: null },
+    });
+    const { user } = renderSettings();
+
+    expect(await screen.findByText("Set a receptionist name to use this wording.")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Receptionist name"), "Sarah");
+    expect(screen.queryByText("Set a receptionist name to use this wording.")).not.toBeInTheDocument();
+  });
+
+  it("says why a saved wording isn't used, and when the recording isn't ready", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ ai_notice_template: "Acme's AI line. Calls are recorded." }),
+      notice: { text: DEFAULT_HEARD, is_default: false, audio_ready: false, problem: "The notice can be up to 240 characters." },
+    });
+    renderSettings();
+
+    expect(await screen.findByText(/^Your wording isn't in use/)).toHaveTextContent(
+      "Your wording isn't in use: The notice can be up to 240 characters. Callers hear the standard wording until you change it.",
+    );
+    expect(screen.getByText(/^Not recorded yet/)).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: transcript in summary emails", () => {
+  it("transcript checkbox off by default and saves", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const section = await screen.findByRole("region", { name: "Email notifications" });
+    expect(within(section).getByText(/^When a call ends/)).not.toHaveTextContent(/transcript/i);
+    const include = within(section).getByRole("checkbox", { name: "Include the transcript in summary emails" });
+    expect(include).not.toBeChecked();
+    await user.click(include);
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ email_include_transcript: true });
+  });
+});
+
+describe("SettingsPage: phone system wiring", () => {
+  it("wiring fields shown to super admin only", async () => {
+    mockTenantApi();
+    const { unmount } = renderSettings();
+    await screen.findByLabelText("PBX host / IP");
+    expect(screen.queryByLabelText("Trunk name")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Route name")).not.toBeInTheDocument();
+    unmount();
+
+    mockTenantApi();
+    renderSettings({ me: makeMe("super_admin") });
+    expect(await screen.findByLabelText("Trunk name")).toHaveValue("acme-pbx");
+    expect(screen.getByLabelText("Route name")).toHaveValue("from-acme");
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("empty wiring fields are pre-filled from the subdomain", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ asterisk_trunk: null, asterisk_context: null }) });
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const trunk = await screen.findByLabelText("Trunk name");
+    const route = screen.getByLabelText("Route name");
+    await waitFor(() => expect(trunk).toHaveValue("acme-pbx"));
+    expect(route).toHaveValue("from-acme");
+    expect(trunk).toHaveAccessibleDescription(/Suggested from the subdomain\. Not saved yet\./);
+    expect(route).toHaveAccessibleDescription(/Suggested from the subdomain\. Not saved yet\./);
+    // Nothing is saved until Save.
+    expect(screen.getByText("You have unsaved changes")).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ asterisk_trunk: "acme-pbx", asterisk_context: "from-acme" });
+  });
+
+  it.each([
+    ["Trunk name", "Another organisation already uses this trunk.", "globex-pbx"],
+    ["Route name", "Another organisation already uses this route.", "from-globex"],
+  ])("409 wiring clash shown under the field (%s)", async (label, message, value) => {
+    mockTenantApi({ put: () => HttpResponse.json({ detail: message }, { status: 409 }) });
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const field = await screen.findByLabelText(label);
+    await user.clear(field);
+    await user.type(field, value);
+    await user.click(saveButton());
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(new RegExp(message.replace(/\./g, "\\.")));
+    expect(field).toHaveFocus();
+    expect(screen.getByLabelText("Subdomain")).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByText("That subdomain is already in use.")).not.toBeInTheDocument();
+  });
+
+  it("refuses a wiring name Asterisk couldn't use", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin") });
+
+    const trunk = await screen.findByLabelText("Trunk name");
+    await user.clear(trunk);
+    await user.type(trunk, "acme pbx");
+    await user.click(saveButton());
+
+    expect(await screen.findByText("Use letters, digits, full stops, hyphens and underscores only (up to 64).")).toBeInTheDocument();
+    expect(trunk).toHaveFocus();
+    expect(puts).toHaveLength(0);
+  });
+});

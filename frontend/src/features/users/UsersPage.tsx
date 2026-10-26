@@ -19,15 +19,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { signInOptionsQuery } from "@/features/login/api";
 import { useTenantNames } from "@/features/tenants/api";
 import { useTableControls } from "@/hooks/use-table-controls";
+import { errorMessage, isStatus } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
 import { formatDateTime, parseUtc } from "@/lib/format";
 import { ALL_ROLES, isSuper } from "@/lib/roles";
 import { ROLES } from "@/lib/status";
 import type { Role, User } from "@/types/api";
 import { userApi, userKeys, usersQuery } from "./api";
-import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "./table-parts";
+import { FilterSelect, InviteStatus, SearchInput, SkeletonRows, SortableHead, TableSummary } from "./table-parts";
 import { UserDialog } from "./UserDialog";
 
 type RoleFilter = Role | "all";
@@ -56,6 +58,8 @@ export function UsersPage() {
   // In Settings, a super admin looks at one organisation's users (?tenant_id=); without it, everyone.
   const scopedTenant = superActor ? parseTenantId(params.get("tenant_id")) : null;
   const users = useQuery(usersQuery());
+  // Asked now so Add user knows straight away whether invites can be sent.
+  useQuery(signInOptionsQuery());
   const tenantNames = useTenantNames();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -123,6 +127,20 @@ export function UsersPage() {
     onSuccess: (_data, user) => {
       toast.success(`${user.full_name} reactivated`);
       invalidate();
+    },
+  });
+  // Focus stays on Resend: the row keeps its place and the button, whichever way the status changes.
+  const resend = useMutation({
+    mutationFn: (user: User) => userApi.resendInvite(user.id),
+    meta: { handlesErrors: true },
+    onSuccess: (_data, user) => {
+      toast.success(`Invite sent again to ${user.email}.`);
+      invalidate();
+    },
+    onError: (error) => {
+      // 429: within a minute of the last one; 503: invites aren't set up. The API says which, plainly.
+      toast.error(errorMessage(error));
+      if (isStatus(error, 409)) invalidate(); // they've set a password since the list was loaded
     },
   });
 
@@ -281,7 +299,15 @@ export function UsersPage() {
                           <RoleBadge role={user.role} />
                         </TableCell>
                         <TableCell>
-                          <ActiveBadge active={user.is_active} />
+                          {user.is_active && user.invite_status ? (
+                            <InviteStatus
+                              user={user}
+                              sending={resend.isPending && resend.variables?.id === user.id}
+                              onResend={() => resend.mutate(user)}
+                            />
+                          ) : (
+                            <ActiveBadge active={user.is_active} />
+                          )}
                         </TableCell>
                         <TableCell className={cn("hidden xl:table-cell", !user.two_step_enabled && "text-muted-foreground")}>
                           {user.two_step_enabled ? "On" : "Off"}

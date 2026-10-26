@@ -111,11 +111,15 @@ export interface User {
   two_step_enabled: boolean;
   created_at: string;
   last_login_at: string | null;
+  /** An emailed invite they haven't used yet; "failed": it couldn't be sent (or their address changed). */
+  invite_status: "pending" | "failed" | null;
 }
 
+/** A password set now, or `invite`: they're emailed a link to choose their own (then no password). */
 export interface UserCreate {
   email: string;
-  password: string;
+  password?: string;
+  invite?: boolean;
   full_name: string;
   role: Role;
   tenant_id?: number | null;
@@ -144,6 +148,8 @@ export interface Tenant {
   ai_persona_prompt: string;
   ai_voice: string;
   receptionist_name: string | null;
+  /** The AI notice every call opens with; null means the standard wording. It can't be turned off. */
+  ai_notice_template?: string | null;
   noise_reduction: boolean;
   time_zone: string;
   opening_hours: Record<string, string[][]> | null;
@@ -159,6 +165,11 @@ export interface Tenant {
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
+  /** Off unless chosen: summary emails leave the transcript out. */
+  email_include_transcript?: boolean;
+  /** Phone wiring on Keevah's Asterisk (super admins set it): the trunk (PJSIP endpoint) and route (context). */
+  asterisk_trunk?: string | null;
+  asterisk_context?: string | null;
   is_active: boolean;
   /** Its admins and viewers see server status on their dashboard; only super admins change it. */
   show_server_status: boolean;
@@ -193,7 +204,25 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   ami_password?: string;
   is_active?: boolean;
   show_server_status?: boolean;
+  /** null or "": the standard wording. */
+  ai_notice_template?: string | null;
+  email_include_transcript?: boolean;
+  /** Super admins only; null clears. */
+  asterisk_trunk?: string | null;
+  asterisk_context?: string | null;
 };
+
+/** GET /api/tenants/{id}/ai-notice: what callers hear first. */
+export interface AiNotice {
+  /** The words as callers hear them now. */
+  text: string;
+  /** No wording of the organisation's own is saved. */
+  is_default: boolean;
+  /** Recorded; until it is, the receptionist says it on each call. */
+  audio_ready: boolean;
+  /** Why the saved wording isn't used (callers hear the standard one), in the words saving it would use. */
+  problem: string | null;
+}
 
 export interface VoiceInfo {
   id: string;
