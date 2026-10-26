@@ -281,6 +281,15 @@ async def test_fastagi_get_variable_failure_registers_normally(reply, monkeypatc
     assert len(seen) == 1 and "keevah_test" not in seen[0]
 
 
+async def test_fastagi_registration_that_crashes_hangs_up_a_test_call():
+    async def register(env):
+        raise RuntimeError("bug")
+
+    commands = await _agi_exchange(register, ["agi_arg_1: 7"], get_variable=f"200 result=1 ({TEST_TOKEN})")
+    assert commands == ["GET VARIABLE KEEVAH_TEST", "HANGUP"]  # not the dialplan fallback
+    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == ["GET VARIABLE KEEVAH_TEST"]  # ordinary: fallback
+
+
 async def test_fastagi_hangs_up_instead_of_setting_variables():
     async def register(env):
         return {"_hangup": "1", "CALL_UUID": CALL}

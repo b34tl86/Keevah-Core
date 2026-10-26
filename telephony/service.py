@@ -2,7 +2,7 @@
 
 1. Dialplan runs AGI(agi://.../session,<tenant_id>)  -> register(): fetch tenant config, mint CALL_UUID. A test
    call from Setup carries a one-off token (KEEVAH_TEST), claimed with the backend here; a refused claim (the
-   route brought it to another organisation) is hung up.
+   route brought it to another organisation), or one that can't be made after a second try, is hung up.
 2. Dialplan runs AudioSocket(${CALL_UUID},...)       -> handle_audiosocket(): look the call up, run it.
 3. Dialplan runs AGI(agi://.../ended,${CALL_UUID})   -> call_ended(): did the AI end it on purpose? If not
    (we crashed, restarted, or a fallback redirect failed), the dialplan rings the fallback extension.
@@ -28,6 +28,7 @@ _TRUNK_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 SHUTDOWN_GRACE_SECONDS = 20.0   # let short calls finish naturally on restart
 SHUTDOWN_FINISH_SECONDS = 30.0  # then: fallback transfer + summary + ingest per remaining call
 SHUTDOWN_ENDED_QUERY_SECONDS = 2.0  # then: let the dialplan collect "the AI hung up" for calls just ended
+CLAIM_RETRY_SECONDS = 0.3  # before asking the backend about a test call a second time
 
 
 class TelephonyService:
@@ -47,30 +48,39 @@ class TelephonyService:
         self._stopping = False
 
     async def register(self, env: dict[str, str]) -> dict[str, str]:
+        # A test call's route isn't confirmed until its claim is, and the dialplan's fallback rings the fallback
+        # extension of whichever organisation's route ran: so until then, every way out hangs a test call up.
+        token = env.get(TEST_TOKEN_KEY)
+        unconfirmed = {HANGUP: "1"} if token else {}
         if self._stopping:
-            log.warning("Shutting down: new call left to the dialplan's fallback extension")
-            return {}
+            log.warning("Shutting down: new call %s", "hung up (an unconfirmed test call)" if token
+                        else "left to the dialplan's fallback extension")
+            return unconfirmed
         try:
             tenant_id = int(env.get("agi_arg_1", ""))
         except ValueError:
             log.error("AGI call without a numeric tenant id argument: %r", env.get("agi_arg_1"))
-            return {}
-        config = await self.backend.get_config(tenant_id)
-        if config is None:
-            return {}
-        self._prune()
+            return unconfirmed
         call_uuid = str(uuid.uuid4())
-        if token := env.get(TEST_TOKEN_KEY):
+        if token:
             claim = await self.backend.claim_test_call(token, tenant_id, call_uuid)
+            if claim is None:  # asked again for the same call; the backend accepts a repeat of a claim it took
+                await asyncio.sleep(CLAIM_RETRY_SECONDS)
+                claim = await self.backend.claim_test_call(token, tenant_id, call_uuid)
             if claim is None:
-                log.warning("Call %s: couldn't claim its test-call token with the backend; going ahead as a normal "
-                            "call", call_uuid)
-            elif not claim.get("ok"):
+                # Unconfirmed, the call mustn't reach a receptionist: its route might be another organisation's.
+                log.error("Call %s: couldn't confirm its test call with the backend (asked twice); hanging up",
+                          call_uuid)
+                return {HANGUP: "1"}
+            if not claim.get("ok"):
                 log.warning("Call %s: test call refused for tenant %s (%s); hanging up", call_uuid, tenant_id,
                             str(claim.get("reason") or "no reason given")[:200])
                 return {HANGUP: "1"}
-            else:
-                log.info("Call %s is a test call for tenant %s", call_uuid, tenant_id)
+            log.info("Call %s is a test call for tenant %s", call_uuid, tenant_id)
+        config = await self.backend.get_config(tenant_id)
+        if config is None:
+            return {}  # a confirmed test call is this organisation's: its own fallback is right
+        self._prune()
         trunk = env.get("agi_arg_2", "")
         if trunk and not _TRUNK_NAME.match(trunk):
             log.error("Ignoring unsafe trunk name %r; warm transfers disabled for this call", trunk)

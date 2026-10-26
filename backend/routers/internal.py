@@ -144,5 +144,12 @@ def ingest(
 @limiter.exempt
 def claim_test_call(body: TestCallClaim, request: Request, db: Session = Depends(get_db)):
     """The telephony service registering an answered test call. Refused: it hangs up on the call."""
-    result = test_calls.claim(db, body.token, body.tenant_id, body.call_uuid)
+    try:
+        result = test_calls.claim(db, body.token, body.tenant_id, body.call_uuid)
+    except Exception:
+        # Never let a test call through unconfirmed: its route might be another organisation's.
+        log.exception("Test call claim couldn't be processed; the call will be hung up")
+        db.rollback()
+        test_calls.unconfirmed(db, body.token, body.call_uuid)
+        result = test_calls.ClaimResult(False, test_calls.UNCONFIRMED)
     return TestCallClaimOut(ok=result.ok, reason=result.reason)
