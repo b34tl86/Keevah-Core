@@ -19,12 +19,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { signInOptionsQuery } from "@/features/login/api";
 import { tenantsQuery } from "@/features/tenants/api";
-import { ApiError, errorMessage } from "@/lib/errors";
+import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { normalisePhone, PHONE_HINT, phoneField, phoneForField } from "@/lib/phone";
 import { ALL_ROLES, SUPER_ADMIN_ONLY, isSuper } from "@/lib/roles";
 import { ROLES } from "@/lib/status";
@@ -38,8 +39,22 @@ const TENANT_ROLES: readonly Role[] = ["admin", "viewer"];
 /** DOM order, so the first server error focused is the first one on screen. */
 const FIELD_ORDER = ["full_name", "email", "phone", "role", "tenant_id", "password"] as const;
 
+/** How a new person gets in: an emailed link to choose their own password, or one set for them now. */
+type Method = "invite" | "password";
+
 /** Mirrors backend/schemas/user.py (UserCreate / UserUpdate) and the role/tenant rules in routers/users.py. */
-function userSchema({ editing, roles, tenantRequired }: { editing: boolean; roles: readonly Role[]; tenantRequired: boolean }) {
+function userSchema({
+  editing,
+  inviting,
+  roles,
+  tenantRequired,
+}: {
+  editing: boolean;
+  /** An invite carries no password: they choose it from the link. */
+  inviting: boolean;
+  roles: readonly Role[];
+  tenantRequired: boolean;
+}) {
   return z
     .object({
       full_name: z
@@ -57,6 +72,7 @@ function userSchema({ editing, roles, tenantRequired }: { editing: boolean; role
       role: z.enum(ROLE_VALUES).refine((role) => roles.includes(role), "Choose one of the listed roles."),
       tenant_id: z.string(),
       password: z.string().superRefine((value, ctx) => {
+        if (inviting) return;
         if (!value) {
           if (!editing) ctx.addIssue({ code: "custom", message: "Set a password for them." });
           return;
@@ -128,7 +144,19 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
       : TENANT_ROLES;
   const roleLocked = roles.length === 1;
   const tenantRequired = superActor && !editing;
-  const schema = useMemo(() => userSchema({ editing, roles, tenantRequired }), [editing, roles, tenantRequired]);
+
+  // Invite by email is the default once the email server and the public address are set (UsersPage has
+  // already asked); otherwise a password is set, as before.
+  const options = useQuery({ ...signInOptionsQuery(), enabled: !editing });
+  const invitesOffered = !editing && options.data?.invites === true;
+  const [chosen, setChosen] = useState<Method | null>(null);
+  const method: Method = invitesOffered ? (chosen ?? "invite") : "password";
+  const inviting = method === "invite";
+
+  const schema = useMemo(
+    () => userSchema({ editing, inviting, roles, tenantRequired }),
+    [editing, inviting, roles, tenantRequired],
+  );
 
   const form = useForm<UserFormInput, unknown, UserFormValues>({
     resolver: zodResolver(schema),
@@ -152,14 +180,23 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
 
   const mutation = useMutation({
     mutationFn: (values: UserFormValues) =>
-      user ? userApi.update(user.id, toUpdateBody(values, user)) : userApi.create(toCreateBody(values, tenantRequired)),
+      user
+        ? userApi.update(user.id, toUpdateBody(values, user))
+        : userApi.create(toCreateBody(values, tenantRequired, inviting)),
     meta: { handlesErrors: true },
-    onSuccess: () => {
-      toast.success(editing ? "Changes saved" : "User added");
+    onSuccess: (_user, values) => {
+      toast.success(editing ? "Changes saved" : inviting ? `Invite on its way to ${values.email}.` : "User added");
       void queryClient.invalidateQueries({ queryKey: userKeys.all });
       onDone();
     },
     onError: (error) => {
+      // Invites stopped working (the email server or the public address went away): say so, and ask again, so
+      // only "set a password" is offered.
+      if (inviting && isStatus(error, 503)) {
+        setFormError(errorMessage(error));
+        void queryClient.invalidateQueries({ queryKey: signInOptionsQuery().queryKey });
+        return;
+      }
       // The only conflict, adding or editing, is an email address someone else already signs in with.
       if (error instanceof ApiError && error.status === 409) {
         form.setError("email", { type: "server", message: "A user with this email address already exists." });
@@ -183,6 +220,7 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
 
   const describe = (...parts: Array<string | false | undefined>) => parts.filter(Boolean).join(" ") || undefined;
   const showRules = !editing || password.length > 0;
+  const pendingInvite = !!user?.invite_status;
 
   return (
     <form onSubmit={onSubmit} noValidate className="grid gap-4">
@@ -191,7 +229,9 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
         <DialogDescription>
           {user
             ? "Update their name, email, phone, role or password."
-            : "They can sign in as soon as you save. Share the password with them securely."}
+            : inviting
+              ? "We'll email them a link to choose their own password. It works once, for 72 hours."
+              : "They can sign in as soon as you save. Share the password with them securely."}
         </DialogDescription>
       </DialogHeader>
 
@@ -340,25 +380,67 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
           />
         )}
 
-        <Field data-invalid={!!errors.password}>
-          <FieldLabel htmlFor={ids.password}>{editing ? "New password" : "Password"}</FieldLabel>
-          <PasswordInput
-            id={ids.password}
-            autoComplete="new-password"
-            aria-invalid={!!errors.password}
-            aria-describedby={describe(
-              editing && `${ids.password}-hint`,
-              showRules && `${ids.password}-rules`,
-              errors.password && `${ids.password}-error`,
+        {invitesOffered && (
+          <FieldSet className="gap-2">
+            <FieldLegend variant="label">How they get in</FieldLegend>
+            {(
+              [
+                ["invite", "Invite by email", "They choose their own password from the emailed link."],
+                ["password", "Set a password", "You choose it now and share it with them securely."],
+              ] as const
+            ).map(([value, title, detail]) => (
+              <label
+                key={value}
+                className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 has-checked:border-primary has-checked:bg-primary/[0.04]"
+              >
+                <input
+                  type="radio"
+                  name={`${id}-method`}
+                  value={value}
+                  checked={method === value}
+                  onChange={() => setChosen(value)}
+                  aria-labelledby={`${id}-method-${value}`}
+                  aria-describedby={`${id}-method-${value}-detail`}
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                />
+                <span className="grid gap-0.5">
+                  <span id={`${id}-method-${value}`} className="text-sm font-medium">
+                    {title}
+                  </span>
+                  <span id={`${id}-method-${value}-detail`} className="text-xs text-muted-foreground">
+                    {detail}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </FieldSet>
+        )}
+
+        {!inviting && (
+          <Field data-invalid={!!errors.password}>
+            <FieldLabel htmlFor={ids.password}>{editing ? "New password" : "Password"}</FieldLabel>
+            <PasswordInput
+              id={ids.password}
+              autoComplete="new-password"
+              aria-invalid={!!errors.password}
+              aria-describedby={describe(
+                editing && `${ids.password}-hint`,
+                showRules && `${ids.password}-rules`,
+                errors.password && `${ids.password}-error`,
+              )}
+              {...form.register("password")}
+            />
+            {editing && (
+              <FieldDescription id={`${ids.password}-hint`}>
+                {pendingInvite
+                  ? "Leave blank to keep their invite. Setting a password cancels it."
+                  : "Leave blank to keep the current password."}
+              </FieldDescription>
             )}
-            {...form.register("password")}
-          />
-          {editing && (
-            <FieldDescription id={`${ids.password}-hint`}>Leave blank to keep the current password.</FieldDescription>
-          )}
-          {showRules && <PasswordChecklist id={`${ids.password}-rules`} value={password} invalid={!!errors.password} />}
-          <FieldError id={`${ids.password}-error`}>{errors.password?.message}</FieldError>
-        </Field>
+            {showRules && <PasswordChecklist id={`${ids.password}-rules`} value={password} invalid={!!errors.password} />}
+            <FieldError id={`${ids.password}-error`}>{errors.password?.message}</FieldError>
+          </Field>
+        )}
 
         {user && (
           <TwoStepRow
@@ -377,7 +459,15 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
         </DialogClose>
         <Button type="submit" disabled={mutation.isPending}>
           {mutation.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          {mutation.isPending ? "Saving…" : editing ? "Save changes" : "Add user"}
+          {mutation.isPending
+            ? inviting
+              ? "Sending…"
+              : "Saving…"
+            : editing
+              ? "Save changes"
+              : inviting
+                ? "Send invite"
+                : "Add user"}
         </Button>
       </DialogFooter>
     </form>
@@ -461,14 +551,16 @@ function TwoStepRow({
   );
 }
 
-function toCreateBody(values: UserFormValues, withTenant: boolean): UserCreate {
+function toCreateBody(values: UserFormValues, withTenant: boolean, inviting: boolean): UserCreate {
   const body: UserCreate = {
     email: values.email,
-    password: values.password,
     full_name: values.full_name,
     role: values.role,
     phone: normalisePhone(values.phone) ?? null,
   };
+  // Never both: an invite leaves the password out, and they choose it from the link.
+  if (inviting) body.invite = true;
+  else body.password = values.password;
   if (withTenant && values.role !== "super_admin") body.tenant_id = Number(values.tenant_id);
   return body;
 }

@@ -17,6 +17,11 @@ export const routes: RouteObject[] = [
     path: "/forgot-password",
     lazy: async () => ({ Component: (await import("@/features/login/ForgotPasswordPage")).ForgotPasswordPage }),
   },
+  // Public: an emailed invite's link (its token after "#") lands here, signed in or not.
+  {
+    path: "/set-password",
+    lazy: async () => ({ Component: (await import("@/features/login/SetPasswordPage")).SetPasswordPage }),
+  },
   {
     element: (
       <RequireAuth>

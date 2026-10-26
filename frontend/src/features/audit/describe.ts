@@ -32,6 +32,10 @@ const LABELS: Record<string, string> = {
   "user.two_step_reset": "Reset two-step sign-in",
   "user.deactivated": "Deactivated a user",
   "user.reactivated": "Reactivated a user",
+  "user.invited": "Invited a user",
+  "user.invite_resent": "Sent an invite again",
+  "user.invite_accepted": "Set their password from an invite",
+  "user.invite_failed": "Couldn't email an invite",
   "call_logs.exported": "Exported call logs",
   "call_logs.purged": "Deleted old calls (data retention)",
   "call_logs.email_failed": "Couldn't email a call summary",
@@ -54,6 +58,18 @@ const LABELS: Record<string, string> = {
   "tenant.deactivated": "Deactivated an organisation",
   "tenant.pbx_tested": "Tested the phone system connection",
   "tenant.smtp_tested": "Sent a test email",
+  "tenant.ai_notice_changed": "Changed the AI notice wording",
+  "tenant.email_transcript_changed": "Changed the transcript in summary emails",
+  "tenant.wiring_changed": "Changed the phone system wiring",
+  "tenant.history_cleared": "Cleared an organisation's history",
+  "tenant.removed": "Removed an organisation",
+  "test_call.requested": "Placed a test call",
+  "test_call.finished": "A test call finished",
+  "usage.exported": "Exported usage",
+  "ai_cost_rates.changed": "Changed the AI cost rates",
+  "backup.run_requested": "Started a backup",
+  "backup.failed": "A backup failed",
+  "alert.test_sent": "Sent a test alert",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -78,6 +94,8 @@ const FIELD_LABELS: Record<string, string> = {
   smtp_from_email: "Sender email",
   smtp_use_tls: "SMTP TLS",
   is_active: "Active",
+  asterisk_trunk: "Trunk",
+  asterisk_context: "Route",
 };
 const fieldLabel = (field: string) => FIELD_LABELS[field] ?? humanize(field);
 
@@ -158,6 +176,16 @@ export function eventSummary(event: AuditEvent): string {
     if (event.action === "auth.email_change_failed") return "Wrong password";
   }
   if (event.action === "auth.two_step_change_failed") return "Wrong password";
+  // The wording itself, not a before/after diff (which would go character by character).
+  if (event.action === "tenant.ai_notice_changed") {
+    return typeof d.after === "string" && d.after ? `“${d.after}”` : "Back to the standard wording";
+  }
+  if (event.action === "tenant.email_transcript_changed" && typeof d.include === "boolean") {
+    return d.include ? "Transcript included" : "Transcript left out";
+  }
+  if (event.action.startsWith("test_call.") && typeof d.target === "string") return `To ${d.target}`;
+  if (event.action === "backup.failed" && typeof d.detail === "string") return d.detail;
+  if (event.action === "tenant.removed" && typeof d.name === "string") return d.name;
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
   const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];

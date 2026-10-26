@@ -13,6 +13,8 @@ export interface RequestOptions {
   query?: Query;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** "bytes" for a response that isn't JSON, such as a recording. */
+  responseType?: "json" | "bytes";
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -89,6 +91,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   }
   if (!resp.ok) throw await apiErrorFrom(resp);
   if (resp.status === 204) return undefined as T;
+  if (opts.responseType === "bytes") return (await resp.arrayBuffer()) as T;
   const text = await resp.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
@@ -98,6 +101,9 @@ export const api = {
   post: <T>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "POST", body, query }),
   put: <T>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "PUT", body, query }),
   delete: <T = void>(path: string, query?: Query) => request<T>(path, { method: "DELETE", query }),
+  /** POSTs JSON and returns the response's bytes (a recording). Same CSRF header, refresh-and-retry and errors. */
+  postForBytes: (path: string, body?: unknown, timeoutMs?: number) =>
+    request<ArrayBuffer>(path, { method: "POST", body, timeoutMs, responseType: "bytes" }),
   /** POSTs one file as multipart/form-data under `field`. Same CSRF header, refresh-and-retry and errors. */
   upload: <T>(path: string, file: File, field = "file", query?: Query) => {
     const form = new FormData();
