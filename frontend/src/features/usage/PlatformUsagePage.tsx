@@ -36,11 +36,13 @@ export function PlatformUsagePage() {
   const [params, setParams] = useSearchParams();
   const pickerId = useId();
   const months = useMemo(() => recentMonths(PICKER_MONTHS), []);
-  const month = parseMonth(params.get("month")) ?? months[0]!;
-  // An older month from a bookmark still gets a place in the picker.
-  const options = months.includes(month) ? months : [...months, month].sort().reverse();
-  const usage = useQuery({ ...platformUsageQuery(month), placeholderData: keepPreviousData });
+  const chosen = parseMonth(params.get("month"));
+  // With none chosen, the API picks this month and says which, so the page and the API never disagree about it.
+  const usage = useQuery({ ...platformUsageQuery(chosen), placeholderData: keepPreviousData });
   const data = usage.data;
+  const month = chosen ?? data?.month ?? null;
+  // An older month from a bookmark (or the API's, should this computer's clock be off) still gets a place.
+  const options = month === null || months.includes(month) ? months : [...months, month].sort().reverse();
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -63,10 +65,12 @@ export function PlatformUsagePage() {
         </label>
         <NativeSelect
           id={pickerId}
-          value={month}
+          value={month ?? ""}
           onChange={(e) => setParams({ month: e.target.value })}
           className="w-48"
         >
+          {/* Until the API has said which month this is. */}
+          {month === null && <option value="">This month</option>}
           {options.map((m) => (
             <option key={m} value={m}>
               {formatMonth(m)}

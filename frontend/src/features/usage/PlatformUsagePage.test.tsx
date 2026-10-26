@@ -36,18 +36,22 @@ const NO_RATES: PlatformUsage = {
   totals: { ...SEPTEMBER.totals, estimated_cost: null },
 };
 
-/** Answers the page's requests; returns the months asked for and the rates saved. */
+/**
+ * Answers the page's requests; returns the months asked for (null: none, so the API's own) and the rates saved.
+ * `thisMonth` is the API's month when none is asked for (the month in UTC+14).
+ */
 function mockPlatform({
   usage = SEPTEMBER,
   rates = { currency: "USD", periods: [{ from_month: "2026-01", per_minute: 0.01, per_call: 0 }] },
-}: { usage?: PlatformUsage; rates?: CostRates } = {}) {
-  const months: string[] = [];
+  thisMonth = "2026-10",
+}: { usage?: PlatformUsage; rates?: CostRates; thisMonth?: string } = {}) {
+  const months: Array<string | null> = [];
   const saved: CostRatesUpdate[] = [];
   server.use(
     http.get("/api/system/usage", ({ request }) => {
-      const month = new URL(request.url).searchParams.get("month") ?? "";
-      months.push(month);
-      return HttpResponse.json({ ...usage, month });
+      const asked = new URL(request.url).searchParams.get("month");
+      months.push(asked);
+      return HttpResponse.json({ ...usage, month: asked ?? thisMonth });
     }),
     http.get("/api/system/ai-cost-rates", () => HttpResponse.json(rates)),
     http.put("/api/system/ai-cost-rates", async ({ request }) => {
@@ -116,7 +120,45 @@ describe("Usage & AI cost", () => {
 
     await screen.findByRole("table", { name: "By organisation, October 2026" });
     expect(screen.getByRole("combobox", { name: "Month" })).toHaveValue("2026-10");
-    expect(months).toEqual(["2026-10"]);
+    expect(months).toEqual([null]);
+  });
+
+  it("with none chosen, asks the API which month and shows that one", async () => {
+    // 21:00 UTC on 31 October is already 1 November in UTC+14, where the API's "this month" is.
+    vi.setSystemTime(new Date("2026-10-31T21:00:00Z"));
+    const { months } = mockPlatform({ thisMonth: "2026-11" });
+    renderPlatform("/settings/platform-usage");
+
+    await screen.findByRole("table", { name: "By organisation, November 2026" });
+    // Asked once, without a month: the page doesn't work one out itself.
+    expect(months).toEqual([null]);
+    const picker = screen.getByRole("combobox", { name: "Month" });
+    expect(picker).toHaveValue("2026-11");
+    expect(within(picker).getAllByRole("option")[0]).toHaveTextContent("November 2026");
+    expect(screen.getByRole("link", { name: "Download CSV" })).toHaveAttribute(
+      "href",
+      "/api/system/usage?month=2026-11&format=csv",
+    );
+  });
+
+  it("the rates form starts from the rates in force in the API's month", async () => {
+    // A rate saved now applies from November (UTC+14), though it's still October in UTC.
+    vi.setSystemTime(new Date("2026-10-31T21:00:00Z"));
+    mockPlatform({
+      thisMonth: "2026-11",
+      rates: {
+        currency: "USD",
+        periods: [
+          { from_month: "2026-01", per_minute: 0.01, per_call: 0 },
+          { from_month: "2026-11", per_minute: 0.02, per_call: 0.001 },
+        ],
+      },
+    });
+    renderPlatform("/settings/platform-usage");
+
+    const form = await screen.findByRole("region", { name: "AI cost rates" });
+    await waitFor(() => expect(within(form).getByLabelText("Per minute")).toHaveValue("0.02"));
+    expect(within(form).getByLabelText("Per call")).toHaveValue("0.001");
   });
 
   it("CSV download link carries the month", async () => {
