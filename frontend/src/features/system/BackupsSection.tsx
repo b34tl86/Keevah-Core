@@ -77,12 +77,16 @@ export function BackupsSection() {
       title="Backups"
       description="Every night the database, the knowledge files and the server's settings are encrypted and saved to the backup folder. The folder and the encryption key are set in the server's .env file."
     >
-      {backups.isError ? (
-        <ErrorState error={backups.error} title="Couldn't load the backups" onRetry={() => void backups.refetch()} />
-      ) : backups.isPending ? (
-        <Skeleton className="h-24" aria-hidden="true" />
+      {/* An error takes the section only while there's nothing to show: one failed refresh (a poll while
+          following a run, say) keeps the last figures, with a line saying they may be out of date. */}
+      {!backups.data ? (
+        backups.isError ? (
+          <ErrorState error={backups.error} title="Couldn't load the backups" onRetry={() => void backups.refetch()} />
+        ) : (
+          <Skeleton className="h-24" aria-hidden="true" />
+        )
       ) : !backups.data.configured ? (
-        <NotSetUp />
+        <NotSetUp stale={backups.isError} />
       ) : (
         <div className="space-y-4">
           <Facts status={backups.data} />
@@ -107,6 +111,7 @@ export function BackupsSection() {
             <div role="status" className="space-y-1 text-sm">
               {run.isPending && <span className="sr-only">Starting a backup…</span>}
               {notice && <NoticeLines notice={notice} />}
+              {backups.isError && <CouldntRefresh />}
             </div>
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -177,23 +182,39 @@ function NoticeLines({ notice }: { notice: Notice }) {
   );
 }
 
-/** Nothing to press until it's set up: the API would only refuse. */
-function NotSetUp() {
+/** The last request failed, but earlier figures are on screen: they stay, with this beside them. */
+function CouldntRefresh({ className }: { className?: string }) {
   return (
-    <div className="max-w-[65ch] space-y-2 text-sm">
-      <p>
-        <StateWord tone="neutral">Not set up</StateWord>
-      </p>
-      <p>
-        Backups need two settings in the server's .env file: <code className="font-mono text-xs">BACKUP_DIR</code>,
-        the folder they're saved to (it can be a mounted NAS), and{" "}
-        <code className="font-mono text-xs">BACKUP_AGE_RECIPIENT</code>, the public age key they're encrypted to. Then
-        restart Keevah.
-      </p>
-      <p className="text-muted-foreground">
-        Make the key pair on another computer and keep the private key off the server, in a password manager and on
-        paper: it's the one thing a restore needs. .env.example has the steps.
-      </p>
-    </div>
+    <p className={cn("flex flex-wrap items-center gap-x-2", className)}>
+      <StateWord tone="warning">Couldn't refresh</StateWord>
+      <span className="text-muted-foreground">What's shown may be out of date.</span>
+    </p>
+  );
+}
+
+/** Nothing to press until it's set up: the API would only refuse. */
+function NotSetUp({ stale }: { stale: boolean }) {
+  return (
+    <>
+      <div className="max-w-[65ch] space-y-2 text-sm">
+        <p>
+          <StateWord tone="neutral">Not set up</StateWord>
+        </p>
+        <p>
+          Backups need two settings in the server's .env file: <code className="font-mono text-xs">BACKUP_DIR</code>,
+          the folder they're saved to (it can be a mounted NAS), and{" "}
+          <code className="font-mono text-xs">BACKUP_AGE_RECIPIENT</code>, the public age key they're encrypted to. Then
+          restart Keevah.
+        </p>
+        <p className="text-muted-foreground">
+          Make the key pair on another computer and keep the private key off the server, in a password manager and on
+          paper: it's the one thing a restore needs. .env.example has the steps.
+        </p>
+      </div>
+      {/* Outside the stack above, so it takes no room while empty. */}
+      <div role="status" className="text-sm">
+        {stale && <CouldntRefresh className="mt-3" />}
+      </div>
+    </>
   );
 }

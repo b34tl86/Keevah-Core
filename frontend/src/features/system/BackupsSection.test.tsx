@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
 import type { BackupStatus } from "@/types/api";
+import { systemKeys } from "./api";
 import { BackupsSection } from "./BackupsSection";
 
 const superMe = makeMe("super_admin", { tenant_id: null, tenant_name: null });
@@ -173,6 +174,61 @@ describe("BackupsSection", () => {
     expect(await within(announced).findByText("Backup finished")).toBeInTheDocument();
     expect(fact(section, "Last backup")).toHaveTextContent("26 Oct 2026, 11:04 UTC");
     expect(button).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("a failed refresh keeps the last figures on screen, with a Couldn't refresh line", async () => {
+    let answer: () => Response = () => HttpResponse.json(LAST_NIGHT);
+    mockBackups(() => LAST_NIGHT);
+    server.use(http.get("/api/system/backups", () => answer()));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
+    const section = await backupsSection();
+    const button = await within(section).findByRole("button", { name: "Back up now" });
+
+    // The run starts; every request after that fails for a while (the server is restarting, say).
+    answer = () => HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 });
+    await user.click(button);
+    const announced = within(section).getByRole("status");
+    expect(await within(announced).findByText("Couldn't refresh")).toBeInTheDocument();
+    expect(announced).toHaveTextContent("What's shown may be out of date.");
+    // Still the figures it had, not an error in their place.
+    expect(within(section).queryByText("Couldn't load the backups")).not.toBeInTheDocument();
+    expect(fact(section, "Last backup")).toHaveTextContent("26 Oct 2026, 02:30 UTC");
+    expect(within(announced).getByText("Backing up…")).toBeInTheDocument();
+
+    // The next request works: the run's result, and the line goes.
+    answer = () => HttpResponse.json(JUST_NOW);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(await within(announced).findByText("Backup finished")).toBeInTheDocument();
+    expect(announced).not.toHaveTextContent("Couldn't refresh");
+    expect(fact(section, "Last backup")).toHaveTextContent("26 Oct 2026, 11:04 UTC");
+  });
+
+  it("a failed refresh keeps the set-up steps on screen too", async () => {
+    let answer: () => Response = () => HttpResponse.json(NOT_SET_UP);
+    server.use(http.get("/api/system/backups", () => answer()));
+    const { queryClient } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
+    const section = await backupsSection();
+    expect(await within(section).findByText("Not set up")).toBeInTheDocument();
+
+    answer = () => HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: systemKeys.backups });
+    });
+    expect(await within(within(section).getByRole("status")).findByText("Couldn't refresh")).toBeInTheDocument();
+    expect(within(section).getByText("Not set up")).toBeInTheDocument();
+    expect(within(section).queryByText("Couldn't load the backups")).not.toBeInTheDocument();
+  });
+
+  it("with nothing loaded yet, a failed request shows the error with a way to retry", async () => {
+    server.use(http.get("/api/system/backups", () => HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 })));
+    renderPage(<BackupsSection />, { path: "/system", me: superMe });
+    const section = await backupsSection();
+    expect(await within(section).findByText("Couldn't load the backups")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: /try again/i })).toBeInTheDocument();
+    expect(within(section).queryByText("Couldn't refresh")).not.toBeInTheDocument();
   });
 
   it("a press that 409s and then 429s explains both plainly", async () => {
