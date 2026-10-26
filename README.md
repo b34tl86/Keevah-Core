@@ -442,10 +442,10 @@ Keevah never logs in to a customer's PBX on a timer: that login doesn't carry ca
 
 To keep alerts useful:
 - A problem opens after 2 failed checks in a row and closes after 2 good ones.
-- A check that flaps sends one "Down" and one "Resolved". Failing again (2 checks in a row) within an hour of recovering opens the same incident again, with no new email. "Resolved" goes out only once the check has stayed good for 15 minutes after recovering, and only once per incident: if the check falls over again after that, within the hour, the System page shows the incident open again without another email, and the daily reminder lists it. More than an hour after recovering, a new failure is a new incident with its own "Down".
+- A check that flaps sends one "Down" and one "Resolved". "Resolved" goes out only once the check has stayed good for 15 minutes after recovering; failing again (2 checks in a row) before then opens the same incident again, with no new email. Once "Resolved" has gone out, the incident is over: a new failure, however soon, is a new incident with its own "Down".
 - Everything that changed in one round goes in one email, there are at most 12 alert emails an hour, and none in the first 2 minutes after the backend starts.
 - While something stays open, one reminder a day goes out at 09:00 server time, for each incident whose last email (its "Down" or a reminder) is at least 12 hours older than that 09:00: a "Down" at 08:58 is followed by "Still down" the next morning, not two minutes later.
-- Open incidents survive a restart; a restart in the middle of an outage doesn't send "Down" again, and the hour to open again and the 15 minutes before "Resolved" count across a restart too.
+- Open incidents survive a restart; a restart in the middle of an outage doesn't send "Down" again, and the 15 minutes before "Resolved" count across a restart too.
 - If the email server is the thing that is down, nothing can be emailed: it shows on the System page, and the recovery email says when it was down.
 
 ### Backups and restoring
@@ -512,6 +512,8 @@ Set it up once per organisation:
 Before every call Keevah asks its own Asterisk for the trunk's endpoint and rings only when the endpoint exists and its context is the stored route. Otherwise it says why in plain words ("Asterisk has no trunk called …", "The phone system sends this trunk's calls to …, not …"). The call carries a one-off token that the telephony service claims with the backend, so a route that leads to another organisation fails with "This line is set up for another organisation." and is hung up.
 
 Who may ring what: an organisation's admin can ring an extension (2 to 6 digits) or a UAE number, dialled nationally (a single leading `0`, 8 to 10 digits in all, not a premium `0900` number) or from abroad (`+971` or `00971`, then the number without its `0`, not starting `900`). Anything else, such as an international or premium-rate number, gets "Ask the platform operator to ring this number."; a super admin can ring any number.
+
+Test calls never ring emergency numbers (112, 911, 999, 998, 997, 996, 000, also after `+`, `00`, `+971` or `00971`), whoever asks: "Test calls can't ring emergency numbers."
 
 Rules: one test at a time per organisation, at most 5 an hour, the ring time is the organisation's agent ring time (25 s by default), a number is `+` and 2 to 20 digits, and every test is audited with the number dialled (`test_call.requested`) and again with how it ended (`test_call.finished`: finished, no answer or failed, with the reason). A test stuck for 10 minutes is closed ("No answer", "Couldn't place the call …", never "Ringing" for ever). The card shows Ringing, Answered, Talking to the receptionist, Finished. The call appears in Call logs with a **Test** badge (and `yes` in the CSV export's `test_call` column); it isn't counted as usage, on the dashboard or by the Gemini outage check, adds nothing to Messages to return or Couldn't answer, and its summary email always goes out with the subject starting "[Test call]", which also proves email delivery.
 

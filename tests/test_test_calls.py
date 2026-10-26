@@ -404,6 +404,31 @@ def test_admin_test_calls_only_local_numbers(admin_client, super_admin_client, d
         "0501234567", "+441234567890", "0900123456"]
 
 
+EMERGENCY = ["112", "911", "999", "998", "997", "996", "000", "+112", "00112", "+911", "+000", "00000", "+971999",
+             "00971999", "+971112", "+971000"]
+NO_EMERGENCY = "Test calls can't ring emergency numbers."
+
+
+def test_test_calls_never_ring_emergency_numbers(admin_client, super_admin_client, db, wired, scheduled):
+    url = f"/api/tenants/{wired.id}/test-calls"
+    for target in EMERGENCY:
+        for client in (admin_client, super_admin_client):  # nobody may, super admins included
+            resp = client.post(url, json={"target": target}, headers=H)
+            assert resp.status_code == 422 and resp.json()["detail"] == NO_EMERGENCY, target
+    assert db.scalars(select(TestCall)).all() == [] and scheduled == []
+    assert events(db, "test_call.requested") == []
+    # A number that only contains one is a number like any other.
+    assert super_admin_client.post(url, json={"target": "+9719990000"}, headers=H).status_code == 202
+
+
+async def test_an_emergency_number_stored_anyway_is_never_dialled(db, engine, wired, local_manager):
+    db.add(row := TestCall(tenant_id=wired.id, target="999", status="checking"))
+    db.commit()
+    await run(row.id, engine)
+    assert (stored(db, row).status, stored(db, row).detail) == ("failed", NO_EMERGENCY)
+    assert local_manager.actions == []
+
+
 # ------------------------------------------------------------------ limits and scope
 
 

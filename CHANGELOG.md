@@ -49,12 +49,13 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   Asterisk, Gemini, the email server, an organisation's phone line or the backups stop working, and again
   when they recover, with a history of incidents (System → Alerts) and a Send test alert button. A
   problem opens after two failed checks and closes after two good ones. A check that flaps sends one
-  "Down" and one "Resolved": failing again within an hour of recovering opens the same incident again,
-  with no new email, and "Resolved" waits until the check has stayed good for 15 minutes, once per
-  incident. There are at most 12 alert emails an hour, none in the first two minutes after a start-up,
-  and one reminder a day (09:00) while something is still open, for incidents last emailed at least 12
-  hours before. Open incidents, and these rules, survive a restart. An organisation's line is watched
-  once both its trunk and route names are entered. Keevah never logs in to a customer's PBX on a timer.
+  "Down" and one "Resolved": "Resolved" waits until the check has stayed good for 15 minutes, and failing
+  again before then opens the same incident again, with no new email; after "Resolved", a new failure is
+  a new incident with its own "Down". There are at most 12 alert emails an hour, none in the first two
+  minutes after a start-up, and one reminder a day (09:00) while something is still open, for incidents
+  last emailed at least 12 hours before. Open incidents, and these rules, survive a restart. An
+  organisation's line is watched once both its trunk and route names are entered. Keevah never logs in to
+  a customer's PBX on a timer.
 - **A setup checklist for every organisation** (Settings → Organisation → Setup): phone system wiring,
   PBX connection tested, receptionist named with a voice, a department, a summary-email recipient with an
   email server, and a completed test call, plus opening hours and knowledge as optional. Admins see
@@ -62,17 +63,18 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
   hide it for now in that browser.
 - **Test calls.** On the Setup page an admin enters a number or extension and Keevah rings it through the
   organisation's own phone line, so they hear exactly what a caller hears. Super admins enter the
-  organisation's **trunk** and **route** names (Reception settings → PBX connection); before every
-  test call Keevah checks that its Asterisk sends that trunk's calls to that route, so a test can't ring
+  organisation's **trunk** and **route** names (Reception settings → PBX connection); before every test
+  call Keevah checks that its Asterisk sends that trunk's calls to that route, so a test can't ring
   through, or reach the receptionist of, another organisation. The card shows Ringing, Answered, Talking,
   Finished, No answer or why the call couldn't be placed. One test at a time per organisation, at most 5
   an hour, every one audited with the number dialled and again with how it ended (finished, no answer or
   failed, and why). An organisation's admin can ring extensions and UAE numbers only (not `0900`/`900`
   premium numbers); anything else needs the platform operator ("Ask the platform operator to ring this
-  number."), and a super admin can ring any number. A test call shows a "Test" badge in Call logs (and
-  `yes` in the export's `test_call` column), is never counted as usage, in the dashboard or by the
-  Gemini outage check, and is left out of Messages to return and Couldn't answer. Its summary email is
-  always sent, with the subject starting "[Test call]".
+  number."), and a super admin can ring any number. Nobody can test-call an emergency number (112, 911,
+  999, 998, 997, 996, 000, with or without `+`, `00` or `+971`). A test call shows a "Test" badge in Call
+  logs (and `yes` in the export's `test_call` column), is never counted as usage, in the dashboard or by
+  the Gemini outage check, and is left out of Messages to return and Couldn't answer. Its summary email
+  is always sent, with the subject starting "[Test call]".
 - **Invite people by email.** In Settings → Users, "Invite by email" (the default once an email server
   and `PUBLIC_BASE_URL` are set) emails a link where the person sets their own password; "Set a password"
   stays as before. The link works once and lasts 72 hours. Its token sits after `#`, so it never reaches
