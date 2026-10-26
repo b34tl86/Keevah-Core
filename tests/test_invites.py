@@ -1,7 +1,8 @@
 """Invites: an emailed link with which a new person chooses their own password.
 
 The link works once, for 72 hours; only a keyed digest of its token is stored. An admin setting the password,
-a completed password reset or an email change cancels it, and it never works for a deactivated account.
+a completed password reset, an email change or switching them off cancels it, and it never works for a deactivated
+account.
 """
 import logging
 import re
@@ -309,6 +310,52 @@ def test_invite_refused_for_inactive_user(admin_client, client, invites_on, db, 
     db.commit()
     assert _refused(_accept(client, token))
     assert not verify_password(NEW_PASSWORD, _invitee(db).hashed_password)
+
+
+def _invite_mails(outbox: list) -> list:
+    return [m for m in outbox if "#token=" in m["text"]]
+
+
+def test_deactivating_cancels_invite(admin_client, client, invites_on, db):
+    created = _invite(admin_client).json()
+    token = _token(invites_on[0])
+    assert admin_client.put(f"/api/users/{created['id']}", json={"is_active": False}, headers=H).status_code == 200
+    # Switched on again well within the link's 72 hours: the link emailed before stays dead.
+    on = admin_client.put(f"/api/users/{created['id']}", json={"is_active": True}, headers=H)
+    assert on.status_code == 200
+    assert _refused(_accept(client, token))
+    assert not verify_password(NEW_PASSWORD, _invitee(db).hashed_password)
+    assert on.json()["invite_status"] == "failed"  # shown as needing a new invite
+    assert db.query(VerificationCode).filter_by(user_id=created["id"], purpose="invite").count() == 0
+
+    # A new invite works (no wait: the old link is already gone).
+    assert _resend(admin_client, created["id"]).status_code == 202
+    assert _accept(client, _token(_invite_mails(invites_on)[-1])).status_code == 204
+
+    # Switching someone off with Deactivate (DELETE) cancels theirs too.
+    other = _invite(admin_client, email="other@test.com").json()
+    other_token = _token(_invite_mails(invites_on)[-1])
+    assert admin_client.delete(f"/api/users/{other['id']}", headers=H).status_code == 204
+    admin_client.put(f"/api/users/{other['id']}", json={"is_active": True}, headers=H)
+    assert _refused(_accept(client, other_token))
+    assert admin_client.get(f"/api/users/{other['id']}").json()["invite_status"] == "failed"
+
+    # Someone who was never invited isn't marked as needing an invite when switched off and on.
+    plain = make_user(db, "plain@test.com", UserRole.viewer, tenant=_invitee(db).tenant)
+    admin_client.put(f"/api/users/{plain.id}", json={"is_active": False}, headers=H)
+    back = admin_client.put(f"/api/users/{plain.id}", json={"is_active": True}, headers=H)
+    assert back.json()["invite_status"] is None
+
+
+def test_resend_refused_for_inactive_user(admin_client, invites_on, db, monkeypatch):
+    created = _invite(admin_client).json()
+    admin_client.put(f"/api/users/{created['id']}", json={"is_active": False}, headers=H)
+    _later(monkeypatch, timedelta(seconds=61))  # past the resend cooldown
+
+    resp = _resend(admin_client, created["id"])
+    assert resp.status_code == 409 and resp.json()["detail"] == "This person is switched off."
+    assert len(_invite_mails(invites_on)) == 1
+    assert db.query(VerificationCode).filter_by(user_id=created["id"], purpose="invite").count() == 0
 
 
 def test_admin_set_password_cancels_invite(app, admin_client, client, invites_on, db):

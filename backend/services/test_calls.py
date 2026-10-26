@@ -1,8 +1,8 @@
 """The test call: Keevah rings a number or extension through the organisation's own phone line, so the admin hears
 exactly what a caller hears, and the test proves the path real callers take (trunk -> route -> this organisation).
 
-1. start(): the checks and limits (one test at a time, five an hour), then a test in "checking", audited with the
-   number dialled.
+1. start(): the checks and limits (an admin rings only extensions and local UAE numbers, one test at a time, five an
+   hour), then a test in "checking", audited with the number dialled.
 2. run(), in the background: asks Keevah's own Asterisk (its local manager, never the organisation's PBX) for the
    trunk's endpoint and dials only when the trunk sends its calls to the stored route. Then Originate rings the
    number through that trunk; when it's answered, the call runs the organisation's real route carrying a one-off
@@ -11,7 +11,8 @@ exactly what a caller hears, and the test proves the path real callers take (tru
    this organisation. The test is then "talking".
 4. The call's record arrives (ingest_call -> finish()): marked as a test, never tallied; the test is "finished".
 A test that stops anywhere along the way is closed by close_stuck() (every minute) once it's 10 minutes old, so it
-never stays "Ringing" and never keeps the one-at-a-time slot.
+never stays "Ringing" and never keeps the one-at-a-time slot. However a test ends (finished, no_answer, failed),
+it's audited as test_call.finished with that outcome.
 
 The token is only ever in memory here and in the Originate's Variable header: it's stored as a SHA-256 digest, and
 never logged, audited or returned.
@@ -33,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.database import utcnow
-from backend.models import CallLog, Tenant, TestCall, User
+from backend.models import CallLog, Tenant, TestCall, User, UserRole
 from backend.models.test_call import ACTIVE_STATUSES
 from backend.services import audit_service
 from backend.services.ami_service import AmiAuthError, AmiClient, AmiError
@@ -47,11 +48,17 @@ ANSWER_GRACE_SECONDS = 10  # a synchronous Originate replies when the ring time 
 CALLER_ID = '"Keevah test call"'
 # Each of these ends up in an AMI header (Channel, Context): full matches only, ASCII digits and names.
 TARGET = re.compile(r"\+?[0-9]{2,20}")
+# What an organisation's admin may ring (super admins may ring any TARGET): an extension of 2-6 digits; a UAE number
+# dialled nationally (one leading 0, 8-10 digits, not a premium 0900 number); or the same from abroad (+971 or 00971,
+# then the number without its 0, not 900). Anything else costs the organisation more than a test call should.
+LOCAL_TARGET = re.compile(r"[0-9]{2,6}|0(?!0|900)[0-9]{7,9}|(?:\+|00)971(?!0|900)[0-9]{7,9}")
 WIRING_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 TOKEN = re.compile(r"[A-Za-z0-9_\-]{20,128}")  # secrets.token_urlsafe(32) is 43 of these
 CLAIMABLE = ("ringing", "answered")  # the dialplan can reach the telephony service before we read "answered"
+FINAL = ("finished", "no_answer", "failed")
 
 BAD_TARGET = "Enter a number or extension: 2 to 20 digits, with a + in front if needed."
+OPERATOR_ONLY = "Ask the platform operator to ring this number."
 UNWIRED = "Ask the operator to enter this organisation's phone wiring first."
 INACTIVE = "This organisation is switched off."
 IN_PROGRESS = "A test call is already in progress."
@@ -89,6 +96,11 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def local_target(target: str) -> bool:
+    """Whether an organisation's admin may ring `target` (see LOCAL_TARGET)."""
+    return LOCAL_TARGET.fullmatch(target) is not None
+
+
 def wiring(tenant: Tenant) -> tuple[str, str] | None:
     """The organisation's (trunk, route) on Keevah's Asterisk, when both are entered."""
     trunk, route = (tenant.asterisk_trunk or "").strip(), (tenant.asterisk_context or "").strip()
@@ -117,10 +129,12 @@ def _requested_since(db: Session, tenant_id: int, since: datetime) -> int:
 
 def start(db: Session, tenant: Tenant, user: User, target: str, *, request: Request | None = None) -> TestCall:
     """A new test for `tenant`, in "checking"; the caller then schedules run(). Raises HTTPException: 422 for a
-    number that isn't one or an organisation without wiring, 409 while a test is in progress, 429 after five in an
-    hour."""
+    number that isn't one or an organisation without wiring, 403 for an admin ringing a number that isn't an
+    extension or a local UAE one, 409 while a test is in progress, 429 after five in an hour."""
     if not isinstance(target, str) or not TARGET.fullmatch(target):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_TARGET)
+    if user.role != UserRole.super_admin and not local_target(target):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OPERATOR_ONLY)
     if not tenant.is_active:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, INACTIVE)
     if wiring(tenant) is None:
@@ -183,15 +197,37 @@ def _plan(engine, test_id: int) -> _Plan | str | None:
         return _Plan(test.target, trunk, route, tenant.ring_seconds or 25)
 
 
+def _audit_end(db: Session, test: TestCall) -> None:
+    """test_call.finished, however the test ended: the number, the outcome (finished, no_answer, failed) and why, or
+    the call record it made. Never the token. The caller commits."""
+    details = {"target": test.target, "outcome": test.status}
+    if test.call_log_id is not None:
+        details["call_log_id"] = test.call_log_id
+    if test.detail:
+        details["detail"] = test.detail
+    audit_service.record(db, "test_call.finished", tenant_id=test.tenant_id, target_type="test_call",
+                         target_id=test.id, details=details)
+
+
+def _end(db: Session, where, new_status: str, detail: str | None, **fields) -> bool:
+    """Move one test on with a conditional UPDATE (`where` picks it, in the state it's expected to be in); a final
+    state is audited, once, in the same transaction. The caller commits."""
+    values = {"status": new_status, "detail": detail, "updated_at": utcnow(), **fields}
+    result = db.execute(update(TestCall).where(*where).values(**values).returning(TestCall.id))
+    test_id = result.scalar_one_or_none()
+    if test_id is not None and new_status in FINAL:
+        _audit_end(db, db.get(TestCall, test_id, populate_existing=True))
+    return test_id is not None
+
+
 def _set(engine, test_id: int, from_statuses: tuple[str, ...], new_status: str, detail: str | None = None,
          **fields) -> bool:
     """Move the test on only from where it's expected to be, so a late reply never undoes a later step (a claim
     that already made it "talking", or the clean-up that closed it)."""
     with Session(engine) as db:
-        result = db.execute(update(TestCall).where(TestCall.id == test_id, TestCall.status.in_(from_statuses))
-                            .values(status=new_status, detail=detail, updated_at=utcnow(), **fields))
+        moved = _end(db, (TestCall.id == test_id, TestCall.status.in_(from_statuses)), new_status, detail, **fields)
         db.commit()
-        return result.rowcount == 1
+        return moved
 
 
 async def _fail(engine, test_id: int, detail: str, from_statuses: tuple[str, ...] = ("checking",)) -> None:
@@ -321,8 +357,7 @@ def claim(db: Session, token: str, tenant_id: int, call_uuid: str) -> ClaimResul
         return ClaimResult(False, UNKNOWN_TOKEN)
     where = (TestCall.id == test.id, TestCall.status.in_(CLAIMABLE))
     if test.tenant_id != tenant_id:
-        db.execute(update(TestCall).where(*where).values(status="failed", detail=WRONG_ORGANISATION,
-                                                          updated_at=utcnow()))
+        _end(db, where, "failed", WRONG_ORGANISATION)
         db.commit()
         log.warning("Test call %s for organisation %s reached organisation %s; refused", test.id, test.tenant_id,
                     tenant_id)
@@ -339,8 +374,7 @@ def unconfirmed(db: Session, token: str, call_uuid: str) -> None:
     if not isinstance(token, str) or not TOKEN.fullmatch(token):
         return
     mine = TestCall.status.in_(CLAIMABLE) | ((TestCall.status == "talking") & (TestCall.call_uuid == call_uuid))
-    db.execute(update(TestCall).where(TestCall.token_hash == token_digest(token), mine)
-               .values(status="failed", detail=UNCONFIRMED, updated_at=utcnow()))
+    _end(db, (TestCall.token_hash == token_digest(token), mine), "failed", UNCONFIRMED)
     db.commit()
 
 
@@ -355,8 +389,7 @@ def finish(db: Session, test: TestCall, log_entry: CallLog) -> None:
     """The test's call record has arrived (the caller commits): the test is finished, whatever the clean-up said
     meanwhile, since the call went the whole way."""
     test.status, test.detail, test.call_log_id, test.updated_at = "finished", None, log_entry.id, utcnow()
-    audit_service.record(db, "test_call.finished", tenant_id=test.tenant_id, target_type="test_call",
-                         target_id=test.id, details={"target": test.target, "call_log_id": log_entry.id})
+    _audit_end(db, test)
 
 
 # ------------------------------------------------------------------ the clean-up
@@ -369,10 +402,11 @@ def close_stuck(session_factory: Callable[[], Session], now: Callable[[], dateti
     closed = 0
     with session_factory() as db:
         for state, detail in STUCK.items():
-            result = db.execute(update(TestCall).where(TestCall.status == state,
-                                                       TestCall.updated_at < moment - STUCK_AFTER)
-                                .values(status="failed", detail=detail, updated_at=moment))
-            closed += result.rowcount
+            stuck = db.scalars(select(TestCall.id).where(TestCall.status == state,
+                                                         TestCall.updated_at < moment - STUCK_AFTER)).all()
+            for test_id in stuck:  # one at a time, so each closed test is audited (and none that moved meanwhile)
+                closed += _end(db, (TestCall.id == test_id, TestCall.status == state), "failed", detail,
+                               updated_at=moment)
         db.commit()
     if closed:
         log.warning("Closed %d test call(s) stuck for more than 10 minutes", closed)

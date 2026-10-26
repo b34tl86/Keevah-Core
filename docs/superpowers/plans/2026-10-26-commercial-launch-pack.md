@@ -339,7 +339,7 @@
   - Internal: `POST /internal/test-calls/claim {token, tenant_id, call_uuid}` → `{"ok": bool, "reason": str | null}` (loopback + secret, like the others).
   - Telephony:
     - The FastAGI handler sends `GET VARIABLE KEEVAH_TEST` before `register`, and puts a non-empty value in `env["keevah_test"]`. Any error there means a normal call.
-    - `register()` claims through `backend_client.claim_test_call(token, tenant_id, call_uuid) -> dict | None`. A refused claim makes `register` return `{"_hangup": "1"}`, and the handler then sends the AGI `HANGUP` command instead of setting variables. A claim that can't be reached (None) continues as a normal call and logs it.
+    - `register()` claims through `backend_client.claim_test_call(token, tenant_id, call_uuid) -> dict | None`. A refused claim makes `register` return `{"_hangup": "1"}`, and the handler then sends the AGI `HANGUP` command instead of setting variables. A claim that can't be reached (None) is asked once more; if it still can't be confirmed, the call is hung up and logged. (Changed in Task 7's fix round: it first continued as a normal call, but an unconfirmed test call could then reach another organisation's receptionist.)
   - `asterisk/manager.conf.example`: `read = call,system`.
 
 - [ ] **Step 1: Failing tests:**

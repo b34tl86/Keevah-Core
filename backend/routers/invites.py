@@ -44,6 +44,7 @@ SET_PASSWORD_PAGE = "/set-password"
 UNAVAILABLE = ("Email invites aren't available: set up the email server and the public address, "
                "or set a password instead.")
 ALREADY_SET = "This person has already set their password."
+SWITCHED_OFF = "This person is switched off."
 LINK_DEAD = "This link has expired or was already used."
 WAIT = "Wait a minute before sending another invite."
 

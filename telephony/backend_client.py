@@ -42,8 +42,9 @@ class BackendClient:
 
     async def claim_test_call(self, token: str, tenant_id: int, call_uuid: str) -> dict | None:
         """Claim a test call's one-off token for the call just registered: {"ok": bool, "reason": str | None}.
-        None when the backend couldn't be asked or gave no usable answer (the call then goes ahead as a normal call).
-        The token is never logged."""
+        None when the backend couldn't be asked or gave no usable answer: register() then asks once more, and if
+        that fails too it hangs the call up, since an unconfirmed test call must never reach a receptionist (its
+        route might be another organisation's). The token is never logged."""
         try:
             resp = await self._http.post("/internal/test-calls/claim", headers=self._headers, timeout=CLAIM_DEADLINE,
                                          json={"token": token, "tenant_id": tenant_id, "call_uuid": call_uuid})
