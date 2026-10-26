@@ -64,7 +64,7 @@ const LABELS: Record<string, string> = {
   "tenant.history_cleared": "Cleared an organisation's history",
   "tenant.removed": "Removed an organisation",
   "test_call.requested": "Placed a test call",
-  "test_call.finished": "A test call finished",
+  "test_call.finished": "A test call ended",
   "usage.exported": "Exported usage",
   "ai_cost_rates.changed": "Changed the AI cost rates",
   "backup.run_requested": "Started a backup",
@@ -111,6 +111,13 @@ const CODE_REASONS: Record<string, string> = {
   invalid: "Wrong code",
   expired: "Code expired",
   locked: "Too many wrong codes",
+};
+
+// How a test call ended (test_call.finished's outcome), in the Setup card's words.
+const TEST_CALL_OUTCOMES: Record<string, string> = {
+  finished: "Finished",
+  no_answer: "No answer",
+  failed: "Couldn't place the call",
 };
 
 const SECOND_STEP_METHODS: Record<string, string> = {
@@ -182,6 +189,12 @@ export function eventSummary(event: AuditEvent): string {
   }
   if (event.action === "tenant.email_transcript_changed" && typeof d.include === "boolean") {
     return d.include ? "Transcript included" : "Transcript left out";
+  }
+  if (event.action === "test_call.finished" && typeof d.target === "string") {
+    // Events recorded before the outcome was carry the number alone.
+    const outcome = typeof d.outcome === "string" ? (TEST_CALL_OUTCOMES[d.outcome] ?? humanize(d.outcome)) : null;
+    const reason = typeof d.detail === "string" && outcome ? d.detail : null;
+    return [`To ${d.target}`, outcome, reason].filter(Boolean).join(" · ");
   }
   if (event.action.startsWith("test_call.") && typeof d.target === "string") return `To ${d.target}`;
   if (event.action === "backup.failed" && typeof d.detail === "string") return d.detail;
