@@ -5,7 +5,7 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge } from "@/components/common/badges";
+import { DispositionBadge, TestBadge } from "@/components/common/badges";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
@@ -183,6 +183,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
           <DispositionBadge value={call.disposition} />
+          {call.is_test && <TestBadge />}
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">

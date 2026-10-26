@@ -187,6 +187,15 @@ describe("SettingsPage: which organisation", () => {
     expect(await screen.findByRole("link", { name: "Back to overview" })).toHaveAttribute("href", "/");
   });
 
+  it("opens at the section the address names, as the setup checklist links", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    mockTenantApi();
+    renderSettings({ path: "/settings/reception#departments" });
+
+    await screen.findByRole("heading", { level: 1, name: "Acme Corp" });
+    await waitFor(() => expect(scroll.mock.contexts.map((el) => (el as Element).id)).toContain("departments"));
+  });
+
   it("lists every section in the in-page nav", async () => {
     mockTenantApi();
     renderSettings();

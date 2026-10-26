@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cityOf } from "@/features/board/parts";
 import { callLogKeys } from "@/features/call-logs/api";
+import { SetupBanner } from "@/features/setup/SetupBanner";
 import { pluralize } from "@/lib/format";
 import { isAdmin, isSuper as isSuperRole } from "@/lib/roles";
 import type { LiveCall } from "@/types/api";
@@ -115,6 +116,8 @@ export function DashboardPage() {
   );
   const settingsLink = isSuper ? `/settings/reception?tenant_id=${tenantId}` : "/settings/reception";
   const noOrganisations = group && data?.board.length === 0;
+  // Admins, and the super admin on one organisation's dashboard, are reminded until its required setup is done.
+  const setupTenantId = !group && isAdmin(user.role) ? tenantId : null;
 
   // Automatically retire summarizing calls once their completed record appears in recent logs
   useEffect(() => {
@@ -191,6 +194,7 @@ export function DashboardPage() {
           </>
         }
       />
+      {setupTenantId !== null && <SetupBanner key={setupTenantId} tenantId={setupTenantId} isSuper={isSuper} />}
       {!group && <OrganisationBand row={row} />}
       {noOrganisations ? (
         <EmptyState

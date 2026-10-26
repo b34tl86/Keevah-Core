@@ -59,6 +59,8 @@ export interface CallLog {
   transfer_warm: boolean;
   /** When someone marked the message as returned; null when it is still waiting (or the call left none). */
   returned_at: string | null;
+  /** A test call placed from Setup: never counted in usage or the dashboard. */
+  is_test: boolean;
   created_at: string;
 }
 
@@ -331,4 +333,85 @@ export interface AskAnswer {
   sources: Array<{ title: string; locator: string; kind: "document" | "link" | "note" }>;
   found: boolean;
   ms: number;
+}
+
+/** GET /api/usage: one organisation's calls and minutes per month, newest first, this month included. */
+export interface UsageMonth {
+  /** "2026-10", on the organisation's clock. */
+  month: string;
+  calls: number;
+  /** Each call rounded up to a whole minute. */
+  minutes: number;
+}
+
+export interface OrganisationUsage {
+  months: UsageMonth[];
+}
+
+/** The AI cost rates in force for a month. */
+export interface CostRate {
+  per_minute: number;
+  per_call: number;
+}
+
+/** One organisation's row in GET /api/system/usage (super admin). */
+export interface UsageRow {
+  tenant_id: number;
+  name: string;
+  calls: number;
+  minutes: number;
+  /** Null when no rates were in force that month. */
+  estimated_cost: number | null;
+}
+
+/** GET /api/system/usage?month=YYYY-MM (super admin). */
+export interface PlatformUsage {
+  month: string;
+  currency: string;
+  rate: CostRate | null;
+  rows: UsageRow[];
+  totals: { calls: number; minutes: number; estimated_cost: number | null };
+}
+
+/** GET/PUT /api/system/ai-cost-rates: each period applies from its month until the next one starts. */
+export interface CostRates {
+  currency: string;
+  periods: Array<CostRate & { from_month: string }>;
+}
+
+export interface CostRatesUpdate extends CostRate {
+  currency: string;
+}
+
+/** GET /api/tenants/{id}/setup: what an organisation still has to do before real calls. */
+export interface SetupItem {
+  key: string;
+  label: string;
+  done: boolean;
+  required: boolean;
+  /** Where it's done, e.g. "/settings/reception#pbx". */
+  link: string;
+  /** Why it isn't done, when there's more to say ("The last connection test failed."). */
+  detail: string | null;
+}
+
+export interface Setup {
+  items: SetupItem[];
+  required_done: number;
+  required_total: number;
+}
+
+export type TestCallStatus = "checking" | "ringing" | "answered" | "talking" | "finished" | "no_answer" | "failed";
+
+/** TestCallOut: a test call from Setup, rung through the organisation's own line. */
+export interface TestCall {
+  id: number;
+  status: TestCallStatus;
+  /** The plain reason a test failed or wasn't answered. */
+  detail: string | null;
+  target: string;
+  created_at: string;
+  updated_at: string;
+  /** The call's record in Call logs, once it has arrived. */
+  call_log_id: number | null;
 }
