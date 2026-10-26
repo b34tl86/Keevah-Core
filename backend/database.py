@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -14,7 +14,7 @@ class Base(DeclarativeBase):
 
 def utcnow() -> datetime:
     """Naive UTC timestamp (SQLite has no timezone storage)."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _is_memory_url(url: str) -> bool:
@@ -115,8 +115,24 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "user_sessions", "ip", "VARCHAR(64)")
         # Group dashboard: whether an organisation's staff see server status.
         _ensure_column(conn, "tenants", "show_server_status", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "email_include_transcript", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "ai_notice_template", "TEXT")
         _ensure_column(conn, "call_tallies", "after_hours", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "returned_at", "DATETIME")
+        _ensure_column(conn, "call_logs", "is_test", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "call_tallies", "rounded_minutes", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "knowledge_sources", "is_reading", "BOOLEAN NOT NULL DEFAULT 0")
+        # Outage alerts: when a recovered check's good results were confirmed, for the 15-minute hold on "Resolved".
+        _ensure_column(conn, "incidents", "steady_since", "DATETIME")
+        # Invites by email.
+        _ensure_column(conn, "users", "invite_sent_at", "DATETIME")
+        _ensure_column(conn, "users", "invite_failed", "BOOLEAN NOT NULL DEFAULT 0")
+        # Phone wiring for test calls and line alerts, each unique across organisations when set. (ALTER TABLE can't
+        # add a UNIQUE column, so the index create_all makes for new databases is added here for existing ones.)
+        for column in ("asterisk_trunk", "asterisk_context"):
+            _ensure_column(conn, "tenants", column, "VARCHAR(64)")
+            conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS ix_tenants_{column} ON tenants ({column})"))
+            conn.commit()
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

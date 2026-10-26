@@ -22,4 +22,9 @@ export const userApi = {
   reactivate: (id: number) => api.put<User>(`/api/users/${id}`, { is_active: true }),
   /** Turns their two-step sign-in off (lost phone) and signs them out everywhere. */
   resetTwoStep: (id: number) => api.post<void>(`/api/users/${id}/two-step/reset`),
+  /**
+   * Emails a pending (or undelivered) invite again with a new link; the earlier one stops working.
+   * 409: they've already set a password. 429: within a minute of the last. 503: invites aren't set up.
+   */
+  resendInvite: (id: number) => api.post<User>(`/api/users/${id}/invite`),
 };

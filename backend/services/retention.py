@@ -1,16 +1,14 @@
 """Data retention: each organisation can have call history deleted once it is older than a set number of days.
 
-No period set (the default) keeps everything. The backend checks once an hour; each deletion is written
+No period set (the default) keeps everything. The scheduler runs it once an hour; each deletion is written
 to the organisation's audit log.
 """
-import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
-from starlette.concurrency import run_in_threadpool
 
 from backend.database import utcnow
 from backend.models import CallLog, Tenant, Transcript
@@ -18,7 +16,6 @@ from backend.services import audit_service
 
 log = logging.getLogger(__name__)
 
-PURGE_INTERVAL_SECONDS = 3600
 # Calls deleted per transaction. SQLite has one writer, so short transactions let calls that finish
 # during a long first purge still be saved.
 BATCH_SIZE = 500
@@ -48,19 +45,10 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
     return deleted
 
 
-def _purge_once(session_factory: Callable[[], Session]) -> dict[int, int]:
+def purge_once(session_factory: Callable[[], Session]) -> dict[int, int]:
+    """The hourly scheduler job. A failure propagates: the scheduler logs it and tries again next hour."""
     with session_factory() as db:
-        return purge_expired(db)
-
-
-async def purge_periodically(session_factory: Callable[[], Session],
-                             interval: float = PURGE_INTERVAL_SECONDS) -> None:
-    """Purge now, then every `interval` seconds until cancelled. A failed round is logged and retried next time."""
-    while True:
-        try:
-            if deleted := await run_in_threadpool(_purge_once, session_factory):
-                log.info("Data retention: deleted %s old calls across %s organisations",
-                         sum(deleted.values()), len(deleted))
-        except Exception:
-            log.exception("Data retention: purge failed; trying again in %s seconds", interval)
-        await asyncio.sleep(interval)
+        deleted = purge_expired(db)
+    if deleted:
+        log.info("Data retention: deleted %s old calls across %s organisations", sum(deleted.values()), len(deleted))
+    return deleted

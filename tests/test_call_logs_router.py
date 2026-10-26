@@ -2,7 +2,10 @@ import csv
 import io
 from datetime import datetime
 
+import pytest
+
 from backend.models import Disposition, Speaker, Transcript
+from backend.services.csv_export import csv_safe
 from tests.conftest import make_call_log, make_tenant
 
 
@@ -103,3 +106,25 @@ def test_admin_export_csv_escapes_formulas(admin_client, db, tenant):
     assert len(rows) == 1
     assert rows[0]["caller_name"].startswith("'=")
     assert rows[0]["caller_company"] == "Acme"
+
+
+@pytest.mark.parametrize("value", [
+    "=1+1", "+44 20", "-2", "@SUM(A1)", "\t=1", "\r=1",
+    " =HYPERLINK(\"http://evil\")", "  +1", "　=1", " @x", "\n-1",  # behind whitespace
+    "＝1+1", "＋1", "－1", "＠SUM(A1)", " ＝1",  # the full-width forms some spreadsheets read as formulas too
+])
+def test_csv_safe_neutralises_formulas_even_behind_whitespace(value):
+    assert csv_safe(value) == "'" + value
+
+
+@pytest.mark.parametrize("value", ["Acme", "  Acme", "0501234567", "a=b", "John - sales", "", "1 + 1"])
+def test_csv_safe_leaves_ordinary_text_alone(value):
+    assert csv_safe(value) == value
+
+
+def test_export_says_which_calls_were_test_calls(admin_client, db, tenant):
+    make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 9, 30))
+    make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 10, 30), is_test=True)
+    rows = list(csv.DictReader(io.StringIO(admin_client.get("/api/call-logs/export").text)))
+    assert [(row["started_at"], row["test_call"]) for row in rows] == [
+        ("2026-10-20 10:30:00", "yes"), ("2026-10-20 09:30:00", "")]

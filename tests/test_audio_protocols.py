@@ -6,6 +6,7 @@ import uuid
 import numpy as np
 import pytest
 
+from telephony import fastagi
 from telephony.audio import (
     FRAME_BYTES,
     Resampler,
@@ -140,7 +141,9 @@ def test_parse_agi_env():
     assert env["agi_request"] == "agi://h/x: y"
 
 
-async def _agi_exchange(register, env_lines, call_ended=None):
+async def _agi_exchange(register, env_lines, call_ended=None, *, get_variable: str | None = "200 result=0"):
+    """Play Asterisk: send the AGI environment, answer each command, return the commands. `get_variable` is the
+    answer to GET VARIABLE ("200 result=0" when the variable isn't set; None: never answer it)."""
     server = await serve_fastagi("127.0.0.1", 0, register, call_ended=call_ended)
     port = server.sockets[0].getsockname()[1]
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
@@ -149,8 +152,10 @@ async def _agi_exchange(register, env_lines, call_ended=None):
     commands = []
     while line := await asyncio.wait_for(reader.readline(), 2):
         commands.append(line.decode().strip())
-        writer.write(b"200 result=1\n")
-        await writer.drain()
+        reply = get_variable if commands[-1].startswith("GET VARIABLE") else "200 result=1"
+        if reply is not None:
+            writer.write(f"{reply}\n".encode())
+            await writer.drain()
     writer.close()
     server.close()
     await server.wait_closed()
@@ -166,14 +171,22 @@ async def test_fastagi_sets_variables_returned_by_register():
 
     commands = await _agi_exchange(register, ["agi_channel: PJSIP/trunk-0001", "agi_arg_1: 7"])
     assert seen["agi_channel"] == "PJSIP/trunk-0001"
-    assert commands == ['SET VARIABLE CALL_UUID "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"']
+    assert commands == ["GET VARIABLE KEEVAH_TEST", 'SET VARIABLE CALL_UUID "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"']
 
 
 async def test_fastagi_refuses_unsafe_variable_values():
     async def register(env):
         return {"CALL_UUID": 'x"\nEXEC Dial PJSIP/evil'}
 
-    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == []
+    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == ["GET VARIABLE KEEVAH_TEST"]
+
+
+async def test_fastagi_refuses_a_value_or_name_ending_in_a_new_line():
+    # Python's "$" also matches before a final new line, which would end the SET VARIABLE command early.
+    async def register(env):
+        return {"FALLBACK_EXT": "100\n", "CALL_UUID\n": "x"}
+
+    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == ["GET VARIABLE KEEVAH_TEST"]
 
 
 async def test_fastagi_answers_a_health_check_without_registering_a_call():
@@ -220,4 +233,66 @@ async def test_fastagi_register_failure_sets_nothing():
     async def register(env):
         raise RuntimeError("backend down")
 
-    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == []
+    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == ["GET VARIABLE KEEVAH_TEST"]
+
+
+CALL = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
+TEST_TOKEN = "q3Jz8x-Tn_4bYw2LkPa9sVd0eRf7GhUc1MiNo5Xy6Zt"
+
+
+async def test_fastagi_reads_keevah_test_variable():
+    """A test call carries a one-off token in KEEVAH_TEST (set by Keevah's Originate); registration gets it."""
+    seen = []
+
+    async def register(env):
+        seen.append(dict(env))
+        return {"CALL_UUID": CALL}
+
+    commands = await _agi_exchange(register, ["agi_arg_1: 7"], get_variable=f"200 result=1 ({TEST_TOKEN})")
+    assert commands == ["GET VARIABLE KEEVAH_TEST", f'SET VARIABLE CALL_UUID "{CALL}"']
+    assert seen[-1]["keevah_test"] == TEST_TOKEN
+
+    # An ordinary call: the variable isn't set, and nothing else can pose as it.
+    commands = await _agi_exchange(register, ["agi_arg_1: 7", "keevah_test: forged"], get_variable="200 result=0")
+    assert commands == ["GET VARIABLE KEEVAH_TEST", f'SET VARIABLE CALL_UUID "{CALL}"']
+    assert "keevah_test" not in seen[-1]
+
+
+@pytest.mark.parametrize("reply", [
+    "510 Invalid or unknown command",
+    "511 Command Not Permitted on a dead channel",
+    "HANGUP",
+    "200 result=1",
+    "200 result=1 ()",
+    '200 result=1 (tok"en; EXEC Dial PJSIP/evil)',
+    f"200 result=1 ({'x' * 300})",
+    None,  # never answered
+])
+async def test_fastagi_get_variable_failure_registers_normally(reply, monkeypatch):
+    monkeypatch.setattr(fastagi, "READ_TIMEOUT", 0.2)
+    seen = []
+
+    async def register(env):
+        seen.append(dict(env))
+        return {"CALL_UUID": CALL}
+
+    commands = await _agi_exchange(register, ["agi_arg_1: 7"], get_variable=reply)
+    assert commands == ["GET VARIABLE KEEVAH_TEST", f'SET VARIABLE CALL_UUID "{CALL}"']
+    assert len(seen) == 1 and "keevah_test" not in seen[0]
+
+
+async def test_fastagi_registration_that_crashes_hangs_up_a_test_call():
+    async def register(env):
+        raise RuntimeError("bug")
+
+    commands = await _agi_exchange(register, ["agi_arg_1: 7"], get_variable=f"200 result=1 ({TEST_TOKEN})")
+    assert commands == ["GET VARIABLE KEEVAH_TEST", "HANGUP"]  # not the dialplan fallback
+    assert await _agi_exchange(register, ["agi_arg_1: 7"]) == ["GET VARIABLE KEEVAH_TEST"]  # ordinary: fallback
+
+
+async def test_fastagi_hangs_up_instead_of_setting_variables():
+    async def register(env):
+        return {"_hangup": "1", "CALL_UUID": CALL}
+
+    commands = await _agi_exchange(register, ["agi_arg_1: 7"], get_variable=f"200 result=1 ({TEST_TOKEN})")
+    assert commands == ["GET VARIABLE KEEVAH_TEST", "HANGUP"]

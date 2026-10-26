@@ -1,7 +1,8 @@
 """Health checks for the super-admin System page. Every status comes from a real check; nothing is assumed.
 
 Local checks are cheap and run on every page load. Checks that call an outside service (Gemini, the
-local Asterisk manager) run only when a super-admin asks, because they take seconds and use quota.
+local Asterisk manager) run on the page only when a super-admin asks, because they take seconds and use quota;
+the outage alerts also run them on a timer (backend/services/alerts/monitors.py).
 """
 import asyncio
 import os
@@ -128,15 +129,17 @@ def check_whisper_dir() -> Check:
                  "Will be created on the first transfer" if parent_ok else "Missing, and its parent folder isn't writable")
 
 
+# The end reason the telephony service records when it couldn't connect to Gemini at all.
+GEMINI_UNREACHABLE_END_REASON = "connect_failed"
 # Call endings that mean the AI itself let the caller down (Gemini unreachable, or the session died mid-call).
-AI_PROBLEM_END_REASONS = ("connect_failed", "bridge_closed")
+AI_PROBLEM_END_REASONS = (GEMINI_UNREACHABLE_END_REASON, "bridge_closed")
 
 
 def check_ai_problems(db: Session, tenant_id: int | None = None) -> Check:
     """Every organisation's calls, or one organisation's (shown to its own staff, so no server paths)."""
     since = utcnow() - timedelta(hours=24)
     query = select(func.count(CallLog.id)).where(
-        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS))
+        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS), CallLog.is_test.is_(False))
     if tenant_id is not None:
         query = query.where(CallLog.tenant_id == tenant_id)
     count = db.scalar(query)
@@ -177,6 +180,46 @@ def check_email(db: Session, tenant: Tenant | None = None) -> Check:
     return Check(name, label, "ok", "None failed in the last 24 hours")
 
 
+def check_alerts(db: Session) -> Check:
+    """Whether outage alerts can reach the super admins at all (they go by email)."""
+    from backend.models import Incident, User, UserRole
+    from backend.services.email_service import resolve_smtp_config
+
+    name, label = "alerts", "Outage alerts"
+    if resolve_smtp_config(db) is None:
+        return Check(name, label, "warning", "Alerts can't be delivered: no email server")
+    email_down = db.scalar(select(Incident.id).where(
+        Incident.key == "email", Incident.tenant_id.is_(None), Incident.closed_at.is_(None)))
+    if email_down is not None:
+        return Check(name, label, "warning", "Alerts can't be delivered: the email server isn't working")
+    count = db.scalar(select(func.count(User.id)).where(User.role == UserRole.super_admin, User.is_active.is_(True)))
+    if not count:
+        return Check(name, label, "warning", "Alerts can't be delivered: no active super admin")
+    return Check(name, label, "ok", f"Emailed to {count} super admin{'s' if count != 1 else ''}")
+
+
+AI_NOTICE_NAMED = 5  # organisations named in the AI notice check; the rest are counted
+
+
+def check_ai_notice(db: Session) -> Check:
+    """Each active organisation's AI notice recording, for its current wording, voice and live model. Without one,
+    its calls still open with the notice: the AI says it (telephony/server.py)."""
+    from backend.services import ai_notice
+
+    name, label = "ai_notice", "AI notice audio"
+    notices = ai_notice.active_notices(db)
+    if not notices:
+        return Check(name, label, "not_configured", "Not in use: no active organisation")
+    missing = [tenant.name for tenant, notice in notices if not ai_notice.audio_ready(notice.key)]
+    if not missing:
+        return Check(name, label, "ok", "Recorded for every organisation")
+    detail = "; ".join(f"AI notice audio missing for {org}" for org in missing[:AI_NOTICE_NAMED])
+    if len(missing) > AI_NOTICE_NAMED:
+        detail += f"; and {len(missing) - AI_NOTICE_NAMED} more"
+    return Check(name, label, "warning", f"{detail}. Until it's recorded the AI says it on each call; it's tried "
+                                         "again every hour.")
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -184,7 +227,7 @@ def check_live_calls() -> Check:
 
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
-            check_live_calls(), check_ai_problems(db), check_email(db)]
+            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db)]
 
 
 async def check_gemini(chosen: "AiModels") -> list[Check]:

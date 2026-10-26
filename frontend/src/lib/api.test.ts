@@ -1,5 +1,5 @@
 import { http, HttpResponse, delay } from "msw";
-import { server } from "@/test/msw";
+import { server, testFile, uploadedFileName } from "@/test/msw";
 import { api, request, toQueryString } from "./api";
 import { ApiError, NetworkError, TimeoutError, parseFieldErrors } from "./errors";
 import { onSessionExpired, sessionFlag } from "./session";
@@ -35,6 +35,42 @@ describe("request", () => {
     expect(seen.get).toBeNull();
     expect(seen.post).toBe("tok-1");
     expect(seen.body).toBe('{"a":1}');
+  });
+
+  it("uploads a file as multipart with the CSRF header, the query and no JSON content type", async () => {
+    const seen: { type?: string | null; csrf?: string | null; name?: string; tenant?: string | null } = {};
+    server.use(
+      http.post("/api/upload-here", async ({ request }) => {
+        seen.type = request.headers.get("Content-Type");
+        seen.csrf = request.headers.get("X-CSRF-Token");
+        seen.tenant = new URL(request.url).searchParams.get("tenant_id");
+        seen.name = (await uploadedFileName(request, "document")) ?? undefined;
+        return HttpResponse.json({ id: 1 }, { status: 201 });
+      }),
+    );
+    const file = testFile(["%PDF"], "Menu.pdf", "application/pdf");
+    await expect(api.upload("/api/upload-here", file, "document", { tenant_id: 9 })).resolves.toEqual({ id: 1 });
+    expect(seen.type).toMatch(/^multipart\/form-data; boundary=/);
+    expect(seen.csrf).toBe("tok-1");
+    expect(seen.tenant).toBe("9");
+    expect(seen.name).toBe("Menu.pdf");
+  });
+
+  it("refreshes and sends an upload again after a 401", async () => {
+    let authed = false;
+    const names: string[] = [];
+    server.use(
+      http.post("/auth/refresh", () => {
+        authed = true;
+        return HttpResponse.json({ message: "Session refreshed" });
+      }),
+      http.post("/api/upload-here", async ({ request }) => {
+        names.push((await uploadedFileName(request)) ?? "");
+        return authed ? HttpResponse.json({ ok: true }) : new HttpResponse(null, { status: 401 });
+      }),
+    );
+    await expect(api.upload("/api/upload-here", testFile(["x"], "a.docx"))).resolves.toEqual({ ok: true });
+    expect(names).toEqual(["a.docx", "a.docx"]);
   });
 
   it("refreshes once on 401, shares one refresh across concurrent calls, and retries", async () => {
@@ -136,6 +172,28 @@ describe("request", () => {
   it("returns undefined for 204 responses", async () => {
     server.use(http.delete("/api/users/3", () => new HttpResponse(null, { status: 204 })));
     await expect(api.delete("/api/users/3")).resolves.toBeUndefined();
+  });
+
+  it("posts JSON and hands back the bytes of a recording, with the CSRF header, and the API's error when refused", async () => {
+    const seen: { csrf?: string | null; body?: unknown } = {};
+    let refuse = false;
+    server.use(
+      http.post("/api/notice/preview", async ({ request }) => {
+        seen.csrf = request.headers.get("X-CSRF-Token");
+        seen.body = await request.json();
+        if (refuse) return HttpResponse.json({ detail: "The notice must fit on one line." }, { status: 422 });
+        return new HttpResponse(new Uint8Array([82, 73, 70, 70]), { headers: { "Content-Type": "audio/wav" } });
+      }),
+    );
+    const bytes = await api.postForBytes("/api/notice/preview", { template: null });
+    expect([...new Uint8Array(bytes)]).toEqual([82, 73, 70, 70]);
+    expect(seen).toEqual({ csrf: "tok-1", body: { template: null } });
+
+    refuse = true;
+    await expect(api.postForBytes("/api/notice/preview", { template: "a\nb" })).rejects.toMatchObject({
+      status: 422,
+      message: "The notice must fit on one line.",
+    });
   });
 
   it("falls back to a readable message for non-JSON errors", async () => {

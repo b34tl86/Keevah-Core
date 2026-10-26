@@ -1,13 +1,29 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/auth/auth";
-import { api } from "@/lib/api";
-import type { PbxTestDraft, PbxTestResult, SmtpTestResult, Tenant, TenantCreate, TenantUpdate } from "@/types/api";
+import { api, request } from "@/lib/api";
+import type {
+  AiNotice,
+  HistoryCleared,
+  PbxTestDraft,
+  PbxTestResult,
+  SmtpTestResult,
+  Tenant,
+  TenantCreate,
+  TenantUpdate,
+} from "@/types/api";
 
 export const tenantKeys = {
   all: ["tenants"] as const,
   list: () => ["tenants", "list"] as const,
   detail: (id: number) => ["tenants", "detail", id] as const,
+  notice: (id: number) => ["tenants", "ai-notice", id] as const,
 };
+
+// Recording a wording can take Gemini up to 20 seconds; leave room beyond the usual 15.
+const NOTICE_PREVIEW_TIMEOUT_MS = 45_000;
+// Erasing a busy organisation's years of calls can outlast the usual 15 seconds; giving up early would report a
+// failure while the server carries on erasing.
+const ERASE_TIMEOUT_MS = 60_000;
 
 /** Super admin only. */
 export const tenantsQuery = () =>
@@ -23,11 +39,36 @@ export const tenantQuery = (id: number) =>
     staleTime: 0, // settings forms always start from the server's current values
   });
 
+/** What callers hear first: the words, whether they're the standard ones, and whether the recording is ready. */
+export const aiNoticeQuery = (id: number) =>
+  queryOptions({
+    queryKey: tenantKeys.notice(id),
+    queryFn: ({ signal }) => api.get<AiNotice>(`/api/tenants/${id}/ai-notice`, undefined, signal),
+    staleTime: 0,
+  });
+
 export const tenantApi = {
   create: (body: TenantCreate) => api.post<Tenant>("/api/tenants", body),
   update: (id: number, body: TenantUpdate) => api.put<Tenant>(`/api/tenants/${id}`, body),
   testPbx: (id: number, draft?: PbxTestDraft) => api.post<PbxTestResult>(`/api/tenants/${id}/test-pbx`, draft),
   testSmtp: (id: number) => api.post<SmtpTestResult>(`/api/tenants/${id}/test-smtp`),
+  /** The notice spoken with this wording (null: the standard one), as WAV bytes. Nothing is saved. */
+  previewNotice: (id: number, template: string | null) =>
+    api.postForBytes(`/api/tenants/${id}/ai-notice/preview`, { template }, NOTICE_PREVIEW_TIMEOUT_MS),
+  /** Erases its calls, questions, usage figures and test calls for good; settings, users and knowledge stay. */
+  clearHistory: (id: number, confirmName: string) =>
+    request<HistoryCleared>(`/api/tenants/${id}/clear-history`, {
+      method: "POST",
+      body: { confirm_name: confirmName },
+      timeoutMs: ERASE_TIMEOUT_MS,
+    }),
+  /** Erases the organisation and everything about it, for good. Only once it is switched off (409 otherwise). */
+  remove: (id: number, confirmName: string) =>
+    request<void>(`/api/tenants/${id}/remove`, {
+      method: "POST",
+      body: { confirm_name: confirmName },
+      timeoutMs: ERASE_TIMEOUT_MS,
+    }),
 };
 
 /**

@@ -7,6 +7,120 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+
+The commercial launch pack: what the operator needs to sell Keevah and run it as a business.
+
+- **Usage per organisation** (Settings → Organisation → Usage, admins): calls and call minutes for this
+  month and the last 12. Each call is rounded up to the whole minute, and a call counts in the month of
+  the organisation's own calendar (23:30 on 31 October there is October). The figures come from the
+  hourly tally, so they don't shrink when old calls are deleted. Test calls are never counted.
+- **AI cost estimate** (Settings → Platform → Usage & AI cost, super admins only): pick a month and see
+  calls, minutes and an estimated AI cost for every organisation, with totals and a CSV download
+  (audited). The super admin enters a rate per minute and per call, and a currency (USD to start); a
+  new rate applies from the month it is saved and earlier months keep theirs. "The month it is saved" is
+  the month in the latest time zone (UTC+14), so a rate saved late on the 31st (UTC) starts the next
+  month rather than rewriting one that has already ended east of UTC; the page opens on that month too.
+  It is an estimate, not a bill, and admins never see it.
+- **Every call opens with an AI notice.** "Hello, you're through to Sarah, Acme's AI assistant. This
+  call is transcribed." (without the name when none is set). It is recorded in the organisation's voice,
+  played the moment the call connects while the AI starts up, can't be cut short by the caller
+  speaking, and is the first line of the transcript. Admins can reword it (Reception settings → AI
+  receptionist: one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, and it
+  must say AI and say the call is transcribed or recorded), listen to it and reset it. **It can't be
+  switched off.** If the recording is missing, the AI says the notice word for word as its first words
+  instead, and System health shows "AI notice audio missing for …".
+- **Summary emails can include the transcript, off by default** (Reception settings → Email
+  notifications). With it off, the email has the summary, action items and message, and a "View in
+  Keevah" link to the call when `PUBLIC_BASE_URL` is set.
+- **Nightly encrypted backups** to a folder or mounted NAS (`BACKUP_DIR`), encrypted to an age public
+  key (`BACKUP_AGE_RECIPIENT`) so the server never holds the key that opens them. Each archive holds a
+  consistent copy of the database, the knowledge files, the unsaved call records and `.env`.
+  `BACKUP_KEEP` (14) is a count of archives, not days: after each successful backup the oldest beyond it
+  are deleted, and a failed run deletes nothing. It runs at `BACKUP_TIME` (02:30), at start-up when the
+  last good one is over 26 hours old, and on demand (System → Backups → Back up now, super admins).
+  Plain copies and half-written archives left by a run that was killed half way are deleted by the next
+  run and at every start-up, once they haven't changed for an hour. `python -m scripts.restore_backup`
+  checks an archive, prints where each part goes, and swaps it in; it refuses a destination a backup
+  never has (a database that isn't a `.db` file, settings not named `.env`, the Keevah folder itself, one
+  part inside another, or anything in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or
+  `.venv/`), leaving everything in `restore-staging/`. The README has the restore drill. New dependency
+  `pyrage`.
+- **Outage alerts.** Every active super admin is emailed when the telephony service, Keevah's own
+  Asterisk, Gemini, the email server, an organisation's phone line or the backups stop working, and again
+  when they recover, with a history of incidents (System → Alerts) and a Send test alert button. A
+  problem opens after two failed checks and closes after two good ones. A check that flaps sends one
+  "Down" and one "Resolved": "Resolved" waits until the check's own results have been good for 15 minutes
+  in a row from the one that closed the incident (a failure starts them again, and another check
+  reporting at the same moment can't release it), and failing again before then opens the same incident
+  again, with no new email; after "Resolved", a new failure is a new incident with its own "Down". There
+  are at most 12 alert emails an hour, none in the first two minutes after a start-up, and one reminder a
+  day (09:00) while something is still open, for incidents last emailed at least 12 hours before. Open
+  incidents, and these rules, survive a restart. An organisation's line is watched once both its trunk
+  and route names are entered. Keevah never logs in to a customer's PBX on a timer.
+- **A setup checklist for every organisation** (Settings → Organisation → Setup): phone system wiring,
+  PBX connection tested, receptionist named with a voice, a department, a summary-email recipient with an
+  email server, and a completed test call, plus opening hours and knowledge as optional. Admins see
+  "Finish setting up Keevah: 4 of 6 done" on their dashboard until the required items are done, and can
+  hide it for now in that browser.
+- **Test calls.** On the Setup page an admin enters a number or extension and Keevah rings it through the
+  organisation's own phone line, so they hear exactly what a caller hears. Super admins enter the
+  organisation's **trunk** and **route** names (Reception settings → PBX connection); before every test
+  call Keevah checks that its Asterisk sends that trunk's calls to that route, so a test can't ring
+  through, or reach the receptionist of, another organisation. The card shows Ringing, Answered, Talking,
+  Finished, No answer or why the call couldn't be placed. One test at a time per organisation, at most 5
+  an hour, every one audited with the number dialled and again with how it ended (finished, no answer or
+  failed, and why). An organisation's admin can ring extensions and UAE numbers only (not `0900`/`900`
+  premium numbers); anything else needs the platform operator ("Ask the platform operator to ring this
+  number."), and a super admin can ring any number. Nobody can test-call an emergency number (112, 911,
+  999, 998, 997, 996, 000, also behind any dialling prefixes such as `+`, `00`, `971` or a trunk `0`). A
+  test call shows a "Test" badge in Call logs (and `yes` in the export's `test_call` column), is never
+  counted as usage, in the dashboard or by the Gemini outage check, and is left out of Messages to return
+  and Couldn't answer. Its summary email is always sent, with the subject starting "[Test call]".
+- **Invite people by email.** In Settings → Users, "Invite by email" (the default once an email server
+  and `PUBLIC_BASE_URL` are set) emails a link where the person sets their own password; "Set a password"
+  stays as before. The link works once and lasts 72 hours. Its token sits after `#`, so it never reaches
+  a server log. Users who haven't accepted show "Invited · Resend"; if the email couldn't be sent, "Invite
+  not sent · Resend". An admin setting a password, or a password reset, cancels the pending invite.
+  Switching someone off cancels it too, so switching them on again within the 72 hours can't revive the
+  old link (they show "Invite not sent · Resend"), and an invite can't be resent to someone switched off.
+- **Clear history and Remove organisation** (Danger zone, at the foot of an organisation's Reception
+  settings; super admins only). Clear history erases the organisation's calls and transcripts,
+  messages to return, Couldn't answer questions, usage figures, test calls and unsaved call records,
+  and keeps its settings, users, knowledge and incidents. Remove organisation erases the organisation
+  and everything about it, including its users, knowledge files and notice recording, and only works
+  once it is switched off. Both need the organisation's name typed, cannot be undone, and leave one line
+  in the audit log. Remove also blanks the details of the organisation's earlier audit lines, keeping
+  what happened, who did it, when and to what; its own `tenant.removed` line keeps its details. Copies in
+  earlier nightly backups remain until the last `BACKUP_KEEP` backups have been replaced. After a clear,
+  the checklist's "Test call completed" goes back to "To do".
+- **A shared scheduler** runs the timed jobs (data retention, outage checks, backups, test-call
+  clean-up). A lock file (`SCHEDULER_LOCK_FILE`) makes sure only one process runs them.
+- New audit events: `usage.exported`, `ai_cost_rates.changed`, `tenant.ai_notice_changed`,
+  `tenant.email_transcript_changed`, `tenant.wiring_changed`, `test_call.requested`,
+  `test_call.finished`, `backup.run_requested`, `backup.failed`, `alert.test_sent`, `user.invited`,
+  `user.invite_resent`, `user.invite_accepted`, `user.invite_failed`, `tenant.history_cleared` and
+  `tenant.removed`.
+- New `.env` settings, all optional: `PUBLIC_BASE_URL`, `AI_NOTICE_DIR`, `BACKUP_DIR`, `BACKUP_KEEP`,
+  `BACKUP_TIME`, `BACKUP_AGE_RECIPIENT` and `SCHEDULER_LOCK_FILE`. A relative `AI_NOTICE_DIR`,
+  `BACKUP_DIR` or `SCHEDULER_LOCK_FILE` is from the Keevah folder, whatever folder a process starts in.
+- **A Knowledge page** (Settings → Organisation → Knowledge) where admins teach the receptionist about
+  their organisation. It shows what has been read and how many questions are still unanswered.
+  Super admins pick the organisation; viewers have no access.
+- **Documents:** upload PDF or Word files (up to 20 MB, 50 per organisation). Each shows Ready, Read
+  with gaps, Couldn't read or Reading…. Scanned PDFs aren't read.
+- **URL links:** add a web page and the pages beneath it (up to 10 links, 200 pages each). `robots.txt`
+  is respected, other sites are never followed, and internal or private addresses are refused. **See
+  the pages** lists what was read and what wasn't; **Update** reads the link again and keeps the old
+  pages if that fails.
+- **Notes:** short facts typed in (up to 1,000 characters, 100 per organisation). A note wins over a
+  document or page that says something different.
+- **Couldn't answer:** the questions callers asked that the receptionist couldn't answer, with how
+  often and how the call ended. Questions only, with numbers blanked out. Answer one with a note, or
+  dismiss it.
+- **Ask Keevah:** put a question to the knowledge base and see the answer with its sources.
+- **The receptionist looks things up on calls.** Asked about products, services, prices, policies or
+  opening times, she checks the knowledge base and answers in a sentence or two. An organisation with
+  no knowledge gets the receptionist unchanged.
 - **People manage their own account** (user menu → My account): name, phone number and email. Changing
   the email needs your password and, when an email server is set up, a code sent to the new address;
   other devices are signed out and the old address gets a notice. Role and organisation stay with
@@ -109,7 +223,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Hide an organisation in the chart** by pressing its name in the legend; colours stay put.
 - The dashboard says how long ago its numbers were updated ("updated 12 s ago").
 
+- **Upgrade note (knowledge base):** sources read before the 768-number search aren't searched until
+  they are read again. Press **Update** on each URL link, upload each document again and save each note
+  again. Until then, calls for that organisation get no knowledge tool. Search now uses separate task
+  types for passages and questions; the relevance cutoff is `KNOWLEDGE_RELEVANCE_FLOOR` (default 0.64).
+- `KEEVAH_ENV_FILE` chooses the settings file (default `.env`; empty for none). Secret settings are
+  never printed, and the tests never read a developer's `.env`.
+
 ### Changed
+- **Summary emails no longer include the transcript, for every organisation, existing ones too.** The
+  email now carries the summary, action items and message, with a "View in Keevah" link to the call when
+  `PUBLIC_BASE_URL` is set. To switch the transcript back on for an organisation, an admin (or a super
+  admin) ticks **Include the transcript in summary emails** in Settings → Reception settings → Email
+  notifications. The whole conversation is always in Call logs.
+- **Every call now opens with the AI notice**, for every organisation, as described above. Callers
+  hear a few seconds of recorded speech before the receptionist's own greeting, and the notice is the
+  first line of each transcript. Nothing needs to be set up: an organisation without its own wording
+  uses the standard one. Recordings are made in the background after the upgrade (at start-up, then
+  hourly), and a call that comes before its recording is ready has the AI say the notice instead.
+- **A new manager permission.** Keevah's own Asterisk manager user needs `read = call,system`
+  (it was `call`), so Keevah can read each trunk's settings and state for test calls and line alerts.
+  Without it a test call stops with "Keevah's Asterisk wouldn't show the trunk's settings" and line alerts
+  stay quiet. Update `/etc/asterisk/manager.conf` from `asterisk/manager.conf.example` and run
+  `asterisk -rx "manager reload"`.
+- **Upgrading.** Install the new dependency (`pip install -r requirements.txt` adds `pyrage`) and restart
+  the backend and the telephony service; new columns and tables are added at start-up. Nothing is
+  backed up until `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT` are both set; in production the System page and
+  an alert say "Backups aren't set up" until then. Test calls and line alerts wait until a super admin has
+  entered an organisation's trunk and route names. Start-up is never refused because of any of this.
+- `POST /api/users` takes `invite: true` instead of a password. The call-log API gains `is_test`, and the
+  call-log CSV export a `test_call` column (`yes` or empty).
+- The `.env` setting `PUBLIC_BASE_URL` makes links in emails and alerts; empty means no links, and invites
+  by email are not offered.
 - `POST /auth/login` now answers with a `status`: `signed_in`, `two_step_required` or
   `two_step_setup_required`. Saving the sign-in security policy needs the new
   `require_two_step_for_admins` field. My account's endpoints moved to their own module; their
@@ -136,6 +281,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   service now keeps answering that question until its calls have finished.
 
 ### Fixed
+- **CSV exports and spreadsheet formulas, behind spaces.** A cell that starts with spaces and then `=`,
+  `+`, `-` or `@`, or with their full-width forms (`＝＋－＠`), is now neutralised like one that starts with
+  them.
+- **Knowledge base, after review:**
+  - Uploads must really be a PDF or Word file; a Word file that unpacks past 150 MB, 30 MB outside
+    pictures or 2,000 parts is refused ("This document is too large to read.").
+  - The same URL link can't be added twice. A start link that redirects is read on the final site, within
+    the path given or the path it redirected to. Menu, footer and social links aren't counted as skipped;
+    the status line sums up skips by reason ("Read 31 pages · 2 skipped (PDF links)"); a page with no
+    text says so. An update that finds no text keeps the pages read before. Each connection goes to the
+    address that was checked, closing a DNS-rebinding gap.
+  - On calls, passages are up to 4,000 characters, Arabic and other non-Latin questions are recorded in
+    Couldn't answer, and without a Sales department callers are told they can press 0 for a colleague.
+    The Knowledge page's copy follows the organisation's departments.
+  - Ask Keevah answers within 14 seconds or says "Couldn't get an answer: try again."
+  - Either deploy order is safe, backend or telephony first.
+  - Production needs `ENVIRONMENT=production` (it hides `/docs` and `/openapi.json`); the proxy should
+    cap bodies at about 21 MB.
 - **The dashboard scrolled sideways on a laptop screen.** The chart's hidden table took the width of
   the page, and a wide table by organisation pushed the page out. The page now fits, and the table
   scrolls inside its own box when it must.

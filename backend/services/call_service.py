@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript, User, UserRole
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_tally, local_time
+from backend.services import call_tally, local_time, test_calls
+from backend.services.knowledge import questions as knowledge_questions
 
 
 @dataclass
@@ -75,7 +76,8 @@ def list_call_logs(
 
 def compute_metrics(db: Session, user: User, active_calls: int, tenant_id: int | None = None) -> dict:
     today = local_time.today(local_time.user_zone(user))
-    todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).subquery()
+    todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).where(
+        CallLog.is_test.is_(False)).subquery()
     total, avg_duration, transferred = db.execute(select(
         func.count(),
         func.avg(todays.c.duration_seconds),
@@ -103,10 +105,20 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         if existing is not None:
             return existing, False
 
-    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts"}))
+    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts", "unanswered_questions"}))
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
+    # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
+    # neither usage nor a question for "Couldn't answer".
+    test = test_calls.claimed_by(db, tenant_id, data.call_uuid)
+    log.is_test = test is not None
     db.add(log)
     call_tally.record(db, db.get(Tenant, tenant_id), log)
+    if not log.is_test:
+        for question in data.unanswered_questions:  # same transaction as the call; replays returned above
+            knowledge_questions.record(db, tenant_id, question, data.disposition.value)
+    if test is not None:
+        db.flush()  # the call's id, for the test
+        test_calls.finish(db, test, log)
     db.commit()
     db.refresh(log)
     return log, True

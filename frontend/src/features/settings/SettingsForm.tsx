@@ -9,6 +9,8 @@ import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { tenantApi, tenantKeys } from "@/features/tenants/api";
+import { DangerZone } from "@/features/tenants/DangerZone";
+import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
@@ -22,9 +24,11 @@ import { ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
 import {
   buildPayload,
+  isNoticeProblem,
   makeSchema,
   resolveServerErrors,
   valuesFrom,
+  wiringClashField,
   type SettingsValues,
 } from "./settings-form";
 
@@ -46,6 +50,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   const savedNames = useMemo(() => new Set(Object.keys(tenant.department_extensions ?? {})), [tenant]);
 
   useUnsavedChangesGuard(isDirty);
+  // A link to one section ("#pbx", from the setup checklist) opens there.
+  useScrollToHash();
 
   const pbxTest = useMutation({
     mutationFn: (draft?: PbxTestDraft) => tenantApi.testPbx(tenant.id, draft),
@@ -63,6 +69,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
     onSuccess: (updated) => {
       queryClient.setQueryData(tenantKeys.detail(tenant.id), updated);
       void queryClient.invalidateQueries({ queryKey: tenantKeys.list() });
+      // The words callers hear depend on the wording, the names and the voice.
+      void queryClient.invalidateQueries({ queryKey: tenantKeys.notice(tenant.id) });
       // The dashboard shows times in the organisation's zone, which /auth/me reports.
       if (updated.time_zone !== tenant.time_zone) void queryClient.invalidateQueries({ queryKey: ME_KEY });
     },
@@ -89,12 +97,22 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
       if (other.length) setFormError(other.join(" "));
       return;
     }
+    // The notice's rules need the organisation, so the API sends them as a plain message: put it on the field.
+    if (error instanceof ApiError && error.status === 422 && isNoticeProblem(error.message)) {
+      form.setError("ai_notice_template", { type: "server", message: error.message }, { shouldFocus: true });
+      return;
+    }
     if (error instanceof ApiError && error.status === 409 && isSuper) {
-      form.setError(
-        "subdomain",
-        { type: "server", message: "That subdomain is already in use." },
-        { shouldFocus: true },
-      );
+      const wiring = wiringClashField(error.message);
+      if (wiring) {
+        form.setError(wiring, { type: "server", message: error.message }, { shouldFocus: true });
+      } else {
+        form.setError(
+          "subdomain",
+          { type: "server", message: "That subdomain is already in use." },
+          { shouldFocus: true },
+        );
+      }
       return;
     }
     setFormError(errorMessage(error));
@@ -103,7 +121,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   const submit = async (values: SettingsValues) => {
     setFormError(null);
     try {
-      const updated = await save.mutateAsync(buildPayload(values, isSuper));
+      const updated = await save.mutateAsync(buildPayload(values, isSuper, tenant));
       keepFocusOutOfSaveBar();
       form.reset(valuesFrom(updated)); // also clears the password field
       pbxTest.reset(); // an earlier result described the old settings
@@ -126,7 +144,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
         title={tenant.name}
         description={`How the AI receptionist answers calls for ${tenant.name}.`}
       />
-      <div>
+      <div className="space-y-6">
         <form
           ref={formRef}
           onSubmit={(event) => void form.handleSubmit(submit)(event)}
@@ -140,8 +158,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
             <FormError title="Your changes weren't saved" message={formError} />
           </div>
           <OrganisationSection form={form} tenant={tenant} isSuper={isSuper} />
-          <PbxSection form={form} pbxTest={pbxTest} saving={save.isPending} />
-          <ReceptionistSection form={form} />
+          <PbxSection form={form} tenant={tenant} isSuper={isSuper} pbxTest={pbxTest} saving={save.isPending} />
+          <ReceptionistSection form={form} tenant={tenant} />
           <CallHandlingSection form={form} />
           <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
@@ -149,6 +167,8 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <RetentionSection form={form} />
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
         </form>
+        {/* Outside the form: these act at once, on the saved organisation, and are never part of a save. */}
+        {isSuper && <DangerZone tenant={tenant} />}
       </div>
     </div>
   );

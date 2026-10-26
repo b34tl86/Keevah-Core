@@ -59,6 +59,8 @@ export interface CallLog {
   transfer_warm: boolean;
   /** When someone marked the message as returned; null when it is still waiting (or the call left none). */
   returned_at: string | null;
+  /** A test call placed from Setup: never counted in usage or the dashboard. */
+  is_test: boolean;
   created_at: string;
 }
 
@@ -111,11 +113,15 @@ export interface User {
   two_step_enabled: boolean;
   created_at: string;
   last_login_at: string | null;
+  /** An emailed invite they haven't used yet; "failed": it couldn't be sent (or their address changed). */
+  invite_status: "pending" | "failed" | null;
 }
 
+/** A password set now, or `invite`: they're emailed a link to choose their own (then no password). */
 export interface UserCreate {
   email: string;
-  password: string;
+  password?: string;
+  invite?: boolean;
   full_name: string;
   role: Role;
   tenant_id?: number | null;
@@ -144,6 +150,8 @@ export interface Tenant {
   ai_persona_prompt: string;
   ai_voice: string;
   receptionist_name: string | null;
+  /** The AI notice every call opens with; null means the standard wording. It can't be turned off. */
+  ai_notice_template?: string | null;
   noise_reduction: boolean;
   time_zone: string;
   opening_hours: Record<string, string[][]> | null;
@@ -159,6 +167,11 @@ export interface Tenant {
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
+  /** Off unless chosen: summary emails leave the transcript out. */
+  email_include_transcript?: boolean;
+  /** Phone wiring on Keevah's Asterisk (super admins set it): the trunk (PJSIP endpoint) and route (context). */
+  asterisk_trunk?: string | null;
+  asterisk_context?: string | null;
   is_active: boolean;
   /** Its admins and viewers see server status on their dashboard; only super admins change it. */
   show_server_status: boolean;
@@ -193,7 +206,43 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   ami_password?: string;
   is_active?: boolean;
   show_server_status?: boolean;
+  /** null or "": the standard wording. */
+  ai_notice_template?: string | null;
+  email_include_transcript?: boolean;
+  /** Super admins only; null clears. */
+  asterisk_trunk?: string | null;
+  asterisk_context?: string | null;
 };
+
+/** What Clear history erased, by kind (backend/schemas/tenant.py ErasedCounts). */
+export interface ErasedCounts {
+  /** Call records with their transcripts, messages to return included. */
+  calls: number;
+  /** "Couldn't answer" questions. */
+  questions: number;
+  /** Hourly usage figures. */
+  usage_hours: number;
+  test_calls: number;
+  /** Unsaved call records the phone service was waiting to send again. */
+  dead_letters: number;
+}
+
+/** POST /api/tenants/{id}/clear-history. */
+export interface HistoryCleared {
+  erased: ErasedCounts;
+}
+
+/** GET /api/tenants/{id}/ai-notice: what callers hear first. */
+export interface AiNotice {
+  /** The words as callers hear them now. */
+  text: string;
+  /** No wording of the organisation's own is saved. */
+  is_default: boolean;
+  /** Recorded; until it is, the receptionist says it on each call. */
+  audio_ready: boolean;
+  /** Why the saved wording isn't used (callers hear the standard one), in the words saving it would use. */
+  problem: string | null;
+}
 
 export interface VoiceInfo {
   id: string;
@@ -220,4 +269,217 @@ export interface PbxTestResult {
 export interface SmtpTestResult {
   ok: boolean;
   detail: string;
+}
+
+/** Knowledge base (backend/schemas/knowledge.py). A source is a document or a URL link; notes come separately. */
+export type KnowledgeStatus = "ready" | "reading" | "failed" | "partial";
+
+/** SourceOut */
+export interface KnowledgeSource {
+  id: number;
+  kind: "document" | "link";
+  /** A document's file name; a link's address without https://. */
+  title: string;
+  url: string | null;
+  file_name: string | null;
+  bytes: number;
+  status: KnowledgeStatus;
+  /** A plain line under the status: "Couldn't read page 7 (an image)", "Updating… 3 of about 6 pages". */
+  status_detail: string | null;
+  /** True while a link is being read or re-read (a re-read keeps status ready or partial). */
+  is_reading: boolean;
+  pages_read: number;
+  pages_skipped: number;
+  added_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+  read_at: string | null;
+}
+
+/** NoteOut */
+export interface KnowledgeNote {
+  id: number;
+  text: string;
+  status: KnowledgeStatus;
+  status_detail: string | null;
+  added_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** PageOut: one page of a document or a URL link, for "See the pages". */
+export interface KnowledgePage {
+  /** "page 3" for a document; the page's address for a link. */
+  locator: string;
+  title: string | null;
+  /** "read", "failed" or "skipped". */
+  status: string;
+  reason: string | null;
+}
+
+/** QuestionOut: something callers asked that the knowledge base couldn't answer. */
+export interface KnowledgeQuestion {
+  id: number;
+  text: string;
+  times_asked: number;
+  last_asked_at: string;
+  last_outcome: Disposition | null;
+}
+
+/** SummaryOut */
+export interface KnowledgeSummary {
+  documents: number;
+  /** Pages read from URL links. */
+  pages: number;
+  links: number;
+  notes: number;
+  last_change_at: string | null;
+}
+
+/** KnowledgeOut: GET /api/knowledge */
+export interface Knowledge {
+  summary: KnowledgeSummary;
+  sources: KnowledgeSource[];
+  notes: KnowledgeNote[];
+  questions: KnowledgeQuestion[];
+  has_knowledge: boolean;
+}
+
+/** AskOut: POST /api/knowledge/ask */
+export interface AskAnswer {
+  answer: string;
+  sources: Array<{ title: string; locator: string; kind: "document" | "link" | "note" }>;
+  found: boolean;
+  ms: number;
+}
+
+/** GET /api/usage: one organisation's calls and minutes per month, newest first, this month included. */
+export interface UsageMonth {
+  /** "2026-10", on the organisation's clock. */
+  month: string;
+  calls: number;
+  /** Each call rounded up to a whole minute. */
+  minutes: number;
+}
+
+export interface OrganisationUsage {
+  months: UsageMonth[];
+}
+
+/** The AI cost rates in force for a month. */
+export interface CostRate {
+  per_minute: number;
+  per_call: number;
+}
+
+/** One organisation's row in GET /api/system/usage (super admin). */
+export interface UsageRow {
+  tenant_id: number;
+  name: string;
+  calls: number;
+  minutes: number;
+  /** Null when no rates were in force that month. */
+  estimated_cost: number | null;
+}
+
+/** GET /api/system/usage?month=YYYY-MM (super admin). */
+export interface PlatformUsage {
+  month: string;
+  currency: string;
+  rate: CostRate | null;
+  rows: UsageRow[];
+  totals: { calls: number; minutes: number; estimated_cost: number | null };
+}
+
+/** GET/PUT /api/system/ai-cost-rates: each period applies from its month until the next one starts. */
+export interface CostRates {
+  currency: string;
+  periods: Array<CostRate & { from_month: string }>;
+}
+
+export interface CostRatesUpdate extends CostRate {
+  currency: string;
+}
+
+/** GET /api/tenants/{id}/setup: what an organisation still has to do before real calls. */
+export interface SetupItem {
+  key: string;
+  label: string;
+  done: boolean;
+  required: boolean;
+  /** Where it's done, e.g. "/settings/reception#pbx". */
+  link: string;
+  /** Why it isn't done, when there's more to say ("The last connection test failed."). */
+  detail: string | null;
+}
+
+export interface Setup {
+  items: SetupItem[];
+  required_done: number;
+  required_total: number;
+}
+
+export type TestCallStatus = "checking" | "ringing" | "answered" | "talking" | "finished" | "no_answer" | "failed";
+
+/** TestCallOut: a test call from Setup, rung through the organisation's own line. */
+export interface TestCall {
+  id: number;
+  status: TestCallStatus;
+  /** The plain reason a test failed or wasn't answered. */
+  detail: string | null;
+  target: string;
+  created_at: string;
+  updated_at: string;
+  /** The call's record in Call logs, once it has arrived. */
+  call_log_id: number | null;
+}
+
+/** The last backup run, as GET /api/system/backups reports it. */
+export interface BackupRun {
+  /** When the run started (naive UTC). */
+  at: string;
+  ok: boolean;
+  /** The encrypted archive's size; null when the run failed. */
+  size_bytes: number | null;
+  /** What happened, in plain words: "Saved 12.4 MB as …", or why it failed. */
+  detail: string;
+}
+
+/** GET /api/system/backups (super admin). Where backups go and the key they're encrypted to are .env settings. */
+export interface BackupStatus {
+  /** BACKUP_DIR and BACKUP_AGE_RECIPIENT are both set. */
+  configured: boolean;
+  last: BackupRun | null;
+  /** The next nightly run (naive UTC); null when backups aren't set up. */
+  next_run_at: string | null;
+  /** BACKUP_KEEP: how many copies are kept. */
+  keep: number;
+  /** How many copies are in the backup folder now. */
+  copies: number;
+}
+
+/** IncidentOut: an outage the platform noticed, opened after two failed checks in a row, closed after two good ones. */
+export interface Incident {
+  id: number;
+  /** "telephony", "asterisk", "gemini", "email", "backup" or "line:<tenant_id>". */
+  key: string;
+  tenant_id: number | null;
+  tenant_name: string | null;
+  /** The problem: "Telephony service isn't answering". */
+  title: string;
+  /** A closed one that stopped being watched starts "No longer watched: " and says why. */
+  detail: string;
+  opened_at: string;
+  closed_at: string | null;
+}
+
+/** GET /api/system/incidents?days=30: everything open, and what closed in those days, newest first. */
+export interface Incidents {
+  open: Incident[];
+  recent: Incident[];
+}
+
+/** POST /api/system/alerts/test: how many alerts went out (one per super admin it reached). */
+export interface TestAlertResult {
+  sent: number;
 }

@@ -1,0 +1,101 @@
+import { useMutation } from "@tanstack/react-query";
+import { useId, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { isStatus } from "@/lib/errors";
+import { knowledgeApi, type KnowledgeScope } from "./api";
+import { ASK_LIMITED, answerSources, failureText, QUESTION_MAX, salesAdvice, seconds, sentence, type SalesRoute } from "./format";
+import { KnowledgeSection } from "./KnowledgeSection";
+
+/**
+ * Try a question the way a caller would ask it: the answer they would hear, where it came from and how long it
+ * took. The API allows 10 a minute per person.
+ */
+export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScope; organisation: string; route: SalesRoute }) {
+  const id = useId();
+  const [question, setQuestion] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const ask = useMutation({
+    mutationFn: (text: string) => knowledgeApi.ask(scope, text),
+    // Errors are shown where the action happened; no toast as well.
+    meta: { handlesErrors: true },
+    onError: (error) => setProblem(isStatus(error, 429) ? ASK_LIMITED : failureText(error, "question")),
+  });
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text) {
+      setProblem("Type a question to ask.");
+      return;
+    }
+    setProblem(null);
+    ask.mutate(text);
+  };
+
+  const answer = ask.data;
+  const sources = answer?.found ? answerSources(answer) : [];
+  const took = answer ? `answered in ${seconds(answer.ms)} s` : "";
+
+  return (
+    <KnowledgeSection
+      id="ask"
+      title="Ask Keevah"
+      description="Ask what a caller might ask, to see the answer they would hear and where it came from."
+    >
+      <form onSubmit={onSubmit} noValidate className="grid gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <Label htmlFor={`${id}-question`} className="sm:col-span-2">
+          Question
+        </Label>
+        <Input
+          id={`${id}-question`}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          maxLength={QUESTION_MAX}
+          autoComplete="off"
+          placeholder="Do you deliver on Saturdays?"
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? `${id}-problem` : undefined}
+        />
+        <Button type="submit" disabled={ask.isPending}>
+          {ask.isPending ? "Asking…" : "Ask"}
+        </Button>
+        {problem && (
+          <p id={`${id}-problem`} role="alert" className="text-sm text-destructive sm:col-span-2">
+            {problem}
+          </p>
+        )}
+      </form>
+
+      {/* Announced when it arrives; the same words a caller would hear. */}
+      <div aria-live="polite" aria-atomic="true" className="mt-4 empty:mt-0">
+        {answer && (
+          <div className="space-y-2 rounded-md bg-muted px-4 py-3">
+            <p className="max-w-prose text-sm whitespace-pre-line [overflow-wrap:anywhere]">
+              {answer.found
+                ? answer.answer
+                : `I couldn't find that in ${organisation}'s knowledge. ${salesAdvice(route)}`}
+            </p>
+            {sources.length === 1 ? (
+              <p className="text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
+                {`${sources[0]} · ${took}`}
+              </p>
+            ) : (
+              <>
+                {sources.length > 1 && (
+                  <ul className="space-y-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {sources.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+                <p className="text-xs text-muted-foreground tabular-nums">{sentence(took)}</p>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </KnowledgeSection>
+  );
+}

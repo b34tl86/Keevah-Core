@@ -2,8 +2,9 @@
 
 What Keevah lets administrators configure, who may do what, and what is still missing. Written
 2026-10-23 after an audit of the backend, dashboard and telephony service, and updated on 2026-10-24
-after a second round. Two Claude sessions worked on this at the same time; this document covers both,
-and says which parts are still in progress.
+after a second round, and on 2026-10-26 for the commercial launch pack (section 5, fifth round). Two Claude
+sessions worked on the first two rounds at the same time; this document covers both, and says which parts
+are still in progress.
 
 ## 1. What the app is
 
@@ -60,9 +61,24 @@ read-only where useful).
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
 | Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
+| Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
+| Knowledge | Couldn't answer: questions the receptionist couldn't answer, numbers blanked out | Per organisation | Added |
+| Knowledge | Ask Keevah: try a question and see its sources | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
 | Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
-| Data | CSV export | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
+| Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
+| Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
+| Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
+| AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. **No off switch.** | Per organisation | Added |
+| Notifications | Include the transcript in summary emails (off for every organisation) | Per organisation (Reception settings → Email notifications) | Added |
+| Phone system | Trunk name and route name on Keevah's Asterisk, unique across organisations | Per organisation (super admin; Reception settings → PBX connection) | Added |
+| Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour; admins ring extensions and UAE numbers only) | Per organisation (Settings → Organisation → Setup) | Added |
+| Users | Invite by email (link works once, 72 hours), resend, pending status; switching someone off cancels their link | Per organisation (when an email server and `PUBLIC_BASE_URL` are set) | Added |
+| Data | Clear history and Remove organisation (Danger zone), each with the name typed; Remove blanks the details of the organisation's earlier audit lines | Per organisation (super admin; Reception settings) | Added |
+| System | Backups: last run, size, next run, Back up now | Platform (super admin; System page) | Added |
+| System | Outage alerts: open incidents, the last 30 days, Send test alert | Platform (super admin; System page) | Added |
+| Backups | `BACKUP_DIR` (relative: from the Keevah folder), `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP` (14 archives, a count; older ones are deleted after each successful run), `BACKUP_TIME` (02:30) | Deployment | Deployment (never editable from the web) |
+| Links and jobs | `PUBLIC_BASE_URL` (empty: no links), `AI_NOTICE_DIR` (`data/ai-notice`), `SCHEDULER_LOCK_FILE` (`data/scheduler.lock`); both paths, when relative, are from the Keevah folder | Deployment | Deployment |
 
 ## 3. Where things live in the dashboard
 
@@ -71,15 +87,17 @@ Navigation since the 2026-10-24 redesign:
 - **Reception:** Group dashboard (super admins: every organisation, server status and a table by
   organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs.
   A super admin opens one organisation's dashboard at `/organisations/<id>`.
-- **Manage:** Settings, Audit log, System health (super admins)
+- **Manage:** Settings, Audit log, System health (super admins; it also holds Backups and Outage alerts)
 - **User menu:** My account, Sign out
 
 **Settings** is one area with its own menu:
 
-- **Organisation** (super admins pick any organisation at the top): Reception settings, one page with
-  sections Organisation · PBX connection · AI receptionist · Call handling · Email notifications ·
-  Departments · Opening hours · Data retention; and Users.
-- **Platform** (super admins): Organisations, Email server, AI models, Sign-in security.
+- **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
+  checklist and test calls); Reception settings, one page with sections Organisation · PBX connection ·
+  AI receptionist · Call handling · Email notifications · Departments · Opening hours · Data retention,
+  and, for super admins, a Danger zone at its foot; Users; Usage (admins and super admins); and Knowledge
+  (documents, URL links, notes, Couldn't answer, Ask Keevah).
+- **Platform** (super admins): Organisations, Email server, AI models, Usage & AI cost, Sign-in security.
 - **You:** My account.
 
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → Settings → Users,
@@ -100,8 +118,19 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
+| Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |
 | Audit log | all events | own org's events only | |
 | Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
+| Usage: calls and minutes per month | any org | own org | |
+| AI cost: rates, per-organisation cost table, CSV (audited) | ✓ | | |
+| AI notice wording: edit, listen, reset (audited) | any org | own org | |
+| Include the transcript in summary emails (audited) | any org | own org | |
+| Setup checklist and dashboard banner | any org | own org | |
+| Place a test call (audited, with the number dialled, and how it ended) | any org, any number | own org; extensions (2–6 digits) and UAE numbers only, never `0900`/`+971 900` premium or international numbers (403 "Ask the platform operator to ring this number.") | |
+| Phone system wiring: trunk and route names (audited) | ✓ | can't change (403) | |
+| Invite users by email, resend an invite (audited) | ✓ (any role) | own org, roles they may already create | |
+| Backups: status, Back up now (audited); outage alerts: incidents, Send test alert (audited) | ✓ | | |
+| Clear history, Remove organisation (audited) | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
 
 Safeguards checked in this round: admins can't create or promote super admins, can't see or edit users
@@ -194,6 +223,63 @@ Elsewhere:
 - the returned control is in `features/call-logs/CallDetailSheet.tsx`;
 - the heatmap shades are `--heat-0` to `--heat-5` in `index.css`, checked by `test/contrast.test.ts`.
 
+### Fourth round (2026-10-25): the knowledge base
+
+Spec: `docs/superpowers/specs/2026-10-25-knowledge-base-design.md`.
+
+Backend:
+- `backend/models/knowledge.py`: `knowledge_sources`, `knowledge_pages`, `knowledge_chunks` and `knowledge_questions`.
+- `backend/schemas/knowledge.py` and `backend/routers/knowledge.py`: `GET /api/knowledge`, documents, URL links (add, update, pages), notes, dismissing a question, and `POST /api/knowledge/ask` (10 a minute per person). Admins only; every change is audited, never with note text.
+- `backend/services/knowledge/`: `storage.py` (encrypted files in `KNOWLEDGE_DIR`), `extract.py` (PDF and Word), `crawl.py` (the web reader), `index.py` (chunking, embedding, search), `jobs.py` (background reading), `providers.py` (Gemini), `ask.py` and `questions.py`.
+- `backend/routers/internal.py`: `GET /internal/knowledge/{tenant_id}/search`, and `has_knowledge` in the call's settings. Questions the receptionist couldn't answer travel in the call's ingest payload (`unanswered_questions`).
+- `GEMINI_EMBEDDING_MODEL`, `KNOWLEDGE_RELEVANCE_FLOOR` (default 0.64, measured 2026-10-26; changing the model or vector scheme means every source is read again) and `KNOWLEDGE_DIR` in `backend/config.py`; `KEEVAH_ENV_FILE` chooses the settings file (default `.env`, empty for none); `pypdf`, `python-docx` and `python-multipart` in `requirements.txt`.
+
+Telephony: `search_knowledge` in `telephony/gemini_audio_bridge.py` (offered only when the organisation has knowledge), `telephony/call_session.py` and `telephony/backend_client.py`.
+
+Dashboard: `features/knowledge/` (`KnowledgePage`, `Documents`, `UrlLinks`, `LinkPages`, `Notes`, `NoteForm`, `CouldntAnswer`, `AskKeevah`, `HowItAnswers`, `SummaryLine`, `StateLine`, `api.ts`, `format.ts`) and the Knowledge entry in `features/settings/`.
+
+### Fifth round (2026-10-26): the commercial launch pack
+
+Spec: `docs/superpowers/specs/2026-10-26-commercial-launch-pack-design.md`. Every viewer request to a new admin route gets 403; an admin's organisation is always their own; a super admin names one (`tenant_id`) on organisation-scoped routes.
+
+Foundations:
+- `backend/services/scheduler.py`: the one scheduler for timed jobs, with a lock file (`SCHEDULER_LOCK_FILE`) so only one process runs them.
+- `backend/services/notifications/`: the alert sender (email today) and `notify_operators` for every active super admin.
+- `backend/services/alerts/` (`engine.py`, `monitors.py`) and `incidents`: the outage checks and their history. A problem opens after 2 failed checks and closes after 2 good ones. "Resolved" goes out once the check's own results have been good for 15 minutes in a row from the result that closed it (`incidents.steady_since`): never while its latest result (the engine's run for that check) is a failure, and a failure in those 15 minutes clears `steady_since`, which is set again by the second good result after it. It's judged from that check's results, not the clock, so another check reporting in the same scheduler tick can't release it; a check not heard from since a restart goes by the clock from `steady_since`. Failing again before then (within 60 minutes of closing, while "Resolved" is still held back) opens the same incident again, with no second "Down"; once "Resolved" has gone out, a new failure is a new incident with its own "Down". `forget` settles a held "Resolved" as "No longer watched", and `open_keys` includes held incidents so the line round forgets them too. At most 12 alert emails an hour; none in the first 2 minutes after start-up; one reminder a day at 09:00, for incidents whose last email is at least 12 hours older than that 09:00. A line is watched once the organisation is active and both its trunk and route are set; the Gemini check's "calls couldn't connect" count leaves out test calls.
+- `backend/services/public_links.py`: links built from `PUBLIC_BASE_URL`.
+
+Features:
+- Usage: `backend/services/usage.py`, `ai_cost.py`, `backend/routers/usage.py` (`GET /api/usage`, `GET /api/system/usage`, `GET`/`PUT /api/system/ai-cost-rates`). `call_tallies.rounded_minutes` holds each call rounded up.
+- AI notice: `backend/services/ai_notice.py` (wording, recording, health check), `GET /api/tenants/{id}/ai-notice` and `POST …/ai-notice/preview`; `telephony/notice.py` and `telephony/call_session.py` play it. `tenants.ai_notice_template`.
+- Transcript in emails: `tenants.email_include_transcript` (false); `backend/services/email_service.py`.
+- Backups: `backend/services/backup/` (`archive.py`, `targets.py`, `runner.py`), `GET /api/system/backups`, `POST /api/system/backups/run` (one every 10 minutes for everyone together), `scripts/backup_now.py`, `scripts/restore_backup.py`. New dependency `pyrage`. Each run, and the hourly watch's first run at start-up, deletes `.keevah-backup-<8 characters>` staging folders beside the database and `keevah-backup-<time>Z.tar.gz.age.part` files in `BACKUP_DIR` not changed for an hour (those names only, links never followed). The restore script prints every destination before `--apply` moves anything and refuses (everything stays in `restore-staging/`) a database not ending `.db`, settings not named `.env`, a folder part that is a file, `--root` itself, one part inside another, or anything under `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/`, `.venv/` or `restore-staging/` (all compared without case).
+- Alerts: `GET /api/system/incidents`, `POST /api/system/alerts/test`.
+- Setup and test calls: `backend/services/setup_checklist.py`, `test_calls.py`; `GET /api/tenants/{id}/setup`; `POST`/`GET /api/tenants/{id}/test-calls`; `POST /internal/test-calls/claim`; `tenants.asterisk_trunk` and `asterisk_context` (each unique); `call_logs.is_test`; `test_calls` table.
+- Invites: `backend/routers/invites.py` (`POST /auth/invite/accept`), `POST /api/users/{id}/invite`, `invite: true` on `POST /api/users`; `users.invite_sent_at`, `invite_failed`.
+- Clear history and Remove organisation: `backend/services/org_erasure.py`; `POST /api/tenants/{id}/clear-history` and `…/remove` (10 a minute each), the typed name in `confirm_name`.
+
+Limits, checked against the code: 5 test calls an hour per organisation and one at a time, a test stuck 10 minutes is closed; invites last 72 hours and can be resent after a minute; 14 backups kept by default (a count of archives); backup leftovers are deleted after an hour unchanged; 26 hours without a good backup is an incident; the notice is at most 240 characters; 12 alert emails an hour; "Resolved" waits for 15 minutes of the check's own good results (a failure starts them again) and an incident reopens only while its "Resolved" is held back, reminders are at least 12 hours apart; test calls never ring 112, 911, 999, 998, 997, 996 or 000, however many dialling prefixes (`+`, `00`, `971`, a trunk `0`) come first.
+
+Audited events (details never include passwords, tokens, transcripts or file contents):
+
+| Event | Who | Notes |
+|---|---|---|
+| `usage.exported` | super admin | the month; platform-wide line |
+| `ai_cost_rates.changed` | super admin | before and after |
+| `tenant.ai_notice_changed` | admin, super admin | before and after wording |
+| `tenant.email_transcript_changed` | admin, super admin | on or off |
+| `tenant.wiring_changed` | super admin | trunk and route, before and after |
+| `test_call.requested` | admin, super admin | the number dialled |
+| `test_call.finished` | system | however the test ended: `outcome` (`finished`, `no_answer`, `failed`) with the reason (`detail`) or the call record (`call_log_id`); never the token |
+| `backup.run_requested` | super admin | "Back up now" |
+| `backup.failed` | system or the person who pressed the button | the reason and what started it |
+| `alert.test_sent` | super admin | how many were sent |
+| `user.invited`, `user.invite_resent` | admin, super admin | |
+| `user.invite_accepted` | the invited person | |
+| `user.invite_failed` | system | the email couldn't be sent |
+| `tenant.history_cleared` | super admin | what was erased, by kind |
+| `tenant.removed` | super admin | name, id and what was erased; the audit log keeps it. The organisation's earlier lines stay with their details blanked (`{}`): action, outcome, actor, time and target are kept |
+
 ## 6. Verification
 
 Run on 2026-10-23:
@@ -235,6 +321,8 @@ Second round, run on 2026-10-24 against exactly what was committed (other work i
 
 No `.env` changes are needed, unless a production `.env` still has `change-me` values from `.env.example`: the backend now refuses to start with them.
 
+For the commercial launch pack (2026-10-26): `pip install -r requirements.txt` adds `pyrage`; set `PUBLIC_BASE_URL`, `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT`; give the manager user `read = call,system`; enter each organisation's trunk and route names; make `AI_NOTICE_DIR` visible to both services. The README's Operations section has the details and the restore drill. Existing organisations' summary emails stop including transcripts, and every call opens with the AI notice.
+
 To roll back, deploy the previous code. The two new tables are simply ignored, and you can drop `audit_events` and `system_settings` if you want them gone.
 
 ## 8. Still missing, most important first
@@ -250,3 +338,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 9. **No schema migration tool.** Columns are added by hand-written `ALTER TABLE` checks in `backend/database.py`.
 10. **Rate limits and lockout counts are per backend process.** Fine with the required single worker.
 11. **Lockout trade-off:** someone who knows an email can keep that account locked by failing on purpose. They're still limited to 5 tries a minute per address, the lock is short, and every attempt is in the audit log.
+12. **Backups go to a folder only.** `BACKUP_DIR` can be a mounted NAS; the small target interface (`put`, `list`, `get`, `delete`) is there for an S3-compatible off-site target, but none is built.
+13. **Alerts are email to super admins only.** No per-user alert preferences, no other channel, and incidents aren't shown on the dashboard yet.
+14. **No plans, quotas or invoicing.** Usage and an AI cost estimate are reported; nothing is limited or billed. The cost rates share one currency.
+15. **Knowledge files in a backup are copied one by one**, so a file being written during a backup can be half-copied (the database copy is consistent).

@@ -20,6 +20,9 @@ class Tenant(Base):
     ai_voice: Mapped[str] = mapped_column(String(50), default="Aoede")
     # The name the AI introduces itself with ("Demo Company, this is Sarah speaking"); none by default.
     receptionist_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # The AI notice every call opens with, in the organisation's own words; None means the default wording. There
+    # is no off switch (backend/services/ai_notice.py).
+    ai_notice_template: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Turn down steady background noise in callers' audio before Gemini hears it (telephony/noise.py).
     noise_reduction: Mapped[bool] = mapped_column(Boolean, default=True)
     # IANA name, e.g. "Asia/Dubai". Opening hours are in this zone; the AI is told the local time.
@@ -33,6 +36,11 @@ class Tenant(Base):
     max_call_minutes: Mapped[int] = mapped_column(Integer, default=30)
     silence_prompt_seconds: Mapped[int] = mapped_column(Integer, default=15)
     silence_hangup_seconds: Mapped[int] = mapped_column(Integer, default=30)
+    # Phone wiring on Keevah's own Asterisk, set by a super admin: the trunk to the organisation's PBX (the PJSIP
+    # endpoint, e.g. "acme-pbx") and the route its calls arrive on (the dialplan context, e.g. "from-acme").
+    # No two organisations share either; the test call checks them before dialling.
+    asterisk_trunk: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    asterisk_context: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 
@@ -42,6 +50,8 @@ class Tenant(Base):
     # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     email_trigger: Mapped[str] = mapped_column(String(32), default="all")  # "all" | "action_required"
+    # Summary emails leave out the call transcript unless the organisation asks for it.
+    email_include_transcript: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # No longer used: the email server is a platform setting (System page). Kept so nothing is lost.
     smtp_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
     smtp_port: Mapped[int | None] = mapped_column(Integer, nullable=True)

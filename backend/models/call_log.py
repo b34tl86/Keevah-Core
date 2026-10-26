@@ -54,6 +54,8 @@ class CallLog(Base):
     voicemail_message: Mapped[str | None] = mapped_column(EncryptedText)
     # When staff rang the caller back about a voicemail; null while the message is still waiting.
     returned_at: Mapped[datetime | None]
+    # A call placed from the settings page to try the set-up; never counted in usage, messages or the board.
+    is_test: Mapped[bool] = mapped_column(default=False)
     # Why the call ended, as the telephony service saw it (caller_hangup, end_call, connect_failed, ...).
     end_reason: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

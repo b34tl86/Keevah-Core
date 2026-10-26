@@ -11,7 +11,9 @@ export type LoginResult =
 export const signInOptionsQuery = () =>
   queryOptions({
     queryKey: ["auth", "options"] as const,
-    queryFn: ({ signal }) => api.get<{ password_reset: boolean }>("/auth/options", undefined, signal),
+    // invites: the email server and the public address are both set, so the user dialog can offer them.
+    queryFn: ({ signal }) =>
+      api.get<{ password_reset: boolean; invites?: boolean }>("/auth/options", undefined, signal),
     staleTime: 5 * 60_000,
   });
 
@@ -27,4 +29,9 @@ export const signInApi = {
   requestPasswordReset: (email: string) => api.post<{ message: string }>("/auth/password-reset/request", { email }),
   confirmPasswordReset: (body: { email: string; code: string; new_password: string }) =>
     api.post<{ message: string }>("/auth/password-reset/confirm", body),
+  /**
+   * The Set your password page. 204: done, sign in. 400: the link has expired or was used (every unusable link
+   * gets that answer). 422: the password doesn't meet the rules, and the link still works.
+   */
+  acceptInvite: (body: { token: string; password: string }) => api.post<void>("/auth/invite/accept", body),
 };

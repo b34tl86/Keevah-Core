@@ -1,8 +1,9 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import { MailCheckIcon } from "lucide-react";
-import { useFormState, type UseFormReturn } from "react-hook-form";
+import { useFormState, useWatch, type UseFormReturn } from "react-hook-form";
 import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -35,7 +36,7 @@ export function NotificationsSection({
     <SettingsSection
       id="notifications"
       title="Email notifications"
-      description="When a call ends, email its summary, action items and transcript. The email server itself is set up once, by a super admin, in Settings."
+      description="When a call ends, email its summary, action items and any message taken. The email server itself is set up once, by a super admin, in Settings."
     >
       <FieldGroup>
         <Field data-invalid={!!errors.notification_email}>
@@ -70,6 +71,8 @@ export function NotificationsSection({
           </FieldDescription>
         </Field>
 
+        <TranscriptField form={form} />
+
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button
@@ -99,5 +102,30 @@ export function NotificationsSection({
         </div>
       </FieldGroup>
     </SettingsSection>
+  );
+}
+
+/** Off unless chosen: a transcript can carry a caller's personal details into a shared inbox. */
+function TranscriptField({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "email_include_transcript" }) ?? false;
+  return (
+    <Field orientation="horizontal" className="items-start gap-3">
+      <Checkbox
+        id="email-transcript"
+        className="mt-0.5"
+        checked={on}
+        aria-describedby="email-transcript-description"
+        onCheckedChange={(checked) => form.setValue("email_include_transcript", checked === true, { shouldDirty: true })}
+      />
+      <div className="grid gap-1">
+        <FieldLabel htmlFor="email-transcript" className="cursor-pointer">
+          Include the transcript in summary emails
+        </FieldLabel>
+        <FieldDescription id="email-transcript-description">
+          Off unless you need it: a transcript can hold callers&apos; personal details. The whole conversation is
+          always in Call logs.
+        </FieldDescription>
+      </div>
+    </Field>
   );
 }

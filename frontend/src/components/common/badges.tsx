@@ -34,9 +34,41 @@ export function DispositionBadge({ value }: { value: Disposition }) {
   return <ToneBadge tone={d.tone}>{d.label}</ToneBadge>;
 }
 
+/** A test call placed from Setup: a plain word in a neutral pill, since a test is neither good nor bad. */
+export function TestBadge() {
+  return <ToneBadge tone="neutral">Test</ToneBadge>;
+}
+
 export function RoleBadge({ role }: { role: Role }) {
   const r = ROLES[role];
   return <ToneBadge tone={r.tone}>{r.label}</ToneBadge>;
+}
+
+export type StateTone = "success" | "warning" | "danger" | "progress" | "neutral";
+
+const STATE_DOT: Record<StateTone, string> = {
+  success: "bg-tone-success-fg",
+  warning: "bg-tone-warning-fg",
+  danger: "bg-tone-danger-fg",
+  progress: "bg-tone-info-fg",
+  neutral: "border border-muted-foreground",
+};
+const STATE_WORD: Record<StateTone, string> = {
+  success: "text-tone-success-fg",
+  warning: "text-tone-warning-fg",
+  danger: "text-tone-danger-fg",
+  progress: "text-foreground",
+  neutral: "text-muted-foreground",
+};
+
+/** A state as a still dot plus a plain word ("● Down", "● Resolved"); a neutral state gets a hollow dot. */
+export function StateWord({ tone, children, className }: { tone: StateTone; children: ReactNode; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 font-semibold", STATE_WORD[tone], className)}>
+      <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", STATE_DOT[tone])} />
+      {children}
+    </span>
+  );
 }
 
 /** Active / inactive with a dot and text, never colour alone. */

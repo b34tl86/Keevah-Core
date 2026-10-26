@@ -1,3 +1,6 @@
+import hashlib
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
@@ -8,6 +11,12 @@ from backend.services.live_calls import registry
 
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
 UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
+
+
+@pytest.fixture(autouse=True)
+def _hashing_fake_floor(monkeypatch):
+    """The floor these tests' bag-of-words vectors were written against (the real one is measured on Gemini's)."""
+    monkeypatch.setattr(settings, "knowledge_relevance_floor", 0.35)
 
 
 @pytest.fixture(autouse=True)
@@ -105,6 +114,7 @@ def test_live_update_tracked_until_ingest(client, tenant):
 def test_ingest_triggers_email_notification_job(client, tenant, monkeypatch):
     import uuid
     from unittest.mock import MagicMock
+
     from backend.routers import internal as internal_router
 
     mock_job = MagicMock()
@@ -130,3 +140,161 @@ def test_live_ended_status_clears_the_call(client, tenant):
                        headers=SECRET)
     assert resp.status_code == 202
     assert registry.active(tenant.id) == []
+
+
+def _vec(text):
+    v = [0.0] * 64
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        v[int(hashlib.md5(word.encode()).hexdigest(), 16) % 64] += 1.0
+    return v
+
+
+async def _fake_embedder(texts):
+    return [_vec(t) for t in texts]
+
+
+def _note(db, tenant, text):
+    import asyncio
+
+    from backend.models import KnowledgeSource
+    from backend.services.knowledge.index import index_source
+
+    source = KnowledgeSource(tenant_id=tenant.id, kind="note", title="Note", note_text=text, status="reading")
+    db.add(source)
+    db.commit()
+    asyncio.run(index_source(db, source.id, _fake_embedder))
+    return source
+
+
+def test_config_reports_has_knowledge(client, db, tenant):
+    from backend.models import KnowledgeSource
+
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["has_knowledge"] is False
+    db.add(KnowledgeSource(tenant_id=tenant.id, kind="link", title="Site", url="http://a.example", status="reading"))
+    db.commit()
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["has_knowledge"] is False
+    _note(db, tenant, "We open at nine.")
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["has_knowledge"] is True
+
+
+def test_internal_search_is_scoped_and_guarded(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+    from tests.conftest import make_tenant
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
+    other = make_tenant(db, name="Other", subdomain="other")
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    _note(db, other, "The X-200 secret other price list.")
+    url = f"/internal/knowledge/{tenant.id}/search"
+    assert client.get(url, params={"q": "X-200 stainless steel"}).status_code == 403
+    body = client.get(url, params={"q": "X-200 stainless steel"}, headers=SECRET).json()
+    assert [p["text"] for p in body["passages"]] == ["The X-200 comes in stainless steel."]
+    assert set(body["passages"][0]) == {"text", "source", "locator", "kind"}
+    assert body["passages"][0]["source"] == "Note" and body["passages"][0]["kind"] == "note"
+    assert client.get(url, params={"q": "   "}, headers=SECRET).json() == {"passages": []}
+    assert client.get("/internal/knowledge/99999/search", params={"q": "x"}, headers=SECRET).status_code == 404
+    tenant.is_active = False
+    db.commit()
+    assert client.get(url, params={"q": "x"}, headers=SECRET).status_code == 404
+
+
+def test_ingest_accepts_unanswered_questions_in_the_payload(client, tenant):
+    resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET,
+                       json=_ingest_payload(unanswered_questions=["a"] * 21))
+    assert resp.status_code == 422
+
+
+def test_internal_search_gives_up_on_a_slow_embedder_and_holds_no_connection(client, db, tenant, engine, monkeypatch):
+    import asyncio
+    import time
+
+    from sqlalchemy import event
+
+    from backend.services.knowledge import providers
+
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    tenant_id = tenant.id
+    db.close()  # the test's own session must not be the one holding a connection
+    out = {"n": 0}
+    event.listen(engine, "checkout", lambda *a: out.__setitem__("n", out["n"] + 1))
+    event.listen(engine, "checkin", lambda *a: out.__setitem__("n", out["n"] - 1))
+    held = []
+
+    async def slow(texts):
+        held.append(out["n"])
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: slow)
+    started = time.monotonic()
+    resp = client.get(f"/internal/knowledge/{tenant_id}/search", params={"q": "X-200"}, headers=SECRET)
+    assert resp.status_code == 503 and resp.json() == {"detail": "Knowledge search timed out"}
+    assert time.monotonic() - started < 4
+    assert held and held[0] == 0  # no pooled connection was checked out while the embedder ran
+
+
+def test_internal_search_caps_passage_size(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
+    _note(db, tenant, "stainless steel " + "x" * 5000)  # one 5,016-character chunk
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "stainless steel"}, headers=SECRET).json()
+    assert len(body["passages"][0]["text"]) == 4000
+
+
+def test_a_full_size_passage_reaches_the_call_whole(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
+    text = ("stainless steel " * 188)[:3000]  # 375 words: a 400-word chunk of prose runs to about this
+    _note(db, tenant, text)
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "stainless steel"}, headers=SECRET).json()
+    assert len(text) == 3000 and body["passages"][0]["text"] == text
+
+
+
+# ---- final fix pass B ----------------------------------------------------
+
+
+def test_internal_search_scans_off_the_event_loop(client, db, tenant, monkeypatch):
+    import asyncio
+
+    from backend.services.knowledge import index, providers
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: _fake_embedder)
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    seen = []
+    original = index.search_with_vector
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            seen.append("on the loop")
+        except RuntimeError:
+            seen.append("in a thread")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(index, "search_with_vector", spy)
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": "X-200 stainless steel"},
+                      headers=SECRET).json()
+    assert seen == ["in a thread"]
+    assert [p["text"] for p in body["passages"]] == ["The X-200 comes in stainless steel."]
+
+
+def test_a_calls_question_is_embedded_as_a_question(client, db, tenant, monkeypatch):
+    from backend.services.knowledge import providers
+
+    asked = []
+
+    async def question_embedder(texts):
+        asked.extend(texts)
+        return await _fake_embedder(texts)
+
+    def no_document_embedder():
+        raise AssertionError("a call's lookup must not embed with the document embedder")
+
+    monkeypatch.setattr(providers, "question_embedder", lambda: question_embedder)
+    monkeypatch.setattr(providers, "document_embedder", no_document_embedder)
+    _note(db, tenant, "The X-200 comes in stainless steel.")
+    body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": " X-200 stainless steel "},
+                      headers=SECRET).json()
+    assert asked == ["X-200 stainless steel"] and len(body["passages"]) == 1

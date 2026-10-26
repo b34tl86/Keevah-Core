@@ -19,9 +19,11 @@ _CODE_PURPOSES = {
 _FOOTER = "If this wasn't you, ignore this email and tell your administrator."
 
 
-def _send(config: SmtpConfig, to: str, subject: str, lines: list[str]) -> bool:
+def _send(config: SmtpConfig, to: str, subject: str, lines: list[str], *, link: str | None = None) -> bool:
+    """One paragraph per line. The line that is exactly `link` is a clickable link in the HTML part."""
     text = "\n\n".join(lines)
-    body = "".join(f"<p>{html.escape(line)}</p>" for line in lines)
+    body = "".join(f"<p><a href=\"{html.escape(line)}\">{html.escape(line)}</a></p>" if line == link
+                   else f"<p>{html.escape(line)}</p>" for line in lines)
     ok, detail = email_service.send_email_sync(config, to, subject, text, f"<div style=\"font-family:sans-serif\">{body}</div>")
     if not ok:
         log.warning("Account email to a user failed: %s", detail)
@@ -31,6 +33,20 @@ def _send(config: SmtpConfig, to: str, subject: str, lines: list[str]) -> bool:
 def send_code(config: SmtpConfig, to: str, purpose: str, code: str) -> bool:
     subject, intro = _CODE_PURPOSES[purpose]
     return _send(config, to, subject, [intro, f"Your code: {code}", "It works for 15 minutes.", _FOOTER])
+
+
+INVITE_SUBJECT = "You're invited to Keevah"
+
+
+def send_invite(config: SmtpConfig, to: str, link: str, organisation: str | None) -> bool:
+    """The link to choose a password. Its token sits after "#", so opening it never puts it in a server's logs."""
+    where = f"{organisation} on Keevah" if organisation else "Keevah"
+    return _send(config, to, INVITE_SUBJECT, [
+        f"You've been invited to join {where}. Choose a password to set up your account:",
+        link,
+        "The link works once, for 72 hours. If it has expired, ask your administrator to send a new one.",
+        "If you weren't expecting this, you can ignore this email.",
+    ], link=link)
 
 
 def send_notice(config: SmtpConfig, to: str, subject: str, message: str) -> bool:

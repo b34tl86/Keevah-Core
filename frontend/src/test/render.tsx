@@ -41,6 +41,7 @@ export function makeCallLog(overrides: Partial<CallLog> = {}): CallLog {
     transferred_to_extension: null,
     transfer_warm: false,
     returned_at: null,
+    is_test: false,
     created_at: "2026-10-23T10:05:20",
     ...overrides,
   };
@@ -73,6 +74,7 @@ export function makeUser(overrides: Partial<User> = {}): User {
     two_step_enabled: false,
     created_at: "2026-10-01T09:00:00",
     last_login_at: "2026-10-22T08:30:00",
+    invite_status: null,
     ...overrides,
   };
 }
@@ -88,6 +90,7 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     ai_persona_prompt: "You are the receptionist for Acme Corp.",
     ai_voice: "Aoede",
     receptionist_name: null,
+    ai_notice_template: null,
     time_zone: "UTC",
     opening_hours: null,
     retention_days: null,
@@ -100,6 +103,10 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     department_extensions: { billing: "1001", support: "1002" },
     notification_email: null,
     email_trigger: "all",
+    email_include_transcript: false,
+    // Wired to Keevah's Asterisk, as a set-up organisation is.
+    asterisk_trunk: "acme-pbx",
+    asterisk_context: "from-acme",
     is_active: true,
     show_server_status: false,
     created_at: "2026-09-01T09:00:00",
@@ -109,11 +116,19 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
 
 export function renderRoutes(
   routes: RouteObject[],
-  { path = "/", me = makeMe() }: { path?: string; me?: Me | null } = {},
+  {
+    path = "/",
+    me = makeMe(),
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+    }),
+  }: {
+    path?: string;
+    me?: Me | null;
+    /** The app's own createQueryClient() when a test depends on its defaults (a 30 s staleTime). */
+    queryClient?: QueryClient;
+  } = {},
 ) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
-  });
   queryClient.setQueryData(ME_KEY, me);
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const utils = render(

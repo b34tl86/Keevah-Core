@@ -1,10 +1,14 @@
 import { makeTenant } from "@/test/render";
 import {
   buildPayload,
+  isNoticeProblem,
   makeSchema,
+  noticeLength,
   normaliseDepartmentName,
   resolveServerErrors,
+  suggestedWiring,
   valuesFrom,
+  wiringClashField,
   type SettingsValues,
 } from "./settings-form";
 
@@ -46,6 +50,7 @@ describe("buildPayload", () => {
         ],
       }),
       false,
+      makeTenant(),
     );
     expect(body).toEqual({
       pbx_host: "10.0.0.9",
@@ -65,17 +70,84 @@ describe("buildPayload", () => {
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
+      email_include_transcript: false,
       department_extensions: { sales_team: "1003" },
     });
   });
 
   it("adds the password only when one was typed, and the org fields only for super admins", () => {
-    expect(buildPayload(values({ ami_password: "pw" }), false)).toMatchObject({ ami_password: "pw" });
-    expect(buildPayload(values({ is_active: false }), true)).toMatchObject({
+    expect(buildPayload(values({ ami_password: "pw" }), false, makeTenant())).toMatchObject({ ami_password: "pw" });
+    expect(buildPayload(values({ is_active: false }), true, makeTenant())).toMatchObject({
       name: "Acme Corp",
       subdomain: "acme",
       is_active: false,
     });
+  });
+
+  it("sends the notice wording only when it changed, with empty as the standard wording", () => {
+    const saved = makeTenant({ ai_notice_template: "Acme's AI line. Calls are recorded." });
+    const from = (template: string) => buildPayload({ ...valuesFrom(saved), ai_notice_template: template }, false, saved);
+    // A wording that no longer fits (say, after a rename) must not block saving everything else.
+    expect(from("Acme's AI line. Calls are recorded.")).not.toHaveProperty("ai_notice_template");
+    expect(from("  Acme's AI line. Calls are recorded. ")).not.toHaveProperty("ai_notice_template");
+    expect(from("  ")).toMatchObject({ ai_notice_template: null });
+    expect(from(" New AI words, recorded. ")).toMatchObject({ ai_notice_template: "New AI words, recorded." });
+    expect(buildPayload(values({ ai_notice_template: "" }), false, makeTenant())).not.toHaveProperty("ai_notice_template");
+  });
+
+  it("sends the wiring for super admins only, with blank as none", () => {
+    const changed = values({ asterisk_trunk: " globex-pbx ", asterisk_context: "" });
+    expect(buildPayload(changed, true, makeTenant())).toMatchObject({ asterisk_trunk: "globex-pbx", asterisk_context: null });
+    expect(buildPayload(changed, false, makeTenant())).not.toHaveProperty("asterisk_trunk");
+    expect(buildPayload(changed, false, makeTenant())).not.toHaveProperty("asterisk_context");
+  });
+
+  it("sends a wiring name only when it changed, so a save for another reason never touches it", () => {
+    const wired = buildPayload(values({ asterisk_trunk: " acme-pbx " }), true, makeTenant());
+    expect(wired).not.toHaveProperty("asterisk_trunk");
+    expect(wired).not.toHaveProperty("asterisk_context");
+
+    const unwired = makeTenant({ asterisk_trunk: null, asterisk_context: null });
+    const blank = buildPayload({ ...valuesFrom(unwired), receptionist_name: "Sarah" }, true, unwired);
+    expect(blank).not.toHaveProperty("asterisk_trunk");
+    expect(blank).not.toHaveProperty("asterisk_context");
+  });
+});
+
+describe("the AI notice", () => {
+  it("is counted as the API counts it: names filled in, a receptionist name at 40, spaces collapsed", () => {
+    expect(noticeLength("{organisation}", "Acme Corp")).toBe(9);
+    expect(noticeLength("{receptionist_name}", "Acme Corp")).toBe(40);
+    expect(noticeLength("  Hi   {organisation}\tAI ", "Acme")).toBe("Hi Acme AI".length);
+    expect(noticeLength("{company} AI", "Acme")).toBe("{company} AI".length);
+    expect(noticeLength("Café 👋 AI", "x")).toBe(9); // characters, not UTF-16 units
+  });
+
+  it("knows the API's reasons for refusing a wording", () => {
+    for (const message of [
+      "The notice must fit on one line.",
+      "The notice can be up to 240 characters.",
+      "Only {receptionist_name} and {organisation} can be filled in.",
+      "The notice must say the caller is speaking with an AI.",
+      "The notice must say the call is transcribed or recorded.",
+    ]) {
+      expect(isNoticeProblem(message)).toBe(true);
+    }
+    expect(isNoticeProblem("pbx_port cannot be null")).toBe(false);
+  });
+});
+
+describe("phone system wiring", () => {
+  it("suggests names from the subdomain, when they fit", () => {
+    expect(suggestedWiring("acme")).toEqual({ asterisk_trunk: "acme-pbx", asterisk_context: "from-acme" });
+    const long = "a".repeat(63);
+    expect(suggestedWiring(long)).toEqual({ asterisk_trunk: "", asterisk_context: "" });
+  });
+
+  it("knows which field a clash is about", () => {
+    expect(wiringClashField("Another organisation already uses this trunk.")).toBe("asterisk_trunk");
+    expect(wiringClashField("Another organisation already uses this route.")).toBe("asterisk_context");
+    expect(wiringClashField("Subdomain already in use")).toBeNull();
   });
 });
 

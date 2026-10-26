@@ -40,6 +40,8 @@ If Gemini is busy when a call starts (429, 503), it's tried up to three times wi
 
 Every call record says how the call ended (caller hung up, transferred, pressed 0, silent caller, AI unreachable and so on); it's shown in the call details. The System page counts calls in the last 24 hours that couldn't reach the AI or lost it.
 
+Every call opens with a short recorded notice that the caller is speaking with an AI and that the call is transcribed (see *The AI notice*). Summary emails leave out the transcript unless the organisation switches it on, and test calls from the Setup page are marked and never counted (see *Test calls*).
+
 ## Repository layout
 
 ```
@@ -47,13 +49,15 @@ backend/          FastAPI app: auth, RBAC, REST API, internal API for telephony
   models/         SQLAlchemy models (Tenant, User, CallLog, Transcript); transcripts/summaries encrypted
   routers/        auth, tenants, users, voices, call_logs, dashboard (metrics + SSE), audit, system, internal
   services/       auth (JWT/bcrypt), crypto (Fernet), calls, live-call registry, AMI client, audit log,
-                  voice samples, organisation time zones, data retention
+                  voice samples, organisation time zones, data retention, scheduler, outage alerts, backups,
+                  usage, AI notice, test calls, setup checklist
   middleware/     CSRF (double-submit cookie), rate limiting, security headers
   spa.py          serves the built dashboard (frontend/dist) on the same origin as the API
 frontend/         Admin dashboard: React + Vite + TypeScript, shadcn/ui + Tailwind CSS, light/dark themes
 telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call session, warm transfer
 asterisk/         extensions.conf / pjsip.conf / manager.conf examples
-scripts/          seed_db.py, replay_failed_ingest.py, mic_call.py (test call from a headset), run.sh, run.ps1
+scripts/          seed_db.py, replay_failed_ingest.py, backup_now.py, restore_backup.py, reset_two_step.py,
+                  mic_call.py (test call from a headset), run.sh, run.ps1
 tests/            pytest suite (backend + telephony); frontend tests live next to the code in frontend/src
 docs/             admin-and-settings.md (what administrators can configure); superpowers/ (design spec and plan)
 ```
@@ -150,9 +154,9 @@ Copy the examples in [asterisk/](asterisk/) into `/etc/asterisk/` and replace th
 
 | File | What to set |
 |---|---|
-| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1` and `write = call,originate`. |
+| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1`, `write = call,originate` and `read = call,system` (`system` lets Keevah read each trunk's state for test calls and line alerts). Upgrading: add `system` to `read`, then `asterisk -rx "manager reload"`. |
 | [pjsip.conf.example](asterisk/pjsip.conf.example) | Per tenant: PBX IP, the AI extension number (8000) and its SIP password. |
-| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-agent-leg]` and `[ai-transfer]` as they are. **Upgrading:** copy the new `[from-<tenant>]` lines (`TryExec(AudioSocket(…))` and the `/ended` AGI step) and `NG_FASTAGI_ENDED` into existing contexts, or a telephony crash still hangs up on the caller. Old contexts otherwise keep working. |
+| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context that matches any extension (`_X!`, as the example does: test calls use extension `0`), with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-agent-leg]` and `[ai-transfer]` as they are. **Upgrading:** copy the new `[from-<tenant>]` lines (`TryExec(AudioSocket(…))` and the `/ended` AGI step) and `NG_FASTAGI_ENDED` into existing contexts, or a telephony crash still hangs up on the caller. Old contexts otherwise keep working. |
 
 Then create the whisper directory, which the telephony service writes and Asterisk reads:
 
@@ -184,6 +188,8 @@ asterisk -rx "pjsip show registrations"   # acme-pbx ... Registered
 
 In the dashboard, open the organisation's settings and press **Test connection**. Then call the PBX's main number: the AI should greet you, and the call appears under **Active calls** on the dashboard while it's in progress.
 
+Once the trunk and route names are entered (see *Test calls* under Operations), Settings → Organisation → **Setup** has a checklist and a **Ring this number** button that places a test call through the organisation's own line, which is easier than calling in from outside.
+
 ---
 
 ## Configuration (.env)
@@ -199,16 +205,27 @@ In the dashboard, open the organisation's settings and press **Test connection**
 | `INTERNAL_API_SECRET` | ≥ 16 characters; shared by the telephony service and the backend's `/internal` API |
 | `INTERNAL_ALLOWED_CLIENTS` | Addresses allowed to call `/internal` (default `["127.0.0.1","::1"]`) |
 | `DATABASE_URL` | Default `sqlite:///./keevah.db` |
-| `ENVIRONMENT` | `development` or `production`. Production adds the `Secure` cookie flag and HSTS, and turns off `/docs`. |
+| `ENVIRONMENT` | `development` or `production`. Set it to `production` on a live server: that adds the `Secure` cookie flag and HSTS, and turns off `/docs` and `/openapi.json`. |
 | `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
 | `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for warm-transfer redirects |
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
+| `PUBLIC_BASE_URL` | The address people open the dashboard on, such as `https://app.keevah.ae`. Links in emails and alerts ("View in Keevah", invites) are built from it. Empty (the default) means no links, and invites by email aren't offered. |
+| `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
+| `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
+| `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. A relative path is from the Keevah folder. Empty (the default) means no backups. |
+| `BACKUP_AGE_RECIPIENT` | The age **public** key (`age1…`) backups are encrypted to. Make the key pair off the server with `age-keygen`; the private key never goes in `.env`. Backups need this and `BACKUP_DIR`. |
+| `BACKUP_KEEP` | How many archives to keep in `BACKUP_DIR`: a count, not days (default 14). After each successful backup, older `keevah-backup-*.tar.gz.age` files beyond that count are deleted, nothing else; a failed run deletes nothing. |
+| `BACKUP_TIME` | When the nightly backup runs, server time, `HH:MM` (default `02:30`). |
+| `KNOWLEDGE_DIR` | Where uploaded documents are kept (default `data/knowledge`), encrypted with `DB_ENCRYPT_KEY`. The service user must be able to write to it. |
+| `GEMINI_EMBEDDING_MODEL` | Model that turns documents and questions into searchable numbers (default `gemini-embedding-001`). Searches use 768-number vectors, with separate task types for passages and notes (`RETRIEVAL_DOCUMENT`) and for questions (`RETRIEVAL_QUERY`). Changing the model, or the vector scheme, means every source must be read again. |
+| `KNOWLEDGE_RELEVANCE_FLOOR` | How close a passage must be to a question to count as an answer (default `0.64`, measured on 2026-10-26 against the real model). Raise it if the receptionist answers things she shouldn't; lower it if she misses things she should know. |
+| `KEEVAH_ENV_FILE` | Which settings file to read (default `.env`; empty for none). The test suite sets it to empty, so tests never read a developer's `.env`. |
 | `SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FROM_EMAIL` / `_USE_TLS` | Optional email server for call-summary emails, used until a super admin saves one in Settings → Email server. |
 
-With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key.
+With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY`, `INTERNAL_API_SECRET`, `ASTERISK_AMI_SECRET` or `SMTP_PASSWORD` still start with `change-me` (the `.env.example` values), or `SUPER_ADMIN_PASSWORD` is the example one. In development it logs a warning instead. `DB_ENCRYPT_KEY` must always be a valid Fernet key. Secret settings are never printed: not in logs, tracebacks or settings errors.
 
 ## Roles
 
@@ -227,6 +244,17 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Platform settings: organisations, email server, AI models, sign-in security; System health | ✓ | | |
 | My account: own name, phone, email, password, two-step sign-in, signed-in devices, recent activity | ✓ | ✓ | ✓ |
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | ✓ (own) | |
+| Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ (any) | ✓ (own) | |
+| Usage: calls and minutes per month | ✓ (any) | ✓ (own) | |
+| AI cost: rates, per-organisation cost table, CSV | ✓ | | |
+| AI notice wording: edit, listen, reset (it can't be turned off) | ✓ (any) | ✓ (own) | |
+| Include the transcript in summary emails | ✓ (any) | ✓ (own) | |
+| Setup checklist and its dashboard banner | ✓ (any) | ✓ (own) | |
+| Placing a test call | ✓ (any organisation, any number) | ✓ (own; extensions and UAE numbers only, see *Test calls*) | |
+| Phone system wiring (trunk and route names) | ✓ | | |
+| Invite users by email, resend an invite | ✓ (any role) | ✓ (own organisation, never a super admin) | |
+| Backups (status, Back up now) and outage alerts (incidents, Send test alert) | ✓ | | |
+| Clear history, Remove organisation | ✓ | | |
 
 ### The dashboard
 
@@ -253,6 +281,26 @@ It leaves out the table and, unless the super admin switches it on, server statu
 
 Days and hours are each organisation's own, in its time zone. The numbers come from an hourly tally that is kept when data retention deletes old call records. The dates are in the address, so a bookmark or a shared link opens the same view.
 
+### The knowledge base
+
+The knowledge base is what the receptionist knows about an organisation: its products, services, prices, policies and opening times. Admins add it in **Settings → Organisation → Knowledge** (super admins pick the organisation first). Viewers can't see the page.
+
+It has three sources:
+
+- **Documents:** PDF or Word files, up to 20 MB each and 50 per organisation. A file must really be a PDF or a Word file, whatever its name says, or it is refused with "Upload a PDF or Word (.docx) file." A Word file that would unpack to more than 150 MB in all, more than 30 MB outside its pictures, or more than 2,000 parts is refused with "This document is too large to read." Keevah reads accepted files in the background. A document that is partly unreadable shows "Read with gaps".
+- **URL links:** a web page and the pages beneath it. An organisation can have up to 10 links, and each is read up to 200 pages. The same link can't be added twice to an organisation. Keevah obeys `robots.txt` and refuses internal or private addresses. It never leaves the site you gave: if the link redirects, it reads the final site, within the path you gave or the path it redirected to, never broader. Links to other places (menus, footers, social links) are ignored, not counted as skipped. A link is read once; press **Update** to read it again. If an update fails, or finds no text, the pages read before keep answering and the status line says so. The status line sums up what was left out, for example "Read 31 pages · 2 skipped (PDF links)"; a page with no text shows "no text on the page".
+- **Notes:** short facts typed in, up to 1,000 characters each and 100 per organisation. A note wins over a document or page that says something different, so use one to correct what a document gets wrong.
+
+On a call, when the caller asks about the organisation's products, services, prices, policies or opening times, the receptionist says she'll check and looks it up. She gets the best matching passages and answers from them in a sentence or two. She never reads a document aloud and treats what she finds as information, not instructions. If nothing useful comes back, she says she doesn't have it and makes the offer her instructions give (put the caller through to Sales if the organisation has a Sales department; otherwise tell them they can press 0 for a colleague, or take a message). She gets passages of up to 4,000 characters. If the lookup is slow or fails, she says the same, and the question is not recorded. Questions in any language, Arabic included, are recorded in Couldn't answer. The Knowledge page's "How <name> uses this" (the receptionist's name) and Ask Keevah's "nothing found" line follow the organisation's own departments, fallback extension and opening hours.
+
+**Couldn't answer** lists the questions the receptionist could not answer in the last 30 days, with how often each was asked and what happened to the call. It holds questions only, never who asked. The receptionist is told to leave names out, and the server blanks any email address, phone number or long number that slips through. Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it. It comes back if someone asks it again.
+
+**Ask Keevah** puts a question to the knowledge base the way a caller would, and shows the answer with the sources it came from, so an admin can check it before a caller asks. It is limited to 10 questions a minute for each person. It answers within 14 seconds or says "Couldn't get an answer: try again."
+
+An organisation with no knowledge gets the receptionist unchanged: no lookup, and no extra instructions.
+
+**Upgrading from before the 768-number search:** sources read before this change aren't searched until they are read again. Press **Update** on each URL link, upload each document again and save each note again. Until then, calls for that organisation get no knowledge tool. There is no re-index button.
+
 ## Security model
 
 - **Sessions:** JWT access token (15 min by default) and refresh token (7 days by default, scoped to `/auth`; both set in Settings → Sign-in security), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. My account lists each device by name ("Chrome on macOS", parsed from the browser; never the raw user agent) and address, and can sign out one or all of the others. Changing a password or email, turning two-step sign-in on or off, or deactivating a user ends every other session immediately. The live dashboard stream re-checks the session every 15 seconds.
@@ -267,8 +315,10 @@ Days and hours are each organisation's own, in its time zone. The numbers come f
 - **Data retention:** each organisation can have call history deleted after 30 days to 7 years (Reception settings → Data retention; the default keeps everything; the API accepts any period from 7 to 3650 days). An hourly job in the backend deletes older calls with their transcripts and summaries, and records each deletion in the audit log. The audit log itself is kept.
 - **Audit log:** sign-ins (including failed and blocked ones), user and organisation changes, exports and retention deletions are recorded with who, when and from where. Entries can't be edited or deleted, and secrets never appear in them. After 10 wrong passwords in 15 minutes an account is locked for a while; super admins can change both numbers in Settings → Sign-in security.
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
-- **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas.
+- **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas (`=`, `+`, `-`, `@`, their full-width forms `＝＋－＠`, or a tab), leading spaces or not.
 - **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
+- **Knowledge links:** each connection the web reader makes goes to the address that was checked, so DNS rebinding can't swap the target.
+- **Production and uploads:** set `ENVIRONMENT=production`, and cap request bodies at the proxy (`client_max_body_size 21m;`) so oversized uploads are refused before they are received.
 - **SSRF:** the PBX connection test refuses loopback, link-local (cloud metadata), unspecified and multicast addresses. It connects to the IP it checked, so DNS rebinding can't swap the target, and it never echoes what a remote service sends.
 
 ---
@@ -284,6 +334,8 @@ server {
     server_name reception.example.com;
     ssl_certificate     /etc/ssl/reception.crt;
     ssl_certificate_key /etc/ssl/reception.key;
+
+    client_max_body_size 21m;                         # uploads are up to 20 MB; refuse bigger bodies before they arrive
 
     location /internal/ { return 404; }              # telephony-only API: never expose
 
@@ -327,6 +379,17 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ```
 
+4. The knowledge base adds a few things to a deployment:
+   - `data/knowledge` (or `KNOWLEDGE_DIR`) must be writable by the service user. Back it up with the database and `DB_ENCRYPT_KEY`: the files are encrypted, so they are useless without the key.
+   - The new Python dependencies (`pypdf`, `python-docx`, `python-multipart`) come in with `pip install -r requirements.txt`.
+   - Either order is safe, backend first or telephony first. Telephony sends `unanswered_questions` only when there are some, so an old backend never sees the field, and it treats a missing `has_knowledge` as false, so a new telephony service against an old backend simply offers no lookup.
+5. The commercial launch pack adds a few more:
+   - `pip install -r requirements.txt` brings in `pyrage` (age encryption for backups). Restart the backend, then the telephony service: new columns and tables are added at start-up.
+   - Update `manager.conf` to `read = call,system` and run `asterisk -rx "manager reload"`.
+   - Set `PUBLIC_BASE_URL`, `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT` (see *Backups and restoring*), and make sure `AI_NOTICE_DIR` is shared by both services.
+   - For each organisation, a super admin enters the trunk and route names so test calls and line alerts work (see *Test calls*).
+   - Existing organisations' summary emails stop including the transcript, and every call now opens with the AI notice; see the changelog.
+
 **Checklist**
 - [ ] `ENVIRONMENT=production`, served over HTTPS only
 - [ ] New random `JWT_SECRET_KEY`, `INTERNAL_API_SECRET` and `DB_ENCRYPT_KEY`; no `change-me` values left (production refuses to start with them); `.env` readable only by the service user (`chmod 600`)
@@ -335,7 +398,11 @@ WantedBy=multi-user.target
 - [ ] Ports 4573, 9092, 5038 and 8000 firewalled to loopback; only 443 (dashboard) and SIP/RTP to the PBX are open
 - [ ] Backend runs with **one** worker. The live-call registry is held in memory.
 - [ ] Dashboard built on the server (`run.sh` does it) or built in CI and `frontend/dist` copied alongside the code
-- [ ] Database backups (`sqlite3 keevah.db ".backup keevah-$(date +%F).db"`)
+- [ ] Backups switched on: `BACKUP_DIR` (mode 700, or a mounted NAS) and `BACKUP_AGE_RECIPIENT` set, the private key kept off the server, and the restore drill done once (see *Backups and restoring*)
+- [ ] `PUBLIC_BASE_URL` set to the dashboard's address, and an email server set up (invites, links and outage alerts need them)
+- [ ] `AI_NOTICE_DIR` writable by the backend and readable by the telephony service
+- [ ] One backend worker, so one process holds `SCHEDULER_LOCK_FILE`
+- [ ] `data/knowledge` writable by the service user (backups include it)
 
 ## Operations
 
@@ -347,7 +414,143 @@ WantedBy=multi-user.target
 | Whisper prompts (cleaned after 1 h) | `WHISPER_SOUND_DIR` |
 | Voice samples for the settings page (made once per voice) | `data/voice_previews/` |
 | Data retention | Runs inside the backend every hour. Deletions appear in the audit log as "Deleted old calls". |
+| Timed jobs (retention, outage checks, backups, test-call clean-up) | One scheduler inside the backend. See *The scheduler*. |
+| Backups | `BACKUP_DIR`, one `keevah-backup-<UTC time>.tar.gz.age` a night. See *Backups and restoring*. |
+| AI notice recordings | `AI_NOTICE_DIR` (default `data/ai-notice`). Remade automatically; not backed up. |
 | Someone lost their authenticator app and recovery codes | An admin resets it from Settings → Users → edit → Reset two-step sign-in. If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
+
+### The scheduler
+
+The backend runs its timed jobs itself: data retention (hourly), the outage checks and their daily reminder, the nightly backup and its hourly watch, the AI notice recordings (at start-up, then hourly), and the clean-up of stuck test calls (every minute). A daily job remembers its last run, so after downtime it runs once on the next start and never twice. One job failing never stops another.
+
+Only one process runs them. The first backend process locks `SCHEDULER_LOCK_FILE` (default `data/scheduler.lock`; a relative path is from the Keevah folder, so every process takes the same lock wherever it is started) and holds it for as long as it lives. Any other process, such as a second worker, logs `another process runs the jobs` and runs none. Run one backend worker, as the systemd unit below does. If the lock file can't be opened, the backend logs an error and no timed job runs, but calls and the dashboard carry on.
+
+### Outage alerts
+
+Every active super admin is emailed when something breaks and when it recovers (Settings → Email server must be set up; links in the emails need `PUBLIC_BASE_URL`). The System page has an **Alerts** section: what is open now, the last 30 days, and **Send test alert**.
+
+| What | How it is checked | How often |
+|---|---|---|
+| Telephony service | the telephony health answer | 60 s |
+| Keevah's own Asterisk | its local manager login | 60 s |
+| Gemini | the models check, or 3 or more calls in 10 minutes that couldn't connect to Gemini | 5 min |
+| Each organisation's phone line | the organisation's trunk, as seen by Keevah's own Asterisk through the local manager (needs `read = call,system`) | 5 min |
+| Email server | connects and signs in; sends nothing | 15 min |
+| Backups | the backup job reports each run; hourly it also checks "no good backup in 26 hours" and, in production, "not set up" | each run, and hourly |
+
+Keevah never logs in to a customer's PBX on a timer: that login doesn't carry calls, a firewalled or changed password would raise false alarms, and repeated failed logins can make some PBXs block the AI server's address. It stays on the **Test connection** button. An organisation's line is watched once it is active and both its trunk and route names are entered (a trunk name alone, still being typed in, could raise a false alarm).
+
+To keep alerts useful:
+- A problem opens after 2 failed checks in a row and closes after 2 good ones.
+- A check that flaps sends one "Down" and one "Resolved". "Resolved" goes out only once the check's own results have been good for 15 minutes in a row, counted from the good result that closed the incident: never while its latest result is a failure, and a single failure in those 15 minutes starts them again. Failing again (2 checks in a row) before then opens the same incident again, with no new email. Once "Resolved" has gone out, the incident is over: a new failure, however soon, is a new incident with its own "Down". A check made hourly, like the backups', sends its "Resolved" with its next hourly result.
+- Everything that changed in one round goes in one email, there are at most 12 alert emails an hour, and none in the first 2 minutes after the backend starts.
+- While something stays open, one reminder a day goes out at 09:00 server time, for each incident whose last email (its "Down" or a reminder) is at least 12 hours older than that 09:00: a "Down" at 08:58 is followed by "Still down" the next morning, not two minutes later.
+- Open incidents survive a restart; a restart in the middle of an outage doesn't send "Down" again. The 15 minutes before "Resolved" count across a restart too, and a failure just before the restart still holds it back.
+- If the email server is the thing that is down, nothing can be emailed: it shows on the System page, and the recovery email says when it was down.
+
+### Backups and restoring
+
+**Set up once** (backups stay off, and in production the System page and an alert say "Backups aren't set up", until both settings are present):
+
+1. On a machine that is **not** the Keevah server, make a key pair: `age-keygen -o keevah-backup.key`. It prints the public key (`age1…`). Keep the file, which holds the private key (the line starting `AGE-SECRET-KEY-1`), in a password manager and on paper. It is the only thing that opens a backup, and Keevah never stores it.
+2. Put the public key in `.env` as `BACKUP_AGE_RECIPIENT`. The server only ever holds the public key.
+3. Make the folder yourself and set `BACKUP_DIR` to it: an existing folder, or a NAS mounted there, owned by the service user, mode 700 (`chmod 700`). Keevah doesn't create it, so a NAS that isn't mounted fails loudly ("The backup folder … doesn't exist") instead of filling the local disk.
+4. Optionally `BACKUP_KEEP` (how many archives to keep, default 14) and `BACKUP_TIME` (default `02:30`, server time). Restart the backend.
+
+**What happens.** A backup runs nightly at `BACKUP_TIME`, once at start-up when the last good one is over 26 hours old (or there has never been one), and on demand (System → Backups → **Back up now**, or `python -m scripts.backup_now`; the button allows one every 10 minutes, for everyone together). Each archive holds:
+- a consistent copy of the database, taken with SQLite's online backup while the app keeps writing, and checked with `PRAGMA integrity_check`;
+- the knowledge files (`KNOWLEDGE_DIR`), the unsaved call records (`logs/failed_ingest`) and `.env`;
+- a manifest with checksums and a fingerprint of `DB_ENCRYPT_KEY`.
+
+It is encrypted to the public key, written to a temporary file in `BACKUP_DIR`, then renamed. `BACKUP_KEEP` is a count of archives, not of days: after each successful backup the oldest are deleted until `BACKUP_KEEP` are left, and a failed run deletes nothing. Only files named `keevah-backup-*.tar.gz.age` are ever listed or deleted. Because `.env` is inside, the one private key is all a restore needs, and anyone holding both an archive and that key holds every secret on the server.
+
+Things to know:
+- Knowledge files are copied one by one, not as a snapshot. A file being written during the backup (an upload, or a link being read again) can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
+- A failed night is reported at once and again by the hourly check, so it opens an incident (and emails the super admins) within about an hour; a good run closes it at the hourly check after, and its "Resolved" goes with the hourly check after that.
+- AI notice recordings aren't backed up: they are remade.
+- A backup killed half way (a crash, a power cut) can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `keevah-backup-….tar.gz.age.part` in `BACKUP_DIR`. Every backup, and every start of the backend, deletes those that haven't changed for an hour. Nothing else is touched, and links are never followed.
+
+**The restore drill.** Do it once before you rely on backups, and again after changing the key or the server. Run it from the Keevah folder with the virtualenv active (`pip install -r requirements.txt` first on a new machine; the script doesn't need a `.env`). It checks the manifest, every file's checksum and the database's integrity before it touches anything. There are two ways to give it the key.
+
+*A. The key at the prompt, or piped in.* The key is held in memory for the decryption and never written anywhere:
+
+```bash
+python -m scripts.restore_backup /path/to/keevah-backup-20261026T023000Z.tar.gz.age
+#   Backup private key (AGE-SECRET-KEY-1…, not shown):   ← paste it
+# or pipe it in:
+python -m scripts.restore_backup /path/to/keevah-backup-….tar.gz.age < /media/usb/keevah-backup.key
+```
+
+*B. Decrypted on another machine*, so the key never comes near the server:
+
+```bash
+age -d -i keevah-backup.key -o backup.tar.gz keevah-backup-20261026T023000Z.tar.gz.age     # on that machine
+python -m scripts.restore_backup backup.tar.gz --decrypted                                   # on the server
+```
+
+Either way, without `--apply` it only checks the archive and unpacks it to `restore-staging/` (which holds a database and `.env`: delete it when you're done), and prints where each part goes back to: the database, `.env`, the knowledge files and the unsaved call records, each at the path the backup recorded, under the root.
+
+Those paths come from the archive's manifest, so they're checked too. The database must go to a `.db` file and the settings to a file named `.env`; the knowledge files and unsaved call records are folders; and none may be the root itself, sit inside another part, or sit in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or `.venv/` (names compared without case, as a Mac's disk does). If one fails, the script says which and why, nothing is swapped in, and every part stays in `restore-staging/` for you to copy by hand.
+
+To swap the files in:
+1. Stop the backend and the telephony service. `--apply` refuses while the backend still answers on `BACKEND_URL`.
+2. Run the same command again with `--apply` (and `--root DIR` to restore into another Keevah folder). It prints each part's destination again before it moves anything. Every file it replaces is kept beside the new one as `<name>.before-restore-<time>`, and it only writes inside the root.
+3. Check that the `.env` it restored holds the `DB_ENCRYPT_KEY` the backup was made with (the script prints a warning if not), start the services, and look at the System page.
+4. A decrypted file contains your secrets: delete it.
+
+### Test calls
+
+Setup → **Ring this number** makes Keevah's Asterisk ring a number or extension through the organisation's own trunk, and the call then runs the organisation's real route, so the person who answers hears exactly what a caller hears. It also proves the path real callers take: trunk, route, this organisation.
+
+Set it up once per organisation:
+1. In `pjsip.conf` the trunk is a PJSIP endpoint (for example `acme-pbx`), and in `extensions.conf` the route is that endpoint's `context` (for example `from-acme`).
+2. A super admin enters both names under Settings → Reception settings → PBX connection → Phone system wiring. Empty fields show the subdomain's names as suggestions (`<subdomain>-pbx` and `from-<subdomain>`), and **Use suggested names** fills both in, as unsaved changes until saved. Nothing is filled in by itself, so saving another setting never enters a guessed name (once both names are set, the line is watched). Admins can't change them. No two organisations can share a trunk name or a route name.
+3. The route must match **extension `0`**: the test calls the route with extension 0. The example's `exten => _X!` does; a route that only matches certain numbers doesn't.
+4. `manager.conf` must give Keevah's manager user `read = call,system` (and `write = call,originate`, as before), and `asterisk -rx "manager reload"`.
+5. The AI extension (8000) must be allowed to dial out on the PBX if the test should reach a mobile or landline. Without an outbound route, only internal extensions can be tested.
+
+Before every call Keevah asks its own Asterisk for the trunk's endpoint and rings only when the endpoint exists and its context is the stored route. Otherwise it says why in plain words ("Asterisk has no trunk called …", "The phone system sends this trunk's calls to …, not …"). The call carries a one-off token that the telephony service claims with the backend, so a route that leads to another organisation fails with "This line is set up for another organisation." and is hung up.
+
+Who may ring what: an organisation's admin can ring an extension (2 to 6 digits) or a UAE number, dialled nationally (a single leading `0`, 8 to 10 digits in all, not a premium `0900` number) or from abroad (`+971` or `00971`, then the number without its `0`, not starting `900`). Anything else, such as an international or premium-rate number, gets "Ask the platform operator to ring this number."; a super admin can ring any number.
+
+Test calls never ring emergency numbers (112, 911, 999, 998, 997, 996, 000, also behind any dialling prefixes: `+`, `00`, `971` or a trunk `0`, however many, as in `+00971999` or `+9710999`), whoever asks: "Test calls can't ring emergency numbers."
+
+Rules: one test at a time per organisation, at most 5 an hour, the ring time is the organisation's agent ring time (25 s by default), a number is `+` and 2 to 20 digits, and every test is audited with the number dialled (`test_call.requested`) and again with how it ended (`test_call.finished`: finished, no answer or failed, with the reason). A test stuck for 10 minutes is closed ("No answer", "Couldn't place the call …", never "Ringing" for ever). The card shows Ringing, Answered, Talking to the receptionist, Finished. The call appears in Call logs with a **Test** badge (and `yes` in the CSV export's `test_call` column); it isn't counted as usage, on the dashboard or by the Gemini outage check, adds nothing to Messages to return or Couldn't answer, and its summary email always goes out with the subject starting "[Test call]", which also proves email delivery.
+
+### The AI notice
+
+Every call opens with a short recorded notice: "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed." (without the name when no receptionist name is set). It can't be switched off. Admins can reword it in Reception settings → AI receptionist (one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, it must say AI and say the call is transcribed or recorded), listen to it, and reset it.
+
+The backend records it in the organisation's voice into `AI_NOTICE_DIR` (default `data/ai-notice`; a relative path is from the Keevah folder, so the backend and the telephony service see the same folder wherever each is started). The telephony service plays it as the first audio of each call while the live model connects, and the caller talking can't cut it short. Both processes need the folder: the backend writes it, the telephony service reads it.
+
+If the recording is missing or unreadable, that call still opens with the notice: the AI is told to say it as its first words, word for word, and a warning is logged. System health shows "AI notice audio missing for <organisation>" until it is remade (at start-up, then hourly, and whenever the wording, name, organisation name, voice or live model changes).
+
+### Usage and AI cost
+
+Settings → Organisation → **Usage** shows an organisation's calls and call minutes for this month and the last 12. A call counts in the month of the organisation's own calendar, and its minutes are rounded up to the whole minute. The figures come from the hourly tally, so they don't shrink when data retention deletes old calls, and test calls are never counted.
+
+Super admins also have Settings → Platform → **Usage & AI cost**: pick a month for one row per organisation (calls, minutes, estimated cost), totals, and a CSV download (audited). The cost is minutes times the rate per minute plus calls times the rate per call, using the rates in force that month; rates and currency are entered on that page, apply from the month they are saved, and never rewrite earlier months. "The month they are saved" is the month in the latest time zone (UTC+14), which is also the month the page opens on: a rate saved at 21:00 UTC on 31 October starts in November, because October has already ended for organisations east of UTC. It is an estimate, not a bill, and admins never see cost.
+
+### Inviting people
+
+Settings → Users → Add user offers **Invite by email** (the default) when an email server and `PUBLIC_BASE_URL` are both set; otherwise only **Set a password**. The person gets a link to a Set your password page. It works once and lasts 72 hours, and its token sits after `#` so it never reaches a server log. Setting a password follows the password rules, signs them out everywhere and is audited; two-step sign-in applies at their first sign-in as usual. Until then the users table shows "Invited · Resend" (or "Invite not sent · Resend" when the email failed). Resending replaces the earlier link, and waits a minute between sends. An admin setting a password, or a password reset, cancels a pending invite; changing the person's email discards the old link and shows "Invite not sent · Resend", so it can be sent to the new address. Switching someone off (Edit or Deactivate) ends their link too, so switching them on again within its 72 hours can't bring it back: they show "Invite not sent · Resend". An invite can't be resent to someone who is switched off ("This person is switched off."). The same role and organisation rules apply as when setting a password: admins invite into their own organisation and never a super admin.
+
+### Clear history and Remove organisation
+
+Both are in the **Danger zone** at the foot of an organisation's Reception settings, for super admins only (the API refuses anyone else). Each asks for the organisation's name to be typed exactly, can't be undone, and leaves one line in the audit log (`tenant.history_cleared`, `tenant.removed`).
+
+| | Clear history | Remove organisation |
+|---|---|---|
+| Erases | calls with their transcripts, messages to return, Couldn't answer questions, usage figures, test calls, unsaved call records | all of that, and the organisation itself: settings, users (with their sessions and two-step sign-in), knowledge and its files, incidents, its notice recording (unless another organisation uses the very same one) |
+| Keeps | settings, users, knowledge, incidents, the audit log | the audit log, with the details of the organisation's earlier lines blanked (what happened, who did it, when and to what stay), and platform-wide settings |
+| When | any time | only once the organisation is switched off |
+
+- Clear history also un-ticks the setup checklist's "Test call completed".
+- There is no restore. Earlier nightly backups keep a copy until the last `BACKUP_KEEP` backups (14 by default) have been replaced by newer ones.
+- Remove organisation's own audit line (`tenant.removed`) keeps its details: the name, the id and what was erased.
+- An organisation's number is never given to a new organisation.
+- Removing a large organisation holds SQLite's write lock while its rows go, so calls can't be saved for that moment: do it outside busy hours.
+- A call record that arrives late for a removed organisation can't be saved. It stays in `logs/failed_ingest/` and keeps the System page's "Unsaved call records" warning until you delete the file by hand.
 
 ## Running the tests
 
@@ -374,11 +577,20 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | "Forgot password?" isn't on the sign-in page | It needs an email server: set one in Settings → Email server. |
 | Codes from the authenticator app are refused | The server's clock must be right (codes change every 30 seconds): keep NTP running. The phone's clock matters too. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
+| A test call says "Asterisk has no trunk called …" or "The phone system sends this trunk's calls to …, not …" | The organisation's trunk and route names (Reception settings → PBX connection, super admins) must match Keevah's own Asterisk: the trunk is its PJSIP endpoint in `pjsip.conf`, and that endpoint's `context` must be the route. See *Test calls*. |
+| A test call says "wouldn't show the trunk's settings" | The local manager user needs `read = call,system` in `manager.conf`; then `asterisk -rx "manager reload"`. |
+| A test call rings, then "The call didn't go through" or never reaches the receptionist | The route must match extension `0` (`exten => _X!,1,…`, as the example does). To reach a mobile or landline, the AI extension needs an outbound route on the PBX; without one only internal extensions can be tested. |
+| A test call ends "This line is set up for another organisation." | The route sent the call to a different organisation's receptionist: fix the route's `TENANT_ID`, or the wiring names. |
+| System health says "AI notice audio missing for …" | The recording is remade in the background (at start-up, then every hour, and when the wording, name, voice or model changes). Until then each call has the AI say the notice. If it stays, check `AI_NOTICE_DIR` is writable by the backend and readable by the telephony service, and that Gemini is reachable. |
+| Alerts or invites never arrive | They need an email server (Settings → Email server); invite links also need `PUBLIC_BASE_URL`. An outage of the email server itself can't be emailed: it shows on the System page and in the recovery email. |
+| System page: "Backups aren't set up", "Backup failed" or "No backup in 26 hours" | `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT` in `.env` (then restart). The folder must already exist and be writable by the service user: an unmounted NAS fails loudly rather than filling the local disk. The System page's Backups card says why the last run failed. |
+| No backups, checks or alerts, and the backend log says `Scheduler: can't open the lock file …` or `another process runs the jobs` | The lock file (`SCHEDULER_LOCK_FILE`) can't be opened by the service user, or another backend process holds it. Run one backend worker, and make the file's folder writable. |
 | Dashboard shows "Reconnecting…" behind Nginx | The `/api/events/` block needs `proxy_buffering off`. |
 
 ## Known limitations
 
 - The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream or Yeastar hardware or a live Gemini Live session in this repository's CI. Do a staged test call before go-live.
 - Session resumption was checked against the live Gemini model by dropping a connection mid-call. Gemini's own 10-minute cut-off and its busy (429/503) answers were not reproduced live. Press 0, the crash fallback and ringback while connecting follow Asterisk 20's documentation and source, but haven't been tried on a real Asterisk yet.
+- Knowledge base: scanned or image-only PDFs aren't read (there is no OCR). A document whose first reading is interrupted by a restart stays "Reading…"; remove it and upload it again. Re-reading a URL link is manual (**Update**). Answers come only in the receptionist's language: the knowledge base is not translated.
 - Single server: SQLite and an in-memory live-call registry mean one backend worker. Moving to PostgreSQL is a `DATABASE_URL` change; scaling out live state would need a shared pub/sub such as Redis.
 - Times are stored in UTC and shown in the organisation's time zone (super admins, who see every organisation, get UTC). The date format is fixed: day month year, 24-hour clock.

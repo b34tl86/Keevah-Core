@@ -1,24 +1,28 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import { PlugZapIcon } from "lucide-react";
-import { useFormState, type UseFormReturn } from "react-hook-form";
+import { useFormState, useWatch, type UseFormReturn } from "react-hook-form";
 import { PasswordInput } from "@/components/common/PasswordInput";
 import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import type { PbxTestDraft, PbxTestResult } from "@/types/api";
-import { describedBy, PBX_FIELDS, type SettingsValues } from "./settings-form";
+import type { PbxTestDraft, PbxTestResult, Tenant } from "@/types/api";
+import { describedBy, PBX_FIELDS, suggestedWiring, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
 export type PbxTestMutation = UseMutationResult<PbxTestResult, Error, PbxTestDraft | undefined>;
 
 export function PbxSection({
   form,
+  tenant,
+  isSuper,
   pbxTest,
   saving,
 }: {
   form: UseFormReturn<SettingsValues>;
+  tenant: Tenant;
+  isSuper: boolean;
   pbxTest: PbxTestMutation;
   saving: boolean;
 }) {
@@ -143,6 +147,103 @@ export function PbxSection({
           failure="Connection failed"
         />
       </div>
+
+      {isSuper && <WiringFields form={form} tenant={tenant} />}
     </SettingsSection>
+  );
+}
+
+const WIRING = [
+  {
+    name: "asterisk_trunk",
+    id: "asterisk-trunk",
+    label: "Trunk name",
+    description: "The PJSIP endpoint on Keevah's Asterisk that carries this organisation's calls, such as acme-pbx.",
+  },
+  {
+    name: "asterisk_context",
+    id: "asterisk-context",
+    label: "Route name",
+    description: "The dialplan context those calls go to, such as from-acme.",
+  },
+] as const;
+
+/**
+ * Super admins only (the API refuses anyone else): which trunk and route on Keevah's own Asterisk belong to this
+ * organisation. Empty names stay empty: the subdomain's names (acme-pbx, from-acme) are only suggested, as
+ * placeholders and a button that fills both in as unsaved changes. A guess is never saved by a save for another
+ * reason, since once both names are set the line is watched.
+ */
+function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
+  const { errors } = form.formState;
+  const values = useWatch({ control: form.control, name: ["asterisk_trunk", "asterisk_context"] });
+  const suggested = suggestedWiring(tenant.subdomain);
+  const canSuggest =
+    !!suggested.asterisk_trunk && !!suggested.asterisk_context && values.every((value) => !value.trim());
+
+  const fillSuggested = () => {
+    for (const { name } of WIRING) form.setValue(name, suggested[name], { shouldDirty: true, shouldValidate: true });
+    // The button goes once both are filled in: carry on from the first of them.
+    form.setFocus("asterisk_trunk");
+  };
+
+  return (
+    <div className="mt-6 space-y-4 border-t pt-4">
+      <div className="space-y-1">
+        <h3 className="text-sm font-semibold">Phone system wiring</h3>
+        <p className="max-w-[65ch] text-sm text-muted-foreground">
+          Only super admins see and change these. No two organisations can share a trunk or a route, and test calls
+          check them before they ring anyone.
+        </p>
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        {WIRING.map(({ name, id, label, description }, i) => {
+          const error = errors[name]?.message;
+          const isSuggestion = !tenant[name] && !!values[i] && values[i] === suggested[name];
+          return (
+            <Field key={name} data-invalid={!!error}>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
+              <Input
+                id={id}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder={suggested[name] || undefined}
+                className="font-mono"
+                aria-invalid={!!error}
+                aria-describedby={describedBy(
+                  `${id}-description`,
+                  isSuggestion && `${id}-suggested`,
+                  error && `${id}-error`,
+                )}
+                {...form.register(name)}
+              />
+              <FieldDescription id={`${id}-description`}>{description}</FieldDescription>
+              {isSuggestion && (
+                <FieldDescription id={`${id}-suggested`}>Suggested from the subdomain. Not saved yet.</FieldDescription>
+              )}
+              <FieldError id={`${id}-error`}>{error}</FieldError>
+            </Field>
+          );
+        })}
+      </div>
+      {canSuggest && (
+        <div className="flex flex-col gap-x-4 gap-y-2 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            variant="outline"
+            className="self-start"
+            aria-describedby="wiring-suggestion"
+            onClick={fillSuggested}
+          >
+            Use suggested names
+          </Button>
+          <p id="wiring-suggestion" className="text-sm text-muted-foreground">
+            From the subdomain: <span className="font-mono">{suggested.asterisk_trunk}</span> and{" "}
+            <span className="font-mono">{suggested.asterisk_context}</span>.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }

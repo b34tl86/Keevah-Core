@@ -5,6 +5,8 @@ import logging
 import httpx
 
 log = logging.getLogger(__name__)
+SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
+CLAIM_DEADLINE = 3.0  # seconds: the person who answered a test call is waiting
 
 
 class BackendClient:
@@ -37,6 +39,44 @@ class BackendClient:
                 log.warning("Live update rejected (HTTP %s): %s", resp.status_code, resp.text[:200])
         except httpx.HTTPError:
             log.warning("Live update not delivered", exc_info=True)
+
+    async def claim_test_call(self, token: str, tenant_id: int, call_uuid: str) -> dict | None:
+        """Claim a test call's one-off token for the call just registered: {"ok": bool, "reason": str | None}.
+        None when the backend couldn't be asked or gave no usable answer: register() then asks once more, and if
+        that fails too it hangs the call up, since an unconfirmed test call must never reach a receptionist (its
+        route might be another organisation's). The token is never logged."""
+        try:
+            resp = await self._http.post("/internal/test-calls/claim", headers=self._headers, timeout=CLAIM_DEADLINE,
+                                         json={"token": token, "tenant_id": tenant_id, "call_uuid": call_uuid})
+        except httpx.HTTPError as exc:
+            log.warning("Backend unreachable claiming a test call for tenant %s (%s)", tenant_id, type(exc).__name__)
+            return None
+        if resp.status_code != 200:
+            log.error("Test call claim rejected (HTTP %s)", resp.status_code)
+            return None
+        try:
+            answer = resp.json()
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict) or not isinstance(answer.get("ok"), bool):
+            log.error("Test call claim gave an answer that isn't one")
+            return None
+        return answer
+
+    async def search_knowledge(self, tenant_id: int, question: str) -> list[dict] | None:
+        """Passages from the organisation's knowledge base. None = the lookup itself failed (an outage is not a
+        gap in the knowledge base); [] = it worked and found nothing."""
+        try:
+            async with asyncio.timeout(SEARCH_DEADLINE):
+                resp = await self._http.get(f"/internal/knowledge/{tenant_id}/search", params={"q": question},
+                                            headers=self._headers, timeout=SEARCH_DEADLINE)
+            if resp.status_code != 200:
+                log.warning("Knowledge search rejected (HTTP %s)", resp.status_code)
+                return None
+            return list(resp.json().get("passages") or [])
+        except (httpx.HTTPError, ValueError, AttributeError, TimeoutError):
+            log.warning("Knowledge search failed", exc_info=True)
+            return None
 
     async def ingest(self, tenant_id: int, payload: dict) -> bool:
         for attempt in range(1, self._retries + 1):
