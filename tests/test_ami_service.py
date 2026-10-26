@@ -12,10 +12,13 @@ class ListingAmi:
     Response with "EventList: start", the events (with someone else's event mixed in), then a "...Complete" event.
 
     A list may be a function of the request (e.g. per Endpoint); a string from it, or an entry in `errors`, is
-    sent as an error reply with that message."""
+    sent as an error reply with that message. Actions in `unfinished` never send their Complete event; actions in
+    `hang_up` close the connection after the first event."""
 
-    def __init__(self, lists: dict[str, list | Callable[[dict], list | str]], errors: dict[str, str] | None = None):
+    def __init__(self, lists: dict[str, list | Callable[[dict], list | str]], errors: dict[str, str] | None = None,
+                 unfinished: set[str] = frozenset(), hang_up: set[str] = frozenset()):
         self.lists, self.errors = lists, errors or {}
+        self.unfinished, self.hang_up = unfinished, hang_up
         self.actions: list[dict[str, str]] = []
         self.server = None
         self.port = 0
@@ -58,10 +61,14 @@ class ListingAmi:
                                               "Message": "Following are Events for each object"}))
                     for event in events:
                         writer.write(self._block({**event, "ActionID": aid}))
+                        if action in self.hang_up:
+                            await writer.drain()
+                            return  # the finally closes the connection mid-list
                         # Another action's event in the middle of the list: never part of this reply.
                         writer.write(self._block({"Event": "PeerStatus", "ActionID": "someone-else"}))
-                    writer.write(self._block({"Event": f"{action}Complete", "ActionID": aid, "EventList": "Complete",
-                                              "ListItems": str(len(events))}))
+                    if action not in self.unfinished:
+                        writer.write(self._block({"Event": f"{action}Complete", "ActionID": aid,
+                                                  "EventList": "Complete", "ListItems": str(len(events))}))
                 else:
                     writer.write(self._block({"Response": "Success", "ActionID": aid, "Message": "ok"}))
                 await writer.drain()
@@ -103,3 +110,29 @@ async def test_action_list_refuses_header_injection(listing_ami):
         with pytest.raises(AmiError):
             await ami.action_list("PJSIPShowEndpoint", Endpoint="x\r\nAction: Originate")
     assert not any(a.get("Action") == "Originate" for a in listing_ami.actions)
+
+
+ENDPOINT = {"PJSIPShowEndpoint": [{"Event": "EndpointDetail", "ObjectName": "t"},
+                                  {"Event": "ContactStatusDetail", "AOR": "t", "Status": "Reachable"}]}
+
+
+async def test_action_list_times_out_without_its_complete_event():
+    server = ListingAmi(ENDPOINT, unfinished={"PJSIPShowEndpoint"})
+    await server.start()
+    try:
+        async with AmiClient("127.0.0.1", server.port, "keevah", "pw", timeout=0.3) as ami:
+            with pytest.raises(TimeoutError):
+                await ami.action_list("PJSIPShowEndpoint", Endpoint="t")
+    finally:
+        await server.stop()
+
+
+async def test_action_list_raises_when_the_connection_closes_mid_list():
+    server = ListingAmi(ENDPOINT, hang_up={"PJSIPShowEndpoint"})
+    await server.start()
+    try:
+        async with AmiClient("127.0.0.1", server.port, "keevah", "pw", timeout=2) as ami:
+            with pytest.raises(AmiError, match="connection closed"):
+                await ami.action_list("PJSIPShowEndpoint", Endpoint="t")
+    finally:
+        await server.stop()

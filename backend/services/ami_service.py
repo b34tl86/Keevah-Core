@@ -94,7 +94,12 @@ class AmiClient:
     async def action_list(self, name: str, *, _timeout: float | None = None, **fields: str) -> list[dict[str, str]]:
         """Send an action whose reply is an event list (PJSIPShowEndpoint, PJSIPShowRegistrationsOutbound, ...) and
         return its events, in order, up to the closing one marked "EventList: Complete" (not included). Other
-        actions' events are skipped; a refused action raises AmiError with Asterisk's message."""
+        actions' events are skipped; a refused action raises AmiError with Asterisk's message, a list that never
+        completes raises TimeoutError, and a connection closed mid-list raises AmiError.
+
+        Events can carry secrets in plain text: AuthDetail (sent with PJSIPShowEndpoint and
+        PJSIPShowRegistrationsOutbound) includes the auth's Password and OauthSecret. Read the fields you need and
+        never log, store or return whole events."""
         timeout = self.timeout if _timeout is None else _timeout
         action_id = await self._send(name, fields)
         events: list[dict[str, str]] = []

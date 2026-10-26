@@ -193,6 +193,8 @@ def check_alerts(db: Session) -> Check:
     if email_down is not None:
         return Check(name, label, "warning", "Alerts can't be delivered: the email server isn't working")
     count = db.scalar(select(func.count(User.id)).where(User.role == UserRole.super_admin, User.is_active.is_(True)))
+    if not count:
+        return Check(name, label, "warning", "Alerts can't be delivered: no active super admin")
     return Check(name, label, "ok", f"Emailed to {count} super admin{'s' if count != 1 else ''}")
 
 
