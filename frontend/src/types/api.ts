@@ -415,3 +415,53 @@ export interface TestCall {
   /** The call's record in Call logs, once it has arrived. */
   call_log_id: number | null;
 }
+
+/** The last backup run, as GET /api/system/backups reports it. */
+export interface BackupRun {
+  /** When the run started (naive UTC). */
+  at: string;
+  ok: boolean;
+  /** The encrypted archive's size; null when the run failed. */
+  size_bytes: number | null;
+  /** What happened, in plain words: "Saved 12.4 MB as …", or why it failed. */
+  detail: string;
+}
+
+/** GET /api/system/backups (super admin). Where backups go and the key they're encrypted to are .env settings. */
+export interface BackupStatus {
+  /** BACKUP_DIR and BACKUP_AGE_RECIPIENT are both set. */
+  configured: boolean;
+  last: BackupRun | null;
+  /** The next nightly run (naive UTC); null when backups aren't set up. */
+  next_run_at: string | null;
+  /** BACKUP_KEEP: how many copies are kept. */
+  keep: number;
+  /** How many copies are in the backup folder now. */
+  copies: number;
+}
+
+/** IncidentOut: an outage the platform noticed, opened after two failed checks in a row, closed after two good ones. */
+export interface Incident {
+  id: number;
+  /** "telephony", "asterisk", "gemini", "email", "backup" or "line:<tenant_id>". */
+  key: string;
+  tenant_id: number | null;
+  tenant_name: string | null;
+  /** The problem: "Telephony service isn't answering". */
+  title: string;
+  /** A closed one that stopped being watched starts "No longer watched: " and says why. */
+  detail: string;
+  opened_at: string;
+  closed_at: string | null;
+}
+
+/** GET /api/system/incidents?days=30: everything open, and what closed in those days, newest first. */
+export interface Incidents {
+  open: Incident[];
+  recent: Incident[];
+}
+
+/** POST /api/system/alerts/test: how many alerts went out (one per super admin it reached). */
+export interface TestAlertResult {
+  sent: number;
+}

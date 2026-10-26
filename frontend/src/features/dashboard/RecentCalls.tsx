@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRightIcon, PhoneOffIcon } from "lucide-react";
 import { Link } from "react-router";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge } from "@/components/common/badges";
+import { DispositionBadge, TestBadge } from "@/components/common/badges";
 import { DurationBar } from "@/components/common/DurationBar";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -91,7 +91,10 @@ export function RecentCalls({
                     )}
                   </TableCell>
                   <TableCell>
-                    <DispositionBadge value={log.disposition} />
+                    <span className="inline-flex items-center gap-1.5">
+                      <DispositionBadge value={log.disposition} />
+                      {log.is_test && <TestBadge />}
+                    </span>
                   </TableCell>
                   <TableCell className="text-right text-muted-foreground">
                     <DurationBar seconds={log.duration_seconds} />

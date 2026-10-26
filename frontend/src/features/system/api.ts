@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { BackupStatus, Incidents, TestAlertResult } from "@/types/api";
 
 export type CheckStatus = "ok" | "warning" | "error" | "not_configured";
 
@@ -68,7 +69,12 @@ export const systemKeys = {
   policy: ["system", "security-policy"] as const,
   emailSettings: ["system", "email-settings"] as const,
   aiModels: ["system", "ai-models"] as const,
+  backups: ["system", "backups"] as const,
+  incidents: ["system", "incidents"] as const,
 };
+
+/** System page → Alerts lists what is open and what closed in these last days. */
+export const INCIDENT_DAYS = 30;
 
 /** Super admins only. Local checks run on every load, so the page never shows a stale "OK". */
 export const systemStatusQuery = () =>
@@ -96,6 +102,21 @@ export const aiModelsQuery = () =>
     queryFn: ({ signal }) => api.get<AiModels>("/api/system/ai-models", undefined, signal),
   });
 
+/** Asked again on every visit: a stale "last backup" would hide a failed night. */
+export const backupsQuery = () =>
+  queryOptions({
+    queryKey: systemKeys.backups,
+    queryFn: ({ signal }) => api.get<BackupStatus>("/api/system/backups", undefined, signal),
+    staleTime: 0,
+  });
+
+export const incidentsQuery = () =>
+  queryOptions({
+    queryKey: systemKeys.incidents,
+    queryFn: ({ signal }) => api.get<Incidents>("/api/system/incidents", { days: INCIDENT_DAYS }, signal),
+    staleTime: 0,
+  });
+
 export const systemApi = {
   /** Calls an outside service (seconds, uses quota), so it only runs when asked. */
   runCheck: (target: ExternalCheck) => api.post<{ checks: HealthCheck[] }>(`/api/system/checks/${target}`),
@@ -104,4 +125,8 @@ export const systemApi = {
     api.put<SystemEmailSettings>("/api/system/email-settings", body),
   testSmtp: () => api.post<SmtpTestResult>("/api/system/test-smtp"),
   saveAiModels: (body: AiModels) => api.put<AiModels>("/api/system/ai-models", body),
+  /** 202: the backup starts once the request is answered; GET /backups shows how it went. 409 while one runs. */
+  runBackup: () => api.post<{ started: boolean }>("/api/system/backups/run"),
+  /** Emails every active super admin, the way outage alerts go. */
+  sendTestAlert: () => api.post<TestAlertResult>("/api/system/alerts/test"),
 };

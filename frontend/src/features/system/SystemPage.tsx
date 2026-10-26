@@ -10,7 +10,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
 import type { Tone } from "@/lib/status";
+import { AlertsSection } from "./AlertsSection";
 import { systemApi, systemStatusQuery, type CheckStatus, type ExternalCheck, type HealthCheck } from "./api";
+import { BackupsSection } from "./BackupsSection";
 
 const STATUS: Record<CheckStatus, { label: string; tone: Tone; icon: LucideIcon; iconClass: string }> = {
   ok: { label: "OK", tone: "success", icon: CircleCheckIcon, iconClass: "text-tone-success-fg" },
@@ -27,6 +29,8 @@ export function SystemPage() {
         description="Is everything under the organisations working: the database, the telephony service, the AI, email. Platform settings are in Settings."
       />
       <HealthSection />
+      <AlertsSection />
+      <BackupsSection />
     </div>
   );
 }
@@ -39,7 +43,7 @@ function CheckRow({ check }: { check: HealthCheck }) {
       <Icon aria-hidden="true" className={cn("mt-0.5 size-5 shrink-0", info.iconClass)} />
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">{check.label}</div>
-        <div className="text-muted-foreground">{check.detail}</div>
+        <div className="break-words text-muted-foreground">{check.detail}</div>
       </div>
       <ToneBadge tone={info.tone}>{info.label}</ToneBadge>
     </li>
