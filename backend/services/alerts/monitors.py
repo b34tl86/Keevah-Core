@@ -12,7 +12,7 @@ import smtplib
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ from backend.config import settings
 from backend.database import utcnow
 from backend.models import CallLog, Tenant
 from backend.services import ai_models, system_status
-from backend.services.alerts.engine import AlertEngine, Observation
+from backend.services.alerts.engine import REMIND_AT, AlertEngine, Observation
 from backend.services.ami_service import AmiClient, AmiError
 from backend.services.scheduler import Job
 
@@ -55,11 +55,14 @@ async def asterisk_observation() -> Observation | None:
 async def gemini_observation(session_factory: Callable[[], Session], check=system_status.check_gemini,
                              now: Callable[[], datetime] = utcnow) -> Observation:
     """The models check, or calls that couldn't connect to Gemini: either one failing means Gemini is down."""
-    with session_factory() as db:
-        chosen = ai_models.get_models(db)
-        failed_calls = db.scalar(select(func.count(CallLog.id)).where(
-            CallLog.end_reason == system_status.GEMINI_UNREACHABLE_END_REASON,
-            CallLog.started_at >= now() - GEMINI_WINDOW)) or 0
+    def read() -> tuple[ai_models.AiModels, int]:
+        with session_factory() as db:
+            failed = db.scalar(select(func.count(CallLog.id)).where(
+                CallLog.end_reason == system_status.GEMINI_UNREACHABLE_END_REASON,
+                CallLog.started_at >= now() - GEMINI_WINDOW))
+            return ai_models.get_models(db), failed or 0
+
+    chosen, failed_calls = await asyncio.to_thread(read)
     problems = [f"{c.label}: {c.detail}" for c in await check(chosen) if c.status != "ok"]
     if failed_calls >= GEMINI_FAILED_CALLS:
         problems.insert(0, f"{failed_calls} calls in the last 10 minutes couldn't connect to Gemini")
@@ -161,23 +164,27 @@ async def line_observations(lines: list[Line], ami_factory: Callable[[], AmiClie
     try:
         async with first as ami:
             try:
-                registrations = await ami.action_list("PJSIPShowRegistrationsOutbound")
+                events = await ami.action_list("PJSIPShowRegistrationsOutbound")
             except AmiError:
-                registrations = []  # none set up (some versions answer with an error); the contacts still tell
+                events = []  # none set up (some versions answer with an error); the contacts still tell
     except (OSError, TimeoutError, AmiError) as exc:
         log.warning("Line checks skipped: the local Asterisk manager can't be reached (%s)", type(exc).__name__)
         return []
 
+    # The list also carries an AuthDetail for each registration's outbound auth (often named like the trunk, and
+    # with no Status): only the registrations themselves say anything. One whose state Asterisk can't find (no
+    # Status, e.g. during a reload) can't tell either, so the trunk's contact decides instead.
+    registrations = [e for e in events if e.get("Event") == "OutboundRegistrationDetail" and e.get("Status")]
     results: list[Observation] = []
     by_contact: asyncio.Queue[Line] = asyncio.Queue()
     for line in lines:
-        mine = [r.get("Status", "") for r in registrations if line.trunk in (r.get("ObjectName"), r.get("Endpoint"))]
+        mine = [r["Status"] for r in registrations if line.trunk in (r.get("ObjectName"), r.get("Endpoint"))]
         if not mine:
             by_contact.put_nowait(line)
         elif good := [s for s in mine if s.lower() in REGISTRATION_OK]:
             results.append(_line(line, True, f"Trunk {line.trunk} is {good[0]}"))
         else:
-            results.append(_line(line, False, f"Trunk {line.trunk}'s registration is {mine[0] or 'unknown'}"))
+            results.append(_line(line, False, f"Trunk {line.trunk}'s registration is {mine[0]}"))
 
     async def worker() -> None:
         client = ami_factory()
@@ -202,14 +209,17 @@ async def line_observations(lines: list[Line], ami_factory: Callable[[], AmiClie
 async def lines_round(engine: AlertEngine, session_factory: Callable[[], Session],
                       ami_factory: Callable[[], AmiClient | None] = local_manager,
                       find_lines: Callable[[Session], list[Line]] = watched_lines) -> None:
-    with session_factory() as db:
-        lines = find_lines(db)
-    reason = "No longer watched: the organisation was deactivated or its trunk removed"
+    def read() -> list[Line]:
+        with session_factory() as db:
+            return find_lines(db)
+
+    lines = await asyncio.to_thread(read)
+    why = "the organisation was deactivated or its trunk removed"
     if ami_factory() is None:  # without the local manager nothing can read a trunk
-        lines, reason = [], "No longer watched: Keevah's Asterisk manager isn't set up"
+        lines, why = [], "Keevah's Asterisk manager isn't set up"
     watched = {(line_key(line.tenant_id), line.tenant_id) for line in lines}
     for key, tenant_id in await asyncio.to_thread(engine.open_keys, "line:") - watched:
-        await asyncio.to_thread(engine.forget, key, tenant_id, reason)
+        await asyncio.to_thread(engine.forget, key, tenant_id, why)
     observations = await line_observations(lines, ami_factory)
     await asyncio.to_thread(engine.observe, observations)
 
@@ -218,11 +228,11 @@ async def lines_round(engine: AlertEngine, session_factory: Callable[[], Session
 
 
 def jobs(engine: AlertEngine, session_factory: Callable[[], Session]) -> list[Job]:
-    """The monitors and the daily reminder (09:00 server time), for the scheduler."""
+    """The monitors and the daily reminder (REMIND_AT, server time), for the scheduler."""
 
     async def report(observation: Observation | None, key: str) -> None:
         if observation is None:
-            await asyncio.to_thread(engine.forget, key, None, "No longer watched: not set up")
+            await asyncio.to_thread(engine.forget, key, None, "not set up any more")
         else:
             await asyncio.to_thread(engine.observe, [observation])
 
@@ -241,7 +251,7 @@ def jobs(engine: AlertEngine, session_factory: Callable[[], Session]) -> list[Jo
     def email() -> None:  # smtplib blocks: the scheduler runs this in a thread
         observation = email_observation(session_factory)
         if observation is None:
-            engine.forget("email", None, "No longer watched: no email server is set up")
+            engine.forget("email", None, "no email server is set up")
         else:
             engine.observe([observation])
 
@@ -251,5 +261,5 @@ def jobs(engine: AlertEngine, session_factory: Callable[[], Session]) -> list[Jo
         Job("monitor_gemini", gemini, every=timedelta(minutes=5)),
         Job("monitor_lines", lines, every=timedelta(minutes=5)),
         Job("monitor_email", email, every=timedelta(minutes=15)),
-        Job("alert_reminder", engine.remind, daily_at=time(9, 0)),
+        Job("alert_reminder", engine.remind, daily_at=REMIND_AT),
     ]

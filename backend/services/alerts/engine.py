@@ -5,12 +5,16 @@
 - Every change from one call to `observe` goes into one notice.
 - At most 12 notices go out in any rolling hour, and none in the first two minutes after start.
 - While the email server itself is down nothing is tried; its "resolved" line says when it was down.
-- One reminder a day while anything is open (`remind`, run by the scheduler).
+- One reminder a day while anything is open: at 09:00 server time (`remind`, run by the scheduler), for every open
+  incident the super admins were last told about before that 09:00.
 
-What hasn't gone out yet is kept on the incident rows (down_sent / recovered_sent), not in memory, so it goes out
-with the next notice that can be sent, after a restart too. Counts of results in a row live in memory: after a
-restart a check needs two results in a row again before anything changes, and an incident that was open stays open
-without a second "down".
+What hasn't gone out yet is kept on the incident rows (down_sent / recovered_sent / last_reminded_at), not in
+memory, so it goes out with the next notice that can be sent, after a restart too. Counts of results in a row live
+in memory: after a restart a check needs two results in a row again before anything changes, and an incident that
+was open stays open without a second "down".
+
+Delivery is at least once: a notice is marked sent only after it went out, so if saving that mark fails (the error
+is logged) the same lines go out again with the next notice.
 
 Every method blocks (database, SMTP): call them from a thread in async code.
 """
@@ -19,9 +23,9 @@ import threading
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -38,8 +42,12 @@ MAX_PER_HOUR = 12
 QUIET = timedelta(seconds=120)  # after start: the first checks of a restart decide nothing on their own
 RETRY_AFTER = timedelta(minutes=5)  # after a notice that reached nobody
 MAX_LINES = 20
+REMIND_AT = time(9, 0)  # server local time
 EMAIL_KEY = "email"  # the email server's own check: while it's down, nothing can be emailed
 TITLE_MAX, DETAIL_MAX = 300, 2000
+# `forget` closes an incident with this at the start of its detail, so the notice says "No longer watched", not
+# "Resolved". Only `forget` writes it, and nothing changes a closed incident's detail afterwards.
+UNWATCHED = "No longer watched"
 
 
 @dataclass(frozen=True)
@@ -76,6 +84,10 @@ def _duration(start: datetime, end: datetime) -> str:
     return f"{minutes} min"
 
 
+def _unwatched(i: Incident) -> bool:
+    return i.detail.startswith(f"{UNWATCHED}: ")
+
+
 def _down_line(i: Incident) -> str:
     return f"Down · {i.title}, since {_when(i.opened_at)} UTC." + (f" {i.detail}" if i.detail else "")
 
@@ -91,16 +103,26 @@ def _resolved_line(i: Incident) -> str:
             f"({_duration(i.opened_at, i.closed_at)}){unsent}.")
 
 
+def _unwatched_line(i: Incident) -> str:
+    why = i.detail[len(UNWATCHED) + 2:].rstrip(".")
+    return f"{UNWATCHED} · {i.title}: {why}."
+
+
 def _notice(new: list[Incident], still: list[Incident], ended: list[Incident], now: datetime) -> Notice:
+    resolved = [i for i in ended if not _unwatched(i)]
+    unwatched = [i for i in ended if _unwatched(i)]
     critical = bool(new or still)
-    items = [("Down", i) for i in new] + [("Still down", i) for i in still] + [("Resolved", i) for i in ended]
+    items = ([("Down", i) for i in new] + [("Still down", i) for i in still] + [("Resolved", i) for i in resolved]
+             + [(UNWATCHED, i) for i in unwatched])
     if len(items) == 1:
         word, only = items[0]
         text = only.title if word == "Down" else f"{word} · {only.title}"
     else:
-        counts = [(len(new), "down"), (len(still), "still down"), (len(ended), "resolved")]
+        counts = [(len(new), "down"), (len(still), "still down"), (len(resolved), "resolved"),
+                  (len(unwatched), UNWATCHED.lower())]
         text = ", ".join(f"{n} {word}" for n, word in counts if n)
-    lines = [*map(_down_line, new), *(_still_line(i, now) for i in still), *map(_resolved_line, ended)]
+    lines = [*map(_down_line, new), *(_still_line(i, now) for i in still), *map(_resolved_line, resolved),
+             *map(_unwatched_line, unwatched)]
     if len(lines) > MAX_LINES:
         lines = [*lines[:MAX_LINES], f"And {len(lines) - MAX_LINES} more: see the System page."]
     return Notice(subject=("Keevah: Critical · " if critical else "Keevah: ") + text, lines=lines,
@@ -113,14 +135,15 @@ def _same_tenant(tenant_id: int | None):
 
 class AlertEngine:
     def __init__(self, session_factory: Callable[[], Session], notify=notify_operators,
-                 now: Callable[[], datetime] = utcnow):
-        self._session_factory, self._notify, self._now = session_factory, notify, now
+                 now: Callable[[], datetime] = utcnow, tz: tzinfo | None = None):
+        """`now` gives naive UTC, like every stored time; `tz` is the zone of the 09:00 reminder (None: the
+        server's own, as the scheduler uses)."""
+        self._session_factory, self._notify, self._now, self._tz = session_factory, notify, now, tz
         self._started = now()
         self._lock = threading.Lock()  # monitors report from several threads at once
         self._runs: dict[tuple[str, int | None], _Run] = {}
         self._sent: deque[datetime] = deque()  # when each notice of the last hour went out
         self._retry_at: datetime | None = None
-        self._reminder_due = False
 
     def observe(self, observations: Iterable[Observation]) -> None:
         """Record one round of results, then send what has changed (when sending is allowed)."""
@@ -136,16 +159,15 @@ class AlertEngine:
             self._flush(db, now)
 
     def remind(self) -> None:
-        """The daily reminder: one notice listing what is still open, if anything is."""
+        """The daily reminder (scheduled at 09:00): send what is due now. Whether a reminder is due comes from the
+        incidents themselves, so one held back (quiet start, the hourly cap, email down) goes out with the next
+        notice that can be sent, after a restart too."""
         with self._lock, self._session_factory() as db:
-            if db.scalar(select(Incident.id).where(Incident.closed_at.is_(None)).limit(1)) is None:
-                self._reminder_due = False
-                return
-            self._reminder_due = True  # held, like any notice, until it can go out
             self._flush(db, self._now())
 
-    def forget(self, key: str, tenant_id: int | None = None, reason: str = "No longer watched") -> None:
-        """Stop watching a check (not set up any more, organisation deactivated): its open incident closes quietly."""
+    def forget(self, key: str, tenant_id: int | None = None, why: str = "not set up any more") -> None:
+        """Stop watching a check (not set up any more, organisation deactivated). Its open incident closes; if
+        the super admins were told it was down, the next notice says it's no longer watched."""
         with self._lock, self._session_factory() as db:
             self._runs.pop((key, tenant_id), None)
             incident = db.scalar(select(Incident).where(
@@ -153,8 +175,9 @@ class AlertEngine:
             if incident is None:
                 return
             incident.closed_at = self._now()
-            incident.detail = f"{reason}. {incident.detail}".strip()[:DETAIL_MAX]
-            incident.down_sent = incident.recovered_sent = True  # nothing to tell anyone
+            incident.detail = f"{UNWATCHED}: {why}"[:DETAIL_MAX]
+            if not incident.down_sent:  # nobody heard about it: nothing to say now either
+                incident.down_sent = incident.recovered_sent = True
             db.commit()
 
     def open_keys(self, prefix: str = "") -> set[tuple[str, int | None]]:
@@ -184,6 +207,14 @@ class AlertEngine:
                 incident.closed_at = run.since
                 del open_[ident]
 
+    def _last_reminder_time(self, now: datetime) -> datetime:
+        """The latest REMIND_AT at or before `now`, in the reminder's zone, as naive UTC."""
+        local_now = now.replace(tzinfo=UTC).astimezone(self._tz)
+        at = local_now.replace(hour=REMIND_AT.hour, minute=REMIND_AT.minute, second=0, microsecond=0)
+        if at > local_now:
+            at -= timedelta(days=1)
+        return at.astimezone(UTC).replace(tzinfo=None)
+
     def _email_down(self, db: Session) -> bool:
         return db.scalar(select(Incident.id).where(
             Incident.key == EMAIL_KEY, Incident.tenant_id.is_(None), Incident.closed_at.is_(None))) is not None
@@ -198,15 +229,18 @@ class AlertEngine:
             self._sent.popleft()
         if len(self._sent) >= MAX_PER_HOUR:
             return
-        new = list(db.scalars(select(Incident).where(Incident.closed_at.is_(None), Incident.down_sent.is_(False))
+        is_open = Incident.closed_at.is_(None)
+        new = list(db.scalars(select(Incident).where(is_open, Incident.down_sent.is_(False))
                               .order_by(Incident.opened_at, Incident.id)))
         ended = list(db.scalars(select(Incident).where(Incident.closed_at.is_not(None),
                                                        Incident.recovered_sent.is_(False))
                                 .order_by(Incident.closed_at, Incident.id)))
-        still = list(db.scalars(select(Incident).where(Incident.closed_at.is_(None), Incident.down_sent.is_(True))
-                                .order_by(Incident.opened_at, Incident.id))) if self._reminder_due else []
+        # Due a reminder: open, already told, and last told (the "down" or a reminder) before the latest 09:00.
+        last_told = func.coalesce(Incident.last_reminded_at, Incident.opened_at)
+        still = list(db.scalars(select(Incident).where(is_open, Incident.down_sent.is_(True),
+                                                       last_told < self._last_reminder_time(now))
+                                .order_by(Incident.opened_at, Incident.id)))
         if not (new or ended or still):
-            self._reminder_due = False
             return
         notice = _notice(new, still, ended, now)
         try:
@@ -219,13 +253,18 @@ class AlertEngine:
             self._retry_at = now + RETRY_AFTER
             log.warning("Alerts: %r reached nobody; trying again from %s", notice.subject, self._retry_at)
             return
+        self._sent.append(now)
+        self._retry_at = None
         for incident in new:
             incident.down_sent = True
+            incident.last_reminded_at = now  # told today: the next reminder is the next 09:00 after this
         for incident in ended:
             incident.down_sent = incident.recovered_sent = True
         for incident in still:
             incident.last_reminded_at = now
-        self._reminder_due = False
-        self._retry_at = None
-        self._sent.append(now)
-        db.commit()
+        try:
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            log.exception("Alerts: %r went out but couldn't be marked as sent; its lines may go out again",
+                          notice.subject)

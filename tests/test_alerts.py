@@ -4,7 +4,8 @@ The engine is driven with a fake clock and a fake sender: no SMTP, no network. M
 line monitor talks to a fake local Asterisk manager on loopback, never to the organisation's PBX.
 """
 import asyncio
-from datetime import datetime, time, timedelta
+import logging
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -75,7 +76,7 @@ def outbox():
 @pytest.fixture
 def awake(factory, clock, outbox):
     """An engine past its quiet first two minutes."""
-    eng = AlertEngine(factory, notify=outbox, now=clock)
+    eng = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
     return eng
 
@@ -165,7 +166,7 @@ def test_hourly_cap_12(awake, outbox, factory, clock):
 
 
 def test_quiet_first_two_minutes_then_sent(factory, clock, outbox):
-    eng = AlertEngine(factory, notify=outbox, now=clock)
+    eng = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     eng.observe([down()])
     clock.advance(seconds=60)
     eng.observe([down()])
@@ -195,7 +196,7 @@ def test_flapping_check_sends_one_down_one_recovered(awake, outbox, factory, clo
 
 
 def test_open_incidents_survive_restart(factory, clock, outbox):
-    first = AlertEngine(factory, notify=outbox, now=clock)
+    first = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
     first.observe([down()])
     first.observe([down()])
@@ -203,7 +204,7 @@ def test_open_incidents_survive_restart(factory, clock, outbox):
 
     # The server restarts mid-outage: the same problem is still there, and no second "down" goes out.
     clock.advance(minutes=1)
-    second = AlertEngine(factory, notify=outbox, now=clock)
+    second = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     for _ in range(5):
         clock.advance(minutes=1)
         second.observe([down()])
@@ -215,11 +216,11 @@ def test_open_incidents_survive_restart(factory, clock, outbox):
     assert len(outbox.notices) == 2
 
     # A "down" still held by the quiet period when the server stopped goes out after the next start.
-    third = AlertEngine(factory, notify=outbox, now=clock)
+    third = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     third.observe([down("asterisk", title="Asterisk isn't answering")])
     third.observe([down("asterisk", title="Asterisk isn't answering")])
     clock.advance(minutes=1)
-    fourth = AlertEngine(factory, notify=outbox, now=clock)
+    fourth = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     fourth.observe([])
     assert len(outbox.notices) == 2  # quiet after this start too
     clock.advance(minutes=3)
@@ -270,7 +271,9 @@ def test_daily_reminder_while_open(awake, outbox, factory, clock):
 
     awake.observe([down()])
     awake.observe([down()])
-    clock.advance(hours=23)
+    awake.remind()
+    assert len(outbox.notices) == 1  # opened at 09:03, after this morning's 09:00: nothing to remind yet
+    clock.advance(hours=23, minutes=57)  # 09:00 the next day, when the scheduler runs it
     awake.remind()
     assert len(outbox.notices) == 2
     reminder = outbox.notices[-1]
@@ -286,9 +289,85 @@ def test_daily_reminder_while_open(awake, outbox, factory, clock):
     assert len(outbox.notices) == 3  # the "resolved" email only; no reminder once nothing is open
 
 
+def test_held_reminder_survives_a_restart(factory, clock, outbox):
+    first = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    clock.advance(minutes=3)
+    first.observe([down()])
+    first.observe([down()])  # opened 09:03, "down" sent
+    clock.t = datetime(2026, 10, 27, 8, 59, 30)
+    second = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)  # a restart just before 09:00
+    clock.t = datetime(2026, 10, 27, 9, 0)
+    second.remind()  # due, but in the quiet minutes after start: held
+    assert len(outbox.notices) == 1
+    clock.t = datetime(2026, 10, 27, 9, 1)
+    third = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)  # and another restart
+    clock.advance(minutes=3)
+    third.observe([])
+    assert outbox.notices[-1].subject == "Keevah: Critical · Still down · Telephony service isn't answering"
+    third.observe([])
+    assert len(outbox.notices) == 2  # once a day
+
+
+def test_notice_sent_but_not_recorded_is_logged_and_sent_again(engine, clock, caplog):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+
+    class FlakySession(Session):
+        fail_next_commit = False
+
+        def commit(self):
+            if FlakySession.fail_next_commit:
+                FlakySession.fail_next_commit = False
+                raise OperationalError("COMMIT", {}, Exception("database is locked"))
+            super().commit()
+
+    factory = sessionmaker(bind=engine, class_=FlakySession, autoflush=False, expire_on_commit=False)
+    outbox = Outbox()
+
+    def notify(db, notice):
+        if not outbox.notices:  # the first send goes out, then saving "sent" fails
+            FlakySession.fail_next_commit = True
+        return outbox(db, notice)
+
+    eng = AlertEngine(factory, notify=notify, now=clock, tz=UTC)
+    clock.advance(minutes=3)
+    eng.observe([down()])
+    with caplog.at_level(logging.ERROR):
+        eng.observe([down()])  # must not raise
+    assert len(outbox.notices) == 1
+    assert "may go out again" in caplog.text
+    assert incidents(factory)[0].down_sent is False
+    eng.observe([down()])  # at least once: it goes out again, and this time it's recorded
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering"] * 2
+    assert incidents(factory)[0].down_sent is True
+
+
+def test_forgetting_an_emailed_incident_says_so_in_the_next_notice(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])
+    awake.forget("telephony", None, "not set up any more")
+    awake.observe([])
+    assert len(outbox.notices) == 2
+    notice = outbox.notices[-1]
+    assert notice.subject == "Keevah: No longer watched · Telephony service isn't answering"
+    assert notice.lines == ["No longer watched · Telephony service isn't answering: not set up any more."]
+    assert notice.severity == "info"
+    [incident] = incidents(factory)
+    assert incident.closed_at is not None and incident.recovered_sent is True
+
+    # One whose "down" never went out is closed without a word.
+    quiet = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    quiet.observe([down("asterisk", title="Asterisk isn't answering")])
+    quiet.observe([down("asterisk", title="Asterisk isn't answering")])
+    quiet.forget("asterisk", None, "not set up any more")
+    clock.advance(minutes=3)
+    quiet.observe([])
+    assert len(outbox.notices) == 2
+
+
 def test_report_is_a_no_op_until_an_engine_runs(factory, clock, outbox):
     alerts.report(down("backup", title="Backup failed"))  # before start: nothing, and no error
-    eng = AlertEngine(factory, notify=outbox, now=clock)
+    eng = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
     alerts.install(eng)
     try:
@@ -370,6 +449,8 @@ async def local_manager(monkeypatch):
         "PJSIPShowRegistrationsOutbound": [
             {"Event": "OutboundRegistrationDetail", "ObjectName": "acme-reg", "Endpoint": "acme-trunk",
              "Status": "Registered"},
+            # Asterisk lists each registration's outbound auth after it (FreePBX names it like the trunk).
+            {"Event": "AuthDetail", "ObjectName": "acme-trunk", "Username": "acme", "Password": "fake-auth-pw"},
         ],
         "PJSIPShowEndpoint": endpoint,
     })
@@ -445,6 +526,38 @@ async def test_line_monitor_reads_local_trunk_status_never_customer_pbx(db, loca
     assert logins and all(a["Username"] == "keevah" for a in logins)
 
 
+async def one_line(db, name, trunk):
+    tenant = make_tenant(db, name, name.lower())
+    wire(db, tenant, trunk)
+    [observation] = await monitors.line_observations(monitors.watched_lines(db))
+    return observation
+
+
+async def test_line_registered_trunk_whose_auth_shares_its_name_reads_up(db, local_manager):
+    obs = await one_line(db, "Acme", "acme-trunk")
+    assert obs.ok is True and obs.detail == "Trunk acme-trunk is Registered"
+    assert not any(a["Action"] == "PJSIPShowEndpoint" for a in local_manager.actions)  # its registration decides
+
+
+async def test_line_auth_only_match_is_not_read_as_down(db, local_manager):
+    # A registration with its own name and no endpoint= option, whose outbound auth is named like the trunk: the
+    # auth says nothing about the line, so the trunk's contact decides.
+    local_manager.lists["PJSIPShowRegistrationsOutbound"] += [
+        {"Event": "OutboundRegistrationDetail", "ObjectName": "initech-reg", "Status": "Registered"},
+        {"Event": "AuthDetail", "ObjectName": "initech-trunk", "Username": "initech", "Password": "fake-auth-pw"},
+    ]
+    obs = await one_line(db, "Initech", "initech-trunk")
+    assert obs.ok is True and obs.detail == "Trunk initech-trunk is Unknown"
+
+
+async def test_line_registration_without_status_is_judged_by_its_contact(db, local_manager):
+    # A registration whose state Asterisk can't find (e.g. during a reload) can't tell either way.
+    local_manager.lists["PJSIPShowRegistrationsOutbound"] += [
+        {"Event": "OutboundRegistrationDetail", "ObjectName": "initech-trunk"}]
+    obs = await one_line(db, "Initech", "initech-trunk")
+    assert obs.ok is True and obs.detail == "Trunk initech-trunk is Unknown"
+
+
 async def test_line_monitor_skips_unwired_and_inactive(db, factory, clock, outbox, local_manager):
     wired = make_tenant(db, "Acme", "acme")
     wire(db, wired, "acme-trunk")
@@ -459,9 +572,9 @@ async def test_line_monitor_skips_unwired_and_inactive(db, factory, clock, outbo
     observations = await monitors.line_observations(lines)
     assert [o.tenant_id for o in observations] == [wired.id]
 
-    # A line that stops being watched while down is closed quietly, not "resolved" and never reminded about;
-    # a watched one stays as it is.
-    eng = AlertEngine(factory, notify=outbox, now=clock)
+    # A line that stops being watched while down is closed, and the next notice says so (never "resolved", never
+    # reminded about); a watched one stays as it is.
+    eng = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
     for _ in range(2):
         eng.observe([down(f"line:{gone.id}", gone.id, title="Phone line down for Gone"),
@@ -470,18 +583,22 @@ async def test_line_monitor_skips_unwired_and_inactive(db, factory, clock, outbo
     # (The trunk is set on these objects only until Task 7 adds the column, so hand the round this session's view.)
     await monitors.lines_round(eng, factory, find_lines=lambda _db: lines)
     assert eng.open_keys("line:") == {(f"line:{wired.id}", wired.id)}
-    assert outbox.notices == []
+    [notice] = outbox.notices
+    assert notice.subject == "Keevah: No longer watched · Phone line down for Gone"
+    assert notice.lines == [("No longer watched · Phone line down for Gone: "
+                             "the organisation was deactivated or its trunk removed.")]
+    clock.t = datetime(2026, 10, 27, 9, 0)
     eng.remind()
-    assert [n.subject for n in outbox.notices] == ["Keevah: Critical · Still down · Phone line down for Acme"]
+    assert [n.subject for n in outbox.notices][1:] == ["Keevah: Critical · Still down · Phone line down for Acme"]
 
 
-async def test_line_incidents_close_quietly_when_the_local_manager_is_not_set_up(db, factory, clock, outbox,
+async def test_line_incidents_stop_being_watched_when_the_local_manager_is_not_set_up(db, factory, clock, outbox,
                                                                                   monkeypatch):
     from backend.config import settings
 
     acme = make_tenant(db, "Acme", "acme")
     wire(db, acme, "acme-trunk")
-    eng = AlertEngine(factory, notify=outbox, now=clock)
+    eng = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
     for _ in range(2):
         eng.observe([down(f"line:{acme.id}", acme.id, title="Phone line down for Acme")])
@@ -490,7 +607,9 @@ async def test_line_incidents_close_quietly_when_the_local_manager_is_not_set_up
     assert [line.tenant_id for line in lines] == [acme.id]
     monkeypatch.setattr(settings, "asterisk_ami_username", "")
     await monitors.lines_round(eng, factory, find_lines=lambda _db: lines)
-    assert eng.open_keys() == set() and outbox.notices == []
+    assert eng.open_keys() == set()
+    assert [n.lines for n in outbox.notices] == [
+        ["No longer watched · Phone line down for Acme: Keevah's Asterisk manager isn't set up."]]
 
 
 async def test_line_monitor_reports_nothing_when_the_local_manager_is_down(db, monkeypatch):
@@ -596,6 +715,14 @@ def test_system_page_says_when_alerts_cannot_be_delivered(super_admin_client, no
     checks = super_admin_client.get("/api/system/status").json()["checks"]
     [row] = [c for c in checks if c["name"] == "alerts"]
     assert row["status"] == "warning" and row["detail"] == "Alerts can't be delivered: no email server"
+
+
+def test_alerts_row_warns_without_an_active_super_admin(db, mail_server):
+    from backend.services.system_status import check_alerts
+
+    make_user(db, "off@example.com", UserRole.super_admin, is_active=False)
+    row = check_alerts(db)
+    assert row.status == "warning" and row.detail == "Alerts can't be delivered: no active super admin"
 
 
 def test_system_page_alerts_row_ok_with_email_server(super_admin_client, mail_server):
