@@ -27,9 +27,7 @@ import {
   isNoticeProblem,
   makeSchema,
   resolveServerErrors,
-  suggestedWiring,
   valuesFrom,
-  WIRING_FIELDS,
   wiringClashField,
   type SettingsValues,
 } from "./settings-form";
@@ -54,18 +52,6 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   useUnsavedChangesGuard(isDirty);
   // A link to one section ("#pbx", from the setup checklist) opens there.
   useScrollToHash();
-
-  // A super admin finds an organisation's empty wiring filled in from its subdomain (acme -> acme-pbx, from-acme),
-  // as unsaved changes: nothing is saved until Save, and Discard empties them again. Once, when the form opens.
-  const prefilled = useRef(false);
-  useEffect(() => {
-    if (prefilled.current || !isSuper) return;
-    prefilled.current = true;
-    const suggested = suggestedWiring(tenant.subdomain);
-    for (const field of WIRING_FIELDS) {
-      if (!tenant[field] && suggested[field]) form.setValue(field, suggested[field], { shouldDirty: true });
-    }
-  }, [form, isSuper, tenant]);
 
   const pbxTest = useMutation({
     mutationFn: (draft?: PbxTestDraft) => tenantApi.testPbx(tenant.id, draft),

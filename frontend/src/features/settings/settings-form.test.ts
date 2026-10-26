@@ -96,10 +96,21 @@ describe("buildPayload", () => {
   });
 
   it("sends the wiring for super admins only, with blank as none", () => {
-    const wired = values({ asterisk_trunk: " acme-pbx ", asterisk_context: "" });
-    expect(buildPayload(wired, true, makeTenant())).toMatchObject({ asterisk_trunk: "acme-pbx", asterisk_context: null });
-    expect(buildPayload(wired, false, makeTenant())).not.toHaveProperty("asterisk_trunk");
-    expect(buildPayload(wired, false, makeTenant())).not.toHaveProperty("asterisk_context");
+    const changed = values({ asterisk_trunk: " globex-pbx ", asterisk_context: "" });
+    expect(buildPayload(changed, true, makeTenant())).toMatchObject({ asterisk_trunk: "globex-pbx", asterisk_context: null });
+    expect(buildPayload(changed, false, makeTenant())).not.toHaveProperty("asterisk_trunk");
+    expect(buildPayload(changed, false, makeTenant())).not.toHaveProperty("asterisk_context");
+  });
+
+  it("sends a wiring name only when it changed, so a save for another reason never touches it", () => {
+    const wired = buildPayload(values({ asterisk_trunk: " acme-pbx " }), true, makeTenant());
+    expect(wired).not.toHaveProperty("asterisk_trunk");
+    expect(wired).not.toHaveProperty("asterisk_context");
+
+    const unwired = makeTenant({ asterisk_trunk: null, asterisk_context: null });
+    const blank = buildPayload({ ...valuesFrom(unwired), receptionist_name: "Sarah" }, true, unwired);
+    expect(blank).not.toHaveProperty("asterisk_trunk");
+    expect(blank).not.toHaveProperty("asterisk_context");
   });
 });
 
