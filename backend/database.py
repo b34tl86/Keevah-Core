@@ -124,6 +124,12 @@ def run_migrations(eng: Engine) -> None:
         # Invites by email.
         _ensure_column(conn, "users", "invite_sent_at", "DATETIME")
         _ensure_column(conn, "users", "invite_failed", "BOOLEAN NOT NULL DEFAULT 0")
+        # Phone wiring for test calls and line alerts, each unique across organisations when set. (ALTER TABLE can't
+        # add a UNIQUE column, so the index create_all makes for new databases is added here for existing ones.)
+        for column in ("asterisk_trunk", "asterisk_context"):
+            _ensure_column(conn, "tenants", column, "VARCHAR(64)")
+            conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS ix_tenants_{column} ON tenants ({column})"))
+            conn.commit()
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

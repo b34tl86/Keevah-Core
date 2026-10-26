@@ -41,6 +41,9 @@ RingSeconds = Annotated[int, Field(ge=10, le=120)]
 MaxCallMinutes = Annotated[int, Field(ge=2, le=120)]
 SilencePromptSeconds = Annotated[int, Field(ge=5, le=120)]
 SilenceHangupSeconds = Annotated[int, Field(ge=10, le=300)]
+# A trunk (PJSIP endpoint) or route (dialplan context) name on Keevah's Asterisk. It goes into AMI headers and
+# dial strings, so letters, digits and _ . - only; blank clears it.
+WiringName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.\-]{1,64}$")]
 
 
 def valid_time_zone(value: str) -> str:
@@ -166,6 +169,10 @@ class TenantUpdate(BaseModel):
     email_trigger: EmailTrigger | None = None
     email_include_transcript: bool | None = None
 
+    # Phone wiring on Keevah's Asterisk (super admin only).
+    asterisk_trunk: WiringName | None = None
+    asterisk_context: WiringName | None = None
+
     @field_validator("receptionist_name")
     @classmethod
     def _plain_receptionist_name(cls, v: str | None) -> str | None:
@@ -181,7 +188,7 @@ class TenantUpdate(BaseModel):
     def _sensible_hours(cls, v: dict | None) -> dict | None:
         return valid_opening_hours(v)
 
-    @field_validator("notification_email", mode="before")
+    @field_validator("notification_email", "asterisk_trunk", "asterisk_context", mode="before")
     @classmethod
     def _empty_str_to_none(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():
@@ -189,7 +196,8 @@ class TenantUpdate(BaseModel):
         return v
 
 
-SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status"})
+SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status", "asterisk_trunk",
+                                       "asterisk_context"})
 
 
 class TenantOut(BaseModel):
@@ -219,6 +227,9 @@ class TenantOut(BaseModel):
     notification_email: str | None = None
     email_trigger: str = "all"
     email_include_transcript: bool = False
+
+    asterisk_trunk: str | None = None
+    asterisk_context: str | None = None
 
     is_active: bool
     created_at: datetime

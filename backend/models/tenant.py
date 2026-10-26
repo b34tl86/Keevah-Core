@@ -33,6 +33,11 @@ class Tenant(Base):
     max_call_minutes: Mapped[int] = mapped_column(Integer, default=30)
     silence_prompt_seconds: Mapped[int] = mapped_column(Integer, default=15)
     silence_hangup_seconds: Mapped[int] = mapped_column(Integer, default=30)
+    # Phone wiring on Keevah's own Asterisk, set by a super admin: the trunk to the organisation's PBX (the PJSIP
+    # endpoint, e.g. "acme-pbx") and the route its calls arrive on (the dialplan context, e.g. "from-acme").
+    # No two organisations share either; the test call checks them before dialling.
+    asterisk_trunk: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    asterisk_context: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
 

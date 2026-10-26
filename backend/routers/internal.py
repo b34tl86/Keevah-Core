@@ -20,8 +20,13 @@ from backend.dependencies import get_db
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
-from backend.schemas.internal import LiveCallUpdate, TelephonyConfig
-from backend.services import ai_models
+from backend.schemas.internal import (
+    LiveCallUpdate,
+    TelephonyConfig,
+    TestCallClaim,
+    TestCallClaimOut,
+)
+from backend.services import ai_models, test_calls
 from backend.services.call_service import ingest_call
 from backend.services.email_service import send_call_summary_job
 from backend.services.knowledge import providers
@@ -133,3 +138,11 @@ def ingest(
     if body.call_uuid:
         registry.end(body.call_uuid)
     return log
+
+
+@router.post("/test-calls/claim", response_model=TestCallClaimOut)
+@limiter.exempt
+def claim_test_call(body: TestCallClaim, request: Request, db: Session = Depends(get_db)):
+    """The telephony service registering an answered test call. Refused: it hangs up on the call."""
+    result = test_calls.claim(db, body.token, body.tenant_id, body.call_uuid)
+    return TestCallClaimOut(ok=result.ok, reason=result.reason)

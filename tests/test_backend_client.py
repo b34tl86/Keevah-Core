@@ -1,3 +1,6 @@
+import json
+import logging
+
 import httpx
 
 from telephony.backend_client import BackendClient
@@ -96,3 +99,31 @@ async def test_search_knowledge_has_a_hard_deadline(monkeypatch):
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(slow), base_url="http://backend")
     assert await BackendClient("http://backend", SECRET, http=http).search_knowledge(7, "q") is None
+
+
+TEST_TOKEN = "q3Jz8x-Tn_4bYw2LkPa9sVd0eRf7GhUc1MiNo5Xy6Zt"
+CALL = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
+
+
+async def test_claim_test_call_posts_the_token_and_returns_the_answer():
+    def handler(request):
+        assert request.method == "POST" and request.url.path == "/internal/test-calls/claim"
+        assert request.headers["X-Internal-Secret"] == SECRET
+        assert json.loads(request.content) == {"token": TEST_TOKEN, "tenant_id": 7, "call_uuid": CALL}
+        return httpx.Response(200, json={"ok": False, "reason": "This line is set up for another organisation."})
+
+    assert await client_with(handler).claim_test_call(TEST_TOKEN, 7, CALL) == {
+        "ok": False, "reason": "This line is set up for another organisation."}
+
+
+async def test_claim_test_call_that_cant_be_asked_returns_none(caplog):
+    caplog.set_level(logging.DEBUG)
+
+    def refused(request):
+        raise httpx.ConnectError("refused")
+
+    for handler in (refused, lambda r: httpx.Response(500), lambda r: httpx.Response(403),
+                    lambda r: httpx.Response(200, text="not json"), lambda r: httpx.Response(200, json={"ok": "yes"}),
+                    lambda r: httpx.Response(200, json=["ok"])):
+        assert await client_with(handler).claim_test_call(TEST_TOKEN, 7, CALL) is None
+    assert TEST_TOKEN not in caplog.text

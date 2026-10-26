@@ -22,6 +22,8 @@ PBX_TEST_LIMIT = "10/minute"
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
 CREDENTIAL_FIELDS = ("ami_password",)
 LONG_TEXT_FIELDS = ("ai_persona_prompt",)
+# Phone wiring on Keevah's Asterisk: no two organisations may share a trunk or a route.
+WIRING_FIELDS = {"asterisk_trunk": "trunk", "asterisk_context": "route"}
 
 
 def _audit(db: Session, action: str, user: User, tenant: Tenant, request: Request, *, outcome: str = "success",
@@ -68,7 +70,16 @@ def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depen
     return get_tenant_in_scope(db, user, tenant_id)
 
 
-NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days"}
+NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", *WIRING_FIELDS}
+
+
+def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
+    """Why these wiring names can't be saved: another organisation already uses one."""
+    for field, word in WIRING_FIELDS.items():
+        value = changes.get(field)
+        if value and db.scalar(select(Tenant.id).where(getattr(Tenant, field) == value, Tenant.id != tenant_id)):
+            return f"Another organisation already uses this {word}."
+    return None
 
 
 @router.put("/{tenant_id}", response_model=TenantOut)
@@ -79,7 +90,10 @@ def update_tenant(
     tenant = get_tenant_in_scope(db, user, tenant_id)
     changes = body.model_dump(exclude_unset=True)
     if user.role != UserRole.super_admin and SUPER_ADMIN_TENANT_FIELDS & changes.keys():
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super-admin can change name, subdomain, status or server status")
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Only a super-admin can change name, subdomain, status, server status or phone wiring")
+    if clash := _wiring_clash(db, tenant.id, changes):
+        raise HTTPException(status.HTTP_409_CONFLICT, clash)
     credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:
@@ -93,6 +107,7 @@ def update_tenant(
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below
+    wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in WIRING_FIELDS if f in changed}  # and this
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
         details["changes"] = plain
@@ -103,13 +118,16 @@ def update_tenant(
     if transcript_changed:
         _audit(db, "tenant.email_transcript_changed", user, tenant, request,
                details={"include": tenant.email_include_transcript})
+    if wiring:
+        _audit(db, "tenant.wiring_changed", user, tenant, request, details={"changes": wiring})
     if details:
         _audit(db, "tenant.updated", user, tenant, request, details=details)
     try:
         db.commit()
     except IntegrityError:
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
+        db.rollback()  # e.g. two organisations given the same trunk at the same moment
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
     return tenant
 

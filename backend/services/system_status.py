@@ -139,7 +139,7 @@ def check_ai_problems(db: Session, tenant_id: int | None = None) -> Check:
     """Every organisation's calls, or one organisation's (shown to its own staff, so no server paths)."""
     since = utcnow() - timedelta(hours=24)
     query = select(func.count(CallLog.id)).where(
-        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS))
+        CallLog.started_at >= since, CallLog.end_reason.in_(AI_PROBLEM_END_REASONS), CallLog.is_test.is_(False))
     if tenant_id is not None:
         query = query.where(CallLog.tenant_id == tenant_id)
     count = db.scalar(query)

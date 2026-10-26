@@ -6,6 +6,7 @@ import httpx
 
 log = logging.getLogger(__name__)
 SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
+CLAIM_DEADLINE = 3.0  # seconds: the person who answered a test call is waiting
 
 
 class BackendClient:
@@ -38,6 +39,28 @@ class BackendClient:
                 log.warning("Live update rejected (HTTP %s): %s", resp.status_code, resp.text[:200])
         except httpx.HTTPError:
             log.warning("Live update not delivered", exc_info=True)
+
+    async def claim_test_call(self, token: str, tenant_id: int, call_uuid: str) -> dict | None:
+        """Claim a test call's one-off token for the call just registered: {"ok": bool, "reason": str | None}.
+        None when the backend couldn't be asked or gave no usable answer (the call then goes ahead as a normal call).
+        The token is never logged."""
+        try:
+            resp = await self._http.post("/internal/test-calls/claim", headers=self._headers, timeout=CLAIM_DEADLINE,
+                                         json={"token": token, "tenant_id": tenant_id, "call_uuid": call_uuid})
+        except httpx.HTTPError as exc:
+            log.warning("Backend unreachable claiming a test call for tenant %s (%s)", tenant_id, type(exc).__name__)
+            return None
+        if resp.status_code != 200:
+            log.error("Test call claim rejected (HTTP %s)", resp.status_code)
+            return None
+        try:
+            answer = resp.json()
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict) or not isinstance(answer.get("ok"), bool):
+            log.error("Test call claim gave an answer that isn't one")
+            return None
+        return answer
 
     async def search_knowledge(self, tenant_id: int, question: str) -> list[dict] | None:
         """Passages from the organisation's knowledge base. None = the lookup itself failed (an outage is not a

@@ -1,6 +1,8 @@
 """Glues Asterisk's two connections for a call together.
 
-1. Dialplan runs AGI(agi://.../session,<tenant_id>)  -> register(): fetch tenant config, mint CALL_UUID.
+1. Dialplan runs AGI(agi://.../session,<tenant_id>)  -> register(): fetch tenant config, mint CALL_UUID. A test
+   call from Setup carries a one-off token (KEEVAH_TEST), claimed with the backend here; a refused claim (the
+   route brought it to another organisation) is hung up.
 2. Dialplan runs AudioSocket(${CALL_UUID},...)       -> handle_audiosocket(): look the call up, run it.
 3. Dialplan runs AGI(agi://.../ended,${CALL_UUID})   -> call_ended(): did the AI end it on purpose? If not
    (we crashed, restarted, or a fallback redirect failed), the dialplan rings the fallback extension.
@@ -16,7 +18,7 @@ from pathlib import Path
 
 from telephony.audiosocket import KIND_UUID, parse_uuid, read_frame
 from telephony.call_session import CallContext, CallSession, Summarizer, Timing, Transferer
-from telephony.fastagi import serve_fastagi
+from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,17 @@ class TelephonyService:
             return {}
         self._prune()
         call_uuid = str(uuid.uuid4())
+        if token := env.get(TEST_TOKEN_KEY):
+            claim = await self.backend.claim_test_call(token, tenant_id, call_uuid)
+            if claim is None:
+                log.warning("Call %s: couldn't claim its test-call token with the backend; going ahead as a normal "
+                            "call", call_uuid)
+            elif not claim.get("ok"):
+                log.warning("Call %s: test call refused for tenant %s (%s); hanging up", call_uuid, tenant_id,
+                            str(claim.get("reason") or "no reason given")[:200])
+                return {HANGUP: "1"}
+            else:
+                log.info("Call %s is a test call for tenant %s", call_uuid, tenant_id)
         trunk = env.get("agi_arg_2", "")
         if trunk and not _TRUNK_NAME.match(trunk):
             log.error("Ignoring unsafe trunk name %r; warm transfers disabled for this call", trunk)
