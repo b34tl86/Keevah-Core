@@ -495,4 +495,56 @@ describe("Setup: the test call", () => {
     expect(asked.posts).toHaveLength(3);
     expect(asked.polls).toEqual([]);
   });
+
+  it.each([
+    [403, "Ask the platform operator to ring this number.", "+441632960123"],
+    [422, "Test calls can't ring emergency numbers.", "999"],
+  ])("the API's %i about the number is shown under it: %s", async (status, message, number) => {
+    const answers = [
+      () => HttpResponse.json({ detail: message }, { status }),
+      () => HttpResponse.json(testCall("checking"), { status: 202 }),
+    ];
+    const asked = mockSetup({ start: () => answers.shift()!(), sequence: [testCall("ringing")] });
+    const { user } = renderSetup();
+    await screen.findByRole("region", { name: "Test call" });
+
+    await user.type(numberField(), number);
+    await user.click(ringButton());
+
+    // Inline, as the card's own check of the number is: on the field, which gets focus back to change it.
+    expect(await within(card()).findByText(message)).toBeInTheDocument();
+    expect(within(card()).getAllByText(message)).toHaveLength(1);
+    expect(numberField()).toHaveAttribute("aria-invalid", "true");
+    expect(numberField()).toHaveAccessibleDescription(expect.stringContaining(message));
+    expect(numberField()).toHaveFocus();
+    expect(asked.posts).toEqual([{ target: number }]);
+    expect(asked.polls).toEqual([]);
+
+    // Another number clears it.
+    await user.clear(numberField());
+    await user.type(numberField(), "201");
+    await user.click(ringButton());
+    await waitFor(() => expect(within(card()).getByRole("status")).toHaveTextContent("Ringing 201…"));
+    expect(within(card()).queryByText(message)).not.toBeInTheDocument();
+    expect(numberField()).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it("tells an admin which numbers they can ring, and a super admin any number", async () => {
+    mockSetup();
+    const { unmount } = renderSetup();
+    await screen.findByRole("region", { name: "Test call" });
+    expect(numberField()).toHaveAccessibleDescription(
+      expect.stringContaining(
+        "An extension, like 201, or a UAE number, like 0501234567 or +971501234567. The platform operator can ring others.",
+      ),
+    );
+    unmount();
+
+    mockSetup();
+    renderSetup(makeMe("super_admin"), "/settings/setup?tenant_id=7");
+    await screen.findByRole("region", { name: "Test call" });
+    expect(numberField()).toHaveAccessibleDescription(
+      expect.stringContaining("An extension, like 201, or a full number, like +971501234567."),
+    );
+  });
 });

@@ -94,7 +94,13 @@ export function SetupPage() {
         linkFor={linkFor}
         isSuper={isSuper}
       />
-      <TestCallCard key={tenantId} tenantId={tenantId} organisation={organisation} receptionist={receptionist} />
+      <TestCallCard
+        key={tenantId}
+        tenantId={tenantId}
+        organisation={organisation}
+        receptionist={receptionist}
+        isSuper={isSuper}
+      />
       <Checklist
         id="optional"
         title="Optional"
