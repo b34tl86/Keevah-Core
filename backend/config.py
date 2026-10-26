@@ -1,6 +1,7 @@
 import logging
 import os
 from datetime import time
+from pathlib import Path
 from typing import Literal
 
 from cryptography.fernet import Fernet
@@ -8,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 # .env.example ships these so the file is self-explanatory; a real install must replace every one.
 EXAMPLE_PREFIX = "change-me"
@@ -37,8 +39,9 @@ class Settings(BaseSettings):
     # Uploaded documents live here, encrypted.
     knowledge_dir: str = "data/knowledge"
     # Recordings of each organisation's AI notice (24 kHz PCM), written by the backend and played by the telephony
-    # service, so both must see the same folder. Remade on demand; not backed up.
-    ai_notice_dir: str = "data/ai-notice"
+    # service, so both must see the same folder: a relative path is from the Keevah folder, whatever directory either
+    # was started in. Remade on demand; not backed up.
+    ai_notice_dir: str = "data/ai-notice"  # settings validate defaults too, so this is anchored as well
 
     jwt_secret_key: str = Field(min_length=32, repr=False)
     db_encrypt_key: str = Field(repr=False)
@@ -88,6 +91,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @field_validator("ai_notice_dir")
+    @classmethod
+    def _from_the_project_folder(cls, value: str) -> str:
+        path = Path(value)
+        return str(path if path.is_absolute() else PROJECT_DIR / path)
 
     @field_validator("db_encrypt_key")
     @classmethod

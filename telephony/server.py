@@ -17,6 +17,8 @@ from backend.config import Settings, settings
 from backend.services.ami_service import AmiClient
 from telephony.backend_client import BackendClient
 from telephony.gemini_audio_bridge import (
+    GREETING_PROMPT,
+    NOTICE_GREETING_PROMPT,
     GeminiLiveBridge,
     build_system_instruction,
     build_tools,
@@ -58,8 +60,11 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         knowledge = bool(config.get("has_knowledge"))
         sales_department = pick_sales_department(departments)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
-        # The AI notice: its recording opened the call, or (missing) the AI says it first, word for word.
+        # The AI notice: its recording opened the call, or (missing) the AI says it first, word for word, asked to by
+        # its first turn, with the caller held back until that turn is complete so it can't be talked over.
         notice_played = bool(config.get("notice_played"))
+        notice_text = None if notice_played else config.get("ai_notice_text")
+        says_notice = bool((notice_text or "").strip())
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
@@ -67,10 +72,11 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      receptionist_name=config.get("receptionist_name"),
                                      press_zero=is_open and bool(config.get("ai_fallback_extension")),
                                      knowledge=knowledge, sales_department=sales_department,
-                                     notice_played=notice_played,
-                                     notice_text=None if notice_played else config.get("ai_notice_text")),
+                                     notice_played=notice_played, notice_text=notice_text),
             build_tools(departments, knowledge=knowledge),
             voice=config.get("ai_voice") or "Aoede",
+            greeting=NOTICE_GREETING_PROMPT if says_notice else GREETING_PROMPT,
+            hold_caller_until_first_turn=says_notice,
         )
 
     async def synthesize(text: str, voice: str | None = None, model: str | None = None) -> bytes:
