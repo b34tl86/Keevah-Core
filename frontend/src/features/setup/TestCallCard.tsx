@@ -19,6 +19,15 @@ import { isActive, setupApi, setupKeys, testCallQuery, testCallsQuery } from "./
 const TARGET = /^\+?[0-9]{2,20}$/;
 const BAD_TARGET = "Enter a number or extension: 2 to 20 digits, with a + in front if needed.";
 const NO_TARGET = "Enter the number or extension to ring.";
+// What each role may ring, said before the API has to refuse anything.
+const ANY_NUMBER = "An extension, like 201, or a full number, like +971501234567.";
+const LOCAL_NUMBERS =
+  "An extension, like 201, or a UAE number, like 0501234567 or +971501234567. The platform operator can ring others.";
+/** The API's refusals of the number itself (backend/services/test_calls.py), shown on the field like BAD_TARGET. */
+const REFUSED_NUMBER: Array<[status: number, message: string]> = [
+  [403, "Ask the platform operator to ring this number."], // an admin, and not an extension or a UAE number
+  [422, "Test calls can't ring emergency numbers."], // whoever asks
+];
 /** How people write numbers ("+971 50-123 4567"); none of it is dialled. */
 const SEPARATORS = /[\s\-().]/g;
 
@@ -56,11 +65,14 @@ export function TestCallCard({
   tenantId,
   organisation,
   receptionist,
+  isSuper,
 }: {
   tenantId: number;
   organisation: string;
   /** The receptionist's name, or "the receptionist". */
   receptionist: string;
+  /** A super admin may ring any number; an admin, extensions and UAE numbers (the API decides). */
+  isSuper: boolean;
 }) {
   const queryClient = useQueryClient();
   const id = useId();
@@ -122,10 +134,13 @@ export function TestCallCard({
     onError: (error) => {
       // One already under way (another admin, another tab): show that one.
       if (isStatus(error, 409)) void queryClient.invalidateQueries({ queryKey: setupKeys.testCalls(tenantId) });
-      const aboutNumber =
+      const badNumber =
         error instanceof ApiError && error.status === 422 && (error.fieldErrors.target || error.message === BAD_TARGET);
-      if (aboutNumber) {
-        setFieldError(BAD_TARGET);
+      const refusedNumber =
+        error instanceof ApiError &&
+        REFUSED_NUMBER.some(([status, message]) => error.status === status && error.message === message);
+      if (badNumber || refusedNumber) {
+        setFieldError(badNumber ? BAD_TARGET : error.message);
         inputRef.current?.focus();
       } else {
         setRequestError({ message: errorMessage(error), status: error instanceof ApiError ? error.status : null, testId: null });
@@ -193,8 +208,8 @@ export function TestCallCard({
           </div>
           <FieldError id={errorId}>{fieldError}</FieldError>
           <FieldDescription id={helpId}>
-            An extension, like 201, or a full number, like +971501234567. One test at a time, up to 5 an hour. Ringing
-            outside numbers needs {organisation}'s phone system to allow it.
+            {isSuper ? ANY_NUMBER : LOCAL_NUMBERS} One test at a time, up to 5 an hour. Ringing outside numbers needs{" "}
+            {organisation}'s phone system to allow it.
           </FieldDescription>
           {shownError && (
             <p role="alert" className="text-sm text-destructive">
