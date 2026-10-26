@@ -16,3 +16,7 @@ frontend/dist/
 data/
 # Per-folder notes written by the claude-mem plugin
 CLAUDE.local.md
+# Restores: the staged backup and the files a restore replaced (they hold .env and the database in plain)
+restore-staging/
+.keevah-backup-*/
+*.before-restore-*

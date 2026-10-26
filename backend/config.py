@@ -1,5 +1,6 @@
 import logging
 import os
+from datetime import time
 from typing import Literal
 
 from cryptography.fernet import Fernet
@@ -50,6 +51,13 @@ class Settings(BaseSettings):
     public_base_url: str = ""
     # Held by the one process that runs the timed jobs (retention, checks, backups).
     scheduler_lock_file: str = "data/scheduler.lock"
+
+    # Backups: deployment settings, never editable from the web. Off until BACKUP_DIR and BACKUP_AGE_RECIPIENT are
+    # both set. The archive is encrypted to this age public key; its private key never comes near the server.
+    backup_dir: str = ""  # a folder or mounted NAS that already exists (owned by the service user, mode 700)
+    backup_keep: int = Field(14, ge=1)  # archives kept in backup_dir; older ones are deleted
+    backup_time: time = time(2, 30)  # the nightly run, server local time ("HH:MM")
+    backup_age_recipient: str = ""  # age1…
 
     super_admin_email: str | None = None
     super_admin_password: str | None = Field(None, repr=False)

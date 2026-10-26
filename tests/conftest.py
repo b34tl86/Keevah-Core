@@ -6,6 +6,7 @@ from cryptography.fernet import Fernet
 # Must run before any backend module is imported: backend.config builds its
 # settings singleton at import time.
 os.environ["KEEVAH_ENV_FILE"] = ""  # never read a .env: a developer's real secrets must not reach the tests
+os.environ["BACKUP_DIR"] = ""  # backups stay off (no real data is copied anywhere); a backup test sets its own folder
 os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-" + "x" * 32)
 os.environ.setdefault("DB_ENCRYPT_KEY", Fernet.generate_key().decode())
