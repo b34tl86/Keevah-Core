@@ -8,7 +8,13 @@ from backend.config import settings
 from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
 from backend.middleware.rate_limit import limiter
 from backend.models import User
-from backend.services import ai_models, audit_service, system_status, two_step
+from backend.services import (
+    ai_models,
+    ai_notice,
+    audit_service,
+    system_status,
+    two_step,
+)
 from backend.services.backup import runner as backups
 from backend.services.email_service import test_system_smtp
 from backend.services.email_settings import (
@@ -60,7 +66,7 @@ def read_ai_models(db: Session = Depends(get_db), _user: User = Depends(require_
 
 @router.put("/ai-models", response_model=ai_models.AiModels)
 def update_ai_models(
-    body: ai_models.AiModelsUpdate, request: Request,
+    body: ai_models.AiModelsUpdate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
     """The models every call uses from the next call on. Check them with "Check Gemini" afterwards."""
@@ -68,6 +74,8 @@ def update_ai_models(
     audit_service.record(db, "settings.ai_models_updated", actor=user, request=request,
                          details={"before": previous.model_dump(), "after": body.model_dump()})
     db.commit()
+    if previous.live_model != body.live_model:  # every organisation's AI notice is recorded with the live model
+        background.add_task(ai_notice.ensure_all, [notice for _, notice in ai_notice.active_notices(db)])
     return ai_models.get_models(db)
 
 

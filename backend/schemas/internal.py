@@ -28,6 +28,10 @@ class TelephonyConfig(BaseModel):
     summary_model: str
     summary_fallback_model: str | None = None
     has_knowledge: bool = False
+    # Every call opens with the AI notice: never empty (the default wording when the organisation has none). The key
+    # names its recording in AI_NOTICE_DIR; without that file the AI is told to say the notice itself.
+    ai_notice_text: Annotated[str, StringConstraints(min_length=1)]
+    ai_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class LiveCallUpdate(BaseModel):

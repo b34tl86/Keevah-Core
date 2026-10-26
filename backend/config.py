@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     knowledge_relevance_floor: float = 0.64  # measured 2026-10-26, 36 pairs: related 0.63-0.80, unanswered 0.47-0.68
     # Uploaded documents live here, encrypted.
     knowledge_dir: str = "data/knowledge"
+    # Recordings of each organisation's AI notice (24 kHz PCM), written by the backend and played by the telephony
+    # service, so both must see the same folder. Remade on demand; not backed up.
+    ai_notice_dir: str = "data/ai-notice"
 
     jwt_secret_key: str = Field(min_length=32, repr=False)
     db_encrypt_key: str = Field(repr=False)

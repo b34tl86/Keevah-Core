@@ -96,11 +96,26 @@ def _speech_config(voice: str) -> dict:
 def build_system_instruction(persona: str, tenant_name: str, departments: dict[str, str],
                              caller_number: str | None = None, receptionist_name: str | None = None,
                              press_zero: bool = False, *, knowledge: bool = False,
-                             sales_department: str | None = None) -> str:
-    """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff."""
+                             sales_department: str | None = None, notice_played: bool = False,
+                             notice_text: str | None = None) -> str:
+    """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff.
+
+    The AI notice: notice_played means its recording opened the call, so the AI greets briefly without repeating
+    it; otherwise notice_text (the recording is missing) makes the notice the AI's first words. With neither, the
+    instruction is exactly what it was before the notice existed."""
     name = _plain_name(receptionist_name)
     identity = f" Your name is {name}." if name else ""
     introduce = f', and introduce yourself by name (for example "{tenant_name}, this is {name} speaking")' if name else ""
+    notice = " ".join((notice_text or "").split())  # one line of these rules, whatever it holds
+    if notice_played:
+        opening = (f"Greet the caller briefly on behalf of {tenant_name}{introduce} and ask how you can help; the "
+                   "caller has just heard a recorded notice that they're speaking with an AI and that the call is "
+                   "transcribed, so don't repeat it.")
+    elif notice:
+        opening = ("Your first words must be exactly the notice, then ask how you can help. Say it word for word, "
+                   f'without shortening, rewording or adding to it. The notice: "{notice}"')
+    else:
+        opening = f"Open with one short, warm line on behalf of {tenant_name}{introduce}, and ask how you can help."
     if caller_number and _PHONE_NUMBER.match(caller_number.strip()):
         callback = (
             f"\n- The phone system shows the caller's number as {caller_number.strip()}. If they want a call back "
@@ -142,7 +157,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
 ## Live call rules (always follow these)
 - You are answering a live phone call for {tenant_name}.{identity} Sound like a friendly, experienced receptionist, not a form: warm, relaxed and brief, usually one or two short sentences per turn.
 - Speak English, unless the instructions above say otherwise. Switch to another language only if the caller clearly speaks a full sentence in it or asks you to. Phone audio is often noisy: if you cannot make out what the caller said, ask them in English to repeat it. Never change language because of noise or a few unclear words.
-- Open with one short, warm line on behalf of {tenant_name}{introduce}, and ask how you can help. Then let the caller explain in their own words before you ask for anything.
+- {opening} Then let the caller explain in their own words before you ask for anything.
 - Ask one question at a time and wait for the answer. Never ask for several details in one sentence.
 - Only ask for what you still need. If the caller has already given their name, company or reason, don't ask again; use what they told you.
 - Once you know why they are calling, ask for their name naturally, for example before you put them through or take a message. Ask for their company only when it matters for the request.

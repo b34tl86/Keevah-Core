@@ -44,6 +44,9 @@ SilenceHangupSeconds = Annotated[int, Field(ge=10, le=300)]
 # A trunk (PJSIP endpoint) or route (dialplan context) name on Keevah's Asterisk. It goes into AMI headers and
 # dial strings, so letters, digits and _ . - only; blank clears it.
 WiringName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.\-]{1,64}$")]
+# The AI notice's wording. Its rules (one line, placeholders, what it must say, 240 characters as spoken) need the
+# organisation, so they are checked in the router with plain messages; this only caps what is read.
+NoticeTemplate = Annotated[str, StringConstraints(max_length=2000)]
 
 
 def valid_time_zone(value: str) -> str:
@@ -153,6 +156,7 @@ class TenantUpdate(BaseModel):
     ai_persona_prompt: Prompt | None = None
     ai_voice: VoiceName | None = None
     receptionist_name: str | None = None
+    ai_notice_template: NoticeTemplate | None = None  # null or "" means the default wording; it can't be turned off
     noise_reduction: bool | None = None
     time_zone: str | None = None
     opening_hours: OpeningHours | None = None
@@ -212,6 +216,7 @@ class TenantOut(BaseModel):
     ai_persona_prompt: str
     ai_voice: str = "Aoede"
     receptionist_name: str | None = None
+    ai_notice_template: str | None = None
     noise_reduction: bool = True
     time_zone: str = "UTC"
     opening_hours: dict[str, list[list[str]]] | None = None
@@ -233,6 +238,18 @@ class TenantOut(BaseModel):
 
     is_active: bool
     created_at: datetime
+
+
+class AiNoticeOut(BaseModel):
+    text: str  # what callers hear now
+    is_default: bool  # no wording of the organisation's own is saved
+    audio_ready: bool  # recorded; until then the AI says it on each call
+
+
+class AiNoticePreview(BaseModel):
+    model_config = STRICT_INPUT
+
+    template: NoticeTemplate | None = None  # null or "": the default wording
 
 
 class PbxTestRequest(BaseModel):

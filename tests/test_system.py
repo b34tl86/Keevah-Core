@@ -30,7 +30,7 @@ def test_status_reports_version_environment_and_local_checks(super_admin_client)
     assert body["version"] == VERSION and body["environment"] == "development"
     names = {c["name"] for c in body["checks"]}
     assert names == {"database", "disk", "telephony", "failed_ingest", "whisper_dir", "live_calls", "ai_problems", "email",
-                     "alerts"}
+                     "alerts", "ai_notice"}
     assert _check(body, "database")["status"] == "ok"
     for check in body["checks"]:
         assert check["status"] in {"ok", "warning", "error", "not_configured"}
