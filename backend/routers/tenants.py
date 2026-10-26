@@ -19,12 +19,20 @@ from backend.schemas.tenant import (
     SUPER_ADMIN_TENANT_FIELDS,
     AiNoticeOut,
     AiNoticePreview,
+    ConfirmName,
+    HistoryCleared,
     PbxTestRequest,
     TenantCreate,
     TenantOut,
     TenantUpdate,
 )
-from backend.services import ai_models, ai_notice, audit_service, setup_checklist
+from backend.services import (
+    ai_models,
+    ai_notice,
+    audit_service,
+    org_erasure,
+    setup_checklist,
+)
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
 from backend.services.voice_service import pcm_to_wav
@@ -32,6 +40,11 @@ from backend.services.voice_service import pcm_to_wav
 PBX_TEST_LIMIT = "10/minute"
 # Listening to the AI notice can cost a Gemini recording; per person, so one admin's clicking holds up nobody else.
 NOTICE_PREVIEW_LIMIT = "10/minute"
+# Clearing an organisation's history or removing it: as the other admin actions that act at once (connection tests,
+# test alerts), per address. A mistyped name counts too.
+ERASE_LIMIT = "10/minute"
+WRONG_NAME = "Type the organisation's name exactly to confirm."
+STILL_ON = "Switch the organisation off first."
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
 CREDENTIAL_FIELDS = ("ami_password",)
 LONG_TEXT_FIELDS = ("ai_persona_prompt",)
@@ -65,7 +78,8 @@ def create_tenant(
     body: TenantCreate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
-    tenant = Tenant(**body.model_dump(exclude={"ami_password"}), ami_password_enc=encrypt_value(body.ami_password))
+    tenant = Tenant(**body.model_dump(exclude={"ami_password"}), ami_password_enc=encrypt_value(body.ami_password),
+                    id=org_erasure.next_tenant_id(db))  # never a removed organisation's id
     db.add(tenant)
     try:
         db.commit()
@@ -271,4 +285,42 @@ def deactivate_tenant(
         tenant.is_active = False
         _audit(db, "tenant.deactivated", user, tenant, request)
     db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _confirmed(body: ConfirmName, tenant: Tenant) -> None:
+    """The organisation's exact name, typed to confirm: case counts, spaces around it don't."""
+    if body.confirm_name.strip() != tenant.name.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, WRONG_NAME)
+
+
+@router.post("/{tenant_id}/clear-history", response_model=HistoryCleared)
+@limiter.limit(ERASE_LIMIT)
+def clear_history(
+    tenant_id: int, body: ConfirmName, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+):
+    """Erase the organisation's calls, transcripts, messages, Couldn't answer questions, usage and test calls, for
+    good. Its settings, users, knowledge and incidents stay. On or off."""
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    _confirmed(body, tenant)
+    return HistoryCleared(erased=org_erasure.clear_history(db, tenant, user, request=request))
+
+
+@router.post("/{tenant_id}/remove", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(ERASE_LIMIT)
+def remove_tenant(
+    tenant_id: int, body: ConfirmName, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+):
+    """Erase the organisation and everything about it, for good; only once it is switched off. (DELETE on the
+    organisation still means "switch off".)"""
+    tenant = get_tenant_in_scope(db, user, tenant_id)
+    if tenant.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, STILL_ON)
+    _confirmed(body, tenant)
+    try:
+        org_erasure.remove(db, tenant, user, request=request)
+    except org_erasure.StillActive:  # switched back on since it was read
+        raise HTTPException(status.HTTP_409_CONFLICT, STILL_ON) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
