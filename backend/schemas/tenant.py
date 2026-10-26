@@ -254,6 +254,25 @@ class AiNoticePreview(BaseModel):
     template: NoticeTemplate | None = None  # null or "": the default wording
 
 
+class ConfirmName(BaseModel):
+    """Clear history / Remove organisation: the organisation's name, typed to confirm."""
+    model_config = STRICT_INPUT
+
+    confirm_name: str = Field(max_length=1000)
+
+
+class ErasedCounts(BaseModel):
+    calls: int  # call records with their transcripts, voicemail messages included
+    questions: int  # "Couldn't answer" questions
+    usage_hours: int  # hourly usage figures
+    test_calls: int
+    dead_letters: int  # unsaved call records waiting to be sent again
+
+
+class HistoryCleared(BaseModel):
+    erased: ErasedCounts
+
+
 class PbxTestRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

@@ -66,6 +66,18 @@ def _ai_notice_offline(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(ai_notice, "_synthesize", fake_synthesize)
 
 
+@pytest.fixture(autouse=True)
+def _data_folders_of_its_own(tmp_path_factory, monkeypatch):
+    """Knowledge files and unsaved call records live in folders of the test's own: clearing or removing an
+    organisation deletes its files there, and a test must never reach the real ones (data/knowledge,
+    logs/failed_ingest)."""
+    from backend.config import settings
+    from backend.services import system_status
+
+    monkeypatch.setattr(settings, "knowledge_dir", str(tmp_path_factory.mktemp("knowledge")))
+    monkeypatch.setattr(system_status, "FAILED_INGEST_DIR", tmp_path_factory.mktemp("failed-ingest"))
+
+
 @pytest.fixture
 def engine():
     eng = get_engine("sqlite://")
