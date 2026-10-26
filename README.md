@@ -214,10 +214,10 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
 | `PUBLIC_BASE_URL` | The address people open the dashboard on, such as `https://app.keevah.ae`. Links in emails and alerts ("View in Keevah", invites) are built from it. Empty (the default) means no links, and invites by email aren't offered. |
 | `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
-| `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`, relative to the folder the backend is started in). See *The scheduler*. |
-| `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. Empty (the default) means no backups. |
+| `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
+| `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. A relative path is from the Keevah folder. Empty (the default) means no backups. |
 | `BACKUP_AGE_RECIPIENT` | The age **public** key (`age1…`) backups are encrypted to. Make the key pair off the server with `age-keygen`; the private key never goes in `.env`. Backups need this and `BACKUP_DIR`. |
-| `BACKUP_KEEP` | How many archives to keep in `BACKUP_DIR` (default 14); older `keevah-backup-*.tar.gz.age` files are deleted, nothing else. |
+| `BACKUP_KEEP` | How many archives to keep in `BACKUP_DIR`: a count, not days (default 14). After each successful backup, older `keevah-backup-*.tar.gz.age` files beyond that count are deleted, nothing else; a failed run deletes nothing. |
 | `BACKUP_TIME` | When the nightly backup runs, server time, `HH:MM` (default `02:30`). |
 | `KNOWLEDGE_DIR` | Where uploaded documents are kept (default `data/knowledge`), encrypted with `DB_ENCRYPT_KEY`. The service user must be able to write to it. |
 | `GEMINI_EMBEDDING_MODEL` | Model that turns documents and questions into searchable numbers (default `gemini-embedding-001`). Searches use 768-number vectors, with separate task types for passages and notes (`RETRIEVAL_DOCUMENT`) and for questions (`RETRIEVAL_QUERY`). Changing the model, or the vector scheme, means every source must be read again. |
@@ -249,7 +249,8 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | AI cost: rates, per-organisation cost table, CSV | ✓ | | |
 | AI notice wording: edit, listen, reset (it can't be turned off) | ✓ (any) | ✓ (own) | |
 | Include the transcript in summary emails | ✓ (any) | ✓ (own) | |
-| Setup checklist, its dashboard banner, placing a test call | ✓ (any) | ✓ (own) | |
+| Setup checklist and its dashboard banner | ✓ (any) | ✓ (own) | |
+| Placing a test call | ✓ (any organisation, any number) | ✓ (own; extensions and UAE numbers only, see *Test calls*) | |
 | Phone system wiring (trunk and route names) | ✓ | | |
 | Invite users by email, resend an invite | ✓ (any role) | ✓ (own organisation, never a super admin) | |
 | Backups (status, Back up now) and outage alerts (incidents, Send test alert) | ✓ | | |
@@ -314,7 +315,7 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 - **Data retention:** each organisation can have call history deleted after 30 days to 7 years (Reception settings → Data retention; the default keeps everything; the API accepts any period from 7 to 3650 days). An hourly job in the backend deletes older calls with their transcripts and summaries, and records each deletion in the audit log. The audit log itself is kept.
 - **Audit log:** sign-ins (including failed and blocked ones), user and organisation changes, exports and retention deletions are recorded with who, when and from where. Entries can't be edited or deleted, and secrets never appear in them. After 10 wrong passwords in 15 minutes an account is locked for a while; super admins can change both numbers in Settings → Sign-in security.
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
-- **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas.
+- **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas (`=`, `+`, `-`, `@`, their full-width forms `＝＋－＠`, or a tab), leading spaces or not.
 - **Internal API:** `/internal/*` needs the shared secret **and** a loopback client address. Never proxy it.
 - **Knowledge links:** each connection the web reader makes goes to the address that was checked, so DNS rebinding can't swap the target.
 - **Production and uploads:** set `ENVIRONMENT=production`, and cap request bodies at the proxy (`client_max_body_size 21m;`) so oversized uploads are refused before they are received.
@@ -422,7 +423,7 @@ WantedBy=multi-user.target
 
 The backend runs its timed jobs itself: data retention (hourly), the outage checks and their daily reminder, the nightly backup and its hourly watch, the AI notice recordings (at start-up, then hourly), and the clean-up of stuck test calls (every minute). A daily job remembers its last run, so after downtime it runs once on the next start and never twice. One job failing never stops another.
 
-Only one process runs them. The first backend process locks `SCHEDULER_LOCK_FILE` (default `data/scheduler.lock`, relative to the folder the backend is started in) and holds it for as long as it lives. Any other process, such as a second worker, logs `another process runs the jobs` and runs none. Run one backend worker, as the systemd unit below does. If the lock file can't be opened, the backend logs an error and no timed job runs, but calls and the dashboard carry on.
+Only one process runs them. The first backend process locks `SCHEDULER_LOCK_FILE` (default `data/scheduler.lock`; a relative path is from the Keevah folder, so every process takes the same lock wherever it is started) and holds it for as long as it lives. Any other process, such as a second worker, logs `another process runs the jobs` and runs none. Run one backend worker, as the systemd unit below does. If the lock file can't be opened, the backend logs an error and no timed job runs, but calls and the dashboard carry on.
 
 ### Outage alerts
 
@@ -437,13 +438,14 @@ Every active super admin is emailed when something breaks and when it recovers (
 | Email server | connects and signs in; sends nothing | 15 min |
 | Backups | the backup job reports each run; hourly it also checks "no good backup in 26 hours" and, in production, "not set up" | each run, and hourly |
 
-Keevah never logs in to a customer's PBX on a timer: that login doesn't carry calls, a firewalled or changed password would raise false alarms, and repeated failed logins can make some PBXs block the AI server's address. It stays on the **Test connection** button. An organisation's line is watched once it is active and its trunk name is entered.
+Keevah never logs in to a customer's PBX on a timer: that login doesn't carry calls, a firewalled or changed password would raise false alarms, and repeated failed logins can make some PBXs block the AI server's address. It stays on the **Test connection** button. An organisation's line is watched once it is active and both its trunk and route names are entered (a trunk name alone, still being typed in, could raise a false alarm).
 
 To keep alerts useful:
-- A problem opens after 2 failed checks in a row and closes after 2 good ones, so a check that flaps sends one "down" and one "recovered".
+- A problem opens after 2 failed checks in a row and closes after 2 good ones.
+- A check that flaps sends one "Down" and one "Resolved". Failing again (2 checks in a row) within an hour of recovering opens the same incident again, with no new email. "Resolved" goes out only once the check has stayed good for 15 minutes after recovering, and only once per incident: if the check falls over again after that, within the hour, the System page shows the incident open again without another email, and the daily reminder lists it. More than an hour after recovering, a new failure is a new incident with its own "Down".
 - Everything that changed in one round goes in one email, there are at most 12 alert emails an hour, and none in the first 2 minutes after the backend starts.
-- While something stays open, one reminder a day goes out at 09:00 server time.
-- Open incidents survive a restart; a restart in the middle of an outage doesn't send "down" again.
+- While something stays open, one reminder a day goes out at 09:00 server time, for each incident whose last email (its "Down" or a reminder) is at least 12 hours older than that 09:00: a "Down" at 08:58 is followed by "Still down" the next morning, not two minutes later.
+- Open incidents survive a restart; a restart in the middle of an outage doesn't send "Down" again, and the hour to open again and the 15 minutes before "Resolved" count across a restart too.
 - If the email server is the thing that is down, nothing can be emailed: it shows on the System page, and the recovery email says when it was down.
 
 ### Backups and restoring
@@ -453,19 +455,20 @@ To keep alerts useful:
 1. On a machine that is **not** the Keevah server, make a key pair: `age-keygen -o keevah-backup.key`. It prints the public key (`age1…`). Keep the file, which holds the private key (the line starting `AGE-SECRET-KEY-1`), in a password manager and on paper. It is the only thing that opens a backup, and Keevah never stores it.
 2. Put the public key in `.env` as `BACKUP_AGE_RECIPIENT`. The server only ever holds the public key.
 3. Make the folder yourself and set `BACKUP_DIR` to it: an existing folder, or a NAS mounted there, owned by the service user, mode 700 (`chmod 700`). Keevah doesn't create it, so a NAS that isn't mounted fails loudly ("The backup folder … doesn't exist") instead of filling the local disk.
-4. Optionally `BACKUP_KEEP` (default 14) and `BACKUP_TIME` (default `02:30`, server time). Restart the backend.
+4. Optionally `BACKUP_KEEP` (how many archives to keep, default 14) and `BACKUP_TIME` (default `02:30`, server time). Restart the backend.
 
 **What happens.** A backup runs nightly at `BACKUP_TIME`, once at start-up when the last good one is over 26 hours old (or there has never been one), and on demand (System → Backups → **Back up now**, or `python -m scripts.backup_now`; the button allows one every 10 minutes, for everyone together). Each archive holds:
 - a consistent copy of the database, taken with SQLite's online backup while the app keeps writing, and checked with `PRAGMA integrity_check`;
 - the knowledge files (`KNOWLEDGE_DIR`), the unsaved call records (`logs/failed_ingest`) and `.env`;
 - a manifest with checksums and a fingerprint of `DB_ENCRYPT_KEY`.
 
-It is encrypted to the public key, written to a temporary file in `BACKUP_DIR`, then renamed. The newest `BACKUP_KEEP` archives are kept; only files named `keevah-backup-*.tar.gz.age` are ever listed or deleted. Because `.env` is inside, the one private key is all a restore needs, and anyone holding both an archive and that key holds every secret on the server.
+It is encrypted to the public key, written to a temporary file in `BACKUP_DIR`, then renamed. `BACKUP_KEEP` is a count of archives, not of days: after each successful backup the oldest are deleted until `BACKUP_KEEP` are left, and a failed run deletes nothing. Only files named `keevah-backup-*.tar.gz.age` are ever listed or deleted. Because `.env` is inside, the one private key is all a restore needs, and anyone holding both an archive and that key holds every secret on the server.
 
 Things to know:
 - Knowledge files are copied one by one, not as a snapshot. A file being written during the backup (an upload, or a link being read again) can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
 - A failed night is reported at once and again by the hourly check, so it opens an incident (and emails the super admins) within about an hour; a good run closes it at the hourly check after.
 - AI notice recordings aren't backed up: they are remade.
+- A backup killed half way (a crash, a power cut) can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `keevah-backup-….tar.gz.age.part` in `BACKUP_DIR`. Every backup, and every start of the backend, deletes those that haven't changed for an hour. Nothing else is touched, and links are never followed.
 
 **The restore drill.** Do it once before you rely on backups, and again after changing the key or the server. Run it from the Keevah folder with the virtualenv active (`pip install -r requirements.txt` first on a new machine; the script doesn't need a `.env`). It checks the manifest, every file's checksum and the database's integrity before it touches anything. There are two ways to give it the key.
 
@@ -485,9 +488,13 @@ age -d -i keevah-backup.key -o backup.tar.gz keevah-backup-20261026T023000Z.tar.
 python -m scripts.restore_backup backup.tar.gz --decrypted                                   # on the server
 ```
 
-Either way, without `--apply` it only checks the archive and unpacks it to `restore-staging/` (which holds a database and `.env`: delete it when you're done). To swap the files in:
+Either way, without `--apply` it only checks the archive and unpacks it to `restore-staging/` (which holds a database and `.env`: delete it when you're done), and prints where each part goes back to: the database, `.env`, the knowledge files and the unsaved call records, each at the path the backup recorded, under the root.
+
+Those paths come from the archive's manifest, so they're checked too. The database must go to a `.db` file and the settings to a file named `.env`; the knowledge files and unsaved call records are folders; and none may be the root itself, sit inside another part, or sit in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or `.venv/`. If one fails, the script says which and why, nothing is swapped in, and every part stays in `restore-staging/` for you to copy by hand.
+
+To swap the files in:
 1. Stop the backend and the telephony service. `--apply` refuses while the backend still answers on `BACKEND_URL`.
-2. Run the same command again with `--apply` (and `--root DIR` to restore into another Keevah folder). Every file it replaces is kept beside the new one as `<name>.before-restore-<time>`, and it only writes inside the root.
+2. Run the same command again with `--apply` (and `--root DIR` to restore into another Keevah folder). It prints each part's destination again before it moves anything. Every file it replaces is kept beside the new one as `<name>.before-restore-<time>`, and it only writes inside the root.
 3. Check that the `.env` it restored holds the `DB_ENCRYPT_KEY` the backup was made with (the script prints a warning if not), start the services, and look at the System page.
 4. A decrypted file contains your secrets: delete it.
 
@@ -504,7 +511,9 @@ Set it up once per organisation:
 
 Before every call Keevah asks its own Asterisk for the trunk's endpoint and rings only when the endpoint exists and its context is the stored route. Otherwise it says why in plain words ("Asterisk has no trunk called …", "The phone system sends this trunk's calls to …, not …"). The call carries a one-off token that the telephony service claims with the backend, so a route that leads to another organisation fails with "This line is set up for another organisation." and is hung up.
 
-Rules: one test at a time per organisation, at most 5 an hour, the ring time is the organisation's agent ring time (25 s by default), a number is `+` and 2 to 20 digits, and every test is audited with the number dialled. A test stuck for 10 minutes is closed ("No answer", "Couldn't place the call …", never "Ringing" for ever). The card shows Ringing, Answered, Talking to the receptionist, Finished. The call appears in Call logs with a **Test** badge; it isn't counted as usage or on the dashboard, adds nothing to Messages to return or Couldn't answer, and its summary email always goes out with the subject starting "[Test call]", which also proves email delivery.
+Who may ring what: an organisation's admin can ring an extension (2 to 6 digits) or a UAE number, dialled nationally (a single leading `0`, 8 to 10 digits in all, not a premium `0900` number) or from abroad (`+971` or `00971`, then the number without its `0`, not starting `900`). Anything else, such as an international or premium-rate number, gets "Ask the platform operator to ring this number."; a super admin can ring any number.
+
+Rules: one test at a time per organisation, at most 5 an hour, the ring time is the organisation's agent ring time (25 s by default), a number is `+` and 2 to 20 digits, and every test is audited with the number dialled (`test_call.requested`) and again with how it ended (`test_call.finished`: finished, no answer or failed, with the reason). A test stuck for 10 minutes is closed ("No answer", "Couldn't place the call …", never "Ringing" for ever). The card shows Ringing, Answered, Talking to the receptionist, Finished. The call appears in Call logs with a **Test** badge (and `yes` in the CSV export's `test_call` column); it isn't counted as usage, on the dashboard or by the Gemini outage check, adds nothing to Messages to return or Couldn't answer, and its summary email always goes out with the subject starting "[Test call]", which also proves email delivery.
 
 ### The AI notice
 
@@ -518,11 +527,11 @@ If the recording is missing or unreadable, that call still opens with the notice
 
 Settings → Organisation → **Usage** shows an organisation's calls and call minutes for this month and the last 12. A call counts in the month of the organisation's own calendar, and its minutes are rounded up to the whole minute. The figures come from the hourly tally, so they don't shrink when data retention deletes old calls, and test calls are never counted.
 
-Super admins also have Settings → Platform → **Usage & AI cost**: pick a month for one row per organisation (calls, minutes, estimated cost), totals, and a CSV download (audited). The cost is minutes times the rate per minute plus calls times the rate per call, using the rates in force that month; rates and currency are entered on that page, apply from the month they are saved, and never rewrite earlier months. It is an estimate, not a bill, and admins never see cost.
+Super admins also have Settings → Platform → **Usage & AI cost**: pick a month for one row per organisation (calls, minutes, estimated cost), totals, and a CSV download (audited). The cost is minutes times the rate per minute plus calls times the rate per call, using the rates in force that month; rates and currency are entered on that page, apply from the month they are saved, and never rewrite earlier months. "The month they are saved" is the month in the latest time zone (UTC+14), which is also the month the page opens on: a rate saved at 21:00 UTC on 31 October starts in November, because October has already ended for organisations east of UTC. It is an estimate, not a bill, and admins never see cost.
 
 ### Inviting people
 
-Settings → Users → Add user offers **Invite by email** (the default) when an email server and `PUBLIC_BASE_URL` are both set; otherwise only **Set a password**. The person gets a link to a Set your password page. It works once and lasts 72 hours, and its token sits after `#` so it never reaches a server log. Setting a password follows the password rules, signs them out everywhere and is audited; two-step sign-in applies at their first sign-in as usual. Until then the users table shows "Invited · Resend" (or "Invite not sent · Resend" when the email failed). Resending replaces the earlier link, and waits a minute between sends. An admin setting a password, or a password reset, cancels a pending invite; changing the person's email discards the old link and shows "Invite not sent · Resend", so it can be sent to the new address. The same role and organisation rules apply as when setting a password: admins invite into their own organisation and never a super admin.
+Settings → Users → Add user offers **Invite by email** (the default) when an email server and `PUBLIC_BASE_URL` are both set; otherwise only **Set a password**. The person gets a link to a Set your password page. It works once and lasts 72 hours, and its token sits after `#` so it never reaches a server log. Setting a password follows the password rules, signs them out everywhere and is audited; two-step sign-in applies at their first sign-in as usual. Until then the users table shows "Invited · Resend" (or "Invite not sent · Resend" when the email failed). Resending replaces the earlier link, and waits a minute between sends. An admin setting a password, or a password reset, cancels a pending invite; changing the person's email discards the old link and shows "Invite not sent · Resend", so it can be sent to the new address. Switching someone off (Edit or Deactivate) ends their link too, so switching them on again within its 72 hours can't bring it back: they show "Invite not sent · Resend". An invite can't be resent to someone who is switched off ("This person is switched off."). The same role and organisation rules apply as when setting a password: admins invite into their own organisation and never a super admin.
 
 ### Clear history and Remove organisation
 
@@ -531,11 +540,12 @@ Both are in the **Danger zone** at the foot of an organisation's Reception setti
 | | Clear history | Remove organisation |
 |---|---|---|
 | Erases | calls with their transcripts, messages to return, Couldn't answer questions, usage figures, test calls, unsaved call records | all of that, and the organisation itself: settings, users (with their sessions and two-step sign-in), knowledge and its files, incidents, its notice recording (unless another organisation uses the very same one) |
-| Keeps | settings, users, knowledge, incidents, the audit log | the audit log, and platform-wide settings |
+| Keeps | settings, users, knowledge, incidents, the audit log | the audit log, with the details of the organisation's earlier lines blanked (what happened, who did it, when and to what stay), and platform-wide settings |
 | When | any time | only once the organisation is switched off |
 
 - Clear history also un-ticks the setup checklist's "Test call completed".
-- There is no restore. Earlier nightly backups still hold a copy until they age out, within `BACKUP_KEEP` nights (14 by default).
+- There is no restore. Earlier nightly backups keep a copy until the last `BACKUP_KEEP` backups (14 by default) have been replaced by newer ones.
+- Remove organisation's own audit line (`tenant.removed`) keeps its details: the name, the id and what was erased.
 - An organisation's number is never given to a new organisation.
 - Removing a large organisation holds SQLite's write lock while its rows go, so calls can't be saved for that moment: do it outside busy hours.
 - A call record that arrives late for a removed organisation can't be saved. It stays in `logs/failed_ingest/` and keeps the System page's "Unsaved call records" warning until you delete the file by hand.
