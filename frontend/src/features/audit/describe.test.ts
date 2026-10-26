@@ -176,4 +176,19 @@ describe("commercial launch pack events", () => {
     );
     expect(eventSummary(event("tenant.removed", { name: "Globex", id: 9, erased: { calls: 3 } }))).toBe("Globex");
   });
+
+  it("say how a test call ended, with the reason when there is one", () => {
+    // Every ending is audited the same way, so the label can't say "finished" of one nobody answered.
+    expect(eventLabel("test_call.finished")).toBe("A test call ended");
+    const ended = (details: Record<string, unknown>) => eventSummary(event("test_call.finished", { target: "201", ...details }));
+    expect(ended({ outcome: "finished", call_log_id: 555 })).toBe("To 201 · Finished");
+    expect(ended({ outcome: "no_answer", detail: "Nobody answered within 25 seconds." })).toBe(
+      "To 201 · No answer · Nobody answered within 25 seconds.",
+    );
+    expect(ended({ outcome: "failed", detail: "Keevah's Asterisk refused to place the call." })).toBe(
+      "To 201 · Couldn't place the call · Keevah's Asterisk refused to place the call.",
+    );
+    // Recorded before the outcome was: the number alone.
+    expect(ended({ call_log_id: 555 })).toBe("To 201");
+  });
 });
