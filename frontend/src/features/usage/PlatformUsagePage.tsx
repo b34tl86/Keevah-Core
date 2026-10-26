@@ -209,7 +209,7 @@ function RatesSection() {
     <Section
       id="rates"
       title="AI cost rates"
-      description="What the AI costs you, to estimate each organisation's cost: a price per call minute and per call. A change applies from this month on; earlier months keep the rates they had."
+      description="What the AI costs you, to estimate each organisation's cost: a price per call minute and per call. A change applies from this month on; earlier months keep the rates they had. There's one currency for every month: changing it relabels earlier months' estimates, without converting them."
     >
       {rates.isError ? (
         <ErrorState error={rates.error} title="Couldn't load the rates" onRetry={() => void rates.refetch()} />

@@ -11,7 +11,7 @@ import { FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTimeWithZone } from "@/lib/format";
 import type { TestCall, TestCallStatus } from "@/types/api";
 import { isActive, setupApi, setupKeys, testCallQuery, testCallsQuery } from "./api";
 
@@ -67,13 +67,24 @@ export function TestCallCard({
   const inputRef = useRef<HTMLInputElement>(null);
   const [target, setTarget] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [requestError, setRequestError] = useState<string | null>(null);
+  /**
+   * The last request's error. A 409 ("already in progress") is tied to the test it reveals (`testId`), and shows
+   * while that test runs; any error goes once the card starts following a test it didn't cause.
+   */
+  const [requestError, setRequestError] = useState<{ message: string; status: number | null; testId: number | null } | null>(
+    null,
+  );
   /** The test this card follows to the end: one started here, or one found under way. */
   const [followId, setFollowId] = useState<number | null>(null);
 
   const recent = useQuery(testCallsQuery(tenantId));
   const latest = recent.data?.[0];
-  const followed = useQuery({ ...testCallQuery(tenantId, followId ?? 0), enabled: followId !== null });
+  const followed = useQuery({
+    ...testCallQuery(tenantId, followId ?? 0),
+    enabled: followId !== null,
+    // A test picked up from the list starts from what the list says, so a failed first request keeps it followed.
+    initialData: () => (latest && latest.id === followId ? latest : undefined),
+  });
   // A test that has gone (an organisation's history cleared) is no longer followed; the list says what's left.
   const gone = isStatus(followed.error, 404);
   const following = followId !== null && !gone;
@@ -81,6 +92,9 @@ export function TestCallCard({
   // started it, which a 409 reveals): follow it from here to the end.
   if (latest && isActive(latest) && latest.id !== followId && !(following && isActive(followed.data))) {
     setFollowId(latest.id);
+    // The 409 that revealed this test explains it, so it stays (tied to it); any other error is old news.
+    if (requestError?.status === 409 && requestError.testId === null) setRequestError({ ...requestError, testId: latest.id });
+    else if (requestError) setRequestError(null);
   }
   const test = (following ? followed.data : undefined) ?? latest ?? null;
   const active = isActive(test);
@@ -114,11 +128,14 @@ export function TestCallCard({
         setFieldError(BAD_TARGET);
         inputRef.current?.focus();
       } else {
-        setRequestError(errorMessage(error));
+        setRequestError({ message: errorMessage(error), status: error instanceof ApiError ? error.status : null, testId: null });
       }
     },
   });
   const busy = start.isPending || active;
+  // A 409's alert lasts as long as the test it revealed; the card's other errors, until the next try.
+  const shownError =
+    requestError && (requestError.testId === null || (requestError.testId === followId && active)) ? requestError.message : null;
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -179,9 +196,9 @@ export function TestCallCard({
             An extension, like 201, or a full number, like +971501234567. One test at a time, up to 5 an hour. Ringing
             outside numbers needs {organisation}'s phone system to allow it.
           </FieldDescription>
-          {requestError && (
+          {shownError && (
             <p role="alert" className="text-sm text-destructive">
-              {requestError}
+              {shownError}
             </p>
           )}
         </form>
@@ -190,7 +207,7 @@ export function TestCallCard({
           {past && (
             <div className="space-y-1 text-sm">
               <p className="text-xs text-muted-foreground tabular-nums">
-                Last test, to {past.target}, {formatDateTime(past.created_at)}
+                Last test, to {past.target}, {formatDateTimeWithZone(past.created_at)}
               </p>
               <TestStatus test={past} receptionist={receptionist} />
             </div>

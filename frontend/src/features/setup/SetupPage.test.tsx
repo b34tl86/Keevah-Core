@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { SettingsLayout } from "@/features/settings/SettingsLayout";
+import { createQueryClient } from "@/lib/query-client";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me, Setup, SetupItem, Tenant, TestCall, TestCallStatus } from "@/types/api";
@@ -142,6 +143,27 @@ describe("Setup: the checklist", () => {
       ["Done", "Knowledge added"],
     ]);
     expect(screen.getByRole("link", { name: "Setup" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("asks again when you come back, so a step just done elsewhere shows Done", async () => {
+    const pbxDone: Setup = {
+      ...CHECKLIST,
+      items: CHECKLIST.items.map((i) => (i.key === "pbx" ? { ...i, done: true, detail: null } : i)),
+      required_done: 5,
+    };
+    const asked = mockSetup({ later: pbxDone });
+    // The app's own client: everything else stays fresh for 30 s.
+    const { router } = renderRoutes(routes, { me: makeMe("admin"), path: "/settings/setup", queryClient: createQueryClient() });
+    const pbx = async () =>
+      within(await screen.findByRole("region", { name: "Required" })).getByRole("link", { name: "PBX connection tested" }).closest("li");
+    expect(await pbx()).toHaveTextContent("To do");
+
+    // Test the PBX connection in Reception settings, and come straight back.
+    await act(() => router.navigate("/settings/reception#pbx"));
+    await screen.findByText("Reception page");
+    await act(() => router.navigate("/settings/setup"));
+    await waitFor(async () => expect(await pbx()).toHaveTextContent("Done"));
+    expect(asked.setup).toBe(2);
   });
 
   it("says when everything required is done", async () => {
@@ -305,7 +327,8 @@ describe("Setup: the test call", () => {
     renderSetup();
 
     const region = await screen.findByRole("region", { name: "Test call" });
-    expect(await within(region).findByText("Last test, to 201, 26 Oct 2026, 10:00")).toBeInTheDocument();
+    // A time on its own says which clock it's on.
+    expect(await within(region).findByText("Last test, to 201, 26 Oct 2026, 10:00 UTC")).toBeInTheDocument();
     expect(within(region).getByText("Finished")).toBeInTheDocument();
     expect(within(region).getByRole("status")).toBeEmptyDOMElement();
   });
@@ -329,9 +352,33 @@ describe("Setup: the test call", () => {
     expect(asked.polls).toEqual(["31", "31"]);
   });
 
+  it("keeps asking about a picked-up test when its first status request fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers = [
+      HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 }),
+      HttpResponse.json(testCall("answered")),
+    ];
+    const asked = mockSetup({ recent: [testCall("ringing")] });
+    server.use(
+      http.get("/api/tenants/:id/test-calls/:testId", ({ params }) => {
+        asked.polls.push(String(params.testId));
+        return answers.length > 1 ? answers.shift()! : answers[0]!;
+      }),
+    );
+    renderSetup();
+
+    const status = await within(await screen.findByRole("region", { name: "Test call" })).findByRole("status");
+    await waitFor(() => expect(asked.polls).toHaveLength(1));
+    expect(status).toHaveTextContent("Ringing 201…");
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await waitFor(() => expect(status).toHaveTextContent("Answered"));
+    expect(asked.polls.length).toBeGreaterThan(1);
+  });
+
   it("after its own test, follows another admin's test when the API says one is under way", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const theirs = testCall("ringing", { id: 40, target: "305" });
+    let theirsEnded = false;
     let recent: TestCall[] = [];
     let starts = 0;
     const asked = mockSetup({
@@ -345,7 +392,7 @@ describe("Setup: the test call", () => {
       http.get("/api/tenants/:id/test-calls", () => HttpResponse.json(recent)),
       http.get("/api/tenants/:id/test-calls/:testId", ({ params }) => {
         asked.polls.push(String(params.testId));
-        return HttpResponse.json(params.testId === "40" ? theirs : testCall("finished"));
+        return HttpResponse.json(params.testId === "40" ? (theirsEnded ? { ...theirs, status: "finished" } : theirs) : testCall("finished"));
       }),
     );
     const { user } = renderSetup();
@@ -360,6 +407,33 @@ describe("Setup: the test call", () => {
     await waitFor(() => expect(status).toHaveTextContent("Ringing 305…"));
     await waitFor(() => expect(asked.polls).toContain("40"));
     expect(ringButton()).toHaveAttribute("aria-disabled", "true");
+    // The alert explains the other test while it runs, and goes when it ends.
+    expect(within(card()).getByRole("alert")).toHaveTextContent("A test call is already in progress.");
+    theirsEnded = true;
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await waitFor(() => expect(status).toHaveTextContent("Finished"));
+    expect(within(card()).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("drops an old error once it starts following a test found under way", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let recent: TestCall[] = [];
+    mockSetup({
+      start: () => HttpResponse.json({ detail: "Up to 5 test calls an hour." }, { status: 429 }),
+      sequence: [testCall("ringing", { id: 40, target: "305" })],
+    });
+    server.use(http.get("/api/tenants/:id/test-calls", () => HttpResponse.json(recent)));
+    const { user, queryClient } = renderSetup();
+    await screen.findByRole("region", { name: "Test call" });
+    await user.type(numberField(), "201");
+    await user.click(ringButton());
+    expect(await within(card()).findByRole("alert")).toHaveTextContent("Up to 5 test calls an hour.");
+
+    // Another admin's test shows up (the list is asked again, as on returning to the tab).
+    recent = [testCall("ringing", { id: 40, target: "305" })];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["setup", "test-calls"] }));
+    await waitFor(() => expect(within(card()).getByRole("status")).toHaveTextContent("Ringing 305…"));
+    expect(within(card()).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("talks of the receptionist when it has no name", async () => {
