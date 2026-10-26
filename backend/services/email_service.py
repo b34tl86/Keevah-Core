@@ -136,6 +136,8 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
     disp_text = disposition_map.get(log.disposition, str(log.disposition))
 
     subject = f"[{tenant.name}] Call from {caller_phone} ({caller_disp}) - {disp_text}"
+    if log.is_test:
+        subject = f"[Test call] {subject}"
     started = None
     if log.started_at:
         local = log.started_at.replace(tzinfo=UTC).astimezone(local_time.zone(tenant.time_zone or "UTC"))
@@ -312,7 +314,8 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
         if not call_log:
             return
-        if not should_send_email_for_call(tenant.email_trigger or "all", call_log):
+        # A test call's summary always goes: it proves email delivery too.
+        if not call_log.is_test and not should_send_email_for_call(tenant.email_trigger or "all", call_log):
             log.info("Call %s skipped email notification (trigger=%s)", call_log_id, tenant.email_trigger)
             return
 

@@ -113,8 +113,9 @@ async def test_shutdown_hands_live_calls_to_the_operator_and_keeps_their_records
     writer.close()
 
 
-async def agi(port: int, path: str, *args: str) -> list[str]:
-    """Ask the service's FastAGI listener what Asterisk would; returns the SET VARIABLE commands it sends."""
+async def agi(port: int, path: str, *args: str, test_token: str | None = None) -> list[str]:
+    """Ask the service's FastAGI listener what Asterisk would; returns the AGI commands it sends. `test_token` is the
+    channel's KEEVAH_TEST (set by a test call's Originate)."""
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     env = [f"agi_request: agi://127.0.0.1:{port}{path}", *(f"agi_arg_{i}: {a}" for i, a in enumerate(args, 1)),
            f"agi_channel: {ENV['agi_channel']}", f"agi_callerid: {ENV['agi_callerid']}"]
@@ -123,7 +124,10 @@ async def agi(port: int, path: str, *args: str) -> list[str]:
     commands = []
     while line := await asyncio.wait_for(reader.readline(), 2):
         commands.append(line.decode().strip())
-        writer.write(b"200 result=1\n")
+        if commands[-1] == "GET VARIABLE KEEVAH_TEST":
+            writer.write(f"200 result=1 ({test_token})\n".encode() if test_token else b"200 result=0\n")
+        else:
+            writer.write(b"200 result=1\n")
         await writer.drain()
     writer.close()
     return commands
@@ -191,7 +195,7 @@ async def test_shutdown_keeps_answering_the_dialplan_until_its_calls_have_finish
     call_uuid, bridge, (reader, writer) = await start_call(service, servers, bridges)
     stopping = asyncio.create_task(service.shutdown(servers, grace=1.0))
     await asyncio.sleep(0.05)
-    assert await agi(agi_port, "/session", "3", "acme-pbx") == []  # new calls: straight to the fallback
+    assert await agi(agi_port, "/session", "3", "acme-pbx") == ["GET VARIABLE KEEVAH_TEST"]  # straight to the fallback
     bridge.tool("end_call")  # a call in progress finishes normally during the grace period
     assert await asyncio.wait_for(reader.read(), 3) == b""
     assert await agi(agi_port, "/ended", call_uuid) == ['SET VARIABLE KEEVAH_END "hangup"']
@@ -239,3 +243,57 @@ async def test_unknown_call_uuid_is_dropped():
         s.close()
         await s.wait_closed()
     assert backend.ingested == []
+
+
+# ------------------------------------------------------------------ test calls
+
+TEST_TOKEN = "q3Jz8x-Tn_4bYw2LkPa9sVd0eRf7GhUc1MiNo5Xy6Zt"
+
+
+class ClaimingBackend(Backend):
+    """The backend's answer to a test call's claim: {"ok": ..., "reason": ...}, or None when it can't be reached."""
+
+    def __init__(self, answer):
+        super().__init__()
+        self.answer, self.claims = answer, []
+
+    async def claim_test_call(self, token, tenant_id, call_uuid):
+        self.claims.append((token, tenant_id, call_uuid))
+        return self.answer
+
+
+async def test_refused_claim_hangs_up(caplog):
+    caplog.set_level("INFO")
+    backend = ClaimingBackend({"ok": False, "reason": "This line is set up for another organisation."})
+    service = make_service(backend)
+    servers = await service.start("127.0.0.1", 0, "127.0.0.1", 0)
+    agi_port = servers[0].sockets[0].getsockname()[1]
+    commands = await agi(agi_port, "/session", "3", "acme-pbx", test_token=TEST_TOKEN)
+    await stop(servers)
+
+    assert commands == ["GET VARIABLE KEEVAH_TEST", "HANGUP"]  # no CALL_UUID: the dialplan never reaches the AI
+    assert service.pending == {}
+    ((token, tenant_id, call_uuid),) = backend.claims
+    assert (token, tenant_id) == (TEST_TOKEN, 3) and str(uuid.UUID(call_uuid)) == call_uuid
+    assert "another organisation" in caplog.text and TEST_TOKEN not in caplog.text
+    assert await service.register({**ENV, "keevah_test": TEST_TOKEN}) == {"_hangup": "1"}
+
+
+async def test_claimed_test_call_runs_like_any_call(caplog):
+    caplog.set_level("INFO")
+    backend = ClaimingBackend({"ok": True, "reason": None})
+    service = make_service(backend)
+    variables = await service.register({**ENV, "keevah_test": TEST_TOKEN})
+    assert variables["CALL_UUID"] in service.pending and variables["FALLBACK_EXT"] == "100"
+    assert backend.claims == [(TEST_TOKEN, 3, variables["CALL_UUID"])]
+    await service.register(ENV)  # an ordinary call claims nothing
+    assert len(backend.claims) == 1
+    assert TEST_TOKEN not in caplog.text
+
+
+async def test_claim_unreachable_continues_as_normal_call(caplog):
+    caplog.set_level("INFO")
+    service = make_service(ClaimingBackend(None))
+    variables = await service.register({**ENV, "keevah_test": TEST_TOKEN})
+    assert variables["CALL_UUID"] in service.pending  # the person who answered still reaches the receptionist
+    assert "normal call" in caplog.text and TEST_TOKEN not in caplog.text

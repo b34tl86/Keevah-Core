@@ -22,6 +22,7 @@ from backend.routers import (
     password_reset,
     system,
     tenants,
+    test_calls,
     usage,
     users,
     voices,
@@ -32,6 +33,7 @@ from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import runner as backups
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
+from backend.services.test_calls import jobs as test_call_jobs
 from backend.spa import register_spa
 
 
@@ -46,6 +48,8 @@ async def lifespan(_app: FastAPI):
     for job in monitors.jobs(alert_engine, SessionLocal):
         scheduler.add(job)
     for job in backups.jobs(SessionLocal):
+        scheduler.add(job)
+    for job in test_call_jobs(SessionLocal):
         scheduler.add(job)
     if await scheduler.start():
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
@@ -76,6 +80,7 @@ def create_app() -> FastAPI:
     app.include_router(password_reset.router)
     app.include_router(invites.router)
     app.include_router(tenants.router)
+    app.include_router(test_calls.router)
     app.include_router(users.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
