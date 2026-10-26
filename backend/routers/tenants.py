@@ -14,7 +14,7 @@ from backend.schemas.tenant import (
     TenantOut,
     TenantUpdate,
 )
-from backend.services import audit_service
+from backend.services import audit_service, setup_checklist
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
 
@@ -130,6 +130,13 @@ def update_tenant(
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
     return tenant
+
+
+@router.get("/{tenant_id}/setup", response_model=setup_checklist.Setup)
+def get_setup(
+    tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+):
+    return setup_checklist.build(db, get_tenant_in_scope(db, user, tenant_id))
 
 
 @router.post("/{tenant_id}/test-pbx")
