@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-10-26
+
+The knowledge base and the commercial launch pack. This section lists everything since 0.2.0,
+including what 0.9.0 (25 October) first released on master.
+
+**Upgrading from 0.9.0 or earlier:**
+- Add the new settings from `.env.example`:
+  - `PUBLIC_BASE_URL`, `AI_NOTICE_DIR`, `SCHEDULER_LOCK_FILE`;
+  - `BACKUP_DIR`, `BACKUP_KEEP`, `BACKUP_TIME`, `BACKUP_AGE_RECIPIENT`;
+  - `KNOWLEDGE_RELEVANCE_FLOOR`.
+- Give the Asterisk manager user `read = call,system`. Make sure each organisation's dialplan route answers extension `0` (`_X!` does).
+- Cap the reverse proxy's request bodies at about 21 MB.
+- Read knowledge sources again: press Update on URL links, re-upload documents and re-save notes.
+- Summary emails no longer include the transcript unless an organisation turns it back on.
+- Every call now opens with the AI notice.
+
 ### Added
 
 The commercial launch pack: what the operator needs to sell Keevah and run it as a business.
@@ -305,6 +321,25 @@ The commercial launch pack: what the operator needs to sell Keevah and run it as
 - **Voice samples all sounded alike.** Each sample was generated in the default voice, and a sample
   that failed was saved as a chime and served from then on. Samples now use their own voice, failures
   aren't saved, and previews are limited to 10 a minute per address.
+
+## [0.9.0] - 2026-10-25
+
+**The group dashboard and reception settings.** Its changes are listed in full under 1.0.0 above. In short:
+- **The dashboard:** one dashboard for the whole group and for each organisation, with:
+  - headline numbers with sparklines, a calls chart and how calls ended;
+  - busiest times, what callers wanted, and transfers by department;
+  - messages to return, and a sortable table of organisations;
+  - server status, with a per-organisation switch;
+  - dates kept in the address.
+- **Settings, all in one area:** opening hours and time zone per organisation; data retention; call timings; AI models; password and sign-in rules; the email server, with per-organisation recipients.
+- **Your account:** two-step sign-in, password reset by email, signed-in devices and activity.
+- **Calls:**
+  - callers can press 0 for a person;
+  - a silent caller is checked on;
+  - long calls survive Gemini closing the connection;
+  - a busy Gemini is tried again with ringback;
+  - every call says how it ended;
+  - an hourly call tally survives data retention.
 
 ## [0.2.0] - 2026-10-23
 
