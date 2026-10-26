@@ -431,6 +431,21 @@ describe("DashboardPage: one organisation", () => {
     expect(router.state.location.pathname).toBe("/call-logs/9");
   });
 
+  it("marks a test call in recent calls with a Test badge", async () => {
+    withApi({
+      items: [
+        makeCallLog({ id: 9, caller_name: "Alice Wong" }),
+        makeCallLog({ id: 10, caller_name: "Keevah test call", is_test: true }),
+      ],
+    });
+    renderRoutes(routes, { path: "/" });
+    const recent = await screen.findByRole("region", { name: /Recent calls/ });
+    const testRow = (await within(recent).findByRole("link", { name: "Keevah test call" })).closest("tr")!;
+    const realRow = within(recent).getByRole("link", { name: "Alice Wong" }).closest("tr")!;
+    expect(within(testRow).getByText("Test")).toBeInTheDocument();
+    expect(within(realRow).queryByText("Test")).not.toBeInTheDocument();
+  });
+
   it("renders caller-supplied text as text", async () => {
     withApi({ items: [makeCallLog({ caller_name: "<script>alert(1)</script>" })] });
     renderRoutes(routes, { path: "/" });
