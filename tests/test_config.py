@@ -155,3 +155,29 @@ def test_the_test_session_never_reads_a_dot_env(tmp_path, monkeypatch):
     built = Settings()  # the way the app builds its settings, from the working directory's .env
     assert sentinel not in (built.asterisk_ami_secret, built.smtp_password, built.smtp_host)
     assert Settings.model_config["env_file"] is None
+
+
+def test_lock_file_and_backup_folder_are_anchored_at_the_project_folder(monkeypatch, tmp_path):
+    """Like AI_NOTICE_DIR: a relative path is from the Keevah folder, whatever directory a process was started in,
+    so every process takes the same lock and backs up to the same folder."""
+    from pathlib import Path
+
+    from backend import config
+
+    _set_env(monkeypatch)
+    for name in ("SCHEDULER_LOCK_FILE", "BACKUP_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    root = Path(config.__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+
+    default = config.Settings(_env_file=None)
+    assert default.scheduler_lock_file == str(root / "data" / "scheduler.lock")
+    assert default.backup_dir == ""  # still off: an empty folder never becomes the Keevah folder
+    relative = config.Settings(_env_file=None, scheduler_lock_file="run/keevah.lock", backup_dir="backups")
+    assert relative.scheduler_lock_file == str(root / "run" / "keevah.lock")
+    assert relative.backup_dir == str(root / "backups")
+    elsewhere = config.Settings(_env_file=None, scheduler_lock_file=str(tmp_path / "s.lock"),
+                                backup_dir=str(tmp_path / "nas"))
+    assert elsewhere.scheduler_lock_file == str(tmp_path / "s.lock")
+    assert elsewhere.backup_dir == str(tmp_path / "nas")
+    assert config.Settings(_env_file=None, backup_dir="  ").backup_dir == ""

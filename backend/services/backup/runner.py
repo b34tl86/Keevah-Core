@@ -13,11 +13,19 @@ or BACKUP_AGE_RECIPIENT is missing. The alert engine opens an incident after two
 it after two good ones, so a failed night becomes an incident at the next hourly check (within the hour), and a good
 run closes it at the hourly check after it. In development "not set up" is shown on the System page only.
 
+Leftovers: a run killed half way (a crash, a power cut) can leave its plain copies in a staging folder beside the
+database (`.keevah-backup-*`, mode 700) and a half-written `<archive>.part` in BACKUP_DIR. Every run, and the watch's
+first run at start-up, removes those not changed for an hour (only these names; links are never followed).
+
 Everything here blocks (files, SQLite, SMTP through the alerts): call it from a thread in async code.
 """
 import logging
+import os
+import re
+import shutil
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -44,6 +52,10 @@ WATCH_EVERY = timedelta(hours=1)
 NIGHTLY_JOB, WATCH_JOB = "backup_nightly", "backup_watch"
 FAILED, STALE, NOT_SET_UP = "Backup failed", "No backup in 26 hours", "Backups aren't set up"
 NOT_SET_UP_DETAIL = "Set BACKUP_DIR and BACKUP_AGE_RECIPIENT in .env, then restart Keevah."
+STAGING_PREFIX = ".keevah-backup-"
+# What tempfile.TemporaryDirectory(prefix=STAGING_PREFIX) names a run's staging folder: nothing else is ours.
+STAGING_NAME = re.compile(re.escape(STAGING_PREFIX) + r"[a-z0-9_]{8}")
+LEFTOVER_AFTER = timedelta(hours=1)
 
 _running = threading.Lock()  # one backup at a time in this process (nightly, start-up or "Back up now")
 
@@ -93,6 +105,51 @@ def _size(n: int) -> str:
     return f"{n:.1f} GB"
 
 
+# ------------------------------------------------------------------ leftovers of a run that stopped half way
+
+
+def _last_change(folder: Path) -> float:
+    """When anything in `folder` last changed (a run still going keeps writing). Links aren't followed."""
+    newest = folder.lstat().st_mtime
+    for top, dirs, files in os.walk(folder):
+        for name in (*dirs, *files):
+            try:
+                newest = max(newest, os.lstat(os.path.join(top, name)).st_mtime)
+            except OSError:
+                pass
+    return newest
+
+
+def remove_leftovers(staging_parent: Path | None, target: BackupTarget | None, now: float | None = None) -> None:
+    """Remove the plain copies a run killed half way left beside the database, and its half-written archive in the
+    backup folder, once nothing in them has changed for an hour. Never raises: a leftover is no reason for a backup
+    to fail."""
+    before = (time.time() if now is None else now) - LEFTOVER_AFTER.total_seconds()
+    if staging_parent is not None:
+        try:
+            entries = list(os.scandir(staging_parent))
+        except OSError:
+            entries = []
+        for entry in entries:
+            try:
+                if (STAGING_NAME.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False)
+                        and _last_change(Path(entry.path)) < before):
+                    shutil.rmtree(entry.path)  # removes links inside, never what they point to
+                    log.warning("Backups: removed %s, plain copies left by a run that stopped half way", entry.name)
+            except OSError as exc:
+                log.warning("Backups: couldn't remove %s (%s)", entry.name, exc.strerror or type(exc).__name__)
+    if (remove_parts := getattr(target, "remove_stale_parts", None)) is not None:
+        remove_parts(before)
+
+
+def _leftovers_at_start(sources: archive.Sources | None, target_factory: Callable[[], BackupTarget]) -> None:
+    try:
+        staging_parent = (sources or archive.Sources.from_settings()).database.parent
+    except BackupError:  # no local SQLite file: no run ever staged anything
+        staging_parent = None
+    remove_leftovers(staging_parent, target_factory() if configured() else None)
+
+
 # ------------------------------------------------------------------ one run
 
 
@@ -102,10 +159,11 @@ def _attempt(target: BackupTarget, now: datetime, sources: archive.Sources | Non
     try:
         archive.recipient(recipient)  # a bad key fails before the database is copied
         sources = sources or archive.Sources.from_settings()
+        remove_leftovers(sources.database.parent, target)
         if not sources.database.is_file():
             raise BackupError(f"The database file {sources.database} doesn't exist.")
         # Staged beside the database: room for its copy where the database itself fits, and never on the NAS.
-        with tempfile.TemporaryDirectory(prefix=".keevah-backup-", dir=sources.database.parent) as tmp:
+        with tempfile.TemporaryDirectory(prefix=STAGING_PREFIX, dir=sources.database.parent) as tmp:
             plain = archive.build(Path(tmp), sources=sources)
             sealed = archive.encrypt(plain, recipient)
             plain.unlink()
@@ -251,6 +309,8 @@ def jobs(session_factory: Callable[[], Session], *, sources: archive.Sources | N
     def watch() -> None:
         at_start = not started.is_set()
         started.set()
+        if at_start:
+            _leftovers_at_start(sources, target_factory)
         if at_start and configured():
             with session_factory() as db:
                 status = read_status(db)

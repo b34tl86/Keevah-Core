@@ -8,6 +8,7 @@ a temporary folder; age keys are generated per test.
 import hashlib
 import io
 import json
+import os
 import socket
 import sqlite3
 import stat
@@ -385,6 +386,104 @@ def test_restore_apply_refused_while_backend_answers(tmp_path, live, capsys):
     assert not (root / "restore-staging").exists()
 
 
+def forged(plain, tmp_path, **paths):
+    """The same archive with a manifest that says its parts lived elsewhere. The files, and their checksums, are
+    untouched: only "paths" changes, which nothing signs."""
+    out = tmp_path / "forged.tar.gz"
+    with tarfile.open(plain, "r:gz") as src, tarfile.open(out, "w:gz") as dst:
+        for member in src.getmembers():
+            body = src.extractfile(member).read()
+            if member.name == archive.MANIFEST:
+                manifest = json.loads(body)
+                manifest["paths"].update(paths)
+                body = json.dumps(manifest).encode()
+                member.size = len(body)
+            dst.addfile(member, io.BytesIO(body))
+    return out
+
+
+def files_in(root) -> dict:
+    return {p: digest(p) for p in root.rglob("*") if p.is_file() and "restore-staging" not in p.parts}
+
+
+@pytest.mark.parametrize(("part", "recorded", "why"), [
+    ("database", "backend/main.py", "inside backend/"),
+    ("database", "backend/keevah.db", "inside backend/"),
+    ("database", "Backend/keevah.db", "inside Backend/"),  # the same folder on a case-insensitive disk
+    ("database", "frontend/keevah.db", "inside frontend/"),
+    ("database", "telephony/keevah.db", "inside telephony/"),
+    ("database", "scripts/keevah.db", "inside scripts/"),
+    ("database", ".git/keevah.db", "inside .git/"),
+    ("knowledge", ".venv/lib", "inside .venv/"),
+    ("database", "data/keevah.sqlite", "isn't a .db file"),
+    ("env", "data/settings.txt", "isn't a file named .env"),
+    ("knowledge", "keevah.db", "a file, not a folder"),
+    ("database", "logs", "a folder, not a file"),
+])
+def test_restore_refuses_a_destination_a_backup_never_has(tmp_path, live, part, recorded, why, capsys):
+    plain = forged(build(live, tmp_path), tmp_path, **{part: recorded})
+    root = restored_root(tmp_path)
+    (root / "backend").mkdir()
+    (root / "backend" / "main.py").write_text("the app's own code")
+    before = files_in(root)
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert f"lived at {recorded}" in err and why in err and "nothing was swapped in" in err
+    assert files_in(root) == before  # nothing moved, the code least of all
+    assert (root / "restore-staging" / "database.db").is_file()  # left in staging, to be copied by hand
+
+
+def test_restore_refuses_the_keevah_folder_itself(tmp_path, live, capsys):
+    plain = forged(build(live, tmp_path), tmp_path, knowledge=".")
+    root = restored_root(tmp_path)
+    before = files_in(root)
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 1
+    assert "lived at ., which is the Keevah folder itself" in capsys.readouterr().err
+    assert files_in(root) == before and (root / "restore-staging").is_dir()
+
+
+@pytest.mark.parametrize("paths", [
+    {"database": "data/knowledge/keevah.db"},  # a file inside a folder part
+    {"failed_ingest": "data/knowledge/failed"},  # one folder part inside another
+    {"knowledge": "data", "failed_ingest": "data/failed"},
+    {"failed_ingest": "data/knowledge"},  # two parts in one place
+])
+def test_restore_refuses_parts_inside_each_other(tmp_path, live, paths, capsys):
+    plain = forged(build(live, tmp_path), tmp_path, **paths)
+    root = restored_root(tmp_path)
+    before = files_in(root)
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "inside the" in err and "nothing was swapped in" in err
+    assert files_in(root) == before and (root / "restore-staging").is_dir()
+
+
+def test_restore_prints_every_destination_before_swapping(tmp_path, live, capsys):
+    plain = build(live, tmp_path)
+    root = restored_root(tmp_path)
+    expected = [f"  database → {root / 'keevah.db'}", f"  .env → {root / '.env'}",
+                f"  knowledge files → {root / 'data' / 'knowledge'}",
+                f"  unsaved call records → {root / 'logs' / 'failed_ingest'}"]
+
+    assert restore_backup.main([str(plain), "--decrypted", "--root", str(root)], stdin=NoStdin()) == 0
+    checked = capsys.readouterr().out.splitlines()
+    assert [line for line in checked if line.startswith("  ")] == expected  # shown before --apply is ever run
+
+    assert restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin()) == 0
+    applied = capsys.readouterr().out.splitlines()
+    assert [line for line in applied if line.startswith("  ")] == expected
+    assert applied.index(expected[-1]) < next(i for i, line in enumerate(applied) if line.startswith("Restored ·"))
+
+
 # ------------------------------------------------------------------ the folder target and the run
 
 
@@ -449,6 +548,68 @@ def test_archives_are_written_whole_and_private(tmp_path, live, factory, folder,
     result = runner.run_backup(factory, FolderTarget(missing), NOW, sources=live, recipient=recipient)
     assert result.ok is False and "doesn't exist" in result.detail
     assert not missing.exists()
+
+
+def leftovers(live, folder, tmp_path) -> dict:
+    """What a backup killed half way leaves (plain copies beside the database, a .part in the backup folder), two
+    hours old; the same, fresh (a run still going); and things that only look like them."""
+    two_hours_ago = time.time() - 2 * 3600
+
+    def aged(path, when=two_hours_ago):
+        for p in [*path.rglob("*"), path] if path.is_dir() and not path.is_symlink() else [path]:
+            os.utime(p, (when, when), follow_symlinks=False)
+        return path
+
+    def staging(name):
+        path = live.database.parent / name
+        (path / "content").mkdir(parents=True)
+        (path / "content" / "database.db").write_bytes(b"SQLite format 3 plain copy")
+        return path
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not a backup's")
+    link = live.database.parent / ".keevah-backup-link1234"
+    link.symlink_to(outside, target_is_directory=True)
+    (live.database.parent / ".keevah-backup-file1234").write_text("a file, not a staging folder")
+    for name in ("keevah-backup-20261019T023000Z.tar.gz.age.part", "keevah-backup-20261020T023000Z.tar.gz.age.part",
+                 "notes.part", "keevah-backup-manual.tar.gz.age.part"):
+        (folder / name).write_bytes(b"half an archive")
+    return {
+        "stale": [aged(staging(".keevah-backup-ab12cd34")),
+                  aged(folder / "keevah-backup-20261019T023000Z.tar.gz.age.part")],
+        "kept": [staging(".keevah-backup-fresh123"), folder / "keevah-backup-20261020T023000Z.tar.gz.age.part",
+                 aged(staging("keevah-backup-nodot123")), aged(staging(".keevah-backupx")),
+                 aged(live.database.parent / ".keevah-backup-file1234"), aged(link),
+                 aged(folder / "notes.part"), aged(folder / "keevah-backup-manual.tar.gz.age.part")],
+        "outside": outside / "keep.txt",
+    }
+
+
+def test_stale_staging_and_part_files_are_removed_at_each_run(tmp_path, live, factory, folder, recipient):
+    left = leftovers(live, folder, tmp_path)
+
+    result = runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient)
+
+    assert result.ok is True
+    assert [p for p in left["stale"] if p.exists()] == []
+    assert [p for p in left["kept"] if not (p.exists() or p.is_symlink())] == []
+    assert left["outside"].read_text() == "not a backup's"  # a link named like staging is never followed
+    assert [p.name for p in live.database.parent.iterdir()  # and this run's own staging is gone as well
+            if p.name.startswith(".keevah-backup-") and p.is_dir() and not p.is_symlink()] == [".keevah-backup-fresh123"]
+
+
+def test_stale_staging_and_part_files_are_removed_at_start_up(tmp_path, live, factory, configured):
+    left = leftovers(live, configured, tmp_path)
+    store_status(factory, at=(NOW - timedelta(hours=2)).isoformat(), ok=True, size_bytes=10, name=OLD_NAMES[0],
+                 detail="Saved", last_success_at=(NOW - timedelta(hours=2)).isoformat())
+    jobs = {j.name: j for j in runner.jobs(factory, sources=live, now=lambda: NOW)}
+
+    jobs["backup_watch"].run()  # at start-up, with a recent backup: no new one, but the leftovers go
+
+    assert FolderTarget(configured).list() == []
+    assert [p for p in left["stale"] if p.exists()] == []
+    assert [p for p in left["kept"] if not (p.exists() or p.is_symlink())] == []
 
 
 def test_damaged_database_fails_the_backup(tmp_path, live, factory, folder, recipient):

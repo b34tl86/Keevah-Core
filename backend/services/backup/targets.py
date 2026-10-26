@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 # keevah-backup-*.tar.gz.age, with the * a UTC time (so names sort oldest first). Nothing else is ever ours.
 NAME_PATTERN = re.compile(r"keevah-backup-\d{8}T\d{6}Z\.tar\.gz\.age")
+PART_PATTERN = re.compile(NAME_PATTERN.pattern + r"\.part")  # one being written (put)
 COPY_CHUNK = 1024 * 1024
 
 
@@ -96,6 +97,20 @@ class FolderTarget:
         path = self.root / _own(name)
         if path.is_file() and not path.is_symlink():
             path.unlink()
+
+    def remove_stale_parts(self, before: float) -> None:
+        """Half-written archives (`<name>.part`, ours only) that a run killed half way left behind: removed when
+        not written to since `before` (a time.time()). One still being written keeps changing."""
+        if not self.root.is_dir():
+            return
+        for entry in os.scandir(self.root):
+            try:
+                if (PART_PATTERN.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)
+                        and entry.stat(follow_symlinks=False).st_mtime < before):
+                    os.unlink(entry.path)
+                    log.warning("Backups: removed %s, left by a run that stopped half way", entry.name)
+            except OSError as exc:
+                log.warning("Backups: couldn't remove %s (%s)", entry.name, exc.strerror or type(exc).__name__)
 
 
 def _sync_folder(folder: Path) -> None:
