@@ -8,7 +8,8 @@ export const usageKeys = {
   all: ["usage"] as const,
   /** An admin's own organisation ("own"), or the one a super admin chose. */
   organisation: (tenantId: number | null) => ["usage", "organisation", tenantId ?? "own"] as const,
-  platform: (month: string) => ["usage", "platform", month] as const,
+  /** A chosen month, or "current": none asked for, so the API's own this month. */
+  platform: (month: string | null) => ["usage", "platform", month ?? "current"] as const,
   rates: ["usage", "ai-cost-rates"] as const,
 };
 
@@ -19,7 +20,11 @@ export const organisationUsageQuery = (tenantId: number | null) =>
     queryFn: ({ signal }) => api.get<OrganisationUsage>("/api/usage", { tenant_id: tenantId }, signal),
   });
 
-export const platformUsageQuery = (month: string) =>
+/**
+ * Every organisation's usage for `month`; with null the API picks this month (the month in UTC+14, as the rates
+ * see it) and names it in the answer's `month`.
+ */
+export const platformUsageQuery = (month: string | null) =>
   queryOptions({
     queryKey: usageKeys.platform(month),
     queryFn: ({ signal }) => api.get<PlatformUsage>("/api/system/usage", { month }, signal),
@@ -32,8 +37,11 @@ export const costRatesQuery = () =>
     staleTime: 0, // the form starts from the saved rates
   });
 
-/** The month's table as a CSV file: a plain same-origin link, so the browser downloads it with the session. */
-export const usageCsvUrl = (month: string) => `/api/system/usage${toQueryString({ month, format: "csv" })}`;
+/**
+ * The month's table as a CSV file (null: the API's this month): a plain same-origin link, so the browser downloads
+ * it with the session.
+ */
+export const usageCsvUrl = (month: string | null) => `/api/system/usage${toQueryString({ month, format: "csv" })}`;
 
 export const usageApi = {
   /** Applies from this month on; earlier months keep the rates they had. */

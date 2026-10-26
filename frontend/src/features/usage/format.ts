@@ -19,11 +19,18 @@ export function formatMonth(month: string): string {
   return m ? monthName.format(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)) : month;
 }
 
-/** This month and the `count - 1` before it, newest first, on UTC's calendar (as the API's default month is). */
+/** UTC+14, the latest time zone: where each month starts first. */
+const LATEST_ZONE_MS = 14 * 60 * 60 * 1000;
+
+/**
+ * This month and the `count - 1` before it, newest first, on the calendar of the latest time zone (UTC+14), as the
+ * API's "this month" is: a month counts as begun once it has begun anywhere.
+ */
 export function recentMonths(count: number, now: Date = new Date()): string[] {
   const out: string[] = [];
-  let year = now.getUTCFullYear();
-  let month = now.getUTCMonth() + 1;
+  const latest = new Date(now.getTime() + LATEST_ZONE_MS);
+  let year = latest.getUTCFullYear();
+  let month = latest.getUTCMonth() + 1;
   for (let i = 0; i < count; i++) {
     out.push(`${year}-${String(month).padStart(2, "0")}`);
     month -= 1;
