@@ -114,6 +114,11 @@ def test_recovery_after_two_ok(awake, outbox, factory, clock):
 
     clock.advance(minutes=1)
     awake.observe([up()])
+    assert incidents(factory)[0].closed_at is not None
+    assert outbox.notices == []  # closed; "Resolved" waits until it has stayed good for 15 minutes
+
+    clock.advance(minutes=14)
+    awake.observe([up()])
     [notice] = outbox.notices
     assert notice.subject == "Keevah: Resolved · Telephony service isn't answering"
     assert notice.severity == "info"
@@ -129,7 +134,7 @@ def test_no_repeat_while_down(awake, outbox, factory, clock):
     assert len(incidents(factory)) == 1
 
 
-def test_transitions_in_one_round_one_email(awake, outbox, factory):
+def test_transitions_in_one_round_one_email(awake, outbox, factory, clock):
     line = {"key": "line:7", "tenant_id": None, "title": "Phone line down for Globex"}
     for _ in range(2):
         awake.observe([down(), down("asterisk", title="Asterisk isn't answering"), down(**line)])
@@ -137,10 +142,16 @@ def test_transitions_in_one_round_one_email(awake, outbox, factory):
     assert notice.subject == "Keevah: Critical · 3 down"
     assert sum(line.startswith("Down · ") for line in notice.lines) == 3
 
-    # One recovering and one breaking in the same rounds: still one email for the round that changes both.
+    # One recovering (good for the last 15 minutes) and one breaking in the same rounds: still one email for the
+    # round that changes both.
     outbox.notices.clear()
-    for _ in range(2):
-        awake.observe([up(), down("gemini", title="Gemini can't be reached")])
+    awake.observe([up()])
+    awake.observe([up()])  # closed
+    clock.advance(minutes=14)
+    awake.observe([up(), down("gemini", title="Gemini can't be reached")])
+    assert outbox.notices == []
+    clock.advance(minutes=1)
+    awake.observe([up(), down("gemini", title="Gemini can't be reached")])
     [notice] = outbox.notices
     assert notice.subject == "Keevah: Critical · 1 down, 1 resolved"
     assert any(line.startswith("Down · Gemini can't be reached") for line in notice.lines)
@@ -184,8 +195,9 @@ def test_quiet_first_two_minutes_then_sent(factory, clock, outbox):
 
 
 def test_flapping_check_sends_one_down_one_recovered(awake, outbox, factory, clock):
-    # Down, up for one check, down, up, down ... then steady, then wobbling again without two failures in a row.
-    pattern = "FF" "OF" "OF" "OF" "F" "OO" "FO" "FO" "FO"
+    # Down, up for one check, down, up, down ... then steady, then wobbling again without two failures in a row,
+    # then steady for the 15 minutes a "Resolved" waits for.
+    pattern = "FF" "OF" "OF" "OF" "F" "OO" "FO" "FO" "FO" + "O" * 15
     for result in pattern:
         awake.observe([up() if result == "O" else down()])
         clock.advance(minutes=1)
@@ -193,6 +205,105 @@ def test_flapping_check_sends_one_down_one_recovered(awake, outbox, factory, clo
     assert kinds == ["Keevah: Critical", "Keevah: Resolved"]
     [incident] = incidents(factory)
     assert incident.closed_at is not None
+
+
+def five_minute_checks(engine, clock, results: str) -> None:
+    """One check every 5 minutes: F failed, O good."""
+    for result in results:
+        engine.observe([up() if result == "O" else down()])
+        clock.advance(minutes=5)
+
+
+def test_flapping_check_over_three_hours_sends_at_most_two_emails(awake, outbox, factory, clock):
+    # Down 10 minutes, up 10 minutes, on a 5-minute check, for three hours; then it stays up.
+    five_minute_checks(awake, clock, "FFOO" * 9)
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering"]
+    five_minute_checks(awake, clock, "OOOO")
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering",
+                               "Keevah: Resolved · Telephony service isn't answering"]
+    # One incident, opened again each time it fell over within the hour, from the first failure to the last recovery.
+    [incident] = incidents(factory)
+    assert "It was down from 26 Oct 09:03 to 26 Oct 11:53 UTC" in outbox.notices[-1].lines[0]
+    assert incident.recovered_sent is True
+
+
+def test_reopen_within_hour_sends_nothing(awake, outbox, factory, clock):
+    five_minute_checks(awake, clock, "FFOO")  # down at 09:03 (emailed), good again from 09:13
+    five_minute_checks(awake, clock, "FF")  # fails again 10 minutes later, before its "Resolved" went out
+    [incident] = incidents(factory)
+    assert incident.closed_at is None and incident.down_sent is True and incident.recovered_sent is False
+    assert len(outbox.notices) == 1  # no second "Down", and no "Resolved" for the 10 minutes it was up
+
+    # Up for 20 minutes ("Resolved" goes out), then down again within the hour: still the same incident, and the
+    # super admins aren't emailed again ("Down" and "Resolved" go out once per incident).
+    five_minute_checks(awake, clock, "OOOOO")
+    assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
+    five_minute_checks(awake, clock, "FFF")
+    [incident] = incidents(factory)
+    assert incident.closed_at is None
+    five_minute_checks(awake, clock, "O" * 6)
+    assert len(outbox.notices) == 2 and len(incidents(factory)) == 1
+
+
+def test_recovered_sent_after_stable_15_minutes(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])  # 09:03
+    clock.advance(minutes=5)
+    five_minute_checks(awake, clock, "OOO")  # good at 09:08 (closed as of then), 09:13 and 09:18
+    [incident] = incidents(factory)
+    assert incident.closed_at == datetime(2026, 10, 26, 9, 8) and incident.recovered_sent is False
+    assert len(outbox.notices) == 1  # 10 minutes good: not yet
+
+    five_minute_checks(awake, clock, "O")  # 09:23: good for 15 minutes
+    assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
+    assert outbox.notices[-1].lines == [
+        "Resolved · Telephony service isn't answering. It was down from 26 Oct 09:03 to 26 Oct 09:08 UTC (5 min)."]
+    five_minute_checks(awake, clock, "OOOO")
+    awake.remind()
+    assert len(outbox.notices) == 2  # once
+
+
+def test_new_incident_after_an_hour_sends_down_again(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])  # 09:03
+    clock.advance(minutes=5)
+    five_minute_checks(awake, clock, "OOOO")  # good from 09:08; "Resolved" at 09:23
+    clock.t = datetime(2026, 10, 26, 10, 8)  # an hour after it closed
+    awake.observe([down()])
+    clock.advance(minutes=5)
+    awake.observe([down()])
+    first, second = incidents(factory)
+    assert first.closed_at == datetime(2026, 10, 26, 9, 8)  # left as it was
+    assert second.closed_at is None and second.opened_at == datetime(2026, 10, 26, 10, 8)
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering",
+                               "Keevah: Resolved · Telephony service isn't answering",
+                               "Keevah: Critical · Telephony service isn't answering"]
+
+
+def test_reopen_survives_restart(factory, clock, outbox):
+    first = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    clock.advance(minutes=3)
+    five_minute_checks(first, clock, "FFOO")  # down at 09:03 (emailed), closed as of 09:13
+    # A restart, then the check fails again within the hour: the incident in the database opens again.
+    second = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    five_minute_checks(second, clock, "FF")
+    [incident] = incidents(factory)
+    assert incident.closed_at is None and incident.opened_at == datetime(2026, 10, 26, 9, 3)
+    assert len(outbox.notices) == 1
+
+    # The recovery's hold survives a restart too: one "Resolved", 15 minutes after it came back.
+    five_minute_checks(second, clock, "OO")  # good from 09:33
+    third = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    clock.advance(minutes=3)
+    third.observe([])  # 09:46
+    assert len(outbox.notices) == 1
+    clock.advance(minutes=2)
+    third.observe([])  # 09:48
+    assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
+    fourth = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    clock.advance(minutes=3)
+    fourth.observe([])
+    assert len(outbox.notices) == 2
 
 
 def test_open_incidents_survive_restart(factory, clock, outbox):
@@ -211,6 +322,8 @@ def test_open_incidents_survive_restart(factory, clock, outbox):
     assert len(outbox.notices) == 1 and len(incidents(factory)) == 1
 
     second.observe([up()])
+    second.observe([up()])
+    clock.advance(minutes=15)
     second.observe([up()])
     assert [n.subject for n in outbox.notices][1] == "Keevah: Resolved · Telephony service isn't answering"
     assert len(outbox.notices) == 2
@@ -308,6 +421,32 @@ def test_held_reminder_survives_a_restart(factory, clock, outbox):
     assert len(outbox.notices) == 2  # once a day
 
 
+def test_no_reminder_right_after_a_down(factory, clock, outbox):
+    clock.t = datetime(2026, 10, 26, 8, 50)
+    eng = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    clock.t = datetime(2026, 10, 26, 8, 57)
+    eng.observe([down()])
+    clock.t = datetime(2026, 10, 26, 8, 58)
+    eng.observe([down()])  # "Down" at 08:58
+    clock.t = datetime(2026, 10, 26, 9, 0)
+    eng.remind()
+    assert len(outbox.notices) == 1  # no "Still down" two minutes after the "Down"
+    clock.t = datetime(2026, 10, 26, 21, 30)
+    asterisk = {"key": "asterisk", "title": "Asterisk isn't answering"}
+    eng.observe([down(**asterisk)])
+    eng.observe([down(**asterisk)])  # "Down" at 21:30; and no reminder in the evening for the 08:58 one
+    assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering",
+                               "Keevah: Critical · Asterisk isn't answering"]
+
+    clock.t = datetime(2026, 10, 27, 9, 0)
+    eng.remind()  # the 08:58 one was told 24 hours ago; the 21:30 one only 11 and a half
+    assert outbox.subjects[-1] == "Keevah: Critical · Still down · Telephony service isn't answering"
+    clock.t = datetime(2026, 10, 28, 9, 0)
+    eng.remind()
+    assert outbox.subjects[-1] == "Keevah: Critical · 2 still down"
+    assert len(outbox.notices) == 4
+
+
 def test_notice_sent_but_not_recorded_is_logged_and_sent_again(engine, clock, caplog):
     from sqlalchemy.exc import OperationalError
     from sqlalchemy.orm import Session
@@ -398,6 +537,18 @@ async def test_gemini_monitor_counts_calls_that_could_not_reach_gemini(factory, 
     assert obs.detail == "3 calls in the last 10 minutes couldn't connect to Gemini"
 
 
+async def test_gemini_monitor_leaves_out_test_calls(factory, db, tenant):
+    async def gemini_fine(_models):
+        return []
+
+    now = datetime(2026, 10, 26, 9, 0)
+    for minutes, is_test in ((2, False), (5, False), (8, True)):
+        make_call_log(db, tenant, started_at=now - timedelta(minutes=minutes), end_reason="connect_failed",
+                      is_test=is_test)
+    obs = await monitors.gemini_observation(factory, check=gemini_fine, now=lambda: now)
+    assert obs.ok is True  # two real calls; the test call doesn't count, as on the System page
+
+
 def test_email_monitor_logs_in_and_sends_nothing(monkeypatch):
     from backend.services import email_service
 
@@ -483,9 +634,28 @@ class CustomerPbx:
 
 
 def wire(db, tenant, trunk):
-    # Task 7 adds the column; until then the monitor reads the attribute when it's there.
-    tenant.asterisk_trunk = trunk
+    """Both wiring fields, as a super admin enters them: the trunk, and the route it sends calls to."""
+    tenant.asterisk_trunk, tenant.asterisk_context = trunk, f"from-{trunk}"
     db.commit()
+
+
+def test_line_watched_only_once_both_wiring_fields_are_set(db):
+    trunk_only = make_tenant(db, "Trunk only", "trunkonly")
+    trunk_only.asterisk_trunk = "trunkonly-pbx"
+    route_only = make_tenant(db, "Route only", "routeonly")
+    route_only.asterisk_context = "from-routeonly"
+    blank = make_tenant(db, "Blank", "blank")
+    blank.asterisk_trunk, blank.asterisk_context = "acme-pbx-2", "  "
+    db.commit()
+    assert monitors.watched_lines(db) == []
+
+    wired = make_tenant(db, "Wired", "wired")
+    wire(db, wired, "wired-pbx")
+    off = make_tenant(db, "Off", "off")
+    wire(db, off, "off-pbx")
+    off.is_active = False
+    db.commit()
+    assert monitors.watched_lines(db) == [monitors.Line(wired.id, "Wired", "wired-pbx")]
 
 
 async def test_line_monitor_reads_local_trunk_status_never_customer_pbx(db, local_manager, monkeypatch):
@@ -586,7 +756,7 @@ async def test_line_monitor_skips_unwired_and_inactive(db, factory, clock, outbo
     [notice] = outbox.notices
     assert notice.subject == "Keevah: No longer watched · Phone line down for Gone"
     assert notice.lines == [("No longer watched · Phone line down for Gone: "
-                             "the organisation was deactivated or its trunk removed.")]
+                             "the organisation was deactivated or its phone wiring removed.")]
     clock.t = datetime(2026, 10, 27, 9, 0)
     eng.remind()
     assert [n.subject for n in outbox.notices][1:] == ["Keevah: Critical · Still down · Phone line down for Acme"]
