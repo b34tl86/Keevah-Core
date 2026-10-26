@@ -1,6 +1,6 @@
 // An organisation's Danger zone, at the foot of its edit view (super admins only; the API refuses everyone else):
 // clear its history, or remove it for good. Each asks for the organisation's name first.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -20,15 +20,29 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { backupsQuery } from "@/features/system/api";
 import { LEAVE_WITHOUT_ASKING } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
-import type { Tenant } from "@/types/api";
+import type { BackupStatus, Tenant } from "@/types/api";
 import { tenantApi, tenantKeys } from "./api";
 import { clearedMessage, dropFromLists, forgetOrganisation, refreshAfterClear } from "./erase";
 
-const BACKUPS_NOTE = "Earlier nightly backups keep a copy for up to 14 days.";
+/**
+ * What earlier backups still hold after an erase. BACKUP_KEEP is a count of archives, and old ones go only as newer
+ * ones replace them; before the settings are read (or when they can't be), it's said without a number.
+ */
+function backupsNote(status: BackupStatus | undefined): string {
+  if (!status) return "Earlier nightly backups, if any, keep a copy until they're replaced.";
+  if (!status.configured) return "Nightly backups aren't set up, so no backup keeps a copy.";
+  return status.keep === 1
+    ? "Earlier nightly backups keep a copy until the last backup has been replaced."
+    : `Earlier nightly backups keep a copy until the last ${status.keep} backups have been replaced.`;
+}
 
 export function DangerZone({ tenant }: { tenant: Tenant }) {
+  // Asked for with the page, so the dialogs open with the number already in them.
+  const backups = useQuery(backupsQuery());
+  const note = backupsNote(backups.data);
   return (
     // A hairline card like the settings sections; the danger tone is only its 30% red hairline and the buttons.
     <Card
@@ -43,8 +57,8 @@ export function DangerZone({ tenant }: { tenant: Tenant }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="divide-y p-0">
-        <ClearHistory tenant={tenant} />
-        <RemoveOrganisation tenant={tenant} />
+        <ClearHistory tenant={tenant} backupsNote={note} />
+        <RemoveOrganisation tenant={tenant} backupsNote={note} />
       </CardContent>
     </Card>
   );
@@ -63,7 +77,7 @@ function DangerRow({ title, children, action }: { title: string; children: React
   );
 }
 
-function ClearHistory({ tenant }: { tenant: Tenant }) {
+function ClearHistory({ tenant, backupsNote }: { tenant: Tenant; backupsNote: string }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -98,7 +112,7 @@ function ClearHistory({ tenant }: { tenant: Tenant }) {
           trigger={<Button variant="destructive">Clear history…</Button>}
           title={`Clear ${tenant.name}'s history?`}
           consequence="Its calls, transcripts, messages, Couldn't answer questions, usage figures and test calls are erased for good; its settings, users and knowledge stay."
-          notes={["On its setup checklist, “Test call completed” goes back to “To do”.", BACKUPS_NOTE]}
+          notes={["On its setup checklist, “Test call completed” goes back to “To do”.", backupsNote]}
           confirmLabel="Clear history"
           name={tenant.name}
           pending={clear.isPending}
@@ -123,7 +137,7 @@ function ClearHistory({ tenant }: { tenant: Tenant }) {
   );
 }
 
-function RemoveOrganisation({ tenant }: { tenant: Tenant }) {
+function RemoveOrganisation({ tenant, backupsNote }: { tenant: Tenant; backupsNote: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -177,7 +191,7 @@ function RemoveOrganisation({ tenant }: { tenant: Tenant }) {
           }
           title={`Remove ${tenant.name} for good?`}
           consequence="This erases the organisation and everything about it: its history, settings, users and knowledge documents."
-          notes={[BACKUPS_NOTE]}
+          notes={[backupsNote]}
           confirmLabel="Remove organisation"
           name={tenant.name}
           pending={remove.isPending}

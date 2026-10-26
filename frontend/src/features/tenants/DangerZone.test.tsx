@@ -9,7 +9,8 @@ import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
 import { knowledgeKeys } from "@/features/knowledge/api";
 import { setupKeys } from "@/features/setup/api";
-import type { AiNotice, Me, Tenant } from "@/types/api";
+import { systemKeys } from "@/features/system/api";
+import type { AiNotice, BackupStatus, Me, Tenant } from "@/types/api";
 import { TenantsPage } from "./TenantsPage";
 
 // As in the app: an organisation's edit view is its reception settings, inside the one Settings area with its
@@ -26,6 +27,8 @@ const routes: RouteObject[] = [
 ];
 
 const NOTICE: AiNotice = { text: "Hello.", is_default: true, audio_ready: true, problem: null };
+/** GET /api/system/backups: set up, with the default BACKUP_KEEP. */
+const BACKUPS: BackupStatus = { configured: true, last: null, next_run_at: "2026-10-27T02:30:00", keep: 14, copies: 3 };
 
 function boardRow(tenant: Tenant): BoardRow {
   return {
@@ -35,8 +38,8 @@ function boardRow(tenant: Tenant): BoardRow {
   };
 }
 
-/** The organisations the API knows, as it answers the list, the board and each one. */
-function mockOrganisations(list: Tenant[]) {
+/** The organisations the API knows, as it answers the list, the board and each one; `backups`, the backup settings. */
+function mockOrganisations(list: Tenant[], backups: () => Response = () => HttpResponse.json(BACKUPS)) {
   const asked: string[] = [];
   server.use(
     http.get("/api/tenants", () => {
@@ -53,6 +56,7 @@ function mockOrganisations(list: Tenant[]) {
       return tenant ? HttpResponse.json(tenant) : HttpResponse.json({ detail: "Tenant not found" }, { status: 404 });
     }),
     http.get("/api/tenants/:id/ai-notice", () => HttpResponse.json(NOTICE)),
+    http.get("/api/system/backups", backups),
   );
   return asked;
 }
@@ -203,7 +207,7 @@ describe("Danger zone: Remove organisation", () => {
     expect(dialog).toHaveTextContent(
       "This erases the organisation and everything about it: its history, settings, users and knowledge documents.",
     );
-    expect(dialog).toHaveTextContent("Earlier nightly backups keep a copy for up to 14 days.");
+    expect(await within(dialog).findByText("Earlier nightly backups keep a copy until the last 14 backups have been replaced.")).toBeInTheDocument();
     const remove = within(dialog).getByRole("button", { name: "Remove organisation" });
     expect(remove).toBeDisabled();
     await user.type(within(dialog).getByLabelText("Type the organisation's name to confirm"), "Globex");
@@ -341,7 +345,7 @@ describe("Danger zone: the confirm dialog", () => {
       "Its calls, transcripts, messages, Couldn't answer questions, usage figures and test calls are erased for good; its settings, users and knowledge stay.",
     );
     expect(dialog).toHaveTextContent("On its setup checklist, “Test call completed” goes back to “To do”.");
-    expect(dialog).toHaveTextContent("Earlier nightly backups keep a copy for up to 14 days.");
+    expect(await within(dialog).findByText("Earlier nightly backups keep a copy until the last 14 backups have been replaced.")).toBeInTheDocument();
 
     const field = within(dialog).getByLabelText("Type the organisation's name to confirm");
     const clear = within(dialog).getByRole("button", { name: "Clear history" });
@@ -496,5 +500,49 @@ describe("Danger zone: Clear history", () => {
     answer();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(calls).toBe(1);
+  });
+});
+
+describe("Danger zone: what earlier backups keep", () => {
+  /** Waits for the page's backup settings request to end as `status`, then reads each dialog's note about backups. */
+  async function backupNotes(
+    { user, queryClient }: ReturnType<typeof renderEditView>,
+    status: "success" | "error",
+  ) {
+    const zone = await dangerZone();
+    await waitFor(() => expect(queryClient.getQueryState(systemKeys.backups)?.status).toBe(status));
+    const notes: string[] = [];
+    for (const open of ["Clear history…", "Remove organisation…"]) {
+      await user.click(within(zone).getByRole("button", { name: open }));
+      const dialog = await screen.findByRole("alertdialog");
+      notes.push(within(dialog).getByText(/backup/).textContent ?? "");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    }
+    return notes;
+  }
+
+  it.each([
+    [7, "Earlier nightly backups keep a copy until the last 7 backups have been replaced."],
+    [1, "Earlier nightly backups keep a copy until the last backup has been replaced."],
+  ])("says how many backups keep a copy, from the server's setting (%i)", async (keep, note) => {
+    mockOrganisations([makeTenant({ is_active: false })], () => HttpResponse.json({ ...BACKUPS, keep }));
+    expect(await backupNotes(renderEditView(), "success")).toEqual([note, note]);
+  });
+
+  it("says so when backups aren't set up", async () => {
+    mockOrganisations([makeTenant({ is_active: false })], () =>
+      HttpResponse.json({ configured: false, last: null, next_run_at: null, keep: 14, copies: 0 }),
+    );
+    const note = "Nightly backups aren't set up, so no backup keeps a copy.";
+    expect(await backupNotes(renderEditView(), "success")).toEqual([note, note]);
+  });
+
+  it("says it without a number when the backup settings couldn't be read", async () => {
+    mockOrganisations([makeTenant({ is_active: false })], () =>
+      HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 }),
+    );
+    const note = "Earlier nightly backups, if any, keep a copy until they're replaced.";
+    expect(await backupNotes(renderEditView(), "error")).toEqual([note, note]);
   });
 });
