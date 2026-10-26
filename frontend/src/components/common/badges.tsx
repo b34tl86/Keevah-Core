@@ -34,6 +34,11 @@ export function DispositionBadge({ value }: { value: Disposition }) {
   return <ToneBadge tone={d.tone}>{d.label}</ToneBadge>;
 }
 
+/** A test call placed from Setup: a plain word in a neutral pill, since a test is neither good nor bad. */
+export function TestBadge() {
+  return <ToneBadge tone="neutral">Test</ToneBadge>;
+}
+
 export function RoleBadge({ role }: { role: Role }) {
   const r = ROLES[role];
   return <ToneBadge tone={r.tone}>{r.label}</ToneBadge>;

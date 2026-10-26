@@ -246,7 +246,7 @@ describe("KnowledgePage", () => {
     // The Settings menu lists it between Reception settings and Users.
     const menu = screen.getByRole("navigation", { name: "Settings" });
     const labels = within(menu).getAllByRole("link").map((a) => a.textContent);
-    expect(labels.slice(0, 3)).toEqual(["Reception settings", "Knowledge", "Users"]);
+    expect(labels.slice(0, 4)).toEqual(["Setup", "Reception settings", "Knowledge", "Users"]);
     expect(within(menu).getByRole("link", { name: "Knowledge" })).toHaveAttribute("aria-current", "page");
 
     expect(region("Ask Keevah")).toBeInTheDocument();

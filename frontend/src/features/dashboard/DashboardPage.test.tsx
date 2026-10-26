@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import type { BoardRow } from "@/features/board/api";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
-import type { CallLog } from "@/types/api";
+import type { CallLog, Setup } from "@/types/api";
 import type { DashboardData, Message, StatusPanel, Totals } from "./api";
 import { DashboardPage } from "./DashboardPage";
 
@@ -82,6 +82,21 @@ const statusPanel = (detail: string | null): StatusPanel => ({
   ],
 });
 
+const setupDone: Setup = { items: [], required_done: 6, required_total: 6 };
+const setupHalfway: Setup = { items: [], required_done: 4, required_total: 6 };
+
+/** GET /api/tenants/:id/setup answers `setup`; returns the organisation ids asked about. */
+function withSetup(setup: Setup) {
+  const asked: string[] = [];
+  server.use(
+    http.get("/api/tenants/:id/setup", ({ params }) => {
+      asked.push(String(params.id));
+      return HttpResponse.json(setup);
+    }),
+  );
+  return asked;
+}
+
 /** Mocks the page's API; returns what each dashboard request asked for, in order. */
 function withApi({
   data = makeData(),
@@ -95,6 +110,8 @@ function withApi({
       return HttpResponse.json(data);
     }),
     http.get("/api/dashboard/status", () => HttpResponse.json(status)),
+    // Set up already, so the setup banner stays out of the way unless a test asks for it.
+    http.get("/api/tenants/:id/setup", () => HttpResponse.json(setupDone)),
     http.get("/api/call-logs", ({ request }) => {
       const url = new URL(request.url);
       return HttpResponse.json({ items, total: items.length, page: 1, page_size: Number(url.searchParams.get("page_size")) });
@@ -643,5 +660,101 @@ describe("DashboardPage: dates", () => {
     renderRoutes(routes, { path: "/?from=x&to=y" });
     await waitFor(() => expect(asked[0]?.get("range")).toBe("today"));
     expect(asked[0]?.get("from")).toBeNull();
+  });
+});
+
+describe("DashboardPage: the setup banner", () => {
+  const banner = /^Finish setting up Keevah/;
+
+  it('banner shows "Finish setting up Keevah: 4 of 6 done" for admins until complete', async () => {
+    withApi();
+    const asked = withSetup(setupHalfway);
+    const { queryClient } = renderRoutes(routes, { path: "/", me: makeMe("admin") });
+
+    const link = await screen.findByRole("link", { name: "Finish setting up Keevah: 4 of 6 done" });
+    expect(link).toHaveAttribute("href", "/settings/setup");
+    expect(asked).toEqual(["7"]);
+
+    withSetup(setupDone);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["setup"] }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument());
+  });
+
+  it("the super admin sees it on an organisation's dashboard, scoped to that organisation", async () => {
+    withApi();
+    const asked = withSetup(setupHalfway);
+    renderRoutes(routes, { path: "/organisations/7", me: superMe });
+
+    expect(await screen.findByRole("link", { name: "Finish setting up Keevah: 4 of 6 done" })).toHaveAttribute(
+      "href",
+      "/settings/setup?tenant_id=7",
+    );
+    expect(asked).toEqual(["7"]);
+  });
+
+  it("isn't on the group dashboard", async () => {
+    withApi();
+    const asked = withSetup(setupHalfway);
+    renderRoutes(routes, { path: "/", me: superMe });
+
+    await screen.findByText("1 organisation · Today");
+    expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
+  it("Hide for now hides it for this browser", async () => {
+    withApi();
+    withSetup(setupHalfway);
+    const first = renderRoutes(routes, { path: "/", me: makeMe("admin") });
+
+    await first.user.click(await screen.findByRole("button", { name: "Hide for now" }));
+    expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument();
+    expect(await screen.findByText("Setup reminder hidden in this browser. Setup is always in Settings.")).toBeInTheDocument();
+    first.unmount();
+
+    // Still hidden on the next visit in this browser…
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    await screen.findByRole("group", { name: "Calls received" });
+    await waitFor(() => expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument());
+  });
+
+  it("hiding one organisation's leaves the others'", async () => {
+    withApi();
+    withSetup(setupHalfway);
+    const first = renderRoutes(routes, { path: "/organisations/7", me: superMe });
+    await first.user.click(await screen.findByRole("button", { name: "Hide for now" }));
+    first.unmount();
+
+    renderRoutes(routes, { path: "/organisations/8", me: superMe });
+    expect(await screen.findByRole("link", { name: "Finish setting up Keevah: 4 of 6 done" })).toHaveAttribute(
+      "href",
+      "/settings/setup?tenant_id=8",
+    );
+  });
+
+  it("still works, for this visit, when the browser won't keep anything", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+    withApi();
+    withSetup(setupHalfway);
+    const { user } = renderRoutes(routes, { path: "/", me: makeMe("admin") });
+
+    await user.click(await screen.findByRole("button", { name: "Hide for now" }));
+    expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument();
+  });
+
+  it("no banner for viewers", async () => {
+    withApi();
+    const asked = withSetup(setupHalfway);
+    renderRoutes(routes, { path: "/", me: makeMe("viewer") });
+
+    await screen.findByRole("group", { name: "Calls received" });
+    expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Hide for now" })).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
   });
 });

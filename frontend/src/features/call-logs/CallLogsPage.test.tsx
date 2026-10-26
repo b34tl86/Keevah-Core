@@ -67,6 +67,16 @@ describe("CallLogsPage", () => {
     expect(within(table).queryByRole("columnheader", { name: "Organisation" })).not.toBeInTheDocument();
   });
 
+  it("marks a test call with a Test badge", async () => {
+    mockCallLogList([makeCallLog(), makeCallLog({ id: 102, caller_name: "Keevah test call", is_test: true })]);
+    renderCallLogs();
+    const table = await screen.findByRole("table", { name: "2 calls" });
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first!).queryByText("Test")).not.toBeInTheDocument();
+    expect(within(second!).getByText("Test")).toBeInTheDocument();
+    expect(within(second!).getByText("Completed")).toBeInTheDocument();
+  });
+
   it("writes the search to the URL once typing pauses", async () => {
     const requests = mockCallLogList();
     const { user, router } = renderCallLogs();

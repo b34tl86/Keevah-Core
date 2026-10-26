@@ -52,6 +52,7 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsLayout }),
             children: [
               { index: true, lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsHome }) },
+              { path: "setup", lazy: async () => ({ Component: (await import("@/features/setup/SetupPage")).SetupPage }) },
               {
                 path: "reception",
                 lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).SettingsPage }),
@@ -61,6 +62,7 @@ export const routes: RouteObject[] = [
                 lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }),
               },
               { path: "users", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
+              { path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) },
               {
                 element: <RequireRole roles={SUPER_ADMIN_ONLY} />,
                 children: [
@@ -75,6 +77,10 @@ export const routes: RouteObject[] = [
                   {
                     path: "ai-models",
                     lazy: async () => ({ Component: (await import("@/features/platform/AiModelsPage")).AiModelsPage }),
+                  },
+                  {
+                    path: "platform-usage",
+                    lazy: async () => ({ Component: (await import("@/features/usage/PlatformUsagePage")).PlatformUsagePage }),
                   },
                   {
                     path: "security",
