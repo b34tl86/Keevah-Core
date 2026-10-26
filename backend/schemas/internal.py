@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, field_validator
 
 from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
 
@@ -26,6 +27,11 @@ class TelephonyConfig(BaseModel):
     live_model: str
     summary_model: str
     summary_fallback_model: str | None = None
+    has_knowledge: bool = False
+    # Every call opens with the AI notice: never empty (the default wording when the organisation has none). The key
+    # names its recording in AI_NOTICE_DIR; without that file the AI is told to say the notice itself.
+    ai_notice_text: Annotated[str, StringConstraints(min_length=1)]
+    ai_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class LiveCallUpdate(BaseModel):
@@ -40,3 +46,27 @@ class LiveCallUpdate(BaseModel):
     department: Annotated[str, StringConstraints(max_length=50)] | None = None
     status: LiveStatus | None = None
     started_at: JsonDatetime | None = None
+
+
+class TestCallClaim(BaseModel):
+    """A test call's one-off token (from KEEVAH_TEST on the channel), the organisation whose route ran, and the
+    telephony service's id for the call."""
+
+    __test__ = False
+    model_config = STRICT_INPUT
+
+    token: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    tenant_id: int
+    call_uuid: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+
+    @field_validator("call_uuid")
+    @classmethod
+    def _uuid(cls, v: str) -> str:
+        return str(UUID(v))
+
+
+class TestCallClaimOut(BaseModel):
+    __test__ = False
+
+    ok: bool
+    reason: str | None = None

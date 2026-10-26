@@ -19,6 +19,7 @@ from backend.services.email_settings import (
     get_decrypted_smtp_password,
     get_raw_email_settings,
 )
+from backend.services.public_links import public_url
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +136,8 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
     disp_text = disposition_map.get(log.disposition, str(log.disposition))
 
     subject = f"[{tenant.name}] Call from {caller_phone} ({caller_disp}) - {disp_text}"
+    if log.is_test:
+        subject = f"[Test call] {subject}"
     started = None
     if log.started_at:
         local = log.started_at.replace(tzinfo=UTC).astimezone(local_time.zone(tenant.time_zone or "UTC"))
@@ -171,7 +174,13 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
         lines.append("--- VOICEMAIL MESSAGE ---")
         lines.append(log.voicemail_message)
 
-    if log.transcripts:
+    include_transcript = bool(tenant.email_include_transcript) and bool(log.transcripts)
+    call_link = public_url(f"/call-logs/{log.id}") if log.id else None
+    if call_link:
+        lines.append("")
+        lines.append(f"View in Keevah: {call_link}")
+
+    if include_transcript:
         lines.append("")
         lines.append("--- CONVERSATION TRANSCRIPT ---")
         for t in log.transcripts:
@@ -200,8 +209,14 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
         </div>
         """
 
+    link_html = ""
+    if call_link:
+        link_html = f"""
+        <p style="margin: 20px 0 0 0; font-size: 14px;"><a href="{html.escape(call_link, quote=True)}" style="color: #1d4ed8;">View in Keevah</a></p>
+        """
+
     transcripts_html = ""
-    if log.transcripts:
+    if include_transcript:
         dialog_rows = []
         for t in log.transcripts:
             is_ai = str(t.speaker).endswith("ai")
@@ -260,6 +275,7 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
 
                     {action_items_html}
                     {voicemail_html}
+                    {link_html}
                     {transcripts_html}
                 </td>
             </tr>
@@ -298,7 +314,8 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
         if not call_log:
             return
-        if not should_send_email_for_call(tenant.email_trigger or "all", call_log):
+        # A test call's summary always goes: it proves email delivery too.
+        if not call_log.is_test and not should_send_email_for_call(tenant.email_trigger or "all", call_log):
             log.info("Call %s skipped email notification (trigger=%s)", call_log_id, tenant.email_trigger)
             return
 

@@ -29,6 +29,7 @@ from backend.middleware.rate_limit import (
     limiter,
 )
 from backend.models import LoginChallenge, User
+from backend.routers import invites
 from backend.schemas.account import CodeOnly, SecondStep, TwoStepSetupOut
 from backend.schemas.auth import LoginRequest, MeResponse
 from backend.services import (
@@ -217,8 +218,9 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
 
 @router.get("/auth/options")
 def sign_in_options(db: Session = Depends(get_db)):
-    """Public: what the sign-in page can offer. Password reset needs an email server to send the code."""
-    return {"password_reset": resolve_smtp_config(db) is not None}
+    """Public: what the sign-in page can offer. Password reset needs an email server to send the code. Invites
+    (offered in the user dialog) also need the public address for their link."""
+    return {"password_reset": resolve_smtp_config(db) is not None, "invites": invites.available(db)}
 
 
 def me_response(user: User) -> MeResponse:

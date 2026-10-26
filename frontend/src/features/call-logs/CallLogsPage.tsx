@@ -7,7 +7,7 @@ import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
 import { boardQuery, type BoardRow } from "@/features/board/api";
 import { OrgPlate } from "@/features/board/parts";
-import { DispositionBadge } from "@/components/common/badges";
+import { DispositionBadge, TestBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
 import { EmptyState, ErrorState } from "@/components/common/states";
@@ -333,7 +333,10 @@ function CallLogRow({
       <TableCell className={cn(COL.lgOnly, "font-mono text-xs")}>{log.reference_number || "—"}</TableCell>
       <TableCell className={cn(COL.lgOnly, "max-w-48 truncate")}>{humanize(log.intent_detected)}</TableCell>
       <TableCell>
-        <DispositionBadge value={log.disposition} />
+        <span className="inline-flex items-center gap-1.5">
+          <DispositionBadge value={log.disposition} />
+          {log.is_test && <TestBadge />}
+        </span>
       </TableCell>
       <TableCell className="tabular-nums">
         {log.transferred_to_extension ? (

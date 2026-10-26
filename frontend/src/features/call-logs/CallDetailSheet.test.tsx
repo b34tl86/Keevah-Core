@@ -26,6 +26,16 @@ describe("CallDetailRoute", () => {
     expect(screen.getByText(/Times are in GST\./)).toBeInTheDocument();
   });
 
+  it("marks a test call with a Test badge", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ is_test: true }));
+    renderCallLogs("/call-logs/101");
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Test")).toBeInTheDocument();
+    expect(within(dialog).getByText("Completed")).toBeInTheDocument();
+  });
+
   it("opens from a deep link, with the list loading behind it", async () => {
     const listRequests = mockCallLogList();
     const detailIds = mockCallLogDetail();

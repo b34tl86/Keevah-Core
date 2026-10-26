@@ -1,4 +1,7 @@
 import logging
+import os
+from datetime import time
+from pathlib import Path
 from typing import Literal
 
 from cryptography.fernet import Fernet
@@ -6,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 # .env.example ships these so the file is self-explanatory; a real install must replace every one.
 EXAMPLE_PREFIX = "change-me"
@@ -13,35 +17,72 @@ EXAMPLE_ADMIN_PASSWORD = "ChangeMe!2024Admin"
 _SECRETS = ("jwt_secret_key", "internal_api_secret", "asterisk_ami_secret", "smtp_password")
 
 
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+def _anchored(value: str) -> str:
+    """A relative path is from the Keevah folder, whatever directory the process was started in."""
+    path = Path(value)
+    return str(path if path.is_absolute() else PROJECT_DIR / path)
 
-    gemini_api_key: str
+
+class Settings(BaseSettings):
+    # Secrets are marked repr=False, and errors never echo what they were given: a printed Settings (a traceback,
+    # a log line, a failing test) must not show a key or password.
+    # KEEVAH_ENV_FILE names another file to read; empty reads none (the test suite sets it so, so it never sees a
+    # developer's real .env).
+    model_config = SettingsConfigDict(env_file=os.environ.get("KEEVAH_ENV_FILE", ".env") or None, extra="ignore",
+                                      hide_input_in_errors=True)
+
+    gemini_api_key: str = Field(repr=False)
     # Google retires models; the System page's "Check Gemini models" confirms these still work.
     gemini_live_model: str = "gemini-3.8-live"
     gemini_summary_model: str = "gemini-3.5-flash"
     # Tried when the summary model is busy, retired or slow; empty means retry the main model.
     gemini_summary_fallback_model: str = "gemini-3.1-flash-lite"
 
-    jwt_secret_key: str = Field(min_length=32)
-    db_encrypt_key: str
-    internal_api_secret: str = Field(min_length=16)
+    # Embeddings for the knowledge base; chunks remember the model (and size) that made them, so a change re-embeds.
+    gemini_embedding_model: str = "gemini-embedding-001"
+    # Passages scoring below this cosine similarity are not returned (a lookup finds nothing instead).
+    knowledge_relevance_floor: float = 0.64  # measured 2026-10-26, 36 pairs: related 0.63-0.80, unanswered 0.47-0.68
+    # Uploaded documents live here, encrypted.
+    knowledge_dir: str = "data/knowledge"
+    # Recordings of each organisation's AI notice (24 kHz PCM), written by the backend and played by the telephony
+    # service, so both must see the same folder: a relative path is from the Keevah folder, whatever directory either
+    # was started in. Remade on demand; not backed up.
+    ai_notice_dir: str = "data/ai-notice"  # settings validate defaults too, so this is anchored as well
+
+    jwt_secret_key: str = Field(min_length=32, repr=False)
+    db_encrypt_key: str = Field(repr=False)
+    internal_api_secret: str = Field(min_length=16, repr=False)
     # /internal/* only answers callers on these addresses (run uvicorn with --proxy-headers
     # behind Nginx so proxied requests carry the real client IP and are refused).
     internal_allowed_clients: list[str] = ["127.0.0.1", "::1"]
 
-    database_url: str = "sqlite:///./keevah.db"
+    database_url: str = Field("sqlite:///./keevah.db", repr=False)  # a server database's URL carries its password
     environment: Literal["development", "production"] = "development"
     backend_url: str = "http://127.0.0.1:8000"
+    # The address people reach the dashboard on; links in emails and alerts are built from it. Empty: no links.
+    public_base_url: str = ""
+    # Held by the one process that runs the timed jobs (retention, checks, backups). A relative path is from the
+    # Keevah folder, so every process takes the same lock whatever directory it was started in.
+    scheduler_lock_file: str = "data/scheduler.lock"
+
+    # Backups: deployment settings, never editable from the web. Off until BACKUP_DIR and BACKUP_AGE_RECIPIENT are
+    # both set. The archive is encrypted to this age public key; its private key never comes near the server.
+    # A folder or mounted NAS that already exists (owned by the service user, mode 700); relative: from the Keevah
+    # folder. Empty: backups are off.
+    backup_dir: str = ""
+    # How many archives backup_dir keeps (a count, not days): older ones are deleted after each successful backup.
+    backup_keep: int = Field(14, ge=1)
+    backup_time: time = time(2, 30)  # the nightly run, server local time ("HH:MM")
+    backup_age_recipient: str = ""  # age1…
 
     super_admin_email: str | None = None
-    super_admin_password: str | None = None
+    super_admin_password: str | None = Field(None, repr=False)
     super_admin_name: str = "System Administrator"
 
     asterisk_ami_host: str = "127.0.0.1"
     asterisk_ami_port: int = 5038
     asterisk_ami_username: str = ""
-    asterisk_ami_secret: str = ""
+    asterisk_ami_secret: str = Field("", repr=False)
 
     fastagi_host: str = "127.0.0.1"
     fastagi_port: int = 4573
@@ -53,13 +94,24 @@ class Settings(BaseSettings):
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
-    smtp_password: str | None = None
+    smtp_password: str | None = Field(None, repr=False)
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
 
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @field_validator("ai_notice_dir", "scheduler_lock_file")
+    @classmethod
+    def _from_the_project_folder(cls, value: str) -> str:
+        return _anchored(value)
+
+    @field_validator("backup_dir")
+    @classmethod
+    def _backup_folder_from_the_project_folder(cls, value: str) -> str:
+        value = value.strip()
+        return _anchored(value) if value else ""  # empty stays off: never the Keevah folder itself
 
     @field_validator("db_encrypt_key")
     @classmethod

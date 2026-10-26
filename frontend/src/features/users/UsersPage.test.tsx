@@ -21,7 +21,13 @@ const people: User[] = [
   }),
 ];
 
+/** What the sign-in options say: invites need the email server and the public address. */
+function mockOptions(invites: boolean) {
+  server.use(http.get("/auth/options", () => HttpResponse.json({ password_reset: invites, invites })));
+}
+
 function mockUsers(users: User[] = people) {
+  mockOptions(false);
   server.use(http.get("/api/users", () => HttpResponse.json(users)));
 }
 
@@ -690,5 +696,174 @@ describe("Resetting someone's two-step sign-in", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Not found. It may have been removed.");
     expect(within(dialog).getByText("Two-step sign-in: On")).toBeInTheDocument();
+  });
+});
+
+describe("Invites", () => {
+  it("dialog defaults to Invite by email when options.invites", async () => {
+    mockUsers();
+    mockOptions(true);
+    let body: unknown;
+    server.use(
+      http.post("/api/users", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(makeUser({ id: 9, full_name: "New Person", invite_status: "pending" }), { status: 201 });
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+
+    const invite = await within(dialog).findByRole("radio", { name: /^Invite by email/ });
+    expect(invite).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: /^Set a password/ })).not.toBeChecked();
+    expect(within(dialog).queryByLabelText("Password")).not.toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText("Full name"), "New Person");
+    await user.type(within(dialog).getByLabelText("Work email"), "new@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await screen.findByText("Invite on its way to new@example.com.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(body).toEqual({ email: "new@example.com", full_name: "New Person", role: "viewer", phone: null, invite: true });
+  });
+
+  it("can still set a password when invites are available", async () => {
+    mockUsers();
+    mockOptions(true);
+    let body: unknown;
+    server.use(
+      http.post("/api/users", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(makeUser({ id: 9 }), { status: 201 });
+      }),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+
+    await user.click(await within(dialog).findByRole("radio", { name: /^Set a password/ }));
+    await user.type(within(dialog).getByLabelText("Full name"), "New Person");
+    await user.type(within(dialog).getByLabelText("Work email"), "new@example.com");
+    await user.type(within(dialog).getByLabelText("Password"), STRONG_PASSWORD);
+    await user.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(body).toEqual({
+      email: "new@example.com",
+      password: STRONG_PASSWORD,
+      full_name: "New Person",
+      role: "viewer",
+      phone: null,
+    });
+  });
+
+  it("only Set a password when invites unavailable", async () => {
+    mockUsers();
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+
+    expect(within(dialog).getByLabelText("Password")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Invite by email/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Add user" })).toBeInTheDocument();
+  });
+
+  it("says so when invites stop working, and offers only a password", async () => {
+    mockUsers();
+    mockOptions(true);
+    const unavailable =
+      "Email invites aren't available: set up the email server and the public address, or set a password instead.";
+    server.use(http.post("/api/users", () => HttpResponse.json({ detail: unavailable }, { status: 503 })));
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+
+    await within(dialog).findByRole("radio", { name: /^Invite by email/ });
+    mockOptions(false); // what /auth/options now says
+    await user.type(within(dialog).getByLabelText("Full name"), "New Person");
+    await user.type(within(dialog).getByLabelText("Work email"), "new@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(unavailable);
+    expect(await within(dialog).findByLabelText("Password")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("pending user shows Invited · Resend", async () => {
+    mockUsers([people[0]!, makeUser({ id: 2, full_name: "Vic Viewer", invite_status: "pending", last_login_at: null })]);
+    await renderUsers();
+
+    const status = within(rowFor("Vic Viewer")).getAllByRole("cell")[2]!;
+    expect(status).toHaveTextContent(/^Invited · Resend$/);
+    expect(within(status).getByRole("button", { name: "Resend invite to Vic Viewer" })).toBeInTheDocument();
+    expect(within(rowFor("Ada Admin")).getAllByRole("cell")[2]).toHaveTextContent(/^Active$/);
+  });
+
+  it("failed invite shows Invite not sent · Resend", async () => {
+    mockUsers([people[0]!, makeUser({ id: 2, full_name: "Vic Viewer", invite_status: "failed", last_login_at: null })]);
+    await renderUsers();
+
+    const status = within(rowFor("Vic Viewer")).getAllByRole("cell")[2]!;
+    expect(status).toHaveTextContent(/^Invite not sent · Resend$/);
+    expect(within(status).getByRole("button", { name: "Resend invite to Vic Viewer" })).toBeInTheDocument();
+  });
+
+  it("shows a deactivated invitee as inactive, with nothing to resend", async () => {
+    mockUsers([
+      people[0]!,
+      makeUser({ id: 2, full_name: "Vic Viewer", invite_status: "pending", is_active: false, last_login_at: null }),
+    ]);
+    await renderUsers();
+
+    const status = within(rowFor("Vic Viewer")).getAllByRole("cell")[2]!;
+    expect(status).toHaveTextContent(/^Inactive$/);
+    expect(within(status).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("resend calls the API and announces it", async () => {
+    let list: User[] = [
+      people[0]!,
+      makeUser({ id: 2, full_name: "Vic Viewer", invite_status: "failed", last_login_at: null }),
+    ];
+    mockUsers();
+    server.use(http.get("/api/users", () => HttpResponse.json(list)));
+    const resent: string[] = [];
+    server.use(
+      http.post("/api/users/:id/invite", ({ params }) => {
+        resent.push(String(params.id));
+        list = list.map((u) => (u.id === 2 ? { ...u, invite_status: "pending" } : u));
+        return HttpResponse.json(list[1], { status: 202 });
+      }),
+    );
+    const { user } = await renderUsers();
+
+    const resend = within(rowFor("Vic Viewer")).getByRole("button", { name: "Resend invite to Vic Viewer" });
+    await user.click(resend);
+
+    expect(await screen.findByText("Invite sent again to vic@example.com.")).toBeInTheDocument();
+    expect(resent).toEqual(["2"]);
+    await waitFor(() => expect(within(rowFor("Vic Viewer")).getAllByRole("cell")[2]).toHaveTextContent(/^Invited · Resend$/));
+    expect(within(rowFor("Vic Viewer")).getByRole("button", { name: "Resend invite to Vic Viewer" })).toHaveFocus();
+  });
+
+  it("explains a resend that has to wait", async () => {
+    mockUsers([people[0]!, makeUser({ id: 2, full_name: "Vic Viewer", invite_status: "pending", last_login_at: null })]);
+    server.use(
+      http.post("/api/users/:id/invite", () =>
+        HttpResponse.json({ detail: "Wait a minute before sending another invite." }, { status: 429 }),
+      ),
+    );
+    const { user } = await renderUsers();
+
+    await user.click(within(rowFor("Vic Viewer")).getByRole("button", { name: "Resend invite to Vic Viewer" }));
+    expect(await screen.findByText("Wait a minute before sending another invite.")).toBeInTheDocument();
+  });
+
+  it("warns that setting a password cancels a pending invite", async () => {
+    mockUsers([people[0]!, makeUser({ id: 2, full_name: "Vic Viewer", invite_status: "pending", last_login_at: null })]);
+    const { user } = await renderUsers();
+    const dialog = await openEditDialog(user, "Vic Viewer");
+
+    expect(within(dialog).getByLabelText("New password")).toHaveAccessibleDescription(
+      /Leave blank to keep their invite\. Setting a password cancels it\./,
+    );
   });
 });

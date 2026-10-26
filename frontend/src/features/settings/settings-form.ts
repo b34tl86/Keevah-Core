@@ -35,6 +35,50 @@ export type SectionId = (typeof SECTIONS)[number]["id"];
 /** The fields "Test saved connection" depends on. */
 export const PBX_FIELDS = ["pbx_host", "pbx_port", "ami_username", "ami_password"] as const;
 
+// ---- The AI notice: same rules and words as backend/services/ai_notice.py.
+export const NOTICE_MAX = 240;
+/** A wording's {receptionist_name} is measured at the longest name allowed, so a later name can't push it over. */
+export const NOTICE_NAME_LENGTH = 40;
+export const DEFAULT_NOTICE_TEMPLATE =
+  "Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. This call is transcribed.";
+const NOTICE_PLACEHOLDER = /\{(receptionist_name|organisation)\}/g;
+/** Why the API refuses a wording (a 422 whose detail is one of these goes under the field). */
+const NOTICE_PROBLEMS = new Set([
+  "The notice must fit on one line.",
+  "The notice can be up to 240 characters.",
+  "Only {receptionist_name} and {organisation} can be filled in.",
+  "The notice must say the caller is speaking with an AI.",
+  "The notice must say the call is transcribed or recorded.",
+]);
+export const isNoticeProblem = (message: string) => NOTICE_PROBLEMS.has(message);
+export const usesReceptionistName = (template: string) => template.includes("{receptionist_name}");
+
+/** The notice's length as the API checks it: names filled in, spaces collapsed, in characters. */
+export function noticeLength(template: string, organisation: string): number {
+  const filled = template.replace(NOTICE_PLACEHOLDER, (_, key: string) =>
+    key === "organisation" ? organisation : "x".repeat(NOTICE_NAME_LENGTH),
+  );
+  return charCount(filled.split(/\s+/).filter(Boolean).join(" "));
+}
+
+// ---- Phone wiring on Keevah's Asterisk (super admins): same pattern as backend/schemas/tenant.py WiringName.
+export const WIRING_FIELDS = ["asterisk_trunk", "asterisk_context"] as const;
+type WiringField = (typeof WIRING_FIELDS)[number];
+const WIRING_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const WIRING_MESSAGE = "Use letters, digits, full stops, hyphens and underscores only (up to 64).";
+const WIRING_CLASHES: Record<string, WiringField> = {
+  "Another organisation already uses this trunk.": "asterisk_trunk",
+  "Another organisation already uses this route.": "asterisk_context",
+};
+/** Which wiring field a 409 is about, or null for another conflict (the subdomain). */
+export const wiringClashField = (message: string): WiringField | null => WIRING_CLASHES[message] ?? null;
+
+/** The names the operator's convention gives a subdomain (acme -> acme-pbx, from-acme); "" when too long. */
+export function suggestedWiring(subdomain: string): Record<WiringField, string> {
+  const fit = (name: string) => (WIRING_RE.test(name) ? name : "");
+  return { asterisk_trunk: fit(`${subdomain}-pbx`), asterisk_context: fit(`from-${subdomain}`) };
+}
+
 const numberFormat = new Intl.NumberFormat("en-GB");
 export const formatCount = (n: number) => numberFormat.format(n);
 
@@ -158,6 +202,8 @@ export function makeSchema(isSuper: boolean) {
         .max(63, "Keep the subdomain to 63 characters or fewer.")
         .regex(SUBDOMAIN_RE, "Use lowercase letters, digits and hyphens, starting and ending with a letter or digit.")
     : z.string();
+  // Blank is "not wired yet".
+  const wiring = isSuper ? z.string().trim().refine((v) => !v || WIRING_RE.test(v), WIRING_MESSAGE) : z.string();
 
   return z.object({
     name,
@@ -185,6 +231,10 @@ export function makeSchema(isSuper: boolean) {
         `Shorten the instructions to ${formatCount(PROMPT_MAX)} characters or fewer.`,
       ),
     ai_voice: z.enum(SUPPORTED_VOICES),
+    ai_notice_template: z.string(), // its rules need the organisation, so the API checks them, in its own words
+    email_include_transcript: z.boolean(),
+    asterisk_trunk: wiring,
+    asterisk_context: wiring,
     receptionist_name: z
       .string()
       .refine(
@@ -246,6 +296,10 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ai_persona_prompt: tenant.ai_persona_prompt,
     ai_voice: (tenant.ai_voice as SupportedVoice) || "Aoede",
     receptionist_name: tenant.receptionist_name ?? "",
+    ai_notice_template: tenant.ai_notice_template ?? "",
+    email_include_transcript: tenant.email_include_transcript ?? false,
+    asterisk_trunk: tenant.asterisk_trunk ?? "",
+    asterisk_context: tenant.asterisk_context ?? "",
     noise_reduction: tenant.noise_reduction ?? true,
     time_zone: tenant.time_zone ?? "UTC",
     retention_days: tenant.retention_days ? String(tenant.retention_days) : "",
@@ -274,11 +328,16 @@ export function departmentsDict(rows: DepartmentRow[]): Record<string, string> {
   return out;
 }
 
+/** A wording as the API stores it: null (the standard wording) for nothing, or only spaces. */
+const noticeOf = (template: string | null | undefined) => template?.trim() || null;
+
 /**
- * The PUT body. Admins never send name/subdomain/is_active/show_server_status (the API answers 403), and a blank
- * password means "keep the current one", so it's left out.
+ * The PUT body. Admins never send name/subdomain/is_active/show_server_status or the wiring (the API answers 403),
+ * and a blank password means "keep the current one", so it's left out. The notice wording goes only when it
+ * changed: the API checks a wording it's sent, and one that no longer fits (after a rename, say) mustn't stop
+ * everything else from saving.
  */
-export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUpdate {
+export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Tenant): TenantUpdate {
   const body: TenantUpdate = {
     pbx_host: values.pbx_host.trim(),
     pbx_port: Number(values.pbx_port.trim()),
@@ -299,14 +358,23 @@ export function buildPayload(values: SettingsValues, isSuper: boolean): TenantUp
     ai_fallback_extension: values.ai_fallback_extension.trim(),
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
+    email_include_transcript: values.email_include_transcript,
     department_extensions: departmentsDict(values.departments),
   };
   if (values.ami_password) body.ami_password = values.ami_password;
+  const notice = noticeOf(values.ai_notice_template);
+  if (notice !== noticeOf(saved.ai_notice_template)) body.ai_notice_template = notice;
   if (isSuper) {
     body.name = values.name.trim();
     body.subdomain = values.subdomain.trim().toLowerCase();
     body.is_active = values.is_active;
     body.show_server_status = values.show_server_status;
+    // A wiring name goes only when it changed (blank is none): a save for another reason never touches the wiring,
+    // which starts line monitoring once both names are set.
+    for (const field of WIRING_FIELDS) {
+      const name = values[field].trim() || null;
+      if (name !== (saved[field] ?? null)) body[field] = name;
+    }
   }
   return body;
 }
@@ -319,8 +387,11 @@ const DIRECT_FIELDS = [
   "pbx_port",
   "ami_username",
   "ami_password",
+  "asterisk_trunk",
+  "asterisk_context",
   "ai_persona_prompt",
   "receptionist_name",
+  "ai_notice_template",
   "ai_voice",
   "noise_reduction",
   "ring_seconds",
@@ -333,7 +404,7 @@ const DIRECT_FIELDS = [
   "notification_email",
   "email_trigger",
 ] as const satisfies readonly SettingsPath[];
-const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status"]);
+const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status", ...WIRING_FIELDS]);
 const FIELD_LABELS: Record<string, string> = {
   name: "Organisation name",
   subdomain: "Subdomain",
@@ -345,6 +416,7 @@ const FIELD_LABELS: Record<string, string> = {
   ami_password: "AMI password",
   ai_persona_prompt: "Persona & instructions",
   receptionist_name: "Receptionist name",
+  ai_notice_template: "AI notice",
   ai_voice: "Receptionist voice",
   noise_reduction: "Reduce background noise",
   time_zone: "Time zone",
@@ -357,6 +429,9 @@ const FIELD_LABELS: Record<string, string> = {
   ai_fallback_extension: "Fallback extension",
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",
+  email_include_transcript: "Include the transcript in summary emails",
+  asterisk_trunk: "Trunk name",
+  asterisk_context: "Route name",
   department_extensions: "Departments",
 };
 const DEPT_PREFIX = "department_extensions.";

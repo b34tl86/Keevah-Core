@@ -5,6 +5,8 @@ from cryptography.fernet import Fernet
 
 # Must run before any backend module is imported: backend.config builds its
 # settings singleton at import time.
+os.environ["KEEVAH_ENV_FILE"] = ""  # never read a .env: a developer's real secrets must not reach the tests
+os.environ["BACKUP_DIR"] = ""  # backups stay off (no real data is copied anywhere); a backup test sets its own folder
 os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-" + "x" * 32)
 os.environ.setdefault("DB_ENCRYPT_KEY", Fernet.generate_key().decode())
@@ -48,6 +50,32 @@ def _reset_rate_limits():
 
     limiter.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _ai_notice_offline(tmp_path_factory, monkeypatch):
+    """The AI notice is recorded into a folder of the test's own, by a stand-in for Gemini: saving an organisation
+    records it in the background, and tests never reach the network."""
+    from backend.config import settings
+    from backend.services import ai_notice
+
+    async def fake_synthesize(text: str, voice: str, model: str) -> bytes:
+        return b"\x10\x00" * 4800  # 0.2 s at 24 kHz
+
+    monkeypatch.setattr(settings, "ai_notice_dir", str(tmp_path_factory.mktemp("ai-notice")))
+    monkeypatch.setattr(ai_notice, "_synthesize", fake_synthesize)
+
+
+@pytest.fixture(autouse=True)
+def _data_folders_of_its_own(tmp_path_factory, monkeypatch):
+    """Knowledge files and unsaved call records live in folders of the test's own: clearing or removing an
+    organisation deletes its files there, and a test must never reach the real ones (data/knowledge,
+    logs/failed_ingest)."""
+    from backend.config import settings
+    from backend.services import system_status
+
+    monkeypatch.setattr(settings, "knowledge_dir", str(tmp_path_factory.mktemp("knowledge")))
+    monkeypatch.setattr(system_status, "FAILED_INGEST_DIR", tmp_path_factory.mktemp("failed-ingest"))
 
 
 @pytest.fixture

@@ -6,6 +6,7 @@ Listens (loopback only) for Asterisk:
 """
 import asyncio
 import logging
+import re
 import signal
 import sys
 from contextlib import suppress
@@ -16,6 +17,8 @@ from backend.config import Settings, settings
 from backend.services.ami_service import AmiClient
 from telephony.backend_client import BackendClient
 from telephony.gemini_audio_bridge import (
+    GREETING_PROMPT,
+    NOTICE_GREETING_PROMPT,
     GeminiLiveBridge,
     build_system_instruction,
     build_tools,
@@ -32,6 +35,19 @@ LOG_DIR = PROJECT_DIR / "logs"
 log = logging.getLogger("telephony")
 
 
+def pick_sales_department(departments: dict[str, str]) -> str | None:
+    """The department callers are sent to for sales questions: "Sales" itself or a name with "sales" as a whole
+    word first, so "After-sales" never beats "Sales"; otherwise any name containing it."""
+    names = sorted(departments)
+    for test in (lambda n: n.lower().strip() == "sales",
+                 lambda n: "sales" in re.findall(r"[a-z0-9]+", n.lower()),
+                 lambda n: "sales" in n.lower()):
+        found = next((n for n in names if test(n)), None)
+        if found:
+            return found
+    return None
+
+
 def build_service(cfg: Settings = settings) -> TelephonyService:
     connector = gemini_connector(cfg.gemini_api_key)
 
@@ -41,15 +57,26 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # and takes a message instead. Pressing 0 itself still rings the fallback extension.
         is_open = office_status(hours, time_zone).open
         departments = (config.get("department_extensions") or {}) if is_open else {}
+        knowledge = bool(config.get("has_knowledge"))
+        sales_department = pick_sales_department(departments)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
+        # The AI notice: its recording opened the call, or (missing) the AI says it first, word for word, asked to by
+        # its first turn, with the caller held back until that turn is complete so it can't be talked over.
+        notice_played = bool(config.get("notice_played"))
+        notice_text = None if notice_played else config.get("ai_notice_text")
+        says_notice = bool((notice_text or "").strip())
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name"),
-                                     press_zero=is_open and bool(config.get("ai_fallback_extension"))),
-            build_tools(departments),
+                                     press_zero=is_open and bool(config.get("ai_fallback_extension")),
+                                     knowledge=knowledge, sales_department=sales_department,
+                                     notice_played=notice_played, notice_text=notice_text),
+            build_tools(departments, knowledge=knowledge),
             voice=config.get("ai_voice") or "Aoede",
+            greeting=NOTICE_GREETING_PROMPT if says_notice else GREETING_PROMPT,
+            hold_caller_until_first_turn=says_notice,
         )
 
     async def synthesize(text: str, voice: str | None = None, model: str | None = None) -> bytes:
@@ -72,7 +99,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
-        dead_letter_dir=LOG_DIR / "failed_ingest",
+        dead_letter_dir=LOG_DIR / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
     )
 
 

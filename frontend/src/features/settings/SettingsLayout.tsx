@@ -1,5 +1,6 @@
-// One place for every setting: the organisation's (reception, call handling, email, hours, retention, users),
-// the platform's (organisations, email server, AI models, sign-in security) and your own account.
+// One place for every setting: the organisation's (setup, reception, call handling, email, hours, retention, knowledge,
+// users, usage), the platform's (organisations, email server, AI models, usage and AI cost, sign-in security) and your
+// own account.
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -10,7 +11,8 @@ import { boardQuery } from "@/features/board/api";
 import { IdentityPlate } from "@/features/board/parts";
 import { tenantsQuery } from "@/features/tenants/api";
 import { parseTenantId } from "@/lib/params";
-import { isSuper as isSuperRole } from "@/lib/roles";
+import { ADMIN_ROLES, isSuper as isSuperRole } from "@/lib/roles";
+import type { Role } from "@/types/api";
 import { SECTIONS } from "./settings-form";
 
 interface Item {
@@ -18,15 +20,23 @@ interface Item {
   label: string;
   /** Carries ?tenant_id= so a super admin stays on the organisation they picked. */
   scoped?: boolean;
+  /** Only these roles see it (the API refuses everyone else too). */
+  roles?: readonly Role[];
 }
 
-function useGroups(isSuper: boolean): Array<{ label: string; items: Item[] }> {
-  return [
+/** The Organisation pages that are about one organisation, so switching organisation keeps you on them. */
+const SCOPED_PATHS = ["/settings/setup", "/settings/reception", "/settings/knowledge", "/settings/users", "/settings/usage"];
+
+function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: Item[] }> {
+  const groups = [
     {
       label: "Organisation",
       items: [
+        { path: "/settings/setup", label: "Setup", scoped: true, roles: ADMIN_ROLES },
         { path: "/settings/reception", label: "Reception settings", scoped: true },
+        { path: "/settings/knowledge", label: "Knowledge", scoped: true },
         { path: "/settings/users", label: "Users", scoped: true },
+        { path: "/settings/usage", label: "Usage", scoped: true, roles: ADMIN_ROLES },
       ],
     },
     ...(isSuper
@@ -37,6 +47,7 @@ function useGroups(isSuper: boolean): Array<{ label: string; items: Item[] }> {
               { path: "/settings/organisations", label: "Organisations" },
               { path: "/settings/email", label: "Email server" },
               { path: "/settings/ai-models", label: "AI models" },
+              { path: "/settings/platform-usage", label: "Usage & AI cost" },
               { path: "/settings/security", label: "Sign-in security" },
             ],
           },
@@ -44,6 +55,7 @@ function useGroups(isSuper: boolean): Array<{ label: string; items: Item[] }> {
       : []),
     { label: "You", items: [{ path: "/account", label: "My account" }] },
   ];
+  return groups.map((g) => ({ ...g, items: g.items.filter((item: Item) => !item.roles || item.roles.includes(role)) }));
 }
 
 export function SettingsLayout() {
@@ -53,7 +65,7 @@ export function SettingsLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
-  const groups = useGroups(isSuper);
+  const groups = useGroups(isSuper, user.role);
   const href = (item: Item) => (item.scoped && isSuper && tenantId ? `${item.path}?tenant_id=${tenantId}` : item.path);
 
   return (
@@ -156,7 +168,8 @@ function OrganisationPicker({ tenantId, className }: { tenantId: number | null; 
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const list = tenants.data ?? [];
-  const scopedPath = pathname === "/settings/users" ? pathname : "/settings/reception";
+  // Switching organisation keeps you on the page you're on when it is one organisation's.
+  const scopedPath = SCOPED_PATHS.includes(pathname) ? pathname : "/settings/reception";
   // Once the plate names the organisation, the menu only offers the others, so the name isn't said twice.
   const options = chosen ? list.filter((t) => t.id !== chosen.id) : list;
   return (

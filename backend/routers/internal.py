@@ -1,4 +1,6 @@
 """Endpoints for the local telephony service. Never expose /internal through the reverse proxy."""
+import asyncio
+import logging
 import secrets
 
 from fastapi import (
@@ -6,6 +8,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -17,10 +20,21 @@ from backend.dependencies import get_db
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
-from backend.schemas.internal import LiveCallUpdate, TelephonyConfig
-from backend.services import ai_models
+from backend.schemas.internal import (
+    LiveCallUpdate,
+    TelephonyConfig,
+    TestCallClaim,
+    TestCallClaimOut,
+)
+from backend.services import ai_models, ai_notice, test_calls
 from backend.services.call_service import ingest_call
 from backend.services.email_service import send_call_summary_job
+from backend.services.knowledge import providers
+from backend.services.knowledge.index import (
+    embed_question,
+    has_knowledge,
+    search_in_thread,
+)
 from backend.services.live_calls import registry
 
 
@@ -32,6 +46,10 @@ def verify_internal(request: Request) -> None:
     ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Forbidden")
 
+
+log = logging.getLogger(__name__)
+SEARCH_EMBED_SECONDS = 2.5
+PASSAGE_CHARS = 4000  # a full 400-word chunk is about 2,200-2,800 characters: room to spare, never cut short
 
 router = APIRouter(prefix="/internal", dependencies=[Depends(verify_internal)], include_in_schema=False)
 
@@ -48,6 +66,7 @@ def _active_tenant(db: Session, tenant_id: int) -> Tenant:
 def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
     models = ai_models.get_models(db)
+    notice = ai_notice.for_tenant(tenant, models.live_model)
     return TelephonyConfig(
         tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
         ai_voice=tenant.ai_voice or "Aoede",
@@ -61,7 +80,32 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
         summary_fallback_model=models.summary_fallback_model,
+        has_knowledge=has_knowledge(db, tenant.id),
+        ai_notice_text=notice.text, ai_notice_key=notice.key,
     )
+
+
+@router.get("/knowledge/{tenant_id}/search")
+@limiter.exempt
+async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", max_length=500),
+                           db: Session = Depends(get_db)):
+    _active_tenant(db, tenant_id)
+    if not q.strip():
+        return {"passages": []}
+    if not has_knowledge(db, tenant_id):
+        return {"passages": []}
+    db.close()  # give the pooled connection back: the embedder can be slow, and others need the pool
+    try:
+        vector = await asyncio.wait_for(embed_question(providers.question_embedder(), q.strip()), SEARCH_EMBED_SECONDS)
+    except TimeoutError:
+        log.warning("Knowledge search embedding timed out for tenant %s", tenant_id)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Knowledge search timed out") from None
+    if vector is None:
+        return {"passages": []}
+    found = await search_in_thread(db.get_bind(), tenant_id, vector)
+    return {"passages": [
+        {"text": p.text[:PASSAGE_CHARS], "source": p.source_title, "locator": p.locator[:300], "kind": p.kind}
+        for p in found]}
 
 
 @router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
@@ -96,3 +140,18 @@ def ingest(
     if body.call_uuid:
         registry.end(body.call_uuid)
     return log
+
+
+@router.post("/test-calls/claim", response_model=TestCallClaimOut)
+@limiter.exempt
+def claim_test_call(body: TestCallClaim, request: Request, db: Session = Depends(get_db)):
+    """The telephony service registering an answered test call. Refused: it hangs up on the call."""
+    try:
+        result = test_calls.claim(db, body.token, body.tenant_id, body.call_uuid)
+    except Exception:
+        # Never let a test call through unconfirmed: its route might be another organisation's.
+        log.exception("Test call claim couldn't be processed; the call will be hung up")
+        db.rollback()
+        test_calls.unconfirmed(db, body.token, body.call_uuid)
+        result = test_calls.ClaimResult(False, test_calls.UNCONFIRMED)
+    return TestCallClaimOut(ok=result.ok, reason=result.reason)

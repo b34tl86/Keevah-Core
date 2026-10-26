@@ -35,6 +35,11 @@ function mockSystem(
   const emailPuts: unknown[] = [];
   server.use(
     http.get("/api/system/status", () => HttpResponse.json(STATUS)),
+    // The page's Alerts and Backups sections (their own tests cover them).
+    http.get("/api/system/incidents", () => HttpResponse.json({ open: [], recent: [] })),
+    http.get("/api/system/backups", () =>
+      HttpResponse.json({ configured: false, last: null, next_run_at: null, keep: 14, copies: 0 }),
+    ),
     http.get("/api/system/security-policy", () => HttpResponse.json(policy)),
     http.put("/api/system/security-policy", async ({ request }) => {
       const body = await request.json();
@@ -71,6 +76,16 @@ describe("SystemPage", () => {
     expect(within(checks).getByText("Database").closest("li")).toHaveTextContent("OK");
     expect(within(checks).getByText("Telephony service").closest("li")).toHaveTextContent("Problem");
     expect(within(checks).getByText("Unsaved call records").closest("li")).toHaveTextContent("Needs attention");
+  });
+
+  it("puts outage alerts after the health checks, then backups", async () => {
+    mockSystem();
+    renderPage(<SystemPage />, { path: "/system", me: superMe });
+    const health = await screen.findByRole("region", { name: "Health checks" });
+    const alerts = screen.getByRole("region", { name: "Outage alerts" });
+    const backups = screen.getByRole("region", { name: "Backups" });
+    expect(health.compareDocumentPosition(alerts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(alerts.compareDocumentPosition(backups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("runs an outside-service check only when asked", async () => {

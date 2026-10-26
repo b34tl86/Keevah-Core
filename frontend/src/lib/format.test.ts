@@ -5,7 +5,9 @@ import {
   formatDateTime,
   formatDateTimeWithZone,
   formatDuration,
+  formatLasted,
   formatPercent,
+  formatSize,
   formatTime,
   humanize,
   parseUtc,
@@ -97,6 +99,21 @@ describe("display helpers", () => {
   it("formats ratios as whole percentages", () => {
     expect(formatPercent(0.183)).toBe("18%");
     expect(formatPercent(undefined)).toBe("0%");
+  });
+  it("formats file sizes in the units the backup's own detail line uses", () => {
+    expect(formatSize(812)).toBe("812 B");
+    expect(formatSize(1024)).toBe("1.0 KB");
+    expect(formatSize(13_002_342)).toBe("12.4 MB");
+    expect(formatSize(5 * 1024 ** 3)).toBe("5.0 GB");
+    expect(formatSize(3 * 1024 ** 4)).toBe("3.0 TB");
+  });
+  it("says how long something lasted, to the minute", () => {
+    expect(formatLasted(20)).toBe("under a minute");
+    expect(formatLasted(12 * 60)).toBe("12 min");
+    expect(formatLasted(3 * 3600 + 5 * 60)).toBe("3h 05m");
+    expect(formatLasted(24 * 3600)).toBe("1 day");
+    expect(formatLasted(52 * 3600)).toBe("2 days 4h");
+    expect(formatLasted(-5)).toBe("under a minute");
   });
 });
 

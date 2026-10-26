@@ -1,5 +1,5 @@
-import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI
 
@@ -11,19 +11,29 @@ from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.routers import (
     account,
+    alerts,
     audit,
     auth,
     call_logs,
     dashboard,
     internal,
+    invites,
+    knowledge,
     password_reset,
     system,
     tenants,
+    test_calls,
+    usage,
     users,
     voices,
 )
-from backend.services import call_tally
-from backend.services.retention import purge_periodically
+from backend.services import ai_notice, call_tally
+from backend.services import alerts as alert_service
+from backend.services.alerts import AlertEngine, monitors
+from backend.services.backup import runner as backups
+from backend.services.retention import purge_once
+from backend.services.scheduler import Job, scheduler
+from backend.services.test_calls import jobs as test_call_jobs
 from backend.spa import register_spa
 
 
@@ -33,11 +43,23 @@ async def lifespan(_app: FastAPI):
     run_migrations(engine)
     with SessionLocal() as db:
         call_tally.backfill(db)
-    purge = asyncio.create_task(purge_periodically(SessionLocal))  # data retention, hourly
-    yield
-    purge.cancel()
-    with suppress(asyncio.CancelledError):
-        await purge
+    scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
+    alert_engine = AlertEngine(SessionLocal)
+    for job in monitors.jobs(alert_engine, SessionLocal):
+        scheduler.add(job)
+    for job in backups.jobs(SessionLocal):
+        scheduler.add(job)
+    for job in test_call_jobs(SessionLocal):
+        scheduler.add(job)
+    for job in ai_notice.jobs(SessionLocal):  # every active organisation's notice recorded at start-up, then hourly
+        scheduler.add(job)
+    if await scheduler.start():
+        alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
+    try:
+        yield
+    finally:
+        alert_service.install(None)
+        await scheduler.stop()
 
 
 def create_app() -> FastAPI:
@@ -58,7 +80,9 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(account.router)
     app.include_router(password_reset.router)
+    app.include_router(invites.router)
     app.include_router(tenants.router)
+    app.include_router(test_calls.router)
     app.include_router(users.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
@@ -66,6 +90,9 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router)
     app.include_router(audit.router)
     app.include_router(system.router)
+    app.include_router(knowledge.router)
+    app.include_router(usage.router)
+    app.include_router(alerts.router)
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)
     return app

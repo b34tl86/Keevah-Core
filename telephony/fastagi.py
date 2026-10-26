@@ -14,6 +14,11 @@ HEALTH_PATH = "/health"
 ENDED_PATH = "/ended"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:@+\-]{0,200}$")
+# A test call's one-off token: Keevah's Originate puts it in KEEVAH_TEST on the channel it rings.
+TEST_TOKEN_KEY = "keevah_test"
+_GET_VARIABLE_SET = re.compile(r"200 result=1 \((.*)\)")
+_TEST_TOKEN = re.compile(r"[A-Za-z0-9_\-]{20,128}")
+HANGUP = "_hangup"  # a registrar returning this key gets the call hung up instead of any variables set
 
 # AGI environment -> channel variables to set
 Registrar = Callable[[dict[str, str]], Awaitable[dict[str, str]]]
@@ -41,6 +46,25 @@ async def _read_env(reader: asyncio.StreamReader) -> dict[str, str]:
     return parse_agi_env(lines)
 
 
+async def _test_token(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> str | None:
+    """The channel's KEEVAH_TEST, when it carries a test call's token. Not set, an error reply, no reply or a value
+    that isn't a token all mean an ordinary call. The value is never logged."""
+    try:
+        writer.write(b"GET VARIABLE KEEVAH_TEST\n")  # a fixed command: nothing from the call goes into it
+        await writer.drain()
+        reply = (await asyncio.wait_for(reader.readline(), READ_TIMEOUT)).decode("utf-8", "replace").strip()
+    except (TimeoutError, OSError):
+        log.warning("FastAGI: couldn't read KEEVAH_TEST; treating it as an ordinary call")
+        return None
+    match = _GET_VARIABLE_SET.fullmatch(reply)
+    if match is None:
+        return None  # "200 result=0": not a test call
+    if not _TEST_TOKEN.fullmatch(match.group(1)):
+        log.warning("FastAGI: ignoring a KEEVAH_TEST value that isn't a test-call token")
+        return None
+    return match.group(1)
+
+
 async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, register: Registrar,
                   call_ended: Registrar | None = None) -> None:
     try:
@@ -55,14 +79,25 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
                 log.exception("FastAGI call-ended query failed; the dialplan will ring the fallback")
                 variables = {}
         else:
+            env.pop(TEST_TOKEN_KEY, None)  # only ever from the channel variable
+            if token := await _test_token(reader, writer):
+                env[TEST_TOKEN_KEY] = token
             try:
                 variables = await register(env)
             except Exception:
-                log.exception("FastAGI registration failed; leaving call to the dialplan fallback")
-                variables = {}
+                # A test call is never left to the fallback: that rings whoever the (unconfirmed) route belongs to.
+                variables = {HANGUP: "1"} if token else {}
+                log.exception("FastAGI registration failed; %s", "hanging up the test call" if token
+                              else "leaving call to the dialplan fallback")
+        if variables.get(HANGUP):
+            # e.g. a test call that reached the wrong organisation: end it before the dialplan goes any further.
+            writer.write(b"HANGUP\n")
+            await writer.drain()
+            await asyncio.wait_for(reader.readline(), READ_TIMEOUT)  # "200 result=1"
+            return
         for name, value in variables.items():
             # Values go into an AGI command line: refuse anything that could break out of it.
-            if not _SAFE_NAME.match(name) or not _SAFE_VALUE.match(value):
+            if not _SAFE_NAME.fullmatch(name) or not _SAFE_VALUE.fullmatch(value):  # ("$" allows a final \n)
                 log.error("Refusing unsafe AGI variable %r", name)
                 continue
             writer.write(f'SET VARIABLE {name} "{value}"\n'.encode())

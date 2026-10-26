@@ -17,6 +17,11 @@ export const routes: RouteObject[] = [
     path: "/forgot-password",
     lazy: async () => ({ Component: (await import("@/features/login/ForgotPasswordPage")).ForgotPasswordPage }),
   },
+  // Public: an emailed invite's link (its token after "#") lands here, signed in or not.
+  {
+    path: "/set-password",
+    lazy: async () => ({ Component: (await import("@/features/login/SetPasswordPage")).SetPasswordPage }),
+  },
   {
     element: (
       <RequireAuth>
@@ -47,11 +52,17 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsLayout }),
             children: [
               { index: true, lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsHome }) },
+              { path: "setup", lazy: async () => ({ Component: (await import("@/features/setup/SetupPage")).SetupPage }) },
               {
                 path: "reception",
                 lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).SettingsPage }),
               },
+              {
+                path: "knowledge",
+                lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }),
+              },
               { path: "users", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
+              { path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) },
               {
                 element: <RequireRole roles={SUPER_ADMIN_ONLY} />,
                 children: [
@@ -66,6 +77,10 @@ export const routes: RouteObject[] = [
                   {
                     path: "ai-models",
                     lazy: async () => ({ Component: (await import("@/features/platform/AiModelsPage")).AiModelsPage }),
+                  },
+                  {
+                    path: "platform-usage",
+                    lazy: async () => ({ Component: (await import("@/features/usage/PlatformUsagePage")).PlatformUsagePage }),
                   },
                   {
                     path: "security",
