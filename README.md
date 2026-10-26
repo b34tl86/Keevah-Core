@@ -442,10 +442,10 @@ Keevah never logs in to a customer's PBX on a timer: that login doesn't carry ca
 
 To keep alerts useful:
 - A problem opens after 2 failed checks in a row and closes after 2 good ones.
-- A check that flaps sends one "Down" and one "Resolved". "Resolved" goes out only once the check has stayed good for 15 minutes after recovering; failing again (2 checks in a row) before then opens the same incident again, with no new email. Once "Resolved" has gone out, the incident is over: a new failure, however soon, is a new incident with its own "Down".
+- A check that flaps sends one "Down" and one "Resolved". "Resolved" goes out only once the check's own results have been good for 15 minutes in a row, counted from the good result that closed the incident: never while its latest result is a failure, and a single failure in those 15 minutes starts them again. Failing again (2 checks in a row) before then opens the same incident again, with no new email. Once "Resolved" has gone out, the incident is over: a new failure, however soon, is a new incident with its own "Down". A check made hourly, like the backups', sends its "Resolved" with its next hourly result.
 - Everything that changed in one round goes in one email, there are at most 12 alert emails an hour, and none in the first 2 minutes after the backend starts.
 - While something stays open, one reminder a day goes out at 09:00 server time, for each incident whose last email (its "Down" or a reminder) is at least 12 hours older than that 09:00: a "Down" at 08:58 is followed by "Still down" the next morning, not two minutes later.
-- Open incidents survive a restart; a restart in the middle of an outage doesn't send "Down" again, and the 15 minutes before "Resolved" count across a restart too.
+- Open incidents survive a restart; a restart in the middle of an outage doesn't send "Down" again. The 15 minutes before "Resolved" count across a restart too, and a failure just before the restart still holds it back.
 - If the email server is the thing that is down, nothing can be emailed: it shows on the System page, and the recovery email says when it was down.
 
 ### Backups and restoring
@@ -466,7 +466,7 @@ It is encrypted to the public key, written to a temporary file in `BACKUP_DIR`, 
 
 Things to know:
 - Knowledge files are copied one by one, not as a snapshot. A file being written during the backup (an upload, or a link being read again) can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
-- A failed night is reported at once and again by the hourly check, so it opens an incident (and emails the super admins) within about an hour; a good run closes it at the hourly check after.
+- A failed night is reported at once and again by the hourly check, so it opens an incident (and emails the super admins) within about an hour; a good run closes it at the hourly check after, and its "Resolved" goes with the hourly check after that.
 - AI notice recordings aren't backed up: they are remade.
 - A backup killed half way (a crash, a power cut) can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `keevah-backup-….tar.gz.age.part` in `BACKUP_DIR`. Every backup, and every start of the backend, deletes those that haven't changed for an hour. Nothing else is touched, and links are never followed.
 
@@ -490,7 +490,7 @@ python -m scripts.restore_backup backup.tar.gz --decrypted                      
 
 Either way, without `--apply` it only checks the archive and unpacks it to `restore-staging/` (which holds a database and `.env`: delete it when you're done), and prints where each part goes back to: the database, `.env`, the knowledge files and the unsaved call records, each at the path the backup recorded, under the root.
 
-Those paths come from the archive's manifest, so they're checked too. The database must go to a `.db` file and the settings to a file named `.env`; the knowledge files and unsaved call records are folders; and none may be the root itself, sit inside another part, or sit in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or `.venv/`. If one fails, the script says which and why, nothing is swapped in, and every part stays in `restore-staging/` for you to copy by hand.
+Those paths come from the archive's manifest, so they're checked too. The database must go to a `.db` file and the settings to a file named `.env`; the knowledge files and unsaved call records are folders; and none may be the root itself, sit inside another part, or sit in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or `.venv/` (names compared without case, as a Mac's disk does). If one fails, the script says which and why, nothing is swapped in, and every part stays in `restore-staging/` for you to copy by hand.
 
 To swap the files in:
 1. Stop the backend and the telephony service. `--apply` refuses while the backend still answers on `BACKEND_URL`.
@@ -513,7 +513,7 @@ Before every call Keevah asks its own Asterisk for the trunk's endpoint and ring
 
 Who may ring what: an organisation's admin can ring an extension (2 to 6 digits) or a UAE number, dialled nationally (a single leading `0`, 8 to 10 digits in all, not a premium `0900` number) or from abroad (`+971` or `00971`, then the number without its `0`, not starting `900`). Anything else, such as an international or premium-rate number, gets "Ask the platform operator to ring this number."; a super admin can ring any number.
 
-Test calls never ring emergency numbers (112, 911, 999, 998, 997, 996, 000, also after `+`, `00`, `+971` or `00971`), whoever asks: "Test calls can't ring emergency numbers."
+Test calls never ring emergency numbers (112, 911, 999, 998, 997, 996, 000, also behind any dialling prefixes: `+`, `00`, `971` or a trunk `0`, however many, as in `+00971999` or `+9710999`), whoever asks: "Test calls can't ring emergency numbers."
 
 Rules: one test at a time per organisation, at most 5 an hour, the ring time is the organisation's agent ring time (25 s by default), a number is `+` and 2 to 20 digits, and every test is audited with the number dialled (`test_call.requested`) and again with how it ended (`test_call.finished`: finished, no answer or failed, with the reason). A test stuck for 10 minutes is closed ("No answer", "Couldn't place the call …", never "Ringing" for ever). The card shows Ringing, Answered, Talking to the receptionist, Finished. The call appears in Call logs with a **Test** badge (and `yes` in the CSV export's `test_call` column); it isn't counted as usage, on the dashboard or by the Gemini outage check, adds nothing to Messages to return or Couldn't answer, and its summary email always goes out with the subject starting "[Test call]", which also proves email delivery.
 

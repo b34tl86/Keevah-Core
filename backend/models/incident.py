@@ -25,3 +25,6 @@ class Incident(Base):
     down_sent: Mapped[bool] = mapped_column(default=False)
     recovered_sent: Mapped[bool] = mapped_column(default=False)
     last_reminded_at: Mapped[datetime | None]
+    # While its "Resolved" is held back: when the check's good results were confirmed (the second good one in a row,
+    # first the one that closed it). A failure clears it, and the hold starts again from the next confirmation.
+    steady_since: Mapped[datetime | None]

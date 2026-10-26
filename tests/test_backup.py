@@ -453,6 +453,8 @@ def test_restore_refuses_the_keevah_folder_itself(tmp_path, live, capsys):
     {"failed_ingest": "data/knowledge/failed"},  # one folder part inside another
     {"knowledge": "data", "failed_ingest": "data/failed"},
     {"failed_ingest": "data/knowledge"},  # two parts in one place
+    {"database": "Data/knowledge/keevah.db"},  # the same folder on a case-insensitive disk
+    {"failed_ingest": "DATA/KNOWLEDGE"},
 ])
 def test_restore_refuses_parts_inside_each_other(tmp_path, live, paths, capsys):
     plain = forged(build(live, tmp_path), tmp_path, **paths)
@@ -673,8 +675,8 @@ def test_no_success_in_26_hours_opens_incident_and_a_good_run_closes_it(live, fa
     runner.check_health(factory, NOW + timedelta(hours=2))
     db.expire_all()
     assert db.get(Incident, incident.id).closed_at is not None
-    clock.advance(minutes=15)  # "Resolved" goes out once backups have stayed good for 15 minutes
-    alert_engine.observe([])
+    clock.advance(minutes=15)  # "Resolved" goes once backups have been good for 15 minutes, as the next check shows
+    runner.check_health(factory, NOW + timedelta(hours=3))
     assert outbox.subjects == ["Keevah: Critical · No backup in 26 hours", "Keevah: Resolved · No backup in 26 hours"]
 
 

@@ -122,6 +122,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "call_logs", "is_test", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_tallies", "rounded_minutes", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "knowledge_sources", "is_reading", "BOOLEAN NOT NULL DEFAULT 0")
+        # Outage alerts: when a recovered check's good results were confirmed, for the 15-minute hold on "Resolved".
+        _ensure_column(conn, "incidents", "steady_since", "DATETIME")
         # Invites by email.
         _ensure_column(conn, "users", "invite_sent_at", "DATETIME")
         _ensure_column(conn, "users", "invite_failed", "BOOLEAN NOT NULL DEFAULT 0")

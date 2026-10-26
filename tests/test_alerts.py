@@ -119,6 +119,9 @@ def test_recovery_after_two_ok(awake, outbox, factory, clock):
 
     clock.advance(minutes=14)
     awake.observe([up()])
+    assert outbox.notices == []  # 14 minutes good since the result that closed it
+    clock.advance(minutes=1)
+    awake.observe([up()])
     [notice] = outbox.notices
     assert notice.subject == "Keevah: Resolved · Telephony service isn't answering"
     assert notice.severity == "info"
@@ -196,8 +199,8 @@ def test_quiet_first_two_minutes_then_sent(factory, clock, outbox):
 
 def test_flapping_check_sends_one_down_one_recovered(awake, outbox, factory, clock):
     # Down, up for one check, down, up, down ... then steady, then wobbling again without two failures in a row,
-    # then steady for the 15 minutes a "Resolved" waits for.
-    pattern = "FF" "OF" "OF" "OF" "F" "OO" "FO" "FO" "FO" + "O" * 15
+    # then steady for the 15 minutes a "Resolved" waits for (from the second good result in a row).
+    pattern = "FF" "OF" "OF" "OF" "F" "OO" "FO" "FO" "FO" + "O" * 16
     for result in pattern:
         awake.observe([up() if result == "O" else down()])
         clock.advance(minutes=1)
@@ -245,15 +248,15 @@ def test_failing_again_after_its_resolved_went_out_is_a_new_incident(awake, outb
     awake.observe([down()])
     awake.observe([down()])  # 09:03
     clock.advance(minutes=5)
-    five_minute_checks(awake, clock, "OOOO")  # good from 09:08; "Resolved" at 09:23
+    five_minute_checks(awake, clock, "OOOOO")  # good from 09:08, closed by 09:13's result; "Resolved" at 09:28
     assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
-    clock.t = datetime(2026, 10, 26, 9, 43)  # 20 minutes after the "Resolved", within the hour of recovering
+    clock.t = datetime(2026, 10, 26, 9, 48)  # 20 minutes after the "Resolved", within the hour of recovering
     awake.observe([down()])
     clock.advance(minutes=5)
     awake.observe([down()])
     first, second = incidents(factory)
     assert first.closed_at == datetime(2026, 10, 26, 9, 8) and first.recovered_sent is True  # left as it was
-    assert second.closed_at is None and second.opened_at == datetime(2026, 10, 26, 9, 43)
+    assert second.closed_at is None and second.opened_at == datetime(2026, 10, 26, 9, 48)
     assert outbox.subjects == ["Keevah: Critical · Telephony service isn't answering",
                                "Keevah: Resolved · Telephony service isn't answering",
                                "Keevah: Critical · Telephony service isn't answering"]
@@ -263,12 +266,13 @@ def test_recovered_sent_after_stable_15_minutes(awake, outbox, factory, clock):
     awake.observe([down()])
     awake.observe([down()])  # 09:03
     clock.advance(minutes=5)
-    five_minute_checks(awake, clock, "OOO")  # good at 09:08 (closed as of then), 09:13 and 09:18
+    # Good at 09:08 (it came back then), 09:13 (the result that closes it: the hold counts from here), 09:18, 09:23.
+    five_minute_checks(awake, clock, "OOOO")
     [incident] = incidents(factory)
     assert incident.closed_at == datetime(2026, 10, 26, 9, 8) and incident.recovered_sent is False
-    assert len(outbox.notices) == 1  # 10 minutes good: not yet
+    assert len(outbox.notices) == 1  # 10 good minutes since it closed: not yet
 
-    five_minute_checks(awake, clock, "O")  # 09:23: good for 15 minutes
+    five_minute_checks(awake, clock, "O")  # 09:28: good for 15 minutes since it closed
     assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
     assert outbox.notices[-1].lines == [
         "Resolved · Telephony service isn't answering. It was down from 26 Oct 09:03 to 26 Oct 09:08 UTC (5 min)."]
@@ -281,8 +285,8 @@ def test_new_incident_after_an_hour_sends_down_again(awake, outbox, factory, clo
     awake.observe([down()])
     awake.observe([down()])  # 09:03
     clock.advance(minutes=5)
-    five_minute_checks(awake, clock, "OOOO")  # good from 09:08; "Resolved" at 09:23
-    clock.t = datetime(2026, 10, 26, 10, 8)  # an hour after it closed
+    five_minute_checks(awake, clock, "OOOOO")  # good from 09:08; "Resolved" at 09:28
+    clock.t = datetime(2026, 10, 26, 10, 8)  # an hour after it came back
     awake.observe([down()])
     clock.advance(minutes=5)
     awake.observe([down()])
@@ -305,19 +309,111 @@ def test_reopen_survives_restart(factory, clock, outbox):
     assert incident.closed_at is None and incident.opened_at == datetime(2026, 10, 26, 9, 3)
     assert len(outbox.notices) == 1
 
-    # The recovery's hold survives a restart too: one "Resolved", 15 minutes after it came back.
-    five_minute_checks(second, clock, "OO")  # good from 09:33
+    # The recovery's hold survives a restart too: one "Resolved", once it has been good for 15 minutes since the
+    # result that closed it (09:38), as the check's results after the restart show.
+    five_minute_checks(second, clock, "OO")  # good at 09:33 and 09:38 (closed)
     third = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
     third.observe([])  # 09:46
     assert len(outbox.notices) == 1
     clock.advance(minutes=2)
-    third.observe([])  # 09:48
+    third.observe([up()])  # 09:48: 10 good minutes
+    assert len(outbox.notices) == 1
+    clock.advance(minutes=5)
+    third.observe([up()])  # 09:53: 15
     assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
     fourth = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
     clock.advance(minutes=3)
-    fourth.observe([])
+    fourth.observe([up()])
     assert len(outbox.notices) == 2
+
+
+def test_a_failure_before_a_restart_still_holds_the_resolved(factory, clock, outbox):
+    first = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)
+    clock.advance(minutes=3)
+    five_minute_checks(first, clock, "FFOOF")  # down 09:03; closed by 09:18's result; failed again at 09:23
+    second = AlertEngine(factory, notify=outbox, now=clock, tz=UTC)  # 09:28
+    clock.t = datetime(2026, 10, 26, 9, 40)
+    second.observe([])  # 27 minutes after it came back, but its latest result was a failure
+    clock.t = datetime(2026, 10, 26, 10, 0)
+    second.observe([])
+    assert len(outbox.notices) == 1
+    five_minute_checks(second, clock, "OOOO")  # good again at 10:00 and 10:05 (the hold starts again), ... 10:15
+    assert len(outbox.notices) == 1
+    five_minute_checks(second, clock, "O")  # 10:20
+    assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
+
+
+def test_a_failure_inside_the_hold_starts_it_again(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])  # 09:03
+    clock.advance(minutes=5)
+    five_minute_checks(awake, clock, "OOO")  # good at 09:08, 09:13 (closes it: the hold starts), 09:18
+    five_minute_checks(awake, clock, "F")  # 09:23: one failure, not enough to open it again
+    five_minute_checks(awake, clock, "OOOO")  # 09:28, 09:33 (good again: the hold starts again), 09:38, 09:43
+    assert len(outbox.notices) == 1  # well past 15 minutes since it closed, but not 15 good minutes in a row
+    five_minute_checks(awake, clock, "O")  # 09:48: 15 good minutes since 09:33
+    assert outbox.subjects[-1] == "Keevah: Resolved · Telephony service isn't answering"
+    assert "It was down from 26 Oct 09:03 to 26 Oct 09:08 UTC" in outbox.notices[-1].lines[0]
+    assert len(incidents(factory)) == 1
+
+
+def test_a_held_resolved_is_settled_when_the_check_stops_being_watched(awake, outbox, factory, clock):
+    awake.observe([down()])
+    awake.observe([down()])  # 09:03
+    clock.advance(minutes=5)
+    five_minute_checks(awake, clock, "OO")  # closed; its "Resolved" waits
+    assert awake.open_keys() == {("telephony", None)}  # still followed, for its "Resolved"
+    awake.forget("telephony", None, "not set up any more")
+    awake.observe([])
+    assert outbox.subjects[-1] == "Keevah: No longer watched · Telephony service isn't answering"
+    assert awake.open_keys() == set()
+    clock.advance(hours=1)
+    awake.observe([])
+    assert len(outbox.notices) == 2
+
+
+LINE = {"key": "line:7", "tenant_id": None, "title": "Phone line down for Globex"}
+
+
+def flap_with_other_checks(engine, clock, pattern: str, line_after: float, others_after: list[float],
+                           drift_ms: float = 0.0) -> None:
+    """The line check every 5 minutes (pattern: F failed, O good) and other checks every minute, all on the
+    scheduler's one lattice: each report comes some seconds after its tick, and each tick runs drift_ms later than
+    the one before (the scheduler loop's own lateness), wrapping at its 5-second step."""
+    start = clock()
+    for k, result in enumerate(pattern):
+        events = []
+        for m in range(5):
+            n = k * 5 + m  # minutes since the scheduler started
+            tick = start + timedelta(minutes=n, seconds=(n * 12 * drift_ms / 1000) % 5)
+            events += [(tick + timedelta(seconds=after), [up(f"other-{i}", title=f"Other {i}")])
+                       for i, after in enumerate(others_after)]
+            if m == 0:
+                events.append((tick + timedelta(seconds=line_after), [up(**LINE) if result == "O" else down(**LINE)]))
+        for at, observations in sorted(events, key=lambda e: e[0]):
+            clock.t = at
+            engine.observe(observations)
+
+
+@pytest.mark.parametrize("pattern", ["FFOO", "FFOOOO"])
+@pytest.mark.parametrize(("line_after", "others_after"), [(0.0, [0.0]), (0.3, [0.1]), (0.05, [0.1])],
+                         ids=["same-instant", "line-later", "line-sooner"])
+def test_another_check_reporting_in_the_same_tick_never_releases_resolved(awake, outbox, clock, pattern,
+                                                                          line_after, others_after):
+    # 3 hours of flapping, then it stays up. The other checks report in the same scheduler tick as the line, at the
+    # same instant or just before or after it, including the tick where the line fails again.
+    flap_with_other_checks(awake, clock, pattern * (36 // len(pattern)) + "OOOO", line_after, others_after)
+    assert outbox.subjects == ["Keevah: Critical · Phone line down for Globex",
+                               "Keevah: Resolved · Phone line down for Globex"]
+
+
+@pytest.mark.parametrize("drift_ms", [0.0, 1.0, 3.0])
+def test_flapping_with_scheduler_drift_sends_at_most_two_emails(awake, outbox, clock, drift_ms):
+    # Telephony and Asterisk every minute, the line every 5 minutes, each a little after its tick, as measured.
+    flap_with_other_checks(awake, clock, "FFOO" * 9 + "OOOO", 0.08, [0.02, 0.04], drift_ms)
+    assert outbox.subjects == ["Keevah: Critical · Phone line down for Globex",
+                               "Keevah: Resolved · Phone line down for Globex"]
 
 
 def test_open_incidents_survive_restart(factory, clock, outbox):
@@ -369,13 +465,15 @@ def test_email_outage_reported_on_recovery(awake, outbox, factory, clock):
     clock.advance(minutes=15)
     awake.observe([up(**mail)])  # 09:33
     clock.advance(minutes=15)
-    awake.observe([up(**mail)])
+    awake.observe([up(**mail)])  # 09:48: email works again, so what was held goes out at once
     [notice] = outbox.notices
-    text = "\n".join(notice.lines)
+    assert notice.lines[0].startswith("Down · Telephony service isn't answering")
+    clock.advance(minutes=15)
+    awake.observe([up(**mail)])  # 10:03: and the email server's own "Resolved" after its 15 good minutes
+    text = "\n".join(outbox.notices[-1].lines)
     assert "Resolved · Email server isn't working" in text
     assert "down from 26 Oct 09:03 to 26 Oct 09:33 UTC (30 min)" in text
     assert "alerts couldn't be emailed" in text
-    assert "Down · Telephony service isn't answering" in text
     assert all(i.down_sent for i in incidents(factory))
 
 
@@ -412,6 +510,7 @@ def test_daily_reminder_while_open(awake, outbox, factory, clock):
     awake.observe([up()])
     awake.observe([up()])
     clock.advance(days=1)
+    awake.observe([up()])  # still good: its "Resolved" goes
     awake.remind()
     assert len(outbox.notices) == 3  # the "resolved" email only; no reminder once nothing is open
 
@@ -913,3 +1012,19 @@ def test_system_page_alerts_row_ok_with_email_server(super_admin_client, mail_se
     checks = super_admin_client.get("/api/system/status").json()["checks"]
     [row] = [c for c in checks if c["name"] == "alerts"]
     assert row["status"] == "ok" and row["detail"] == "Emailed to 1 super admin"
+
+
+def test_steady_since_reaches_existing_databases(tmp_path):
+    from sqlalchemy import create_engine, text
+
+    from backend.database import run_migrations
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE tenants (id INTEGER PRIMARY KEY, name VARCHAR)"))
+        conn.execute(text("CREATE TABLE incidents (id INTEGER PRIMARY KEY, key VARCHAR(64), closed_at DATETIME)"))
+        conn.execute(text("INSERT INTO incidents (id, key) VALUES (1, 'telephony')"))
+    run_migrations(eng)
+    run_migrations(eng)  # twice is harmless
+    with eng.begin() as conn:
+        assert conn.execute(text("SELECT steady_since FROM incidents WHERE id = 1")).scalar() is None
