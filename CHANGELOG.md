@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **An invite link works once, even if it's opened twice at the same moment.** Two people (or two tabs) setting a password from the same link can no longer both succeed; the second is told the link has been used.
 - **Restoring a backup accepts a database with any file name.** The restore script puts the database back under the name DATABASE_URL gives it (or the name of the database already there), not only a `.db` file.
 - **"Back up now" isn't used up by a refusal.** Pressing it while a backup is already running (or before backups are set up) gets the 409 message without starting the 10-minute wait before it can be pressed again.
 - **Backups check there's room first.** If the disk beside the database or the backup folder is too full for a backup, it now stops before writing anything and says which one is short, rather than failing half way and leaving a partial file.
