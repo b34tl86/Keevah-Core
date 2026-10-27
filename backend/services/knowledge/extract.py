@@ -17,6 +17,8 @@ DOCX_MAX_UNPACKED_TEXT = 30 * 1024 * 1024  # everything outside word/media/
 DOCX_MAX_MEMBERS = 2_000
 PACKAGE_RELS = "_rels/.rels"
 PACKAGE_RELS_MAX = 1024 * 1024  # the package relationships are a few hundred bytes; never read more than this
+CONTENT_TYPES = "[Content_Types].xml"
+WORD_MAIN_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 OFFICE_DOCUMENT = "/officeDocument"  # the end of the relationship type that names the main document part
 
 
@@ -49,7 +51,7 @@ def check_docx(data: bytes) -> list[zipfile.ZipInfo]:
 def main_part(data: bytes) -> str | None:
     """The name of a Word file's main document part, found from the package relationships (_rels/.rels, the
     officeDocument one), as Word does: it is word/document.xml in most files, but not all. None when the file names
-    none, or one that isn't in the zip. Call after check_docx."""
+    none, one that isn't in the zip, or one that isn't a Word document (by [Content_Types].xml). Call after check_docx."""
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             names = set(archive.namelist())
@@ -57,6 +59,10 @@ def main_part(data: bytes) -> str | None:
             if info.file_size > PACKAGE_RELS_MAX:
                 return None
             root = ElementTree.fromstring(archive.read(info))
+            types_info = archive.getinfo(CONTENT_TYPES)
+            if types_info.file_size > PACKAGE_RELS_MAX * 4:
+                return None
+            types = ElementTree.fromstring(archive.read(types_info))
     except (KeyError, zipfile.BadZipFile, ElementTree.ParseError, OSError, ValueError, EOFError):
         return None
     for rel in root:
@@ -65,9 +71,21 @@ def main_part(data: bytes) -> str | None:
             continue
         # A target is relative to the package root, or absolute from it.
         target = posixpath.normpath(unquote(rel.get("Target") or "").lstrip("/"))
-        if target in names:
+        if target in names and _content_type(types, target) == WORD_MAIN_TYPE:
             return target
     return None
+
+
+def _content_type(types: ElementTree.Element, part: str) -> str | None:
+    """What [Content_Types].xml says `part` is: its Override, else the Default for its extension."""
+    default = None
+    for item in types:
+        kind = item.tag.rpartition("}")[2]
+        if kind == "Override" and (item.get("PartName") or "").lstrip("/") == part:
+            return item.get("ContentType")
+        if kind == "Default" and (item.get("Extension") or "").lower() == part.rpartition(".")[2].lower():
+            default = item.get("ContentType")
+    return default
 
 
 def check_upload(data: bytes, suffix: str) -> None:

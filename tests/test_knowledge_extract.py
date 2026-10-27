@@ -307,3 +307,30 @@ def test_a_moved_main_part_does_not_get_around_the_size_checks():
 
     with pytest.raises(extract.TooLargeUnpacked):
         extract.check_upload(data, ".docx")
+
+
+def _other_package(main: str, content_type: str) -> bytes:
+    """An Office package that isn't a Word file (a spreadsheet, a slide deck), or one that says its main part is
+    something else entirely."""
+    import zipfile
+
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+                   f'relationships/officeDocument" Target="{main}"/></Relationships>')
+        z.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/'
+                   f'content-types"><Override PartName="/{main}" ContentType="{content_type}"/></Types>')
+        z.writestr(main, b"<x/>") if main != "[Content_Types].xml" else None
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("main, content_type", [
+    ("xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"),
+    ("ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"),
+    ("word/document.xml", "application/vnd.ms-word.document.macroEnabled.main+xml"),
+    ("[Content_Types].xml", "application/xml"),
+])
+def test_a_package_that_is_not_a_word_document_is_refused(main, content_type):
+    with pytest.raises(extract.UnreadableFile):
+        extract.check_upload(_other_package(main, content_type), ".docx")
