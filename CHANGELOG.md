@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Setting a password from an invite is quicker for everyone else.** The password is prepared before the link is spent, so other requests aren't held up meanwhile.
 - **A document that keeps crashing the server is read again only once.** After a restart, interrupted documents are read again one at a time; one that stops the server twice is marked failed ("Reading stopped twice..."). Notes left saving by a crash show as failed with "Edit the note to try again."
 - **Backups no longer refuse network drives that don't report their size.** The free-space check is skipped for a disk that says it has no size, and on a single disk only the larger of the two needs counts.
 - **Only Word files are accepted as Word files.** A spreadsheet or slide deck renamed to .docx is refused again; Word files that keep their main text under an unusual name still work.
