@@ -71,10 +71,14 @@ class ToolCall:
 def gemini_connector(api_key: str) -> Connector:
     from google import genai
 
-    client = genai.Client(api_key=api_key)
+    clients: list = []  # made at the first call, so the service starts without a key (and those calls fall back)
 
     def connect(model: str, config: dict):
-        return client.aio.live.connect(model=model, config=config)
+        if not clients:
+            if not api_key.strip():
+                raise RuntimeError("GEMINI_API_KEY isn't set")
+            clients.append(genai.Client(api_key=api_key))
+        return clients[0].aio.live.connect(model=model, config=config)
 
     return connect
 
