@@ -508,3 +508,12 @@ def test_two_accepts_of_one_link_at_the_same_moment_only_one_wins(tmp_path, monk
         accepted = check.scalars(select(AuditEvent).where(AuditEvent.action == "user.invite_accepted")).all()
         assert len(accepted) == 1  # one acceptance in the record, not two
 
+
+def test_a_token_with_leading_zeros_in_the_person_number_is_refused(admin_client, client, invites_on, db):
+    _invite(admin_client)
+    token = _token(invites_on[0])
+    user_id, _, secret = token.partition(".")
+
+    for padded in (f"0{user_id}.{secret}", f"000{user_id}.{secret}"):
+        assert _refused(_accept(client, padded)), padded
+    assert _accept(client, token).status_code == 204  # the token as emailed still works
