@@ -62,8 +62,10 @@ CONNECT_TRIES = 2  # the leg's Live session: a busy Gemini is tried once more (s
 
 # Words a person picking up their phone doesn't say, but voicemail greetings, queues and menus do. A backstop to the
 # model's own judgement (it is told to report person=false for any recording): heard before a decision, they end the
-# leg as no answer at once, and Keeva's audio stops. English only; the instruction covers the rest.
-_UNMISTAKABLE = (r"after the (tone|beep)|you(['’]ve| have) reached|your call is important"
+# leg as no answer at once, and Keeva's audio stops. English only; the instruction covers the rest. Not "you've reached":
+# many people answer a desk phone with "You've reached Billing, Sam speaking" (a greeting that goes on to "voicemail" or
+# "after the tone" is still caught).
+_UNMISTAKABLE = (r"after the (tone|beep)|your call is important"
                  r"|\bpress (\d|zero|one|two|three|four|five|six|seven|eight|nine|star|hash|pound)\b")
 # Before anyone has spoken: all of them.
 RECORDING = re.compile(
