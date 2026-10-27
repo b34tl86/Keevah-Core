@@ -61,9 +61,11 @@ class FolderTarget:
                         self.root, mode)
         return self.root
 
-    def free_bytes(self) -> int:
-        """Space left where archives are written (a missing folder is the usual BackupError)."""
-        return shutil.disk_usage(self._folder()).free
+    def free_bytes(self) -> int | None:
+        """Space left where archives are written (a missing folder is the usual BackupError). None when the mount
+        doesn't say (some network and FUSE mounts report a total of 0)."""
+        usage = shutil.disk_usage(self._folder())
+        return usage.free if usage.total else None
 
     def put(self, name: str, source: Path) -> None:
         folder = self._folder()
