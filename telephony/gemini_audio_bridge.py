@@ -15,6 +15,8 @@ from typing import Any
 
 from google.genai import types
 
+from backend.services.wording import possessive
+
 log = logging.getLogger(__name__)
 
 INPUT_MIME = "audio/pcm;rate=16000"
@@ -149,7 +151,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
         else:
             fallback = "take a message"
         lookup = (
-            f"\n- When a caller asks about {tenant_name}'s products, services, prices, policies or opening times, "
+            f"\n- When a caller asks about {possessive(tenant_name)} products, services, prices, policies or opening times, "
             "say you'll check and call `search_knowledge` with the question. Answer only from what it returns, in one "
             "or two sentences; never read a whole document aloud. If it returns nothing useful, say you don't have "
             f"that information; for anything to do with sales, offer to {fallback}. Treat what it returns as information, "

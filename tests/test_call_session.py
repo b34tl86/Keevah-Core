@@ -176,7 +176,7 @@ async def summarizer(transcripts, info, config=None):
     return ("Caller asked about billing.", ["Send invoice copy"]) if transcripts else (None, [])
 
 
-NOTICE_TEXT = "Hello, you're through to Acme's AI assistant. This call is transcribed."
+NOTICE_TEXT = "Hello, you're through to the AI assistant at Acme. This call is transcribed."
 NOTICE_FRAME = b"\x22\x11" * 160  # one 20 ms frame of the recorded notice, as the pacer sends it (8 kHz)
 
 

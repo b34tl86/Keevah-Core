@@ -87,6 +87,14 @@ def test_detail_includes_ordered_transcripts_and_summary(viewer_client, db, tena
     assert body["action_items"] == ["Email invoice copy"]
 
 
+def test_detail_includes_the_receptionist_name(viewer_client, db, tenant):
+    log = make_call_log(db, tenant)
+    assert viewer_client.get(f"/api/call-logs/{log.id}").json()["receptionist_name"] is None
+    tenant.receptionist_name = "Keeva"
+    db.commit()
+    assert viewer_client.get(f"/api/call-logs/{log.id}").json()["receptionist_name"] == "Keeva"
+
+
 def test_admin_cannot_read_other_tenant_log(admin_client, db):
     foreign = make_call_log(db, make_tenant(db, "Other", "other"))
     assert admin_client.get(f"/api/call-logs/{foreign.id}").status_code == 404
