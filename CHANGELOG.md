@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-10-27
+
+People now belong to organisations through memberships, with Owner, Admin, Manager and Staff roles underneath
+the pages you already use. Nothing looks different yet and nobody gains a permission; the Members page comes later.
+On first start everyone is moved into a membership of their organisation (back up first).
+
 ### Changed
 
 - **Upgrade: on first start everyone moves into a membership of their organisation.** Admins become Admin, and the oldest active admin of each organisation becomes its Owner. Viewers become Staff, with transcripts and without export, as today. Nobody gains a permission. An organisation with no admin who could own it gets no Owner: it's logged and recorded in the audit log (`tenant.owner_missing`). The move runs once; the audit log records it with its counts (`membership.backfilled`).
