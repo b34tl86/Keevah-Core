@@ -234,6 +234,9 @@ async def check_gemini(chosen: "AiModels") -> list[Check]:
     """Confirm the API key works and the chosen models exist (models.get; no audio session is opened)."""
     from google import genai
 
+    if not settings.gemini_api_key.strip():
+        return [Check("gemini_api_key", "Gemini API key", "not_configured",
+                      "GEMINI_API_KEY isn't set; the dashboard works, but calls can't be answered")]
     client = genai.Client(api_key=settings.gemini_api_key)
     results = []
     models = [("gemini_live_model", "Live voice model", chosen.live_model),

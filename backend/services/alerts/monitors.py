@@ -53,9 +53,11 @@ async def asterisk_observation() -> Observation | None:
 
 
 async def gemini_observation(session_factory: Callable[[], Session], check=system_status.check_gemini,
-                             now: Callable[[], datetime] = utcnow) -> Observation:
+                             now: Callable[[], datetime] = utcnow) -> Observation | None:
     """The models check, or calls that couldn't connect to Gemini: either one failing means Gemini is down. Test
-    calls aren't counted, as on the System page."""
+    calls aren't counted, as on the System page. None without an API key (nothing to watch)."""
+    if not settings.gemini_api_key.strip():
+        return None
     def read() -> tuple[ai_models.AiModels, int]:
         with session_factory() as db:
             failed = db.scalar(select(func.count(CallLog.id)).where(
