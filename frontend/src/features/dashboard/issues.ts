@@ -21,6 +21,10 @@ export function failingTelephony<T extends CheckLike>(checks: T[]): T | undefine
   return checks.find((c) => c.name === "telephony" && c.status === "error");
 }
 
+/** True when telephony is off on purpose (the Mac and Windows packages): not a fault, but no live calls either. */
+export const telephonyOff = (checks: CheckLike[]) =>
+  checks.some((c) => c.name === "telephony" && c.status === "not_configured");
+
 /** How many checks need a look: warnings and failures. */
 export const checksToLookAt = (checks: CheckLike[]) =>
   checks.filter((c) => c.status === "warning" || c.status === "error").length;

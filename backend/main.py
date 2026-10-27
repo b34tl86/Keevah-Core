@@ -76,7 +76,7 @@ def create_app() -> FastAPI:
 
     # add_middleware prepends: the last one added runs first (outermost).
     attach_to_app(app)
-    app.add_middleware(CSRFMiddleware, secure=prod)
+    app.add_middleware(CSRFMiddleware, secure=settings.cookies_secure)
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)

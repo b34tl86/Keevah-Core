@@ -36,7 +36,8 @@ export function PageHeader({
         {back && (
           <Link
             to={back.to}
-            className="-ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+            // 44px to tap, though the line is 20px: the target reaches 24px above it and stops at its foot, never into the title.
+            className="relative -ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground before:absolute before:inset-x-0 before:-top-6 before:bottom-0 hover:text-foreground"
           >
             <ChevronLeftIcon className="size-4" aria-hidden="true" />
             {back.label}

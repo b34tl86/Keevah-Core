@@ -17,6 +17,16 @@ def _check(body, name):
     return next(c for c in body["checks"] if c["name"] == name)
 
 
+def test_the_suite_never_reaches_a_live_telephony_service():
+    """A phone service may be running on this computer (FastAGI on 4573, AudioSocket on 9092). tests/conftest.py
+    points every test at port 1, where nothing listens, whatever the shell has set."""
+    from backend.config import Settings, settings
+
+    for loaded in (settings, Settings(_env_file=None)):
+        assert (loaded.fastagi_host, loaded.fastagi_port) == ("127.0.0.1", 1)
+        assert (loaded.audiosocket_host, loaded.audiosocket_port) == ("127.0.0.1", 1)
+
+
 def test_system_pages_are_super_admin_only(admin_client, viewer_client, client):
     for path in ("/api/system/status", "/api/system/security-policy"):
         assert admin_client.get(path).status_code == 403
@@ -87,6 +97,22 @@ def test_external_checks_run_on_demand(super_admin_client, monkeypatch):
     monkeypatch.setattr(system_status, "check_gemini", fake_gemini)
     body = super_admin_client.post("/api/system/checks/gemini", headers=H).json()
     assert body["checks"][0]["status"] == "ok"
+
+
+def test_gemini_check_reports_not_configured_without_a_key(super_admin_client, monkeypatch):
+    """The packaged app may be set up without a key: the dashboard works, calls don't, and nothing calls Gemini."""
+    from google import genai
+
+    from backend.config import settings
+
+    def no_client(*_args, **_kwargs):
+        raise AssertionError("Gemini was called without a key")
+
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(genai, "Client", no_client)
+    checks = super_admin_client.post("/api/system/checks/gemini", headers=H).json()["checks"]
+    assert [c["status"] for c in checks] == ["not_configured"]
+    assert "GEMINI_API_KEY" in checks[0]["detail"]
 
 
 def test_asterisk_check_reports_not_configured_without_credentials(super_admin_client, monkeypatch):
