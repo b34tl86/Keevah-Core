@@ -9,8 +9,9 @@ The /office and /agent-office pages (registered in main.py) stay public: they ho
 they show comes from the protected /live feed.
 
 The feed sends labels, never raw text from the logs: no command lines, prompts, completion summaries, full
-paths, session id or process id. Every free-text field goes through _label (no markup, nothing token-like,
-capped). Exactly what each field holds is listed on build_live_state.
+paths, session id or process id. Every free-text field goes through _label (no markup characters, most
+key-like text and secret-looking name=value pairs hidden, capped). Exactly what each field holds is listed
+on build_live_state.
 """
 import glob
 import hashlib
@@ -63,6 +64,7 @@ FINISHED_LABEL = "A background task finished"  # completion summaries can quote 
 DEFAULT_TASK = "Working on assigned subtask..."
 GENERIC_ROLE = "Contractor"
 MAIN_LOG_TAIL_BYTES = 262144  # 256 KB
+SUBAGENT_LOG_TAIL_BYTES = MAIN_LOG_TAIL_BYTES  # the same cap: a long subagent log is never read whole
 RECENT_EVENTS = 15  # the page shows the last 15
 SUBAGENT_LOGS = 20
 GIT_TIMEOUT_SECONDS = 3
@@ -74,8 +76,15 @@ _live_lock = threading.Lock()
 _live_cache: dict[str, Any] = {}  # "at": when it was worked out, "state": the feed
 _page_cache: dict[Path, tuple[int, str]] = {}  # page file -> (modification time in ns, its text)
 
-_UNSAFE_CHARS = re.compile(r"[\x00-\x1f\x7f<>]")
-_LONG_RUN = re.compile(r"[A-Za-z0-9_-]{20,}")
+_UNSAFE_CHARS = re.compile(r"[\x00-\x1f\x7f<>\"'`&]")
+_LONG_RUN = re.compile(r"[A-Za-z0-9_\-+/=.]{20,}")
+# name=value where the name has pw, pwd, pass, passwd, password, secret, token, key or apikey as one of its
+# _ or - separated parts (pw, API_KEY, AWS_SECRET_ACCESS_KEY, --token; not keyboard, monkey or passport).
+_SECRET_PAIR = re.compile(
+    r"\b((?:[a-z0-9]+[_-])*(?:pw|pwd|pass|passwd|password|secret|token|key|apikey)(?:[_-][a-z0-9]+)*)"
+    r"(\s*=\s*)(\"[^\"]*\"|'[^']*'|\S+)",
+    re.IGNORECASE,
+)
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})?")
 _COMMIT_HASH = re.compile(r"[0-9a-f]{4,40}")
 _SUMMARY = re.compile(r"<summary>.*?</summary>")
@@ -83,20 +92,29 @@ _SUMMARY = re.compile(r"<summary>.*?</summary>")
 
 def _hide_token(match: re.Match[str]) -> str:
     run = match.group()
-    looks_like_a_key = any(c.isdigit() for c in run) and any(c.isalpha() for c in run)
+    has_digit = any(c.isdigit() for c in run)
+    has_letter = any(c.isalpha() for c in run)
+    mixed_case = any(c.islower() for c in run) and any(c.isupper() for c in run)
+    looks_like_a_key = (has_digit and has_letter) or (len(run) >= 32 and mixed_case)
     return "…" if looks_like_a_key else run
 
 
 def _label(value: object, limit: int) -> str:
-    """Short display text from a log field.
+    """Short display text from a log field. In this order:
 
-    No angle brackets or control characters (the page puts some fields into innerHTML), any run of 20+
-    letters, digits, _ or - holding both a letter and a digit is hidden (keys, tokens, ids), whitespace is
-    collapsed, and the result is capped. Tokens are hidden before capping, so a cut can't reveal part of one.
+    1. the value of a secret-looking name=value pair (see _SECRET_PAIR; quoted values whole) becomes "…";
+    2. control characters, < > " ' ` and & become spaces (the page puts some fields into innerHTML), and
+       whitespace is collapsed;
+    3. a run of 20+ letters, digits and _ - + / = . becomes "…" when it holds both a letter and a digit,
+       or is 32+ long with both upper and lower case (most keys, tokens, JWTs, base64, ids);
+    4. the result is capped at `limit`. Hiding comes first, so a cut can't reveal part of a hidden run.
+    This is a heuristic: a short secret with no recognisable name, or a long one of a single case and
+    no digit, is not caught. What the feed sends is chosen to keep such text out in the first place.
     """
     if not isinstance(value, str):
         return ""
-    text = " ".join(_UNSAFE_CHARS.sub(" ", value).split())
+    text = _SECRET_PAIR.sub(lambda m: f"{m.group(1)}{m.group(2)}…", value)
+    text = " ".join(_UNSAFE_CHARS.sub(" ", text).split())
     return _LONG_RUN.sub(_hide_token, text)[:limit].rstrip()
 
 
@@ -325,12 +343,14 @@ def _main_log_events(log_path: str) -> tuple[list[dict[str, Any]], int]:
 
 def _subagent(log_path: str, now: float) -> tuple[dict[str, Any], str] | None:
     """One subagent's summary and the text its name and role are picked from (which never leaves), or None
-    when it finished more than 20 minutes ago."""
+    when it finished more than 20 minutes ago. Only the log's last SUBAGENT_LOG_TAIL_BYTES are read: for a
+    longer log the tool count and file names cover that tail, and the first prompt line may be out of reach
+    (the name and role then come from the description alone)."""
     age_seconds = now - _mtime(log_path)
     description = _label(_read_json_object(Path(log_path).with_suffix(".meta.json")).get("description"), 60)
     first_prompt_line = ""
     tool_count, last_tool, files, handed_back = 0, "init", [], False
-    for record in _json_records(_read_lines(log_path)):
+    for record in _json_records(_read_lines(log_path, SUBAGENT_LOG_TAIL_BYTES)):
         if record.get("type") == "user" and not first_prompt_line:
             message = record.get("message")
             content = message.get("content") if isinstance(message, dict) else None
@@ -404,7 +424,7 @@ def get_visualizer_ui() -> HTMLResponse:
         if p.is_file():
             try:
                 return HTMLResponse(content=_read_page(p))
-            except OSError:  # removed or unreadable since: try the next one
+            except (OSError, UnicodeDecodeError):  # removed, unreadable or not UTF-8: try the next one
                 continue
     return HTMLResponse("<h1>Visualizer interface not found</h1>", status_code=404)
 
@@ -449,10 +469,12 @@ def build_live_state() -> dict[str, Any]:
       - role: a fixed role label; or, for a subagent with a description, that description shortened;
         otherwise GENERIC_ROLE. Prefixed "Part-Timer (...)" for part-timers;
       - task: the subagent's own short description (.meta.json), else DEFAULT_TASK. Never its prompt;
-      - lastTool: the last tool's name; files: up to 5 file names (no folders).
+      - lastTool: the last tool's name; toolCount and files (up to 5 file names, no folders) cover the
+        log's last 256 KB.
     - git: {branch, recentCommits: [] or [{hash, message}]}: the latest commit's short hash and subject.
     - metrics: {totalToolCalls (in the log's last 256 KB), activeSubagents}.
-    Every text field is a _label: no markup or control characters, nothing token-like, capped.
+    Every text field is a _label: no control characters or < > " ' ` &, most key-like runs and
+    secret-looking name=value pairs hidden (a heuristic: see _label), capped.
     """
     state: dict[str, Any] = {
         "connected": False,
