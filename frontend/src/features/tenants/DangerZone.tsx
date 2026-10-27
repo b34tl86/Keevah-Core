@@ -23,6 +23,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { backupsQuery } from "@/features/system/api";
 import { LEAVE_WITHOUT_ASKING } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
+import { possessive } from "@/lib/wording";
 import type { BackupStatus, Tenant } from "@/types/api";
 import { tenantApi, tenantKeys } from "./api";
 import { clearedMessage, dropFromLists, forgetOrganisation, refreshAfterClear } from "./erase";
@@ -110,7 +111,7 @@ function ClearHistory({ tenant, backupsNote }: { tenant: Tenant; backupsNote: st
           open={open}
           onOpenChange={onOpenChange}
           trigger={<Button variant="destructive">Clear history…</Button>}
-          title={`Clear ${tenant.name}'s history?`}
+          title={`Clear ${possessive(tenant.name)} history?`}
           consequence="Its calls, transcripts, messages, Couldn't answer questions, usage figures and test calls are erased for good; its settings, users and knowledge stay."
           notes={["On its setup checklist, “Test call completed” goes back to “To do”.", backupsNote]}
           confirmLabel="Clear history"

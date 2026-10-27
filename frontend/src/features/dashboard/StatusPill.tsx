@@ -21,6 +21,8 @@ export function StatusPill({ panel }: { panel: StatusPanel }) {
       href="#server-status"
       className={cn(
         "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap hover:underline",
+        // 24px to look at, 44px to tap: the target reaches 10px above and below the pill.
+        "relative before:absolute before:inset-x-0 before:-inset-y-2.5",
         TONE_CLASSES[tone],
       )}
     >

@@ -40,13 +40,20 @@ function typed(date: Date | null): string {
 
 const addMonths = (month: Date, n: number) => new Date(month.getFullYear(), month.getMonth() + n, 1);
 
-/** Quick ranges, and a calendar for one date or a range (typed dates work too). Future days can't be chosen. */
+/** A button in the dashboard header's controls: a 44px target sharing its row on phones, the usual size from 640px. */
+export const HEADER_CONTROL = "h-11 flex-1 sm:h-8 sm:flex-none";
+
+/**
+ * Quick ranges, and a calendar for one date or a range (typed dates work too). Future days can't be chosen.
+ * On phones its two parts join the header's own row of controls: the quick dates take a row of their own, and the
+ * calendar shares the next with the page's action. Every control there is at least 44px tall.
+ */
 export function DateRangePicker({ value, onChange }: { value: PeriodParams; onChange: (period: PeriodParams) => void }) {
   const [open, setOpen] = useState(false);
   const chosen = isPreset(value) ? null : value;
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div role="group" aria-label="Quick dates" className="flex overflow-hidden rounded-lg border bg-card">
+    <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+      <div role="group" aria-label="Quick dates" className="flex basis-full overflow-hidden rounded-lg border bg-card sm:basis-auto">
         {QUICK.map(({ range, label }) => {
           const on = isPreset(value) && value.range === range;
           return (
@@ -56,7 +63,8 @@ export function DateRangePicker({ value, onChange }: { value: PeriodParams; onCh
               aria-pressed={on}
               onClick={() => onChange({ range })}
               className={cn(
-                "px-3 py-1.5 text-sm transition-colors focus-visible:relative focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+                "min-h-11 flex-1 px-3 py-1.5 text-sm transition-colors sm:min-h-0 sm:flex-none",
+                "focus-visible:relative focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
                 on ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
@@ -70,10 +78,11 @@ export function DateRangePicker({ value, onChange }: { value: PeriodParams; onCh
           <Button
             variant="outline"
             aria-label={chosen ? `Choose dates: ${describePeriod(chosen)}` : "Choose dates"}
-            className={cn(chosen && "border-foreground font-semibold")}
+            className={cn(HEADER_CONTROL, "min-w-0", chosen && "border-foreground font-semibold")}
           >
             <CalendarDaysIcon data-icon="inline-start" aria-hidden="true" />
-            {chosen ? describePeriod(chosen) : "Dates"}
+            {/* A long range shortens rather than pushing the action onto a third row; its name says it in full. */}
+            <span className="truncate">{chosen ? describePeriod(chosen) : "Dates"}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent aria-label="Choose dates" className="w-auto max-w-[calc(100vw-2rem)]">

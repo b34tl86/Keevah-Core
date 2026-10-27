@@ -152,7 +152,7 @@ function ByOrganisation({ usage, busy }: { usage: PlatformUsage; busy: boolean }
               {rows.map((row) => (
                 <TableRow key={row.tenant_id}>
                   <th scope="row" className="max-w-64 truncate px-3 py-3 text-left font-medium">
-                    {/* That organisation's last 12 months. */}
+                    {/* That organisation's months: from when it joined (or its first calls), at most 12. */}
                     <Link to={`/settings/usage?tenant_id=${row.tenant_id}`}>{row.name}</Link>
                   </th>
                   <TableCell className="text-right">{formatCount(row.calls)}</TableCell>

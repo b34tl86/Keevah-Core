@@ -11,11 +11,33 @@ function comparedWith(stats: Stats): string {
   return stats.days === 1 ? "the day before" : `the ${stats.days} days before`;
 }
 
-/** "↑ 18% on the 24 days before"; nothing when there was nothing before to compare with. */
-function changeLine(ratio: number | null, versus: string): string | undefined {
+/** Under this many before (calls, minutes or seconds), a percentage says more than the figures do. */
+const PLAIN_BELOW = 10;
+
+const inCalls = (n: number) => `${count(n)} ${n === 1 ? "call" : "calls"}`;
+const inMinutes = (n: number) => `${count(n)} min`;
+/** The average call is shown as m:ss, so its change is too ("3:08"); under a minute, plain seconds ("45 s"). */
+const inSeconds = (n: number) => (n < 60 ? `${count(n)} s` : minutesSeconds(n));
+
+/**
+ * "↑ 18% on the 24 days before". From fewer than 10 before, the plain difference in the tile's unit instead
+ * ("↑ 32 calls on yesterday by this time"), so 1 call then and 33 now never reads "↑ 3200%". "Same as …" when
+ * nothing changed. `ratio` is the API's (now - before) / before; `plain` says when a percentage would rest on
+ * too little.
+ */
+function changeLine(
+  now: number, before: number, ratio: number | null, versus: string, unit: (n: number) => string,
+  plain = before < PLAIN_BELOW,
+): string | undefined {
+  if (plain) {
+    const difference = now - before;
+    if (difference === 0) return `Same as ${versus}`;
+    return `${difference > 0 ? "↑" : "↓"} ${unit(Math.abs(difference))} on ${versus}`;
+  }
   if (ratio === null) return undefined;
-  if (ratio === 0) return `Same as ${versus}`;
-  return `${ratio > 0 ? "↑" : "↓"} ${Math.round(Math.abs(ratio) * 100)}% on ${versus}`;
+  const percent = Math.round(Math.abs(ratio) * 100);
+  if (percent === 0) return `Same as ${versus}`;
+  return `${ratio > 0 ? "↑" : "↓"} ${percent}% on ${versus}`;
 }
 
 /**
@@ -48,9 +70,18 @@ function trends(buckets: Bucket[]) {
  */
 export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: string[] }) {
   const now = useNow();
-  const { totals, change } = stats;
+  const { totals, previous, change } = stats;
   const versus = comparedWith(stats);
   const minutes = wholeMinutes(totals.seconds);
+  // An average of no calls isn't a figure, so there is nothing to compare when either side had none. An average
+  // of fewer than 10 calls before is too few for a percentage, however long they were.
+  const averageChange =
+    totals.calls && previous.calls
+      ? changeLine(
+          totals.average_seconds, previous.average_seconds, change.average_seconds, versus, inSeconds,
+          previous.average_seconds < PLAIN_BELOW || previous.calls < PLAIN_BELOW,
+        )
+      : undefined;
   const trend = trends(bucketsSoFar(stats, zones, now));
   const by = stats.granularity === "hour" ? "by hour" : "by day";
   return (
@@ -58,7 +89,7 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
       <Tile
         label="Calls received"
         value={count(totals.calls)}
-        change={changeLine(change.calls, versus)}
+        change={changeLine(totals.calls, previous.calls, change.calls, versus, inCalls)}
         trend={trend.calls}
         by={by}
       />
@@ -66,7 +97,7 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
         label="Handled by the receptionist"
         value={count(totals.handled)}
         note={totals.calls ? `${Math.round((totals.handled / totals.calls) * 100)}% of calls` : undefined}
-        change={changeLine(change.handled, versus)}
+        change={changeLine(totals.handled, previous.handled, change.handled, versus, inCalls)}
         trend={trend.handled}
         by={by}
       />
@@ -74,7 +105,7 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
         label="Hung up early"
         value={count(totals.abandoned)}
         note="before being helped"
-        change={changeLine(change.abandoned, versus)}
+        change={changeLine(totals.abandoned, previous.abandoned, change.abandoned, versus, inCalls)}
         trend={trend.abandoned}
         by={by}
       />
@@ -82,7 +113,7 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
         label="Minutes on the phone"
         value={count(minutes)}
         note={minutes >= 60 ? hoursAndMinutes(minutes) : undefined}
-        change={changeLine(change.seconds, versus)}
+        change={changeLine(minutes, wholeMinutes(previous.seconds), change.seconds, versus, inMinutes)}
         trend={trend.minutes}
         by={by}
       />
@@ -90,7 +121,7 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
         label="Average call"
         value={minutesSeconds(totals.average_seconds)}
         note="minutes : seconds"
-        change={changeLine(change.average_seconds, versus)}
+        change={averageChange}
         trend={trend.average}
         by={by}
       />
