@@ -15,6 +15,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 
 from backend.services.ami_service import AmiClient, AmiError
@@ -109,17 +110,27 @@ class AsteriskTransferer:
         """Put the caller straight through: mark the channel cold (AI_TRANSFER_COLD=1), then AMI Redirect into
         [ai-transfer], which then dials with no time limit so the PBX's own no-answer handling (ring group, queue,
         voicemail) applies. If the marker cannot be set the redirect still goes, and the caller gets the normal
-        30-second dial. True = Asterisk took the channel."""
+        30-second dial. If the redirect fails the marker is cleared again (best effort), so a later press 0 or
+        fallback redirect of the same channel keeps its time limit. True = Asterisk took the channel."""
         if not channel or not _SAFE_TOKEN.match(channel) or not _EXTENSION.match(extension):
             log.error("Cannot cold transfer %r to %r", channel, extension)
             return False
         try:
             async with self._ami() as ami:
+                marked = False
                 try:
                     await ami.action("Setvar", Channel=channel, Variable=COLD_VARIABLE, Value="1")
+                    marked = True
                 except (AmiError, OSError, TimeoutError):
                     log.warning("Could not mark %s as a cold transfer; it will ring for the normal time", channel)
-                await ami.action("Redirect", Channel=channel, Context=FALLBACK_CONTEXT, Exten=extension, Priority="1")
+                try:
+                    await ami.action("Redirect", Channel=channel, Context=FALLBACK_CONTEXT, Exten=extension,
+                                     Priority="1")
+                except (AmiError, OSError, TimeoutError):
+                    if marked:
+                        with suppress(AmiError, OSError, TimeoutError):
+                            await ami.action("Setvar", Channel=channel, Variable=COLD_VARIABLE, Value="")
+                    raise
         except (AmiError, OSError, TimeoutError):
             log.exception("AMI cold transfer of %s to %s failed", channel, extension)
             return False

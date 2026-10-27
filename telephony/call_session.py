@@ -672,17 +672,22 @@ class CallSession:
         })
         await self._live(status="transferring", department=department)
         await self._drain(wait_for_speech=True)
-        # Asterisk closes our socket the moment it takes the channel, so the record is ready first.
+        # Asterisk closes our socket the moment it takes the channel, often before the AMI reply, and the call is then
+        # torn down mid-await: so the record, the attempt included, is ready first.
+        previous = self._end_reason
         self.transferred_to, self.transfer_warm, self._end_reason = extension, False, "transferred"
+        self._record_attempt(department, "cold", "put_through", notes_due)
         try:
             done = await self.transferer.cold_transfer(self.ctx.channel, extension)
         except Exception:
             log.exception("Call %s: cold transfer to %s failed", self.ctx.call_uuid, extension)
             done = False
         if done:
-            self._record_attempt(department, "cold", "put_through", notes_due)
             return True
-        self.transferred_to, self._end_reason = None, None
+        self.transferred_to = None
+        if self._end_reason == "transferred":  # unless the call's ending changed meanwhile (e.g. its time limit)
+            self._end_reason = previous
+        self.transfer_attempts.pop()
         self._record_attempt(department, "cold", "no_answer", False)
         await self._live(status="in_progress")
         await self.bridge.notify(

@@ -264,3 +264,20 @@ def test_example_dialplan_dials_cold_transfers_without_a_time_limit():
     assert "[ai-transfer-cold]" not in dialplan
     block = dialplan.split("\n[ai-transfer]\n")[1].split("\n[")[0]
     assert 'Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},m)' in block
+
+
+async def test_cold_transfer_clears_the_cold_variable_when_the_redirect_fails(tmp_path):
+    """Left set, a later press 0 or fallback redirect of the same channel would ring with no time limit."""
+    server = FakeAmi(fail={"Redirect"})
+    server.port = await server.start()
+    assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001") is False
+    setvars = [(a["Channel"], a["Variable"], a["Value"]) for a in server.actions if a["Action"] == "Setvar"]
+    assert setvars == [("PJSIP/a-1", "AI_TRANSFER_COLD", "1"), ("PJSIP/a-1", "AI_TRANSFER_COLD", "")]
+    await server.stop()
+
+    # Nothing was set, so there is nothing to clear.
+    server = FakeAmi(fail={"Setvar", "Redirect"})
+    server.port = await server.start()
+    assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001") is False
+    assert [a["Value"] for a in server.actions if a["Action"] == "Setvar"] == ["1"]
+    await server.stop()

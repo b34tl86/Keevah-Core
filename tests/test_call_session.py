@@ -1550,3 +1550,57 @@ def test_instruction_unchanged():
     assert digest("Be warm.", "Acme Corp", {"billing": "1001", "tech_support": "1002"}) == \
         "77fcfa06ad3270a1457881a889dd3375e0957b03433bfcc1edd07a747e94dd23"
     assert digest("Be warm.", "Acme Corp", {}) == "65d9f2118cf717a9bae9aec01aec00b2e5bba3c3ba89d6859710bf0e667a9962"
+
+
+async def test_failed_cold_transfer_keeps_the_calls_own_ending():
+    """The rollback restores what the call's ending was, or what it became meanwhile, instead of clearing it."""
+    bridge = FakeBridge()
+    session, reader, writer = build(bridge, transferer=FakeTransferer(ok=False))
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    signal = with_hang_up_signal(session, writer)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.02)
+    session._end_reason = "no_input"  # the silent-caller goodbye is already under way
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert session._end_reason == "no_input" and session.transferred_to is None
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "no_input" and signal.calls  # the dialplan still hangs up, as it would have
+
+    class TimeRunsOut(FakeTransferer):
+        async def cold_transfer(self, channel, extension):
+            session._end_reason = "max_duration"  # set while the Redirect was in flight
+            return False
+
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=TimeRunsOut())
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert session._end_reason == "max_duration"
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_cold_attempt_recorded_when_asterisk_takes_the_caller_before_the_ami_reply():
+    """Asterisk closes the audio connection as it takes the channel, often before the AMI reply and Logoff."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+
+    class TakesTheChannel(FakeTransferer):
+        async def cold_transfer(self, channel, extension):
+            self.cold_calls.append((channel, extension))
+            reader.feed_eof()
+            await asyncio.sleep(0.2)  # the reply and Logoff still in flight
+            return True
+
+    session.transferer = TakesTheChannel()
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "transferred" and payload["transferred_to_extension"] == "1001"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "cold", "outcome": "put_through", "notes_due": True}]
