@@ -782,3 +782,44 @@ def test_backups_status_shows_the_last_run_and_copies(live, factory, configured,
     assert body["configured"] is True and body["copies"] == 1 and body["keep"] == 14
     assert body["last"] == {"at": "2026-10-26T02:30:00", "ok": True, "size_bytes": result.size_bytes,
                             "detail": result.detail}
+
+
+# ------------------------------------------------------------------ free space before writing
+
+
+def fake_free(monkeypatch, free_by_dir: dict, default=10**15):
+    """shutil.disk_usage reporting `free_by_dir[path]` bytes free for a path inside that folder."""
+    import collections
+    import shutil as real_shutil
+
+    usage = collections.namedtuple("usage", "total used free")
+
+    def disk_usage(path):
+        for folder, free in free_by_dir.items():
+            if str(path).startswith(str(folder)):
+                return usage(10**15, 0, free)
+        return usage(10**15, 0, default)
+
+    monkeypatch.setattr(real_shutil, "disk_usage", disk_usage)
+
+
+@pytest.mark.parametrize("which", ["staging", "target"])
+def test_backup_without_room_fails_plainly_and_leaves_nothing(live, factory, db, folder, recipient, monkeypatch,
+                                                              which):
+    where = live.root if which == "staging" else folder
+    fake_free(monkeypatch, {where: 1024})  # 1 KB free
+
+    result = runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient)
+
+    assert result.ok is False and "enough free space" in result.detail
+    assert ("backup folder" if which == "target" else "beside the database") in result.detail
+    assert list(folder.iterdir()) == []  # no archive and no .part
+    assert [p.name for p in live.root.iterdir() if p.name.startswith(".keevah-backup-")] == []
+    assert status_row(db)["ok"] is False  # the usual failure path: status, audit and alert
+    assert len(db.scalars(select(AuditEvent).where(AuditEvent.action == "backup.failed")).all()) == 1
+
+
+def test_backup_with_room_still_works(live, factory, folder, recipient, monkeypatch):
+    fake_free(monkeypatch, {}, default=10**12)
+
+    assert runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient).ok is True
