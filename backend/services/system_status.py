@@ -5,7 +5,6 @@ local Asterisk manager) run on the page only when a super-admin asks, because th
 the outage alerts also run them on a timer (backend/services/alerts/monitors.py).
 """
 import asyncio
-import os
 import shutil
 import time
 import tomllib
@@ -118,17 +117,6 @@ def check_failed_ingest() -> Check:
                  f"{count} waiting, oldest {hours:.0f} h; run python -m scripts.replay_failed_ingest")
 
 
-def check_whisper_dir() -> Check:
-    path = Path(settings.whisper_sound_dir)
-    if path.is_dir():
-        ok = os.access(path, os.W_OK)
-        return Check("whisper_dir", "Transfer announcements folder", "ok" if ok else "error",
-                     "Writable" if ok else "Not writable: agents will hear a beep instead of the announcement")
-    parent_ok = os.access(path.parent, os.W_OK) if path.parent.is_dir() else False
-    return Check("whisper_dir", "Transfer announcements folder", "ok" if parent_ok else "warning",
-                 "Will be created on the first transfer" if parent_ok else "Missing, and its parent folder isn't writable")
-
-
 # The end reason the telephony service records when it couldn't connect to Gemini at all.
 GEMINI_UNREACHABLE_END_REASON = "connect_failed"
 # Call endings that mean the AI itself let the caller down (Gemini unreachable, or the session died mid-call).
@@ -226,7 +214,7 @@ def check_live_calls() -> Check:
 
 
 async def local_checks(db: Session) -> list[Check]:
-    return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
+    return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
             check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db)]
 
 

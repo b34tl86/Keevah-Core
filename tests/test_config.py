@@ -181,3 +181,15 @@ def test_lock_file_and_backup_folder_are_anchored_at_the_project_folder(monkeypa
     assert elsewhere.scheduler_lock_file == str(tmp_path / "s.lock")
     assert elsewhere.backup_dir == str(tmp_path / "nas")
     assert config.Settings(_env_file=None, backup_dir="  ").backup_dir == ""
+
+
+def test_an_old_whisper_sound_dir_setting_is_ignored(monkeypatch, tmp_path):
+    """Warm transfers no longer play a recorded whisper to the colleague: the setting is gone, and an install whose
+    .env (or environment) still sets WHISPER_SOUND_DIR starts just as before."""
+    from backend.config import Settings
+
+    _set_env(monkeypatch, WHISPER_SOUND_DIR="/var/lib/asterisk/sounds/ai-whisper")
+    env_file = tmp_path / "old.env"
+    env_file.write_text("WHISPER_SOUND_DIR=/var/lib/asterisk/sounds/ai-whisper\n")
+    built = Settings(_env_file=env_file)
+    assert "whisper_sound_dir" not in Settings.model_fields and not hasattr(built, "whisper_sound_dir")
