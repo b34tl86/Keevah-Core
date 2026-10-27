@@ -65,21 +65,15 @@ exten => s,1,NoOp(Warm transfer: agent answered for ${AI_CALLER_CHANNEL})
  same => n,Hangup()
 
 ; -------------------------------------------------------------------------------------------
-; Blind fallback, used when the AI itself is unavailable (Gemini down, service restart) or the
-; caller pressed 0. The caller is AMI-Redirected here with EXTEN = the fallback extension.
+; Blind transfers. The caller is AMI-Redirected here with EXTEN = the extension to ring.
+;   Fallback / press 0 (the AI is unavailable, or the caller pressed 0): AI_TRANSFER_COLD is not set,
+;   so the extension rings for 30 seconds.
+;   Cold transfer (a department set to Cold): the telephony service first sets AI_TRANSFER_COLD=1 on
+;   the caller's channel, so there is no time limit, and a ring group, queue or menu on the PBX
+;   decides what happens when nobody answers. An old dialplan ignores the variable and rings for
+;   30 seconds, which is safe.
 ; -------------------------------------------------------------------------------------------
 [ai-transfer]
 exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
- same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},30,m)
- same => n,Hangup()
-
-; -------------------------------------------------------------------------------------------
-; Cold transfer: the caller is put straight through to a department, with no whisper and no
-; check that anyone will answer. The caller is AMI-Redirected here with EXTEN = the department's
-; extension. There is no dial time limit on purpose: a ring group, queue or menu on the PBX
-; decides what happens when nobody answers.
-; -------------------------------------------------------------------------------------------
-[ai-transfer-cold]
-exten => _X!,1,NoOp(Cold transfer of ${CALLERID(num)} to ${EXTEN})
- same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},,m)
+ same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},m)
  same => n,Hangup()
