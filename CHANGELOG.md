@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Packages for Windows, macOS and Linux (Preview).** Each release carries `keevah-<version>-windows.zip`,
+  `keevah-<version>-macos.zip` (Apple silicon) and `keevah-<version>-linux.zip` (x64), with `SHA256SUMS.txt`. They
+  need no Python or Node.js. Live calls still need Linux with Asterisk.
+- **The `keevah` launcher** in each package. The first run makes a data folder of the user's own (`keevah.env` with
+  new keys, readable only by its owner, and the database), asks for the Gemini API key, which can stay empty, and
+  for the first super admin; the password is never written down. Every run then starts the backend (and the
+  telephony service on Linux), waits for the dashboard and opens it. Ctrl+C stops everything; if one part stops, so
+  does the rest. `keevah setup` changes the Gemini key; `keevah --help` lists `--port`, `--data-dir`,
+  `--no-browser`, `--telephony` and `--no-input`.
+- `THIRD-PARTY-NOTICES.txt` in each package: the open-source software inside it, with the licence texts.
+- `LOG_DIR`: where the telephony service writes its log and the call records it couldn't deliver (default `logs`,
+  from the Keevah folder, as before).
+- Checks on every pull request and push (backend tests; the dashboard's tests, type check, lint and build), and a
+  release workflow that builds, smoke-tests and publishes the packages from a version tag and mirrors the release
+  to the public showcase. `CONTRIBUTING.md` has the release steps.
+
+### Fixed
+- The backend starts on Windows again: the timed jobs' lock used a Unix-only module, so it couldn't be imported
+  there. On Windows the lock file is now locked with the Windows equivalent.
+- Without a Gemini API key, the telephony service starts, and calls go straight to the fallback extension; before,
+  it stopped at start-up. The timed Gemini check no longer fails with an error in the log every five minutes, and
+  **Check Gemini** on the System page says the key isn't set.
+
 ## [1.0.0] - 2026-10-26
 
 The knowledge base and the commercial launch pack. This section lists everything since 0.2.0,
