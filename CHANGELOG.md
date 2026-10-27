@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-10-27
+
+Fixes for backups, invites and sign-in codes, the knowledge base, and test calls, left over from the
+commercial launch pack's reviews.
+
 ### Fixed
 
 - **A password-reset or email-change code works once, even if sent twice at the same moment.** The second request is told the code is wrong or used, instead of both going through.
