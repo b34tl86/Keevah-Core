@@ -271,6 +271,8 @@ class TenantOut(BaseModel):
 
     is_active: bool
     created_at: datetime
+    # No active Owner ("Needs an owner" on the operator's list). Not a column: routers/tenants.py fills it in.
+    needs_owner: bool = False
 
 
 class AiNoticeOut(BaseModel):

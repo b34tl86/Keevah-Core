@@ -8,9 +8,10 @@ from typing import Annotated
 
 from fastapi import status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
-from backend.models import SystemSetting, User, UserRole
+from backend.models import MemberRole, Membership, SystemSetting, User
 from backend.services.auth_service import validate_password_strength
 from backend.services.errors import field_error
 
@@ -34,7 +35,7 @@ class SecurityPolicy(BaseModel):
     password_require_mix: bool = True  # upper and lower case, a digit and a symbol
     access_minutes: AccessMinutes = 15
     session_days: SessionDays = 7
-    require_two_step_for_admins: bool = False  # admins and super admins must use an authenticator app
+    require_two_step_for_admins: bool = False  # operators, Owners and Admins must use an authenticator app
 
     @property
     def access_ttl(self) -> timedelta:
@@ -81,9 +82,16 @@ def save_policy(db: Session, policy: SecurityPolicy, actor: User) -> SecurityPol
     return previous
 
 
-def requires_two_step(policy: SecurityPolicy, user: User) -> bool:
-    """Whether this person must use two-step sign-in under the policy (admins and super admins only)."""
-    return policy.require_two_step_for_admins and user.role in (UserRole.admin, UserRole.super_admin)
+def requires_two_step(db: Session, policy: SecurityPolicy, user: User) -> bool:
+    """Whether this person must use two-step sign-in under the policy: operators, and anyone who is an Owner or an
+    Admin (switched on) in any organisation."""
+    if not policy.require_two_step_for_admins:
+        return False
+    if user.is_super_admin:
+        return True
+    return bool(db.scalar(select(exists().where(
+        Membership.user_id == user.id, Membership.is_active.is_(True),
+        Membership.role.in_((MemberRole.owner, MemberRole.admin))))))
 
 
 def require_strong_password(db: Session, password: str, field: str = "password") -> None:

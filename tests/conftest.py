@@ -1,5 +1,6 @@
 import functools
 import os
+from dataclasses import dataclass
 
 from cryptography.fernet import Fernet
 
@@ -25,7 +26,7 @@ import pytest  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from backend.database import Base, get_engine  # noqa: E402
-from backend.models import Tenant  # noqa: E402
+from backend.models import Tenant, User  # noqa: E402
 
 
 LIVE_PORTS = (8000, 8002, 4573, 9092, 5038)  # a live system runs here: no test may reach it
@@ -154,7 +155,10 @@ def _hash(password: str) -> str:
 
 
 def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active=True):
-    from backend.models import User
+    """An old-style account, kept in step with its membership as the /api/users routes keep it: an admin is a
+    Membership(admin), a viewer a Membership(staff, transcripts on, export off); accepted, on or off with the
+    account. (Never the Owner: tests that need one use make_member or add_membership.)"""
+    from backend.models import MemberRole, User, UserRole
 
     u = User(
         email=email, hashed_password=_hash(password), full_name=email.split("@")[0].title(),
@@ -162,8 +166,43 @@ def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active
     )
     db.add(u)
     db.commit()
+    legacy = {UserRole.admin: MemberRole.admin, UserRole.viewer: MemberRole.staff}
+    if tenant is not None and role in legacy:
+        add_membership(db, u, tenant, legacy[role], is_active=is_active)
     db.refresh(u)
     return u
+
+
+def make_member(db, tenant, email, role, *, password=DEFAULT_PASSWORD, is_active=True, accepted=True, **access):
+    """A member account (User.role member) with one membership, in `tenant`. is_active switches the membership,
+    not the account."""
+    from backend.models import User, UserRole
+
+    u = User(email=email, hashed_password=_hash(password), full_name=email.split("@")[0].title(),
+             role=UserRole.member, tenant_id=tenant.id)
+    db.add(u)
+    db.commit()
+    add_membership(db, u, tenant, role, is_active=is_active, accepted=accepted, **access)
+    db.refresh(u)
+    return u
+
+
+def add_membership(db, user, tenant, role, *, is_active=True, accepted=True, **access):
+    """`user` joins `tenant` as `role`. The switches default as for a new person: Owners, Admins and Managers read
+    transcripts and export; Staff read transcripts and don't export; every department. Pass can_read_transcripts,
+    can_export or departments to change them. Not accepted: an invite still pending."""
+    from backend.database import utcnow
+    from backend.models import MemberRole, Membership
+
+    switches = {"can_read_transcripts": True, "can_export": role != MemberRole.staff, "departments": None, **access}
+    now = utcnow()
+    m = Membership(user_id=user.id, tenant_id=tenant.id, role=role, is_active=is_active,
+                   accepted_at=now if accepted else None, invite_sent_at=None if accepted else now, **switches)
+    db.add(m)
+    db.commit()
+    db.refresh(m)
+    db.expire(user, ["memberships"])
+    return m
 
 
 @pytest.fixture
@@ -290,6 +329,80 @@ def viewer_client(app, viewer):
     return authenticate(TestClient(app), viewer)
 
 
+# ------------------------------------------------------------------ people by membership role (members of `tenant`)
+
+@pytest.fixture
+def owner(db, tenant):
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "owner@test.com", MemberRole.owner)
+
+
+@pytest.fixture
+def manager(db, tenant):
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "manager@test.com", MemberRole.manager)
+
+
+@pytest.fixture
+def staff(db, tenant):
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "staff@test.com", MemberRole.staff)
+
+
+@pytest.fixture
+def staff_limited(db, tenant):
+    """Staff who see only the support department."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "limited@test.com", MemberRole.staff, departments=["support"])
+
+
+@pytest.fixture
+def outsider(db, bluebay):
+    """An Admin of another organisation (Bluebay)."""
+    from backend.models import MemberRole
+
+    return make_member(db, bluebay, "outsider@bluebay.test", MemberRole.admin)
+
+
+@pytest.fixture
+def owner_client(app, owner):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), owner)
+
+
+@pytest.fixture
+def manager_client(app, manager):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), manager)
+
+
+@pytest.fixture
+def staff_client(app, staff):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), staff)
+
+
+@pytest.fixture
+def staff_limited_client(app, staff_limited):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), staff_limited)
+
+
+@pytest.fixture
+def outsider_client(app, outsider):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), outsider)
+
+
 # ------------------------------------------------------------------ account security helpers
 
 def enrol_two_step(db, user) -> str:
@@ -341,3 +454,107 @@ def code_in(mail: dict) -> str:
     import re
 
     return re.search(r"Your code: (\d{6})", mail["text"]).group(1)
+
+
+# ------------------------------------------------------------------ the permission matrix's world
+
+@dataclass
+class World:
+    """Two organisations with a row behind every id a route can name, and the people who may ask for them."""
+    tenant_a: Tenant
+    tenant_b: Tenant
+    ids: dict[str, int | str]  # path values by name
+    people: dict[str, User]  # person -> account
+
+
+@pytest.fixture
+def harbourline(db) -> Tenant:
+    t = make_tenant(db, "Harbourline Logistics", "harbourline")
+    t.time_zone = "Asia/Dubai"
+    db.commit()
+    return t
+
+
+@pytest.fixture
+def bluebay(db) -> Tenant:
+    t = make_tenant(db, "Bluebay Clinic", "bluebay")
+    t.time_zone = "Europe/London"
+    db.commit()
+    return t
+
+
+@pytest.fixture
+def two_org_person(db, harbourline, bluebay) -> User:
+    """dana@harbourline.test: Owner of Harbourline, Staff of Bluebay."""
+    from backend.models import MemberRole
+
+    dana = make_member(db, harbourline, "dana@harbourline.test", MemberRole.owner)
+    add_membership(db, dana, bluebay, MemberRole.staff)
+    return dana
+
+
+@pytest.fixture
+def two_org_client(app, two_org_person):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), two_org_person)
+
+
+@pytest.fixture
+def world(db, harbourline, bluebay) -> World:
+    from backend.models import (
+        Disposition,
+        KnowledgeQuestion,
+        KnowledgeSource,
+        MemberRole,
+        TestCall,
+        UserRole,
+    )
+
+    a, b = harbourline, bluebay
+    for tenant in (a, b):
+        tenant.pbx_port = 1
+    a.show_server_status = True
+    db.commit()
+
+    billing = make_call_log(
+        db, a, call_uuid="00000000-0000-0000-0000-00000000000a", disposition=Disposition.transferred,
+        transferred_to_extension="1001",
+        transfer_attempts=[{"department": "billing", "style": "cold", "outcome": "put_through", "notes_due": False}],
+    )
+    support = make_call_log(
+        db, a, call_uuid="00000000-0000-0000-0000-00000000000b", disposition=Disposition.transferred,
+        transferred_to_extension="1002",
+        transfer_attempts=[{"department": "support", "style": "cold", "outcome": "put_through", "notes_due": False}],
+    )
+    voicemail = make_call_log(
+        db, a, call_uuid="00000000-0000-0000-0000-00000000000c", disposition=Disposition.voicemail,
+        voicemail_message="Please ring me back.", callback_number="+15550002222",
+    )
+    test_log = make_call_log(db, a, call_uuid="00000000-0000-0000-0000-00000000000d", is_test=True)
+    link = KnowledgeSource(tenant_id=a.id, kind="link", title="FAQ", url="https://harbourline.test/faq",
+                           status="reading", is_reading=True)
+    note = KnowledgeSource(tenant_id=a.id, kind="note", title="Parking", note_text="Parking is free after 6 pm.",
+                           status="ready")
+    question = KnowledgeQuestion(tenant_id=a.id, normalised_text="is there parking", display_text="Is there parking?")
+    test = TestCall(tenant_id=a.id, target="+15550003333", status="finished", token_hash="0" * 64,
+                    call_uuid=test_log.call_uuid, call_log_id=test_log.id)
+    db.add_all([link, note, question, test])
+    db.commit()
+
+    people = {
+        "super_admin": make_user(db, "operator@keevah.test", UserRole.super_admin),
+        "owner": make_member(db, a, "owner@harbourline.test", MemberRole.owner),
+        "admin": make_user(db, "admin@harbourline.test", UserRole.admin, a),
+        "manager": make_member(db, a, "manager@harbourline.test", MemberRole.manager),
+        "staff": make_member(db, a, "staff@harbourline.test", MemberRole.staff),
+        "staff_limited": make_member(db, a, "limited@harbourline.test", MemberRole.staff, departments=["support"]),
+        "outsider": make_user(db, "admin@bluebay.test", UserRole.admin, b),
+    }
+    member = make_member(db, a, "member@harbourline.test", MemberRole.staff)
+    ids = {
+        "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
+        "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,
+        "user_id": member.id, "voice_name": "Aoede", "target": "asterisk",
+    }
+    return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

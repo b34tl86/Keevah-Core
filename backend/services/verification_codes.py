@@ -67,13 +67,14 @@ def issue(db: Session, user: User, purpose: str, *, target: str | None = None) -
     return code
 
 
-def issue_link(db: Session, user: User, purpose: str, ttl: timedelta) -> str:
+def issue_link(db: Session, user: User, purpose: str, ttl: timedelta, *, target: str | None = None) -> str:
     """A token for an emailed link, "<user id>.<secret>", replacing any earlier one. Raises Cooldown when asked
-    again within a minute. The token is returned once, to be emailed; only its keyed digest is kept."""
+    again within a minute. The token is returned once, to be emailed; only its keyed digest is kept. `target`: what
+    the link is for, e.g. the organisation (its id) an invite joins."""
     now = _make_room(db, user, purpose)
     secret = secrets.token_urlsafe(32)
     db.add(VerificationCode(user_id=user.id, purpose=purpose, code_hash=_link_digest(user.id, purpose, secret),
-                            created_at=now, expires_at=now + ttl))
+                            target=target, created_at=now, expires_at=now + ttl))
     return f"{user.id}.{secret}"
 
 
@@ -145,18 +146,31 @@ def discard(db: Session, user: User, purpose: str) -> None:
     db.execute(delete(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.purpose == purpose))
 
 
-def cancel_invite(db: Session, user: User) -> None:
-    """Their password was set another way (by an admin, or a reset): an invite link already emailed must stop
-    working, and they no longer show as invited."""
+def _drop_invite(db: Session, user: User) -> None:
     discard(db, user, INVITE)
     user.invite_sent_at = None
     user.invite_failed = False
 
 
+def cancel_invite(db: Session, user: User) -> None:
+    """Their password was set another way (by an admin, or a reset): an invite link already emailed must stop
+    working, they no longer show as invited, and they no longer need a password. Their membership follows
+    (accepted), in the caller's commit."""
+    from backend.services.memberships import mirror_legacy_user
+
+    _drop_invite(db, user)
+    user.needs_password = False
+    mirror_legacy_user(db, user)
+
+
 def withdraw_invite(db: Session, user: User) -> None:
     """An invite link already emailed stops working (cancel_invite), though they still need one: their address
     changed (it went to the old one), or they were switched off (switching them on again within its 72 hours mustn't
-    bring it back). Someone still invited then shows as "failed", ready for a new one to be sent."""
+    bring it back). Someone still invited then shows as "failed", ready for a new one to be sent. Their membership
+    follows (still pending, and failed), in the caller's commit."""
+    from backend.services.memberships import mirror_legacy_user
+
     invited = user.invite_status is not None
-    cancel_invite(db, user)
+    _drop_invite(db, user)
     user.invite_failed = invited
+    mirror_legacy_user(db, user)

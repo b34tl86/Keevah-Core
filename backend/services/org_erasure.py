@@ -19,7 +19,7 @@ from pathlib import Path
 
 from cryptography.fernet import InvalidToken
 from fastapi import Request
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -33,9 +33,11 @@ from backend.models import (
     KnowledgePage,
     KnowledgeQuestion,
     KnowledgeSource,
+    Membership,
     Tenant,
     TestCall,
     User,
+    UserRole,
 )
 from backend.services import ai_models, ai_notice, audit_service, system_status
 from backend.services.crypto import decrypt_value
@@ -76,10 +78,12 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
 
 
 def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None = None) -> dict[str, int]:
-    """Erase the organisation and everything about it: every row with its tenant_id (its people with their sessions,
-    codes and two-step factors, its calls, knowledge, incidents...), its knowledge files, its AI notice recording and
-    its unsaved call records. Its audit lines stay, with their details blanked. Only once it is switched off.
-    Platform-wide settings are never touched."""
+    """Erase the organisation and everything about it: every row with its tenant_id (its memberships, the accounts
+    of people in no other organisation with their sessions, codes and two-step factors, its calls, knowledge,
+    incidents...), its knowledge files, its AI notice recording and its unsaved call records. Its audit lines stay,
+    with their details blanked. Only once it is switched off. An account that also belongs to another organisation
+    stays, and so does every operator's; platform-wide settings are never touched. erased["users"] counts the
+    accounts deleted, erased["memberships"] the memberships."""
     if tenant.is_active:
         raise StillActive
     _require_cascades(db)
@@ -93,15 +97,17 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
             "usage_hours": _count(db, CallTally, tenant_id),
             "test_calls": _count(db, TestCall, tenant_id),
             "dead_letters": len(dead_letters),
-            "users": _count(db, User, tenant_id),
+            "users": 0,
+            "memberships": _count(db, Membership, tenant_id),
             "knowledge_sources": _count(db, KnowledgeSource, tenant_id),
             "incidents": _count(db, Incident, tenant_id),
         }
+        erased["users"] = _remove_people(db, tenant_id)
         # No foreign key to tenants on these two (their source's cascade would take most of them anyway).
         _delete(db, KnowledgeChunk, tenant_id)
         _delete(db, KnowledgePage, tenant_id)
-        # Everything else cascades from the tenant row: users (and their sessions, codes, factors, sign-in
-        # challenges), calls (and transcripts), usage, incidents, knowledge sources, questions and test calls.
+        # Everything else cascades from the tenant row: memberships, calls (and transcripts), usage, incidents,
+        # knowledge sources, questions and test calls.
         # Still off as it is deleted, whatever the copy in hand says: switched back on meanwhile, nothing goes.
         if db.execute(delete(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(False))).rowcount != 1:
             raise StillActive
@@ -142,6 +148,23 @@ def _count(db: Session, model, tenant_id: int) -> int:
 
 def _delete(db: Session, model, tenant_id: int) -> int:
     return db.execute(delete(model).where(model.tenant_id == tenant_id)).rowcount
+
+
+def _remove_people(db: Session, tenant_id: int) -> int:
+    """Delete the accounts that belong to this organisation alone (with their sessions, codes, factors and sign-in
+    challenges, which cascade): no membership anywhere else, and never an operator. Every other account that still
+    names it in users.tenant_id stops naming it, so the tenant row's cascade can't take an account another
+    organisation still has. Returns how many accounts were deleted."""
+    here = select(Membership.user_id).where(Membership.tenant_id == tenant_id)
+    elsewhere = select(Membership.user_id).where(Membership.tenant_id != tenant_id)
+    sole = list(db.scalars(select(User.id).where(
+        or_(User.id.in_(here), User.tenant_id == tenant_id),
+        User.id.not_in(elsewhere),
+        User.role != UserRole.super_admin)))
+    if sole:
+        db.execute(delete(User).where(User.id.in_(sole)))
+    db.execute(update(User).where(User.tenant_id == tenant_id).values(tenant_id=None))
+    return len(sole)
 
 
 def _blank_audit_details(db: Session, tenant_id: int) -> None:

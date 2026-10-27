@@ -22,6 +22,7 @@ from backend.services import (
 from backend.services.auth_service import hash_password
 from backend.services.email_service import resolve_smtp_config
 from backend.services.errors import field_error
+from backend.services.memberships import pending_memberships
 from backend.services.security_policy import require_strong_password
 from backend.services.verification_codes import PASSWORD_RESET, CodeError, Cooldown
 
@@ -33,8 +34,12 @@ BAD_CODE = "That code is wrong or has expired."
 
 
 def _account(db: Session, email: str) -> User | None:
+    """An account that may reset its password: one that can sign in, or one still invited to an organisation that is
+    on (choosing a password this way accepts the invite, as it always has)."""
     user = db.scalar(select(User).where(User.email == email))
-    return user if user is not None and sign_in.blocked_reason(user) is None else None
+    if user is None:
+        return None
+    return user if sign_in.blocked_reason(db, user) is None or pending_memberships(db, user) else None
 
 
 @router.post("/auth/password-reset/request", status_code=status.HTTP_202_ACCEPTED)

@@ -9,13 +9,17 @@ from backend.database import Base, utcnow
 from backend.models.tenant import Tenant
 
 if TYPE_CHECKING:
+    from backend.models.membership import Membership
     from backend.models.two_step import UserFactor
 
 
 class UserRole(str, enum.Enum):
+    """The platform role. super_admin: an operator, in no organisation. member: someone whose roles live on their
+    memberships. admin and viewer: the old roles, kept until every account has moved to member."""
     super_admin = "super_admin"
     admin = "admin"
     viewer = "viewer"
+    member = "member"
 
 
 class User(Base):
@@ -38,10 +42,20 @@ class User(Base):
     # their address changed since).
     invite_sent_at: Mapped[datetime | None]
     invite_failed: Mapped[bool] = mapped_column(default=False)
+    # The account was made by an invite and has no password yet.
+    needs_password: Mapped[bool] = mapped_column(default=False)
 
     tenant: Mapped[Tenant | None] = relationship()
     # Second sign-in steps (an authenticator app today). Load with selectinload when listing users.
     factors: Mapped[list["UserFactor"]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    # The organisations they belong to, one membership each. Operators have none.
+    memberships: Mapped[list["Membership"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, foreign_keys="Membership.user_id",
+        back_populates="user")
+
+    @property
+    def is_super_admin(self) -> bool:
+        return self.role == UserRole.super_admin
 
     @property
     def two_step_enabled(self) -> bool:
