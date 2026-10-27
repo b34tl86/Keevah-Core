@@ -103,6 +103,7 @@ class CallLogDetail(CallLogOut):
     voicemail_message: str | None
     end_reason: str | None
     transcripts: list[TranscriptOut]
+    receptionist_name: str | None = None  # the organisation's current receptionist name, not as of the call
 
 
 class CallLogPage(BaseModel):

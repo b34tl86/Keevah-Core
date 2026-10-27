@@ -689,6 +689,12 @@ def test_instruction_without_knowledge_is_unchanged():
     assert "search_knowledge" not in base
 
 
+def test_instruction_possessive_follows_the_rule():
+    prompt = build_system_instruction("P", "Bluebay Clinics", {}, press_zero=False, knowledge=True)
+    assert "Bluebay Clinics' products, services, prices, policies or opening times" in prompt
+    assert "Clinics's" not in prompt
+
+
 def test_instruction_mentions_sales_department_or_a_colleague():
     sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
                                      sales_department="Sales")
@@ -749,7 +755,7 @@ def test_instruction_unchanged_without_notice_args(args, kwargs, digest):
         assert build_system_instruction(*args, **kwargs, **neither) == before
 
 
-NOTICE = "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed."
+NOTICE = "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed."
 
 
 def test_instruction_after_the_recorded_notice_greets_briefly_without_repeating_it():

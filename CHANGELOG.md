@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Names ending in "s" no longer sound wrong.** An organisation called "Inkas Armored Vehicles" is now "Inkas Armored Vehicles'", not "Inkas Armored Vehicles's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts.
+- **The default AI notice reads better.** "Hello, you're through to Keeva, the AI assistant at Harbourline Logistics. This call is transcribed." Organisations on the default wording get it automatically. Each new wording is recorded in the background; until then the AI says the notice at the start of the call.
+- **Usage starts when the organisation does.** The monthly list no longer shows a year of empty months for a new organisation. It begins at the month the organisation was created, or at its earliest month with calls if that is earlier.
+- **A call's details include the receptionist's name** (the current one), for the dashboard.
+
 ## [1.0.0] - 2026-10-26
 
 The knowledge base and the commercial launch pack. This section lists everything since 0.2.0,
