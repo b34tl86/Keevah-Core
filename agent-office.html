@@ -382,20 +382,20 @@
 
     // Dedicated Specialist Desks (Permanent Core Squad):
     const DESK_SLOTS = [
-      { x: 11.5, y: 3.5,  seatX: 11.5, seatY: 3.0,  name: "Executive Lead Desk", zone: "executive", agentName: "Claude" },
-      { x: 5.6,  y: 16.0, seatX: 5.6,  seatY: 15.3, name: "Front Reception Desk", zone: "reception", agentName: "Tally" },
-      { x: 18.0, y: 10.0, seatX: 18.0, seatY: 9.5,  name: "QA Lab Desk", zone: "qaLab", agentName: "Victor" },
-      { x: 4.0,  y: 10.0, seatX: 4.0,  seatY: 9.5,  name: "UI Design Lead Desk", zone: "uiStudio", agentName: "Ava" },
-      { x: 10.0, y: 10.0, seatX: 10.0, seatY: 9.5,  name: "Backend Core Desk", zone: "bullpen", agentName: "Felix" },
-      { x: 13.2, y: 10.5, seatX: 13.2, seatY: 10.0, name: "Documentation & Chronicler Desk", zone: "bullpen", agentName: "Archie" },
-      { x: 21.0, y: 10.0, seatX: 21.0, seatY: 9.5,  name: "Cyber SOC Command Desk", zone: "qaLab", agentName: "Hunter" },
+      { x: 11.5, y: 3.5,  seatX: 11.22, seatY: 3.22,  name: "Executive Lead Desk", zone: "executive", agentName: "Claude" },
+      { x: 5.6,  y: 16.0, seatX: 5.25,  seatY: 15.65, name: "Front Reception Desk", zone: "reception", agentName: "Tally" },
+      { x: 18.0, y: 10.0, seatX: 17.72, seatY: 9.72,  name: "QA Lab Desk", zone: "qaLab", agentName: "Victor" },
+      { x: 4.0,  y: 10.0, seatX: 3.72,  seatY: 9.72,  name: "UI Design Lead Desk", zone: "uiStudio", agentName: "Ava" },
+      { x: 10.0, y: 10.0, seatX: 9.72,  seatY: 9.72,  name: "Backend Core Desk", zone: "bullpen", agentName: "Felix" },
+      { x: 13.2, y: 10.5, seatX: 12.92, seatY: 10.22, name: "Documentation & Chronicler Desk", zone: "bullpen", agentName: "Archie" },
+      { x: 21.0, y: 10.0, seatX: 20.72, seatY: 9.72,  name: "Cyber SOC Command Desk", zone: "qaLab", agentName: "Hunter" },
     ];
 
     function getDeskSeat(desk) {
       if (desk.seatX !== undefined && desk.seatY !== undefined) {
         return { x: desk.seatX, y: desk.seatY };
       }
-      return { x: desk.x - 0.35, y: desk.y - 0.35 };
+      return { x: desk.x - 0.28, y: desk.y - 0.28 };
     }
 
     const DEDICATED_DESKS = {
@@ -454,8 +454,8 @@
 
       // 2. Meeting Room Conference Seats
       { x: 18.0, y: 15.5, seatX: 17.8, seatY: 15.3, name: "Meeting Room Chair 1", zone: "meetingRoom", facing: 'south' },
-      { x: 21.0, y: 15.5, seatX: 21.2, seatY: 15.3, name: "Meeting Room Chair 2", zone: "meetingRoom", facing: 'south' },
-      { x: 18.0, y: 17.5, seatX: 17.8, seatY: 17.7, name: "Meeting Room Chair 3", zone: "meetingRoom", facing: 'north' },
+      { x: 21.0, y: 15.5, seatX: 20.8, seatY: 15.3, name: "Meeting Room Chair 2", zone: "meetingRoom", facing: 'south' },
+      { x: 18.0, y: 17.5, seatX: 18.2, seatY: 17.7, name: "Meeting Room Chair 3", zone: "meetingRoom", facing: 'north' },
       { x: 21.0, y: 17.5, seatX: 21.2, seatY: 17.7, name: "Meeting Room Chair 4", zone: "meetingRoom", facing: 'north' },
 
       // 3. The Pantry Bistro & Break Seating
@@ -3825,6 +3825,9 @@
     // LAYER 2: Seated Agent Body (Torso, Shoulders, Head & Eyes situated BEHIND the desk tabletop)
     function drawSeatedAgent(agent, seatCoord, desk) {
       const sp = isoToScreen(seatCoord.x, seatCoord.y, 0);
+      const dp = desk ? isoToScreen(desk.x, desk.y, 0) : null;
+      // Exact horizontal centering on table centerline
+      const charX = dp ? dp.x : sp.x;
       const isSelected = selectedAgent && selectedAgent.id === agent.id;
       const isHovered = hoveredAgent && hoveredAgent.id === agent.id;
       const isWorking = agent.isWorking;
@@ -3836,7 +3839,7 @@
         ctx.strokeStyle = isSelected ? '#38bdf8' : '#a855f7';
         ctx.lineWidth = 2 * zoom;
         ctx.beginPath();
-        ctx.ellipse(sp.x, sp.y + 5 * zoom, 16 * zoom, 9 * zoom, 0, 0, Math.PI * 2);
+        ctx.ellipse(charX, sp.y + 5 * zoom, 16 * zoom, 9 * zoom, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -3846,7 +3849,7 @@
         ctx.strokeStyle = `rgba(16, 185, 129, ${1 - pulse})`;
         ctx.lineWidth = 2 * zoom;
         ctx.beginPath();
-        ctx.ellipse(sp.x, sp.y + 5 * zoom, (14 + pulse * 18) * zoom, (7 + pulse * 9) * zoom, 0, 0, Math.PI * 2);
+        ctx.ellipse(charX, sp.y + 5 * zoom, (14 + pulse * 18) * zoom, (7 + pulse * 9) * zoom, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -3856,13 +3859,13 @@
       const cy = sp.y - 18 * zoom + breatheBob + typeBob;
 
       // 1. Render Stylized 3D Torso, Shoulders & Specialist Outfit
-      drawStylizedTorsoAndOutfits(ctx, agent, sp.x, cy, isClay, isCyber, isWorking, true);
+      drawStylizedTorsoAndOutfits(ctx, agent, charX, cy, isClay, isCyber, isWorking, true);
 
       // 2. Render Stylized 3D Head, Face, Expressive Gaze & Headgear
-      drawStylizedFaceAndHead(ctx, agent, sp.x, cy - 12.0 * zoom, 7.0 * zoom, isClay, isCyber, isWorking);
+      drawStylizedFaceAndHead(ctx, agent, charX, cy - 12.0 * zoom, 7.0 * zoom, isClay, isCyber, isWorking);
 
       // Queue overlay item for depth-independent, anti-collision speech bubble pass
-      agentOverlayQueue.push({ agent, x: sp.x, headY: cy - 22 * zoom });
+      agentOverlayQueue.push({ agent, x: charX, headY: cy - 22 * zoom });
     }
 
     // LAYER 3: Modern Standing Desk Structure & Contoured Tabletop (IN FRONT of Seated Agent's Lap)
