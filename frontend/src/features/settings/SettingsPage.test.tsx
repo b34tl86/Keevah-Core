@@ -828,7 +828,8 @@ describe("SettingsPage: how each department takes a transfer", () => {
     });
     return input.closest("li")!;
   };
-  const group = (row: HTMLElement, name: "Transfer" | "Send notes") => within(row).getByRole("radiogroup", { name });
+  const group = (row: HTMLElement, name: "Transfer" | "Send notes") =>
+    within(row).getByRole("radiogroup", { name: new RegExp(`^${name} for `) });
   const choices = (row: HTMLElement, name: "Transfer" | "Send notes") =>
     within(group(row, name))
       .getAllByRole("radio")
@@ -838,7 +839,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
       .getAllByRole("radio")
       .filter((radio) => (radio as HTMLInputElement).checked)
       .map((radio) => radio.closest("label")?.textContent);
-  const notesEmail = (row: HTMLElement) => within(row).getByRole("textbox", { name: "Notes email" });
+  const notesEmail = (row: HTMLElement) => within(row).getByRole("textbox", { name: /^Notes email for / });
 
   it("each department row shows Transfer (Cold · Warm), Notes email and Send notes (Always · Ask the colleague · Never)", async () => {
     mockTenantApi({
@@ -867,6 +868,24 @@ describe("SettingsPage: how each department takes a transfer", () => {
     expect(chosen(added, "Transfer")).toEqual(["Warm"]);
     expect(notesEmail(added)).toHaveValue("");
     expect(chosen(added, "Send notes")).toEqual(["Never"]);
+  });
+
+  it("names each row's Transfer, Notes email and Send notes after its department", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+
+    for (const name of ["billing", "support"]) {
+      const row = await findRow(name);
+      expect(within(row).getByRole("radiogroup", { name: `Transfer for ${name}` })).toBeInTheDocument();
+      expect(within(row).getByRole("textbox", { name: `Notes email for ${name}` })).toBeInTheDocument();
+      expect(within(row).getByRole("radiogroup", { name: `Send notes for ${name}` })).toBeInTheDocument();
+    }
+    // A new row, before it has a name, goes by its place, as its Remove button does.
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    expect(screen.getByRole("radiogroup", { name: "Transfer for department 3" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Notes email for department 3" })).toBeInTheDocument();
+    // The visible labels are unchanged.
+    expect(within(await findRow("billing")).getByText("Notes email")).toBeVisible();
   });
 
   it('"Ask the colleague" is not offered on a cold row', async () => {
