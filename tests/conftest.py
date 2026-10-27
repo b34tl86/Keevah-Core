@@ -1,5 +1,6 @@
 import functools
 import os
+from dataclasses import dataclass
 
 from cryptography.fernet import Fernet
 
@@ -25,7 +26,7 @@ import pytest  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from backend.database import Base, get_engine  # noqa: E402
-from backend.models import Tenant  # noqa: E402
+from backend.models import Tenant, User  # noqa: E402
 
 
 LIVE_PORTS = (8000, 8002, 4573, 9092, 5038)  # a live system runs here: no test may reach it
@@ -341,3 +342,71 @@ def code_in(mail: dict) -> str:
     import re
 
     return re.search(r"Your code: (\d{6})", mail["text"]).group(1)
+
+
+# ------------------------------------------------------------------ the permission matrix's world
+
+@dataclass
+class World:
+    """Two organisations with a row behind every id a route can name, and the people who may ask for them."""
+    tenant_a: Tenant
+    tenant_b: Tenant
+    ids: dict[str, int | str]  # path values by name
+    people: dict[str, User]  # person -> account
+
+
+@pytest.fixture
+def world(db) -> World:
+    from backend.models import (
+        Disposition,
+        KnowledgeQuestion,
+        KnowledgeSource,
+        TestCall,
+        UserRole,
+    )
+
+    a = make_tenant(db, "Harbourline Logistics", "harbourline")
+    b = make_tenant(db, "Bluebay Clinic", "bluebay")
+    for tenant in (a, b):
+        tenant.pbx_port = 1
+    a.show_server_status = True
+    db.commit()
+
+    billing = make_call_log(
+        db, a, call_uuid="00000000-0000-0000-0000-00000000000a", disposition=Disposition.transferred,
+        transferred_to_extension="1001",
+        transfer_attempts=[{"department": "billing", "style": "cold", "outcome": "put_through", "notes_due": False}],
+    )
+    support = make_call_log(
+        db, a, call_uuid="00000000-0000-0000-0000-00000000000b", disposition=Disposition.transferred,
+        transferred_to_extension="1002",
+        transfer_attempts=[{"department": "support", "style": "cold", "outcome": "put_through", "notes_due": False}],
+    )
+    voicemail = make_call_log(
+        db, a, call_uuid="00000000-0000-0000-0000-00000000000c", disposition=Disposition.voicemail,
+        voicemail_message="Please ring me back.", callback_number="+15550002222",
+    )
+    test_log = make_call_log(db, a, call_uuid="00000000-0000-0000-0000-00000000000d", is_test=True)
+    link = KnowledgeSource(tenant_id=a.id, kind="link", title="FAQ", url="https://harbourline.test/faq",
+                           status="reading", is_reading=True)
+    note = KnowledgeSource(tenant_id=a.id, kind="note", title="Parking", note_text="Parking is free after 6 pm.",
+                           status="ready")
+    question = KnowledgeQuestion(tenant_id=a.id, normalised_text="is there parking", display_text="Is there parking?")
+    test = TestCall(tenant_id=a.id, target="+15550003333", status="finished", token_hash="0" * 64,
+                    call_uuid=test_log.call_uuid, call_log_id=test_log.id)
+    db.add_all([link, note, question, test])
+    db.commit()
+
+    people = {
+        "super_admin": make_user(db, "operator@keevah.test", UserRole.super_admin),
+        "admin": make_user(db, "admin@harbourline.test", UserRole.admin, a),
+        "viewer": make_user(db, "viewer@harbourline.test", UserRole.viewer, a),
+        "outsider": make_user(db, "admin@bluebay.test", UserRole.admin, b),
+    }
+    member = make_user(db, "member@harbourline.test", UserRole.viewer, a)
+    ids = {
+        "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
+        "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,
+        "user_id": member.id, "voice_name": "Aoede", "target": "asterisk",
+    }
+    return World(tenant_a=a, tenant_b=b, ids=ids, people=people)
