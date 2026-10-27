@@ -774,3 +774,90 @@ def test_ask_keevah_answers_before_the_page_gives_up(admin_client, monkeypatch):
     response = admin_client.post("/api/knowledge/ask", json={"question": "warranty two years"}, headers=H)
     assert response.status_code == 503 and response.json()["detail"] == "Couldn't get an answer: try again."
     assert time.monotonic() - started < 0.85  # not the 0.9 s both steps take
+
+
+# ---- a sweep at start-up for reads the last run left unfinished ----------------------------------------------
+
+
+def _interrupted(db, tenant):
+    """What a server stopped mid-read leaves: a document and a link still "Reading…", and a re-read of a link."""
+    from backend.services.knowledge import storage
+
+    doc = KnowledgeSource(tenant_id=tenant.id, kind="document", title="catalogue.docx", file_name="catalogue.docx",
+                          bytes=10, status="reading", is_reading=True)
+    lost = KnowledgeSource(tenant_id=tenant.id, kind="document", title="lost.docx", file_name="lost.docx",
+                           bytes=10, status="reading", is_reading=True)  # its file never reached the disk
+    first = KnowledgeSource(tenant_id=tenant.id, kind="link", title="acme.example/docs",
+                            url="http://acme.example/docs", status="reading", is_reading=True)
+    reread = KnowledgeSource(tenant_id=tenant.id, kind="link", title="acme.example/old", url="http://acme.example/old",
+                             status="ready", is_reading=True, pages_read=3, status_detail="Updating… 2 of about 6 pages")
+    fine = KnowledgeSource(tenant_id=tenant.id, kind="link", title="acme.example/fine", url="http://acme.example/fine",
+                           status="ready", pages_read=2, status_detail="Read 2 pages")
+    db.add_all([doc, lost, first, reread, fine])
+    db.commit()
+    storage.save(tenant.id, doc.id, doc.file_name, docx_bytes())
+    return doc, lost, first, reread, fine
+
+
+async def test_the_start_up_sweep_requeues_documents_and_releases_links(db, engine, tenant):
+    import asyncio
+
+    doc, lost, first, reread, fine = _interrupted(db, tenant)
+
+    tasks = jobs.resume_interrupted(engine)
+    await asyncio.gather(*tasks)
+
+    assert len(tasks) == 1  # only the document whose file is on disk is read again
+    db.expire_all()
+    assert (doc.status, doc.is_reading) == ("ready", False)
+    assert db.query(KnowledgeChunk).filter_by(source_id=doc.id).count() >= 1
+    assert (lost.status, lost.is_reading) == ("failed", False) and lost.status_detail
+    assert (first.status, first.is_reading) == ("failed", False)
+    assert "restart" in first.status_detail
+    assert (reread.status, reread.is_reading) == ("ready", False)  # still searchable
+    assert reread.status_detail.startswith("Couldn't update") and "still using the 3 pages" in reread.status_detail
+    assert (fine.status, fine.status_detail, fine.is_reading) == ("ready", "Read 2 pages", False)
+    assert jobs.resume_interrupted(engine) == []  # nothing left to do
+
+
+def test_a_link_released_by_the_sweep_can_be_updated_at_once(admin_client, db, tenant, engine):
+    _, _, first, *_ = _interrupted(db, tenant)  # its updated_at is only just now: the 10-minute guard would refuse
+    assert admin_client.post(f"/api/knowledge/links/{first.id}/update", headers=H).status_code == 409
+
+    jobs.sweep_interrupted(engine)
+
+    assert admin_client.post(f"/api/knowledge/links/{first.id}/update", headers=H).status_code == 202
+
+
+def test_the_sweep_runs_once_at_start_up_in_the_process_that_runs_the_timed_jobs(db, engine, tenant, tmp_path,
+                                                                                monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from backend import main
+    from backend.services.scheduler import Scheduler
+
+    _, _, first, *_ = _interrupted(db, tenant)
+    sched = Scheduler(sessionmaker(bind=engine), lock_path=tmp_path / "s.lock")
+    holds_lock = {"yes": False}
+
+    async def start() -> bool:
+        return holds_lock["yes"]
+
+    swept = []
+    real = jobs.resume_interrupted
+    monkeypatch.setattr(sched, "start", start)
+    monkeypatch.setattr(main, "scheduler", sched)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(jobs, "resume_interrupted", lambda eng: swept.append(eng) or real(eng))
+
+    with TestClient(main.create_app()):
+        pass
+    assert swept == [] and db.get(KnowledgeSource, first.id).is_reading  # another process holds the lock: hands off
+
+    holds_lock["yes"] = True
+    with TestClient(main.create_app()):
+        pass
+    db.expire_all()
+    assert swept == [engine] and not db.get(KnowledgeSource, first.id).is_reading
