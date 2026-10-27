@@ -701,3 +701,23 @@ def test_uppercase_possessive_s_in_a_saved_wording():
     saved = "{organisation}'S AI assistant. This call is recorded."
     assert ai_notice.fill(saved, "Inkas", None).startswith("Inkas' AI assistant")
     assert ai_notice.fill(saved, "Acme", None).startswith("Acme's AI assistant")
+
+
+def test_receptionist_name_takes_the_possessive_rule_too():
+    saved = "You're through to {receptionist_name}'s desk, an AI service. Calls are recorded."
+    assert ai_notice.fill(saved, "Acme", "James").startswith("You're through to James' desk")
+    assert ai_notice.fill(saved, "Acme", "Sarah").startswith("You're through to Sarah's desk")
+    assert ai_notice.fill(saved, "Acme", "Lloyd's").startswith("You're through to Lloyd's desk")
+
+
+@pytest.mark.parametrize("apostrophe", ["‘", "ʼ", "´", "`"])
+def test_lookalike_apostrophes_in_a_saved_wording_take_the_rule(apostrophe):
+    org_saved = "{organisation}" + apostrophe + "s AI assistant. This call is recorded."
+    assert ai_notice.fill(org_saved, "Inkas", None).startswith("Inkas' AI assistant")
+    name_saved = "{receptionist_name}" + apostrophe + "s AI desk. This call is recorded."
+    assert ai_notice.fill(name_saved, "Acme", "James").startswith("James' AI desk")
+
+
+def test_an_organisation_already_ending_in_apostrophe_s_is_not_given_another():
+    saved = "{organisation}'s AI assistant. This call is recorded."
+    assert ai_notice.fill(saved, "Lloyd's", None).startswith("Lloyd's AI assistant")
