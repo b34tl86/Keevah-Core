@@ -33,6 +33,7 @@ read-only where useful).
 | Organisation | Show server status on its dashboard: its staff see plain states (calls answered, their own AI and email problems), never addresses, ports, model names or other organisations | Per organisation (super admin, Settings → Reception settings → Organisation) | Added |
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
+| AI receptionist | Departments: Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
@@ -58,7 +59,7 @@ read-only where useful).
 | System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added (System health) |
 | Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
 | Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
-| Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI, whisper folder | Deployment | Deployment (health shown in System health) |
+| Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
 | Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
 | Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
@@ -103,6 +104,25 @@ Navigation since the 2026-10-24 redesign:
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → Settings → Users,
 `/settings?tenant_id=` → that organisation's reception settings.
 
+### Departments and transfers
+
+Settings → Reception settings → Departments. Each department has a name, an extension and three choices:
+
+| Field | Choices | Rule |
+|---|---|---|
+| Transfer | Cold · Warm | **Cold** puts the caller straight through. **Warm**: the receptionist asks the colleague first. Use Cold for ring groups, queues or menus, where nobody can answer a question. |
+| Notes email | An address | Where call notes go. Only this saved address is ever used; nothing the colleague or the caller says can change it. |
+| Send notes | Always · Ask the colleague · Never | "Ask the colleague" is offered on Warm only. Always and Ask need a notes email (the API refuses with "Choose a notes email before sending notes."; Cold with Ask is refused with "A cold transfer can't ask the colleague."). Without an email the choice is Never and disabled. |
+
+- **Existing departments are Warm with no notes**, so nothing changes for notes until someone edits them.
+- **Who can edit:** admins (their organisation) and super admins. Viewers can't open Reception settings. Changes appear in the audit log with the before and after.
+- **One try per department per call.** A department that didn't take the call, or didn't answer, isn't rung again in that call; the receptionist offers a message.
+- **What the caller hears on a warm transfer:** the receptionist says she's checking and a soft hold tone plays. If the colleague takes the call, the caller is put through. If not, the receptionist comes back and offers to take a message.
+- **What the colleague hears:** the receptionist waits for a person to speak, says who's calling and why, and asks whether they'll take the call (and, on "Ask the colleague", whether they want the notes by email). Only a yes puts the caller through. Voicemail, a recorded menu, music, or no one speaking within a few seconds count as no answer, and no caller details are spoken. The colleague's words aren't recorded.
+- **Call logs** show each call's transfer attempts, for example "Sales didn't take it · Support no answer · message taken". The list shows the last outcome. "Didn't take it" also covers a caller who hung up while the colleague was being asked.
+- **Notes emails** go after the call, to the department's saved address only. They hold the same content as the call summary email, with the transcript only if the organisation includes transcripts. The subject is "Call notes: {caller} for {department}". A failure is recorded in the audit log as an email failure.
+- **Upgrade:** warm transfers need the `[keevah-consult]` context in `extensions.conf` and a `dialplan reload` (see the README). Until then every warm transfer counts as no answer and the receptionist offers a message. The old whisper-style warm transfer (the staff member hearing a recorded summary) is gone, and so are `WHISPER_SOUND_DIR` and the System page's "Transfer announcements folder" check.
+
 ## 4. Permission matrix (enforced by the API)
 
 | Capability | Super admin | Admin | Viewer |
@@ -116,6 +136,7 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 | Change own password | My account (needs current password) | same | same |
 | Change own name, phone, email; two-step sign-in; devices; activity | My account (email and two-step changes need the password) | same | same |
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
+| Departments: Transfer, Notes email, Send notes (audited) | any org | own org | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |

@@ -26,7 +26,9 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
 3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. Steady background noise on the caller's side is turned down before Gemini hears it (a per-organisation switch). When the caller talks over the AI, queued speech is dropped.
 4. Gemini calls tools as the conversation goes:
    - `collect_caller_info` updates the dashboard's live view.
-   - `request_warm_transfer(department)` synthesises a whisper ("AI receptionist transferring John Doe from Acme, regarding a disputed invoice"). It then rings the department's extension through the local Asterisk's AMI. The caller stays on the line with the AI and hears ringback. When the agent answers, `[ai-agent-leg]` plays them the whisper and bridges the caller in. If nobody answers, the caller is still with the AI, which apologises and takes a message.
+   - `request_warm_transfer(department)` puts the caller through to a department, as that department is set to **Cold** or **Warm** in Reception settings (the tool keeps its name). A department is tried once per call: if it didn't take the call or didn't answer, the receptionist offers a message instead of ringing it again.
+     - **Cold:** the receptionist says she's putting the caller through, and the caller is redirected to the extension with no time limit.
+     - **Warm:** the receptionist tells the caller she's checking, and plays a soft hold tone. She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. Voicemail, a recorded menu, music, or no one speaking within a few seconds count as no answer, and no caller details are spoken. If the colleague doesn't take the call, the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 
@@ -156,15 +158,17 @@ Copy the examples in [asterisk/](asterisk/) into `/etc/asterisk/` and replace th
 |---|---|
 | [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1`, `write = call,originate` and `read = call,system` (`system` lets Keevah read each trunk's state for test calls and line alerts). Upgrading: add `system` to `read`, then `asterisk -rx "manager reload"`. |
 | [pjsip.conf.example](asterisk/pjsip.conf.example) | Per tenant: PBX IP, the AI extension number (8000) and its SIP password. |
-| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context that matches any extension (`_X!`, as the example does: test calls use extension `0`), with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-agent-leg]` and `[ai-transfer]` as they are. **Upgrading:** copy the new `[from-<tenant>]` lines (`TryExec(AudioSocket(…))` and the `/ended` AGI step) and `NG_FASTAGI_ENDED` into existing contexts, or a telephony crash still hangs up on the caller. Old contexts otherwise keep working. |
+| [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context that matches any extension (`_X!`, as the example does: test calls use extension `0`), with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-transfer]` and `[keevah-consult]` as the example has them. **Upgrading:** copy the new `[from-<tenant>]` lines (`TryExec(AudioSocket(…))` and the `/ended` AGI step) and `NG_FASTAGI_ENDED` into existing contexts, or a telephony crash still hangs up on the caller. Old contexts otherwise keep working. |
 
-Then create the whisper directory, which the telephony service writes and Asterisk reads:
+Then load the dialplan:
 
 ```bash
-sudo mkdir -p /var/lib/asterisk/sounds/ai-whisper
-sudo chown keevah:asterisk /var/lib/asterisk/sounds/ai-whisper && sudo chmod 2770 /var/lib/asterisk/sounds/ai-whisper
-asterisk -rx "core reload"
+asterisk -rx "dialplan reload"
 ```
+
+**Upgrading to 1.1 (transfer options): copy `[keevah-consult]` into `extensions.conf` and run `dialplan reload`.** Warm transfers need this new context: it is where the receptionist speaks to your colleague before the caller is put through. Until it is there, every warm transfer counts as no answer, and the receptionist offers to take a message. Nobody is put through, so do this when you upgrade. The old whisper-style warm transfer is gone: `[ai-agent-leg]`, the recorded whispers and the `ai-whisper` folder aren't used any more, and you can delete them. An old `WHISPER_SOUND_DIR` in `.env` is simply ignored.
+
+`[ai-transfer]` changes too, but its update is optional. It now dials with no time limit when a department is set to **Cold** (the telephony service sets the channel variable `AI_TRANSFER_COLD=1`) and for 30 seconds otherwise. With an old `[ai-transfer]`, cold transfers still ring, but only for 30 seconds. Copy the new `[ai-transfer]` to lift the limit.
 
 ### 2. On the PBX
 
@@ -208,10 +212,9 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `ENVIRONMENT` | `development` or `production`. Set it to `production` on a live server: that adds the `Secure` cookie flag and HSTS, and turns off `/docs` and `/openapi.json`. |
 | `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
-| `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for warm-transfer redirects |
+| `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for transfers and warm-transfer calls |
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
-| `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
 | `PUBLIC_BASE_URL` | The address people open the dashboard on, such as `https://app.keevah.ae`. Links in emails and alerts ("View in Keevah", invites) are built from it. Empty (the default) means no links, and invites by email aren't offered. |
 | `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
 | `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
@@ -411,7 +414,6 @@ WantedBy=multi-user.target
 | Telephony logs (rotating) | `logs/telephony.log` |
 | Backend logs | uvicorn stdout (journald under systemd) |
 | Call records the backend could not accept | `logs/failed_ingest/*.json.enc`, encrypted with `DB_ENCRYPT_KEY`. Replay with `python -m scripts.replay_failed_ingest` using the same `.env`. |
-| Whisper prompts (cleaned after 1 h) | `WHISPER_SOUND_DIR` |
 | Voice samples for the settings page (made once per voice) | `data/voice_previews/` |
 | Data retention | Runs inside the backend every hour. Deletions appear in the audit log as "Deleted old calls". |
 | Timed jobs (retention, outage checks, backups, test-call clean-up) | One scheduler inside the backend. See *The scheduler*. |
@@ -568,9 +570,10 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 |---|---|
 | Caller hears ringing, then the fallback extension | Is the telephony service running? Look for `FastAGI registration failed` or `No telephony config` in `logs/telephony.log`. Does `TENANT_ID` in the dialplan match an active organisation? |
 | Call connects but there's silence | `GEMINI_LIVE_MODEL` must be a Live model your key can use. Look for `could not start the Gemini session` in the log. |
-| Warm transfer never rings the agent (the AI says nobody answered) | Local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call,originate`. Check that the AGI line passes `${TENANT_TRUNK}` and that the department's extension exists on the PBX. |
+| Every warm transfer counts as no answer, and the AI offers a message | Is `[keevah-consult]` in `extensions.conf`, and was `dialplan reload` run? Without it no warm transfer can be put through. Then the local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call,originate`. Check that the AGI line passes `${TENANT_TRUNK}` and that the department's extension exists on the PBX. |
 | The AI takes a message instead of transferring | Check the organisation's opening hours and time zone in Reception settings: outside opening hours the receptionist doesn't transfer. |
-| Agent hears a beep instead of the whisper | The telephony service can't write `WHISPER_SOUND_DIR`, or Asterisk can't read it. |
+| Cold transfers hang up after 30 seconds of ringing | `[ai-transfer]` in `extensions.conf` is the old one. Copy the new `[ai-transfer]` from the example (it dials with no limit when `AI_TRANSFER_COLD=1`). |
+| A colleague is asked, says yes, and the caller is back with the receptionist | The bridge didn't happen within 10 seconds: check `[keevah-consult]` against the example. |
 | Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
 | Calls are cut off when the telephony service restarts | Update the `[from-<tenant>]` contexts from `extensions.conf.example` (see *Connecting a PBX*). |
 | Call-summary emails don't arrive | The dashboard's "Things to look at" list (under Server status), System health's "Call summary emails (24 h)" check and the audit log ("Couldn't email a call summary") say why. Check Settings → Email server and send yourself a test. |
