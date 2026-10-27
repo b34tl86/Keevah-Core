@@ -29,6 +29,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Without a Gemini API key, the telephony service starts, and calls go straight to the fallback extension; before,
   it stopped at start-up. The timed Gemini check no longer fails with an error in the log every five minutes, and
   **Check Gemini** on the System page says the key isn't set.
+- Telephony switched off on purpose (the Mac and Windows packages) is no longer reported as an outage: new setting
+  `TELEPHONY_ENABLED` (default `true`); when `false`, the System page and the dashboard say live calls are off on
+  this computer, and no incident or alert email is opened.
 
 ## [1.0.0] - 2026-10-26
 

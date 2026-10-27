@@ -39,7 +39,10 @@ CONTACT_OK = {"reachable", "avail", "unknown", "nonqualified", "nonqual"}
 # ------------------------------------------------------------------ one check each
 
 
-async def telephony_observation() -> Observation:
+async def telephony_observation() -> Observation | None:
+    """None when telephony is off on purpose (nothing to watch)."""
+    if not settings.telephony_enabled:
+        return None
     check = await system_status.check_telephony()
     return Observation("telephony", None, check.status == "ok", "Telephony service isn't answering", check.detail)
 

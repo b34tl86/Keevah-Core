@@ -417,12 +417,15 @@ def _keys_in(env_file: Path) -> set[str]:
     return {line.split("=", 1)[0].strip() for line in lines if "=" in line and not line.lstrip().startswith("#")}
 
 
-def service_environment(data_dir: Path, port: int) -> dict[str, str]:
+def service_environment(data_dir: Path, port: int, *, telephony: bool) -> dict[str, str]:
     env_file = data_dir / ENV_FILE
     # keevah.env decides: a setting the shell also has (a GEMINI_API_KEY for other tools) would otherwise win.
     shadowing = _keys_in(env_file)
     env = {key: value for key, value in os.environ.items() if key.upper() not in shadowing}  # read in any case
     env["KEEVAH_ENV_FILE"] = str(env_file)
+    # This run's choice, set after the filter above so it wins over keevah.env and the shell alike: the backend must
+    # know whether telephony is off on purpose (then the System page says so instead of reporting an outage).
+    env["TELEPHONY_ENABLED"] = "true" if telephony else "false"
     env["BACKEND_URL"] = f"http://{HOST}:{port}"  # where the telephony service reaches the backend this run
     for name in NO_INPUT_VARIABLES[1:]:
         env.pop(name, None)  # the first run's answers, the password among them, stay in this process
@@ -518,7 +521,7 @@ def open_in_browser(url: str) -> None:
 
 def run_services(data_dir: Path, port: int, *, telephony: bool, browser: bool) -> int:
     url = f"http://{HOST}:{port}"
-    env = service_environment(data_dir, port)
+    env = service_environment(data_dir, port, telephony=telephony)
     _stop_on_signals()
     services: list[Service] = []
     try:
