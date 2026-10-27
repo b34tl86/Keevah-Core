@@ -29,6 +29,12 @@ describe("organisation events", () => {
     );
   });
 
+  it("label the transfer and notes setting for each department", () => {
+    const summary = eventSummary(event("tenant.updated", { changes: { department_options: [{}, { sales: { transfer: "cold" } }] } }));
+    expect(summary).toMatch(/^Transfer and notes per department: /);
+    expect(summary).not.toContain("Department options");
+  });
+
   it("show a connection test's result", () => {
     expect(eventSummary(event("tenant.pbx_tested", { detail: "Login refused" }))).toBe("Login refused");
   });

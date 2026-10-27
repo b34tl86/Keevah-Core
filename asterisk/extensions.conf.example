@@ -7,10 +7,11 @@
 ;     AGI(FastAGI)   the telephony service registers the call and sets CALL_UUID / FALLBACK_EXT
 ;     AudioSocket()  caller audio <-> telephony service <-> Gemini Live (the AI answers)
 ;     AGI(.../ended) the telephony service says whether the AI ended the call on purpose
-;   Warm transfer:   while the caller stays with the AI (hearing ringback), the telephony service
-;                    AMI-Originates the agent's extension into [ai-agent-leg]. When the agent answers
-;                    they hear the whisper, then Bridge() pulls the caller in. No answer: the AI is
-;                    still on the line and takes a message.
+;   Warm transfer:   while the caller stays with the AI (on hold), the telephony service AMI-Originates
+;                    the department's extension into [keevah-consult]. When a colleague answers, the AI
+;                    tells them who is calling and asks whether they'll take the call; only on a yes does
+;                    Bridge() pull the caller in. Otherwise the AI is still on the line and takes a message.
+;   Cold transfer:   the caller is AMI-Redirected to [ai-transfer] with no time limit (see below).
 ;   Press 0:         the caller is AMI-Redirected to [ai-transfer] (the fallback extension).
 ;
 ; Patterns use _X! (one or more digits) so single-digit extensions such as operator "0" work.
@@ -55,20 +56,39 @@ exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
 ; Copy [from-acme] for each additional tenant, e.g. [from-globex] with TENANT_ID=2.
 
 ; -------------------------------------------------------------------------------------------
-; Agent leg of a warm transfer. Runs on the AGENT's channel once they answer.
-; AI_WHISPER and AI_CALLER_CHANNEL are set by the telephony service's AMI Originate.
+; Warm transfer: the colleague's leg. Runs on the COLLEAGUE's channel once they answer.
+; KEEVAH_CONSULT_ID (single use) and AI_CALLER_CHANNEL are set by the telephony service's AMI Originate.
+;   /consult         sets KEEVAH_CONSULT_UUID for this leg's audio; an unknown, used or expired consult (the
+;                    caller has gone) is hung up before anyone hears anything.
+;   AudioSocket()    the colleague <-> the AI, which waits for a person, then asks. TryExec, because the AI
+;                    closing the connection when it's done must not end the dialplan here.
+;   /consult-result  sets KEEVAH_CONSULT_RESULT: "accept" only for a yes while the caller is still waiting.
+; Anything else (a no, no person, a timeout, a telephony service that can't be reached) hangs the colleague's
+; leg up: the caller is never put through without a yes. Without this context, Asterisk most likely still
+; rings the colleague, then drops the answered leg (or sends it to the default context): they hear silence.
+; The telephony service counts it as no answer, offers the caller a message, and logs a warning naming
+; [keevah-consult]. Nobody is put through.
 ; -------------------------------------------------------------------------------------------
-[ai-agent-leg]
-exten => s,1,NoOp(Warm transfer: agent answered for ${AI_CALLER_CHANNEL})
- same => n,ExecIf($["${AI_WHISPER}" != ""]?Playback(${AI_WHISPER}):Playback(beep))
- same => n,Bridge(${AI_CALLER_CHANNEL})
+[keevah-consult]
+exten => s,1,NoOp(Warm transfer: asking before putting ${AI_CALLER_CHANNEL} through)
+ same => n,AGI(agi://127.0.0.1:4573/consult,${KEEVAH_CONSULT_ID})
+ same => n,TryExec(AudioSocket(${KEEVAH_CONSULT_UUID},127.0.0.1:9092))
+ same => n,AGI(agi://127.0.0.1:4573/consult-result,${KEEVAH_CONSULT_ID})
+ same => n,GotoIf($["${KEEVAH_CONSULT_RESULT}" = "accept"]?accept)
+ same => n,Hangup()
+ same => n(accept),Bridge(${AI_CALLER_CHANNEL})
  same => n,Hangup()
 
 ; -------------------------------------------------------------------------------------------
-; Blind fallback, used when the AI itself is unavailable (Gemini down, service restart) or the
-; caller pressed 0. The caller is AMI-Redirected here with EXTEN = the fallback extension.
+; Blind transfers. The caller is AMI-Redirected here with EXTEN = the extension to ring.
+;   Fallback / press 0 (the AI is unavailable, or the caller pressed 0): AI_TRANSFER_COLD is not set,
+;   so the extension rings for 30 seconds.
+;   Cold transfer (a department set to Cold): the telephony service first sets AI_TRANSFER_COLD=1 on
+;   the caller's channel, so there is no time limit, and a ring group, queue or menu on the PBX
+;   decides what happens when nobody answers. An old dialplan ignores the variable and rings for
+;   30 seconds, which is safe.
 ; -------------------------------------------------------------------------------------------
 [ai-transfer]
 exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
- same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},30,m)
+ same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},m)
  same => n,Hangup()

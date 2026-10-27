@@ -105,7 +105,7 @@ def test_resampler_output_does_not_depend_on_how_the_input_is_chunked():
 
 
 def test_converting_a_long_announcement_in_one_go_uses_little_memory():
-    # The transfer whisper is converted in one call; building every output's filter window at once
+    # A recorded announcement (the AI notice) is converted in one call; building every output's filter window at once
     # would briefly need hundreds of MB for a few seconds of speech.
     pcm = _tone(440, 24000, secs=10.0)
     tracemalloc.start()
@@ -141,10 +141,12 @@ def test_parse_agi_env():
     assert env["agi_request"] == "agi://h/x: y"
 
 
-async def _agi_exchange(register, env_lines, call_ended=None, *, get_variable: str | None = "200 result=0"):
+async def _agi_exchange(register, env_lines, call_ended=None, *, get_variable: str | None = "200 result=0",
+                        **handlers):
     """Play Asterisk: send the AGI environment, answer each command, return the commands. `get_variable` is the
-    answer to GET VARIABLE ("200 result=0" when the variable isn't set; None: never answer it)."""
-    server = await serve_fastagi("127.0.0.1", 0, register, call_ended=call_ended)
+    answer to GET VARIABLE ("200 result=0" when the variable isn't set; None: never answer it). `handlers`: the
+    consult and consult_result answers."""
+    server = await serve_fastagi("127.0.0.1", 0, register, call_ended=call_ended, **handlers)
     port = server.sockets[0].getsockname()[1]
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(("\n".join(env_lines) + "\n\n").encode())
@@ -296,3 +298,41 @@ async def test_fastagi_hangs_up_instead_of_setting_variables():
 
     commands = await _agi_exchange(register, ["agi_arg_1: 7"], get_variable=f"200 result=1 ({TEST_TOKEN})")
     assert commands == ["GET VARIABLE KEEVAH_TEST", "HANGUP"]
+
+
+async def test_fastagi_consult_paths_set_variables():
+    """The colleague's leg of a warm transfer asks /consult for its AudioSocket UUID, then /consult-result whether to
+    Bridge the caller in. Neither is a new call: no KEEVAH_TEST check, nothing registered."""
+    registered, asked = [], []
+
+    async def register(env):
+        registered.append(env)
+        return {"CALL_UUID": CALL}
+
+    async def consult(env):
+        asked.append(("consult", env["agi_arg_1"]))
+        return {"KEEVAH_CONSULT_UUID": CALL}
+
+    async def consult_result(env):
+        asked.append(("result", env["agi_arg_1"]))
+        return {"KEEVAH_CONSULT_RESULT": "accept"}
+
+    handlers = {"consult": consult, "consult_result": consult_result}
+    consult_id = "Zq3Jz8xTn_4bYw2LkPa9-w"
+    commands = await _agi_exchange(register, ["agi_request: agi://127.0.0.1:4573/consult", f"agi_arg_1: {consult_id}"],
+                                   **handlers)
+    assert commands == [f'SET VARIABLE KEEVAH_CONSULT_UUID "{CALL}"']
+    commands = await _agi_exchange(register, ["agi_request: agi://127.0.0.1:4573/consult-result",
+                                              f"agi_arg_1: {consult_id}"], **handlers)
+    assert commands == ['SET VARIABLE KEEVAH_CONSULT_RESULT "accept"']
+    assert asked == [("consult", consult_id), ("result", consult_id)] and registered == []
+
+    # Anything going wrong hangs the colleague's leg up: it is never bridged, and never becomes a call of its own.
+    async def broken(env):
+        raise RuntimeError("bug")
+
+    for path in ("/consult", "/consult-result"):
+        env = [f"agi_request: agi://127.0.0.1:4573{path}", "agi_arg_1: x"]
+        assert await _agi_exchange(register, env, consult=broken, consult_result=broken) == ["HANGUP"]
+        assert await _agi_exchange(register, env) == ["HANGUP"]  # a service without consults
+    assert registered == []

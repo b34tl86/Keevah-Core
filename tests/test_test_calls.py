@@ -407,7 +407,9 @@ def test_admin_test_calls_only_local_numbers(admin_client, super_admin_client, d
 EMERGENCY = ["112", "911", "999", "998", "997", "996", "000", "+112", "00112", "+911", "+000", "00000", "+971999",
              "00971999", "+971112", "+971000",
              # however many prefixes, and a trunk 0 after the country code
-             "+00999", "+00971999", "0000971999", "+00112", "+9710999", "009710999", "+0000971000", "0999", "971999"]
+             "+00999", "+00971999", "0000971999", "+00112", "+9710999", "009710999", "+0000971000", "0999", "971999",
+             # a trunk 0 in front of an emergency number written with zeros
+             "0000", "00000000", "+0000", "000000", "9710000", "0971000"]
 NO_EMERGENCY = "Test calls can't ring emergency numbers."
 
 

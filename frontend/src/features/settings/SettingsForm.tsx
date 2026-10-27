@@ -24,6 +24,7 @@ import { ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
 import {
   buildPayload,
+  departmentProblemPath,
   isNoticeProblem,
   makeSchema,
   resolveServerErrors,
@@ -100,6 +101,12 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
     // The notice's rules need the organisation, so the API sends them as a plain message: put it on the field.
     if (error instanceof ApiError && error.status === 422 && isNoticeProblem(error.message)) {
       form.setError("ai_notice_template", { type: "server", message: error.message }, { shouldFocus: true });
+      return;
+    }
+    // So are the department rules (a notes email for notes, no asking on a cold transfer): on the row they're about.
+    const department = error instanceof ApiError && error.status === 422 ? departmentProblemPath(error.message, values) : null;
+    if (department) {
+      form.setError(department, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
       return;
     }
     if (error instanceof ApiError && error.status === 409 && isSuper) {

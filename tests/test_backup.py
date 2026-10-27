@@ -415,7 +415,8 @@ def files_in(root) -> dict:
     ("database", "scripts/keevah.db", "inside scripts/"),
     ("database", ".git/keevah.db", "inside .git/"),
     ("knowledge", ".venv/lib", "inside .venv/"),
-    ("database", "data/keevah.sqlite", "isn't a .db file"),
+    ("database", "data/keevah.dat", "isn't a database file Keevah is set to use"),
+    ("database", "data/notes.txt", "isn't a database file Keevah is set to use"),
     ("env", "data/settings.txt", "isn't a file named .env"),
     ("knowledge", "keevah.db", "a file, not a folder"),
     ("database", "logs", "a folder, not a file"),
@@ -434,6 +435,45 @@ def test_restore_refuses_a_destination_a_backup_never_has(tmp_path, live, part, 
     assert f"lived at {recorded}" in err and why in err and "nothing was swapped in" in err
     assert files_in(root) == before  # nothing moved, the code least of all
     assert (root / "restore-staging" / "database.db").is_file()  # left in staging, to be copied by hand
+
+
+def odd_named_install(root, name):
+    """A fake installation whose DATABASE_URL names a database file with an unusual extension."""
+    live = make_install(root)
+    live.database.rename(root / name)
+    (root / "keevah.db-wal").unlink(missing_ok=True)
+    (root / "keevah.db-shm").unlink(missing_ok=True)
+    (root / ".env").write_text(fake_env(closed_port()) + f"DATABASE_URL=sqlite:///./{name}\n")
+    return archive.Sources(root=root, database=root / name, env_file=root / ".env", knowledge=live.knowledge,
+                           failed_ingest=live.failed_ingest)
+
+
+@pytest.mark.parametrize("name", ["keevah.sqlite", "keevah.sqlite3", "keevah.store", "keevah"])
+def test_restore_puts_back_the_database_under_its_configured_name(tmp_path, name):
+    (tmp_path / "live").mkdir()
+    sources = odd_named_install(tmp_path / "live", name)
+    plain = build(sources, tmp_path)
+    root = tmp_path / "fresh"
+    root.mkdir()  # a new machine: no database yet (a .env, so the restore never probes the default port)
+    (root / ".env").write_text(f"BACKEND_URL=http://127.0.0.1:{closed_port()}\n")
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 0
+    assert rows_in(root / name) == 200
+
+
+def test_restore_over_an_existing_database_accepts_its_name(tmp_path, capsys):
+    (tmp_path / "live").mkdir()
+    sources = odd_named_install(tmp_path / "live", "keevah.store")
+    plain = forged(build(sources, tmp_path), tmp_path, env=None)  # the backup has no .env to say what it's called
+    root = restored_root(tmp_path)
+    (root / "keevah.db").rename(root / "keevah.store")  # but this installation's database is already there
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 0, capsys.readouterr().err
+    assert rows_in(root / "keevah.store") == 200
 
 
 def test_restore_refuses_the_keevah_folder_itself(tmp_path, live, capsys):
@@ -774,6 +814,25 @@ def test_backup_route_super_admin_only_and_rate_limited(configured, super_admin,
     assert requested == [super_admin.id]
 
 
+def test_a_refused_back_up_now_does_not_use_up_the_slot(configured, super_admin_client, monkeypatch):
+    requested = []
+    monkeypatch.setattr(runner, "requested_backup", lambda user_id: requested.append(user_id))
+    url = "/api/system/backups/run"
+
+    monkeypatch.setattr(runner, "is_running", lambda: True)
+    for _ in range(2):  # refused while one runs, however often it's pressed
+        assert super_admin_client.post(url, headers=H).status_code == 409
+    monkeypatch.setattr(runner, "is_running", lambda: False)
+    monkeypatch.setattr(settings, "backup_dir", "")
+    assert super_admin_client.post(url, headers=H).status_code == 409  # not set up: refused too
+    monkeypatch.setattr(settings, "backup_dir", str(configured))
+
+    assert super_admin_client.post(url, headers=H).status_code == 202  # the slot was still free
+    assert requested != []
+    resp = super_admin_client.post(url, headers=H)
+    assert resp.status_code == 429 and int(resp.headers["Retry-After"]) > 0
+
+
 def test_backups_status_shows_the_last_run_and_copies(live, factory, configured, super_admin_client):
     result = runner.run_backup(factory, runner.folder_target(), NOW, sources=live)
 
@@ -782,3 +841,70 @@ def test_backups_status_shows_the_last_run_and_copies(live, factory, configured,
     assert body["configured"] is True and body["copies"] == 1 and body["keep"] == 14
     assert body["last"] == {"at": "2026-10-26T02:30:00", "ok": True, "size_bytes": result.size_bytes,
                             "detail": result.detail}
+
+
+# ------------------------------------------------------------------ free space before writing
+
+
+def fake_free(monkeypatch, free_by_dir: dict, default=10**15, total=10**15):
+    """shutil.disk_usage reporting `free_by_dir[path]` bytes free for a path inside that folder."""
+    import collections
+    import shutil as real_shutil
+
+    usage = collections.namedtuple("usage", "total used free")
+
+    def disk_usage(path):
+        for folder, free in free_by_dir.items():
+            if str(path).startswith(str(folder)):
+                return usage(total, 0, free)
+        return usage(total, 0, default)
+
+    monkeypatch.setattr(real_shutil, "disk_usage", disk_usage)
+
+
+@pytest.mark.parametrize("which", ["staging", "target"])
+def test_backup_without_room_fails_plainly_and_leaves_nothing(live, factory, db, folder, recipient, monkeypatch,
+                                                              which):
+    where = live.root if which == "staging" else folder
+    fake_free(monkeypatch, {where: 1024})  # 1 KB free
+
+    result = runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient)
+
+    assert result.ok is False and "enough free space" in result.detail
+    assert ("backup folder" if which == "target" else "beside the database") in result.detail
+    assert list(folder.iterdir()) == []  # no archive and no .part
+    assert [p.name for p in live.root.iterdir() if p.name.startswith(".keevah-backup-")] == []
+    assert status_row(db)["ok"] is False  # the usual failure path: status, audit and alert
+    assert len(db.scalars(select(AuditEvent).where(AuditEvent.action == "backup.failed")).all()) == 1
+
+
+def test_backup_with_room_still_works(live, factory, folder, recipient, monkeypatch):
+    fake_free(monkeypatch, {}, default=10**12)
+
+    assert runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient).ok is True
+
+
+def test_a_disk_that_reports_no_size_is_not_checked(live, factory, folder, recipient, monkeypatch):
+    """Some network and FUSE mounts report 0 total and 0 free: "can't tell", never "full"."""
+    monkeypatch.setattr(runner, "_unmeasured_logged", set())
+    fake_free(monkeypatch, {}, default=0, total=0)
+
+    for _ in range(2):
+        assert runner.run_backup(factory, FolderTarget(folder), NOW + timedelta(minutes=_), sources=live,
+                                 recipient=recipient).ok is True
+
+
+def test_on_one_disk_the_larger_need_counts_not_the_sum(live, factory, folder, recipient, monkeypatch):
+    data = runner._data_size(live)
+    margin = max(runner.SPACE_MARGIN, data // 10)
+    fake_free(monkeypatch, {}, default=2 * data + margin + 10)  # holds the larger need, not both added up
+
+    assert runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient).ok is True
+
+
+def test_the_backup_folder_is_named_when_it_is_short_of_room(live, factory, folder, recipient, monkeypatch):
+    fake_free(monkeypatch, {folder: 1024})
+
+    result = runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient)
+
+    assert result.ok is False and f"in the backup folder ({folder})" in result.detail

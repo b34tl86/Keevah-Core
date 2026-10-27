@@ -104,9 +104,13 @@ def accept_invite(request: Request, body: InviteAccept, db: Session = Depends(ge
         raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
     # A weak password is refused before the link is spent, so it can be tried again with a better one.
     require_strong_password(db, body.password, "password")
-    user.hashed_password = hash_password(body.password)
+    hashed = hash_password(body.password)  # slow: done before the spend, which takes the database's write lock
+    # Spent first, in one statement: of two requests that found the link live at the same moment, one wins.
+    if not verification_codes.spend(db, row):
+        db.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
+    user.hashed_password = hashed
     session_service.revoke_all_sessions(db, user)
-    verification_codes.consume(db, row)
     user.invite_sent_at = None
     user.invite_failed = False
     audit_service.record(db, "user.invite_accepted", actor=user, request=request, target_type="user",

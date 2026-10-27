@@ -108,21 +108,6 @@ export function busiestSentence(grid: WeekGrid): string {
   return `Busiest: ${parts.join("; ")}.`;
 }
 
-/** What the receptionist recorded as the reason for a call. */
-export const INTENT_LABELS: Record<string, string> = {
-  billing_inquiry: "Billing question",
-  support_request: "Support",
-  sales: "Sales",
-  general: "General enquiry",
-  other: "Something else",
-  none: "No reason recorded",
-};
-
-/** Catch-alls go after the reasons, however many calls they had. */
-export const CATCH_ALL_INTENTS = ["other", "none"];
-
-export const intentLabel = (key: string) => INTENT_LABELS[key] ?? humanize(key);
-
 /** A department name as words ("customer_care" -> "Customer care"); an unmapped "ext 1999" as given. */
 export const departmentLabel = (key: string) => (/^ext \S+$/.test(key) ? key : humanize(key));
 

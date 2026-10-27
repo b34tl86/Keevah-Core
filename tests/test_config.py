@@ -181,3 +181,32 @@ def test_lock_file_and_backup_folder_are_anchored_at_the_project_folder(monkeypa
     assert elsewhere.scheduler_lock_file == str(tmp_path / "s.lock")
     assert elsewhere.backup_dir == str(tmp_path / "nas")
     assert config.Settings(_env_file=None, backup_dir="  ").backup_dir == ""
+
+
+def test_an_old_whisper_sound_dir_setting_is_ignored(monkeypatch, tmp_path):
+    """Warm transfers no longer play a recorded whisper to the colleague: the setting is gone, and an install whose
+    .env (or environment) still sets WHISPER_SOUND_DIR starts just as before."""
+    from backend.config import Settings
+
+    _set_env(monkeypatch, WHISPER_SOUND_DIR="/var/lib/asterisk/sounds/ai-whisper")
+    env_file = tmp_path / "old.env"
+    env_file.write_text("WHISPER_SOUND_DIR=/var/lib/asterisk/sounds/ai-whisper\n")
+    built = Settings(_env_file=env_file)
+    assert "whisper_sound_dir" not in Settings.model_fields and not hasattr(built, "whisper_sound_dir")
+
+
+def test_the_log_folder_is_anchored_at_the_project_folder(monkeypatch, tmp_path):
+    """LOG_DIR holds the telephony log and the call records it couldn't deliver. The packaged app points it into its
+    data folder, since its Keevah folder is the read-only bundle; a relative path is from the Keevah folder."""
+    from pathlib import Path
+
+    from backend import config
+
+    _set_env(monkeypatch)
+    monkeypatch.delenv("LOG_DIR", raising=False)
+    root = Path(config.__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+
+    assert config.Settings(_env_file=None).log_dir == str(root / "logs")
+    assert config.Settings(_env_file=None, log_dir="var/log").log_dir == str(root / "var" / "log")
+    assert config.Settings(_env_file=None, log_dir=str(tmp_path / "logs")).log_dir == str(tmp_path / "logs")

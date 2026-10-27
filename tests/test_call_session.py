@@ -2,8 +2,10 @@ import asyncio
 import json
 import logging
 import math
+import secrets
 import struct
 import time
+from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime
 
@@ -13,14 +15,17 @@ from google.genai import errors as genai_errors
 
 from backend.schemas.call_log import CallLogIngest
 from backend.services.crypto import decrypt_value
+from telephony.audio import hold_tone_pcm
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_HANGUP, encode_frame
 from telephony.call_session import CallContext, CallSession, Timing
+from telephony.consult import ConsultContext, ConsultResult
 from telephony.gemini_audio_bridge import INTERRUPTED, ToolCall
 
 UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
 CHANNEL = "PJSIP/acme-trunk-00000001"
 FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, drain_max=1.0, max_call=5.0,
-              whisper_timeout=0.1, connect_timeout=0.3, summary_timeout=0.3)
+              connect_timeout=0.3, summary_timeout=0.3, consult_start=0.3, consult_first_speech=0.3, consult_settle=0.02,
+              consult_decision=1.0, consult_bridge=0.5, consult_goodbye=0.2)
 
 
 class FakeBridge:
@@ -129,28 +134,29 @@ class FakeBackend:
 
 
 class FakeTransferer:
-    """answer: True = agent answers, False = no answer, None = keeps ringing until cancelled."""
+    """Plays Asterisk. A warm transfer rings the colleague (answer: True = they pick up, False = no answer or the
+    Originate fails, None = rings until cancelled). Once answered, their leg runs on its own, as [keevah-consult] would:
+    the consult starts, a person is or isn't heard (person), they decide (decision: "accepted", "declined" or
+    "no_answer"; None = never decides), the dialplan asks /consult-result and, on "accept", Bridge() takes the caller
+    from our audio connection (on_bridge; build() makes it the end of the caller's audio)."""
 
-    def __init__(self, ok=True, answer=True, ring_seconds=0.0, on_answer=None, whisper_delay=0.0):
+    def __init__(self, ok=True, answer=True, ring_seconds=0.0, decision="accepted", wants_notes=False, person=True,
+                 on_bridge=None):
         self.ok = ok
         self.answer = answer
         self.ring_seconds = ring_seconds
-        self.on_answer = on_answer  # hook run right after answering (e.g. Asterisk pulling the caller away)
-        self.whisper_delay = whisper_delay
-        self.whispers, self.redirects, self.agent_calls = [], [], []
-        self.whisper_voices = []
-        self.ring_timeouts = []
+        self.decision = decision
+        self.wants_notes = wants_notes
+        self.person = person
+        self.on_bridge = on_bridge
+        self.consults = None  # the call's consult registry, as Asterisk reaches the service's (see link())
+        self.redirects, self.cold_calls, self.consult_calls, self.ring_timeouts = [], [], [], []
+        self.leg_results = []  # what the colleague's dialplan was told: "accept" or "decline"
         self.cancelled = False
+        self._legs = set()
 
-    async def prepare_whisper(self, call_uuid, text, voice=None, model=None):
-        await asyncio.sleep(self.whisper_delay)
-        self.whispers.append((call_uuid, text))
-        self.whisper_voices.append(voice)
-        return f"ai-whisper/{call_uuid}"
-
-    async def connect_agent(self, caller_channel, trunk, extension, whisper, caller_label, on_answered,
-                            ring_timeout=None):
-        self.agent_calls.append((caller_channel, trunk, extension, whisper, caller_label))
+    async def start_consult(self, caller_channel, trunk, extension, consult_id, label, *, ring_timeout=None):
+        self.consult_calls.append((caller_channel, trunk, extension, consult_id, label))
         self.ring_timeouts.append(ring_timeout)
         try:
             await asyncio.sleep(self.ring_seconds)
@@ -161,22 +167,74 @@ class FakeTransferer:
             raise
         if not self.answer:
             return False
-        on_answered()
-        if self.on_answer:
-            self.on_answer()
-            await asyncio.sleep(0.05)  # e.g. AMI Logoff still in flight when the socket closes
+        leg = asyncio.create_task(self._colleague_leg(self.consults.opened[consult_id]))
+        self._legs.add(leg)
+        leg.add_done_callback(self._legs.discard)
         return True
+
+    async def _colleague_leg(self, consult):
+        consult.started.set()  # AGI /consult
+        consult.person_heard = self.person
+        if self.decision is None:
+            await consult.wait_closed()  # never decides: the caller's side gives up and ends the leg
+        else:
+            consult.settle(ConsultResult(self.decision, self.wants_notes))
+            await asyncio.sleep(0.01)  # Keeva's last words to the colleague
+        answer = consult.finish()  # AGI /consult-result
+        self.leg_results.append(answer)
+        if answer == "accept":
+            await asyncio.sleep(0.02)  # the dialplan's GotoIf, then Bridge()
+            if self.on_bridge:
+                self.on_bridge()
 
     async def redirect(self, channel, extension):
         self.redirects.append((channel, extension))
         return self.ok
+
+    async def cold_transfer(self, channel, extension):
+        self.cold_calls.append((channel, extension))
+        return self.ok
+
+
+class FakeConsults:
+    """The service's consult registry, as a call sees it."""
+
+    def __init__(self):
+        self.opened: dict[str, ConsultContext] = {}
+        self.closed: list[str] = []
+
+    def open_consult(self, call_uuid, summary, *, ask_notes, settings):
+        consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings)
+        self.opened[consult.consult_id] = consult
+        return consult
+
+    def close_consult(self, consult_id):
+        self.closed.append(consult_id)
+        if consult_id in self.opened:
+            self.opened[consult_id].close()
+
+
+def link(session, reader, transferer):
+    """Use `transferer` for this call; a fake one reaches the call's consults the way Asterisk reaches the service's."""
+    if isinstance(transferer, FakeTransferer):
+        transferer.consults = session.consults
+        transferer.on_bridge = transferer.on_bridge or reader.feed_eof
+    session.transferer = transferer
+    return transferer
+
+
+async def until(predicate, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.005)
 
 
 async def summarizer(transcripts, info, config=None):
     return ("Caller asked about billing.", ["Send invoice copy"]) if transcripts else (None, [])
 
 
-NOTICE_TEXT = "Hello, you're through to Acme's AI assistant. This call is transcribed."
+NOTICE_TEXT = "Hello, you're through to the AI assistant at Acme. This call is transcribed."
 NOTICE_FRAME = b"\x22\x11" * 160  # one 20 ms frame of the recorded notice, as the pacer sends it (8 kHz)
 
 
@@ -195,9 +253,10 @@ def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summ
     reader = asyncio.StreamReader()
     writer = FakeWriter()
     session = CallSession(
-        ctx, bridge or FakeBridge(), reader, writer, backend or FakeBackend(), transferer or FakeTransferer(),
-        summarize or summarizer, timing=timing, dead_letter_dir=dead_letter_dir, notice=notice,
+        ctx, bridge or FakeBridge(), reader, writer, backend or FakeBackend(), None,
+        summarize or summarizer, timing=timing, dead_letter_dir=dead_letter_dir, notice=notice, consults=FakeConsults(),
     )
+    link(session, reader, transferer or FakeTransferer())
     return session, reader, writer
 
 
@@ -450,59 +509,30 @@ def transfer_result(bridge):
     return next(r for n, r in bridge.tool_results if n == "request_warm_transfer")
 
 
-async def test_warm_transfer_rings_agent_with_whisper_then_records_transfer():
-    bridge = FakeBridge()
-    transferer = FakeTransferer()
-    session, _reader, _ = build(bridge, transferer=transferer)
-    task = asyncio.create_task(session.run())
-    bridge.tool("collect_caller_info", caller_name="John Doe", caller_company="Acme", intent="billing_inquiry")
-    bridge.tool("request_warm_transfer", department="billing", reason="Disputed invoice")
-    payload = await asyncio.wait_for(task, 3)
-    (_, whisper_text), = transferer.whispers
-    assert "John Doe" in whisper_text and "Acme" in whisper_text and "Disputed invoice" in whisper_text
-    (channel, trunk, extension, whisper, label), = transferer.agent_calls
-    assert (channel, trunk, extension, whisper) == (CHANNEL, "acme-pbx", "1001", f"ai-whisper/{UUID}")
-    assert "John Doe" in label
-    assert transfer_result(bridge)["transferring"] is True
-    assert payload["disposition"] == "transferred"
-    assert payload["transferred_to_extension"] == "1001"
-    assert payload["transfer_warm"] is True
-    assert_valid_ingest(payload)
+CHECKING_WORDS = ("Tell the caller in one short sentence that you'll check whether someone in billing is free to take "
+                  "the call, then stop speaking. Don't promise that anyone will.")
+NOT_TAKEN = ("[System notice: nobody in billing can take the call right now. Apologise briefly and offer to take a "
+             "message for them.]")
 
 
-async def test_the_transfer_announcement_uses_the_organisations_voice():
-    # Otherwise the agent hears a different voice from the one the caller has been talking to.
+def hold_frames(writer):
+    """Indexes of the frames sent to the caller that are the hold tone (its quiet stretches aside)."""
+    pattern = hold_tone_pcm()
+    tone = {pattern[i:i + 320] for i in range(0, len(pattern), 320)} - {bytes(320)}
+    return [i for i, frame in enumerate(audio_frames(writer)) if frame in tone]
+
+
+async def test_the_colleague_hears_the_organisations_voice():
+    # The colleague's leg is its own AI conversation: same voice and live model as the caller's.
     bridge = FakeBridge()
-    transferer = FakeTransferer()
-    session, _reader, _ = build(bridge, transferer=transferer)
-    session.ctx.config["ai_voice"] = "Kore"
+    session, _reader, _ = build(bridge)
+    session.ctx.config.update(ai_voice="Kore", live_model="org-live-model", receptionist_name="Keeva")
     task = asyncio.create_task(session.run())
     bridge.tool("request_warm_transfer", department="billing")
     await asyncio.wait_for(task, 3)
-    assert transferer.whisper_voices == ["Kore"]
-
-
-async def test_transfer_recorded_even_when_asterisk_pulls_the_caller_immediately():
-    """Review C1: Bridge() closes the AudioSocket the moment the agent answers; the record must still say transferred."""
-    bridge = FakeBridge()
-    session, reader, _ = build(bridge)
-    session.transferer = FakeTransferer(on_answer=reader.feed_eof)
-    task = asyncio.create_task(session.run())
-    bridge.tool("request_warm_transfer", department="billing")
-    payload = await asyncio.wait_for(task, 3)
-    assert payload["disposition"] == "transferred"
-    assert payload["transferred_to_extension"] == "1001"
-    assert payload["transfer_warm"] is True
-
-
-async def test_caller_hears_ringback_while_agent_phone_rings():
-    bridge = FakeBridge()
-    session, _reader, writer = build(bridge, transferer=FakeTransferer(ring_seconds=0.2))
-    task = asyncio.create_task(session.run())
-    bridge.tool("request_warm_transfer", department="billing")
-    await asyncio.wait_for(task, 3)
-    ringback = [p for kind, p in writer.frames() if kind == KIND_AUDIO and any(p)]
-    assert len(ringback) >= 10  # ~0.2 s of 20 ms frames, model silent throughout
+    (consult,) = session.consults.opened.values()
+    assert consult.settings["ai_voice"] == "Kore" and consult.settings["live_model"] == "org-live-model"
+    assert consult.settings["tenant_name"] == "Acme" and consult.settings["receptionist_name"] == "Keeva"
 
 
 async def test_unanswered_transfer_lets_ai_take_a_message():
@@ -514,13 +544,35 @@ async def test_unanswered_transfer_lets_ai_take_a_message():
     bridge.tool("request_warm_transfer", department="billing")
     await asyncio.sleep(0.2)
     assert not task.done(), "an unanswered transfer must not drop the caller"
-    assert bridge.notes and "message" in bridge.notes[0].lower() and "billing" in bridge.notes[0]
+    assert bridge.notes == [NOT_TAKEN]
     bridge.tool("leave_voicemail_note", message="Call me back about invoice 7", callback_number="+1555")
     bridge.tool("end_call")
     payload = await asyncio.wait_for(task, 3)
     assert payload["disposition"] == "voicemail"
     assert payload["transferred_to_extension"] is None
     assert payload["transfer_warm"] is False
+
+
+async def test_department_names_are_said_with_spaces():
+    """Keeva says "customer service", as the dashboard shows it, never the saved key "customer_service". The tool's
+    own list of departments keeps the keys: they are what the AI passes back."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=FakeTransferer(answer=False))
+    session.ctx.config["department_extensions"] = {"customer_service": "1003"}
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="customer_service")
+    await until(lambda: bridge.notes)
+    assert bridge.notes == [NOT_TAKEN.replace("billing", "customer service")]
+    bridge.tool("request_warm_transfer", department="customer_service")  # tried once already
+    bridge.tool("request_warm_transfer", department="sales")
+    await until(lambda: len(bridge.tool_results) == 3)
+    (_, checking), (_, again), (_, unknown) = bridge.tool_results
+    assert "someone in customer service is free" in checking["instructions"]
+    assert again["reason"].startswith("customer service has already been tried")
+    assert "a message for customer service instead" in again["reason"]
+    assert unknown["reason"] == "Unknown department. Available: customer_service."
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
 
 
 async def test_caller_hanging_up_while_agent_rings_is_not_a_transfer():
@@ -534,17 +586,10 @@ async def test_caller_hanging_up_while_agent_rings_is_not_a_transfer():
     payload = await asyncio.wait_for(task, 3)
     assert transferer.cancelled
     assert payload["disposition"] != "transferred" and payload["transferred_to_extension"] is None
-
-
-async def test_slow_whisper_synthesis_does_not_block_the_transfer():
-    bridge = FakeBridge()
-    transferer = FakeTransferer(whisper_delay=10)
-    session, _reader, _ = build(bridge, transferer=transferer)
-    task = asyncio.create_task(session.run())
-    bridge.tool("request_warm_transfer", department="billing")
-    payload = await asyncio.wait_for(task, 3)
-    assert transferer.agent_calls[0][3] is None  # rang without a whisper rather than leaving dead air
-    assert payload["disposition"] == "transferred"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "warm", "outcome": "no_answer", "notes_due": False}]
+    (consult_id,) = session.consults.opened
+    assert session.consults.closed == [consult_id]  # the consult goes with the call
 
 
 async def test_transfer_refused_when_line_has_no_trunk():
@@ -558,7 +603,7 @@ async def test_transfer_refused_when_line_has_no_trunk():
     hang_up(reader)
     await asyncio.wait_for(task, 3)
     assert transfer_result(bridge)["transferring"] is False
-    assert transferer.agent_calls == []
+    assert transferer.consult_calls == []
 
 
 async def test_transfer_to_unknown_department_rejected():
@@ -572,7 +617,95 @@ async def test_transfer_to_unknown_department_rejected():
     await asyncio.wait_for(task, 3)
     name, result = bridge.tool_results[0]
     assert name == "request_warm_transfer" and result["transferring"] is False
-    assert transferer.agent_calls == []
+    assert transferer.consult_calls == []
+
+
+async def test_hold_tone_plays_during_consult_and_stops():
+    class ComesBack(FakeBridge):
+        async def notify(self, text):
+            await super().notify(text)
+            self.audio_out.put_nowait(b"\x10\x27" * 4800)  # Keeva is back: 0.2 s of speech at 24 kHz
+
+    bridge = ComesBack()
+    transferer = FakeTransferer(ring_seconds=0.3, decision="declined")
+    session, reader, writer = build(bridge, transferer=transferer)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes)
+    await asyncio.sleep(0.2)
+    held = hold_frames(writer)
+    assert len(held) >= 15  # rang for 0.3 s (60 frames at the test's pace), the pulse a sixth of each cycle
+    frames = audio_frames(writer)
+    keeva = next(i for i, frame in enumerate(frames) if i > held[0] and any(frame) and i not in held)
+    assert max(held) < keeva and not session._hold  # the tone stops once Keeva is back, and stays off
+    assert all(i in held or not any(frame) for i, frame in enumerate(frames[:keeva]))  # tone or its quiet gaps only
+    pattern = np.frombuffer(hold_tone_pcm(), "<i2")
+    assert len(hold_tone_pcm()) % 320 == 0 and np.abs(pattern).max() <= 32767 * 10 ** (-20 / 20)  # soft
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+@pytest.mark.parametrize("send_notes,wants_notes,notes_due", [
+    ("always", False, True), ("ask", True, True), ("ask", False, False), ("never", True, False)])
+async def test_accept_bridges_and_records_attempt(send_notes, wants_notes, notes_due):
+    bridge = FakeBridge()
+    transferer = FakeTransferer(ring_seconds=0.05, decision="accepted", wants_notes=wants_notes)
+    session, reader, writer = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "warm", "send_notes": send_notes})
+    session.ctx.config["ai_notice_text"] = NOTICE_TEXT
+    at_bridge = []
+
+    def bridged():  # Asterisk's Bridge() takes the caller: by then the record says so, and we hadn't hung up first
+        at_bridge.append((writer.closed, session.transferred_to, session._end_reason, list(session.transfer_attempts)))
+        reader.feed_eof()
+
+    transferer.on_bridge = bridged
+    task = asyncio.create_task(session.run())
+    bridge.tool("collect_caller_info", caller_name="John Doe", caller_company="Globex")
+    bridge.tool("request_warm_transfer", department="billing", reason="Disputed invoice", urgency="urgent")
+    payload = await asyncio.wait_for(task, 3)
+
+    attempt = {"department": "billing", "style": "warm", "outcome": "accepted", "notes_due": notes_due}
+    assert at_bridge == [(False, "1001", "transferred", [attempt])]
+    assert transfer_result(bridge) == {"transferring": True, "instructions": CHECKING_WORDS}
+    (consult,) = session.consults.opened.values()
+    assert consult.summary == {"caller_name": "John Doe", "caller_company": "Globex", "reason": "Disputed invoice",
+                               "urgency": "urgent", "department": "billing"}
+    assert consult.ask_notes is (send_notes == "ask")
+    assert NOTICE_TEXT not in json.dumps(consult.settings)  # the AI notice is for callers only
+    (channel, trunk, extension, consult_id, label), = transferer.consult_calls
+    assert (channel, trunk, extension, consult_id) == (CHANNEL, "acme-pbx", "1001", consult.consult_id)
+    assert "John Doe" in label and transferer.ring_timeouts == [FAST.ring_timeout]
+    assert transferer.leg_results == ["accept"]
+    assert payload["disposition"] == "transferred" and payload["end_reason"] == "transferred"
+    assert payload["transferred_to_extension"] == "1001" and payload["transfer_warm"] is True
+    assert payload["transfer_attempts"] == [attempt]
+    assert_valid_ingest(payload)
+
+
+@pytest.mark.parametrize("decision,send_notes,notes_due", [
+    ("declined", "always", True), ("declined", "ask", False), ("no_answer", "always", True),
+    ("no_answer", "never", False)])
+async def test_decline_offers_message_and_records_attempt(decision, send_notes, notes_due):
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "Billing please", "timestamp_ms": 10}]
+    transferer = FakeTransferer(decision=decision, wants_notes=True, person=decision == "declined")
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "warm", "send_notes": send_notes})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes)
+    assert bridge.notes == [NOT_TAKEN] and not task.done()  # back with Keeva, who offers a message
+    assert session.transferred_to is None
+    await until(lambda: transferer.leg_results)
+    assert transferer.leg_results == ["decline"]  # the colleague's leg is hung up, never bridged
+    bridge.tool("leave_voicemail_note", message="Please call me back", callback_number="+1555")
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["disposition"] == "voicemail" and payload["transferred_to_extension"] is None
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "warm", "outcome": decision, "notes_due": notes_due}]
+    assert_valid_ingest(payload)
 
 
 async def test_gemini_unavailable_falls_back_to_operator():
@@ -1028,6 +1161,48 @@ async def test_pressing_0_while_an_agent_is_ringing_still_reaches_the_fallback()
     assert payload["end_reason"] == "caller_pressed_0"
 
 
+class YesDuringTheRedirect(FakeTransferer):
+    """The colleague's yes reaches /consult-result while the fallback Redirect is still on its way to Asterisk."""
+
+    async def redirect(self, channel, extension):
+        (consult,) = self.consults.opened.values()
+        self.closed_at_redirect = consult.closed
+        consult.settle(ConsultResult("accepted"))
+        self.late_answer = consult.finish()  # AGI /consult-result
+        await asyncio.sleep(0.05)  # the Redirect's AMI round trip
+        return await super().redirect(channel, extension)
+
+
+@pytest.mark.parametrize("ending,person", [("caller_pressed_0", True), ("caller_pressed_0", False),
+                                           ("bridge_closed", True), ("shutdown", False)])
+async def test_a_consult_is_ended_before_the_fallback_moves_the_caller(ending, person):
+    """Pressing 0, the AI dropping out or the service stopping while a colleague is being asked: their leg is let go
+    first, so a yes that arrives during the fallback Redirect is told "decline" and can't Bridge() the caller too."""
+    bridge, backend = FakeBridge(), FakeBackend()
+    transferer = YesDuringTheRedirect(decision=None, person=person)  # the colleague hasn't decided yet
+    session, reader, _ = build(bridge, transferer=transferer, backend=backend)
+    with_options(session, billing={"transfer": "warm", "send_notes": "ask"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: any(c.started.is_set() for c in session.consults.opened.values()))
+    if ending == "caller_pressed_0":
+        press(reader, b"0")
+    elif ending == "bridge_closed":
+        await bridge.close()  # the AI drops out
+    else:
+        task.cancel()  # the service is shutting down
+    with suppress(asyncio.CancelledError):
+        await asyncio.wait_for(task, 3)
+    ((_, payload),) = backend.ingested
+    assert transferer.closed_at_redirect and transferer.late_answer == "decline"
+    assert transferer.redirects == [(CHANNEL, "100")] and transferer.leg_results == ["decline"]
+    assert payload["end_reason"] == ending
+    assert (payload["transferred_to_extension"], payload["transfer_warm"]) == ("100", False)
+    assert payload["transfer_attempts"] == [{"department": "billing", "style": "warm",
+                                             "outcome": "declined" if person else "no_answer", "notes_due": False}]
+    assert_valid_ingest(payload)
+
+
 async def test_other_digits_are_ignored():
     transferer = FakeTransferer()
     session, reader, _ = build(transferer=transferer)
@@ -1284,14 +1459,14 @@ async def test_pressing_0_lets_the_notice_finish_before_the_transfer():
 
 async def test_a_transfer_waits_for_the_notice():
     bridge = FakeBridge()
-    session, _reader, writer = build(bridge, notice=notice_audio(40))
+    session, reader, writer = build(bridge, notice=notice_audio(40))
 
     class Watching(FakeTransferer):
-        async def connect_agent(self, *args, **kwargs):
+        async def start_consult(self, *args, **kwargs):
             self.heard_by_then = audio_frames(writer).count(NOTICE_FRAME)
-            return await super().connect_agent(*args, **kwargs)
+            return await super().start_consult(*args, **kwargs)
 
-    session.transferer = transferer = Watching()
+    transferer = link(session, reader, Watching())
     task = asyncio.create_task(session.run())
     bridge.tool("request_warm_transfer", department="billing")
     payload = await asyncio.wait_for(task, 3)
@@ -1426,3 +1601,240 @@ async def test_an_unexpected_error_in_a_live_update_never_stops_the_call(caplog)
     assert payload["disposition"] == "abandoned"
     assert session._pacer.done()  # torn down with the rest, not left running
     assert "live update" in caplog.text
+
+
+# ---------------------------------------------------------------- cold transfers and attempts
+
+def with_options(session, **options):
+    session.ctx.config["department_extensions"] = {"billing": "1001", "support": "1002"}
+    session.ctx.config["department_options"] = options
+
+
+async def test_cold_transfer_redirects_without_whisper():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing", reason="Invoice")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [(CHANNEL, "1001")]
+    assert transferer.consult_calls == []
+    result = transfer_result(bridge)
+    assert result["transferring"] is True
+    assert result["instructions"] == COLD_WORDS
+    assert payload["disposition"] == "transferred" and payload["transferred_to_extension"] == "1001"
+    assert payload["transfer_warm"] is False and payload["end_reason"] == "transferred"
+    assert_valid_ingest(payload)
+
+
+COLD_WORDS = ("Tell the caller in one short sentence that you are putting them through now, then stop speaking. "
+              "Do not mention ringing or promise that anyone will answer.")
+
+
+@pytest.mark.parametrize("send_notes,due", [("always", True), ("ask", False), ("never", False)])
+async def test_cold_attempt_recorded_with_notes_due_when_always(send_notes, due):
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge)
+    with_options(session, billing={"transfer": "cold", "send_notes": send_notes})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "cold", "outcome": "put_through", "notes_due": due}]
+    assert_valid_ingest(payload)
+
+
+async def test_cold_transfer_failure_leaves_caller_with_keeva():
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge, transferer=FakeTransferer(ok=False))
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert not task.done() and bridge.notes and "message" in bridge.notes[0].lower()
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transferred_to_extension"] is None and payload["disposition"] != "transferred"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "cold", "outcome": "no_answer", "notes_due": False}]
+
+
+async def test_declined_department_not_rung_again():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(answer=False)
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert len(transferer.consult_calls) == 1, "the department must not be rung twice"
+    second = [r for n, r in bridge.tool_results if n == "request_warm_transfer"][1]
+    assert second["transferring"] is False
+    assert second["reason"] == REPEAT_WORDS
+    bridge.tool("request_warm_transfer", department="support")  # another department is still fine
+    await asyncio.sleep(0.2)
+    assert len(transferer.consult_calls) == 2
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert [(a["department"], a["outcome"]) for a in payload["transfer_attempts"]] == [
+        ("billing", "no_answer"), ("support", "no_answer")]
+    assert_valid_ingest(payload)
+
+
+REPEAT_WORDS = ("billing has already been tried on this call and could not take it. Do not ring them again. "
+                "Offer to take a message for billing instead.")
+
+
+async def test_defaults_when_no_options():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)  # department_options absent altogether
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [] and len(transferer.consult_calls) == 1  # warm
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "warm", "outcome": "accepted", "notes_due": False}]
+
+
+async def test_attempts_only_in_payload_when_any():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert "transfer_attempts" not in payload
+
+
+def test_instruction_unchanged():
+    import hashlib
+
+    from telephony.gemini_audio_bridge import build_system_instruction
+
+    def digest(*args):
+        return hashlib.sha256(build_system_instruction(*args).encode()).hexdigest()
+
+    assert digest("Be warm.", "Acme Corp", {"billing": "1001", "tech_support": "1002"}) == \
+        "77fcfa06ad3270a1457881a889dd3375e0957b03433bfcc1edd07a747e94dd23"
+    assert digest("Be warm.", "Acme Corp", {}) == "65d9f2118cf717a9bae9aec01aec00b2e5bba3c3ba89d6859710bf0e667a9962"
+
+
+class OldDialplan(FakeTransferer):
+    """An Asterisk without [keevah-consult]: the colleague's phone rings and is answered, but their leg never reaches
+    AGI /consult (Asterisk drops it, or sends it to the default context)."""
+
+    async def start_consult(self, caller_channel, trunk, extension, consult_id, label, *, ring_timeout=None):
+        self.consult_calls.append((caller_channel, trunk, extension, consult_id, label))
+        return True
+
+
+async def test_an_answered_leg_that_never_reaches_the_consult_warns_once_per_call_with_the_likely_cause(caplog):
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=OldDialplan())
+    with_options(session)  # billing and support, both warm
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes)
+    bridge.tool("request_warm_transfer", department="support")
+    await until(lambda: len(bridge.notes) == 2)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert [a["outcome"] for a in payload["transfer_attempts"]] == ["no_answer", "no_answer"]  # the caller: a message
+    warnings = [r.getMessage() for r in caplog.records
+                if r.name == "telephony.call_session" and r.levelno == logging.WARNING and "consult" in r.getMessage()]
+    assert len(warnings) == 1, warnings
+    assert "1001 answered" in warnings[0] and "[keevah-consult]" in warnings[0] and "dialplan reload" in warnings[0]
+
+
+async def test_failed_cold_transfer_keeps_the_calls_own_ending():
+    """The rollback restores what the call's ending was, or what it became meanwhile, instead of clearing it."""
+    bridge = FakeBridge()
+    session, reader, writer = build(bridge, transferer=FakeTransferer(ok=False))
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    signal = with_hang_up_signal(session, writer)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.02)
+    session._end_reason = "no_input"  # the silent-caller goodbye is already under way
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert session._end_reason == "no_input" and session.transferred_to is None
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "no_input" and signal.calls  # the dialplan still hangs up, as it would have
+
+    class TimeRunsOut(FakeTransferer):
+        async def cold_transfer(self, channel, extension):
+            session._end_reason = "max_duration"  # set while the Redirect was in flight
+            return False
+
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=TimeRunsOut())
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert session._end_reason == "max_duration"
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
+async def test_cold_attempt_recorded_when_asterisk_takes_the_caller_before_the_ami_reply():
+    """Asterisk closes the audio connection as it takes the channel, often before the AMI reply and Logoff."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+
+    class TakesTheChannel(FakeTransferer):
+        async def cold_transfer(self, channel, extension):
+            self.cold_calls.append((channel, extension))
+            reader.feed_eof()
+            await asyncio.sleep(0.2)  # the reply and Logoff still in flight
+            return True
+
+    session.transferer = TakesTheChannel()
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "transferred" and payload["transferred_to_extension"] == "1001"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "cold", "outcome": "put_through", "notes_due": True}]
+
+
+async def test_a_yes_that_never_bridges_returns_the_caller_to_keeva():
+    """If Bridge() never takes the caller after a yes, the caller isn't left on hold: Keeva is back, nothing recorded
+    as put through."""
+    bridge = FakeBridge()
+    transferer = FakeTransferer(decision="accepted", on_bridge=lambda: None)  # Bridge() fails: the caller stays here
+    session, reader, _ = build(bridge, transferer=transferer)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes, timeout=3)
+    assert bridge.notes == [NOT_TAKEN] and session.transferred_to is None and session._end_reason is None
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "caller_hangup" and payload["disposition"] != "transferred"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "warm", "outcome": "declined", "notes_due": False}]
+
+
+async def test_a_leg_that_ends_without_a_decision_returns_the_caller_at_once():
+    """e.g. the colleague's AudioSocket never connected and the dialplan has already asked /consult-result."""
+    class LegEndsAtOnce(FakeTransferer):
+        async def _colleague_leg(self, consult):
+            consult.started.set()
+            self.leg_results.append(consult.finish())
+
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=LegEndsAtOnce(person=False))
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    started = time.monotonic()
+    await until(lambda: bridge.notes, timeout=3)
+    assert time.monotonic() - started < FAST.consult_decision / 2  # not left waiting for the full decision time
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "warm", "outcome": "no_answer", "notes_due": False}]

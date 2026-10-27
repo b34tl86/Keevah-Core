@@ -56,7 +56,7 @@ describe("CallLogsPage", () => {
     const table = await screen.findByRole("table", { name: "2 calls" });
     const [, first, second] = within(table).getAllByRole("row");
     expect(within(first!).getByText("23 Oct 2026, 10:02")).toBeInTheDocument();
-    expect(within(first!).getByText("Wong Trading · +971501234567")).toBeInTheDocument();
+    expect(within(first!).getByText("Wong Trading · +971 50 123 4567")).toBeInTheDocument();
     expect(within(first!).getByText("Billing dispute")).toBeInTheDocument();
     expect(within(first!).getByText("Completed")).toBeInTheDocument();
     expect(within(first!).getByText("3m 12s")).toBeInTheDocument();
@@ -65,6 +65,60 @@ describe("CallLogsPage", () => {
     expect(within(second!).getByText("(warm)")).toBeInTheDocument();
     expect(within(second!).getByText("1m 05s")).toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: "Organisation" })).not.toBeInTheDocument();
+  });
+
+  it("shows a call's last transfer outcome in its outcome cell", async () => {
+    mockCallLogList([
+      makeCallLog({
+        disposition: "voicemail",
+        transfer_attempts: [
+          { department: "sales", style: "warm", outcome: "declined", notes_due: false },
+          { department: "support", style: "warm", outcome: "no_answer", notes_due: false },
+        ],
+      }),
+      makeCallLog({
+        id: 102,
+        disposition: "transferred",
+        transferred_to_extension: "1002",
+        transfer_warm: true,
+        transfer_attempts: [{ department: "support", style: "warm", outcome: "accepted", notes_due: true }],
+      }),
+      makeCallLog({
+        id: 103,
+        disposition: "completed",
+        transfer_attempts: [{ department: "sales_team", style: "warm", outcome: "declined", notes_due: false }],
+      }),
+      makeCallLog({
+        id: 104,
+        disposition: "transferred",
+        transferred_to_extension: "1003",
+        transfer_attempts: [{ department: "billing", style: "cold", outcome: "put_through", notes_due: false }],
+      }),
+      // From before transfers were recorded: as it always showed.
+      makeCallLog({ id: 105, disposition: "transferred", transferred_to_extension: "1001", transfer_warm: true }),
+    ]);
+    renderCallLogs();
+    const table = await screen.findByRole("table", { name: "5 calls" });
+    const outcomes = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[4]!.textContent);
+    expect(outcomes).toEqual([
+      "Message taken Support no answer",
+      "Transferred Put through to Support · accepted",
+      "Completed Sales team didn't take it",
+      "Transferred Put through to Billing",
+      "Transferred",
+    ]);
+  });
+
+  it("says a call's reason in the dashboard's words", async () => {
+    mockCallLogList([makeCallLog({ intent_detected: "billing_inquiry" })]);
+    renderCallLogs();
+    const table = await screen.findByRole("table", { name: "1 call" });
+    const [, first] = within(table).getAllByRole("row");
+    expect(within(first!).getByText("Billing question")).toBeInTheDocument();
+    expect(within(table).queryByText("Billing inquiry")).not.toBeInTheDocument();
   });
 
   it("marks a test call with a Test badge", async () => {
@@ -288,7 +342,7 @@ describe("CallLogsPage", () => {
     ]);
     renderCallLogs();
     expect(await screen.findByRole("link", { name: "<script>alert(1)</script>" })).toBeInTheDocument();
-    expect(screen.getByText('<img src="x" onerror="alert(1)"> · +971501234567')).toBeInTheDocument();
+    expect(screen.getByText('<img src="x" onerror="alert(1)"> · +971 50 123 4567')).toBeInTheDocument();
     expect(document.querySelector("script, img")).toBeNull();
   });
 });

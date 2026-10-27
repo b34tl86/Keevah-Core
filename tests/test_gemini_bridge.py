@@ -11,6 +11,7 @@ from websockets.http11 import Response
 
 from telephony.gemini_audio_bridge import (
     INTERRUPTED,
+    REPLY_DONE,
     GeminiLiveBridge,
     ToolCall,
     build_system_instruction,
@@ -112,6 +113,18 @@ async def test_model_audio_queued_and_interruptions_signalled():
     assert await bridge.recv_audio() == b"\x05\x00" * 10
     assert await bridge.recv_audio() is INTERRUPTED
     assert await bridge.recv_audio() == b"\x06\x00"
+    await bridge.close()
+
+
+@pytest.mark.parametrize("mark", [True, False])
+async def test_reply_ends_are_marked_only_when_asked(mark):
+    """mark_reply_ends (the colleague's leg): REPLY_DONE follows the last chunk of each reply, at generation_complete
+    or turn_complete. The caller's bridge never sees it."""
+    session = FakeSession([[audio_msg(b"\x05\x00"), content_msg(generation_complete=True),
+                            content_msg(turn_complete=True), audio_msg(b"\x06\x00")]])
+    bridge = await make_bridge(session, mark_reply_ends=mark)
+    received = [await bridge.recv_audio() for _ in range(4 if mark else 2)]
+    assert received == ([b"\x05\x00", REPLY_DONE, REPLY_DONE, b"\x06\x00"] if mark else [b"\x05\x00", b"\x06\x00"])
     await bridge.close()
 
 
@@ -689,6 +702,12 @@ def test_instruction_without_knowledge_is_unchanged():
     assert "search_knowledge" not in base
 
 
+def test_instruction_possessive_follows_the_rule():
+    prompt = build_system_instruction("P", "Bluebay Clinics", {}, press_zero=False, knowledge=True)
+    assert "Bluebay Clinics' products, services, prices, policies or opening times" in prompt
+    assert "Clinics's" not in prompt
+
+
 def test_instruction_mentions_sales_department_or_a_colleague():
     sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
                                      sales_department="Sales")
@@ -749,7 +768,7 @@ def test_instruction_unchanged_without_notice_args(args, kwargs, digest):
         assert build_system_instruction(*args, **kwargs, **neither) == before
 
 
-NOTICE = "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed."
+NOTICE = "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed."
 
 
 def test_instruction_after_the_recorded_notice_greets_briefly_without_repeating_it():

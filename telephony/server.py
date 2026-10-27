@@ -16,6 +16,7 @@ from pathlib import Path
 from backend.config import Settings, settings
 from backend.services.ami_service import AmiClient
 from telephony.backend_client import BackendClient
+from telephony.consult import ConsultContext, make_consult_bridge
 from telephony.gemini_audio_bridge import (
     GREETING_PROMPT,
     NOTICE_GREETING_PROMPT,
@@ -23,15 +24,12 @@ from telephony.gemini_audio_bridge import (
     build_system_instruction,
     build_tools,
     gemini_connector,
-    synthesize_announcement,
 )
 from telephony.hours import office_note, office_status
 from telephony.service import TelephonyService
 from telephony.summary import Generator, gemini_generator, summarize_call
 from telephony.warm_transfer import AsteriskTransferer
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
-LOG_DIR = PROJECT_DIR / "logs"
 log = logging.getLogger("telephony")
 
 
@@ -79,12 +77,13 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             hold_caller_until_first_turn=says_notice,
         )
 
-    async def synthesize(text: str, voice: str | None = None, model: str | None = None) -> bytes:
-        return await synthesize_announcement(connector, model or cfg.gemini_live_model, text, voice=voice)
+    def consult_bridge_factory(consult: ConsultContext) -> GeminiLiveBridge:
+        # A warm transfer's colleague leg: the organisation's voice and live model, the consult instruction and its one
+        # tool; never the persona, the AI notice or the knowledge base.
+        return make_consult_bridge(connector, cfg.gemini_live_model, consult)
 
     transferer = AsteriskTransferer(
         lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
-        synthesize, Path(cfg.whisper_sound_dir),
     )
     generators: dict[tuple[str, str | None], Generator] = {}  # one client per model pair, reused across calls
 
@@ -99,14 +98,16 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
-        dead_letter_dir=LOG_DIR / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
+        dead_letter_dir=Path(cfg.log_dir) / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
+        consult_bridge_factory=consult_bridge_factory,
     )
 
 
 def configure_logging() -> None:
-    LOG_DIR.mkdir(exist_ok=True)
+    log_dir = Path(settings.log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-    file_handler = RotatingFileHandler(LOG_DIR / "telephony.log", maxBytes=10_000_000, backupCount=5, encoding="utf-8")
+    file_handler = RotatingFileHandler(log_dir / "telephony.log", maxBytes=10_000_000, backupCount=5, encoding="utf-8")
     console = logging.StreamHandler(sys.stderr)
     for handler in (file_handler, console):
         handler.setFormatter(fmt)

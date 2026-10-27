@@ -1,12 +1,14 @@
 """Super-admin only: system health, version, application-wide security policy and backups."""
+import time
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from limits import parse
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
-from backend.middleware.rate_limit import limiter
+from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
 from backend.models import User
 from backend.services import (
     ai_models,
@@ -33,6 +35,7 @@ from backend.services.security_policy import (
 router = APIRouter(prefix="/api/system", tags=["system"])
 EXTERNAL_CHECK_LIMIT = "10/minute"  # they call outside services and use quota
 BACKUP_RUN_LIMIT = "1/10 minutes"  # for everyone together: each run copies the whole database
+_BACKUP_RUN = parse(BACKUP_RUN_LIMIT)
 
 
 @router.get("/status")
@@ -155,7 +158,6 @@ def read_backups(db: Session = Depends(get_db), _user: User = Depends(require_ro
 
 
 @router.post("/backups/run", status_code=202)
-@limiter.limit(BACKUP_RUN_LIMIT, key_func=lambda *_: "backup-run")
 def run_backup_now(
     request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
@@ -166,6 +168,10 @@ def run_backup_now(
                                  "then restart Keevah.")
     if backups.is_running():
         raise HTTPException(409, "A backup is running now.")
+    # Counted only now, once the request will start a backup: a refusal above never uses up the slot.
+    if limiter.enabled and not limiter.limiter.hit(_BACKUP_RUN, "backup-run"):
+        reset_at, _ = limiter.limiter.get_window_stats(_BACKUP_RUN, "backup-run")
+        raise HTTPException(429, LIMIT_EXCEEDED, headers={"Retry-After": str(max(1, int(reset_at - time.time()) + 1))})
     audit_service.record(db, "backup.run_requested", actor=user, request=request, tenant_id=None)
     db.commit()
     background.add_task(backups.requested_backup, user.id)

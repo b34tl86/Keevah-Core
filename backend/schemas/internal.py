@@ -8,6 +8,12 @@ from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
 LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "ending", "ended"]
 
 
+class DepartmentTransfer(BaseModel):
+    """What telephony needs to know about a department; never the notes address."""
+    transfer: Literal["cold", "warm"]
+    send_notes: Literal["always", "ask", "never"]
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -19,6 +25,7 @@ class TelephonyConfig(BaseModel):
     opening_hours: dict[str, list[list[str]]] | None = None
     ai_fallback_extension: str
     department_extensions: dict[str, str]
+    department_options: dict[str, DepartmentTransfer] = {}
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15

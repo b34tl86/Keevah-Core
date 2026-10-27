@@ -51,6 +51,27 @@ def test_free_text_search_matches_company_and_reference(admin_client, db, tenant
     assert admin_client.get("/api/call-logs?q=TCK-77").json()["total"] == 1
 
 
+def test_a_number_copied_from_the_screen_finds_the_call(admin_client, db, tenant):
+    make_call_log(db, tenant, caller_id="+971505550101", caller_name="Ali")
+    make_call_log(db, tenant, caller_id="0505550101", caller_name="Omar")
+    make_call_log(db, tenant, caller_id="+15550001111", caller_name="Zed")
+    for param in ("q", "caller_id"):
+        found = admin_client.get("/api/call-logs", params={param: "+971 50 555 0101"}).json()["items"]
+        assert [i["caller_name"] for i in found] == ["Ali"]
+        found = admin_client.get("/api/call-logs", params={param: "050-555-0101"}).json()["items"]
+        assert [i["caller_name"] for i in found] == ["Omar"]
+        found = admin_client.get("/api/call-logs", params={param: "(050) 555 0101"}).json()["items"]
+        assert [i["caller_name"] for i in found] == ["Omar"]
+
+
+def test_a_word_search_is_unchanged_by_the_number_tidying(admin_client, db, tenant):
+    make_call_log(db, tenant, caller_name="John Smith", reference_number="TCK-77")
+    make_call_log(db, tenant, caller_name="Mary Jones", reference_number="INV-1")
+    assert admin_client.get("/api/call-logs?q=john smith").json()["total"] == 1
+    assert admin_client.get("/api/call-logs?q=TCK-77").json()["total"] == 1
+    assert admin_client.get("/api/call-logs?q=1-1").json()["total"] == 0
+
+
 def test_search_wildcards_are_literal(admin_client, db, tenant):
     make_call_log(db, tenant, reference_number="100%")
     make_call_log(db, tenant, reference_number="1000")
@@ -85,6 +106,14 @@ def test_detail_includes_ordered_transcripts_and_summary(viewer_client, db, tena
     assert [t["text"] for t in body["transcripts"]] == ["First", "Second"]
     assert body["ai_summary"] == "Asked about an invoice."
     assert body["action_items"] == ["Email invoice copy"]
+
+
+def test_detail_includes_the_receptionist_name(viewer_client, db, tenant):
+    log = make_call_log(db, tenant)
+    assert viewer_client.get(f"/api/call-logs/{log.id}").json()["receptionist_name"] is None
+    tenant.receptionist_name = "Keeva"
+    db.commit()
+    assert viewer_client.get(f"/api/call-logs/{log.id}").json()["receptionist_name"] == "Keeva"
 
 
 def test_admin_cannot_read_other_tenant_log(admin_client, db):

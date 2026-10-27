@@ -1,8 +1,11 @@
 """Plain text out of uploaded PDF and Word files, one entry per page."""
+import posixpath
 import zipfile
 from io import BytesIO
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 import docx
 import pypdf
@@ -12,6 +15,11 @@ import pypdf
 DOCX_MAX_UNPACKED = 150 * 1024 * 1024  # everything, pictures included
 DOCX_MAX_UNPACKED_TEXT = 30 * 1024 * 1024  # everything outside word/media/
 DOCX_MAX_MEMBERS = 2_000
+PACKAGE_RELS = "_rels/.rels"
+PACKAGE_RELS_MAX = 1024 * 1024  # the package relationships are a few hundred bytes; never read more than this
+CONTENT_TYPES = "[Content_Types].xml"
+WORD_MAIN_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+OFFICE_DOCUMENT = "/officeDocument"  # the end of the relationship type that names the main document part
 
 
 class UnsupportedFile(ValueError):
@@ -40,16 +48,57 @@ def check_docx(data: bytes) -> list[zipfile.ZipInfo]:
     return members
 
 
+def main_part(data: bytes) -> str | None:
+    """The name of a Word file's main document part, found from the package relationships (_rels/.rels, the
+    officeDocument one), as Word does: it is word/document.xml in most files, but not all. None when the file names
+    none, one that isn't in the zip, or one that isn't a Word document (by [Content_Types].xml). Call after check_docx."""
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            names = set(archive.namelist())
+            info = archive.getinfo(PACKAGE_RELS)
+            if info.file_size > PACKAGE_RELS_MAX:
+                return None
+            root = ElementTree.fromstring(archive.read(info))
+            types_info = archive.getinfo(CONTENT_TYPES)
+            if types_info.file_size > PACKAGE_RELS_MAX * 4:
+                return None
+            types = ElementTree.fromstring(archive.read(types_info))
+    except (KeyError, zipfile.BadZipFile, ElementTree.ParseError, OSError, ValueError, EOFError):
+        return None
+    for rel in root:
+        if (rel.tag.rpartition("}")[2] != "Relationship" or rel.get("TargetMode") == "External"
+                or not (rel.get("Type") or "").endswith(OFFICE_DOCUMENT)):
+            continue
+        # A target is relative to the package root, or absolute from it.
+        target = posixpath.normpath(unquote(rel.get("Target") or "").lstrip("/"))
+        if target in names and _content_type(types, target) == WORD_MAIN_TYPE:
+            return target
+    return None
+
+
+def _content_type(types: ElementTree.Element, part: str) -> str | None:
+    """What [Content_Types].xml says `part` is: its Override, else the Default for its extension."""
+    default = None
+    for item in types:
+        kind = item.tag.rpartition("}")[2]
+        if kind == "Override" and (item.get("PartName") or "").lstrip("/") == part:
+            return item.get("ContentType")
+        if kind == "Default" and (item.get("Extension") or "").lower() == part.rpartition(".")[2].lower():
+            default = item.get("ContentType")
+    return default
+
+
 def check_upload(data: bytes, suffix: str) -> None:
     """Refuse an upload that isn't what its name says (UnreadableFile), or a Word file too large once unpacked
-    (TooLargeUnpacked): a PDF has %PDF- within its first 1,024 bytes; a Word file is a zip with word/document.xml."""
+    (TooLargeUnpacked): a PDF has %PDF- within its first 1,024 bytes; a Word file is a zip whose package relationships name a main document part that is in it."""
     if suffix == ".pdf":
         if b"%PDF-" not in data[:1024]:
             raise UnreadableFile("This isn't a PDF")
     elif suffix == ".docx":
         if not data.startswith(b"PK\x03\x04"):
             raise UnreadableFile("This isn't a Word file")
-        if "word/document.xml" not in {m.filename for m in check_docx(data)}:
+        check_docx(data)
+        if main_part(data) is None:
             raise UnreadableFile("This isn't a Word file")
     else:
         raise UnsupportedFile(f"Cannot read {suffix or 'this'} files; use PDF or Word (.docx)")

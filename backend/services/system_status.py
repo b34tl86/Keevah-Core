@@ -5,7 +5,6 @@ local Asterisk manager) run on the page only when a super-admin asks, because th
 the outage alerts also run them on a timer (backend/services/alerts/monitors.py).
 """
 import asyncio
-import os
 import shutil
 import time
 import tomllib
@@ -26,7 +25,7 @@ from backend.services.live_calls import registry
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 # Written by the telephony service when the backend can't take a call record (telephony/server.py).
-FAILED_INGEST_DIR = PROJECT_DIR / "logs" / "failed_ingest"
+FAILED_INGEST_DIR = Path(settings.log_dir) / "failed_ingest"
 LOW_DISK_BYTES = 1024**3
 PROBE_TIMEOUT = 2.0
 
@@ -88,6 +87,9 @@ def check_disk() -> Check:
 
 async def check_telephony() -> Check:
     """Ask the telephony service's FastAGI listener for its health answer (a real exchange, not a port scan)."""
+    if not settings.telephony_enabled:  # off on purpose: a known state, not a fault
+        return Check("telephony", "Telephony service", "not_configured",
+                     "Not started on this computer. Answering live calls needs Linux with Asterisk.")
     host, port = settings.fastagi_host, settings.fastagi_port
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), PROBE_TIMEOUT)
@@ -116,17 +118,6 @@ def check_failed_ingest() -> Check:
     count = f"{len(files)} call record{'s' if len(files) != 1 else ''}"
     return Check("failed_ingest", "Unsaved call records", "warning",
                  f"{count} waiting, oldest {hours:.0f} h; run python -m scripts.replay_failed_ingest")
-
-
-def check_whisper_dir() -> Check:
-    path = Path(settings.whisper_sound_dir)
-    if path.is_dir():
-        ok = os.access(path, os.W_OK)
-        return Check("whisper_dir", "Transfer announcements folder", "ok" if ok else "error",
-                     "Writable" if ok else "Not writable: agents will hear a beep instead of the announcement")
-    parent_ok = os.access(path.parent, os.W_OK) if path.parent.is_dir() else False
-    return Check("whisper_dir", "Transfer announcements folder", "ok" if parent_ok else "warning",
-                 "Will be created on the first transfer" if parent_ok else "Missing, and its parent folder isn't writable")
 
 
 # The end reason the telephony service records when it couldn't connect to Gemini at all.
@@ -226,7 +217,7 @@ def check_live_calls() -> Check:
 
 
 async def local_checks(db: Session) -> list[Check]:
-    return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(), check_whisper_dir(),
+    return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
             check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db)]
 
 
@@ -234,6 +225,9 @@ async def check_gemini(chosen: "AiModels") -> list[Check]:
     """Confirm the API key works and the chosen models exist (models.get; no audio session is opened)."""
     from google import genai
 
+    if not settings.gemini_api_key.strip():
+        return [Check("gemini_api_key", "Gemini API key", "not_configured",
+                      "GEMINI_API_KEY isn't set; the dashboard works, but calls can't be answered")]
     client = genai.Client(api_key=settings.gemini_api_key)
     results = []
     models = [("gemini_live_model", "Live voice model", chosen.live_model),

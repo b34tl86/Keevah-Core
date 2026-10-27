@@ -33,7 +33,7 @@ from tests.test_service import CONFIG, ENV, FAST, Backend, no_summary
 H = {"X-CSRF-Token": "test-csrf-token"}
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
 PCM_24K = b"\x10\x00" * 4800  # 0.2 s at 24 kHz, 16-bit mono
-DEFAULT_TEST_CORP = "Hello, you're through to Test Corp's AI assistant. This call is transcribed."
+DEFAULT_TEST_CORP = "Hello, you're through to the AI assistant at Test Corp. This call is transcribed."
 PLACEHOLDER_ERROR = "Only {receptionist_name} and {organisation} can be filled in."
 LENGTH_ERROR = "The notice can be up to 240 characters."
 AI_ERROR = "The notice must say the caller is speaking with an AI."
@@ -73,15 +73,27 @@ def notice_route(tenant) -> str:
 
 
 def test_default_wording_with_and_without_name():
-    assert ai_notice.DEFAULT == ("Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. "
+    assert ai_notice.DEFAULT == ("Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. "
                                  "This call is transcribed.")
-    assert ai_notice.DEFAULT_NO_NAME == "Hello, you're through to {organisation}'s AI assistant. This call is transcribed."
+    assert ai_notice.DEFAULT_NO_NAME == "Hello, you're through to the AI assistant at {organisation}. This call is transcribed."
     assert ai_notice.render(org(receptionist_name="Sarah")) == (
-        "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed.")
+        "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed.")
+    assert ai_notice.fill(ai_notice.DEFAULT, "Harbourline Logistics", "Keeva") == (
+        "Hello, you're through to Keeva, the AI assistant at Harbourline Logistics. This call is transcribed.")
     for no_name in (None, "", "   "):
         assert ai_notice.render(org(receptionist_name=no_name)) == (
-            "Hello, you're through to Acme's AI assistant. This call is transcribed.")
+            "Hello, you're through to the AI assistant at Acme. This call is transcribed.")
     assert ai_notice.render(org(ai_notice_template=GOOD)) == "You're through to Acme's AI receptionist. Calls are recorded."
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+def test_saved_wording_possessive_follows_the_rule(apostrophe):
+    saved = "{organisation}" + apostrophe + "s AI assistant. This call is recorded."
+    assert ai_notice.fill(saved, "Harbourline Logistics", None).startswith("Harbourline Logistics' AI assistant")
+    assert ai_notice.fill(saved, "Acme", None).startswith("Acme's AI assistant")
+    assert ai_notice.fill(saved, "BLISS ", None).startswith("BLISS' AI assistant")
+    assert ai_notice.render(org(name="Harbourline Logistics", ai_notice_template=saved)).startswith(
+        "Harbourline Logistics' AI assistant")
 
 
 def test_template_requires_ai_and_transcription():
@@ -114,21 +126,21 @@ def test_unknown_placeholder_refused(wording, admin_client, db, tenant):
     assert db.get(Tenant, tenant.id).ai_notice_template is None
     # A broken wording that reached the database another way never breaks a call: the default is said.
     assert ai_notice.render(org(ai_notice_template=template)) == (
-        "Hello, you're through to Acme's AI assistant. This call is transcribed.")
+        "Hello, you're through to the AI assistant at Acme. This call is transcribed.")
 
 
 def test_names_are_filled_in_as_plain_text():
     """Braces in an organisation's or receptionist's name are words, never more placeholders or format fields."""
     tricky = org(name="Acme {receptionist_name} {0} {organisation.__class__}", receptionist_name="Sarah")
-    assert ai_notice.render(tricky) == ("Hello, you're through to Sarah, Acme {receptionist_name} {0} "
-                                        "{organisation.__class__}'s AI assistant. This call is transcribed.")
+    assert ai_notice.render(tricky) == ("Hello, you're through to Sarah, the AI assistant at Acme {receptionist_name} "
+                                        "{0} {organisation.__class__}. This call is transcribed.")
     assert ai_notice.render(org(name="Back\\1slash \\g<0>")) == (
-        "Hello, you're through to Back\\1slash \\g<0>'s AI assistant. This call is transcribed.")
+        "Hello, you're through to the AI assistant at Back\\1slash \\g<0>. This call is transcribed.")
     # Only the two placeholders are ever filled in: anything else in braces stays as it is, and nothing is looked up.
     assert ai_notice.fill("{organisation} {0} {} {organisation.__class__} {{organisation}} {receptionist_name:>9}",
                           "Acme", "Sarah") == "Acme {0} {} {organisation.__class__} {Acme} {receptionist_name:>9}"
     # The notice is always spoken (and put in the AI's instructions) as one line.
-    assert ai_notice.render(org(name="Acme\nLtd")) == "Hello, you're through to Acme Ltd's AI assistant. This call is transcribed."
+    assert ai_notice.render(org(name="Acme\nLtd")) == "Hello, you're through to the AI assistant at Acme Ltd. This call is transcribed."
 
 
 def test_rendered_length_checked_at_save(admin_client, super_admin_client, db, tenant):
@@ -157,7 +169,7 @@ def test_rendered_length_checked_at_save(admin_client, super_admin_client, db, t
     assert super_admin_client.put(f"/api/tenants/{tenant.id}", json={"name": "L" * 200}, headers=H).status_code == 200
     db.expire_all()
     assert ai_notice.render(db.get(Tenant, tenant.id)) == (
-        f"Hello, you're through to {'L' * 200}'s AI assistant. This call is transcribed.")
+        f"Hello, you're through to the AI assistant at {'L' * 200}. This call is transcribed.")
 
 
 def test_template_with_name_but_no_name_falls_back_to_default(admin_client, db, tenant):
@@ -171,6 +183,22 @@ def test_template_with_name_but_no_name_falls_back_to_default(admin_client, db, 
 
 
 # ------------------------------------------------------------------ the recording
+
+
+def test_first_call_after_the_wording_change_still_opens_with_the_notice(tmp_path, monkeypatch):
+    """The v1.0.0 default was recorded under its own key. The new default has another key with no recording yet,
+    so the telephony service finds nothing to play and the AI says the notice (the not-yet-recorded path)."""
+    from telephony import notice as telephony_notice
+
+    monkeypatch.setattr(settings, "ai_notice_dir", str(tmp_path))
+    model = live_model()
+    old_key = ai_notice.key("Hello, you're through to Acme's AI assistant. This call is transcribed.", "Aoede", model)
+    (tmp_path / f"{old_key}.pcm").write_bytes(PCM_24K)
+    new = ai_notice.for_tenant(org(), model)
+    assert new.key != old_key
+    assert not ai_notice.audio_ready(new.key)
+    assert telephony_notice.load(new.key, tmp_path) is None
+    assert new.text  # the config still carries the text, which the AI then says word for word
 
 
 def test_key_changes_with_text_voice_model(tmp_path, monkeypatch):
@@ -261,12 +289,12 @@ def test_rerender_on_change(admin_client, super_admin_client, db, tenant, synth)
     assert synth[-1] == ("You're through to Test Corp's AI receptionist. Calls are recorded.", "Aoede", model)
     assert ready()
     admin_client.put(url, json={"ai_notice_template": None, "receptionist_name": "Sarah"}, headers=H)
-    assert synth[-1] == ("Hello, you're through to Sarah, Test Corp's AI assistant. This call is transcribed.",
+    assert synth[-1] == ("Hello, you're through to Sarah, the AI assistant at Test Corp. This call is transcribed.",
                          "Aoede", model)
     admin_client.put(url, json={"ai_voice": "Kore"}, headers=H)
     assert synth[-1][1:] == ("Kore", model) and ready()
     super_admin_client.put(url, json={"name": "Globex"}, headers=H)
-    assert synth[-1][0] == "Hello, you're through to Sarah, Globex's AI assistant. This call is transcribed."
+    assert synth[-1][0] == "Hello, you're through to Sarah, the AI assistant at Globex. This call is transcribed."
     assert ready()
 
     count = len(synth)
@@ -282,8 +310,8 @@ def test_rerender_on_change(admin_client, super_admin_client, db, tenant, synth)
     assert super_admin_client.put("/api/system/ai-models", json=models, headers=H).status_code == 200
     redone = synth[count:]
     assert sorted(t for t, _, m in redone if m == "gemini-9.9-live") == sorted([
-        "Hello, you're through to Sarah, Globex's AI assistant. This call is transcribed.",
-        "Hello, you're through to Initech's AI assistant. This call is transcribed."])
+        "Hello, you're through to Sarah, the AI assistant at Globex. This call is transcribed.",
+        "Hello, you're through to the AI assistant at Initech. This call is transcribed."])
     assert not any("Gone Ltd" in t for t, _, _ in synth)
     assert other.id and ready()
 
@@ -291,7 +319,7 @@ def test_rerender_on_change(admin_client, super_admin_client, db, tenant, synth)
     from tests.test_tenants_router import NEW_TENANT
 
     assert super_admin_client.post("/api/tenants", json=NEW_TENANT, headers=H).status_code == 201
-    assert synth[-1] == ("Hello, you're through to New Corp's AI assistant. This call is transcribed.", "Aoede",
+    assert synth[-1] == ("Hello, you're through to the AI assistant at New Corp. This call is transcribed.", "Aoede",
                          "gemini-9.9-live")
 
 
@@ -307,8 +335,8 @@ async def test_every_active_organisation_is_recorded_at_start_up(engine, synth, 
     assert job.name == "ai_notice" and job.every == timedelta(hours=1)  # at start-up, then hourly retries
     await job.run()
     assert sorted(t for t, _, _ in synth) == [
-        "Hello, you're through to Acme's AI assistant. This call is transcribed.",
-        "Hello, you're through to Globex's AI assistant. This call is transcribed."]
+        "Hello, you're through to the AI assistant at Acme. This call is transcribed.",
+        "Hello, you're through to the AI assistant at Globex. This call is transcribed."]
     await job.run()
     assert len(synth) == 2  # already recorded: nothing to do
 
@@ -348,7 +376,7 @@ async def test_old_recordings_are_tidied_up(engine, synth, monkeypatch):
     names = {p.name for p in folder.iterdir()}
     assert stale.name not in names and stray.name not in names
     assert {fresh.name, unrelated.name} <= names
-    current = ai_notice.key("Hello, you're through to Acme's AI assistant. This call is transcribed.", "Aoede",
+    current = ai_notice.key("Hello, you're through to the AI assistant at Acme. This call is transcribed.", "Aoede",
                             live_model())
     assert f"{current}.pcm" in names
     old = time.time() - 48 * 3600
@@ -421,7 +449,7 @@ def test_the_route_says_why_a_saved_wording_falls_back(admin_client, super_admin
     super_admin_client.put(f"/api/tenants/{tenant.id}", json={"name": "L" * 200}, headers=H)  # now it doesn't fit
     body = admin_client.get(notice_route(tenant)).json()
     assert body["problem"] == LENGTH_ERROR and body["is_default"] is False
-    assert body["text"] == f"Hello, you're through to {'L' * 200}'s AI assistant. This call is transcribed."
+    assert body["text"] == f"Hello, you're through to the AI assistant at {'L' * 200}. This call is transcribed."
     admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": None}, headers=H)
     assert admin_client.get(notice_route(tenant)).json()["problem"] is None  # the default always works
 
@@ -517,7 +545,7 @@ def test_health_warns_when_notice_audio_missing(super_admin_client, db, tenant, 
     check = system_status.check_ai_notice(db)
     assert "Test Corp" not in check.detail and "AI notice audio missing for Globex" in check.detail
 
-    asyncio.run(ai_notice.ensure_audio("Hello, you're through to Globex's AI assistant. This call is transcribed.",
+    asyncio.run(ai_notice.ensure_audio("Hello, you're through to the AI assistant at Globex. This call is transcribed.",
                                        "Aoede", live_model()))
     status = super_admin_client.get("/api/system/status").json()
     (shown,) = [c for c in status["checks"] if c["name"] == "ai_notice"]
@@ -613,7 +641,7 @@ async def _one_call(service: TelephonyService) -> list[tuple[int, bytes]]:
     return frames
 
 
-NOTICE_CONFIG = {**CONFIG, "ai_notice_text": "Hello, you're through to Acme's AI assistant. This call is transcribed."}
+NOTICE_CONFIG = {**CONFIG, "ai_notice_text": "Hello, you're through to the AI assistant at Acme. This call is transcribed."}
 
 
 async def test_the_recording_opens_the_call(tmp_path):
@@ -660,3 +688,36 @@ async def test_missing_recording_falls_back_and_warns(tmp_path, caplog):
     assert "Your first words must be exactly the notice" in told and NOTICE_CONFIG["ai_notice_text"] in told
     played = build_service().bridge_factory({**config, "notice_played": True}).system_instruction
     assert "just heard a recorded notice" in played and NOTICE_CONFIG["ai_notice_text"] not in played
+
+
+def test_possessive_is_filled_in_one_pass_so_a_braced_name_stays_plain_text():
+    saved = "{organisation}'s AI assistant, {receptionist_name} speaking. This call is recorded."
+    assert ai_notice.fill(saved, "Acme {receptionist_name}", "Sarah") == (
+        "Acme {receptionist_name}'s AI assistant, Sarah speaking. This call is recorded.")
+    assert ai_notice.fill("{organisation}'s AI. Recorded.", "{organisation}", None) == "{organisation}'s AI. Recorded."
+
+
+def test_uppercase_possessive_s_in_a_saved_wording():
+    saved = "{organisation}'S AI assistant. This call is recorded."
+    assert ai_notice.fill(saved, "Harbourline Logistics", None).startswith("Harbourline Logistics' AI assistant")
+    assert ai_notice.fill(saved, "Acme", None).startswith("Acme's AI assistant")
+
+
+def test_receptionist_name_takes_the_possessive_rule_too():
+    saved = "You're through to {receptionist_name}'s desk, an AI service. Calls are recorded."
+    assert ai_notice.fill(saved, "Acme", "James").startswith("You're through to James' desk")
+    assert ai_notice.fill(saved, "Acme", "Sarah").startswith("You're through to Sarah's desk")
+    assert ai_notice.fill(saved, "Acme", "Lloyd's").startswith("You're through to Lloyd's desk")
+
+
+@pytest.mark.parametrize("apostrophe", ["‘", "ʼ", "´", "`"])
+def test_lookalike_apostrophes_in_a_saved_wording_take_the_rule(apostrophe):
+    org_saved = "{organisation}" + apostrophe + "s AI assistant. This call is recorded."
+    assert ai_notice.fill(org_saved, "Harbourline Logistics", None).startswith("Harbourline Logistics' AI assistant")
+    name_saved = "{receptionist_name}" + apostrophe + "s AI desk. This call is recorded."
+    assert ai_notice.fill(name_saved, "Acme", "James").startswith("James' AI desk")
+
+
+def test_an_organisation_already_ending_in_apostrophe_s_is_not_given_another():
+    saved = "{organisation}'s AI assistant. This call is recorded."
+    assert ai_notice.fill(saved, "Lloyd's", None).startswith("Lloyd's AI assistant")

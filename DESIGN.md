@@ -316,6 +316,12 @@ Restrained and compact.
 - **Focus:** border turns to the ring colour with a 3px ring at 50%.
 - **Error / Disabled:** Destructive Red border and a 20% red ring; disabled at 50% opacity.
 
+### Segmented choice
+- **Use:** two to three exclusive options on a settings row (Transfer: Cold · Warm; Send notes: Always · Ask the colleague · Never). Native radios in a fieldset with a legend, so it is one tab stop and arrow keys move the choice.
+- **Style:** one bordered, rounded strip; the chosen segment is filled in the primary colour with semibold text, the others muted with a hover wash. Disabled at 50% opacity; an error draws a Destructive Red border and ring, with the message under it.
+- **Size:** each segment is a 44px target on phones, about 30px from 640px.
+- **Focus:** the ring sits on the label (the radio itself is visually hidden), drawn inside the segment in its own text colour so it shows on the chosen segment too.
+
 ### Navigation
 - **Sidebar:** the charcoal sign panel. Group labels in the Label style in Sign-Panel Muted. Items are 14px text with a 16px icon, 8px padding, 4.8px radius; hover fills Sign-Panel Active. The active item fills Sign-Panel Active, goes semibold white and carries the 3px yellow location bar on its left edge. Collapses to icons; on phones it opens as a sheet.
 - **Settings rail:** the same grammar on the ground: grouped items in Quiet Ink, the active item on a white fill, semibold, with the same yellow location bar. The long reception form adds its section links under the active item, indented behind a hairline.
@@ -334,6 +340,8 @@ The one place figures stand alone.
 
 **Header status.** Beside the title sits the status pill, the tone pill's one link variant: 24px tall, 10px side padding, a 6px dot and a plain phrase. It reads "Calls are being answered" in green, "2 things to look at" in amber, or "Calls aren't being answered" in red. It is underlined on hover and leads to the server status panel at the foot of the page. The page description ends "· updated N s ago".
 
+**Header controls.** The quick dates, Dates, and the page's action (Settings, or New organisation on the group). On phones they take two rows: the quick dates across the width, then Dates beside the action, each 44px tall; a long range shortens in the button, the description says it in full. From 640px they sit in one row at 32px. The status pill and the back link keep their size but reach 44px to tap.
+
 **Alert strip.** While the telephony service is down, the alert strip sits above the header:
 - Failure Red text on its wash, with a hairline at 30% red;
 - the dot, then "Calls aren't being answered." in semibold;
@@ -345,14 +353,14 @@ Client staff read the state only, never an address or a port. The super admin al
 - a Body label in Quiet Ink;
 - the figure at 1.75rem semibold tabular;
 - an optional Caption note;
-- a change line in Caption ("↑ 18% on the 24 days before", "↓ 5% on yesterday by this time");
+- a change line in Caption ("↑ 18% on the 24 days before", "↓ 5% on yesterday by this time"). When the earlier figure is under 10 in the tile's unit (calls, minutes, seconds), or an average rests on fewer than 10 calls, it gives the plain difference instead ("↑ 32 calls on yesterday by this time"), never a percentage of next to nothing; no change reads "Same as …";
 - a sparkline: a 96 by 28 line in Quiet Ink at 1.5px, scaled from zero, its latest point an ink dot. It has one point per chart bucket, so it is drawn from the same numbers as the chart, and today's line stops at the current hour.
 
-The change line is text, never a green or red badge, and is left out when there was nothing to compare with. Who is on the line now is not a tile: it leads the Live calls card ("3 on the line now · 1 wrapping up").
+The change line is text, never a green or red badge. Average call leaves it out when either side had no calls, since an average of nothing is no figure. Who is on the line now is not a tile: it leads the Live calls card ("3 on the line now · 1 wrapping up").
 
 **Charts** are hand-drawn SVG on a hairline card:
 - stacked bars, one series per organisation in the fixed order `--series-1` to `--series-7` (by organisation id, so an organisation keeps its colour), the smallest beyond seven folding into "Other" (`--series-8`);
-- a recessive grid and axis in Hairline Grey and Quiet Ink;
+- a recessive grid and axis in Hairline Grey and Quiet Ink; the axis counts in whole numbers at an even 1, 2 or 5 step (0, 10, 20 … 50), three to six ticks, never 0, 13, 25;
 - a tooltip on hover and focus, and "Show as a table" for the same numbers;
 - for two or more series, a legend whose entries are buttons (28px hairline pills) that hide and show an organisation. A hidden one keeps its place with a hollow swatch and its name struck through. The others keep their colours, and the table still lists everyone.
 
@@ -374,7 +382,7 @@ The series colours are validated for colour-blind separation in both themes; the
 - a number sorts most first on its first press, and the next press flips it;
 - the note under the heading says the order ("sorted by calls, most first").
 
-After hours shows "—" for an organisation with no opening hours, never a misleading 0. When the table is squeezed, two-word labels break onto two lines inside the 40px strip.
+After hours shows "—" for an organisation with no opening hours, never a misleading 0. Last call carries its zone as Local time does ("18:11 GST"); a call on an earlier day is its date. When the table is squeezed, two-word labels break onto two lines inside the 40px strip.
 
 **Messages to return** (one organisation) is a list on a hairline card. Each row shows:
 - the caller, as a link to the call;
@@ -426,6 +434,8 @@ The board's one motion. When a value on the board changes (a clock minute, a sta
 - **Do** let a changed value roll in place (240ms, exponential ease-out) and keep everything else still.
 - **Do** keep every text/background pair at WCAG 2.2 AA in both themes and run the contrast test after any colour change.
 - **Do** collapse board rows into stacked items below 768px so nothing scrolls sideways at 390px.
+- **Do** write a phone number grouped as it is said ("+971 50 555 0101", "04 555 0101") and keep it on one line; show an extension, another country's number or a callback in words exactly as given.
+- **Do** name a call's reason with the one label list (`lib/callReasons.ts`) wherever it appears, and make a name possessive with `possessive()`: "Harbourline Logistics'", never "Logistics's".
 
 ### Don't:
 - **Don't** build the admin-template pattern of a row of stat tiles over a card grid anywhere but the dashboard; elsewhere figures go in a sentence or on the board row. The dashboard's one row of headline tiles is the exception, built as in Dashboard above.

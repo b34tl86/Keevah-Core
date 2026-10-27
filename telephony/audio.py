@@ -122,3 +122,27 @@ def resample_8k_to_16k(pcm: bytes) -> bytes:
 
 def resample_24k_to_8k(pcm: bytes) -> bytes:
     return Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE).convert(pcm)
+
+
+HOLD_TONE_HZ = 523.25  # C5: clear on a phone line, and unlike the 440 + 480 Hz of ringback
+HOLD_PULSE_SECONDS = 0.5
+HOLD_FADE_SECONDS = 0.1  # raised-cosine fade in and out: a soft swell, never a click or a beep
+HOLD_CYCLE_SECONDS = 3.0
+HOLD_PEAK = 0.07  # of full scale: about -23 dBFS at its peak, well below speech
+
+
+@functools.cache
+def hold_tone_pcm() -> bytes:
+    """One cycle of the hold tone the caller hears while Keeva checks with a colleague, at 8 kHz: a soft 0.5 s pulse
+    every 3 s. Generated, not a recording, and plain on purpose: a gentle sign the line is still open, not music.
+    Whole 20 ms frames long, so it loops without a seam."""
+    pulse, total = int(HOLD_PULSE_SECONDS * ASTERISK_RATE), int(HOLD_CYCLE_SECONDS * ASTERISK_RATE)
+    n = np.arange(pulse)
+    fade = int(HOLD_FADE_SECONDS * ASTERISK_RATE)
+    envelope = np.ones(pulse)
+    ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(fade) / fade)
+    envelope[:fade], envelope[-fade:] = ramp, ramp[::-1]
+    tone = HOLD_PEAK * 32767 * envelope * np.sin(2 * np.pi * HOLD_TONE_HZ * n / ASTERISK_RATE)
+    pcm = np.zeros(total)
+    pcm[:pulse] = tone
+    return np.rint(pcm).astype("<i2").tobytes()
