@@ -58,6 +58,8 @@ telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call sessio
 asterisk/         extensions.conf / pjsip.conf / manager.conf examples
 scripts/          seed_db.py, replay_failed_ingest.py, backup_now.py, restore_backup.py, reset_two_step.py,
                   mic_call.py (test call from a headset), run.sh, run.ps1
+packaging/        the keevah launcher, the PyInstaller spec and the package smoke test (see Releases and packages)
+.github/          CI checks, the release workflow, pull request and issue templates, CODEOWNERS
 tests/            pytest suite (backend + telephony); frontend tests live next to the code in frontend/src
 docs/             admin-and-settings.md (what administrators can configure); superpowers/ (design spec and plan)
 ```
@@ -71,6 +73,33 @@ docs/             admin-and-settings.md (what administrators can configure); sup
 - **Node.js 20.19 or newer** (with npm) to build the dashboard. It's needed at build time only; nothing runs on Node in production.
 
 The dashboard and API run on Windows, macOS or Linux. Asterisk, and therefore live calls, needs Linux.
+
+---
+
+## Releases and packages
+
+Each release on GitHub carries a package for each system, built from its version tag by
+`.github/workflows/release.yml` and checked on that system before it is published:
+
+| File | For |
+|---|---|
+| `keevah-<version>-windows.zip` | Windows 10 or 11, x64 |
+| `keevah-<version>-macos.zip` | macOS on Apple silicon |
+| `keevah-<version>-linux.zip` | Linux on x64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) |
+
+`SHA256SUMS.txt` holds their checksums. The packages are a **Preview**: the dashboard and the backend run on all three
+systems; live calls need Linux, with Asterisk on the same machine. They need no Python or Node.js.
+
+Unzip one and run `keevah` (`keevah.exe` on Windows) from its `keevah` folder, in a terminal. The first run asks for a
+Gemini API key (it can stay empty for now; calls need it) and for the first super admin's email address, name and
+password, then opens the dashboard on `http://127.0.0.1:8000`. Settings, keys and data are kept in a data folder of
+the user's own: `%LOCALAPPDATA%\Keevah` on Windows, `~/Library/Application Support/Keevah` on macOS, and
+`$XDG_DATA_HOME/keevah` or `~/.local/share/keevah` on Linux. `keevah --help` lists the options (`--port`,
+`--data-dir`, `--no-browser`, `--telephony`), and `keevah setup` changes the Gemini key. The packages aren't signed
+yet, so Windows and macOS warn before the first start. Each one includes `THIRD-PARTY-NOTICES.txt`, the licences of
+the open-source software inside it.
+
+How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
 ---
 
@@ -215,6 +244,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `PUBLIC_BASE_URL` | The address people open the dashboard on, such as `https://app.keevah.ae`. Links in emails and alerts ("View in Keevah", invites) are built from it. Empty (the default) means no links, and invites by email aren't offered. |
 | `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
 | `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
+| `LOG_DIR` | The telephony service's log (`telephony.log`) and the call records it couldn't deliver to the backend (`failed_ingest/`; see `scripts/replay_failed_ingest.py`). Default `logs`; a relative path is from the Keevah folder. The packaged app sets it inside its data folder. |
 | `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. A relative path is from the Keevah folder. Empty (the default) means no backups. |
 | `BACKUP_AGE_RECIPIENT` | The age **public** key (`age1…`) backups are encrypted to. Make the key pair off the server with `age-keygen`; the private key never goes in `.env`. Backups need this and `BACKUP_DIR`. |
 | `BACKUP_KEEP` | How many archives to keep in `BACKUP_DIR`: a count, not days (default 14). After each successful backup, older `keevah-backup-*.tar.gz.age` files beyond that count are deleted, nothing else; a failed run deletes nothing. |

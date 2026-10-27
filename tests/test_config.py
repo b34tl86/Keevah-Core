@@ -181,3 +181,20 @@ def test_lock_file_and_backup_folder_are_anchored_at_the_project_folder(monkeypa
     assert elsewhere.scheduler_lock_file == str(tmp_path / "s.lock")
     assert elsewhere.backup_dir == str(tmp_path / "nas")
     assert config.Settings(_env_file=None, backup_dir="  ").backup_dir == ""
+
+
+def test_the_log_folder_is_anchored_at_the_project_folder(monkeypatch, tmp_path):
+    """LOG_DIR holds the telephony log and the call records it couldn't deliver. The packaged app points it into its
+    data folder, since its Keevah folder is the read-only bundle; a relative path is from the Keevah folder."""
+    from pathlib import Path
+
+    from backend import config
+
+    _set_env(monkeypatch)
+    monkeypatch.delenv("LOG_DIR", raising=False)
+    root = Path(config.__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+
+    assert config.Settings(_env_file=None).log_dir == str(root / "logs")
+    assert config.Settings(_env_file=None, log_dir="var/log").log_dir == str(root / "var" / "log")
+    assert config.Settings(_env_file=None, log_dir=str(tmp_path / "logs")).log_dir == str(tmp_path / "logs")

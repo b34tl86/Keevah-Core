@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Packages for Windows, macOS and Linux (Preview).** Each release carries `keevah-<version>-windows.zip`,
+  `keevah-<version>-macos.zip` (Apple silicon) and `keevah-<version>-linux.zip` (x64), with `SHA256SUMS.txt`. They
+  need no Python or Node.js. Live calls still need Linux with Asterisk.
+- **The `keevah` launcher** in each package. The first run makes a data folder of the user's own (`keevah.env` with
+  new keys, readable only by its owner, and the database), asks for the Gemini API key, which can stay empty, and
+  for the first super admin; the password is never written down. Every run then starts the backend (and the
+  telephony service on Linux), waits for the dashboard and opens it. Ctrl+C stops everything; if one part stops, so
+  does the rest. `keevah setup` changes the Gemini key; `keevah --help` lists `--port`, `--data-dir`,
+  `--no-browser`, `--telephony` and `--no-input`.
+- `THIRD-PARTY-NOTICES.txt` in each package: the open-source software inside it, with the licence texts.
+- `LOG_DIR`: where the telephony service writes its log and the call records it couldn't deliver (default `logs`,
+  from the Keevah folder, as before).
+- Checks on every pull request and push (backend tests; the dashboard's tests, type check, lint and build), and a
+  release workflow that builds, smoke-tests and publishes the packages from a version tag and mirrors the release
+  to the public showcase. `CONTRIBUTING.md` has the release steps.
+
 ### Fixed
 
 - **Names ending in "s" no longer sound wrong.** An organisation called "Inkas Armored Vehicles" is now "Inkas Armored Vehicles'", not "Inkas Armored Vehicles's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts. It applies to `{receptionist_name}'s` too ("James'"), accepts the lookalike apostrophes (‘ ʼ ´ `) in a saved wording, and leaves a name that already ends in "'s" ("Lloyd's") as it is. The notice's character counter follows the same rule.
@@ -22,6 +39,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The transcript names the receptionist** ("Keeva · 0:00"), or says "Receptionist" when the organisation hasn't named one, instead of "AI receptionist".
 - **The By organisation table gives the last call's time zone** ("18:11 GST"), as its Local time column does, so it can't be mistaken for the UTC used elsewhere for super admins.
 - **The dashboard header fits a phone:** the date controls and Settings or New organisation take two rows at most, with 44 px tap targets (a page's back link reaches upwards, not into the title), and the group dashboard no longer scrolls sideways at 390 px.
+- The backend starts on Windows again: the timed jobs' lock used a Unix-only module, so it couldn't be imported
+  there. On Windows the lock file is now locked with the Windows equivalent.
+- Without a Gemini API key, the telephony service starts, and calls go straight to the fallback extension; before,
+  it stopped at start-up. The timed Gemini check no longer fails with an error in the log every five minutes, and
+  **Check Gemini** on the System page says the key isn't set.
+- Telephony switched off on purpose (the Mac and Windows packages) is no longer reported as an outage: new setting
+  `TELEPHONY_ENABLED` (default `true`); when `false`, the System page and the dashboard say live calls are off on
+  this computer, and no incident or alert email is opened.
+- Signing in works in the packages over plain `http://127.0.0.1`: new setting `COOKIE_SECURE` (default: follow
+  `ENVIRONMENT`, as before). A package's first-run `keevah.env` sets it to `false`, because Safari may refuse
+  Secure cookies on plain http; set it to `true` if you put Keevah behind HTTPS.
 
 ## [1.0.0] - 2026-10-26
 

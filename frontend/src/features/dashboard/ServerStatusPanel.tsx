@@ -6,7 +6,7 @@ import { useNow } from "@/hooks/use-now";
 import { parseUtc, pluralize } from "@/lib/format";
 import type { StatusItem, StatusPanel } from "./api";
 import { ago } from "./figures";
-import { checksToLookAt, failingTelephony, issuesFrom, type CheckLike } from "./issues";
+import { checksToLookAt, failingTelephony, issuesFrom, telephonyOff, type CheckLike } from "./issues";
 
 const STATES: Record<StatusItem["status"], { word: string; dot: string }> = {
   ok: { word: "Working", dot: "bg-tone-success-fg" },
@@ -22,11 +22,12 @@ const STATES: Record<StatusItem["status"], { word: string; dot: string }> = {
 export function ServerStatusPanel({ panel, board, detailed }: { panel: StatusPanel; board?: BoardRow[]; detailed: boolean }) {
   const now = useNow();
   const answering = !failingTelephony(panel.items);
+  const off = telephonyOff(panel.items);
   const trouble = checksToLookAt(panel.items);
   const checkedAt = parseUtc(panel.checked_at);
   const seconds = checkedAt ? Math.max(0, Math.round((now - checkedAt.getTime()) / 1000)) : null;
   const overall = [
-    answering ? "Calls are being answered" : "Calls aren't being answered",
+    !answering ? "Calls aren't being answered" : off ? "Live calls are off on this computer" : "Calls are being answered",
     trouble ? pluralize(trouble, "thing to look at", "things to look at") : null,
     seconds !== null ? `checked ${ago(seconds)}` : null,
   ].filter(Boolean).join(" · ");
@@ -38,7 +39,7 @@ export function ServerStatusPanel({ panel, board, detailed }: { panel: StatusPan
         <h2 id="server-status-title" className="text-base font-semibold">
           Server status
         </h2>
-        <p className={cn("text-sm", answering ? "text-tone-success-fg" : "text-tone-danger-fg")}>{overall}</p>
+        <p className={cn("text-sm", !answering ? "text-tone-danger-fg" : off ? "text-muted-foreground" : "text-tone-success-fg")}>{overall}</p>
         {detailed && (
           <Link to="/system" className="ml-auto inline-flex items-center gap-1 text-sm font-medium">
             Open System health

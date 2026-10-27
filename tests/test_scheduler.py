@@ -333,3 +333,37 @@ def test_unopenable_lock_file_means_no_jobs_and_a_reason(engine, tmp_path, caplo
     assert calls == []
     assert "lock file" in sched.status()[0].note
     assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+def test_the_lock_works_without_fcntl_as_on_windows(engine, tmp_path, monkeypatch):
+    """Windows has no fcntl (the packaged app runs there too): the lock is the file's first byte, locked with msvcrt,
+    which no other handle can take while it is held."""
+    import os
+
+    import backend.services.scheduler as module
+
+    held: dict[int, int] = {}
+
+    class FakeMsvcrt:
+        LK_NBLCK = 2
+
+        @staticmethod
+        def locking(fd: int, mode: int, nbytes: int) -> None:
+            assert (mode, nbytes, os.lseek(fd, 0, os.SEEK_CUR)) == (FakeMsvcrt.LK_NBLCK, 1, 0)
+            inode = os.fstat(fd).st_ino
+            if held.get(inode, fd) != fd:
+                raise PermissionError(13, "locked by another handle")
+            held[inode] = fd
+
+    monkeypatch.setattr(module, "fcntl", None)
+    monkeypatch.setattr(module, "msvcrt", FakeMsvcrt, raising=False)
+    clock = Clock(datetime(2026, 10, 26, 9, 0, 0))
+    first, second = make(engine, tmp_path, clock), make(engine, tmp_path, clock)
+
+    async def go():
+        assert await first.start() is True
+        assert await second.start() is False
+        await first.stop()
+
+    asyncio.run(go())
+    assert len(held) == 1
