@@ -103,6 +103,16 @@ describe("account security events", () => {
     expect(eventSummary(event("auth.two_step_change_failed", {}))).toBe("Wrong password");
   });
 
+  it("say why a sign-in was refused, old reasons included", () => {
+    expect(eventSummary(event("auth.login_failed", { reason: "no_organisation" }))).toBe(
+      "Not a member of any active organisation",
+    );
+    expect(eventSummary(event("auth.login_failed", { reason: "inactive_organisation" }))).toBe(
+      "Organisation is deactivated",
+    );
+    expect(eventSummary(event("auth.login_failed", { reason: "inactive_account" }))).toBe("Account is deactivated");
+  });
+
   it("say how many recovery codes are left", () => {
     expect(eventSummary(event("auth.recovery_code_used", { codes_left: 3 }))).toBe("3 recovery codes left");
     expect(eventSummary(event("auth.recovery_code_used", { codes_left: 1 }))).toBe("1 recovery code left");
