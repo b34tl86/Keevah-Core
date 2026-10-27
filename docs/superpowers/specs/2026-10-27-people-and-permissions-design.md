@@ -420,7 +420,8 @@ def require_role(roles: list[str]) -> Callable[..., User]   # DEPRECATED compati
 | `GET /api/tenants/{tenant_id}`, `GET …/ai-notice` | `Cap.SETTINGS_VIEW` |
 | `PUT /api/tenants/{tenant_id}` | `Cap.SETTINGS_VIEW`, then per field (below) |
 | `POST …/ai-notice/preview` | `Cap.SETTINGS_AI_NOTICE` |
-| `POST …/test-pbx`, `POST …/test-smtp`, `GET /api/voices/{voice_name}/preview` | `Cap.SETTINGS_RECEPTION` |
+| `POST …/test-pbx`, `POST …/test-smtp` | `Cap.SETTINGS_RECEPTION` |
+| `GET /api/voices/{voice_name}/preview` | `org_scope(Cap.SETTINGS_RECEPTION, allow_platform=True)`. Operators preview voices too, and the dashboard plays the sample from a URL that names no organisation. |
 | `GET …/setup`, `…/test-calls` (all three) | `Cap.SETUP_RUN` |
 | `/api/knowledge` reads, and `POST /api/knowledge/ask` | `Cap.KNOWLEDGE_VIEW` |
 | `/api/knowledge` writes | `Cap.KNOWLEDGE_EDIT` |
@@ -967,7 +968,7 @@ Each task can be tested on its own. Every push to master gets a version tag and 
   - pytest with in-memory SQLite, fake SMTP and no network;
   - vitest and MSW for the dashboard.
 - House rules from DESIGN.md. Copy is British English and plain words. No new frontend dependencies.
-- Nothing is pushed or merged without the owner's say-so. The lead commits after review.
+- Nothing is pushed or merged without the owner's say-so. Implementers commit each task; the lead reviews before anything is pushed.
 
 ## Left to the builder
 

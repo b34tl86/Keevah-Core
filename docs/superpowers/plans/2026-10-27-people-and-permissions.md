@@ -18,6 +18,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-27-people-and-permissions-design.md` (the design). Read it with this plan. Where this plan is silent, the design decides.
 
+Every implementer reads the design document (`docs/superpowers/specs/2026-10-27-people-and-permissions-design.md`) alongside their task; the task text names the design section for each detail it doesn't repeat.
+
 ## Global Constraints
 
 - **Anti-goals (from the design, verbatim):**
@@ -38,11 +40,27 @@
 - **Copy:** British English, plain words, the house voice in `DESIGN.md`. No new frontend dependencies.
 - **Examples:** no real organisation names. Use "Harbourline Logistics" or "Bluebay Clinic" in fixtures, tests and docs.
 - **Migrations:** hand-written: `create_all`, `_ensure_column` and flagged backfills like `call_tally.backfill`. No Alembic.
-- **Tests:**
-  - Backend: from the worktree root, `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q`. This is the main tree's venv; `pyproject.toml` puts `.` on the path, so the worktree's code is the one tested.
-  - Frontend: from `frontend/`, run `npx vitest run`, `npx tsc -b --noEmit`, `npm run lint` (no new warnings) and `npm run build` (initial JS within 200 KB).
+- **Test commands** (every task's full verification step runs these):
+  - **Backend**, from the worktree root. This is the main tree's venv; `pyproject.toml` puts `.` on the path, so the worktree's code is the one tested.
+
+    ```bash
+    /Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q
+    uvx ruff check <the .py files you changed>
+    ```
+
+    Expected: no failures or errors (the permission matrix included); ruff prints `All checks passed!`, with no new findings.
+  - **Frontend**, from `frontend/`:
+
+    ```bash
+    npx vitest run
+    npx tsc -b --noEmit
+    npm run lint
+    npm run build
+    ```
+
+    Expected: all tests pass; no type errors; no new lint warnings; the build's own check passes (initial JS within 200 KB).
   - The worktree has no `node_modules`. Link the main tree's once: `ln -s /Users/techadmin/Documents/Project/Keevah/frontend/node_modules frontend/node_modules`. The lockfile is the same (`f560d61`), and `frontend/.gitignore` ignores the link. Never commit it.
-  - Lint Python with `uvx ruff check <changed .py files>`. Expected: `All checks passed!`, with no new findings.
+  - Ruff's scope is always the files you changed, never whole folders.
 - **No network in tests:** fake SMTP, stubbed Gemini and AMI, no crawls.
 - **Live ports:** never contact ports 8000, 8002, 4573, 9092 or 5038. A live trial runs there. `tests/conftest.py` pins the telephony ports to 1 and refuses connections to these ports. Never start the app or point anything at them.
 - **Never read `.env` files.** The suite sets `KEEVAH_ENV_FILE=""`.
@@ -217,7 +235,7 @@ Expected: all pass.
 
 - [ ] **Step 3: Run the full suite and lint.**
 
-Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q`, then `uvx ruff check tests/conftest.py tests/test_permission_matrix.py`
+Run: the backend commands in Global Constraints → Test commands.
 Expected: no failures; `All checks passed!`
 
 - [ ] **Step 4: Commit:** `test: pin today's permission matrix`. No CHANGELOG line (tests only).
@@ -230,20 +248,21 @@ Expected: no failures; `All checks passed!`
   - `backend/models/__init__.py`, `backend/models/user.py:15-57`;
   - `backend/database.py:130-132` (after the invite columns), `backend/main.py:45-46`;
   - `backend/routers/users.py`, `backend/routers/invites.py:63-119`;
-  - `backend/services/verification_codes.py:70-77`, `backend/services/org_erasure.py:78-119`;
+  - `backend/services/verification_codes.py:70-77` (`issue_link`) and `:148-162` (`cancel_invite`, `withdraw_invite` end with `mirror_legacy_user`), `backend/services/org_erasure.py:78-119`;
+  - `backend/routers/password_reset.py:85` and `backend/services/account_service.py:113`: an invited person's password reset and own email change. They mirror through `cancel_invite`/`withdraw_invite`; check each commits the membership change with its own.
   - `backend/schemas/tenant.py:239` (`TenantOut`), `backend/routers/tenants.py`.
 - Test:
   - `tests/test_membership_backfill.py`, `tests/test_memberships.py`;
   - `tests/conftest.py`, `tests/test_users_router.py`, `tests/test_org_erasure.py`, `tests/test_tenants_router.py`.
 
 **Interfaces:**
-- Consumes: nothing new.
+- Consumes: nothing new. Fixtures (existing, `tests/conftest.py`): `db`, `tenant`, `super_admin`, `super_admin_client`, `admin_client`, `client`, `mail_server`. (`invites_on` stays local to `tests/test_invites.py` until Task 6a; tests elsewhere set the public address themselves.)
 - Produces:
 
 ```python
 # backend/models/membership.py (exported from backend.models)
 class MemberRole(str, enum.Enum): owner = "owner"; admin = "admin"; manager = "manager"; staff = "staff"
-class Membership(Base): ...   # table "memberships", columns exactly as the design's "Data model"
+class Membership(Base): ...   # table "memberships": columns exactly as design § "Data model → Memberships (new)"
     user: Mapped["User"]      # foreign_keys=[user_id]
     tenant: Mapped[Tenant]
     @property
@@ -291,6 +310,7 @@ def add_membership(db, user, tenant, role: MemberRole, *, is_active=True, accept
   - **`is_active`** ← `user.is_active`.
   - **Invite fields:** copies `invite_sent_at` and `invite_failed`. Sets `accepted_at = utcnow()` once the account is no longer invited (`user.invite_status is None`).
 - **Every legacy write mirrors:** create, role change, switch off or on, delete, invite sent, resent, failed, accepted or withdrawn. Wrap the write and the mirror in `owner_guard(db, tenant_id)` before the commit.
+- **`verification_codes.cancel_invite` and `withdraw_invite`** end with `mirror_legacy_user(db, user)` (import it inside the functions). So the paths outside `routers/users.py` mirror too: a password reset by an invited person (`routers/password_reset.py:85`) leaves the membership accepted, and an email change they confirm themselves (`services/account_service.py:113`) leaves it pending and "failed". Without this, from Task 3b they'd be refused at sign-in.
 - **Legacy invites issue their link** with `target=str(user.tenant_id)`, so no link made from now on lacks an organisation.
 - **`backfill`** runs once, behind the `SystemSetting` flag `FLAG_V1`, in one transaction (rollback and re-raise on any error). It's called in the lifespan right after `call_tally.backfill(db)`. In order:
   1. `INSERT OR IGNORE INTO memberships … SELECT … FROM users WHERE tenant_id IS NOT NULL AND role IN ('admin','viewer')`:
@@ -374,6 +394,7 @@ def test_owner_guard_allows_it_while_another_owner_stays(db, tenant):
 def test_owner_guard_allows_an_organisation_that_never_had_an_owner(db, tenant):
     staff = make_member(db, tenant, "s@test.com", MemberRole.staff).memberships[0]
     with owner_guard(db, tenant.id): staff.is_active = False   # 0 -> 0 raises nothing
+    assert active_owner_count(db, tenant.id) == 0
 def test_active_owner_count_ignores_pending_switched_off_and_closed_accounts(db, tenant):
     assert active_owner_count(db, tenant.id) == 1   # with one each of pending, switched-off, account-off Owners
 def test_two_owners_demoting_each_other_at_once_one_is_refused(tmp_path):
@@ -385,8 +406,12 @@ def test_first_admin_of_an_organisation_without_an_owner_becomes_owner(super_adm
     assert membership_role(db, "first@test.com") == "owner" and membership_role(db, "second@test.com") == "admin"
 def test_a_new_viewer_is_staff_with_transcripts_and_no_export(admin_client, db):
     assert access_of(db, "v@test.com") == ("staff", True, False, None)
-@pytest.mark.parametrize("write", LEGACY_WRITES)   # create, invite, role change, off, on, delete, resend, accept, email change
-def test_after_each_legacy_write_the_account_and_membership_agree(write, admin_client, client, invites_on, db):
+@pytest.mark.parametrize("write", LEGACY_WRITES)
+# create, invite, role change, off, on, delete, resend, accept, an admin's email change, a password reset by an invited
+# person (POST /auth/password-reset/confirm: cancel_invite), an email change confirmed by an invited person
+# (POST /auth/email/confirm: withdraw_invite). Invites need `mail_server` plus settings.public_base_url, set the way
+# tests/test_invites.py: invites_on sets it (Task 6a moves that fixture to conftest).
+def test_after_each_legacy_write_the_account_and_membership_agree(write, admin_client, client, mail_server, monkeypatch, db):
     u, m = write(...)
     assert (m.role in (MemberRole.owner, MemberRole.admin)) == (u.role == UserRole.admin)
     assert (m.is_active, m.invite_status) == (u.is_active, u.invite_status)
@@ -412,7 +437,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Run the new tests, the full suite and lint.**
 
-Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q`, then `uvx ruff check backend tests`
+Run: the backend commands in Global Constraints → Test commands.
 Expected: no failures, the matrix included; `All checks passed!`
 
 - [ ] **Step 5: CHANGELOG** (Changed): "Upgrade: on first start everyone moves into a membership of their organisation. Admins become Admin, and the oldest active admin of each organisation becomes its Owner. Viewers become Staff, with transcripts and without export, as today. Nobody gains a permission. An organisation with no admin who could own it gets no Owner: it's logged and recorded in the audit log (`tenant.owner_missing`)."
@@ -425,16 +450,31 @@ Expected: no failures, the matrix included; `All checks passed!`
 - Modify:
   - `backend/models/membership.py` (`access`);
   - `backend/dependencies.py` (add `org_scope` and `platform_operator`; nothing uses them yet);
-  - `backend/schemas/common.py` (move `Blankable` here from `backend/routers/call_logs.py:40-45` and re-import it there).
+  - `backend/schemas/common.py` (move `Blankable` here from `backend/routers/call_logs.py:40-45` and re-import it there);
+  - `tests/conftest.py` (the shared fixtures below; `world` now takes its two organisations from `harbourline` and `bluebay`).
 - Test: `tests/test_permissions.py`, `tests/test_scope.py`
 
 **Interfaces:**
-- Consumes: `Membership`, `MemberRole` and `make_member`/`add_membership` (Task 2).
-- Produces:
+- Consumes: `Membership`, `MemberRole` and `make_member`/`add_membership` (Task 2). Fixtures: `db`, `app`, `tenant`, `super_admin`.
+- Produces, in `tests/conftest.py` (defined once here; every later task uses these names):
+
+```python
+@pytest.fixture
+def harbourline(db) -> Tenant      # make_tenant(db, "Harbourline Logistics", "harbourline"), time_zone "Asia/Dubai"
+@pytest.fixture
+def bluebay(db) -> Tenant          # make_tenant(db, "Bluebay Clinic", "bluebay"), time_zone "Europe/London"
+@pytest.fixture
+def two_org_person(db, harbourline, bluebay) -> User   # "dana@harbourline.test": Owner of Harbourline, Staff of Bluebay
+@pytest.fixture
+def two_org_client(app, two_org_person) -> TestClient  # authenticate(TestClient(app), two_org_person)
+```
+
+- Produces, in the backend:
 
 ```python
 # backend/permissions.py: pure data, no database access
-class Cap(StrEnum): ...        # the 17 values, exactly as the design
+class Cap(StrEnum): ...        # the 17 names and values in design § "Enforcement → The capability table";
+                               # the role matrix is design § "Who sees what → Roles and capabilities"
 @dataclass(frozen=True)
 class Access:
     can_read_transcripts: bool; can_export: bool; departments: frozenset[str] | None
@@ -523,7 +563,9 @@ def test_legacy_role():
     assert LEGACY_ROLE == {MemberRole.owner: "admin", MemberRole.admin: "admin",
                            MemberRole.manager: "viewer", MemberRole.staff: "viewer"}
 
-# tests/test_scope.py: Harbourline Logistics ("Asia/Dubai") and Bluebay Clinic; ana is Owner of Harbourline
+# tests/test_scope.py: harbourline ("Asia/Dubai"), bluebay ("Europe/London") and two_org_person from conftest. Local to
+# this file: ana (Owner of Harbourline), limited_staff (Staff of Harbourline, ["support"]), pending_only, off_tenant,
+# person(state)
 def status_of(call) -> tuple[int, str]: ...   # (status, detail) of the HTTPException `call` raises
 def test_operator_naming_no_organisation_gets_the_platform_scope_where_allowed(db, super_admin):
     s = resolve_scope(db, super_admin, None, allow_platform=True)
@@ -577,7 +619,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement** the two modules, `Membership.access`, `org_scope`, `platform_operator` and the `Blankable` move.
 - [ ] **Step 4: Run them, the full suite and lint.**
 
-Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q`, then `uvx ruff check backend tests`
+Run: the backend commands in Global Constraints → Test commands.
 Expected: no failures; `All checks passed!`
 
 - [ ] **Step 5: Commit:** `feat: capability table and organisation scope`. No CHANGELOG line (nothing uses them yet).
@@ -595,13 +637,15 @@ Expected: no failures; `All checks passed!`
   - `backend/routers/users.py` (switch off and on write the membership);
   - `tests/conftest.py` (people fixtures, `world.people`), `tests/test_permission_matrix.py`.
 - Create: `tests/test_no_legacy_guards.py`
-- Test: `tests/test_sign_in_rules.py`, `tests/test_membership_backfill.py`, `tests/test_scope.py`, `tests/test_users_router.py`, `tests/test_invites.py`, `tests/test_two_step_login.py`
+- Test: `tests/test_sign_in_rules.py`, `tests/test_membership_backfill.py`, `tests/test_scope.py`, `tests/test_users_router.py`, `tests/test_invites.py`, `tests/test_two_step_login.py`.
+  - Also `tests/test_usage.py` (`test_other_org_usage_ignored_for_admin`, line 84) and `tests/test_group_dashboard_api.py` (`test_client_staff_see_only_their_own_organisation_whatever_they_ask_for`, line 41). They encode today's fall-back to the member's own organisation. Rewrite each to assert `(resp.status_code, resp.json()["detail"]) == (404, "Organisation not found")`, as `test_naming_another_organisation_is_404` below does.
 
 **Interfaces:**
 - Consumes (Task 3a):
   - `resolve_scope(db, user, requested_tenant_id, *, allow_platform=False) -> OrgScope`;
   - `has_usable_membership(db, user) -> bool`;
-  - `LEGACY_ROLE`.
+  - `LEGACY_ROLE`;
+  - fixtures `bluebay` and `harbourline` (the `world` tenants) from `tests/conftest.py`, plus the existing `tenant`, `admin`, `admin_client`, `viewer`, `super_admin`, `client`.
 - Produces:
 
 ```python
@@ -625,8 +669,8 @@ def pending_membership(db: Session, user: User, target: str | None) -> Membershi
     # the not-yet-accepted membership a link was issued for (target = str(tenant_id)), only while it, its
     # organisation and the account are on
 # tests/conftest.py
-fixtures: other_tenant ("Bluebay Clinic", "bluebay"); owner, manager, staff ("owner@test.com" ...) of `tenant`;
-staff_limited ("limited@test.com", departments=["support"]); outsider ("outsider@bluebay.test", admin of other_tenant);
+fixtures: owner, manager, staff ("owner@test.com", "manager@test.com", "staff@test.com") of `tenant`;
+staff_limited ("limited@test.com", departments=["support"]); outsider ("outsider@bluebay.test", Admin of `bluebay`);
 and owner_client, manager_client, staff_client, staff_limited_client, outsider_client
 ```
 
@@ -639,7 +683,8 @@ and owner_client, manager_client, staff_client, staff_limited_client, outsider_c
 - **Invite accept** replaces `blocked_reason` with `pending_membership(db, user, row.target)`. None answers 400 `LINK_DEAD`.
 - **The matrix grows to the design's people.**
   - `PEOPLE = ("super_admin", "owner", "admin", "manager", "staff", "staff_limited", "outsider")`, with `viewer` dropped (Staff now).
-  - `world.people` gains `owner@`, `manager@`, `staff@` and `limited@harbourline.test` (Staff, `["support"]`), all via `make_member`. `"user_id"` stays the Staff member.
+  - `world.people` gains `owner@`, `manager@`, `staff@` and `limited@harbourline.test` (Staff, `["support"]`), all via `make_member`.
+  - `"user_id"` stays `member@harbourline.test`, now created with `make_member(db, harbourline, "member@harbourline.test", MemberRole.staff)`. The new `staff@harbourline.test` is a separate account. `viewer@harbourline.test` goes with the `viewer` key.
   - The groups become:
     - `EVERYONE` = all six non-outsiders ALLOW;
     - `ADMINS` = super_admin, owner and admin ALLOW, with manager, staff and staff_limited DENY;
@@ -661,8 +706,8 @@ def test_a_member_whose_only_organisation_is_off_cannot_sign_in(client, db, admi
 def test_switching_the_organisation_back_on_restores_access(client, db, admin, tenant):
     tenant.is_active = False; db.commit(); tenant.is_active = True; db.commit()
     assert login(client, admin.email).status_code == 200
-def test_one_organisation_off_still_lets_them_into_the_other(client, db, other_tenant):
-    # ana: staff of tenant (off) and of other_tenant (on)
+def test_one_organisation_off_still_lets_them_into_the_other(client, db, tenant, bluebay):
+    # ana: staff of tenant (off) and of bluebay (on)
     assert login(client, ana.email).status_code == 200
 def test_someone_whose_only_membership_is_pending_cannot_sign_in(client, db, tenant):
     ana = make_member(db, tenant, "ana@test.com", MemberRole.staff, accepted=False)
@@ -714,7 +759,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement** the shim, the sign-in checks, the accept check, the two-step policy and its callers (`sign_in.next_step`, `auth.refresh`, `account.py`), v2, and the legacy on/off change.
 - [ ] **Step 4: Run the full suite and lint.**
 
-Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q`, then `uvx ruff check backend tests`
+Run: the backend commands in Global Constraints → Test commands.
 Expected: no failures; `All checks passed!`
 
 - [ ] **Step 5: CHANGELOG** (Changed):
@@ -729,11 +774,14 @@ Expected: no failures; `All checks passed!`
   - `backend/services/audit_service.py:16-50`, `backend/models/audit.py`, `backend/schemas/audit.py`;
   - `backend/database.py` (`_ensure_column(conn, "audit_events", "actor_role", "VARCHAR(20)")`);
   - `backend/routers/audit.py:23-62`;
-  - every `audit_service.record(` call site (69): `routers/{account,alerts,auth,call_logs,invites,knowledge,password_reset,system,tenants,usage,users}.py`, `services/{account_service,email_service,org_erasure,retention,sign_in,test_calls}.py` and `services/backup/runner.py`.
-- Test: `tests/test_audit.py`, `tests/test_no_legacy_guards.py` (`BASELINE = 53`)
+  - every `audit_service.record(` call site (`grep -rn "audit_service.record(" backend`: 45 today) in `routers/{account,alerts,auth,call_logs,invites,knowledge,password_reset,system,tenants,usage,users}.py`, `services/{account_service,email_service,org_erasure,retention,sign_in,test_calls}.py` and `services/backup/runner.py`.
+- Test:
+  - `tests/test_audit.py`: its own `record` calls at lines 45 and 53 pass `tenant_id=None`;
+  - `tests/test_org_erasure.py`: pass `tenant_id` explicitly at its two `record` calls, `tenant_id=org_id` at line 455 (a line by one of its own people) and `tenant_id=tenant.id` at line 570. Keep what each test checks;
+  - `tests/test_no_legacy_guards.py` (`BASELINE = 53`).
 
 **Interfaces:**
-- Consumes: `OrgScope` and `org_scope(Cap.AUDIT_VIEW, allow_platform=True)` (Task 3a).
+- Consumes: `OrgScope`, `resolve_scope` and `org_scope(Cap.AUDIT_VIEW, allow_platform=True)` (Task 3a). Fixtures (Task 3b): `manager`, `staff`, `outsider`; existing `admin`, `admin_client`, `super_admin`, `super_admin_client`, `client`, `tenant`.
 - Produces:
 
 ```python
@@ -796,7 +844,7 @@ Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q te
 Expected: FAIL.
 
 - [ ] **Step 3: Implement**, fixing every call site. Run `grep -rn "audit_service.record(" backend` and check each has `tenant_id=`.
-- [ ] **Step 4: Run the full suite and lint** (as Task 3b, Step 4).
+- [ ] **Step 4: Run the full suite and lint**: the backend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Changed): "Audit log: each line shows the role the person had at the time, and an organisation's log also shows its current members' sign-ins."
 - [ ] **Step 6: Commit:** `feat: audit lines carry their organisation and the actor's role`.
 
@@ -813,7 +861,8 @@ Expected: FAIL.
 **Interfaces:**
 - Consumes:
   - `org_scope`, `OrgScope` (`tenant`, `tenant_id`, `departments`, `zone`, `can`, `is_operator`) and `resolve_scope` (Task 3a);
-  - `record_in` (Task 4a).
+  - `record_in` (Task 4a);
+  - fixtures (Task 3b): `staff`, `staff_limited`, `staff_client`, `staff_limited_client`, `manager_client`; existing `tenant`, `super_admin_client`, `client`, `app`, `db`. Limited clients the tests need beyond these (`billing_client`, `support_client`, `sales_client`, `empty_client`, `limited_manager_client`, `no_transcripts_client`) are built in `tests/test_department_scope.py` with `make_member` and `authenticate`.
 - Produces:
 
 ```python
@@ -970,7 +1019,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement.** Write `department_clause` first, and let `test_department_clause_matches_attempts_and_extensions` settle whether the correlated `json_each` needs `lateral()`. Update the existing call-log and dashboard tests that pass `tenant_id` into `CallLogFilters`.
 - [ ] **Step 4: Run the full suite and lint.**
 
-Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q`, then `uvx ruff check backend tests`
+Run: the backend commands in Global Constraints → Test commands.
 Expected: no failures; `All checks passed!`
 
 - [ ] **Step 5: CHANGELOG** (Changed): "Staff can now mark messages returned, and undo it. Viewers, who became Staff, could only read the list. This is the one permission that widens in this release."
@@ -987,7 +1036,7 @@ Expected: no failures; `All checks passed!`
 - Test: `tests/test_permission_matrix.py`, `tests/test_knowledge_api.py`, `tests/test_test_calls.py`, `tests/test_voices.py`, `tests/test_no_legacy_guards.py` (`BASELINE = 7`: only `routers/users.py` is left)
 
 **Interfaces:**
-- Consumes: `org_scope`, `platform_operator`, `OrgScope` and `TENANT_FIELD_CAPS` (Task 3a); `record_in` and `record` (Task 4a).
+- Consumes: `org_scope`, `platform_operator`, `OrgScope` and `TENANT_FIELD_CAPS` (Task 3a); `record_in` and `record` (Task 4a). Fixtures (Task 3b): `owner_client`, `manager_client`, `staff_client`; existing `tenant`, `super_admin_client`, `db`, `client`.
 - Produces:
 
 ```python
@@ -1079,7 +1128,7 @@ Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q te
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.** The knowledge helpers that took `scope: Scope` now take `(db, scope: OrgScope)`.
-- [ ] **Step 4: Run the full suite and lint** (as Task 4b, Step 4).
+- [ ] **Step 4: Run the full suite and lint**: the backend commands in Global Constraints → Test commands.
 - [ ] **Step 5:** No CHANGELOG line: nothing changes for anyone who exists today.
 - [ ] **Step 6: Commit:** `feat: settings, knowledge, usage and setup follow capabilities`.
 
@@ -1092,7 +1141,7 @@ Expected: FAIL.
 - Test: `tests/test_auth_router.py`, `tests/test_account_profile.py`
 
 **Interfaces:**
-- Consumes: `me_scope`, `usable_memberships`, `OrgScope` and `Cap` (Task 3a).
+- Consumes: `me_scope`, `usable_memberships`, `OrgScope`, `Cap`, `effective_caps` and `DEFAULT_ACCESS` (Task 3a). Fixtures: `two_org_client`, `bluebay` (Task 3a); `staff_client`, `staff_limited_client` (Task 3b); existing `tenant`, `super_admin_client`, `client`, `db`.
 - Produces:
 
 ```python
@@ -1128,12 +1177,12 @@ def test_me_for_a_member_of_one_organisation(staff_client, tenant):
     staff_caps = effective_caps(MemberRole.staff, DEFAULT_ACCESS[MemberRole.staff])   # export off
     assert body["active"]["capabilities"] == sorted(c.value for c in staff_caps) and body["active"]["departments"] is None
     assert (body["role"], body["tenant_id"], body["tenant_name"]) == ("viewer", tenant.id, "Test Corp")
-def test_me_names_the_requested_organisation(two_org_client, bluebay):   # Owner of Harbourline, Staff of Bluebay ("Asia/Dubai")
+def test_me_names_the_requested_organisation(two_org_client, bluebay):   # Owner of Harbourline, Staff of Bluebay ("Europe/London")
     body = two_org_client.get(f"/auth/me?tenant_id={bluebay.id}").json()
-    assert (body["active"]["tenant_id"], body["active"]["role"], body["time_zone"]) == (bluebay.id, "staff", "Asia/Dubai")
+    assert (body["active"]["tenant_id"], body["active"]["role"], body["time_zone"]) == (bluebay.id, "staff", "Europe/London")
     assert [m["tenant_name"] for m in body["memberships"]] == ["Bluebay Clinic", "Harbourline Logistics"]
-def test_me_falls_back_to_the_first_usable_organisation(two_org_client, other_org):
-    resp = two_org_client.get(f"/auth/me?tenant_id={other_org.id}")
+def test_me_falls_back_to_the_first_usable_organisation(two_org_client, tenant):   # `tenant`: one she isn't in
+    resp = two_org_client.get(f"/auth/me?tenant_id={tenant.id}")
     assert resp.status_code == 200 and resp.json()["active"]["tenant_name"] == "Bluebay Clinic"
 def test_me_lists_only_usable_memberships(db, client, tenant):
     # ana: staff of `tenant`; pending in one more, switched off in another, member of a switched-off one
@@ -1153,23 +1202,30 @@ Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q te
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the full suite and lint** (as Task 4b, Step 4).
+- [ ] **Step 4: Run the full suite and lint**: the backend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Changed): "API: `/auth/me` adds `is_super_admin`, `memberships` and `active` (the organisation in use, with its capabilities and departments). It takes `?tenant_id=`. `role`, `tenant_id` and `tenant_name` are deprecated and will be removed."
 - [ ] **Step 6: Commit:** `feat: /auth/me lists organisations and the active one's capabilities`.
 
 ### Task 5b: The dashboard names its organisation on every request (Ava, R2)
 
 **Files:**
-- Create: `frontend/src/auth/active-org.ts`, `frontend/src/lib/capabilities.ts` (each with a `.test.ts`)
+- Create:
+  - `frontend/src/auth/active-org.ts`, `frontend/src/lib/capabilities.ts` (each with a `.test.ts`);
+  - `frontend/src/lib/role-caps.json`: the role → capability table the test helpers use, equal to `backend.permissions.ROLE_CAPS`;
+  - `tests/test_frontend_role_caps.py`: the backend test that keeps that JSON equal to `ROLE_CAPS`.
 - Modify:
+  - `frontend/tsconfig.app.json` (`"resolveJsonModule": true`);
   - `frontend/src/types/api.ts:4-21` (`Me`), `frontend/src/auth/auth.tsx`, `frontend/src/lib/api.ts:60-97`, `frontend/src/lib/session.ts`;
   - `frontend/src/auth/guards.tsx` (add `RequireCap`), `frontend/src/features/dashboard/use-live-calls.ts:59-90`;
   - `frontend/src/features/call-logs/api.ts:27-32`, `frontend/src/features/call-logs/CallDetailSheet.tsx:316`, `frontend/src/features/dashboard/MessagesToReturn.tsx:53`;
   - `frontend/src/features/settings/voices.ts:59`, `frontend/src/test/render.tsx:13-25`.
-- Test: `frontend/src/lib/api.test.ts`, `frontend/src/auth/guards.test.tsx`, `frontend/src/features/dashboard/use-live-calls.test.ts`, `frontend/src/auth/auth.test.tsx` (new)
+- Test: `frontend/src/lib/api.test.ts`, `frontend/src/auth/guards.test.tsx`, `frontend/src/features/dashboard/use-live-calls.test.ts`, `frontend/src/auth/auth.test.tsx` (new), `tests/test_frontend_role_caps.py`
 
 **Interfaces:**
-- Consumes: the `/auth/me` shape from Task 5a. The API answers 403 for a missing capability and 404 `"Organisation not found"` for an organisation out of scope.
+- Consumes:
+  - the `/auth/me` shape from Task 5a;
+  - the API answers 403 for a missing capability and 404 `"Organisation not found"` for an organisation out of scope;
+  - `backend.permissions.ROLE_CAPS` (Task 3a), for the JSON and its test.
 - Produces:
 
 ```ts
@@ -1202,10 +1258,12 @@ export function RequireCap({ cap, children }: { cap: Capability | readonly Capab
 // src/features/call-logs/api.ts
 export const markReturned = (id: number, returned: boolean, tenantId: number): Promise<void>;  // tenant_id = the call's
 // src/test/render.tsx
-export const ROLE_CAPABILITIES: Record<MemberRole, Capability[]>;   // mirrors backend ROLE_CAPS with default switches
+// src/lib/role-caps.json: {"owner": [...17 values], "admin": [...], "manager": [...10], "staff": [...5]}, each list
+// sorted; exactly backend.permissions.ROLE_CAPS. Imported only by src/test/render.tsx (never by app code, so no bundle cost).
 export function makeMe(role?: MemberRole | "super_admin" | "viewer", overrides?: Partial<Me>): Me;
-  // "viewer" means Staff until Task 8a. Members get one membership in tenant 7 under today's makeTenant name, so
-  // the 86 existing references keep passing. New tests pass Harbourline Logistics / Bluebay Clinic memberships as overrides.
+  // "viewer" means Staff until Task 8a. Members get one membership in tenant 7 under today's makeTenant name, so the
+  // 91 existing makeMe( calls keep passing. Capabilities come from role-caps.json with the design's default switches
+  // (Staff: no calls.export). New tests pass Harbourline Logistics / Bluebay Clinic memberships as overrides.
 ```
 
 **Rules:**
@@ -1295,18 +1353,30 @@ it("opens the stream for the active organisation and reconnects when it changes"
 it("marks a message returned in the call's own organisation", async () => {
   await markReturned(101, true, 12); expect(seenTenant).toBe("12");
 });
+// src/test/render.tsx's makeMe, against role-caps.json
+it("gives Staff the role's capabilities with export switched off", () => {
+  expect(makeMe("staff").active?.capabilities).toEqual(roleCaps.staff.filter((c) => c !== "calls.export"));
+  expect(makeMe("owner").active?.capabilities).toHaveLength(17);
+});
+```
+
+```python
+# tests/test_frontend_role_caps.py (backend; keeps the dashboard's test table honest)
+def test_frontend_role_caps_match_the_backend():
+    data = json.loads(Path("frontend/src/lib/role-caps.json").read_text())
+    assert data == {role.value: sorted(c.value for c in caps) for role, caps in ROLE_CAPS.items()}
 ```
 
 - [ ] **Step 2: Run; they fail.**
 
-Run: `cd frontend && npx vitest run src/auth src/lib src/features/dashboard/use-live-calls.test.ts`
-Expected: FAIL.
+Run: `cd frontend && npx vitest run src/auth src/lib src/features/dashboard/use-live-calls.test.ts`, then `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q tests/test_frontend_role_caps.py`
+Expected: FAIL (the JSON doesn't exist yet).
 
 - [ ] **Step 3: Implement.** Existing tests calling `makeMe("admin")` or `makeMe("viewer")` keep working through the aliases.
 - [ ] **Step 4: Run everything.**
 
-Run: `cd frontend && npx vitest run && npx tsc -b --noEmit && npm run lint && npm run build`
-Expected: all tests pass; no type errors; no new lint warnings; the build's check passes (initial JS within 200 KB).
+Run: the frontend commands in Global Constraints → Test commands, plus the backend commands there (this task adds a backend test).
+Expected: all tests pass; no type errors; no new lint warnings; the build's check passes (initial JS within 200 KB); pytest has no failures.
 
 - [ ] **Step 5:** No CHANGELOG line (plumbing only).
 - [ ] **Step 6: Commit:** `feat: the dashboard names its organisation on every request`.
@@ -1314,14 +1384,18 @@ Expected: all tests pass; no type errors; no new lint warnings; the build's chec
 ### Task 5c: Menus, pages and buttons follow capabilities; the organisation switcher (Ava, R2)
 
 **Files:**
-- Create: `frontend/src/components/layout/OrganisationSwitcher.tsx` (and `.test.tsx`)
+- Create:
+  - `frontend/src/components/layout/OrganisationSwitcher.tsx` (and `.test.tsx`);
+  - `frontend/src/features/call-logs/copy.ts` (`TRANSCRIPT_HIDDEN`, `departmentsLine`);
+  - `frontend/src/components/common/badges.test.tsx`.
 - Modify:
+  - `frontend/src/components/common/badges.tsx:42` (`RoleBadge` learns the member roles and "operator");
   - `frontend/src/components/layout/{nav.ts,AppSidebar.tsx,AppShell.tsx:56-99}`, `frontend/src/router.tsx`, `frontend/src/auth/guards.tsx` (`RequireRole`);
   - `frontend/src/features/settings/{SettingsLayout.tsx,settings-form.ts,SettingsForm.tsx,SettingsPage.tsx,ReceptionistSection.tsx}`;
   - `frontend/src/features/call-logs/{CallLogsPage.tsx:136,CallDetailSheet.tsx:331}`;
   - `frontend/src/features/dashboard/{DashboardPage.tsx:120,186,271,RecentCalls.tsx:55}`, `frontend/src/features/board/api.ts:23`;
   - `frontend/src/features/tenants/TenantsPage.tsx`, `frontend/src/types/api.ts` (`Tenant.needs_owner`, `CallLogDetail.transcripts_hidden`).
-- Test: `nav.test.ts`, `settings-form.test.ts`, `SettingsPage.test.tsx`, `CallLogsPage.test.tsx`, `CallDetailSheet.test.tsx`, `TenantsPage.test.tsx`, `guards.test.tsx`
+- Test: `nav.test.ts`, `settings-form.test.ts`, `SettingsPage.test.tsx`, `CallLogsPage.test.tsx`, `CallDetailSheet.test.tsx`, `TenantsPage.test.tsx`, `guards.test.tsx`, `badges.test.tsx`
 
 **Interfaces:**
 - Consumes (Task 5b): `can`, `canAny`, `useCan`, `RequireCap`, `setActiveOrgId`, `Me.active` and `Me.memberships`. From the backend: `TenantOut.needs_owner` (Task 2), `CallLogDetail.transcripts_hidden` and `BoardRow.failed_emails_24h: number | null` (Task 4b).
@@ -1345,7 +1419,10 @@ export function useSwitchOrganisation(): (tenantId: number) => Promise<void>;
   // setActiveOrgId; removeQueries for every key but ["me"]; refetch me; navigate("/")
 // guards.tsx
 export function RequireRole({ children }: { children?: ReactNode });   // operators only (is_super_admin); `roles` prop removed
-// call-logs copy
+// components/common/badges.tsx
+export function RoleBadge({ role }: { role: Role | MemberRole | "operator" });
+  // "Owner", "Admin", "Manager", "Staff", "Operator"; the legacy Role values keep their labels until Task 8a
+// features/call-logs/copy.ts (CallLogsPage and CallDetailSheet import from here)
 export const TRANSCRIPT_HIDDEN = "Transcripts are hidden for you. Ask an admin if you need them.";
 export function departmentsLine(departments: string[]): string;
   // ["billing", "support"] -> "You see calls for Billing and Support only. Calls with no department aren't shown."
@@ -1430,6 +1507,11 @@ it("RequireRole lets operators through only", async () => {
   renderRoutes(operatorRoutes, { path: "/settings/organisations", me: makeMe("owner") });
   expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
 });
+// badges.test.tsx
+it("labels member roles and operators", () => {
+  render(<>{(["owner", "admin", "manager", "staff", "operator"] as const).map((r) => <RoleBadge key={r} role={r} />)}</>);
+  for (const label of ["Owner", "Admin", "Manager", "Staff", "Operator"]) expect(screen.getByText(label)).toBeInTheDocument();
+});
 ```
 
 - [ ] **Step 2: Run; they fail.**
@@ -1438,7 +1520,7 @@ Run: `cd frontend && npx vitest run src/components src/features/settings src/fea
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run everything** (as Task 5b, Step 4).
+- [ ] **Step 4: Run everything**: the frontend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Added and Changed):
   - "Organisation switcher in the header, for people in more than one organisation."
   - "Menus, pages and buttons follow what each person may do in the organisation they're using."
@@ -1453,11 +1535,18 @@ Expected: FAIL.
   - `backend/services/verification_codes.py:46-102,143-162`, `backend/services/memberships.py`;
   - `backend/routers/invites.py`, `backend/schemas/user.py:64-69` (`InviteAccept`), `backend/services/security_mail.py:41-47`;
   - `backend/routers/users.py` (legacy create and resend use the membership; email change and switch-off withdraw);
-  - `backend/services/account_service.py:108-113`, `backend/routers/password_reset.py:83-86`.
-- Test: `tests/test_invites.py`, `tests/test_password_reset.py`
+  - `backend/services/account_service.py:108-113`, `backend/routers/password_reset.py:83-86`;
+  - `tests/conftest.py`: `invites_on` moves here from `tests/test_invites.py:41`, unchanged, so Task 6b's test modules can use it.
+- Test:
+  - `tests/test_invites.py`, `tests/test_password_reset.py`;
+  - `tests/test_users_router.py`: `test_after_each_legacy_write_the_account_and_membership_agree` compares invite state only through the membership from here: `m.invite_status == response["invite_status"]`. `User.invite_*` is no longer written.
 
 **Interfaces:**
-- Consumes: `Membership`, `owner_guard` (Task 2); `pending_membership` (Task 3b, replaced here); `record` (Task 4a).
+- Consumes:
+  - `Membership`, `owner_guard`, `mirror_legacy_user` (Task 2);
+  - `pending_membership(db, user, target)` (Task 3b): `accept_invite` calls it to find the membership and keeps it;
+  - `record` (Task 4a);
+  - fixtures: `harbourline`, `bluebay` (Task 3a); `admin`, `admin_client` (existing); `mail_server`.
 - Produces:
 
 ```python
@@ -1476,6 +1565,11 @@ POST /auth/invite/accept   {token, password?} -> 204     # CODE_LIMIT
 PASSWORD_NOT_NEEDED = "You already have a password. Leave this blank to join."
 def accept_invite(db: Session, token: str, password: str | None, request: Request) -> Membership
 def withdraw_invites(db: Session, user: User) -> None    # every pending link stops working; those memberships show "failed"
+# backend/services/verification_codes.py: cancel_invite and withdraw_invite are deleted; their callers
+# (routers/users.py, services/account_service.py) call memberships.withdraw_invites, and password_reset.py calls neither
+# tests/conftest.py
+@pytest.fixture
+def invites_on(mail_server, monkeypatch) -> list[dict]   # moved from tests/test_invites.py, unchanged
 # backend/schemas/user.py
 class InviteAccept(BaseModel): token: str  # 1..200; password: Password | None = None
 # backend/schemas/member.py
@@ -1487,7 +1581,10 @@ def send_invite(config, to: str, link: str, organisation: str, *, joining: bool 
 
 **Rules:**
 - **Invite state now lives only on the membership.** `User.invite_sent_at` and `User.invite_failed` are no longer written. The legacy `UserOut.invite_status` reads the person's membership. `mirror_legacy_user` stops copying invite fields.
-- **`accept_invite`** follows the design's "Accept" steps 1–5:
+- **Two deletions and one keep:**
+  - Delete `verification_codes.cancel_invite` and `verification_codes.withdraw_invite`: they write `User.invite_*`, which nothing reads after this task, and `memberships.withdraw_invites` replaces them. Their callers in `routers/users.py` and `services/account_service.py` call `withdraw_invites`; `routers/password_reset.py` calls neither.
+  - Keep `memberships.pending_membership` (Task 3b). `accept_invite` calls it with `row.target` to find the membership, then adds the password rules below.
+- **`accept_invite`** follows design § "Invites → How each case works → Accept", steps 1–5:
   - A dead link, a membership that isn't pending, or an account, membership or organisation that's off: 400 `LINK_DEAD`.
   - `needs_password` without a strong password: 422 on `password`.
   - An account that already has a password, sent a password: 422 `PASSWORD_NOT_NEEDED`, and the link stays live.
@@ -1557,7 +1654,7 @@ Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q te
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.** Update the existing invite tests that read `User.invite_*` to read the membership.
-- [ ] **Step 4: Run the full suite and lint** (as Task 4b, Step 4).
+- [ ] **Step 4: Run the full suite and lint**: the backend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Changed): "Invites: someone who already has a Keevah account gets 'You've been added to {organisation}' and joins without choosing a new password. Each organisation's invite link works on its own, and links sent before the upgrade still work."
 - [ ] **Step 6: Commit:** `feat: invites are pending memberships, and existing accounts join`.
 
@@ -1568,16 +1665,35 @@ Expected: FAIL.
 - Modify:
   - `backend/schemas/member.py`, `backend/services/memberships.py`;
   - `backend/routers/users.py` and `backend/schemas/user.py` (operators only);
-  - `backend/routers/tenants.py` and `backend/schemas/tenant.py` (`TenantCreate.owner`), `backend/main.py:82-97`.
-- Test: `tests/test_members_router.py`, `tests/test_users_router.py`, `tests/test_tenants_router.py`, `tests/test_permission_matrix.py`, `tests/test_no_legacy_guards.py` (`BASELINE = 0`)
+  - `backend/routers/tenants.py` and `backend/schemas/tenant.py` (`TenantCreate.owner`), `backend/main.py:82-97`;
+  - `tests/conftest.py` (the fixtures below).
+- Test:
+  - `tests/test_members_router.py`, `tests/test_users_router.py`, `tests/test_tenants_router.py`, `tests/test_permission_matrix.py`, `tests/test_no_legacy_guards.py` (`BASELINE = 0`);
+  - seven files that call `/api/users` as a member: `tests/test_invites.py`, `tests/test_sign_in_rules.py`, `tests/test_audit.py`, `tests/test_account_profile.py`, `tests/test_two_step_account.py`, `tests/test_security_notices.py` and `tests/test_account.py`. Their member-facing calls (an Admin inviting, editing, switching off or resetting someone) move to `/api/tenants/{id}/members…`; operator calls stay on `/api/users`. Keep each test's assertion.
 
 **Interfaces:**
 - Consumes:
   - `org_scope`, `platform_operator`, `OrgScope`, `can_grant`, `can_manage`, `normalise_access`, `DEFAULT_ACCESS` and `NO_DEPARTMENTS` (Task 3a);
   - `owner_guard` and `LAST_OWNER` (Task 2);
   - `send`, `withdraw_invites` and `invites.UNAVAILABLE`/`WAIT`/`SWITCHED_OFF` (Task 6a);
-  - `record_in` (Task 4a).
-- Produces:
+  - `record_in` (Task 4a);
+  - fixtures: `bluebay` (Task 3a); `owner`, `staff`, `outsider`, `owner_client`, `manager_client`, `staff_client` (Task 3b); `invites_on` (Task 6a, now in conftest); existing `tenant`, `admin_client`, `super_admin`, `super_admin_client`, `no_mail_server`, `db`.
+- Produces, in `tests/conftest.py`:
+
+```python
+@pytest.fixture
+def clients(...) -> dict[str, TestClient]   # "super_admin", "owner", "admin", "manager", "staff" -> their clients
+@pytest.fixture
+def other_admin(db, tenant) -> User         # a second Admin of `tenant`
+@pytest.fixture
+def shared_staff(db, tenant, bluebay) -> User   # Staff of `tenant` and of `bluebay`
+@pytest.fixture
+def pending(db, tenant) -> User             # invited Staff of `tenant`, not yet accepted
+@pytest.fixture
+def switched_off(db, tenant) -> User        # Staff of `tenant` whose membership is switched off
+```
+
+- Produces, in the backend:
 
 ```python
 # backend/routers/members.py, prefix "/api/tenants/{tenant_id}/members"
@@ -1634,7 +1750,7 @@ GET "" -> list[AccountOut]; POST "" -> AccountOut 201; GET/PUT/DELETE "/{user_id
   - `normalise_access` runs after the role.
   - Departments are checked against `tenant.department_extensions` only when `departments` is in the request.
   - Each change runs in `owner_guard`.
-- **Audit:** every change is audited with `record_in`. The design's event table gives the actions and details: `user.role_changed {email, from, to}`, `user.access_changed {email, changes}`, `user.deactivated`/`user.reactivated`, `user.removed`, and `user.invite_cancelled` for a pending one.
+- **Audit:** every change is audited with `record_in`. Design § "Audit → Events" gives the actions and details: `user.role_changed {email, from, to}`, `user.access_changed {email, changes}`, `user.deactivated`/`user.reactivated`, `user.removed`, and `user.invite_cancelled` for a pending one.
 - **`add_member`:**
   - A new email creates `User(role=member, needs_password=invite)`. With `invite: false` and no password: 422 on `password`, "Enter a password, or send an invite instead".
   - An existing account:
@@ -1645,7 +1761,7 @@ GET "" -> list[AccountOut]; POST "" -> AccountOut 201; GET/PUT/DELETE "/{user_id
   - Invites unavailable → 503 `invites.UNAVAILABLE`, unless an operator adds directly.
 - **Removing a pending membership** deletes the account too when `user.needs_password` is set and it has no other membership.
 - **New accounts** no longer get `users.tenant_id`. Nothing reads it after Task 4c, and Task 8b clears it.
-- **Account stewards** follow the design's four conditions. `PUT …/account` and the two-step reset keep today's `user.updated`, `user.password_reset` and `user.two_step_reset` events, mail and session revocation.
+- **Account stewards** follow the four conditions in design § "Invites → Account stewards". `PUT …/account` and the two-step reset keep today's `user.updated`, `user.password_reset` and `user.two_step_reset` events, mail and session revocation.
 - **`/api/users`** switches an account off everywhere: `users.is_active = False`, `owner_guard` for each organisation it owns, `withdraw_invites`.
 - **`create_tenant`** with `owner` calls `add_member` with role Owner, through `resolve_scope(db, user, tenant.id)`.
 - **Dead code:** delete `mirror_legacy_user` and `legacy_member_role` (no caller is left).
@@ -1715,8 +1831,8 @@ def test_changes_are_audited_with_organisation_and_actor_role(owner_client, db, 
 def test_the_list_includes_pending_and_switched_off_people(owner_client, tenant, pending, switched_off):
     rows = {m["email"]: m for m in owner_client.get(members(tenant)).json()}
     assert rows[pending.email]["invite_status"] == "pending" and rows[switched_off.email]["is_active"] is False
-def test_invite_matches_an_existing_account_whatever_the_capitals(owner_client, db, tenant, other_tenant, invites_on):   # Review Focus 3
-    ana = make_member(db, other_tenant, "ana.kaya@harbourline.test", MemberRole.staff); users_before = db.query(User).count()
+def test_invite_matches_an_existing_account_whatever_the_capitals(owner_client, db, tenant, bluebay, invites_on):   # Review Focus 3
+    ana = make_member(db, bluebay, "ana.kaya@harbourline.test", MemberRole.staff); users_before = db.query(User).count()
     body = owner_client.post(members(tenant), json=invitee("staff", email="Ana.Kaya@Harbourline.TEST"), headers=H).json()
     assert body["user_id"] == ana.id and db.query(User).count() == users_before
 def test_a_stale_department_name_never_blocks_saving_other_switches(owner_client, db, tenant, staff):   # Review Focus 4
@@ -1741,7 +1857,7 @@ Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q te
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the full suite and lint** (as Task 4b, Step 4).
+- [ ] **Step 4: Run the full suite and lint**: the backend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG:**
   - Added: "One login in several organisations, with a role in each (Owner, Admin, Manager, Staff) and switches for transcripts, export and departments. The members API lives under `/api/tenants/{id}/members`. Every organisation keeps at least one Owner. A new organisation can name its first Owner."
   - Changed: "`/api/users` is now for operators only: accounts across the platform."
@@ -1853,7 +1969,7 @@ Run: `cd frontend && npx vitest run src/features/members`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run everything** (as Task 5b, Step 4).
+- [ ] **Step 4: Run everything**: the frontend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Added): "Settings → Members replaces Users. Invite people with a role and their access (transcripts, export, departments), change their role or access, switch them off, or remove them."
 - [ ] **Step 6: Commit:** `feat: the Members page`.
 
@@ -1935,7 +2051,7 @@ Run: `cd frontend && npx vitest run src/features/login src/features/users src/fe
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run everything** (as Task 5b, Step 4).
+- [ ] **Step 4: Run everything**: the frontend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Added):
   - "Accepting an invite shows the organisation first. Someone who already has an account just joins."
   - "Settings → Platform → Accounts lists every login and how many organisations it belongs to."
@@ -1948,12 +2064,14 @@ Expected: FAIL.
 - Delete: `frontend/src/lib/roles.ts`
 - Modify:
   - `frontend/src/types/api.ts` (`Me` loses `role`, `tenant_id` and `tenant_name`; `Role` goes), `frontend/src/test/render.tsx` (`makeMe` loses the `"viewer"` alias);
-  - every reader of them. `grep -rn "lib/roles\|\.role\b\|tenant_name\|user\.tenant_id\|me\.tenant_id" frontend/src` lists them: settings, setup, usage, knowledge, dashboard, audit, account, call logs, header and users.
-- Test: the existing suites; `frontend/src/components/common/badges.test.tsx` (new)
+  - every reader of them. `grep -rn "lib/roles\|\.role\b\|tenant_name\|user\.tenant_id\|me\.tenant_id" frontend/src` lists them: settings, setup, usage, knowledge, dashboard, audit, account, call logs, header and users;
+  - `frontend/src/components/common/badges.tsx` (`RoleBadge` drops the legacy `Role` values; `UsersPage`, `ProfileSection` and `HeaderMenus` pass a member role or "operator");
+  - the 10 tests that call `makeMe("viewer")` (`grep -rn 'makeMe("viewer")' frontend/src`).
+- Test: the existing suites; `frontend/src/components/common/badges.test.tsx` (from Task 5c, extended)
 
 **Interfaces:**
-- Consumes: `Me.is_super_admin`, `Me.active` and `Me.memberships` (Task 5b).
-- Produces: `RoleBadge({ role }: { role: MemberRole | "operator" })`, labelled "Owner", "Admin", "Manager", "Staff" or "Operator".
+- Consumes: `Me.is_super_admin`, `Me.active` and `Me.memberships` (Task 5b); `RoleBadge` with the member and operator labels (Task 5c).
+- Produces: `RoleBadge({ role }: { role: MemberRole | "operator" })`, with the legacy values gone.
 
 **Rules:**
 - `isSuper(user.role)` → `user.is_super_admin`.
@@ -1964,19 +2082,20 @@ Expected: FAIL.
 - [ ] **Step 1: Write the failing test and remove the fields from `Me`.** Then `npx tsc -b --noEmit` lists every reader.
 
 ```ts
-it("labels roles and operators", () => {
-  render(<><RoleBadge role="manager" /><RoleBadge role="operator" /></>);
-  expect(screen.getByText("Manager")).toBeInTheDocument(); expect(screen.getByText("Operator")).toBeInTheDocument();
+// badges.test.tsx
+it("no longer takes the legacy roles", () => {
+  // @ts-expect-error: "viewer" and "super_admin" are gone
+  render(<RoleBadge role="viewer" />);
 });
 ```
 
-- [ ] **Step 2: Run; tsc and the test fail.**
+- [ ] **Step 2: Run; tsc fails.**
 
-Run: `cd frontend && npx tsc -b --noEmit; npx vitest run src/components/common`
-Expected: type errors in the readers; FAIL.
+Run: `cd frontend && npx tsc -b --noEmit`
+Expected: type errors in the readers, and the unused `@ts-expect-error` until `RoleBadge` is narrowed.
 
-- [ ] **Step 3: Implement**, replacing each reader.
-- [ ] **Step 4: Run everything** (as Task 5b, Step 4), plus `grep -rn "lib/roles" frontend/src`. Expected: no matches.
+- [ ] **Step 3: Implement**, replacing each reader. Rename every `makeMe("viewer")` to `makeMe("staff")` (10 uses) and drop the alias from `makeMe`.
+- [ ] **Step 4: Run everything**: the frontend commands in Global Constraints → Test commands, plus `grep -rn "lib/roles" frontend/src`. Expected: no matches.
 - [ ] **Step 5:** No CHANGELOG line (Task 8b records the API removal).
 - [ ] **Step 6: Commit:** `refactor: the dashboard reads memberships, not the legacy role`.
 
@@ -1988,11 +2107,11 @@ Expected: type errors in the readers; FAIL.
   - `backend/services/membership_backfill.py` (v3), `backend/models/user.py`, `backend/dependencies.py:57-68`;
   - `backend/services/notifications/__init__.py:48`, `backend/services/system_status.py:186`;
   - `backend/schemas/auth.py`, `backend/routers/auth.py`, `backend/services/org_erasure.py` (drop step 2), `backend/services/bootstrap.py:16`;
-  - `tests/conftest.py` and every test that names `UserRole.admin`, `UserRole.viewer` or `user.tenant_id` (32 references in 14 files).
+  - `tests/conftest.py` and every test that names `UserRole.admin`, `UserRole.viewer` or `user.tenant_id` (`grep -rn "UserRole\.admin\|UserRole\.viewer\|user\.tenant_id" tests`: 23 references in 14 files today).
 - Test: `tests/test_membership_backfill.py`, `tests/test_no_legacy_guards.py`, `tests/test_auth_router.py`, `tests/test_org_erasure.py`, `tests/test_notifications.py`
 
 **Interfaces:**
-- Consumes: everything above; nothing reads the legacy fields any more (Task 8a for the dashboard).
+- Consumes: everything above; nothing reads the legacy fields any more (Task 8a for the dashboard). Fixtures: `staff_client`, `owner` (Task 3b); existing `super_admin`, `db`.
 - Produces:
 
 ```python
@@ -2038,7 +2157,7 @@ Run: `/Users/techadmin/Documents/Project/Keevah/.venv/bin/python -m pytest -q te
 Expected: FAIL.
 
 - [ ] **Step 3: Implement**, then update the tests mechanically.
-- [ ] **Step 4: Run the full suite and lint** (as Task 4b, Step 4).
+- [ ] **Step 4: Run the full suite and lint**: the backend commands in Global Constraints → Test commands.
 - [ ] **Step 5: CHANGELOG** (Removed): "`/auth/me` no longer returns `role`, `tenant_id` or `tenant_name`: use `is_super_admin`, `memberships` and `active`. Accounts no longer carry an organisation, and roles live on memberships only."
 - [ ] **Step 6: Commit:** `refactor: remove the legacy role, organisation and guard`.
 
