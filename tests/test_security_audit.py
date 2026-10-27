@@ -56,9 +56,10 @@ def test_sql_injection_payload_in_query_parameters(client, db, super_admin):
 
 
 def test_agent_office_security_cors_preflight(client):
-    """Verify Agent Office live endpoint returns appropriate CORS headers."""
-    res = client.options("/api/agent-office/live")
-    assert res.status_code == 200
-    assert res.headers.get("access-control-allow-origin") == "*"
-    assert "GET" in res.headers.get("access-control-allow-methods", "")
+    """Verify the Agent Office live feed is never readable cross-site: a preflight from another origin gets
+    no CORS headers (no `Access-Control-Allow-Origin: *`) and isn't answered as allowed."""
+    res = client.options("/api/agent-office/live",
+                         headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
+    assert res.status_code >= 400
+    assert [h for h in res.headers if h.lower().startswith("access-control-")] == []
 
