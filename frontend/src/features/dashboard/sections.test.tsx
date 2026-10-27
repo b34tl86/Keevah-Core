@@ -242,6 +242,7 @@ describe("StatusPill", () => {
       [panelOf(check("telephony", "ok"), check("email", "not_configured")), "Calls are being answered"],
       [panelOf(check("telephony", "ok"), check("ai_problems", "warning"), check("disk", "error")), "2 things to look at"],
       [panelOf(check("telephony", "error"), check("ai_problems", "warning")), "Calls aren't being answered"],
+      [panelOf(check("telephony", "not_configured"), check("email", "not_configured")), "Live calls are off on this computer"],
     ];
     for (const [panel, words] of states) {
       const view = renderPage(<StatusPill panel={panel} />);
@@ -686,6 +687,16 @@ describe("ServerStatusPanel", () => {
     expect(screen.getByText(/Calls aren't being answered/)).toHaveTextContent(/checked \d+ s ago$/);
     expect(screen.getByText("Not working")).toBeInTheDocument();
     expect(screen.getByText(/2 things to look at/)).toBeInTheDocument();
+  });
+
+  it("says live calls are off, not failing, when telephony is off on purpose", () => {
+    const off = panel();
+    off.items = off.items.filter((i) => i.name !== "ai_problems" && i.name !== "email");
+    off.items[0] = { ...off.items[0]!, status: "not_configured", detail: "Not started on this computer." };
+    renderPage(<ServerStatusPanel panel={off} detailed />);
+    expect(screen.getByText(/Live calls are off on this computer/)).toBeInTheDocument();
+    expect(screen.queryByText(/Calls are being answered/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Calls aren't being answered/)).not.toBeInTheDocument();
   });
 
   it("gives client staff plain states only", () => {

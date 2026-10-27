@@ -6,7 +6,7 @@ from backend.services.wording import possessive
 
 @pytest.mark.parametrize("name,expected", [
     ("Acme", "Acme's"),
-    ("Inkas Armored Vehicles", "Inkas Armored Vehicles'"),
+    ("Harbourline Logistics", "Harbourline Logistics'"),
     ("BLISS", "BLISS'"),
     ("Acme ", "Acme's"),
     ("  Acme\t", "Acme's"),

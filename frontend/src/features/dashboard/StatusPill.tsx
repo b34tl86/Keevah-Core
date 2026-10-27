@@ -2,7 +2,7 @@ import { cn } from "cn";
 import { pluralize } from "@/lib/format";
 import { TONE_CLASSES, type Tone } from "@/lib/status";
 import type { StatusPanel } from "./api";
-import { checksToLookAt, failingTelephony } from "./issues";
+import { checksToLookAt, failingTelephony, telephonyOff } from "./issues";
 
 /**
  * The server status in plain words beside the page title, as a dot and a phrase: whether calls are being
@@ -15,7 +15,9 @@ export function StatusPill({ panel }: { panel: StatusPanel }) {
       ? ["danger", "Calls aren't being answered"]
       : trouble
         ? ["warning", pluralize(trouble, "thing to look at", "things to look at")]
-        : ["success", "Calls are being answered"];
+        : telephonyOff(panel.items)
+          ? ["neutral", "Live calls are off on this computer"]
+          : ["success", "Calls are being answered"];
   return (
     <a
       href="#server-status"

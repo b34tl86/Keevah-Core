@@ -1,0 +1,323 @@
+# The packages for Windows, macOS and Linux, and the release that carries them.
+#
+# - A pushed tag vX.Y.Z builds, publishes the release here, and mirrors it to the public showcase. A tag with a
+#   pre-release part (v1.1.0-rc.1) is published as a pre-release in both places and never marked the latest.
+# - workflow_dispatch with a tag does the same for a tag whose earlier run failed before anything was published. It
+#   never replaces packages already published: a missed mirror is done by hand (CONTRIBUTING.md, "A missed mirror").
+# - A push to ci/** builds only: the packages are kept as workflow artifacts for a day, nothing is published.
+#
+# Each package is a PyInstaller one-folder app (packaging/keevah.spec), smoke-tested on its own system before it is
+# zipped as keevah-<version>-<os>.zip with a top folder keevah/. See CONTRIBUTING.md for the release steps.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["ci/**"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build and publish, such as v1.0.1
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  # Only a newer push to the same ci/ branch cancels a run: a release run is never stopped halfway through publishing.
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/') }}
+
+permissions:
+  contents: read
+
+env:
+  SHOWCASE_REPO: b34tl86/Keevah
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      tag: ${{ steps.pick.outputs.tag }}
+      ref: ${{ steps.pick.outputs.ref }}
+      publish: ${{ steps.pick.outputs.publish }}
+      prerelease: ${{ steps.pick.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - name: Version from the tag, checked against pyproject.toml
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          project=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$EVENT" = workflow_dispatch ]; then tag=$INPUT_TAG
+          elif [ "$REF_TYPE" = tag ]; then tag=$REF_NAME
+          else tag=""
+          fi
+          if [ -n "$tag" ]; then
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$tag isn't a version tag such as v1.0.1"; exit 1
+            fi
+            version=${tag#v}
+            if [ "$version" != "$project" ]; then
+              echo "::error::The tag $tag says $version, but pyproject.toml says $project. Bump pyproject.toml, then tag again."
+              exit 1
+            fi
+            # A "-" before any build metadata ("+...") makes it a pre-release, as in Semantic Versioning: v1.1.0-rc.1.
+            core=${version%%+*}
+            if [[ "$core" == *-* ]]; then prerelease=true; else prerelease=false; fi
+            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            version=$project
+            prerelease=false
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          kind=$([ "$prerelease" = true ] && echo "build and publish as a pre-release" || echo "build and publish")
+          echo "Keevah $version${tag:+ ($tag)}: ${tag:+$kind}${tag:-build only}" >> "$GITHUB_STEP_SUMMARY"
+      # A tag run stops here, in its first minute, if either release would lack its notes: not after the builds.
+      - name: Release notes in this repository's CHANGELOG
+        if: steps.pick.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: python3 packaging/release_notes.py section CHANGELOG.md "$VERSION" --out "$RUNNER_TEMP/notes.md"
+      - name: Release notes in the showcase's CHANGELOG
+        if: steps.pick.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "SHOWCASE_TOKEN isn't set: the showcase's CHANGELOG isn't checked, and the mirror will only print a notice."
+            exit 0
+          fi
+          gh api "repos/$SHOWCASE_REPO/contents/CHANGELOG.md" -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/showcase-CHANGELOG.md"
+          python3 packaging/release_notes.py showcase "$RUNNER_TEMP/showcase-CHANGELOG.md" "$VERSION" --out "$RUNNER_TEMP/showcase-notes.md"
+
+  dashboard:
+    # Built once and shared: the dashboard is the same static files on every system, and macOS minutes cost ten
+    # times as much.
+    name: Dashboard build
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Licence notices of the dashboard's packages
+        run: python3 packaging/third_party_notices.py npm frontend/package-lock.json frontend/node_modules --out frontend/THIRD-PARTY-NPM.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dashboard
+          path: |
+            frontend/dist/
+            frontend/THIRD-PARTY-NPM.txt
+          # A week for a release, so a failed job can be re-run days later; a day for ci/ builds (storage).
+          retention-days: ${{ needs.version.outputs.publish == 'true' && 7 || 1 }}
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.name }})
+    needs: [version, dashboard]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux, exe: keevah, smoke: --telephony }  # older glibc reaches more systems
+          - { os: macos-latest, name: macos, exe: keevah, smoke: "" }  # Apple silicon
+          - { os: windows-latest, name: windows, exe: keevah.exe, smoke: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Not ZIP: Info-ZIP's zip reads that variable as options of its own.
+      PACKAGE: keevah-${{ needs.version.outputs.version }}-${{ matrix.name }}.zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: dashboard
+          path: frontend
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            packaging/requirements-build.txt
+      - name: Build environment
+        # Its own virtual environment, so the licence notices list what the build used and nothing else.
+        run: |
+          python -m venv .build-venv
+          if [ "$RUNNER_OS" = Windows ]; then py=$PWD/.build-venv/Scripts/python.exe; else py=$PWD/.build-venv/bin/python; fi
+          echo "PY=$py" >> "$GITHUB_ENV"
+          "$py" -m pip install --quiet --disable-pip-version-check -r requirements.txt -r packaging/requirements-build.txt
+      - name: PyInstaller
+        run: '"$PY" -m PyInstaller --noconfirm --clean --log-level WARN --distpath build/dist --workpath build/work packaging/keevah.spec'
+      - name: Smoke test
+        run: '"$PY" packaging/smoke_test.py "build/dist/keevah/${{ matrix.exe }}" ${{ matrix.smoke }}'
+      - name: Licence notices
+        run: '"$PY" packaging/third_party_notices.py python --npm frontend/THIRD-PARTY-NPM.txt --out build/dist/keevah/THIRD-PARTY-NOTICES.txt'
+      - name: Zip
+        run: |
+          cd build/dist
+          if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip -mx=9 "../$PACKAGE" keevah > /dev/null; else zip -qry9 "../$PACKAGE" keevah; fi
+          # For the record: what the package runs on.
+          case "$RUNNER_OS" in
+            macOS) { echo "Architectures: $(lipo -archs keevah/keevah)"; vtool -show-build keevah/keevah | grep -E 'platform|minos'; } || true ;;
+            Linux) { file keevah/keevah; echo "Built against $(getconf GNU_LIBC_VERSION)"; } || true ;;
+            Windows) file keevah/keevah.exe || true ;;
+          esac
+          cd ..
+          "$PY" -c "import hashlib, os, sys; z = sys.argv[1]; print(hashlib.sha256(open(z, 'rb').read()).hexdigest(), z, f'{os.path.getsize(z) / 1e6:.1f} MB')" "$PACKAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: build/${{ env.PACKAGE }}
+          compression-level: 0  # already a zip
+          retention-days: ${{ needs.version.outputs.publish == 'true' && 7 || 1 }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [version, package]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: keevah-${{ needs.version.outputs.version }}-*.zip
+          merge-multiple: true
+          path: assets
+      - name: Checksums
+        working-directory: assets
+        run: |
+          [ "$(ls keevah-*.zip | wc -l)" -eq 3 ] || { echo "::error::Expected three packages"; ls -l; exit 1; }
+          sha256sum keevah-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Release in this repository
+        run: |
+          files=(assets/keevah-"$VERSION"-*.zip assets/SHA256SUMS.txt)
+          if [ "$PRERELEASE" = true ]; then kind=(--prerelease --latest=false); else kind=(); fi
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" = true ]; then
+              echo "::error::The release $TAG exists here as a draft. Publish it (gh release edit $TAG --draft=false) or delete it, then run this workflow again for $TAG. Nothing was published or mirrored."
+              exit 1
+            fi
+            packaged=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '[.assets[].name | select(startswith("keevah-") or . == "SHA256SUMS.txt")] | length')
+            if [ "$packaged" -gt 0 ]; then
+              echo "::error::The release $TAG already has its packages, and published files are never replaced by a rebuild. To mirror it to the showcase, follow CONTRIBUTING.md, \"A missed mirror\". To replace them on purpose, delete them from the release first."
+              exit 1
+            fi
+            echo "The release $TAG exists: adding the packages and keeping its notes."
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY"
+            if [ "$PRERELEASE" = true ]; then gh release edit "$TAG" "${kind[@]}" --repo "$GITHUB_REPOSITORY"; fi
+          else
+            python3 packaging/release_notes.py section CHANGELOG.md "$VERSION" --out notes.md
+            gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag "${kind[@]}" \
+              --title "Keevah $VERSION" --notes-file notes.md
+          fi
+          echo "Published: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+
+  mirror:
+    # The showcase is public. Its notes come only from its own CHANGELOG.md, written for the public: never from this
+    # repository's CHANGELOG or release notes, which may name customers and internal steps. Its files are this
+    # release's packages, checked against SHA256SUMS.txt, and nothing else.
+    name: Mirror to the showcase
+    needs: [version, publish]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - name: Showcase token
+        id: token
+        env:
+          SHOWCASE_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+        run: |
+          if [ -z "$SHOWCASE_TOKEN" ]; then
+            echo "::notice title=Not mirrored::SHOWCASE_TOKEN isn't set, so $TAG wasn't mirrored to $SHOWCASE_REPO. Add the secret, then mirror it by hand as CONTRIBUTING.md's \"A missed mirror\" says: running this workflow again would rebuild the packages."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.ready == 'true'
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - name: Notes from the showcase's own CHANGELOG
+        if: steps.token.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+        run: |
+          gh api "repos/$SHOWCASE_REPO/contents/CHANGELOG.md" -H 'Accept: application/vnd.github.raw' > showcase-CHANGELOG.md
+          python3 packaging/release_notes.py showcase showcase-CHANGELOG.md "$VERSION" --out showcase-notes.md
+          cat showcase-notes.md
+      - name: The packages, from this repository's release, checked
+        if: steps.token.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern "keevah-$VERSION-*.zip" --pattern SHA256SUMS.txt
+          cd assets
+          if [ "$(ls keevah-"$VERSION"-*.zip | wc -l)" -ne 3 ] || [ "$(wc -l < SHA256SUMS.txt)" -ne 3 ]; then
+            echo "::error::Expected the three packages of $VERSION and their three checksums"; ls -l; exit 1
+          fi
+          sha256sum -c --strict SHA256SUMS.txt
+      - name: Release in the showcase
+        if: steps.token.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+        run: |
+          files=(assets/keevah-"$VERSION"-*.zip assets/SHA256SUMS.txt)
+          if [ "$PRERELEASE" = true ]; then kind=(--prerelease --latest=false); else kind=(--latest); fi
+          if draft=$(gh release view "$TAG" --repo "$SHOWCASE_REPO" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" = true ]; then
+              echo "::error::The showcase release $TAG is a draft. Publish or delete it in $SHOWCASE_REPO, then mirror by hand (CONTRIBUTING.md, \"A missed mirror\")."
+              exit 1
+            fi
+            echo "The showcase release $TAG exists: adding the packages and keeping its notes."
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$SHOWCASE_REPO"
+            gh release edit "$TAG" "${kind[@]}" --repo "$SHOWCASE_REPO"
+          else
+            gh release create "$TAG" "${files[@]}" --repo "$SHOWCASE_REPO" --target main "${kind[@]}" \
+              --title "Keevah $VERSION" --notes-file showcase-notes.md
+          fi
+          echo "Mirrored: $(gh release view "$TAG" --repo "$SHOWCASE_REPO" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
