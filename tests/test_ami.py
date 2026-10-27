@@ -226,24 +226,41 @@ async def test_prepare_whisper_without_audio_returns_none(tmp_path, ami):
     assert await transferer_for(ami, tmp_path, silent).prepare_whisper("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "x") is None
 
 
-async def test_cold_transfer_redirects_to_cold_context(ami, tmp_path):
+async def test_cold_transfer_sets_the_cold_variable_then_redirects_to_ai_transfer(ami, tmp_path):
     assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/acme-0001", "1001") is True
-    (redirect,) = [a for a in ami.actions if a["Action"] == "Redirect"]
+    actions = [a for a in ami.actions if a["Action"] in ("Setvar", "Redirect")]
+    assert [a["Action"] for a in actions] == ["Setvar", "Redirect"]
+    setvar, redirect = actions
+    assert (setvar["Channel"], setvar["Variable"], setvar["Value"]) == ("PJSIP/acme-0001", "AI_TRANSFER_COLD", "1")
     assert (redirect["Channel"], redirect["Context"], redirect["Exten"], redirect["Priority"]) == (
-        "PJSIP/acme-0001", "ai-transfer-cold", "1001", "1")
+        "PJSIP/acme-0001", "ai-transfer", "1001", "1")
+
+
+async def test_cold_transfer_still_redirects_when_setvar_fails(tmp_path):
+    server = FakeAmi(fail={"Setvar"})
+    server.port = await server.start()
+    assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001") is True
+    assert [a["Action"] for a in server.actions if a["Action"] in ("Setvar", "Redirect")] == ["Setvar", "Redirect"]
+    await server.stop()
+
+
+async def test_fallback_redirect_does_not_set_the_cold_variable(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).redirect("PJSIP/acme-0001", "100") is True
+    assert not any(a["Action"] == "Setvar" for a in ami.actions)
 
 
 async def test_cold_transfer_failure_or_unsafe_values_return_false(tmp_path, ami):
     assert await transferer_for(ami, tmp_path).cold_transfer("", "1001") is False
     assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/a-1", "10,01") is False
-    assert not any(a["Action"] == "Redirect" for a in ami.actions)
+    assert not any(a["Action"] in ("Redirect", "Setvar") for a in ami.actions)
     server = FakeAmi(fail={"Redirect"})
     server.port = await server.start()
     assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001") is False
     await server.stop()
 
 
-def test_example_dialplan_has_a_cold_transfer_context_without_a_time_limit():
+def test_example_dialplan_dials_cold_transfers_without_a_time_limit():
     dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
-    block = dialplan.split("[ai-transfer-cold]")[1].split("\n[")[0]
-    assert "Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},,m)" in block
+    assert "[ai-transfer-cold]" not in dialplan
+    block = dialplan.split("\n[ai-transfer]\n")[1].split("\n[")[0]
+    assert 'Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},m)' in block
