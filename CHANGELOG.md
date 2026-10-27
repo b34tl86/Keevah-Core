@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-10-27
+
+Cold or warm transfers per department: Keeva asks the colleague out loud before putting a caller through,
+and call notes can be emailed to the department. Needs the new `[keevah-consult]` dialplan context (see Changed).
+
 ### Added
 
 - **Cold or warm, per department.** Settings → Departments has Transfer (Cold · Warm), Notes email and Send notes (Always · Ask the colleague · Never). Cold puts the caller straight through, with no ring limit. Warm: the receptionist asks your colleague first. Use Cold for ring groups, queues or menus. Existing departments become Warm with no notes, so nothing changes until someone edits them. Send notes starts as Ask the colleague when a warm row gets its first notes email; clearing the email and typing it again keeps the choice the row had. Admins and super admins edit; viewers can't open Reception settings. Each row's Transfer, Notes email and Send notes are named after their department for screen readers ("Transfer for billing").
