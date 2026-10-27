@@ -19,6 +19,26 @@ CSP = (
     "form-action 'self'"
 )
 
+# The Agent Office developer pages (off in production: they answer 404 there) need two exceptions, and only
+# they get them; its JSON feed and assets keep the dashboard policy:
+# - inline scripts, until the page's own are moved into a file;
+# - one exact Tailwind build URL: a path-specific source, not the whole www.gstatic.com host.
+# Fetches stay same-origin: the page is served by this app, so no localhost wildcards that would let it reach
+# other local services (the telephony service, Asterisk). object-src, frame-ancestors and base-uri as above.
+OFFICE_PAGES = frozenset({"/office", "/agent-office", "/api/agent-office/ui", "/api/agent-office/visualizer"})
+OFFICE_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
 
 class SecurityHeadersMiddleware:
     def __init__(self, app: ASGIApp, hsts: bool = False) -> None:
@@ -30,20 +50,7 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
-        path = scope.get("path", "")
-        is_office = path in ("/office", "/agent-office") or path.startswith("/api/agent-office")
-        csp_header = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://www.gstatic.com; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; "
-            "font-src 'self' data:; "
-            "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
-            "object-src 'none'; "
-            "frame-ancestors 'none'; "
-            "base-uri 'self'; "
-            "form-action 'self'"
-        ) if is_office else CSP
+        csp_header = OFFICE_CSP if scope.get("path", "") in OFFICE_PAGES else CSP
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":

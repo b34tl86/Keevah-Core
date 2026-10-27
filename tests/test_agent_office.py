@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.config import Settings
+from backend.middleware import security_headers
 from backend.routers import agent_office
 from backend.routers.agent_office import (
     clean_role_title,
@@ -254,6 +255,51 @@ def test_labels_cannot_carry_markup(super_admin_client, office):
                                                           "Edit svg onload=alert(1) .py"]
     assert body["recentEvents"][1]["timestamp"] == ""
     assert body["subagents"][0]["task"] == "script alert(1) /script Tidy up"
+
+
+# ------------------------------------------------------------------ Medium: the pages' security policy
+
+OFFICE_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+DASHBOARD_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+def test_the_office_pages_have_a_narrow_policy(client, super_admin_client):
+    """One exact script URL (not the whole www.gstatic.com host), and same-origin fetches only: no localhost
+    wildcards that would let the page reach other local services."""
+    for path in PAGES:
+        assert client.get(path).headers["Content-Security-Policy"] == OFFICE_CSP, path
+    for path in ("/api/agent-office/ui", "/api/agent-office/visualizer"):
+        assert super_admin_client.get(path).headers["Content-Security-Policy"] == OFFICE_CSP, path
+
+
+def test_everything_else_keeps_the_dashboard_policy(client, super_admin_client):
+    """The relaxed policy covers only the office's HTML pages: not its JSON feed, not the dashboard."""
+    assert security_headers.CSP == DASHBOARD_CSP
+    for path in ("/", "/login", "/auth/me", "/officex", "/office/x", LIVE, "/api/agent-office/assets/x.jpg"):
+        assert client.get(path).headers["Content-Security-Policy"] == DASHBOARD_CSP, path
+    assert super_admin_client.get(LIVE).headers["Content-Security-Policy"] == DASHBOARD_CSP
 
 
 # ------------------------------------------------------------------ Low: hard-coded developer paths
