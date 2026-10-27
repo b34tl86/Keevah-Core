@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Test calls refuse "0000" too.** A trunk 0 in front of an emergency number written with zeros ("0000", "0971000") is now refused for everyone, like every other emergency number.
 - **Names ending in "s" no longer sound wrong.** An organisation called "Inkas Armored Vehicles" is now "Inkas Armored Vehicles'", not "Inkas Armored Vehicles's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts.
 - **The default AI notice reads better.** "Hello, you're through to Keeva, the AI assistant at Harbourline Logistics. This call is transcribed." Organisations on the default wording get it automatically. Each new wording is recorded in the background; until then the AI says the notice at the start of the call.
 - **Usage starts when the organisation does.** The monthly list no longer shows a year of empty months for a new organisation. It begins at the month the organisation was created, or at its earliest month with calls if that is earlier.
