@@ -240,9 +240,9 @@ class ConsultSession:
     is dropped. So is a reply Gemini cuts short because the line kept talking. No person within consult_first_speech
     is no answer. Once a person has spoken, consult_silence with nobody speaking (neither the colleague nor Keeva) and
     no decision is declined. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no
-    answer if nobody spoke). Those two clocks count from the moment the colleague's audio connects. Not starting at all (a busy Gemini
-    gets one more try) is declined. The result is settled before the leg's audio ends, because the dialplan asks
-    /consult-result the moment it does."""
+    answer if nobody spoke). consult_first_speech and consult_decision count from the moment the colleague's audio
+    connects. Not starting at all (a busy Gemini gets one more try) is declined. The result is settled before the
+    leg's audio ends, because the dialplan asks /consult-result the moment it does."""
 
     def __init__(self, consult: ConsultContext, bridge, reader: asyncio.StreamReader, writer, *,
                  timing: Timing) -> None:
