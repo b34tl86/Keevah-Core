@@ -15,6 +15,7 @@ from backend.models.tenant import Tenant
 
 if TYPE_CHECKING:
     from backend.models.user import User
+    from backend.permissions import Access
 
 
 class MemberRole(str, enum.Enum):
@@ -47,6 +48,14 @@ class Membership(Base):
 
     user: Mapped["User"] = relationship(foreign_keys=[user_id], back_populates="memberships")
     tenant: Mapped[Tenant] = relationship()
+
+    @property
+    def access(self) -> "Access":
+        """The stored switches as they are, departments as a frozenset. Never raises, never normalises."""
+        from backend.permissions import Access
+
+        return Access(self.can_read_transcripts, self.can_export,
+                      None if self.departments is None else frozenset(self.departments))
 
     @property
     def invite_status(self) -> Literal["pending", "failed"] | None:
