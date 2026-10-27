@@ -4,7 +4,7 @@ import { possessive } from "./wording";
 describe("possessive", () => {
   it.each([
     ["Acme", "Acme's"],
-    ["Inkas Armored Vehicles", "Inkas Armored Vehicles'"],
+    ["Harbourline Logistics", "Harbourline Logistics'"],
     ["BLISS", "BLISS'"],
     ["Acme ", "Acme's"],
     ["Lloyd's", "Lloyd's"],

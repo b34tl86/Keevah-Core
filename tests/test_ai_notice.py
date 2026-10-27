@@ -89,11 +89,11 @@ def test_default_wording_with_and_without_name():
 @pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
 def test_saved_wording_possessive_follows_the_rule(apostrophe):
     saved = "{organisation}" + apostrophe + "s AI assistant. This call is recorded."
-    assert ai_notice.fill(saved, "Inkas Armored Vehicles", None).startswith("Inkas Armored Vehicles' AI assistant")
+    assert ai_notice.fill(saved, "Harbourline Logistics", None).startswith("Harbourline Logistics' AI assistant")
     assert ai_notice.fill(saved, "Acme", None).startswith("Acme's AI assistant")
     assert ai_notice.fill(saved, "BLISS ", None).startswith("BLISS' AI assistant")
-    assert ai_notice.render(org(name="Inkas Armored Vehicles", ai_notice_template=saved)).startswith(
-        "Inkas Armored Vehicles' AI assistant")
+    assert ai_notice.render(org(name="Harbourline Logistics", ai_notice_template=saved)).startswith(
+        "Harbourline Logistics' AI assistant")
 
 
 def test_template_requires_ai_and_transcription():
@@ -699,7 +699,7 @@ def test_possessive_is_filled_in_one_pass_so_a_braced_name_stays_plain_text():
 
 def test_uppercase_possessive_s_in_a_saved_wording():
     saved = "{organisation}'S AI assistant. This call is recorded."
-    assert ai_notice.fill(saved, "Inkas", None).startswith("Inkas' AI assistant")
+    assert ai_notice.fill(saved, "Harbourline Logistics", None).startswith("Harbourline Logistics' AI assistant")
     assert ai_notice.fill(saved, "Acme", None).startswith("Acme's AI assistant")
 
 
@@ -713,7 +713,7 @@ def test_receptionist_name_takes_the_possessive_rule_too():
 @pytest.mark.parametrize("apostrophe", ["‘", "ʼ", "´", "`"])
 def test_lookalike_apostrophes_in_a_saved_wording_take_the_rule(apostrophe):
     org_saved = "{organisation}" + apostrophe + "s AI assistant. This call is recorded."
-    assert ai_notice.fill(org_saved, "Inkas", None).startswith("Inkas' AI assistant")
+    assert ai_notice.fill(org_saved, "Harbourline Logistics", None).startswith("Harbourline Logistics' AI assistant")
     name_saved = "{receptionist_name}" + apostrophe + "s AI desk. This call is recorded."
     assert ai_notice.fill(name_saved, "Acme", "James").startswith("James' AI desk")
 
