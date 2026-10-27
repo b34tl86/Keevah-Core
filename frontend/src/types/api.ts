@@ -78,6 +78,8 @@ export interface CallLogDetail extends CallLog {
   voicemail_message: string | null;
   /** Why the call ended, from the telephony service (e.g. "caller_hangup", "no_input"); absent on older calls. */
   end_reason?: string | null;
+  /** The organisation's receptionist name now (calls don't record it); null when it has none. */
+  receptionist_name: string | null;
   transcripts: TranscriptEntry[];
 }
 

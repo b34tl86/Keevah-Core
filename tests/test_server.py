@@ -14,6 +14,33 @@ def test_build_service_wires_real_components():
     assert service.dead_letter_dir.name == "failed_ingest"
 
 
+def test_undelivered_call_records_go_to_the_log_folder(tmp_path):
+    from backend.config import settings
+
+    service = build_service(settings.model_copy(update={"log_dir": str(tmp_path)}))
+    assert service.dead_letter_dir == tmp_path / "failed_ingest"
+
+
+def test_the_telephony_log_is_written_to_the_log_folder(tmp_path, monkeypatch):
+    import logging
+
+    from backend.config import settings
+    from telephony import server
+
+    monkeypatch.setattr(settings, "log_dir", str(tmp_path / "logs"))
+    root = logging.getLogger()
+    before = list(root.handlers)
+    monkeypatch.setattr(root, "handlers", [])  # basicConfig only configures a root logger without handlers
+    try:
+        server.configure_logging()
+        files = [h for h in root.handlers if isinstance(h, logging.FileHandler)]
+        assert [h.baseFilename for h in files] == [str(tmp_path / "logs" / "telephony.log")]
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers = before
+
+
 def test_bridge_factory_tells_the_ai_the_callers_number():
     bridge = build_service().bridge_factory({**CONFIG, "caller_number": "+971501234567"})
     assert "+971501234567" in bridge.system_instruction
@@ -30,3 +57,18 @@ def test_bridge_factory_builds_tenant_specific_session():
     assert "Acme" in bridge.system_instruction and "billing" in bridge.system_instruction
     names = {d["name"] for d in bridge.tools[0]["function_declarations"]}
     assert "request_warm_transfer" in names
+
+
+async def test_the_service_starts_without_a_gemini_key_and_calls_fall_back(monkeypatch):
+    """A packaged install may be set up without a key. The telephony service must still start (on Linux it starts
+    with the dashboard); a call then can't open its Gemini session, and the session hands the caller to a person."""
+    import pytest
+
+    from backend.config import settings
+
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):  # the SDK would fall back to these
+        monkeypatch.delenv(name, raising=False)
+    service = build_service(settings.model_copy(update={"gemini_api_key": ""}))
+    bridge = service.bridge_factory(CONFIG)
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY isn't set"):
+        await bridge.connect()

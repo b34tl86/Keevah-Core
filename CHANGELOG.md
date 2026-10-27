@@ -22,10 +22,64 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Back up now" isn't used up by a refusal.** Pressing it while a backup is already running (or before backups are set up) gets the 409 message without starting the 10-minute wait before it can be pressed again.
 - **Backups check there's room first.** If the disk beside the database or the backup folder is too full for a backup, it now stops before writing anything and says which one is short, rather than failing half way and leaving a partial file.
 - **Test calls refuse "0000" too.** A trunk 0 in front of an emergency number written with zeros ("0000", "0971000") is now refused for everyone, like every other emergency number.
-- **Names ending in "s" no longer sound wrong.** An organisation called "Inkas Armored Vehicles" is now "Inkas Armored Vehicles'", not "Inkas Armored Vehicles's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts.
+
+## [1.0.1] - 2026-10-27
+
+The first downloadable packages (Preview) for Windows, macOS and Linux, the checks and release pipeline
+behind them, and a dozen wording and display fixes found while preparing the public showcase.
+
+### Added
+- **Packages for Windows, macOS and Linux (Preview).** Each release carries `keevah-<version>-windows.zip`,
+  `keevah-<version>-macos.zip` (Apple silicon) and `keevah-<version>-linux.zip` (x64), with `SHA256SUMS.txt`. They
+  need no Python or Node.js. Live calls still need Linux with Asterisk.
+- **The `keevah` launcher** in each package. The first run makes a data folder of the user's own (`keevah.env` with
+  new keys, readable only by its owner, and the database), asks for the Gemini API key, which can stay empty, and
+  for the first super admin; the password is never written down. Every run then starts the backend (and the
+  telephony service on Linux), waits for the dashboard and opens it. Ctrl+C stops everything; if one part stops, so
+  does the rest. `keevah setup` changes the Gemini key; `keevah --help` lists `--port`, `--data-dir`,
+  `--no-browser`, `--telephony` and `--no-input`.
+- `THIRD-PARTY-NOTICES.txt` in each package: the open-source software inside it, with the licence texts.
+- `LOG_DIR`: where the telephony service writes its log and the call records it couldn't deliver (default `logs`,
+  from the Keevah folder, as before).
+- Checks on every pull request and push (backend tests; the dashboard's tests, type check, lint and build), and a
+  release workflow that builds, smoke-tests and publishes the packages from a version tag and mirrors the release
+  to the public showcase. `CONTRIBUTING.md` has the release steps.
+
+### Fixed
+
+- **Names ending in "s" no longer sound wrong.** An organisation called "Harbourline Logistics" is now "Harbourline Logistics'", not "Harbourline Logistics's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts. It applies to `{receptionist_name}'s` too ("James'"), accepts the lookalike apostrophes (‘ ʼ ´ `) in a saved wording, and leaves a name that already ends in "'s" ("Lloyd's") as it is. The notice's character counter follows the same rule.
+- **Searching for a number copied from the screen finds the call.** "Search calls" and the caller filter match "+971 50 555 0101" and "050-555-0101" against the stored "+971505550101" and "0505550101": spaces, hyphens and brackets are ignored when the text is a phone number. Word searches are unchanged.
+- **"Read the call" on the Test call card looks like a link** (underlined, in the text colour), instead of plain words that seemed cut off.
 - **The default AI notice reads better.** "Hello, you're through to Keeva, the AI assistant at Harbourline Logistics. This call is transcribed." Organisations on the default wording get it automatically. Each new wording is recorded in the background; until then the AI says the notice at the start of the call.
 - **Usage starts when the organisation does.** The monthly list no longer shows a year of empty months for a new organisation. It begins at the month the organisation was created, or at its earliest month with calls if that is earlier.
 - **A call's details include the receptionist's name** (the current one), for the dashboard.
+- **The dashboard says names ending in "s" properly too:** on the test call card, the Usage page, the Knowledge page and the Clear history question ("Clear Harbourline Logistics' history?"). Reception settings show the new default AI notice.
+- **The calls chart's axis reads in whole, even steps:** 0, 10, 20, 30, 40, 50, never 0, 13, 25, 38, 50, whether there are 3 calls or 1,250.
+- **No more "↑ 3200% on yesterday".** When the earlier figure is under 10 (calls, minutes or seconds), or an average rests on fewer than 10 calls, the headline tiles give the plain difference instead ("↑ 32 calls on yesterday by this time"). 0 to 0 says "Same as …", and an average of no calls isn't compared at all.
+- **Phone numbers are grouped and stay in one piece:** "+971 50 555 0101", "04 555 0101". A number no longer breaks across two lines on the call sheet. UAE numbers written without the "+" ("971505550101", "00971505550101") are grouped too. Extensions, other countries' numbers and callbacks written in words are shown as given.
+- **A call's reason reads the same everywhere:** "Billing question" in the call sheet, the call logs, Live calls and Recent calls, as on the dashboard (not "Billing inquiry").
+- **The transcript names the receptionist** ("Keeva · 0:00"), or says "Receptionist" when the organisation hasn't named one, instead of "AI receptionist".
+- **The By organisation table gives the last call's time zone** ("18:11 GST"), as its Local time column does, so it can't be mistaken for the UTC used elsewhere for super admins.
+- **The dashboard header fits a phone:** the date controls and Settings or New organisation take two rows at most, with 44 px tap targets (a page's back link reaches upwards, not into the title), and the group dashboard no longer scrolls sideways at 390 px.
+- The backend starts on Windows again: the timed jobs' lock used a Unix-only module, so it couldn't be imported
+  there. On Windows the lock file is now locked with the Windows equivalent.
+- Without a Gemini API key, the telephony service starts, and calls go straight to the fallback extension; before,
+  it stopped at start-up. The timed Gemini check no longer fails with an error in the log every five minutes, and
+  **Check Gemini** on the System page says the key isn't set.
+- Telephony switched off on purpose (the Mac and Windows packages) is no longer reported as an outage: new setting
+  `TELEPHONY_ENABLED` (default `true`); when `false`, the System page and the dashboard say live calls are off on
+  this computer, and no incident or alert email is opened. The transfer announcements folder isn't checked then
+  either, so the super admin's dashboard no longer shows it as a thing to look at for good.
+- Signing in works in the packages over plain `http://127.0.0.1`: new setting `COOKIE_SECURE` (default: follow
+  `ENVIRONMENT`, as before). A package's first-run `keevah.env` sets it to `false`, because Safari may refuse
+  Secure cookies on plain http; set it to `true` if you put Keevah behind HTTPS.
+- The launcher's first run puts the database and the first super admin in the data folder even when the shell has
+  a `DATABASE_URL` (or another setting `keevah.env` holds) set for something else. `keevah.env` now wins over the
+  shell in the launcher itself, as it already did for the backend and the telephony service, whatever the case of
+  the setting's name.
+- On macOS and Linux, everything the packaged Keevah writes (the database, logs, recordings, documents) is readable
+  only by its owner, also when `--data-dir` names a folder that already existed. Before, only a data folder Keevah
+  made itself was private. The warm-transfer whisper stays readable by Asterisk, which plays it as its own user.
 
 ## [1.0.0] - 2026-10-26
 

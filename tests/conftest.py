@@ -14,6 +14,12 @@ os.environ.setdefault("INTERNAL_API_SECRET", "test-internal-secret-123")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("ENVIRONMENT", "development")
 os.environ.setdefault("INTERNAL_ALLOWED_CLIENTS", '["127.0.0.1", "::1", "testclient"]')
+# A live phone service may run on this computer (FastAGI 4573, AudioSocket 9092): the System page's telephony check
+# and the alert monitor probe these, so every test points at port 1, where nothing listens. Not setdefault: a
+# developer's shell must not redirect the suite to the real ports. A test that needs a listener sets its own port.
+for _service in ("FASTAGI", "AUDIOSOCKET"):
+    os.environ[f"{_service}_HOST"] = "127.0.0.1"
+    os.environ[f"{_service}_PORT"] = "1"
 
 import pytest  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402

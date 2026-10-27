@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useNow } from "@/hooks/use-now";
+import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, formatTime, humanize, zoneLabel } from "@/lib/format";
+import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
 
@@ -50,9 +52,9 @@ function LiveCallDetails({
   const status = liveStatus(call.status);
   const elapsed = formatClock(elapsedSince(call.started_at, now));
   const rows: Array<[string, string | null | undefined]> = [
-    ["Caller number", call.caller_id],
+    ["Caller number", formatPhone(call.caller_id)],
     ["Company", call.caller_company],
-    ["Reason for calling", call.intent ? humanize(call.intent) : null],
+    ["Reason for calling", call.intent ? callReasonLabel(call.intent) : null],
     ["Transfer target", call.department ? humanize(call.department) : null],
     [
       "Answered at",
@@ -63,7 +65,7 @@ function LiveCallDetails({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{call.caller_name || call.caller_id || "Unknown caller"}</DialogTitle>
+        <DialogTitle>{call.caller_name || formatPhone(call.caller_id) || "Unknown caller"}</DialogTitle>
         <DialogDescription>
           {isSummarizing
             ? "Call ended. Details gathered by the receptionist are preserved below."

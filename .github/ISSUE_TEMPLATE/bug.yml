@@ -1,0 +1,49 @@
+name: Bug
+description: Something in Keevah doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Leave out passwords, API keys, `.env` values, phone numbers and anything callers said.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Sign in as an admin
+        2. Open Settings → ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Dashboard
+        - Backend or API
+        - Telephony (calls, transfers, the AI)
+        - Packages and the keevah launcher
+        - Backups, alerts or other timed jobs
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: System → About in the dashboard, or `keevah --version`.
+      placeholder: "1.0.1"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: The lines around the problem from the console or logs/telephony.log, with private details removed.
+      render: text

@@ -1,4 +1,4 @@
-"""Re-send call records the telephony service could not deliver (logs/failed_ingest/*.json.enc).
+"""Re-send call records the telephony service could not deliver (LOG_DIR/failed_ingest/*.json.enc; logs/ by default).
 
 Records are Fernet-encrypted with DB_ENCRYPT_KEY, so run this with the same .env as the services.
 Usage (from the project root, with the backend running):  python -m scripts.replay_failed_ingest
@@ -10,9 +10,10 @@ from pathlib import Path
 
 from cryptography.fernet import InvalidToken
 
+from backend.config import settings
 from backend.services.crypto import decrypt_value
 
-DEFAULT_DIR = Path(__file__).resolve().parent.parent / "logs" / "failed_ingest"
+DEFAULT_DIR = Path(settings.log_dir) / "failed_ingest"
 
 
 async def replay(directory: Path, client) -> tuple[int, int]:

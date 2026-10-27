@@ -26,7 +26,7 @@ from backend.services.live_calls import registry
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 # Written by the telephony service when the backend can't take a call record (telephony/server.py).
-FAILED_INGEST_DIR = PROJECT_DIR / "logs" / "failed_ingest"
+FAILED_INGEST_DIR = Path(settings.log_dir) / "failed_ingest"
 LOW_DISK_BYTES = 1024**3
 PROBE_TIMEOUT = 2.0
 
@@ -88,6 +88,9 @@ def check_disk() -> Check:
 
 async def check_telephony() -> Check:
     """Ask the telephony service's FastAGI listener for its health answer (a real exchange, not a port scan)."""
+    if not settings.telephony_enabled:  # off on purpose: a known state, not a fault
+        return Check("telephony", "Telephony service", "not_configured",
+                     "Not started on this computer. Answering live calls needs Linux with Asterisk.")
     host, port = settings.fastagi_host, settings.fastagi_port
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), PROBE_TIMEOUT)
@@ -119,6 +122,9 @@ def check_failed_ingest() -> Check:
 
 
 def check_whisper_dir() -> Check:
+    if not settings.telephony_enabled:  # only warm transfers in the telephony service write here
+        return Check("whisper_dir", "Transfer announcements folder", "not_configured",
+                     "Not used: live calls are off on this computer.")
     path = Path(settings.whisper_sound_dir)
     if path.is_dir():
         ok = os.access(path, os.W_OK)
@@ -234,6 +240,9 @@ async def check_gemini(chosen: "AiModels") -> list[Check]:
     """Confirm the API key works and the chosen models exist (models.get; no audio session is opened)."""
     from google import genai
 
+    if not settings.gemini_api_key.strip():
+        return [Check("gemini_api_key", "Gemini API key", "not_configured",
+                      "GEMINI_API_KEY isn't set; the dashboard works, but calls can't be answered")]
     client = genai.Client(api_key=settings.gemini_api_key)
     results = []
     models = [("gemini_live_model", "Live voice model", chosen.live_model),

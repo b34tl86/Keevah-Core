@@ -610,6 +610,19 @@ describe("KnowledgePage", () => {
     expect(within(ask).getByText("Answered in 0.8 s")).toBeInTheDocument();
   });
 
+  it("a name ending in s takes only an apostrophe", async () => {
+    mockKnowledge(sample(), { tenant: makeTenant({ name: "Bluebay Clinics", receptionist_name: "Sarah" }) });
+    server.use(
+      http.post("/api/knowledge/ask", () => HttpResponse.json<AskAnswer>({ answer: "x", sources: [], found: false, ms: 300 })),
+    );
+    const { user } = await renderKnowledge();
+    expect(within(region("How Sarah uses this")).getByText(/answers only from Bluebay Clinics' own documents/)).toBeInTheDocument();
+    const ask = region("Ask Keevah");
+    await user.type(within(ask).getByLabelText("Question"), "Do you sell boats?");
+    await user.click(within(ask).getByRole("button", { name: "Ask" }));
+    expect(await within(ask).findByText(/^I couldn't find that in Bluebay Clinics' knowledge\./)).toBeInTheDocument();
+  });
+
   it("says when Keevah finds nothing, and when the limit is reached", async () => {
     mockKnowledge();
     let limited = false;

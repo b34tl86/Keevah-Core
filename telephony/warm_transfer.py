@@ -49,10 +49,16 @@ class AsteriskTransferer:
         pcm_8k = Resampler(GEMINI_OUTPUT_RATE, ASTERISK_RATE).convert(pcm_24k)
         if not pcm_8k:
             return None
-        self.sound_dir.mkdir(parents=True, exist_ok=True)
+        # Asterisk plays the file as its own user, whatever umask Keevah runs with (the packaged launcher's is 077):
+        # the folder, if Keevah makes it, and each file are readable by others on purpose. A whisper holds no key.
+        if not self.sound_dir.is_dir():
+            self.sound_dir.mkdir(parents=True, exist_ok=True)
+            self.sound_dir.chmod(0o755)
         self._remove_stale()
         target = self.sound_dir / name
-        target.with_suffix(".sln").write_bytes(pcm_8k)
+        sln = target.with_suffix(".sln")
+        sln.write_bytes(pcm_8k)
+        sln.chmod(0o644)
         return str(target)  # Playback() takes the path without its extension
 
     async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
