@@ -553,6 +553,28 @@ async def test_unanswered_transfer_lets_ai_take_a_message():
     assert payload["transfer_warm"] is False
 
 
+async def test_department_names_are_said_with_spaces():
+    """Keeva says "customer service", as the dashboard shows it, never the saved key "customer_service". The tool's
+    own list of departments keeps the keys: they are what the AI passes back."""
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=FakeTransferer(answer=False))
+    session.ctx.config["department_extensions"] = {"customer_service": "1003"}
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="customer_service")
+    await until(lambda: bridge.notes)
+    assert bridge.notes == [NOT_TAKEN.replace("billing", "customer service")]
+    bridge.tool("request_warm_transfer", department="customer_service")  # tried once already
+    bridge.tool("request_warm_transfer", department="sales")
+    await until(lambda: len(bridge.tool_results) == 3)
+    (_, checking), (_, again), (_, unknown) = bridge.tool_results
+    assert "someone in customer service is free" in checking["instructions"]
+    assert again["reason"].startswith("customer service has already been tried")
+    assert "a message for customer service instead" in again["reason"]
+    assert unknown["reason"] == "Unknown department. Available: customer_service."
+    hang_up(reader)
+    await asyncio.wait_for(task, 3)
+
+
 async def test_caller_hanging_up_while_agent_rings_is_not_a_transfer():
     bridge = FakeBridge()
     transferer = FakeTransferer(answer=None)  # rings forever
