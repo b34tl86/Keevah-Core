@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Upgrade: on first start everyone moves into a membership of their organisation.** Admins become Admin, and the oldest active admin of each organisation becomes its Owner. Viewers become Staff, with transcripts and without export, as today. Nobody gains a permission. An organisation with no admin who could own it gets no Owner: it's logged and recorded in the audit log (`tenant.owner_missing`). The move runs once; the audit log records it with its counts (`membership.backfilled`).
 - **Every organisation keeps an active Owner.** On the Users page, deactivating the organisation's only active Owner, or making them a viewer, is refused: "Every organisation needs an owner. Make someone else an owner first." An admin added or edited in an organisation that has no active Owner becomes its Owner.
+- **The Users page shows the server's reason for a refused change.** Only a real email clash lands on the email field; the last-Owner refusal appears as a form error when editing, and as a message when deactivating. The audit log words `membership.backfilled` and `tenant.owner_missing` as "People moved to memberships" and "Organisation has no owner".
 
 ## [1.1.0] - 2026-10-27
 

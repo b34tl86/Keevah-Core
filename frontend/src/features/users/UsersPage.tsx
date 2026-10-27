@@ -117,10 +117,13 @@ export function UsersPage() {
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: userKeys.all });
   const deactivate = useMutation({
     mutationFn: (user: User) => userApi.deactivate(user.id),
+    meta: { handlesErrors: true },
     onSuccess: (_data, user) => {
       toast.success(`${user.full_name} deactivated`);
       invalidate();
     },
+    // Say what the server said, such as "Every organisation needs an owner. Make someone else an owner first."
+    onError: (error) => toast.error(errorMessage(error), { duration: Infinity }),
   });
   const reactivate = useMutation({
     mutationFn: (user: User) => userApi.reactivate(user.id),
