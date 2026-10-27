@@ -84,6 +84,15 @@ def test_notes_sent_to_department_address_only(client, tenant, options, outbox):
     assert all(m["to"] != SUPPORT for m in outbox)
 
 
+def test_notes_subject_says_the_department_with_spaces(db, engine, tenant, outbox):
+    tenant.department_options = {"customer_service": {"transfer": "warm", "notes_email": BILLING, "send_notes": "always"}}
+    db.commit()
+    call = make_call_log(db, tenant, caller_name="Jane Doe")
+    send_department_notes_job(tenant.id, call.id, "customer_service", db_engine=engine)
+    (mail,) = outbox
+    assert mail["subject"] == "Call notes: Jane Doe for customer service"
+
+
 def test_nothing_sent_when_no_notes_are_due(client, tenant, options, outbox):
     ingest(client, tenant, transfer_attempts=[attempt("billing", "declined", notes_due=False)])
     assert outbox == []

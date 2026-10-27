@@ -157,7 +157,7 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
     """The colleague's leg: pass on the caller, ask, report. No persona, no AI notice, no knowledge base."""
     name = _plain_name(receptionist_name)
     organisation = _value(organisation, 100) or "the organisation"
-    department = _value(summary.get("department"), 50) or "the department"
+    department = _value(summary.get("department"), 50).replace("_", " ").strip() or "the department"  # as said
     me = f"{name}, the receptionist who answers calls for {organisation}" if name else \
         f"the receptionist who answers calls for {organisation}"
     urgent = summary.get("urgency") == "urgent"

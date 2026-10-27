@@ -353,7 +353,8 @@ def send_department_notes_job(tenant_id: int, call_log_id: int, department: str,
             _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, **extra)
             return
         _, plain_text, html_content = format_call_email(tenant, call_log)
-        subject = f"Call notes: {call_log.caller_name or call_log.caller_id or 'Unknown caller'} for {department}"
+        named = department.replace("_", " ")  # as the dashboard shows it: "customer service"
+        subject = f"Call notes: {call_log.caller_name or call_log.caller_id or 'Unknown caller'} for {named}"
         ok, msg = _sync_send_email(config, address, subject, plain_text, html_content)
         if ok:
             log.info("Sent call notes for call %s to the %s department", call_log_id, department)

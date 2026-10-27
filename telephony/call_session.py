@@ -162,6 +162,11 @@ def _loop_frame(pattern: bytes, position: int) -> tuple[bytes, int]:
     return frame, (position + FRAME_BYTES) % len(pattern)
 
 
+def _said(department: str) -> str:
+    """A department as Keeva says it, and as the dashboard shows it: "customer_service" is "customer service"."""
+    return department.replace("_", " ")
+
+
 def _question_key(text: str | None) -> str:
     """Words only, any script, case-folded: the same question asked twice, punctuated differently, is one."""
     return " ".join(re.findall(r"\w+", (text or "").casefold()))
@@ -634,8 +639,8 @@ class CallSession:
         if last and last["outcome"] in ("declined", "no_answer"):  # one try per department
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
-                "reason": f"{department} has already been tried on this call and could not take it. Do not ring "
-                          f"them again. Offer to take a message for {department} instead.",
+                "reason": f"{_said(department)} has already been tried on this call and could not take it. Do not "
+                          f"ring them again. Offer to take a message for {_said(department)} instead.",
             })
             return False
 
@@ -670,8 +675,9 @@ class CallSession:
                    "department": department}
         await self.bridge.send_tool_result(call, {
             "transferring": True,
-            "instructions": f"Tell the caller in one short sentence that you'll check whether someone in {department} "
-                            "is free to take the call, then stop speaking. Don't promise that anyone will.",
+            "instructions": "Tell the caller in one short sentence that you'll check whether someone in "
+                            f"{_said(department)} is free to take the call, then stop speaking. Don't promise that "
+                            "anyone will.",
         })
         await self._live(status="transferring", department=department)
         await self._drain(wait_for_speech=True)
@@ -710,8 +716,8 @@ class CallSession:
             recorded = True
             await self._live(status="in_progress")
             notified = time.monotonic()
-            await self._tell_ai(f"[System notice: nobody in {department} can take the call right now. Apologise "
-                                "briefly and offer to take a message for them.]")
+            await self._tell_ai(f"[System notice: nobody in {_said(department)} can take the call right now. "
+                                "Apologise briefly and offer to take a message for them.]")
             await self._until_the_ai_speaks(notified)  # the tone carries on until Keeva is back
             return False
         except asyncio.CancelledError:
@@ -794,8 +800,8 @@ class CallSession:
         self._record_attempt(department, "cold", "no_answer", False)
         await self._live(status="in_progress")
         await self.bridge.notify(
-            f"[System notice: the call could not be put through to {department}. Apologise briefly and offer to "
-            f"take a message.]"
+            f"[System notice: the call could not be put through to {_said(department)}. Apologise briefly and "
+            f"offer to take a message.]"
         )
         return False
 
