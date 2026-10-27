@@ -21,7 +21,8 @@ import { SettingsSection } from "./SettingsSection";
 
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
 const HELP_ID = "dept-transfer-help";
-const HELP = "Cold puts the caller straight through. Warm: Keeva asks your colleague first. Use Cold for ring groups, queues or menus.";
+const helpFor = (receptionist: string) =>
+  `Cold puts the caller straight through. Warm: ${receptionist} asks your colleague first. Use Cold for ring groups, queues or menus.`;
 
 type Transfer = DepartmentOptions["transfer"];
 type SendNotes = DepartmentOptions["send_notes"];
@@ -64,6 +65,9 @@ export function DepartmentsSection({
   const { errors } = form.formState;
   const { fields, append, remove } = useFieldArray({ control, name: "departments" });
   const rows = useWatch({ control, name: "departments" }) ?? [];
+  // What is typed in the Receptionist name field, so the line follows it before the form is saved.
+  const receptionist = (useWatch({ control, name: "receptionist_name" }) ?? "").trim() || "the receptionist";
+  const help = helpFor(receptionist);
   const confirm = useConfirm();
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -115,7 +119,7 @@ export function DepartmentsSection({
         ) : (
           <div className="space-y-2">
             <div className="max-w-prose space-y-1 text-sm text-muted-foreground">
-              <p id={HELP_ID}>{HELP}</p>
+              <p id={HELP_ID}>{help}</p>
               <p>
                 Names are saved in lowercase with underscores: “Sales Team” becomes{" "}
                 <span className="font-mono text-foreground">sales_team</span>.
@@ -311,7 +315,7 @@ function DepartmentItem({
               <Segmented
                 legend="Send notes"
                 name={`${id}-send-notes`}
-                // "Ask the colleague" is only for a warm transfer, where Keeva asks.
+                // "Ask the colleague" is only for a warm transfer, where the receptionist asks.
                 choices={cold ? SEND_NOTES.filter((choice) => choice.value !== "ask") : SEND_NOTES}
                 value={field.value}
                 inputRef={field.ref}

@@ -239,6 +239,18 @@ describe("CallDetailRoute", () => {
     expect(dialog).toHaveAccessibleDescription("Wong Trading · +971 4 555 0101");
   });
 
+  it("keeps a long callback number clear of the text beside it", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ callback_number: "+97145550101", end_reason: "no_input" }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    const list = within(dialog).getByText("Callback number").closest("dl")!;
+    expect(list.className).toMatch(/\bflex-wrap\b/);
+    expect(list.className).toMatch(/\bgap-x-\d/);
+    // The number's cell is as wide as the number, so the next cell starts after the gap, never under it.
+    expect(within(dialog).getByText("Callback number").parentElement).toHaveClass("min-w-fit");
+  });
+
   it("a callback that isn't one number is shown as written, and may wrap", async () => {
     mockCallLogList();
     mockCallLogDetail(makeCallLogDetail({ callback_number: "Ask for Sam after 5, on the office line" }));

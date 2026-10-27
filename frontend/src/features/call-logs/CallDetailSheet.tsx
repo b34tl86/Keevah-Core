@@ -216,9 +216,17 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         aria-label="Call details"
         className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4"
       >
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border p-3 sm:grid-cols-3">
+        <dl className="flex flex-wrap gap-x-6 gap-y-3 rounded-lg border p-3">
           {meta.map((item) => (
-            <div key={item.label} className={cn("min-w-0", item.wide && "col-span-full")}>
+            <div
+              key={item.label}
+              // Two to a row on a phone, three from sm; a nowrap number keeps its own width, so the gap always separates it.
+              className={cn(
+                "basis-[calc(50%-0.75rem)] sm:basis-[calc(33.333%-1rem)] grow",
+                item.mono ? "min-w-fit" : "min-w-0",
+                item.wide && "basis-full",
+              )}
+            >
               <dt className="text-xs text-muted-foreground">{item.label}</dt>
               <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "tabular-nums")}>
                 {item.value}
