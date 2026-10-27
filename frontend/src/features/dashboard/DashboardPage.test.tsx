@@ -546,7 +546,7 @@ describe("DashboardPage: one organisation", () => {
     expect(await within(calls).findByText("Alice Wong")).toBeInTheDocument();
     live.end("u2");
     expect(within(calls).queryByText("Bob Builder")).not.toBeInTheDocument();
-    expect(within(calls).queryByText("Summarizing…")).not.toBeInTheDocument();
+    expect(within(calls).queryByText("Summarising…")).not.toBeInTheDocument();
   });
 
   it("puts how calls ended before recent calls, so phones reach it before the long list", async () => {
