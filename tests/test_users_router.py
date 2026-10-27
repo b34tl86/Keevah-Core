@@ -87,3 +87,19 @@ def test_delete_deprovisions_user(admin_client, db, viewer):
     assert admin_client.delete(f"/api/users/{viewer.id}", headers=H).status_code == 204
     db.expire_all()
     assert db.get(User, viewer.id).is_active is False
+
+
+def test_the_new_member_role_widens_no_legacy_check():
+    """UserRole gained "member" (people whose roles live on their memberships). The old role checks mustn't let such
+    an account through on its role alone."""
+    from backend.dependencies import ADMIN_ROLES, ALL_ROLES, SUPER_ADMIN_ONLY
+
+    assert (ALL_ROLES, ADMIN_ROLES, SUPER_ADMIN_ONLY) == (["super_admin", "admin", "viewer"],
+                                                          ["super_admin", "admin"], ["super_admin"])
+
+
+def test_the_users_page_never_makes_a_member_account(admin_client, super_admin_client, viewer, tenant):
+    made = super_admin_client.post("/api/users", json={**NEW_USER, "role": "member", "tenant_id": tenant.id},
+                                   headers=H)
+    changed = admin_client.put(f"/api/users/{viewer.id}", json={"role": "member"}, headers=H)
+    assert (made.status_code, changed.status_code) == (422, 422)

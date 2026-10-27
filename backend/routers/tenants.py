@@ -31,6 +31,7 @@ from backend.services import (
     ai_models,
     ai_notice,
     audit_service,
+    memberships,
     org_erasure,
     setup_checklist,
 )
@@ -69,9 +70,17 @@ def get_tenant_in_scope(db: Session, user: User, tenant_id: int) -> Tenant:
     return tenant
 
 
+def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> TenantOut:
+    """The organisation as the API shows it, with needs_owner: no active Owner. `owned`: the organisations that
+    have one, when the caller already looked them up."""
+    has_owner = tenant.id in owned if owned is not None else memberships.active_owner_count(db, tenant.id) > 0
+    return TenantOut.model_validate(tenant).model_copy(update={"needs_owner": not has_owner})
+
+
 @router.get("", response_model=list[TenantOut])
 def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
-    return db.scalars(select(Tenant).order_by(Tenant.name)).all()
+    owned = memberships.tenants_with_an_active_owner(db)
+    return [tenant_out(db, t, owned) for t in db.scalars(select(Tenant).order_by(Tenant.name))]
 
 
 @router.post("", response_model=TenantOut, status_code=status.HTTP_201_CREATED)
@@ -91,12 +100,12 @@ def create_tenant(
     db.commit()
     db.refresh(tenant)
     _record_notice(db, tenant, background)
-    return tenant
+    return tenant_out(db, tenant)
 
 
 @router.get("/{tenant_id}", response_model=TenantOut)
 def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES))):
-    return get_tenant_in_scope(db, user, tenant_id)
+    return tenant_out(db, get_tenant_in_scope(db, user, tenant_id))
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
@@ -190,7 +199,7 @@ def update_tenant(
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
     _record_notice(db, tenant, background)
-    return tenant
+    return tenant_out(db, tenant)
 
 
 @router.get("/{tenant_id}/ai-notice", response_model=AiNoticeOut)

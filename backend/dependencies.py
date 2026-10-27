@@ -63,6 +63,7 @@ def require_role(roles: list[str]) -> Callable[..., User]:
     return dependency
 
 
-ALL_ROLES = [r.value for r in UserRole]
+# The old roles, spelt out: UserRole also has member, whose access comes from memberships, never from these lists.
+ALL_ROLES = [UserRole.super_admin.value, UserRole.admin.value, UserRole.viewer.value]
 ADMIN_ROLES = [UserRole.super_admin.value, UserRole.admin.value]
 SUPER_ADMIN_ONLY = [UserRole.super_admin.value]
