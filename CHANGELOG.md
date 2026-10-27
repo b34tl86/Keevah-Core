@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Upgrade: on first start everyone moves into a membership of their organisation.** Admins become Admin, and the oldest active admin of each organisation becomes its Owner. Viewers become Staff, with transcripts and without export, as today. Nobody gains a permission. An organisation with no admin who could own it gets no Owner: it's logged and recorded in the audit log (`tenant.owner_missing`). The move runs once; the audit log records it with its counts (`membership.backfilled`).
+- **Every organisation keeps an active Owner.** On the Users page, deactivating the organisation's only active Owner, or making them a viewer, is refused: "Every organisation needs an owner. Make someone else an owner first." An admin added or edited in an organisation that has no active Owner becomes its Owner.
+- **The Users page shows the server's reason for a refused change.** Only a real email clash lands on the email field; the last-Owner refusal appears as a form error when editing, and as a message when deactivating. The audit log words `membership.backfilled` and `tenant.owner_missing` as "People moved to memberships" and "Organisation has no owner".
+- **Access and sign-in read memberships.** Signing in needs one organisation you can use: your membership there is on and accepted, and the organisation is on. Someone whose only invite is still waiting can't sign in, and an open session ends when the last such organisation goes. A refused sign-in is recorded with the reason `no_organisation` (it was `inactive_organisation`).
+- **Switching an organisation off now blocks only that organisation's memberships; switching it back on restores them.** Someone who also belongs to an organisation that is on can still sign in.
+- **Naming an organisation you don't belong to now answers 404 "Organisation not found".** It used to fall back to your own organisation.
+- **Deactivating someone on the Users page switches off their membership of that organisation, not their login.** They lose access to that organisation, and switching them on again, from the Users page or the coming Members page, brings it back. An operator's own login is still switched off as a whole. Switching someone on whose sign-in is switched off everywhere is refused with a message saying so; nothing else changes.
+- **Upgrade: logins switched off before this release are switched on again, once.** Their switch-off was copied to their membership on the previous upgrade, so they still can't sign in.
+- **"Require two-step sign-in for admins" covers operators, and every Owner and Admin of an organisation.** Managers and Staff aren't asked.
+- **An invite link joins only the organisation it names**, and works only while that invite, the organisation and the account are on.
+
 ## [1.1.0] - 2026-10-27
 
 Cold or warm transfers per department: Keeva asks the colleague out loud before putting a caller through,

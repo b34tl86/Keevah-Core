@@ -137,8 +137,9 @@ def test_another_organisations_source_is_not_found(admin_client, db, tenant):
     mine = admin_client.post("/api/knowledge/notes", json={"text": "mine", "question_id": question.id}, headers=H)
     assert mine.status_code == 404
     assert db.get(KnowledgeSource, source.id) is not None
-    # an admin's tenant_id parameter is ignored
-    assert admin_client.get("/api/knowledge", params={"tenant_id": other.id}).json()["sources"] == []
+    # naming another organisation: as if it didn't exist (it used to fall back to their own)
+    resp = admin_client.get("/api/knowledge", params={"tenant_id": other.id})
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Organisation not found")
 
 
 def test_super_admin_scopes_with_tenant_id(super_admin_client, db, tenant):

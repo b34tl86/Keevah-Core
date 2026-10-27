@@ -1,12 +1,28 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+)
 
 from backend.models import UserRole
 from backend.schemas.common import STRICT_INPUT, LowerEmail, Name, Phone
 
-Role = Annotated[UserRole, Field(strict=False)]
+
+def _legacy_role(role: UserRole) -> UserRole:
+    """These routes make and change the old one-organisation accounts only. A member's roles live on their
+    memberships, which these routes don't edit."""
+    if role == UserRole.member:
+        raise ValueError("Input should be 'super_admin', 'admin' or 'viewer'")
+    return role
+
+
+Role = Annotated[UserRole, Field(strict=False), AfterValidator(_legacy_role)]
 Password = Annotated[str, Field(max_length=256)]  # checked against the live password rules in the router
 
 

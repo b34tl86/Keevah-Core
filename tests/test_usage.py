@@ -84,8 +84,8 @@ def test_viewer_forbidden(viewer_client, tenant):
 def test_other_org_usage_ignored_for_admin(admin_client, db, tenant):
     other = make_tenant(db, "Other", "other")
     _ingest(db, other, datetime.now(UTC).replace(tzinfo=None))
-    body = admin_client.get(f"/api/usage?tenant_id={other.id}").json()
-    assert sum(m["calls"] for m in body["months"]) == 0
+    resp = admin_client.get(f"/api/usage?tenant_id={other.id}")  # not theirs: never another organisation's numbers
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Organisation not found")
 
 
 def test_super_admin_must_name_an_organisation(super_admin_client, tenant):

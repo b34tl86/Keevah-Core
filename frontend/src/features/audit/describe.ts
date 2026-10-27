@@ -63,6 +63,8 @@ const LABELS: Record<string, string> = {
   "tenant.wiring_changed": "Changed the phone system wiring",
   "tenant.history_cleared": "Cleared an organisation's history",
   "tenant.removed": "Removed an organisation",
+  "membership.backfilled": "People moved to memberships",
+  "tenant.owner_missing": "Organisation has no owner",
   "test_call.requested": "Placed a test call",
   "test_call.finished": "A test call ended",
   "usage.exported": "Exported usage",
@@ -104,7 +106,8 @@ const FAILURE_REASONS: Record<string, string> = {
   unknown_account: "No account with this email",
   wrong_password: "Wrong password",
   inactive_account: "Account is deactivated",
-  inactive_organisation: "Organisation is deactivated",
+  inactive_organisation: "Organisation is deactivated", // before memberships; kept for older events
+  no_organisation: "Not a member of any active organisation",
 };
 
 // Why an emailed code (password reset, email change) was refused.

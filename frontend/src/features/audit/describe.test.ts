@@ -11,6 +11,11 @@ function event(action: string, details: Record<string, unknown>): AuditEvent {
 }
 
 describe("organisation events", () => {
+  it("label the owner backfill and a missing owner plainly", () => {
+    expect(eventLabel("membership.backfilled")).toBe("People moved to memberships");
+    expect(eventLabel("tenant.owner_missing")).toBe("Organisation has no owner");
+  });
+
   it("have plain-language labels", () => {
     expect(eventLabel("tenant.updated")).toBe("Changed organisation settings");
     expect(eventLabel("tenant.pbx_tested")).toBe("Tested the phone system connection");
@@ -96,6 +101,16 @@ describe("account security events", () => {
     );
     expect(eventSummary(event("auth.two_step_failed", { method: "recovery_code" }))).toBe("Recovery code");
     expect(eventSummary(event("auth.two_step_change_failed", {}))).toBe("Wrong password");
+  });
+
+  it("say why a sign-in was refused, old reasons included", () => {
+    expect(eventSummary(event("auth.login_failed", { reason: "no_organisation" }))).toBe(
+      "Not a member of any active organisation",
+    );
+    expect(eventSummary(event("auth.login_failed", { reason: "inactive_organisation" }))).toBe(
+      "Organisation is deactivated",
+    );
+    expect(eventSummary(event("auth.login_failed", { reason: "inactive_account" }))).toBe("Account is deactivated");
   });
 
   it("say how many recovery codes are left", () => {

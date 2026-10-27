@@ -21,6 +21,7 @@ from backend.services import (
     two_step,
 )
 from backend.services.auth_service import create_access_token, create_refresh_token
+from backend.services.scope import has_usable_membership
 from backend.services.security_policy import get_policy, requires_two_step
 
 REFRESH_COOKIE_PATH = "/auth"
@@ -88,12 +89,14 @@ def refuse_if_locked(db: Session, request: Request, email: str, user: User | Non
     )
 
 
-def blocked_reason(user: User) -> str | None:
-    """Why this account can't sign in now, as recorded in the audit trail; None if it can."""
+def blocked_reason(db: Session, user: User) -> str | None:
+    """Why this account can't sign in now, as recorded in the audit trail; None if it can. A member needs one usable
+    membership: switched on, accepted, in an organisation that is on. One organisation switched off blocks only
+    that membership."""
     if not user.is_active:
         return "inactive_account"
-    if user.tenant is not None and not user.tenant.is_active:
-        return "inactive_organisation"
+    if not user.is_super_admin and not has_usable_membership(db, user):
+        return "no_organisation"
     return None
 
 
@@ -101,7 +104,7 @@ def next_step(db: Session, user: User) -> str:
     """After a right password: sign in, ask for a code, or set two-step up first (when the policy requires it)."""
     if two_step.is_enrolled(db, user):
         return VERIFY
-    if requires_two_step(get_policy(db), user):
+    if requires_two_step(db, get_policy(db), user):
         return ENROL
     return DONE
 
