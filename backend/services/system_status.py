@@ -26,7 +26,7 @@ from backend.services.live_calls import registry
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 # Written by the telephony service when the backend can't take a call record (telephony/server.py).
-FAILED_INGEST_DIR = PROJECT_DIR / "logs" / "failed_ingest"
+FAILED_INGEST_DIR = Path(settings.log_dir) / "failed_ingest"
 LOW_DISK_BYTES = 1024**3
 PROBE_TIMEOUT = 2.0
 

@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # Held by the one process that runs the timed jobs (retention, checks, backups). A relative path is from the
     # Keevah folder, so every process takes the same lock whatever directory it was started in.
     scheduler_lock_file: str = "data/scheduler.lock"
+    # The telephony log, and call records the telephony service couldn't deliver to the backend (failed_ingest/).
+    # A relative path is from the Keevah folder; the packaged app points it into its data folder.
+    log_dir: str = "logs"
 
     # Backups: deployment settings, never editable from the web. Off until BACKUP_DIR and BACKUP_AGE_RECIPIENT are
     # both set. The archive is encrypted to this age public key; its private key never comes near the server.
@@ -102,7 +105,7 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.environment == "production"
 
-    @field_validator("ai_notice_dir", "scheduler_lock_file")
+    @field_validator("ai_notice_dir", "scheduler_lock_file", "log_dir")
     @classmethod
     def _from_the_project_folder(cls, value: str) -> str:
         return _anchored(value)

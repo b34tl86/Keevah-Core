@@ -14,6 +14,33 @@ def test_build_service_wires_real_components():
     assert service.dead_letter_dir.name == "failed_ingest"
 
 
+def test_undelivered_call_records_go_to_the_log_folder(tmp_path):
+    from backend.config import settings
+
+    service = build_service(settings.model_copy(update={"log_dir": str(tmp_path)}))
+    assert service.dead_letter_dir == tmp_path / "failed_ingest"
+
+
+def test_the_telephony_log_is_written_to_the_log_folder(tmp_path, monkeypatch):
+    import logging
+
+    from backend.config import settings
+    from telephony import server
+
+    monkeypatch.setattr(settings, "log_dir", str(tmp_path / "logs"))
+    root = logging.getLogger()
+    before = list(root.handlers)
+    monkeypatch.setattr(root, "handlers", [])  # basicConfig only configures a root logger without handlers
+    try:
+        server.configure_logging()
+        files = [h for h in root.handlers if isinstance(h, logging.FileHandler)]
+        assert [h.baseFilename for h in files] == [str(tmp_path / "logs" / "telephony.log")]
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers = before
+
+
 def test_bridge_factory_tells_the_ai_the_callers_number():
     bridge = build_service().bridge_factory({**CONFIG, "caller_number": "+971501234567"})
     assert "+971501234567" in bridge.system_instruction
