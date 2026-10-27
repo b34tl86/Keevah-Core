@@ -4,7 +4,7 @@ import type { Path } from "react-hook-form";
 import { z } from "zod";
 import type { FieldErrors } from "@/lib/errors";
 import { possessive } from "@/lib/wording";
-import type { Tenant, TenantUpdate } from "@/types/api";
+import type { DepartmentOptions, Tenant, TenantUpdate } from "@/types/api";
 
 export const PROMPT_MAX = 20_000;
 export const MAX_DEPARTMENTS = 50;
@@ -155,14 +155,40 @@ export function normaliseDepartmentName(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, "_");
 }
 
-type DepartmentRow = { name: string; extension: string };
+/** One department in the form: its name and extension, and how it takes a transfer (notes_email "" for none). */
+export type DepartmentRow = { name: string; extension: string } & Omit<DepartmentOptions, "notes_email"> & {
+  notes_email: string;
+};
+type DepartmentField = keyof DepartmentRow;
+/** In page order: the fields of one department row. */
+const ROW_FIELDS = ["name", "extension", "transfer", "notes_email", "send_notes"] as const satisfies DepartmentField[];
+const OPTION_FIELDS = new Set<string>(["transfer", "notes_email", "send_notes"]);
 
-export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim();
+/** A department with no options saved takes a warm transfer, with no notes email and no notes (as the API). */
+export function departmentRow(name = "", extension = "", options?: DepartmentOptions): DepartmentRow {
+  return {
+    name,
+    extension,
+    transfer: options?.transfer ?? "warm",
+    notes_email: options?.notes_email ?? "",
+    send_notes: options?.send_notes ?? "never",
+  };
+}
+
+export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim() && !row.notes_email.trim();
 
 const isPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
 
 const departmentRows = z
-  .array(z.object({ name: z.string(), extension: z.string() }))
+  .array(
+    z.object({
+      name: z.string(),
+      extension: z.string(),
+      transfer: z.enum(["cold", "warm"]),
+      notes_email: z.string(),
+      send_notes: z.enum(["always", "ask", "never"]),
+    }),
+  )
   .superRefine((rows, ctx) => {
     const seen = new Set<string>();
     let filled = 0;
@@ -187,6 +213,10 @@ const departmentRows = z
         ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Enter an extension." });
       } else if (!EXTENSION_RE.test(extension)) {
         ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Use digits only, up to 15." });
+      }
+      const email = row.notes_email.trim();
+      if (email && !z.string().email().safeParse(email).success) {
+        ctx.addIssue({ code: "custom", path: [i, "notes_email"], message: "Enter a valid email address." });
       }
     });
     if (filled > MAX_DEPARTMENTS) {
@@ -320,7 +350,9 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ai_fallback_extension: tenant.ai_fallback_extension,
     notification_email: tenant.notification_email ?? "",
     email_trigger: tenant.email_trigger ?? "all",
-    departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) => ({ name, extension })),
+    departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) =>
+      departmentRow(name, extension, tenant.department_options?.[name]),
+    ),
   };
 }
 
@@ -329,6 +361,21 @@ export function departmentsDict(rows: DepartmentRow[]): Record<string, string> {
   for (const row of rows) {
     if (isBlankRow(row)) continue;
     out[normaliseDepartmentName(row.name)] = row.extension.trim();
+  }
+  return out;
+}
+
+/**
+ * Each department's options under its saved name. A department left as a new one starts (warm, no email, no notes)
+ * is left out, as the API reads a missing one, so an organisation that never changed them saves none.
+ */
+export function departmentOptionsDict(rows: DepartmentRow[]): Record<string, DepartmentOptions> {
+  const out: Record<string, DepartmentOptions> = {};
+  for (const row of rows) {
+    if (isBlankRow(row)) continue;
+    const notes_email = row.notes_email.trim() || null;
+    if (row.transfer === "warm" && !notes_email && row.send_notes === "never") continue;
+    out[normaliseDepartmentName(row.name)] = { transfer: row.transfer, notes_email, send_notes: row.send_notes };
   }
   return out;
 }
@@ -365,6 +412,8 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     email_trigger: values.email_trigger,
     email_include_transcript: values.email_include_transcript,
     department_extensions: departmentsDict(values.departments),
+    // Sent with the departments, so a renamed one keeps its options and a removed one takes them with it.
+    department_options: departmentOptionsDict(values.departments),
   };
   if (values.ami_password) body.ami_password = values.ami_password;
   const notice = noticeOf(values.ai_notice_template);
@@ -440,6 +489,7 @@ const FIELD_LABELS: Record<string, string> = {
   department_extensions: "Departments",
 };
 const DEPT_PREFIX = "department_extensions.";
+const OPTIONS_PREFIX = "department_options.";
 const KEY_SUFFIX = ".[key]"; // pydantic's loc for an invalid dict key
 const DEPT_ORDER = 100;
 
@@ -461,24 +511,37 @@ export function resolveServerErrors(
   const placed: Array<ServerFieldError & { order: number }> = [];
   const other: string[] = [];
 
+  /** On the row saved under `name`, or said with the name when there's no such row. */
+  const placeOnRow = (name: string, field: DepartmentField, message: string) => {
+    const index = rowIndex(values.departments, (row) => normaliseDepartmentName(row.name) === name);
+    if (index === null) {
+      other.push(`Department ${name}: ${message}`);
+      return;
+    }
+    const path: SettingsPath = `departments.${index}.${field}`;
+    placed.push({ path, message, order: DEPT_ORDER + index * ROW_FIELDS.length + ROW_FIELDS.indexOf(field) });
+  };
+
   for (const [key, message] of Object.entries(fieldErrors)) {
-    if (key === "department_extensions") {
+    if (key === "department_extensions" || key === "department_options") {
       placed.push({ path: "departments", message, order: DEPT_ORDER - 1 });
       continue;
     }
     if (key.startsWith(DEPT_PREFIX)) {
-      let name = key.slice(DEPT_PREFIX.length);
-      const badKey = name.endsWith(KEY_SUFFIX);
-      if (badKey) name = name.slice(0, -KEY_SUFFIX.length);
-      const index = values.departments.findIndex(
-        (row) => !isBlankRow(row) && normaliseDepartmentName(row.name) === name,
-      );
-      if (index >= 0) {
-        const path: SettingsPath = badKey ? `departments.${index}.name` : `departments.${index}.extension`;
-        placed.push({ path, message, order: DEPT_ORDER + index * 2 + (badKey ? 0 : 1) });
-      } else {
-        other.push(`Department ${name}: ${message}`);
-      }
+      const name = key.slice(DEPT_PREFIX.length);
+      // The name for a bad key, the extension for a bad value.
+      if (name.endsWith(KEY_SUFFIX)) placeOnRow(name.slice(0, -KEY_SUFFIX.length), "name", message);
+      else placeOnRow(name, "extension", message);
+      continue;
+    }
+    if (key.startsWith(OPTIONS_PREFIX)) {
+      // "department_options.billing.notes_email"; the name for a bad key, or anything else about the department.
+      const rest = key.slice(OPTIONS_PREFIX.length);
+      const dot = rest.lastIndexOf(".");
+      const field = rest.slice(dot + 1);
+      if (rest.endsWith(KEY_SUFFIX)) placeOnRow(rest.slice(0, -KEY_SUFFIX.length), "name", message);
+      else if (dot > 0 && OPTION_FIELDS.has(field)) placeOnRow(rest.slice(0, dot), field as DepartmentField, message);
+      else placeOnRow(rest, "name", message);
       continue;
     }
     const order = (DIRECT_FIELDS as readonly string[]).indexOf(key);
@@ -493,6 +556,33 @@ export function resolveServerErrors(
 
   placed.sort((a, b) => a.order - b.order);
   return { fields: placed.map(({ path, message }) => ({ path, message })), other };
+}
+
+/** The first department row (blank rows aside) that `test` picks, as the API checks them: in the order they're sent. */
+function rowIndex(rows: DepartmentRow[], test: (row: DepartmentRow) => boolean): number | null {
+  const index = rows.findIndex((row) => !isBlankRow(row) && test(row));
+  return index >= 0 ? index : null;
+}
+
+const NO_DEPARTMENT = /^There's no department called (.+)\.$/;
+
+/**
+ * The field a department rule's 422 is about. The API names no field for these (backend/schemas/tenant.py
+ * department_options_problem), so this finds the first row that breaks the rule. Null for any other message.
+ */
+export function departmentProblemPath(message: string, values: SettingsValues): SettingsPath | null {
+  const at = (field: DepartmentField, test: (row: DepartmentRow) => boolean): SettingsPath | null => {
+    const index = rowIndex(values.departments, test);
+    return index === null ? null : `departments.${index}.${field}`;
+  };
+  if (message === "Choose a notes email before sending notes.") {
+    return at("notes_email", (row) => row.send_notes !== "never" && !row.notes_email.trim());
+  }
+  if (message === "A cold transfer can't ask the colleague.") {
+    return at("send_notes", (row) => row.transfer === "cold" && row.send_notes === "ask");
+  }
+  const name = NO_DEPARTMENT.exec(message)?.[1];
+  return name ? at("name", (row) => normaliseDepartmentName(row.name) === name) : null;
 }
 
 /** aria-describedby from optional ids; undefined when there are none. */

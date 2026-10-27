@@ -97,6 +97,49 @@ describe("CallDetailRoute", () => {
     expect(await within(dialog).findByText("Globex")).toBeInTheDocument();
   });
 
+  it.each([
+    {
+      line: "Put through to Support · warm · accepted",
+      disposition: "transferred",
+      attempts: [{ department: "support", style: "warm", outcome: "accepted", notes_due: true }],
+    },
+    {
+      line: "Sales didn't take it · Support no answer · message taken",
+      disposition: "voicemail",
+      attempts: [
+        { department: "sales", style: "warm", outcome: "declined", notes_due: false },
+        { department: "support", style: "warm", outcome: "no_answer", notes_due: false },
+      ],
+    },
+    {
+      line: "Put through to Customer care · cold",
+      disposition: "transferred",
+      attempts: [{ department: "customer_care", style: "cold", outcome: "put_through", notes_due: false }],
+    },
+    {
+      line: "Sales didn't take it",
+      disposition: "completed",
+      attempts: [{ department: "sales", style: "warm", outcome: "declined", notes_due: false }],
+    },
+  ] as const)("shows the transfer line $line from the call's transfer attempts", async ({ line, disposition, attempts }) => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ disposition, transfer_attempts: [...attempts] }));
+    renderCallLogs("/call-logs/101");
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Transfer").nextElementSibling).toHaveTextContent(line);
+  });
+
+  it("shows no transfer line for a call from before transfers were recorded", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ disposition: "transferred", transferred_to_extension: "1001", transfer_warm: true }));
+    renderCallLogs("/call-logs/101");
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Transferred to").nextElementSibling).toHaveTextContent(/^1001\s*\(warm\)$/);
+    expect(within(dialog).queryByText("Transfer")).not.toBeInTheDocument();
+  });
+
   it("an admin marks a message as returned, and can undo it", async () => {
     mockCallLogList();
     let detail = makeCallLogDetail({ disposition: "voicemail", voicemail_message: "Call me back.", returned_at: null });
