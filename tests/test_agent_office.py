@@ -28,6 +28,9 @@ SESSION_PID = 987654
 LIVE = "/api/agent-office/live"
 API_ROUTES = (LIVE, "/api/agent-office/ui", "/api/agent-office/visualizer", "/api/agent-office/assets/cyberpunk.jpg")
 PAGES = ("/office", "/agent-office")
+REAL_GIT = getattr(agent_office, "_git", None)
+EMPTY_FEED = {"connected": False, "session": None, "subagents": [], "recentEvents": [],
+              "git": {"branch": "", "recentCommits": []}, "metrics": {"totalToolCalls": 0, "activeSubagents": 0}}
 
 
 @pytest.fixture(autouse=True)
@@ -40,8 +43,21 @@ def office(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_office, "REPO_PATH", repo)
     monkeypatch.setattr(agent_office, "CLAUDE_HOME", home)
     monkeypatch.setattr(agent_office, "PROJECTS_DIR", home / "projects")
-    monkeypatch.setattr(agent_office, "BRAIN_DIR", tmp_path / "brain", raising=False)
-    return SimpleNamespace(repo=repo, home=home, tmp=tmp_path)
+    monkeypatch.setattr(agent_office, "BRAIN_DIR", tmp_path / "brain")
+    git = FakeGit()
+    monkeypatch.setattr(agent_office, "_git", git, raising=False)
+    return SimpleNamespace(repo=repo, home=home, tmp=tmp_path, git=git)
+
+
+class FakeGit:
+    """Stands in for `git -C <repo> ...`; records each call."""
+
+    def __init__(self, branch="feat/office", log=f"c0ffee1|Add the office <img src=x onerror=alert(1)> {FAKE_TOKEN}"):
+        self.branch, self.log, self.calls = branch, log, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return {"rev-parse": self.branch, "log": self.log}.get(args[0], "")
 
 
 def _jsonl(path, records):
@@ -64,6 +80,7 @@ def write_session(office, *, main=None, subagents=None):
     _jsonl(project / f"{SESSION_ID}.jsonl", main if main is not None else [
         _tool_use("Bash", command=f"curl -H 'Authorization: Bearer {FAKE_TOKEN}' https://api.example"),
         _tool_use("Bash", command=f"export API_KEY={FAKE_TOKEN} && ./deploy.sh", description="Deploy the build"),
+        _tool_use("Bash", command="ls", description=f"List the files for {FAKE_TOKEN}"),
         _tool_use("Read", file_path=f"/Users/dev/{FAKE_TOKEN}/notes.md"),
         _tool_use("Agent", description="Fix the login page", prompt=f"You are Ava. The key is {FAKE_TOKEN}."),
         _tool_use("Grep", pattern=FAKE_TOKEN),
@@ -156,6 +173,136 @@ def test_switched_off_in_production(client, super_admin_client, office, monkeypa
             assert resp.status_code == 404, path
             assert resp.json() == {"detail": "Not Found"}, path
             assert FAKE_TOKEN not in resp.text
+
+
+# ------------------------------------------------------------------ High: never raw command text
+
+def _live(super_admin_client):
+    resp = super_admin_client.get(LIVE)
+    assert resp.status_code == 200
+    return resp
+
+
+def test_a_command_without_a_description_is_a_fixed_label(super_admin_client, office):
+    write_session(office, main=[_tool_use("Bash", command=f"curl -u admin:{FAKE_TOKEN} https://x.example")])
+    resp = _live(super_admin_client)
+    assert FAKE_TOKEN not in resp.text and "curl" not in resp.text
+    assert resp.json()["recentEvents"] == [{
+        "source": "Claude Orchestrator", "tool": "Bash", "detail": "Running a command",
+        "timestamp": "2026-10-27T09:15:00.000Z",
+    }]
+
+
+def test_no_secret_reaches_the_feed(super_admin_client, office):
+    """The token sits in command lines, a description, prompts, a completion summary, file paths and a commit
+    message. None of it comes back, nor the session id, the process id, or a subagent's own id."""
+    write_session(office)
+    text = _live(super_admin_client).text
+    for leaked in (FAKE_TOKEN, "ghp_", SESSION_ID, str(SESSION_PID), "a1b2c3d4e5f60718", "f00dfeedbeef0042",
+                   "curl", "API_KEY", "deploy.sh", "You are Felix", "unusual", "echo", "/Users/dev", "/srv/"):
+        assert leaked not in text, leaked
+
+
+def test_the_feed_returns_exactly_these_fields(super_admin_client, office):
+    write_session(office)
+    body = _live(super_admin_client).json()
+    assert body.keys() == {"connected", "session", "subagents", "recentEvents", "git", "metrics"}
+    assert body["connected"] is True
+    assert body["session"] == {"is_working": True, "model": "claude-opus-5-5"}  # no session id, no process id
+    assert body["metrics"] == {"totalToolCalls": 6, "activeSubagents": 2}
+    assert body["git"] == {"branch": "feat/office",
+                           "recentCommits": [{"hash": "c0ffee1", "message": "Add the office img src=x onerror=alert(1) …"}]}
+
+    assert [(e["source"], e["tool"], e["detail"]) for e in body["recentEvents"]] == [
+        ("Claude Orchestrator", "Bash", "Running a command"),
+        ("Claude Orchestrator", "Bash", "Deploy the build"),
+        ("Claude Orchestrator", "Bash", "List the files for …"),
+        ("Claude Orchestrator", "Read", "Read notes.md"),
+        ("Claude Orchestrator", "Agent", "Fix the login page"),
+        ("Claude Orchestrator", "Grep", "Grep"),
+        ("Subagent Notice", "TaskComplete", "A background task finished"),
+    ]
+    for event in body["recentEvents"]:
+        assert event.keys() == {"source", "tool", "detail", "timestamp"}
+
+    subs = {s["name"]: s for s in body["subagents"]}
+    for sub in body["subagents"]:
+        assert sub.keys() == {"id", "name", "role", "task", "status", "is_working", "recently_completed",
+                              "is_part_timer", "lastTool", "toolCount", "files", "age_seconds"}
+        assert len(sub["id"]) == 12 and int(sub["id"], 16) >= 0  # opaque, stable, not the log's own id
+    felix = subs["Felix"]  # no description: named and labelled from the prompt, which itself never comes back
+    assert (felix["role"], felix["task"]) == ("Backend & Telephony Core", "Working on assigned subtask...")
+    assert (felix["lastTool"], felix["toolCount"], felix["files"]) == ("Edit", 2, ["agent_office.py"])
+    assert (felix["status"], felix["is_working"], felix["is_part_timer"]) == ("active", True, False)
+    [other] = [s for s in body["subagents"] if s["name"] != "Felix"]
+    assert other["is_part_timer"] is True
+    assert (other["role"], other["task"]) == ("Part-Timer (Write the release notes)", "Write the release notes")
+    assert (other["lastTool"], other["files"]) == ("Write", ["report.md"])
+    assert _live(super_admin_client).json()["subagents"] == body["subagents"]  # ids are stable between polls
+
+
+def test_labels_cannot_carry_markup(super_admin_client, office):
+    """Defence in depth for the page's innerHTML sinks: no angle brackets or control characters in any label."""
+    write_session(office, main=[
+        _tool_use("Agent", description="<img src=x onerror=alert(1)>Fix\x00 it"),
+        {**_tool_use("Edit", file_path="/tmp/<svg onload=alert(1)>.py"), "timestamp": "<script>alert(1)</script>"},
+    ], subagents=[("0123456789abcdef", [_tool_use("<b>Bash</b>", command="ls")],
+                   {"description": "<script>alert(1)</script> Tidy up"})])
+    body = _live(super_admin_client).json()
+    assert "<" not in json.dumps(body) and ">" not in json.dumps(body) and "\\u0000" not in json.dumps(body)
+    assert [e["detail"] for e in body["recentEvents"]] == ["img src=x onerror=alert(1) Fix it",
+                                                          "Edit svg onload=alert(1) .py"]
+    assert body["recentEvents"][1]["timestamp"] == ""
+    assert body["subagents"][0]["task"] == "script alert(1) /script Tidy up"
+
+
+# ------------------------------------------------------------------ Low: hard-coded developer paths
+
+def test_missing_developer_paths_give_an_empty_feed(super_admin_client, office, monkeypatch):
+    """On a computer without the developer's folders: an empty, well-formed feed, never an error."""
+    missing = office.tmp / "not-here"
+    monkeypatch.setattr(agent_office, "REPO_PATH", missing / "repo")
+    monkeypatch.setattr(agent_office, "CLAUDE_HOME", missing / "claude")
+    monkeypatch.setattr(agent_office, "PROJECTS_DIR", missing / "claude" / "projects")
+    monkeypatch.setattr(agent_office, "_git", REAL_GIT)  # the real git, asked about a folder that isn't there
+    resp = super_admin_client.get(LIVE)
+    assert resp.status_code == 200
+    assert resp.json() == EMPTY_FEED
+
+
+def test_a_project_folder_without_logs_is_an_empty_feed(super_admin_client, office):
+    (office.home / "projects" / str(office.repo).replace("/", "-")).mkdir(parents=True)
+    office.git.branch, office.git.log = "", ""  # git answers, but with nothing
+    assert _live(super_admin_client).json() == EMPTY_FEED
+
+
+def test_malformed_log_lines_are_skipped(super_admin_client, office):
+    project = write_session(office, main=[], subagents=[])
+    (project / f"{SESSION_ID}.jsonl").write_text("\n".join([
+        "not json", "[1, 2]", '"text"', "null",
+        json.dumps({"type": "assistant", "message": "a string"}),
+        json.dumps({"type": "assistant", "message": {"content": "a string"}}),
+        json.dumps({"type": "assistant", "message": {"content": [1, {"type": "tool_use", "name": "Bash", "input": "x"}]}}),
+        json.dumps({"type": "queue-operation", "operation": "enqueue", "content": None}),
+        json.dumps(_tool_use("Read", file_path="/a/b/kept.py")),
+    ]))
+    (office.home / "sessions" / "2.json").write_text("[]")
+    subs = project / SESSION_ID / "subagents"
+    subs.mkdir(parents=True)
+    (subs / "agent-0badc0de00000001.jsonl").write_text('not json\n{"type": "user", "message": "x"}\n')
+    (subs / "agent-0badc0de00000001.meta.json").write_text('["not", "an", "object"]')
+    body = _live(super_admin_client).json()
+    assert [e["detail"] for e in body["recentEvents"]] == ["Running a command", "Read kept.py"]
+    assert [s["task"] for s in body["subagents"]] == ["Working on assigned subtask..."]
+
+
+def test_a_missing_page_or_asset_is_a_plain_404(client, super_admin_client, office):
+    (office.repo / "agent-office.html").unlink()
+    for path in PAGES:
+        assert client.get(path).status_code == 404, path
+    assert super_admin_client.get("/api/agent-office/ui").status_code == 404
+    assert super_admin_client.get("/api/agent-office/assets/cyberpunk.jpg").status_code == 404
+    assert super_admin_client.get("/api/agent-office/assets/..").status_code == 404  # a folder is not an asset
 
 
 # ------------------------------------------------------------------ name and role helpers
