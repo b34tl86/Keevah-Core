@@ -50,6 +50,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Signing in works in the packages over plain `http://127.0.0.1`: new setting `COOKIE_SECURE` (default: follow
   `ENVIRONMENT`, as before). A package's first-run `keevah.env` sets it to `false`, because Safari may refuse
   Secure cookies on plain http; set it to `true` if you put Keevah behind HTTPS.
+- The launcher's first run puts the database and the first super admin in the data folder even when the shell has
+  a `DATABASE_URL` (or another setting `keevah.env` holds) set for something else. `keevah.env` now wins over the
+  shell in the launcher itself, as it already did for the backend and the telephony service, whatever the case of
+  the setting's name.
 
 ## [1.0.0] - 2026-10-26
 

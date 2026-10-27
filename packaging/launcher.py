@@ -93,9 +93,25 @@ def make_data_dir(data_dir: Path) -> None:
             data_dir.chmod(0o700)  # it holds the keys and every organisation's data
 
 
+def _keys_in(env_file: Path) -> set[str]:
+    """The settings keevah.env names, in upper case: the app reads a setting's name in any case."""
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
+    names = (line.split("=", 1)[0].strip() for line in lines if "=" in line and not line.lstrip().startswith("#"))
+    return {name.removeprefix("export ").strip().upper() for name in names}
+
+
 def use_data_dir(data_dir: Path) -> None:
-    """Every run: the app reads its settings from the data folder's keevah.env and works inside that folder."""
-    os.environ["KEEVAH_ENV_FILE"] = str(data_dir / ENV_FILE)
+    """Every run: the app reads its settings from the data folder's keevah.env and works inside that folder.
+
+    keevah.env decides in this process too, where the first run makes the database and the super admin: a setting
+    the shell also has (a DATABASE_URL exported for another program) would otherwise win over the file, and the
+    first run's database would land elsewhere. So every setting keevah.env names leaves this process's environment.
+    """
+    env_file = data_dir / ENV_FILE
+    named = _keys_in(env_file)
+    for key in [key for key in os.environ if key.upper() in named]:
+        del os.environ[key]
+    os.environ["KEEVAH_ENV_FILE"] = str(env_file)
     os.chdir(data_dir)
 
 
@@ -337,13 +353,14 @@ def first_run(data_dir: Path, *, interactive: bool) -> None:
     if problem := orphan_database_problem(data_dir):
         raise SetupError(problem)
     print(f"\nFirst run: setting Keevah up in {data_dir}\n")
+    shell = dict(os.environ)  # the answers for --no-input: use_data_dir takes GEMINI_API_KEY out of os.environ
     if interactive:
         gemini_api_key = ask_gemini_key() or ""
         email, name = ask_admin_details()
     else:
-        if missing := missing_from_environment(os.environ):
+        if missing := missing_from_environment(shell):
             raise SetupError(_missing_message(missing))
-        gemini_api_key = os.environ["GEMINI_API_KEY"].strip()
+        gemini_api_key = shell["GEMINI_API_KEY"].strip()
 
     write_env_file(data_dir / ENV_FILE, first_run_settings(data_dir, gemini_api_key))
     try:
@@ -351,7 +368,7 @@ def first_run(data_dir: Path, *, interactive: bool) -> None:
         if interactive:
             answers = Answers(gemini_api_key, email, name, ask_password())
         else:
-            answers = answers_from_environment(os.environ)
+            answers = answers_from_environment(shell)
             if not answers.gemini_api_key:
                 print(NO_GEMINI_KEY)
         create_super_admin(answers)
@@ -421,16 +438,11 @@ def child_command(args: list[str]) -> list[str]:
     return [sys.executable, str(Path(__file__).resolve()), *args]
 
 
-def _keys_in(env_file: Path) -> set[str]:
-    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
-    return {line.split("=", 1)[0].strip() for line in lines if "=" in line and not line.lstrip().startswith("#")}
-
-
 def service_environment(data_dir: Path, port: int, *, telephony: bool) -> dict[str, str]:
     env_file = data_dir / ENV_FILE
     # keevah.env decides: a setting the shell also has (a GEMINI_API_KEY for other tools) would otherwise win.
-    shadowing = _keys_in(env_file)
-    env = {key: value for key, value in os.environ.items() if key.upper() not in shadowing}  # read in any case
+    shadowing = _keys_in(env_file)  # upper case, as is each name it is compared with: settings are read in any case
+    env = {key: value for key, value in os.environ.items() if key.upper() not in shadowing}
     env["KEEVAH_ENV_FILE"] = str(env_file)
     # This run's choice, set after the filter above so it wins over keevah.env and the shell alike: the backend must
     # know whether telephony is off on purpose (then the System page says so instead of reporting an outage).
