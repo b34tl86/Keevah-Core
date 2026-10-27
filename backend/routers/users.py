@@ -17,6 +17,7 @@ from backend.routers import invites
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
 from backend.services import audit_service, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
+from backend.services.memberships import legacy_write
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
 from backend.services.verification_codes import Cooldown
@@ -98,17 +99,20 @@ def create_user(
         email=body.email, hashed_password=hashed_password, full_name=body.full_name,
         role=body.role, tenant_id=tenant_id, phone=body.phone,
     )
-    db.add(user)
     try:
+        # One transaction with their membership, invited from the start when they're invited. The first admin of
+        # an organisation with no active Owner becomes its Owner.
+        with legacy_write(db, user):
+            db.add(user)
+            db.flush()  # a taken email fails here
+            _audit(db, "user.created", actor, user, request, role=user.role.value)
+            if body.invite:
+                invites.send(db, background, user)  # a brand-new person has no earlier link, so no cooldown
+                _audit(db, "user.invited", actor, user, request, role=user.role.value)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
-    _audit(db, "user.created", actor, user, request, role=user.role.value)
-    if body.invite:
-        invites.send(db, background, user)  # a brand-new person has no earlier link, so no cooldown
-        _audit(db, "user.invited", actor, user, request, role=user.role.value)
-    db.commit()
     db.refresh(user)
     return user
 
@@ -128,7 +132,8 @@ def resend_invite(
     if not invites.available(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
     try:
-        invites.send(db, background, target)
+        with legacy_write(db, target):
+            invites.send(db, background, target)
     except Cooldown:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, invites.WAIT) from None
     _audit(db, "user.invite_resent", actor, target, request)
@@ -167,34 +172,36 @@ def update_user(
 
     old_email = target.email
     changed: dict[str, list] = {}
-    for field in ("full_name", "email", "role"):
-        if changes.get(field) is not None and changes[field] != getattr(target, field):
-            before, after = getattr(target, field), changes[field]
-            changed[field] = [getattr(before, "value", before), getattr(after, "value", after)]
-            setattr(target, field, after)
-    if "phone" in changes and changes["phone"] != target.phone:  # null clears it
-        changed["phone"] = [target.phone, changes["phone"]]
-        target.phone = changes["phone"]
-    if changed:
-        _audit(db, "user.updated", actor, target, request, changes=changed)
-    if "email" in changed:
-        # Their sign-in address moved: sign them out everywhere, and drop any address change they had pending.
-        verification_codes.discard(db, target, verification_codes.EMAIL_CHANGE)
-        verification_codes.discard(db, target, verification_codes.PASSWORD_RESET)  # it went to the old address
-        verification_codes.withdraw_invite(db, target)  # so did an invite link: it's sent again from here
-        _revoke_sessions(db, target)
-    if changes.get("password") is not None:
-        target.hashed_password = hash_password(changes["password"])
-        verification_codes.cancel_invite(db, target)  # an invite link still out would overwrite it
-        _revoke_sessions(db, target)
-        _audit(db, "user.password_reset", actor, target, request)
-    if changes.get("is_active") is not None and changes["is_active"] != target.is_active:
-        target.is_active = changes["is_active"]
-        _revoke_sessions(db, target)
-        if not target.is_active:
-            verification_codes.withdraw_invite(db, target)  # switched on again, an old link mustn't come back
-        _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
     try:
+        # Their membership follows: role, on or off, invite. Refused (409) if it would leave no active Owner.
+        with legacy_write(db, target):
+            for field in ("full_name", "email", "role"):
+                if changes.get(field) is not None and changes[field] != getattr(target, field):
+                    before, after = getattr(target, field), changes[field]
+                    changed[field] = [getattr(before, "value", before), getattr(after, "value", after)]
+                    setattr(target, field, after)
+            if "phone" in changes and changes["phone"] != target.phone:  # null clears it
+                changed["phone"] = [target.phone, changes["phone"]]
+                target.phone = changes["phone"]
+            if changed:
+                _audit(db, "user.updated", actor, target, request, changes=changed)
+            if "email" in changed:
+                # Their sign-in address moved: sign them out everywhere, and drop any address change they had pending.
+                verification_codes.discard(db, target, verification_codes.EMAIL_CHANGE)
+                verification_codes.discard(db, target, verification_codes.PASSWORD_RESET)  # went to the old address
+                verification_codes.withdraw_invite(db, target)  # so did an invite link: it's sent again from here
+                _revoke_sessions(db, target)
+            if changes.get("password") is not None:
+                target.hashed_password = hash_password(changes["password"])
+                verification_codes.cancel_invite(db, target)  # an invite link still out would overwrite it
+                _revoke_sessions(db, target)
+                _audit(db, "user.password_reset", actor, target, request)
+            if changes.get("is_active") is not None and changes["is_active"] != target.is_active:
+                target.is_active = changes["is_active"]
+                _revoke_sessions(db, target)
+                if not target.is_active:
+                    verification_codes.withdraw_invite(db, target)  # switched on again, an old link mustn't return
+                _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -235,9 +242,10 @@ def deprovision_user(
     if target.id == actor.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot deprovision your own account")
     if target.is_active:
-        target.is_active = False
-        _revoke_sessions(db, target)
-        verification_codes.withdraw_invite(db, target)
-        _audit(db, "user.deactivated", actor, target, request)
+        with legacy_write(db, target):  # refused (409) if they're the organisation's last active Owner
+            target.is_active = False
+            _revoke_sessions(db, target)
+            verification_codes.withdraw_invite(db, target)
+            _audit(db, "user.deactivated", actor, target, request)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
