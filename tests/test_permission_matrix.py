@@ -131,6 +131,13 @@ ROWS: list[Row] = [
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),
+    # Agent Office (developer tool, operators only; answers 404 in production, tests run in development)
+    Row("GET", "/api/agent-office/live", outsider(SUPER, DENY)),
+    Row("GET", "/api/agent-office/ui", outsider(SUPER, DENY)),
+    Row("GET", "/api/agent-office/visualizer", outsider(SUPER, DENY)),
+    # past the guard: 404, the fixture's name is no asset
+    Row("GET", "/api/agent-office/assets/{asset_name}", outsider({**SUPER, "super_admin": HIDDEN}, DENY),
+        params={"asset_name": "tenant_id"}),
 ]
 
 

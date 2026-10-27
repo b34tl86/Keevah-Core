@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse
 
 from backend.config import settings
-from backend.dependencies import SUPER_ADMIN_ONLY, require_role
+from backend.dependencies import platform_operator
 from backend.middleware.rate_limit import limiter
 
 
@@ -43,7 +43,7 @@ def hidden_in_production() -> None:
 router = APIRouter(
     prefix="/api/agent-office",
     tags=["agent-office"],
-    dependencies=[Depends(hidden_in_production), Depends(require_role(SUPER_ADMIN_ONLY))],
+    dependencies=[Depends(hidden_in_production), Depends(platform_operator)],
 )
 
 # Developer paths. Any of them may be missing: the feed is then empty, never an error.
