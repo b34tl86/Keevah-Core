@@ -517,3 +517,18 @@ def test_a_token_with_leading_zeros_in_the_person_number_is_refused(admin_client
     for padded in (f"0{user_id}.{secret}", f"000{user_id}.{secret}"):
         assert _refused(_accept(client, padded)), padded
     assert _accept(client, token).status_code == 204  # the token as emailed still works
+
+
+def test_the_invited_password_is_hashed_before_the_link_is_spent(admin_client, client, invites_on, monkeypatch):
+    from backend.routers import invites
+
+    order = []
+    real_hash, real_spend = invites.hash_password, verification_codes.spend
+    monkeypatch.setattr(invites, "hash_password", lambda p: order.append("hash") or real_hash(p))
+    monkeypatch.setattr(verification_codes, "spend", lambda db, row: order.append("spend") or real_spend(db, row))
+    _invite(admin_client)
+    order.clear()  # the invite itself hashed an unusable password
+
+    assert _accept(client, _token(invites_on[0])).status_code == 204
+
+    assert order == ["hash", "spend"]
