@@ -80,3 +80,19 @@ def test_the_organisation_panel_shows_it_as_not_set_up(monkeypatch, db, tenant):
 
 async def _empty():
     return []
+
+
+def test_the_whisper_folder_is_not_checked_when_telephony_is_off(monkeypatch, tmp_path):
+    """Only warm transfers in the telephony service use it, so on Mac and Windows it would be a warning for good, and
+    the super admin's pill would always show one thing to look at."""
+    monkeypatch.setattr(settings, "telephony_enabled", False)
+    monkeypatch.setattr(settings, "whisper_sound_dir", str(tmp_path / "missing" / "ai-whisper"))  # would warn
+    check = system_status.check_whisper_dir()
+    assert check.name == "whisper_dir" and check.status == "not_configured"
+    assert check.detail == "Not used: live calls are off on this computer."
+
+
+def test_with_telephony_on_the_whisper_folder_is_still_checked(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "telephony_enabled", True)
+    monkeypatch.setattr(settings, "whisper_sound_dir", str(tmp_path / "missing" / "ai-whisper"))
+    assert system_status.check_whisper_dir().status == "warning"

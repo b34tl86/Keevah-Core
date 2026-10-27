@@ -46,7 +46,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   **Check Gemini** on the System page says the key isn't set.
 - Telephony switched off on purpose (the Mac and Windows packages) is no longer reported as an outage: new setting
   `TELEPHONY_ENABLED` (default `true`); when `false`, the System page and the dashboard say live calls are off on
-  this computer, and no incident or alert email is opened.
+  this computer, and no incident or alert email is opened. The transfer announcements folder isn't checked then
+  either, so the super admin's dashboard no longer shows it as a thing to look at for good.
 - Signing in works in the packages over plain `http://127.0.0.1`: new setting `COOKIE_SECURE` (default: follow
   `ENVIRONMENT`, as before). A package's first-run `keevah.env` sets it to `false`, because Safari may refuse
   Secure cookies on plain http; set it to `true` if you put Keevah behind HTTPS.

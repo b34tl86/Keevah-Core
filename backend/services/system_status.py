@@ -122,6 +122,9 @@ def check_failed_ingest() -> Check:
 
 
 def check_whisper_dir() -> Check:
+    if not settings.telephony_enabled:  # only warm transfers in the telephony service write here
+        return Check("whisper_dir", "Transfer announcements folder", "not_configured",
+                     "Not used: live calls are off on this computer.")
     path = Path(settings.whisper_sound_dir)
     if path.is_dir():
         ok = os.access(path, os.W_OK)
