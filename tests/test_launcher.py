@@ -1,0 +1,295 @@
+"""The packaged app's launcher (packaging/launcher.py): the parts that decide things, without starting anything.
+
+The launcher is loaded from its file: packaging/ has no __init__.py on purpose (it would hide the `packaging` library
+that pip and pytest use).
+"""
+import importlib.util
+import io
+import os
+import socket
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from cryptography.fernet import Fernet
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("keevah_launcher", ROOT / "packaging" / "launcher.py")
+launcher = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(launcher)
+
+POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="owner-only file modes are a POSIX idea")
+ADMIN = {"GEMINI_API_KEY": "", "KEEVAH_ADMIN_EMAIL": "owner@example.com", "KEEVAH_ADMIN_NAME": "Sam Owner",
+         "KEEVAH_ADMIN_PASSWORD": "Str0ng!Passphrase"}
+
+
+# ------------------------------------------------------------------ the data folder
+
+
+def test_the_data_folder_on_windows_is_in_local_app_data(tmp_path):
+    local = tmp_path / "AppData" / "Local"
+    assert launcher.default_data_dir("Windows", {"LOCALAPPDATA": str(local)}, tmp_path) == local / "Keevah"
+
+
+def test_the_data_folder_on_windows_without_local_app_data_is_under_the_home_folder(tmp_path):
+    assert launcher.default_data_dir("Windows", {}, tmp_path) == tmp_path / "AppData" / "Local" / "Keevah"
+
+
+def test_the_data_folder_on_macos_is_in_application_support(tmp_path):
+    expected = tmp_path / "Library" / "Application Support" / "Keevah"
+    assert launcher.default_data_dir("Darwin", {"XDG_DATA_HOME": "/elsewhere"}, tmp_path) == expected
+
+
+def test_the_data_folder_on_linux_follows_xdg_data_home(tmp_path):
+    xdg = tmp_path / "xdg"
+    assert launcher.default_data_dir("Linux", {"XDG_DATA_HOME": str(xdg)}, tmp_path) == xdg / "keevah"
+
+
+@pytest.mark.parametrize("environ", [{}, {"XDG_DATA_HOME": ""}, {"XDG_DATA_HOME": "relative/path"}])
+def test_the_data_folder_on_linux_is_local_share_without_a_usable_xdg_data_home(tmp_path, environ):
+    # The XDG spec says a relative XDG_DATA_HOME is invalid and must be ignored.
+    assert launcher.default_data_dir("Linux", environ, tmp_path) == tmp_path / ".local" / "share" / "keevah"
+
+
+def test_data_dir_overrides_the_default(tmp_path):
+    chosen = tmp_path / "somewhere"
+    assert launcher.resolve_data_dir(str(chosen)) == chosen.resolve()
+    assert launcher.resolve_data_dir(None) == launcher.default_data_dir(
+        launcher.platform.system(), os.environ, Path.home())
+
+
+# ------------------------------------------------------------------ the env file
+
+
+def test_the_first_run_env_file_has_every_required_key(tmp_path):
+    values = launcher.first_run_settings(tmp_path, "AIza-test-key")
+    assert values["GEMINI_API_KEY"] == "AIza-test-key"
+    assert len(values["JWT_SECRET_KEY"]) >= 32
+    Fernet(values["DB_ENCRYPT_KEY"].encode())  # a real Fernet key, or this raises
+    assert len(values["INTERNAL_API_SECRET"]) >= 16
+    assert values["ENVIRONMENT"] == "production"
+    assert values["DATABASE_URL"] == "sqlite:///" + (tmp_path / "keevah.db").as_posix()
+    for key in ("KNOWLEDGE_DIR", "AI_NOTICE_DIR", "SCHEDULER_LOCK_FILE", "LOG_DIR"):
+        assert Path(values[key]).is_absolute() and Path(values[key]).is_relative_to(tmp_path), key
+    assert not any(key.startswith("SUPER_ADMIN") for key in values)  # the password is never written down
+
+
+def test_each_first_run_makes_its_own_secrets(tmp_path):
+    first, second = launcher.first_run_settings(tmp_path, ""), launcher.first_run_settings(tmp_path, "")
+    for key in ("JWT_SECRET_KEY", "DB_ENCRYPT_KEY", "INTERNAL_API_SECRET"):
+        assert first[key] != second[key]
+
+
+def test_every_setting_with_a_relative_default_path_points_into_the_data_folder(tmp_path):
+    """Guards settings added later: in the packaged app the Keevah folder is the read-only bundle."""
+    from backend.config import Settings
+
+    values = launcher.first_run_settings(tmp_path, "")
+    for name, field in Settings.model_fields.items():
+        default = field.default
+        if not (name.endswith(("_dir", "_file")) and isinstance(default, str) and default):
+            continue
+        if Path(default).is_absolute():
+            continue  # an absolute default (WHISPER_SOUND_DIR) isn't inside the Keevah folder
+        assert Path(values[name.upper()]).is_relative_to(tmp_path), name
+
+
+def test_the_env_file_is_read_back_by_the_app(tmp_path, monkeypatch):
+    from backend.config import Settings
+
+    data = tmp_path / "Application Support" / "Keevah"  # a space, as on a Mac
+    data.mkdir(parents=True)
+    values = launcher.first_run_settings(data, "AIza-test-key")
+    path = data / "keevah.env"
+    launcher.write_env_file(path, values)
+    for key in values:  # the suite's own settings come from the environment, which would win over the file
+        monkeypatch.delenv(key, raising=False)
+
+    loaded = Settings(_env_file=path)
+    assert loaded.gemini_api_key == "AIza-test-key"
+    assert loaded.jwt_secret_key == values["JWT_SECRET_KEY"]
+    assert loaded.db_encrypt_key == values["DB_ENCRYPT_KEY"]
+    assert loaded.is_production
+    assert Path(loaded.knowledge_dir) == data / "knowledge"
+    assert Path(loaded.ai_notice_dir) == data / "ai-notice"
+    assert Path(loaded.scheduler_lock_file) == data / "scheduler.lock"
+    assert Path(loaded.log_dir) == data / "logs"
+    assert loaded.database_url.endswith("Application Support/Keevah/keevah.db")
+
+
+def test_awkward_characters_survive_the_env_file():
+    from dotenv import dotenv_values
+
+    values = {"A": 'C:\\new\\table, "quoted", it\'s # not a comment', "B": "C:/Users/O'Brien/AppData/Local/Keevah"}
+    assert dotenv_values(stream=io.StringIO(launcher.env_file_text(values))) == values
+
+
+def test_an_empty_gemini_key_is_written_as_empty(tmp_path, monkeypatch):
+    from backend.config import Settings
+
+    path = tmp_path / "keevah.env"
+    values = launcher.first_run_settings(tmp_path, "")
+    launcher.write_env_file(path, values)
+    for key in values:
+        monkeypatch.delenv(key, raising=False)
+    assert Settings(_env_file=path).gemini_api_key == ""
+
+
+@POSIX_ONLY
+def test_the_env_file_is_owner_only(tmp_path):
+    path = tmp_path / "keevah.env"
+    launcher.write_env_file(path, launcher.first_run_settings(tmp_path, ""))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_an_existing_env_file_is_never_overwritten(tmp_path):
+    path = tmp_path / "keevah.env"
+    path.write_text("JWT_SECRET_KEY=the-one-that-signs-every-session\n")
+    with pytest.raises(FileExistsError):
+        launcher.write_env_file(path, launcher.first_run_settings(tmp_path, ""))
+    assert path.read_text() == "JWT_SECRET_KEY=the-one-that-signs-every-session\n"
+
+
+def test_setup_changes_only_the_gemini_key(tmp_path, monkeypatch):
+    from backend.config import Settings
+
+    path = tmp_path / "keevah.env"
+    values = launcher.first_run_settings(tmp_path, "")
+    launcher.write_env_file(path, values)
+    launcher.set_env_value(path, "GEMINI_API_KEY", "AIza-new-key")
+    for key in values:
+        monkeypatch.delenv(key, raising=False)
+    loaded = Settings(_env_file=path)
+    assert loaded.gemini_api_key == "AIza-new-key"
+    assert loaded.jwt_secret_key == values["JWT_SECRET_KEY"] and loaded.db_encrypt_key == values["DB_ENCRYPT_KEY"]
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_database_without_its_env_file_is_refused(tmp_path):
+    """A new keevah.env would bring a new encryption key, and the data already saved could never be read again."""
+    assert launcher.orphan_database_problem(tmp_path) is None
+    (tmp_path / "keevah.db").write_bytes(b"")
+    problem = launcher.orphan_database_problem(tmp_path)
+    assert "keevah.db" in problem and "keevah.env" in problem
+
+
+# ------------------------------------------------------------------ first run without questions
+
+
+def test_no_input_reads_the_answers_from_the_environment():
+    answers = launcher.answers_from_environment(ADMIN)
+    assert answers.gemini_api_key == ""
+    assert (answers.email, answers.name, answers.password) == ("owner@example.com", "Sam Owner", "Str0ng!Passphrase")
+
+
+def test_no_input_names_everything_missing():
+    environ = {"KEEVAH_ADMIN_NAME": "Sam Owner", "KEEVAH_ADMIN_PASSWORD": ""}
+    with pytest.raises(launcher.SetupError) as caught:
+        launcher.answers_from_environment(environ)
+    message = str(caught.value)
+    for name in ("GEMINI_API_KEY", "KEEVAH_ADMIN_EMAIL", "KEEVAH_ADMIN_PASSWORD"):
+        assert name in message
+    assert "KEEVAH_ADMIN_NAME" not in message
+
+
+def test_no_input_allows_an_empty_gemini_key_but_not_a_missing_one():
+    without = {key: value for key, value in ADMIN.items() if key != "GEMINI_API_KEY"}
+    with pytest.raises(launcher.SetupError, match="GEMINI_API_KEY"):
+        launcher.answers_from_environment(without)
+
+
+def test_no_input_checks_the_password_against_the_apps_rules():
+    with pytest.raises(launcher.SetupError, match="KEEVAH_ADMIN_PASSWORD.*at least 12 characters"):
+        launcher.answers_from_environment({**ADMIN, "KEEVAH_ADMIN_PASSWORD": "Sh0rt!"})
+
+
+def test_no_input_checks_the_email_address():
+    with pytest.raises(launcher.SetupError, match="KEEVAH_ADMIN_EMAIL"):
+        launcher.answers_from_environment({**ADMIN, "KEEVAH_ADMIN_EMAIL": "not-an-address"})
+
+
+# ------------------------------------------------------------------ the port
+
+
+def test_a_free_port_is_fine():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    assert launcher.port_problem("127.0.0.1", port) is None
+
+
+def test_a_port_in_use_is_named_with_the_way_out():
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))
+        holder.listen()
+        port = holder.getsockname()[1]
+        message = launcher.port_problem("127.0.0.1", port)
+    assert str(port) in message and "--port" in message
+
+
+def test_a_port_held_on_every_address_is_in_use_too():
+    with socket.socket() as holder:
+        holder.bind(("0.0.0.0", 0))
+        holder.listen()
+        port = holder.getsockname()[1]
+        assert launcher.port_problem("127.0.0.1", port) is not None
+
+
+# ------------------------------------------------------------------ the version
+
+
+def test_version_prints_the_version(capsys):
+    import tomllib
+
+    expected = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    with pytest.raises(SystemExit) as stopped:
+        launcher.main(["--version"])
+    assert stopped.value.code == 0
+    assert expected in capsys.readouterr().out
+
+
+def test_the_bundle_folder_is_the_project_folder_when_run_from_source():
+    assert launcher.bundle_dir() == ROOT
+    assert not getattr(sys, "frozen", False)
+
+
+# ------------------------------------------------------------------ stopping
+
+
+@pytest.fixture
+def _signals_restored():
+    import signal
+
+    names = [name for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name)]
+    saved = {name: signal.getsignal(getattr(signal, name)) for name in names}
+    yield
+    for name, handler in saved.items():
+        signal.signal(getattr(signal, name), handler)
+
+
+def test_sigint_stops_keevah_even_when_it_was_started_with_sigint_ignored(_signals_restored):
+    """A shell script's `keevah &` starts it with SIGINT ignored; `kill -INT` must still stop it."""
+    import signal
+
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    launcher._stop_on_signals()
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGINT)
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGTERM)
+
+
+@pytest.mark.skipif(not hasattr(__import__("signal"), "SIGHUP"), reason="no SIGHUP on Windows")
+def test_closing_the_terminal_stops_keevah_unless_started_with_nohup(_signals_restored):
+    import signal
+
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    launcher._stop_on_signals()
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGHUP)
+
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # nohup keevah: keep running when the terminal goes
+    launcher._stop_on_signals()
+    assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
