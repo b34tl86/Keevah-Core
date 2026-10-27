@@ -4,9 +4,10 @@ Every organisation keeps at least one active Owner. No change takes it from one 
 organisation that never had one (new, or one the migration found no Owner for) may stay without.
 
 Until the members API arrives, people are still added and changed through the old /api/users routes, invites and
-password resets, which write the account (role, on or off, invite). Each of those writes also writes the person's
-one membership, in the same transaction (mirror_legacy_user), because from the next release the membership is what
-sign-in and access read.
+password resets, which write the account (role, invite). Each of those writes also writes the person's one
+membership, in the same transaction (mirror_legacy_user), because the membership is what sign-in and access read.
+Switching someone on or off is the membership's alone: the old routes write it there and never on the account, so
+whatever switched them off, the Members page can switch them on again.
 """
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import MemberRole, Membership, User, UserRole
+from backend.models import MemberRole, Membership, Tenant, User, UserRole
 
 LAST_OWNER = "Every organisation needs an owner. Make someone else an owner first."
 
@@ -66,6 +67,14 @@ def legacy_member_role(db: Session, tenant_id: int, role: UserRole) -> MemberRol
     raise ValueError(f"{role.value} has no membership role")
 
 
+def legacy_membership(user: User) -> Membership | None:
+    """The membership in the organisation an old-style account names (user.tenant_id); None for operators. Through
+    the relationship, which holds one made earlier in this transaction and not yet flushed. For Tasks 2 to 6b only."""
+    if user.tenant_id is None:
+        return None
+    return next((m for m in user.memberships if m.tenant_id == user.tenant_id), None)
+
+
 def mirror_legacy_user(db: Session, user: User) -> Membership | None:
     """Copy an old-style account (role admin or viewer, one organisation in user.tenant_id) onto its membership there,
     creating the membership if it's missing. Call it after the account's change, before the commit (inside
@@ -75,26 +84,25 @@ def mirror_legacy_user(db: Session, user: User) -> Membership | None:
     - role: a viewer is Staff, with transcripts on, export off and every department. An admin keeps an existing
       Owner membership, or else takes legacy_member_role (so an admin made or edited where the organisation has no
       active Owner becomes its Owner). Owners and Admins always have every switch on.
-    - is_active: the account's.
+    - is_active: never copied. A membership made here starts as the account is; after that, on or off is the
+      membership's own, written by whoever switches it.
     - the invite: invite_sent_at and invite_failed copied; accepted once the account is no longer invited.
     """
     if user.role not in (UserRole.admin, UserRole.viewer) or user.tenant_id is None:
         return None
-    # Through the relationship, which holds one made earlier in this transaction and not yet flushed. Never a
-    # flush here: the caller decides when its change meets the database (and handles what that raises).
-    membership = next((m for m in user.memberships if m.tenant_id == user.tenant_id), None)
+    # Never a flush here: the caller decides when its change meets the database (and handles what that raises).
+    membership = legacy_membership(user)
     if user.role == UserRole.viewer:
         role, access = MemberRole.staff, _STAFF_ACCESS
     elif membership is not None and membership.role == MemberRole.owner:
         role, access = MemberRole.owner, _FULL_ACCESS
     else:
         role, access = legacy_member_role(db, user.tenant_id, UserRole.admin), _FULL_ACCESS
-    changes = {"role": role, **access, "is_active": user.is_active, "invite_sent_at": user.invite_sent_at,
-               "invite_failed": user.invite_failed}
+    changes = {"role": role, **access, "invite_sent_at": user.invite_sent_at, "invite_failed": user.invite_failed}
     if user.invite_status is None and (membership is None or membership.accepted_at is None):
         changes["accepted_at"] = utcnow()
     if membership is None:
-        membership = Membership(tenant_id=user.tenant_id, **changes)
+        membership = Membership(tenant_id=user.tenant_id, is_active=user.is_active, **changes)
         user.memberships.append(membership)
         return membership
     changed = {field: value for field, value in changes.items() if getattr(membership, field) != value}
@@ -116,3 +124,24 @@ def legacy_write(db: Session, user: User) -> Iterator[None]:
     with owner_guard(db, user.tenant_id):
         yield
         mirror_legacy_user(db, user)
+
+
+def pending_memberships(db: Session, user: User) -> list[Membership]:
+    """Invites not yet accepted that could still be: the membership, its organisation and the account are all on.
+    Operators have none."""
+    if user.is_super_admin or not user.is_active:
+        return []
+    return list(db.scalars(
+        select(Membership).join(Tenant, Tenant.id == Membership.tenant_id)
+        .where(Membership.user_id == user.id, Membership.accepted_at.is_(None), Membership.is_active.is_(True),
+               Tenant.is_active.is_(True))
+        .order_by(Membership.id)))
+
+
+def pending_membership(db: Session, user: User, target: str | None) -> Membership | None:
+    """The not-yet-accepted membership an invite link was issued for (its target: the organisation's id), while it,
+    its organisation and the account are on. None for anything else, which the link answers as a dead one."""
+    if target is None or not target.isdecimal():
+        return None
+    tenant_id = int(target)
+    return next((m for m in pending_memberships(db, user) if m.tenant_id == tenant_id), None)

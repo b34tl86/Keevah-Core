@@ -18,6 +18,7 @@ from tests.conftest import (
     authenticate,
     code_in,
     csrf_headers,
+    login,
     make_tenant,
     make_user,
 )
@@ -102,10 +103,12 @@ def test_users_cannot_lock_themselves_out(admin_client, admin):
     assert admin_client.delete(f"/api/users/{admin.id}", headers=H).status_code == 400
 
 
-def test_delete_deprovisions_user(admin_client, db, viewer):
+def test_delete_deprovisions_user(admin_client, client, db, viewer):
     assert admin_client.delete(f"/api/users/{viewer.id}", headers=H).status_code == 204
-    db.expire_all()
-    assert db.get(User, viewer.id).is_active is False
+    # Switched off in this organisation: their membership, never the login itself.
+    assert membership(db, viewer).is_active is False and db.get(User, viewer.id).is_active is True
+    assert admin_client.get(f"/api/users/{viewer.id}").json()["is_active"] is False
+    assert login(client, viewer.email).status_code == 401
 
 
 # ------------------------------------------------------------------ legacy writes keep the membership in step
@@ -126,6 +129,10 @@ def membership_role(db, email) -> str:
 def access_of(db, email) -> tuple:
     m = _membership(db, email)
     return m.role.value, m.can_read_transcripts, m.can_export, m.departments
+
+
+def membership(db, user) -> Membership:
+    return _membership(db, user.email)
 
 
 def _both(db, email) -> tuple[User, Membership]:
@@ -244,20 +251,6 @@ def password_reset_by_the_invited_person(s):  # POST /auth/password-reset/confir
     return _both(s.db, "p@test.com")
 
 
-def email_change_confirmed_by_the_invited_person(s):  # POST /auth/email/confirm: withdraw_invite
-    _invite(s)
-    user, _ = _both(s.db, "p@test.com")
-    user.hashed_password = _hash(DEFAULT_PASSWORD)  # signed in somehow while still invited
-    s.db.commit()
-    person = authenticate(s.client, user)
-    asked = person.post("/auth/email/request", json={"current_password": DEFAULT_PASSWORD,
-                                                    "new_email": "moved@test.com"}, headers=H)
-    assert asked.status_code == 200 and asked.json()["status"] == "code_sent", asked.text
-    done = person.post("/auth/email/confirm", json={"code": code_in(s.outbox[-1])}, headers=H)
-    assert done.status_code == 200, done.text
-    return _both(s.db, "moved@test.com")
-
-
 def password_set_by_an_admin(s):  # cancel_invite from the users router
     _put(s, _invite(s)["id"], password="Br4nd!NewPassw0rd")
     return _both(s.db, "p@test.com")
@@ -268,9 +261,11 @@ def invited_person_switched_off(s):  # withdraw_invite on deactivation
     return _both(s.db, "p@test.com")
 
 
+# An email change the invited person confirms themselves (POST /auth/email/confirm) left the list: still invited,
+# they belong nowhere yet, so a session of theirs is refused (test_an_invited_person_has_no_session_to_change_email_in).
 LEGACY_WRITES = [created, invited, promoted, demoted, switched_off, switched_on_again, deleted, resent,
                  invite_failed, accepted, email_changed_by_an_admin, password_reset_by_the_invited_person,
-                 email_change_confirmed_by_the_invited_person, password_set_by_an_admin, invited_person_switched_off]
+                 password_set_by_an_admin, invited_person_switched_off]
 
 
 def test_first_admin_of_an_organisation_without_an_owner_becomes_owner(super_admin_client, db, tenant):
@@ -291,8 +286,11 @@ def test_after_each_legacy_write_the_account_and_membership_agree(write, admin_c
                                                                   monkeypatch, db):
     monkeypatch.setattr(settings, "public_base_url", BASE)  # invites are available
     u, m = write(Scene(admin_client, client, db, mail_server, monkeypatch))
+    response = admin_client.get(f"/api/users/{u.id}").json()  # what the Users page shows for them now
     assert (m.role in (MemberRole.owner, MemberRole.admin)) == (u.role == UserRole.admin)
-    assert (m.is_active, m.invite_status) == (u.is_active, u.invite_status)
+    # On or off lives on the membership: the page reports it, and the login itself stays on.
+    assert m.is_active == response["is_active"] and u.is_active is True
+    assert m.invite_status == u.invite_status
     assert m.tenant_id == u.tenant_id
     # Made by an invite and no password chosen yet: exactly while the invite is out (pending, or failed).
     assert u.needs_password == (u.invite_status is not None)
@@ -395,3 +393,47 @@ def test_an_invite_marks_the_account_as_needing_a_password(admin_client, super_a
     with_password = admin_client.post("/api/users", json={**NEW_USER, "email": "set@test.com"}, headers=H).json()
     db.expire_all()
     assert [db.get(User, u["id"]).needs_password for u in (invited, operator, with_password)] == [True, True, False]
+
+
+# ------------------------------------------------------------------ on or off lives on the membership
+
+
+def test_switching_someone_off_on_the_users_page_switches_their_membership(admin_client, client, db, viewer):
+    body = admin_client.put(f"/api/users/{viewer.id}", json={"is_active": False}, headers=H).json()
+    assert body["is_active"] is False and membership(db, viewer).is_active is False and viewer.is_active is True
+    assert login(client, viewer.email).status_code == 401
+    admin_client.put(f"/api/users/{viewer.id}", json={"is_active": True}, headers=H)
+    assert login(client, viewer.email).status_code == 200
+
+
+def test_someone_switched_off_in_their_organisation_shows_as_off_in_the_list(admin_client, db, viewer):
+    membership(db, viewer).is_active = False  # as the Members page will switch people off
+    db.commit()
+    listed = {u["email"]: u["is_active"] for u in admin_client.get("/api/users").json()}
+    assert listed[viewer.email] is False
+    # And the Users page can switch them back on.
+    assert admin_client.put(f"/api/users/{viewer.id}", json={"is_active": True}, headers=H).json()["is_active"] is True
+    assert membership(db, viewer).is_active is True
+
+
+def test_switching_an_operator_off_switches_their_login(super_admin_client, client, db):
+    other = make_user(db, "op2@example.com", UserRole.super_admin)
+    body = super_admin_client.put(f"/api/users/{other.id}", json={"is_active": False}, headers=H).json()
+    db.expire_all()
+    assert body["is_active"] is False and db.get(User, other.id).is_active is False  # no membership to switch
+    assert login(client, other.email).status_code == 401
+
+
+def test_an_invited_person_has_no_session_to_change_email_in(admin_client, client, mail_server, monkeypatch, db):
+    monkeypatch.setattr(settings, "public_base_url", BASE)
+    s = Scene(admin_client, client, db, mail_server, monkeypatch)
+    _invite(s)
+    user, _ = _both(db, "p@test.com")
+    user.hashed_password = _hash(DEFAULT_PASSWORD)  # a password they know, and a session, while still invited
+    db.commit()
+    person = authenticate(client, user)
+    asked = person.post("/auth/email/request", json={"current_password": DEFAULT_PASSWORD,
+                                                    "new_email": "moved@test.com"}, headers=H)
+    assert asked.status_code == 401
+    user, m = _both(db, "p@test.com")
+    assert (m.invite_status, user.invite_status, user.needs_password) == ("pending", "pending", True)

@@ -25,8 +25,20 @@ from backend.models import (
 )
 from backend.routers.tenants import tenant_out
 from backend.services import membership_backfill, verification_codes
-from backend.services.membership_backfill import FLAG_V1, BackfillReport, backfill
-from tests.conftest import _hash, authenticate, code_in, csrf_headers, make_tenant
+from backend.services.membership_backfill import (
+    FLAG_V1,
+    FLAG_V2,
+    BackfillReport,
+    backfill,
+)
+from tests.conftest import (
+    _hash,
+    authenticate,
+    code_in,
+    csrf_headers,
+    login,
+    make_tenant,
+)
 
 DAY = timedelta(days=1)
 START = datetime(2026, 1, 5, 9, 0)
@@ -57,6 +69,15 @@ def old_shape(db):
         cy=old_user(db, "cy@bluebay.test", UserRole.viewer, bluebay, created=START - 9 * DAY),
         off=old_user(db, "off@bluebay.test", UserRole.viewer, bluebay, created=START - 8 * DAY, is_active=False),
     )
+
+
+@pytest.fixture
+def old_shape_off(db, old_shape):
+    """old_shape's switched-off viewer, at an address the sign-in form takes (it refuses special-use domains such
+    as .test)."""
+    old_shape.off.email = "off@bluebay.example.com"
+    db.commit()
+    return old_shape.off
 
 
 @pytest.fixture
@@ -238,6 +259,56 @@ def test_a_failure_halfway_leaves_nothing_behind(db, old_shape, monkeypatch):
     assert backfill(db).ran  # and the next start tries again from the beginning
 
 
+# ------------------------------------------------------------------ v2: the switch-off lives on the membership
+
+
+def test_v2_switches_accounts_on_but_a_switched_off_person_still_cannot_sign_in(db, client, old_shape_off):
+    off = old_shape_off
+    backfill(db)
+    assert db.get(User, off.id).is_active is True and login(client, off.email).status_code == 401
+    assert membership(db, off).is_active is False  # where the switch-off lives now
+    assert db.get(SystemSetting, FLAG_V2) is not None
+
+
+def test_v2_runs_once(db, old_shape):
+    val = old_shape.val
+    backfill(db)
+    db.get(User, val.id).is_active = False
+    db.commit()
+    backfill(db)
+    assert db.get(User, val.id).is_active is False  # an operator's switch-off after v2 stays
+
+
+def test_v2_never_runs_before_v1(db, old_shape, monkeypatch):
+    """Were accounts switched on first, v1 would copy "on" into the memberships of people who were switched off."""
+    monkeypatch.setattr(membership_backfill, "_promote_owners", boom)
+    with pytest.raises(RuntimeError):
+        backfill(db)
+    db.expire_all()
+    assert db.get(User, old_shape.off.id).is_active is False and db.get(SystemSetting, FLAG_V2) is None
+
+
+def test_v2_runs_on_a_start_after_v1_ran_in_an_earlier_release(db, old_shape):
+    backfill(db)
+    db.delete(db.get(SystemSetting, FLAG_V2))  # as the release before this one left it: v1 done, v2 not yet
+    db.get(User, old_shape.off.id).is_active = False
+    db.commit()
+    assert backfill(db) == BackfillReport(False, 0, 0, ())  # v1 doesn't run again
+    db.expire_all()
+    assert db.get(User, old_shape.off.id).is_active is True and membership(db, old_shape.off).is_active is False
+
+
+def test_v2_leaves_operators_and_accounts_without_a_membership_alone(db, old_shape):
+    old_shape.root.is_active = False  # a switched-off operator: their account is all they have
+    db.commit()
+    lost = old_user(db, "lost@harbourline.test", UserRole.viewer, old_shape.harbourline, is_active=False)
+    db.execute(text("UPDATE users SET tenant_id = NULL WHERE id = :id"), {"id": lost.id})  # v1 can't move them
+    db.commit()
+    backfill(db)
+    db.expire_all()
+    assert (db.get(User, old_shape.root.id).is_active, db.get(User, lost.id).is_active) == (False, False)
+
+
 def test_migrations_add_needs_password_to_an_old_database(tmp_path):
     from sqlalchemy import create_engine
 
@@ -339,16 +410,18 @@ def test_a_migrated_invitee_who_resets_their_password_no_longer_needs_one(db, in
     assert _needs_password(db, invited_admin) is False
 
 
-def test_a_migrated_invitee_who_changes_their_own_password_no_longer_needs_one(db, invited_admin, app):
+def test_a_migrated_invitee_has_no_session_to_change_their_own_password_with(db, invited_admin, app):
+    """Still invited, they belong nowhere yet: a session of theirs is refused, so the only ways to a password are the
+    link, a reset or an administrator, and each of those accepts the invite."""
     from fastapi.testclient import TestClient
 
-    backfill(db)  # signed in somehow while still invited (their account has a password they know)
+    backfill(db)  # a session from before the upgrade (their account has a password they know)
     person = authenticate(TestClient(app), db.get(User, invited_admin.id))
     resp = person.post("/auth/password", json={"current_password": "C0rrect!Horse99",
                                                "new_password": "Ch0sen!Passw0rd-26"},
                        headers={"X-CSRF-Token": "test-csrf-token"})
-    assert resp.status_code == 200, resp.text
-    assert _needs_password(db, invited_admin) is False
+    assert resp.status_code == 401, resp.text
+    assert _needs_password(db, invited_admin) is True and membership(db, invited_admin).invite_status == "pending"
 
 
 # ------------------------------------------------------------------ a row the insert can't take

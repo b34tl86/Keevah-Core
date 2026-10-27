@@ -17,6 +17,10 @@ One transaction behind the SystemSetting flag FLAG_V1: a second start does nothi
 nothing behind (the next start tries again). Each step is also safe to repeat on its own: inserts ignore people
 who already have a membership, links are re-keyed only where they have no organisation, and an Owner is chosen
 only where there's none.
+
+Then, once v1 is done (in this start or an earlier one), v2 behind FLAG_V2: an account that moved into a membership is
+switched on, because being switched off now lives on the membership (v1 copied it there) and sign-in reads it there.
+Their sessions were revoked when they were switched off. An operator's switch for the login itself starts afresh.
 """
 import logging
 from dataclasses import dataclass
@@ -30,6 +34,7 @@ from backend.services import audit_service
 log = logging.getLogger(__name__)
 
 FLAG_V1 = "memberships_backfilled_v1"
+FLAG_V2 = "memberships_backfilled_v2"
 
 # Invited and not yet accepted: an invite went out, or it couldn't be sent.
 _INVITED = "(invite_sent_at IS NOT NULL OR invite_failed)"
@@ -52,7 +57,34 @@ class BackfillReport:
 
 
 def backfill(db: Session) -> BackfillReport:
-    """Run once, at start-up (after call_tally.backfill). Re-raises any error, with everything rolled back."""
+    """Run at start-up (after call_tally.backfill): v1 once, then v2 once. Reports v1. Re-raises any error, with that
+    step rolled back; v2 never runs before v1 has."""
+    report = _backfill_v1(db)
+    _backfill_v2(db)
+    return report
+
+
+def _backfill_v2(db: Session) -> None:
+    """Switch on every old-style account that has a membership, once, after v1. An account without one (v1 couldn't
+    move it) keeps its switch-off: it has nowhere else to keep it."""
+    if db.get(SystemSetting, FLAG_V1) is None or db.get(SystemSetting, FLAG_V2) is not None:
+        return
+    try:
+        switched_on = db.execute(text("""
+            UPDATE users SET is_active = 1
+            WHERE role IN ('admin', 'viewer') AND is_active = 0
+              AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = users.id)
+        """)).rowcount
+        db.add(SystemSetting(key=FLAG_V2, value={"done": True}))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    if switched_on:
+        log.info("Switched %d accounts on: who is switched off now lives on their memberships", switched_on)
+
+
+def _backfill_v1(db: Session) -> BackfillReport:
     if db.get(SystemSetting, FLAG_V1) is not None:
         return BackfillReport(False, 0, 0, ())
     try:

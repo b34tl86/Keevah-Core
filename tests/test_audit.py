@@ -101,7 +101,8 @@ def test_admins_see_only_their_organisations_events(app, db, admin, super_admin)
     from fastapi.testclient import TestClient
     body = authenticate(TestClient(app), admin).get("/api/audit-events").json()
     assert [e["actor_email"] for e in body["items"]] == [admin.email]
-    assert authenticate(TestClient(app), admin).get(f"/api/audit-events?tenant_id={other.id}").json()["total"] == 0
+    elsewhere = authenticate(TestClient(app), admin).get(f"/api/audit-events?tenant_id={other.id}")
+    assert (elsewhere.status_code, elsewhere.json()["detail"]) == (404, "Organisation not found")
 
 
 def test_viewers_and_anonymous_users_cannot_read_the_audit_log(viewer_client, client):

@@ -114,7 +114,7 @@ def _status(db: Session, user: User) -> TwoStepStatusOut:
     state = two_step.status(db, user)
     return TwoStepStatusOut(enabled=state.enabled, enrolled_at=state.enrolled_at,
                             recovery_codes_remaining=state.recovery_codes_remaining,
-                            required=requires_two_step(get_policy(db), user))
+                            required=requires_two_step(db, get_policy(db), user))
 
 
 def _wrong_code(db: Session, request: Request, user: User, method: str,
@@ -175,7 +175,7 @@ def enable_two_step(request: Request, body: CodeOnly, response: Response, backgr
 @limiter.limit(LOGIN_LIMIT)
 def disable_two_step(request: Request, body: ConfirmedChange, response: Response, background: BackgroundTasks,
                      user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if requires_two_step(get_policy(db), user):
+    if requires_two_step(db, get_policy(db), user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Two-step sign-in is required for your role, so it can't be turned off.")
     if not two_step.is_enrolled(db, user):
         return _status(db, user)

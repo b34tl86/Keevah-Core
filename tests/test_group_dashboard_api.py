@@ -40,7 +40,9 @@ def test_the_super_admin_sees_every_organisation(super_admin_client, db, tenant,
 def test_client_staff_see_only_their_own_organisation_whatever_they_ask_for(admin_client, db, tenant, other):
     _tally(db, tenant, 2)
     _tally(db, other, 3)
-    body = admin_client.get(f"/api/dashboard?tenant_id={other.id}").json()
+    resp = admin_client.get(f"/api/dashboard?tenant_id={other.id}")  # another organisation: as if it didn't exist
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Organisation not found")
+    body = admin_client.get("/api/dashboard").json()  # naming none: their own
     assert [o["tenant_id"] for o in body["stats"]["organisations"]] == [tenant.id]
     assert body["stats"]["totals"]["calls"] == 2
     assert [row["id"] for row in body["board"]] == [tenant.id]

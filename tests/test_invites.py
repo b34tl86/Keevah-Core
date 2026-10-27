@@ -11,10 +11,18 @@ from datetime import timedelta
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 
 from backend.config import settings
 from backend.database import utcnow
-from backend.models import AuditEvent, User, UserRole, VerificationCode
+from backend.models import (
+    AuditEvent,
+    Membership,
+    User,
+    UserRole,
+    UserSession,
+    VerificationCode,
+)
 from backend.services import email_service, verification_codes
 from backend.services.auth_service import verify_password
 from backend.services.security_policy import require_strong_password
@@ -186,10 +194,11 @@ def test_accept_sets_password_revokes_sessions_and_audits(app, admin_client, cli
     created = _invite(admin_client).json()
     token = _token(invites_on[0])
     stale = authenticate(TestClient(app), _invitee(db))
-    assert stale.get("/auth/me").status_code == 200
+    assert stale.get("/auth/me").status_code == 401  # invited, not yet joined: nowhere to be signed in to
 
     assert _accept(client, token).status_code == 204
-    assert stale.get("/auth/me").status_code == 401
+    assert stale.get("/auth/me").status_code == 401  # joined now, but that session was revoked
+    assert db.query(UserSession).filter_by(user_id=created["id"]).count() == 0
     assert login(TestClient(app), "new@test.com", NEW_PASSWORD).json()["status"] == "signed_in"
 
     user = _invitee(db)
@@ -310,6 +319,46 @@ def test_invite_refused_for_inactive_user(admin_client, client, invites_on, db, 
     db.commit()
     assert _refused(_accept(client, token))
     assert not verify_password(NEW_PASSWORD, _invitee(db).hashed_password)
+
+
+def test_an_invite_for_a_switched_off_organisation_is_refused(admin_client, client, invites_on, db, tenant):
+    _invite(admin_client)
+    tenant.is_active = False
+    db.commit()
+    assert _refused(_accept(client, _token(invites_on[-1])))
+    assert not verify_password(NEW_PASSWORD, _invitee(db).hashed_password)
+    # Refused, not spent: switched back on within its 72 hours, the same link works.
+    tenant.is_active = True
+    db.commit()
+    assert _accept(client, _token(invites_on[-1])).status_code == 204
+
+
+def _pending(db) -> Membership:
+    return db.scalars(select(Membership).where(Membership.user_id == _invitee(db).id)).one()
+
+
+def test_an_invite_whose_membership_is_switched_off_is_refused(admin_client, client, invites_on, db):
+    _invite(admin_client)
+    _pending(db).is_active = False  # switched off in the organisation, as the Members page will do it
+    db.commit()
+    assert _refused(_accept(client, _token(invites_on[-1])))
+    assert not verify_password(NEW_PASSWORD, _invitee(db).hashed_password)
+
+
+def test_a_link_only_joins_the_organisation_it_names(admin_client, client, invites_on, db):
+    _invite(admin_client)
+    elsewhere = make_tenant(db, "Bluebay Clinic", "bluebay")
+    db.execute(update(VerificationCode).where(VerificationCode.purpose == "invite").values(target=str(elsewhere.id)))
+    db.commit()
+    assert _refused(_accept(client, _token(invites_on[-1])))  # no invite of theirs is waiting there
+    assert _pending(db).accepted_at is None
+
+
+def test_an_invited_operator_still_accepts(super_admin_client, client, invites_on, db):
+    resp = super_admin_client.post("/api/users", json={**INVITEE, "role": "super_admin"}, headers=H)
+    assert resp.status_code == 201
+    assert _accept(client, _token(invites_on[-1])).status_code == 204  # an operator's link names no organisation
+    assert verify_password(NEW_PASSWORD, _invitee(db).hashed_password)
 
 
 def _invite_mails(outbox: list) -> list:
@@ -474,8 +523,12 @@ def test_two_accepts_of_one_link_at_the_same_moment_only_one_wins(tmp_path, monk
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with sessions() as setup:
-        user = make_user(setup, "new@test.com", UserRole.viewer, make_tenant(setup))
-        token = verification_codes.issue_link(setup, user, verification_codes.INVITE, timedelta(hours=72))
+        tenant = make_tenant(setup)
+        user = make_user(setup, "new@test.com", UserRole.viewer, tenant)
+        user.invite_sent_at, user.needs_password = utcnow(), True  # invited, as the Users page leaves them
+        user.memberships[0].accepted_at, user.memberships[0].invite_sent_at = None, user.invite_sent_at
+        token = verification_codes.issue_link(setup, user, verification_codes.INVITE, timedelta(hours=72),
+                                              target=str(tenant.id))
         setup.commit()
         user_id = user.id
 

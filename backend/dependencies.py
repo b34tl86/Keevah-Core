@@ -6,10 +6,10 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_session, utcnow
 from backend.models import User, UserRole, UserSession
-from backend.permissions import Cap
+from backend.permissions import LEGACY_ROLE, Cap
 from backend.schemas.common import Blankable
 from backend.services.auth_service import decode_token
-from backend.services.scope import OrgScope, resolve_scope
+from backend.services.scope import OrgScope, has_usable_membership, resolve_scope
 
 ACCESS_COOKIE = "access_token"
 REFRESH_COOKIE = "refresh_token"
@@ -24,7 +24,9 @@ def _unauthorized() -> HTTPException:
 
 
 def authenticate_token(db: Session, token: str | None, token_type: str = "access") -> tuple[User, UserSession, dict]:
-    """Validate a session token: signature, expiry, user status, session_version and the device session."""
+    """Validate a session token: signature, expiry, user status, session_version and the device session. A member
+    also needs a usable membership somewhere (on, accepted, in an organisation that is on); which organisation a
+    request is for is the scope's business, request by request."""
     if not token:
         raise _unauthorized()
     payload = decode_token(token, expected_type=token_type)
@@ -35,7 +37,7 @@ def authenticate_token(db: Session, token: str | None, token_type: str = "access
     user = db.get(User, user_id)
     if user is None or not user.is_active or payload.get("ver") != user.session_version:
         raise _unauthorized()
-    if user.tenant is not None and not user.tenant.is_active:
+    if not (user.is_super_admin or has_usable_membership(db, user)):
         raise _unauthorized()
     sid = payload.get("sid")
     session = db.get(UserSession, sid) if isinstance(sid, str) else None
@@ -58,10 +60,42 @@ def get_current_session(request: Request, db: Session = Depends(get_db)) -> tupl
     return user, session
 
 
+def _forbidden() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+
+
+def _named_tenant_id(request: Request) -> int | None:
+    """The organisation a request names: {tenant_id} in its path, else ?tenant_id=. Blank names none."""
+    raw = request.path_params.get("tenant_id", request.query_params.get("tenant_id"))
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="tenant_id must be a number") from None
+
+
 def require_role(roles: list[str]) -> Callable[..., User]:
-    def dependency(user: User = Depends(get_current_user)) -> User:
-        if user.role.value not in roles:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+    """DEPRECATED: a compatibility shim until each route moves onto org_scope or platform_operator
+    (tests/test_no_legacy_guards.py counts what's left).
+
+    Operators pass when "super_admin" is listed. A member is refused a list without an organisation role, with no
+    scope resolved; otherwise the scope is resolved for the organisation the request names (or their only one), and
+    they pass when their role there maps (LEGACY_ROLE) to a listed one: Owners and Admins as "admin", Managers and
+    Staff as "viewer". So naming an organisation they can't use answers 404."""
+    member_roles = {UserRole.admin.value, UserRole.viewer.value} & set(roles)
+
+    def dependency(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+        request.state.user_id = user.id  # per-person rate limits
+        if user.is_super_admin:
+            if UserRole.super_admin.value not in roles:
+                raise _forbidden()
+            return user
+        if not member_roles:
+            raise _forbidden()
+        scope = resolve_scope(db, user, _named_tenant_id(request))
+        if LEGACY_ROLE[scope.role] not in member_roles:
+            raise _forbidden()
         return user
 
     return dependency
@@ -88,7 +122,7 @@ def org_scope(*caps: Cap, allow_platform: bool = False) -> Callable[..., OrgScop
 
 def platform_operator(user: User = Depends(get_current_user)) -> User:
     if not user.is_super_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+        raise _forbidden()
     return user
 
 
