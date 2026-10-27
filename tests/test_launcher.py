@@ -183,12 +183,34 @@ def test_the_services_read_keevah_env_and_not_what_the_shell_has_set(tmp_path, m
     monkeypatch.setenv("FASTAGI_PORT", "14573")  # not in keevah.env: still passed on
     monkeypatch.setenv("KEEVAH_ADMIN_PASSWORD", "Str0ng!Passphrase")
 
-    env = launcher.service_environment(tmp_path, 8123)
+    env = launcher.service_environment(tmp_path, 8123, telephony=False)
     assert "GEMINI_API_KEY" not in env and "DATABASE_URL" not in env
     assert env["FASTAGI_PORT"] == "14573"
     assert env["KEEVAH_ENV_FILE"] == str(tmp_path / "keevah.env")
     assert env["BACKEND_URL"] == "http://127.0.0.1:8123"
     assert "KEEVAH_ADMIN_PASSWORD" not in env  # the first run's answers stay in the launcher
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_the_backend_is_told_whether_telephony_started(tmp_path, monkeypatch, started):
+    """TELEPHONY_ENABLED follows this run, even when keevah.env (or the shell) says otherwise."""
+    launcher.write_env_file(tmp_path / "keevah.env", launcher.first_run_settings(tmp_path, ""))
+    (tmp_path / "keevah.env").write_text((tmp_path / "keevah.env").read_text() + 'TELEPHONY_ENABLED="%s"\n' % (not started))
+    monkeypatch.setenv("TELEPHONY_ENABLED", str(not started).lower())
+    env = launcher.service_environment(tmp_path, 8123, telephony=started)
+    assert env["TELEPHONY_ENABLED"] == str(started).lower()
+
+
+@pytest.mark.parametrize("flag, expected", [("--no-telephony", "false"), ("--telephony", "true")])
+def test_a_run_passes_its_telephony_choice_to_the_services(tmp_path, monkeypatch, flag, expected):
+    started = []
+    monkeypatch.setattr(launcher, "start_service", lambda name, args, data_dir, env: started.append((name, env)) or object())
+    monkeypatch.setattr(launcher, "wait_until_answering", lambda url, services: False)
+    monkeypatch.setattr(launcher, "_one_stopped", lambda services, before_ready: 1)
+    monkeypatch.setattr(launcher, "_stop_on_signals", lambda: None)
+    launcher.run_services(tmp_path, 8123, telephony=flag == "--telephony", browser=False)
+    assert started and all(env["TELEPHONY_ENABLED"] == expected for _, env in started)
+    assert [name for name, _ in started] == (["backend", "telephony service"] if expected == "true" else ["backend"])
 
 
 # ------------------------------------------------------------------ first run without questions

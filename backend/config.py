@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     asterisk_ami_secret: str = Field("", repr=False)
 
     fastagi_host: str = "127.0.0.1"
+    telephony_enabled: bool = True  # false: the telephony service is off on purpose (the Mac and Windows packages)
     fastagi_port: int = 4573
     audiosocket_host: str = "127.0.0.1"
     audiosocket_port: int = 9092

@@ -88,6 +88,9 @@ def check_disk() -> Check:
 
 async def check_telephony() -> Check:
     """Ask the telephony service's FastAGI listener for its health answer (a real exchange, not a port scan)."""
+    if not settings.telephony_enabled:  # off on purpose: a known state, not a fault
+        return Check("telephony", "Telephony service", "not_configured",
+                     "Not started on this computer. Answering live calls needs Linux with Asterisk.")
     host, port = settings.fastagi_host, settings.fastagi_port
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), PROBE_TIMEOUT)
