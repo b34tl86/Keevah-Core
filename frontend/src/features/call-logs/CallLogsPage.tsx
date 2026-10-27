@@ -25,6 +25,7 @@ import type { CallLog } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
 import { FilterBar } from "./FilterBar";
 import { FilterChips } from "./FilterChips";
+import { lastTransferOutcome } from "./transfers";
 import { useCallLogFilters } from "./useCallLogFilters";
 
 /** Handed to the :callId child route (the detail sheet) through <Outlet context>. */
@@ -308,6 +309,7 @@ function CallLogRow({
 }) {
   // One truncated line, so the number is never broken inside itself.
   const sub = [log.caller_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
+  const transfer = lastTransferOutcome(log);
   return (
     <TableRow
       aria-current={active ? "true" : undefined}
@@ -340,6 +342,13 @@ function CallLogRow({
           <DispositionBadge value={log.disposition} />
           {log.is_test && <TestBadge />}
         </span>
+        {/* How the last try at putting the caller through went; the call's sheet has every try. */}
+        {transfer && (
+          <>
+            {" "}
+            <span className="mt-1 block max-w-44 text-xs whitespace-normal text-muted-foreground">{transfer}</span>
+          </>
+        )}
       </TableCell>
       <TableCell className="tabular-nums">
         {log.transferred_to_extension ? (

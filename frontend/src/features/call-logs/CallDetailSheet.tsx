@@ -21,6 +21,7 @@ import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLogDetail, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned } from "./api";
 import type { CallLogsOutletContext } from "./CallLogsPage";
+import { transferLine } from "./transfers";
 
 const isCallId = (value: string) => /^\d{1,12}$/.test(value);
 
@@ -164,8 +165,9 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
     </>
   );
   const actionItems = call.action_items?.filter((item) => item.trim()) ?? [];
+  const transfers = transferLine(call);
 
-  const meta: Array<{ label: string; value: ReactNode; mono?: boolean }> = [
+  const meta: Array<{ label: string; value: ReactNode; mono?: boolean; wide?: boolean }> = [
     { label: "Started", value: formatDateTimeWithZone(call.started_at), mono: true },
     { label: "Duration", value: formatDuration(call.duration_seconds), mono: true },
     ...(isSuper(user.role) ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
@@ -182,6 +184,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         "—"
       ),
     },
+    // Each try at putting the caller through, on a line of its own. Calls from before they were recorded have none.
+    ...(transfers ? [{ label: "Transfer", value: transfers, wide: true }] : []),
     {
       label: "Callback number",
       value: call.callback_number ? <PhoneNumber value={call.callback_number} /> : "—",
@@ -214,7 +218,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       >
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border p-3 sm:grid-cols-3">
           {meta.map((item) => (
-            <div key={item.label} className="min-w-0">
+            <div key={item.label} className={cn("min-w-0", item.wide && "col-span-full")}>
               <dt className="text-xs text-muted-foreground">{item.label}</dt>
               <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "tabular-nums")}>
                 {item.value}

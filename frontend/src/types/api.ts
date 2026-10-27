@@ -41,6 +41,21 @@ export interface LiveCall {
   started_at?: string | null;
 }
 
+export type TransferStyle = "cold" | "warm";
+
+/**
+ * One try at putting a caller through (backend/schemas/call_log.py TransferAttempt). put_through is a cold transfer;
+ * accepted and declined are a warm one's answer (declined also when the caller hung up while a colleague who had
+ * spoken was being asked); no_answer is nobody, or a recording, picking up.
+ */
+export interface TransferAttempt {
+  department: string;
+  style: TransferStyle;
+  outcome: "put_through" | "accepted" | "declined" | "no_answer";
+  /** The department's notes email is due after the call. */
+  notes_due: boolean;
+}
+
 /** CallLogOut */
 export interface CallLog {
   id: number;
@@ -57,6 +72,8 @@ export interface CallLog {
   ended_at: string | null;
   transferred_to_extension: string | null;
   transfer_warm: boolean;
+  /** Every try at putting the caller through, in order; empty for calls from before they were recorded. */
+  transfer_attempts: TransferAttempt[];
   /** When someone marked the message as returned; null when it is still waiting (or the call left none). */
   returned_at: string | null;
   /** A test call placed from Setup: never counted in usage or the dashboard. */
@@ -141,6 +158,17 @@ export interface UserUpdate {
   password?: string;
 }
 
+/**
+ * How one department takes a transfer (backend/schemas/tenant.py DepartmentOptions). A department with none saved is
+ * warm, with no notes email, and sends no notes.
+ */
+export interface DepartmentOptions {
+  transfer: TransferStyle;
+  notes_email: string | null;
+  /** "ask": only on a warm transfer, when the colleague says yes to the notes. Anything but "never" needs an email. */
+  send_notes: "always" | "ask" | "never";
+}
+
 /** TenantOut. The AMI and SMTP passwords are write-only and never returned. */
 export interface Tenant {
   id: number;
@@ -166,6 +194,8 @@ export interface Tenant {
   silence_hangup_seconds: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
+  /** By department name; a department missing here takes the defaults. */
+  department_options?: Record<string, DepartmentOptions>;
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
@@ -211,6 +241,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   /** null or "": the standard wording. */
   ai_notice_template?: string | null;
   email_include_transcript?: boolean;
+  /** Replaces the saved options. Options for a department not in department_extensions are refused (422). */
+  department_options?: Record<string, DepartmentOptions>;
   /** Super admins only; null clears. */
   asterisk_trunk?: string | null;
   asterisk_context?: string | null;

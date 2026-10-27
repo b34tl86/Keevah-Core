@@ -1,21 +1,41 @@
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
+import { cn } from "cn";
 import { useConfirm } from "@/components/common/confirm";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import type { DepartmentOptions } from "@/types/api";
 import {
+  departmentRow,
   describedBy,
   isBlankRow,
   MAX_DEPARTMENTS,
   normaliseDepartmentName,
+  type DepartmentRow,
   type SettingsPath,
   type SettingsValues,
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
+const HELP_ID = "dept-transfer-help";
+const HELP = "Cold puts the caller straight through. Warm: Keeva asks your colleague first. Use Cold for ring groups, queues or menus.";
+
+type Transfer = DepartmentOptions["transfer"];
+type SendNotes = DepartmentOptions["send_notes"];
+const TRANSFERS: Array<Choice<Transfer>> = [
+  { value: "cold", label: "Cold" },
+  { value: "warm", label: "Warm" },
+];
+const SEND_NOTES: Array<Choice<SendNotes>> = [
+  { value: "always", label: "Always" },
+  { value: "ask", label: "Ask the colleague" },
+  { value: "never", label: "Never" },
+];
+/** A small label over a row's option. */
+const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground";
 
 /**
  * Duplicate-name errors live on the later row, so editing or removing one row can create or clear
@@ -40,7 +60,7 @@ export function DepartmentsSection({
   /** Department names currently saved on the server. Removing one of these asks first. */
   savedNames: ReadonlySet<string>;
 }) {
-  const { control, register, setValue, getValues } = form;
+  const { control, getValues } = form;
   const { errors } = form.formState;
   const { fields, append, remove } = useFieldArray({ control, name: "departments" });
   const rows = useWatch({ control, name: "departments" }) ?? [];
@@ -79,13 +99,13 @@ export function DepartmentsSection({
   };
 
   const addRow = () =>
-    append({ name: "", extension: "" }, { shouldFocus: true, focusName: `departments.${fields.length}.name` });
+    append(departmentRow(), { shouldFocus: true, focusName: `departments.${fields.length}.name` });
 
   return (
     <SettingsSection
       id="departments"
       title="Departments"
-      description="Warm-transfer targets the receptionist can offer callers."
+      description="Teams the receptionist can put callers through to, and how."
     >
       <div className="space-y-4">
         {fields.length === 0 ? (
@@ -94,72 +114,29 @@ export function DepartmentsSection({
           </p>
         ) : (
           <div className="space-y-2">
-            <p className="text-sm text-muted-foreground">
-              Names are saved in lowercase with underscores: “Sales Team” becomes{" "}
-              <span className="font-mono text-foreground">sales_team</span>.
-            </p>
+            <div className="max-w-prose space-y-1 text-sm text-muted-foreground">
+              <p id={HELP_ID}>{HELP}</p>
+              <p>
+                Names are saved in lowercase with underscores: “Sales Team” becomes{" "}
+                <span className="font-mono text-foreground">sales_team</span>.
+              </p>
+            </div>
             {/* Visible column labels; each input carries the same name as its aria-label. */}
-            <div aria-hidden="true" className={`${ROW_GRID} text-sm font-medium`}>
+            <div aria-hidden="true" className={`${ROW_GRID} pt-2 text-sm font-medium`}>
               <span>Department name</span>
               <span>Extension</span>
             </div>
-            <ul ref={listRef} className="space-y-2">
-              {fields.map((field, index) => {
-                const nameError = errors.departments?.[index]?.name?.message;
-                const extensionError = errors.departments?.[index]?.extension?.message;
-                const nameId = `dept-${field.id}-name`;
-                const extensionId = `dept-${field.id}-extension`;
-                const namePath = `departments.${index}.name` as const;
-                const nameField = register(namePath);
-                const label = rows[index]?.name?.trim() || `department ${index + 1}`;
-                return (
-                  <li key={field.id} className="space-y-1">
-                    <div className={ROW_GRID}>
-                      <Input
-                        id={nameId}
-                        aria-label="Department name"
-                        placeholder="e.g. billing"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        aria-invalid={!!nameError}
-                        aria-describedby={describedBy(nameError && `${nameId}-error`)}
-                        {...nameField}
-                        onBlur={(event) => {
-                          const normalised = normaliseDepartmentName(event.target.value);
-                          if (normalised !== event.target.value) setValue(namePath, normalised, { shouldDirty: true });
-                          revalidateOtherNames(form, index, normalised);
-                          return nameField.onBlur(event);
-                        }}
-                      />
-                      <Input
-                        id={extensionId}
-                        aria-label="Extension"
-                        inputMode="numeric"
-                        placeholder="1001"
-                        autoComplete="off"
-                        className="font-mono"
-                        aria-invalid={!!extensionError}
-                        aria-describedby={describedBy(extensionError && `${extensionId}-error`)}
-                        {...register(`departments.${index}.extension`)}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="text-muted-foreground hover:text-destructive"
-                        aria-label={`Remove ${label}`}
-                        data-remove-department=""
-                        onClick={() => void removeRow(index)}
-                      >
-                        <Trash2Icon aria-hidden="true" />
-                      </Button>
-                    </div>
-                    <FieldError id={`${nameId}-error`}>{nameError}</FieldError>
-                    <FieldError id={`${extensionId}-error`}>{extensionError}</FieldError>
-                  </li>
-                );
-              })}
+            <ul ref={listRef} className="divide-y">
+              {fields.map((field, index) => (
+                <DepartmentItem
+                  key={field.id}
+                  form={form}
+                  index={index}
+                  id={`dept-${field.id}`}
+                  row={rows[index]}
+                  onRemove={() => void removeRow(index)}
+                />
+              ))}
             </ul>
           </div>
         )}
@@ -186,5 +163,264 @@ export function DepartmentsSection({
         </div>
       </div>
     </SettingsSection>
+  );
+}
+
+/** One department: its name, extension and remove button, then how it takes a transfer. */
+function DepartmentItem({
+  form,
+  index,
+  id,
+  row,
+  onRemove,
+}: {
+  form: UseFormReturn<SettingsValues>;
+  index: number;
+  /** Stable for the row's life, so ids and radio names survive a removal above it. */
+  id: string;
+  row: DepartmentRow | undefined;
+  onRemove: () => void;
+}) {
+  const { control, register, setValue, getValues, clearErrors } = form;
+  const rowErrors = form.formState.errors.departments?.[index];
+  const nameError = rowErrors?.name?.message;
+  const extensionError = rowErrors?.extension?.message;
+  const transferError = rowErrors?.transfer?.message;
+  const emailError = rowErrors?.notes_email?.message;
+  const sendError = rowErrors?.send_notes?.message;
+  const path = `departments.${index}` as const;
+  const nameField = register(`${path}.name`);
+  const emailField = register(`${path}.notes_email`);
+  const label = row?.name?.trim() || `department ${index + 1}`;
+  const hasEmail = !!row?.notes_email?.trim();
+  const cold = row?.transfer === "cold";
+
+  return (
+    <li className="space-y-1 py-4 first:pt-0 last:pb-0">
+      <div className={ROW_GRID}>
+        <Input
+          id={`${id}-name`}
+          aria-label="Department name"
+          placeholder="e.g. billing"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-invalid={!!nameError}
+          aria-describedby={describedBy(nameError && `${id}-name-error`)}
+          {...nameField}
+          onBlur={(event) => {
+            const normalised = normaliseDepartmentName(event.target.value);
+            if (normalised !== event.target.value) setValue(`${path}.name`, normalised, { shouldDirty: true });
+            revalidateOtherNames(form, index, normalised);
+            return nameField.onBlur(event);
+          }}
+        />
+        <Input
+          id={`${id}-extension`}
+          aria-label="Extension"
+          inputMode="numeric"
+          placeholder="1001"
+          autoComplete="off"
+          className="font-mono"
+          aria-invalid={!!extensionError}
+          aria-describedby={describedBy(extensionError && `${id}-extension-error`)}
+          {...register(`${path}.extension`)}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="text-muted-foreground hover:text-destructive"
+          aria-label={`Remove ${label}`}
+          data-remove-department=""
+          onClick={onRemove}
+        >
+          <Trash2Icon aria-hidden="true" />
+        </Button>
+      </div>
+      <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
+      <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
+
+      {/*
+        How it takes a transfer: one line where there's room for it, stacked on a phone. Send notes keeps the width of
+        its three choices on a cold row too, so the columns line up from row to row.
+      */}
+      <div className="@container pt-2 sm:mr-10">
+        <div className="grid items-start gap-x-3 gap-y-3 @min-[24rem]:grid-cols-[auto_minmax(0,1fr)] @min-[40rem]:grid-cols-[auto_minmax(0,1fr)_17rem]">
+          <Controller
+            control={control}
+            name={`${path}.transfer`}
+            render={({ field }) => (
+              <Segmented
+                legend="Transfer"
+                name={`${id}-transfer`}
+                choices={TRANSFERS}
+                value={field.value}
+                inputRef={field.ref}
+                invalid={!!transferError}
+                describedBy={describedBy(HELP_ID, transferError && `${id}-transfer-error`)}
+                error={<FieldError id={`${id}-transfer-error`}>{transferError}</FieldError>}
+                onChange={(next) => {
+                  field.onChange(next);
+                  // Nobody is asked on a cold transfer, so no notes go until someone chooses Always.
+                  if (next === "cold" && getValues(`${path}.send_notes`) === "ask") {
+                    setValue(`${path}.send_notes`, "never", { shouldDirty: true });
+                  }
+                  clearErrors([`${path}.transfer`, `${path}.send_notes`]);
+                }}
+              />
+            )}
+          />
+
+          <div className="min-w-0">
+            <label htmlFor={`${id}-email`} className={OPTION_LABEL}>
+              Notes email
+            </label>
+            <Input
+              id={`${id}-email`}
+              type="email"
+              inputMode="email"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="team@company.com"
+              aria-invalid={!!emailError}
+              aria-describedby={describedBy(emailError && `${id}-email-error`)}
+              {...emailField}
+              onChange={(event) => {
+                const had = !!getValues(`${path}.notes_email`).trim();
+                const has = !!event.target.value.trim();
+                // No email, no notes. A first email on a warm row asks the colleague, the spec's default.
+                if (!has) setValue(`${path}.send_notes`, "never", { shouldDirty: true });
+                else if (!had && getValues(`${path}.transfer`) === "warm") {
+                  setValue(`${path}.send_notes`, "ask", { shouldDirty: true });
+                }
+                if (has !== had) clearErrors(`${path}.send_notes`);
+                return emailField.onChange(event);
+              }}
+            />
+            <FieldError id={`${id}-email-error`} className="mt-1">
+              {emailError}
+            </FieldError>
+          </div>
+
+          <Controller
+            control={control}
+            name={`${path}.send_notes`}
+            render={({ field }) => (
+              <Segmented
+                legend="Send notes"
+                name={`${id}-send-notes`}
+                // "Ask the colleague" is only for a warm transfer, where Keeva asks.
+                choices={cold ? SEND_NOTES.filter((choice) => choice.value !== "ask") : SEND_NOTES}
+                value={field.value}
+                inputRef={field.ref}
+                disabled={!hasEmail}
+                invalid={!!sendError}
+                describedBy={describedBy(!hasEmail && `${id}-send-hint`, sendError && `${id}-send-error`)}
+                className="@min-[24rem]:col-span-2 @min-[40rem]:col-span-1"
+                error={
+                  <>
+                    {!hasEmail && (
+                      <p id={`${id}-send-hint`} className="mt-1 text-xs text-muted-foreground">
+                        Add a notes email first.
+                      </p>
+                    )}
+                    <FieldError id={`${id}-send-error`} className="mt-1">
+                      {sendError}
+                    </FieldError>
+                  </>
+                }
+                onChange={(next) => {
+                  field.onChange(next);
+                  clearErrors(`${path}.send_notes`);
+                }}
+              />
+            )}
+          />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+type Choice<T extends string> = { value: T; label: string };
+
+/**
+ * A segmented choice made of native radios, so it is one tab stop and the arrow keys move the choice. The chosen
+ * segment is filled, as the dashboard's quick dates are. Each segment is a 44px target on phones.
+ */
+function Segmented<T extends string>({
+  legend,
+  name,
+  choices,
+  value,
+  onChange,
+  inputRef,
+  disabled = false,
+  invalid = false,
+  describedBy: description,
+  error,
+  className,
+}: {
+  legend: string;
+  name: string;
+  choices: Array<Choice<T>>;
+  value: T;
+  onChange: (value: T) => void;
+  /** Where focus goes for an error: the chosen radio, or the first. */
+  inputRef: Ref<HTMLInputElement>;
+  disabled?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
+  /** Shown under the choices: a hint, an error. */
+  error?: ReactNode;
+  className?: string;
+}) {
+  const focusIndex = Math.max(
+    0,
+    choices.findIndex((choice) => choice.value === value),
+  );
+  return (
+    <div className={cn("min-w-0", className)}>
+      <fieldset role="radiogroup" disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={description}>
+        <legend className={OPTION_LABEL}>{legend}</legend>
+        <div
+          className={cn(
+            "flex w-full overflow-hidden rounded-lg border bg-card @min-[24rem]:w-fit",
+            invalid && "border-destructive ring-3 ring-destructive/20",
+            disabled && "opacity-50",
+          )}
+        >
+          {choices.map((choice, i) => (
+            <label
+              key={choice.value}
+              className={cn(
+                // 30px from 640px, so with its border the control lines up with the 32px email field beside it.
+                "flex min-h-11 flex-1 items-center justify-center px-3 py-1.5 text-center text-sm whitespace-nowrap transition-colors sm:min-h-0 sm:py-[5px] @min-[24rem]:flex-none",
+                // Drawn inside, in the segment's own text colour, so it shows on a chosen segment as on the others.
+                "has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-current",
+                disabled ? "cursor-not-allowed" : "cursor-pointer",
+                choice.value === value
+                  ? "bg-primary font-semibold text-primary-foreground"
+                  : cn("text-muted-foreground", !disabled && "hover:bg-muted hover:text-foreground"),
+              )}
+            >
+              <input
+                ref={i === focusIndex ? inputRef : undefined}
+                type="radio"
+                className="sr-only"
+                name={name}
+                value={choice.value}
+                checked={choice.value === value}
+                onChange={() => onChange(choice.value)}
+              />
+              {choice.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {error}
+    </div>
   );
 }

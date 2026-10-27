@@ -67,6 +67,51 @@ describe("CallLogsPage", () => {
     expect(within(table).queryByRole("columnheader", { name: "Organisation" })).not.toBeInTheDocument();
   });
 
+  it("shows a call's last transfer outcome in its outcome cell", async () => {
+    mockCallLogList([
+      makeCallLog({
+        disposition: "voicemail",
+        transfer_attempts: [
+          { department: "sales", style: "warm", outcome: "declined", notes_due: false },
+          { department: "support", style: "warm", outcome: "no_answer", notes_due: false },
+        ],
+      }),
+      makeCallLog({
+        id: 102,
+        disposition: "transferred",
+        transferred_to_extension: "1002",
+        transfer_warm: true,
+        transfer_attempts: [{ department: "support", style: "warm", outcome: "accepted", notes_due: true }],
+      }),
+      makeCallLog({
+        id: 103,
+        disposition: "completed",
+        transfer_attempts: [{ department: "sales_team", style: "warm", outcome: "declined", notes_due: false }],
+      }),
+      makeCallLog({
+        id: 104,
+        disposition: "transferred",
+        transferred_to_extension: "1003",
+        transfer_attempts: [{ department: "billing", style: "cold", outcome: "put_through", notes_due: false }],
+      }),
+      // From before transfers were recorded: as it always showed.
+      makeCallLog({ id: 105, disposition: "transferred", transferred_to_extension: "1001", transfer_warm: true }),
+    ]);
+    renderCallLogs();
+    const table = await screen.findByRole("table", { name: "5 calls" });
+    const outcomes = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[4]!.textContent);
+    expect(outcomes).toEqual([
+      "Message taken Support no answer",
+      "Transferred Put through to Support · accepted",
+      "Completed Sales team didn't take it",
+      "Transferred Put through to Billing",
+      "Transferred",
+    ]);
+  });
+
   it("says a call's reason in the dashboard's words", async () => {
     mockCallLogList([makeCallLog({ intent_detected: "billing_inquiry" })]);
     renderCallLogs();
