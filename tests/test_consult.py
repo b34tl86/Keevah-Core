@@ -605,6 +605,34 @@ async def test_consult_times_out_as_decline():
     assert result == ConsultResult(NO_ANSWER) and audio_frames(writer) == []
 
 
+KEEVA_QUESTION = audio_msg(b"\x10\x27" * 48000)  # 2 s of Keeva asking: 0.5 s to play at FAST's 5 ms frames
+
+
+async def test_silence_after_keevas_question_is_a_no_without_waiting_for_the_limit():
+    """The spec: about 8 seconds of silence counts as a no. Once a person has spoken, consult_silence with nobody
+    speaking and no decision is "didn't take it", well before consult_decision; counted from the end of her question."""
+    timing = replace(T, consult_silence=0.3, consult_decision=3.0)
+    script = [[heard("Hello?"), KEEVA_QUESTION, said("John Doe from Globex is calling. Can you take the call?"),
+               complete()]]
+    started = time.monotonic()
+    consult, result, writer, _ = await leg(script, timing=timing)
+    elapsed = time.monotonic() - started
+    assert result == ConsultResult(DECLINED) and consult.person_heard
+    assert len(spoken(writer)) >= 95  # her whole question went out first
+    assert 0.5 + 0.3 <= elapsed < 2.0, elapsed  # after her question and the silence, not at the 3 s limit
+
+
+async def test_the_colleagues_words_restart_the_silence_clock():
+    timing = replace(T, consult_silence=0.3, consult_decision=3.0)
+    writer = FakeWriter()
+    script = [[heard("Hello?"), KEEVA, said("John Doe is calling. Can you take the call?"), complete()],
+              [When(lambda: spoken(writer)), Pause(0.2), heard("Hmm, let me look."), Pause(0.2), heard("Bear with me.")]]
+    started = time.monotonic()
+    _consult, result, writer, _ = await leg(script, timing=timing, writer=writer)
+    assert result == ConsultResult(DECLINED)
+    assert time.monotonic() - started >= 0.2 + 0.2 + 0.3  # each piece of theirs started it again
+
+
 async def test_caller_hangup_during_consult_ends_colleague_leg():
     rig = await Rig([[heard("Hello, billing?"), KEEVA_LONG, said("Hi, it's Keeva at reception.")]],
                     send_notes="ask").start()

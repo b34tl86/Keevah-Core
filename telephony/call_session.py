@@ -126,6 +126,7 @@ class Timing:
     consult_first_speech: float = 6.0  # the colleague's leg: no person speaks within this = no answer
     consult_settle: float = 0.5       # Keeva's first words wait for this long without new words from the colleague
     consult_decision: float = 30.0    # after the answer: no yes or no by then = declined (no answer if nobody spoke)
+    consult_silence: float = 8.0      # once a person has spoken: this long with nobody speaking, and no decision = declined
     consult_bridge: float = 10.0      # after a yes: Keeva's thanks to the colleague, then Bridge() takes the caller
     consult_goodbye: float = 4.0      # the longest Keeva's last words to the colleague may take
 
