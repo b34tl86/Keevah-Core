@@ -94,6 +94,11 @@ type UserFormValues = z.output<ReturnType<typeof userSchema>>;
  * Add a user (`user` null) or edit one. The form is mounted inside DialogContent, so it starts
  * fresh every time the dialog opens; the key resets it when the target changes.
  */
+/** The server's email-clash detail, with or without its full stop. */
+function isEmailClash(detail: string) {
+  return detail.trim().replace(/\.$/, "").toLowerCase() === "a user with this email already exists";
+}
+
 export function UserDialog({
   open,
   onOpenChange,
@@ -197,8 +202,9 @@ function UserForm({ user, defaultTenantId, onDone }: { user: User | null; defaul
         void queryClient.invalidateQueries({ queryKey: signInOptionsQuery().queryKey });
         return;
       }
-      // The only conflict, adding or editing, is an email address someone else already signs in with.
-      if (error instanceof ApiError && error.status === 409) {
+      // A 409 is an email address someone else already signs in with, or (editing) a change that would leave the
+      // organisation with no Owner. Only the first belongs on the email field; the rest shows the server's words.
+      if (error instanceof ApiError && error.status === 409 && isEmailClash(error.message)) {
         form.setError("email", { type: "server", message: "A user with this email address already exists." });
         form.setFocus("email");
         return;
