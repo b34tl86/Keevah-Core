@@ -238,8 +238,9 @@ class ConsultSession:
     consult_settle. Everything heard by then is checked against the full recording list (RECORDING), and only then
     does she speak; after that, only the unmistakable phrases end the leg. A recording is no answer, and her held audio
     is dropped. So is a reply Gemini cuts short because the line kept talking. No person within consult_first_speech
-    is no answer. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no answer if
-    nobody spoke). Both clocks count from the moment the colleague's audio connects. Not starting at all (a busy Gemini
+    is no answer. Once a person has spoken, consult_silence with nobody speaking (neither the colleague nor Keeva) and
+    no decision is declined. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no
+    answer if nobody spoke). Those two clocks count from the moment the colleague's audio connects. Not starting at all (a busy Gemini
     gets one more try) is declined. The result is settled before the leg's audio ends, because the dialplan asks
     /consult-result the moment it does."""
 
@@ -257,6 +258,8 @@ class ConsultSession:
         self._reply_done = False  # every chunk of Keeva's latest reply has arrived (bridge REPLY_DONE)
         self._recording = False
         self._last_model_audio = 0.0
+        self._last_played = 0.0  # when the last frame of Keeva's voice went to the colleague
+        self._line_heard_at = 0.0  # when the colleague's line last carried sound loud enough to be speech
         self._out_levels: deque[tuple[float, int]] = deque()
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
 
@@ -347,10 +350,14 @@ class ConsultSession:
                     return self._reported(call.args), call
                 if done:  # the colleague hung up, the AI dropped out, or the caller's side is done
                     return self._undecided(), None
-                elapsed = time.monotonic() - start
+                now = time.monotonic()
+                elapsed = now - start
                 if not self._person and elapsed >= timing.consult_first_speech:
                     log.info("Call %s: nobody spoke on the colleague's leg", self.consult.call_uuid)
                     return ConsultResult(NO_ANSWER), None
+                if self._person and now - self._last_sound() >= timing.consult_silence:
+                    log.info("Call %s: the colleague went quiet without an answer", self.consult.call_uuid)
+                    return ConsultResult(DECLINED), None
                 if elapsed >= timing.consult_decision:
                     log.info("Call %s: no decision from the colleague in time", self.consult.call_uuid)
                     return self._undecided(), None
@@ -372,6 +379,14 @@ class ConsultSession:
 
     def _undecided(self) -> ConsultResult:
         return ConsultResult(DECLINED if self._person else NO_ANSWER)
+
+    def _last_sound(self) -> float:
+        """The last moment anyone was speaking on the leg: the colleague's words (transcribed, or just loud enough), or
+        Keeva's voice arriving from Gemini or going out to them."""
+        if self._outbuf:
+            return time.monotonic()
+        heard_at = getattr(self.bridge, "caller_heard_at", 0.0) or 0.0
+        return max(heard_at, self._line_heard_at, self._last_model_audio, self._last_played)
 
     def _listen(self) -> None:
         """What the colleague's line has said so far: a recording ends the leg. Words are a person's only once their
@@ -423,6 +438,8 @@ class ConsultSession:
             if denoiser is not None:
                 audio = denoiser.process(audio)
             if audio:
+                if frame_rms(audio) >= self.timing.speech_rms:
+                    self._line_heard_at = time.monotonic()
                 await self.bridge.send_audio(resampler.convert(audio))
 
     async def _receive_model_audio(self) -> None:
@@ -465,7 +482,8 @@ class ConsultSession:
                 await self.writer.drain()
             except ConnectionError:
                 return
-            self._out_levels.append((time.monotonic(), frame_rms(frame)))
+            self._last_played = time.monotonic()
+            self._out_levels.append((self._last_played, frame_rms(frame)))
 
     def _gate_echo(self, frame: bytes) -> bytes:
         """Keeva's own voice leaking back from the colleague's phone isn't the colleague talking (see CallSession)."""
