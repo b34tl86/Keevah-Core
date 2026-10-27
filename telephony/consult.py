@@ -61,13 +61,17 @@ DEFAULT_VOICE = "Aoede"
 # Words a person picking up their phone doesn't say, but voicemail greetings, queues and menus do. A backstop to the
 # model's own judgement (it is told to report person=false for any recording): heard before a decision, they end the
 # leg as no answer at once, and Keeva's audio stops. English only; the instruction covers the rest.
+_UNMISTAKABLE = (r"after the (tone|beep)|you(['’]ve| have) reached|your call is important"
+                 r"|\bpress (\d|zero|one|two|three|four|five|six|seven|eight|nine|star|hash|pound)\b")
+# Before anyone has spoken: all of them.
 RECORDING = re.compile(
-    r"after the (tone|beep)|you(['’]ve| have) reached|leave (a|your|me a) (short |brief )?message"
-    r"|record your message|take your call|your call is important|voice ?mail|mail ?box"
-    r"|\bpress (\d|zero|one|two|three|four|five|six|seven|eight|nine|star|hash|pound)\b"
-    r"|in the queue|caller number|all (of )?our (agents|lines|operators|staff|team)",
+    _UNMISTAKABLE + r"|leave (a|your|me a) (short |brief )?message|record your message|take your call|voice ?mail"
+    r"|mail ?box|in the queue|caller number|all (of )?our (agents|lines|operators|staff|team)",
     re.IGNORECASE,
 )
+# Once a person has spoken, only the unmistakable ones: a colleague may say "send them to my voicemail" or "I can't take
+# your call", and that's a no for the model to hear and answer politely.
+RECORDING_AFTER_A_PERSON = re.compile(_UNMISTAKABLE, re.IGNORECASE)
 _ANNOTATION = re.compile(r"\[[^\]]*\]|\([^)]*\)|<[^>]*>")  # "[music]", "(noise)", "<noise>": not words anyone said
 
 ACCEPT_NEXT = "Thank them in a few words and say you're putting the caller through now. Then stop speaking."
@@ -329,7 +333,7 @@ class ConsultSession:
         if self._recording:
             return
         heard = " ".join(t["text"] for t in self.bridge.transcripts if t["speaker"] == "caller")
-        if RECORDING.search(heard):
+        if (RECORDING_AFTER_A_PERSON if self._person else RECORDING).search(heard):
             self._recording = True
             self._outbuf.clear()
             self._held.clear()

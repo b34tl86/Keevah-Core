@@ -98,10 +98,23 @@ async def plays_music(reader):
         await asyncio.sleep(0.005)
 
 
-async def leg(script, *, ask_notes=False, line=stays_on_the_line, timing=T):
+class When(asyncio.Event):
+    """In a scripted Live turn: holds the rest of the turn until `ready()` is true."""
+
+    def __init__(self, ready):
+        super().__init__()
+        self.ready = ready
+
+    async def wait(self):
+        while not self.ready():
+            await asyncio.sleep(0.005)
+        return True
+
+
+async def leg(script, *, ask_notes=False, line=stays_on_the_line, timing=T, consult=None):
     """One colleague leg on its own: Gemini hears and says what `script` (fake Live session turns) holds, and `line`
     plays the colleague's phone. Returns (consult, result, writer to the colleague, Live session)."""
-    consult = consult_for(ask_notes)
+    consult = consult or consult_for(ask_notes)
     session = LiveSession(script)
     bridge = make_consult_bridge(connector_for(session), "test-live-model", consult)
     reader, writer = asyncio.StreamReader(), FakeWriter()
@@ -243,6 +256,37 @@ async def test_consult_hears_music_or_voicemail_and_leaves_nothing(script):
     assert writer.closed
     assert time.monotonic() - started < T.consult_first_speech + 0.3  # at most about 6 s in real time
     assert consult.person_heard is False
+
+
+@pytest.mark.parametrize("no", ["No, I'm swamped, send them to my voicemail.", "I can't take your call."])
+async def test_a_colleague_who_mentions_voicemail_is_a_person_saying_no(no):
+    """Once a person has answered, "voicemail" or "take your call" is theirs to say: the model hears a no, and Keeva
+    says goodbye politely instead of the line going dead."""
+    consult = consult_for()
+    script = [[heard("Hello, billing, Sam speaking."), KEEVA, said("John Doe from Globex is calling. Can you take it?")],
+              [When(lambda: consult.person_heard), heard(no), decision(person=True, accept=False)],
+              [KEEVA, said("No problem, thanks. Bye!")]]
+    consult, result, writer, session = await leg(script, consult=consult)
+    assert result == ConsultResult(DECLINED) and consult.person_heard
+    ((response,),) = session.tool_responses
+    assert response.name == "report_decision" and response.response["next_step"].startswith("Thank them")
+    assert len([frame for frame in audio_frames(writer) if any(frame)]) >= 10 + 10  # her question, then her goodbye
+
+
+@pytest.mark.parametrize("recording", ["Sorry I missed you, please leave a message after the tone.",
+                                       "For sales, press 1.", "Hi, you've reached Sam's desk.",
+                                       "Your call is important to us."])
+async def test_a_recording_after_a_hello_still_ends_the_leg(recording):
+    """An answering machine or queue that opens with something like a hello: the unmistakable recording phrases still
+    end the leg at once, and nothing about the caller follows."""
+    consult = consult_for()
+    script = [[heard("Hello?"), KEEVA, said("Hi, it's Keeva at reception.")],
+              [When(lambda: consult.person_heard), heard(recording), KEEVA_LONG,
+               said("John Doe from Globex is calling about a disputed invoice.")]]
+    consult, result, writer, session = await leg(script, consult=consult)
+    assert result == ConsultResult(NO_ANSWER) and session.tool_responses == []
+    assert len([frame for frame in audio_frames(writer) if any(frame)]) <= 10  # her hello at most, never the caller
+    assert writer.closed
 
 
 # ------------------------------------------------------------------ the round trip, through the service
