@@ -112,8 +112,8 @@ class ConsultContext:
             self.result.set_result(result)
 
     def close(self) -> None:
-        """The caller's side is done with this consult (the caller hung up or was told no): the colleague's leg ends,
-        and /consult-result answers "decline"."""
+        """No Bridge() follows: the caller's side is done with this consult (the caller hung up or was told no), or the
+        colleague hung up after their yes. The colleague's leg ends, and /consult-result answers "decline"."""
         self._closed.set()
 
     @property
@@ -277,7 +277,14 @@ class ConsultSession:
             if abrupt:
                 self._outbuf.clear()
             else:
-                await self._last_words()
+                await self._last_words(inbound)
+            if result.outcome == ACCEPTED and inbound.done():
+                # They hung up after their yes, before Bridge(). Asterisk ends their leg without asking /consult-result,
+                # so only this leg knows: closing the consult takes the caller back to Keeva at once (instead of after
+                # consult_bridge), and a late /consult-result says decline.
+                log.info("Call %s: the colleague hung up after saying yes; the caller stays with the AI",
+                         self.consult.call_uuid)
+                self.consult.close()
             return result
         finally:
             final = result or ConsultResult(DECLINED if self._person else NO_ANSWER)  # e.g. the service shutting down
@@ -440,11 +447,11 @@ class ConsultSession:
             return bytes(len(frame))
         return frame
 
-    async def _last_words(self) -> None:
-        """Let Keeva finish her thanks to the colleague (consult_goodbye at most)."""
+    async def _last_words(self, inbound: asyncio.Task) -> None:
+        """Let Keeva finish her thanks to the colleague (consult_goodbye at most), unless they've hung up."""
         start = time.monotonic()
         deadline = start + self.timing.consult_goodbye
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not inbound.done():
             now = time.monotonic()
             began = self._last_model_audio >= start or now - start >= self.timing.speech_start_timeout
             if began and not self._outbuf and now - self._last_model_audio >= self.timing.drain_idle:
