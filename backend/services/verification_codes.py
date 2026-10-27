@@ -154,10 +154,12 @@ def _drop_invite(db: Session, user: User) -> None:
 
 def cancel_invite(db: Session, user: User) -> None:
     """Their password was set another way (by an admin, or a reset): an invite link already emailed must stop
-    working, and they no longer show as invited. Their membership follows (accepted), in the caller's commit."""
+    working, they no longer show as invited, and they no longer need a password. Their membership follows
+    (accepted), in the caller's commit."""
     from backend.services.memberships import mirror_legacy_user
 
     _drop_invite(db, user)
+    user.needs_password = False
     mirror_legacy_user(db, user)
 
 

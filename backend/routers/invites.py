@@ -119,6 +119,7 @@ def accept_invite(request: Request, body: InviteAccept, db: Session = Depends(ge
     with legacy_write(db, user):  # the membership is accepted with the account
         user.invite_sent_at = None
         user.invite_failed = False
+        user.needs_password = False
     audit_service.record(db, "user.invite_accepted", actor=user, request=request, target_type="user",
                          target_id=user.id, details={"email": user.email})
     db.commit()

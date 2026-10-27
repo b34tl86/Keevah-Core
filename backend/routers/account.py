@@ -91,6 +91,7 @@ def change_password(request: Request, body: ChangePasswordRequest, response: Res
     account_service.require_current_password(db, request, user, body.current_password, "auth.password_change_failed")
     require_strong_password(db, body.new_password, "new_password")
     user.hashed_password = hash_password(body.new_password)
+    user.needs_password = False  # chosen now, even by someone whose invite is still out
     verification_codes.discard(db, user, verification_codes.PASSWORD_RESET)  # a code already emailed is moot now
     sign_in.renew_this_device(db, request, response, user)
     audit_service.record(db, "auth.password_changed", actor=user, request=request, target_type="user",

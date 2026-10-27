@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from backend.config import settings
 from backend.database import utcnow
@@ -257,9 +258,19 @@ def email_change_confirmed_by_the_invited_person(s):  # POST /auth/email/confirm
     return _both(s.db, "moved@test.com")
 
 
+def password_set_by_an_admin(s):  # cancel_invite from the users router
+    _put(s, _invite(s)["id"], password="Br4nd!NewPassw0rd")
+    return _both(s.db, "p@test.com")
+
+
+def invited_person_switched_off(s):  # withdraw_invite on deactivation
+    _put(s, _invite(s)["id"], is_active=False)
+    return _both(s.db, "p@test.com")
+
+
 LEGACY_WRITES = [created, invited, promoted, demoted, switched_off, switched_on_again, deleted, resent,
                  invite_failed, accepted, email_changed_by_an_admin, password_reset_by_the_invited_person,
-                 email_change_confirmed_by_the_invited_person]
+                 email_change_confirmed_by_the_invited_person, password_set_by_an_admin, invited_person_switched_off]
 
 
 def test_first_admin_of_an_organisation_without_an_owner_becomes_owner(super_admin_client, db, tenant):
@@ -283,6 +294,8 @@ def test_after_each_legacy_write_the_account_and_membership_agree(write, admin_c
     assert (m.role in (MemberRole.owner, MemberRole.admin)) == (u.role == UserRole.admin)
     assert (m.is_active, m.invite_status) == (u.is_active, u.invite_status)
     assert m.tenant_id == u.tenant_id
+    # Made by an invite and no password chosen yet: exactly while the invite is out (pending, or failed).
+    assert u.needs_password == (u.invite_status is not None)
     if u.role == UserRole.viewer:
         assert (m.role, m.can_read_transcripts, m.can_export, m.departments) == (MemberRole.staff, True, False, None)
     else:
@@ -343,3 +356,42 @@ def test_the_users_page_never_makes_a_member_account(admin_client, super_admin_c
                                    headers=H)
     changed = admin_client.put(f"/api/users/{viewer.id}", json={"role": "member"}, headers=H)
     assert (made.status_code, changed.status_code) == (422, 422)
+
+
+def test_a_taken_email_is_named_as_such(admin_client, viewer, admin):
+    made = admin_client.post("/api/users", json={**NEW_USER, "email": admin.email}, headers=H)
+    moved = admin_client.put(f"/api/users/{viewer.id}", json={"email": admin.email}, headers=H)
+    for resp in (made, moved):
+        assert (resp.status_code, resp.json()["detail"]) == (409, "A user with this email already exists")
+
+
+@pytest.mark.parametrize("write", ["create", "update"])
+def test_any_other_conflict_is_never_called_a_taken_email(write, admin_client, viewer, monkeypatch):
+    """A bug that writes a second membership must surface as the error it is, not as "email already exists"."""
+    from backend.services import memberships
+
+    real = memberships.mirror_legacy_user
+
+    def doubled(db, user):
+        membership = real(db, user)
+        db.add(Membership(user_id=user.id, tenant_id=user.tenant_id, role=MemberRole.staff))
+        return membership
+
+    monkeypatch.setattr(memberships, "mirror_legacy_user", doubled)
+    with pytest.raises(IntegrityError, match="memberships"):
+        if write == "create":
+            admin_client.post("/api/users", json=NEW_USER, headers=H)
+        else:
+            admin_client.put(f"/api/users/{viewer.id}", json={"full_name": "Val"}, headers=H)
+
+
+def test_an_invite_marks_the_account_as_needing_a_password(admin_client, super_admin_client, mail_server, monkeypatch,
+                                                          db):
+    monkeypatch.setattr(settings, "public_base_url", BASE)
+    invited = admin_client.post("/api/users", json={"email": "p@test.com", "full_name": "Pat", "role": "viewer",
+                                                    "invite": True}, headers=H).json()
+    operator = super_admin_client.post("/api/users", json={"email": "op@test.com", "full_name": "Op",
+                                                           "role": "super_admin", "invite": True}, headers=H).json()
+    with_password = admin_client.post("/api/users", json={**NEW_USER, "email": "set@test.com"}, headers=H).json()
+    db.expire_all()
+    assert [db.get(User, u["id"]).needs_password for u in (invited, operator, with_password)] == [True, True, False]

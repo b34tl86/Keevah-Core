@@ -1,3 +1,5 @@
+from typing import NoReturn
+
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -42,6 +44,14 @@ def _get_user_in_scope(db: Session, actor: User, user_id: int) -> User:
     if not in_scope:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
     return target
+
+
+def _email_conflict(exc: IntegrityError) -> NoReturn:
+    """409 when the conflict is the one a person can cause: an email someone else already signs in with. Anything
+    else (a second membership, say) is a bug, and is raised as it is rather than passed off as a taken email."""
+    if "users.email" not in str(exc.orig):
+        raise exc
+    raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
 
 
 def _revoke_sessions(db: Session, user: User) -> None:
@@ -98,6 +108,7 @@ def create_user(
     user = User(
         email=body.email, hashed_password=hashed_password, full_name=body.full_name,
         role=body.role, tenant_id=tenant_id, phone=body.phone,
+        needs_password=body.invite,  # until they choose one from the link (or have one set another way)
     )
     try:
         # One transaction with their membership, invited from the start when they're invited. The first admin of
@@ -110,9 +121,9 @@ def create_user(
                 invites.send(db, background, user)  # a brand-new person has no earlier link, so no cooldown
                 _audit(db, "user.invited", actor, user, request, role=user.role.value)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
+        _email_conflict(exc)
     db.refresh(user)
     return user
 
@@ -203,9 +214,9 @@ def update_user(
                     verification_codes.withdraw_invite(db, target)  # switched on again, an old link mustn't return
                 _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists") from None
+        _email_conflict(exc)
     if "email" in changed:
         security_mail.notify(db, background, old_email, security_mail.email_changed(target.email))
     if changes.get("password") is not None:
