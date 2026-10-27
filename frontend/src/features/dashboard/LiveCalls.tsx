@@ -4,7 +4,9 @@ import { ToneBadge } from "@/components/common/badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useNow } from "@/hooks/use-now";
+import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, humanize, pluralize } from "@/lib/format";
+import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
 import { count } from "./figures";
@@ -156,10 +158,18 @@ function OrganisationLine({ name }: { name?: string }) {
   return name ? <p className="truncate text-xs font-medium text-muted-foreground">{name}</p> : null;
 }
 
+/** Who is calling: their name, or their number when they gave none; then their company and number. */
+function caller(call: LiveCall) {
+  const number = formatPhone(call.caller_id);
+  return {
+    name: call.caller_name || number || "Unknown caller",
+    sub: [call.caller_company, call.caller_name ? number : null].filter(Boolean).join(" · "),
+  };
+}
+
 function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisation?: string; onOpen: () => void }) {
   const status = liveStatus(call.status);
-  const name = call.caller_name || call.caller_id || "Unknown caller";
-  const sub = [call.caller_company, call.caller_name ? call.caller_id : null].filter(Boolean).join(" · ");
+  const { name, sub } = caller(call);
   return (
     <button
       type="button"
@@ -174,7 +184,7 @@ function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisat
           <ToneBadge tone={status.tone} dot>
             {status.label}
           </ToneBadge>
-          {call.intent && <span className="text-xs text-muted-foreground">{humanize(call.intent)}</span>}
+          {call.intent && <span className="text-xs text-muted-foreground">{callReasonLabel(call.intent)}</span>}
           {call.department && (
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <ArrowRightIcon className="size-3" aria-hidden="true" />
@@ -189,8 +199,7 @@ function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisat
 }
 
 function SummarizingCallRow({ call, organisation, onOpen }: { call: LiveCall; organisation?: string; onOpen: () => void }) {
-  const name = call.caller_name || call.caller_id || "Unknown caller";
-  const sub = [call.caller_company, call.caller_name ? call.caller_id : null].filter(Boolean).join(" · ");
+  const { name, sub } = caller(call);
   return (
     <button
       type="button"
@@ -204,7 +213,7 @@ function SummarizingCallRow({ call, organisation, onOpen }: { call: LiveCall; or
         <div className="flex flex-wrap items-center gap-2">
           <ToneBadge tone="info" dot={false} className="gap-1">
             <Spinner className="size-2.5" />
-            Summarizing…
+            Summarising…
           </ToneBadge>
           <span className="text-xs text-muted-foreground">Call ended · Posting to logs</span>
         </div>

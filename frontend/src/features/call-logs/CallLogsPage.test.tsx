@@ -56,7 +56,7 @@ describe("CallLogsPage", () => {
     const table = await screen.findByRole("table", { name: "2 calls" });
     const [, first, second] = within(table).getAllByRole("row");
     expect(within(first!).getByText("23 Oct 2026, 10:02")).toBeInTheDocument();
-    expect(within(first!).getByText("Wong Trading · +971501234567")).toBeInTheDocument();
+    expect(within(first!).getByText("Wong Trading · +971 50 123 4567")).toBeInTheDocument();
     expect(within(first!).getByText("Billing dispute")).toBeInTheDocument();
     expect(within(first!).getByText("Completed")).toBeInTheDocument();
     expect(within(first!).getByText("3m 12s")).toBeInTheDocument();
@@ -65,6 +65,15 @@ describe("CallLogsPage", () => {
     expect(within(second!).getByText("(warm)")).toBeInTheDocument();
     expect(within(second!).getByText("1m 05s")).toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: "Organisation" })).not.toBeInTheDocument();
+  });
+
+  it("says a call's reason in the dashboard's words", async () => {
+    mockCallLogList([makeCallLog({ intent_detected: "billing_inquiry" })]);
+    renderCallLogs();
+    const table = await screen.findByRole("table", { name: "1 call" });
+    const [, first] = within(table).getAllByRole("row");
+    expect(within(first!).getByText("Billing question")).toBeInTheDocument();
+    expect(within(table).queryByText("Billing inquiry")).not.toBeInTheDocument();
   });
 
   it("marks a test call with a Test badge", async () => {
@@ -288,7 +297,7 @@ describe("CallLogsPage", () => {
     ]);
     renderCallLogs();
     expect(await screen.findByRole("link", { name: "<script>alert(1)</script>" })).toBeInTheDocument();
-    expect(screen.getByText('<img src="x" onerror="alert(1)"> · +971501234567')).toBeInTheDocument();
+    expect(screen.getByText('<img src="x" onerror="alert(1)"> · +971 50 123 4567')).toBeInTheDocument();
     expect(document.querySelector("script, img")).toBeNull();
   });
 });

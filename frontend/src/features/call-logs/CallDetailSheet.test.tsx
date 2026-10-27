@@ -43,7 +43,7 @@ describe("CallDetailRoute", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
     expect(detailIds).toEqual(["101"]);
-    expect(dialog).toHaveAccessibleDescription("Wong Trading · +971501234567");
+    expect(dialog).toHaveAccessibleDescription("Wong Trading · +971 50 123 4567");
     expect(within(dialog).getByText("Completed")).toBeInTheDocument();
 
     const meta = within(dialog).getByText("Started").closest("dl")!;
@@ -54,7 +54,7 @@ describe("CallDetailRoute", () => {
       ["Reference", "INV-221"],
       ["Reason", "Billing dispute"],
       ["Transferred to", "—"],
-      ["Callback number", "+971501234567"],
+      ["Callback number", "+971 50 123 4567"],
     ]);
 
     expect(within(section(dialog, "AI summary")).getByText(/Caller disputed invoice INV-221/)).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe("CallDetailRoute", () => {
 
     const turns = within(within(section(dialog, "Transcript")).getByRole("list")).getAllByRole("listitem");
     expect(turns).toHaveLength(2);
-    expect(within(turns[0]!).getByText("AI receptionist · 0:00")).toBeInTheDocument();
+    expect(within(turns[0]!).getByText("Sarah · 0:00")).toBeInTheDocument();
     expect(within(turns[0]!).getByText("Good morning, Acme Corp, how can I help?")).toBeInTheDocument();
     expect(within(turns[1]!).getByText("Caller · 0:03")).toBeInTheDocument();
 
@@ -166,6 +166,54 @@ describe("CallDetailRoute", () => {
     expect(ended.nextElementSibling).toHaveTextContent(words);
   });
 
+  it("names the receptionist in the transcript, or says Receptionist when it has no name", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ receptionist_name: "Keeva" }));
+    const keeva = renderCallLogs("/call-logs/101");
+    let dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    let turns = within(within(section(dialog, "Transcript")).getByRole("list")).getAllByRole("listitem");
+    expect(within(turns[0]!).getByText("Keeva · 0:00")).toBeInTheDocument();
+    expect(within(turns[1]!).getByText("Caller · 0:03")).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("AI receptionist");
+    keeva.unmount();
+
+    mockCallLogDetail(makeCallLogDetail({ receptionist_name: null }));
+    renderCallLogs("/call-logs/101");
+    dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    turns = within(within(section(dialog, "Transcript")).getByRole("list")).getAllByRole("listitem");
+    expect(within(turns[0]!).getByText("Receptionist · 0:00")).toBeInTheDocument();
+  });
+
+  it("groups phone numbers, and a number never breaks across lines", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ caller_id: "+97145550101", callback_number: "0505550101" }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    const callback = within(dialog).getByText("050 555 0101");
+    expect(callback).toHaveClass("whitespace-nowrap");
+    expect(within(dialog).getByText("Callback number").nextElementSibling).toContainElement(callback);
+    expect(within(dialog).getByText("+971 4 555 0101")).toHaveClass("whitespace-nowrap");
+    expect(dialog).toHaveAccessibleDescription("Wong Trading · +971 4 555 0101");
+  });
+
+  it("a callback that isn't one number is shown as written, and may wrap", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ callback_number: "Ask for Sam after 5, on the office line" }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    const callback = within(dialog).getByText("Callback number").nextElementSibling!;
+    expect(callback).toHaveTextContent(/^Ask for Sam after 5, on the office line$/);
+    expect(callback.querySelector(".whitespace-nowrap")).toBeNull();
+  });
+
+  it("says a call's reason in the dashboard's words", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ intent_detected: "billing_inquiry" }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Reason").nextElementSibling).toHaveTextContent(/^Billing question$/);
+  });
+
   it("falls back when there's no summary, transcript or caller name", async () => {
     mockCallLogList();
     mockCallLogDetail(
@@ -173,7 +221,7 @@ describe("CallDetailRoute", () => {
     );
     renderCallLogs("/call-logs/101");
     const dialog = await screen.findByRole("dialog", { name: "Unknown caller" });
-    expect(dialog).toHaveAccessibleDescription("+971501234567");
+    expect(dialog).toHaveAccessibleDescription("+971 50 123 4567");
     expect(within(dialog).getByText("No summary was generated for this call.")).toBeInTheDocument();
     expect(within(dialog).getByText("No transcript was recorded.")).toBeInTheDocument();
   });

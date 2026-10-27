@@ -13,3 +13,8 @@ from backend.services.wording import possessive
 ])
 def test_possessive(name, expected):
     assert possessive(name) == expected
+
+
+@pytest.mark.parametrize("name", ["Lloyd's", "Lloyd’s", "Lloyd's ", "LLOYD'S"])
+def test_a_name_already_ending_in_apostrophe_s_is_left_alone(name):
+    assert possessive(name) == name.strip()

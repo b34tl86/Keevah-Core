@@ -1,6 +1,8 @@
 import { makeTenant } from "@/test/render";
 import {
   buildPayload,
+  DEFAULT_NOTICE_TEMPLATE,
+  NOTICE_NAME_LENGTH,
   isNoticeProblem,
   makeSchema,
   noticeLength,
@@ -115,12 +117,33 @@ describe("buildPayload", () => {
 });
 
 describe("the AI notice", () => {
+  it("shows the server's standard wording (backend/services/ai_notice.py DEFAULT), word for word", () => {
+    expect(DEFAULT_NOTICE_TEMPLATE).toBe(
+      "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed.",
+    );
+  });
+
   it("is counted as the API counts it: names filled in, a receptionist name at 40, spaces collapsed", () => {
     expect(noticeLength("{organisation}", "Acme Corp")).toBe(9);
     expect(noticeLength("{receptionist_name}", "Acme Corp")).toBe(40);
     expect(noticeLength("  Hi   {organisation}\tAI ", "Acme")).toBe("Hi Acme AI".length);
     expect(noticeLength("{company} AI", "Acme")).toBe("{company} AI".length);
     expect(noticeLength("Café 👋 AI", "x")).toBe(9); // characters, not UTF-16 units
+  });
+
+  it("counts a possessive as the API does: names ending in s take only an apostrophe, at the 240 boundary", () => {
+    expect(noticeLength("{organisation}'s", "Inkas")).toBe("Inkas'".length);
+    expect(noticeLength("{organisation}'s", "Acme")).toBe("Acme's".length);
+    expect(noticeLength("{organisation}\u2019S", "Inkas")).toBe("Inkas'".length);
+    expect(noticeLength("{organisation}'s", "Lloyd's")).toBe("Lloyd's".length);
+    // the receptionist's name is counted at 40 characters, so 'x...x's' is 42
+    expect(noticeLength("{receptionist_name}'s", "Acme")).toBe(NOTICE_NAME_LENGTH + 2);
+    for (const apostrophe of ["\u2018", "\u02bc", "\u00b4", "`"]) {
+      expect(noticeLength(`{organisation}${apostrophe}s`, "Inkas")).toBe("Inkas'".length);
+    }
+    const atLimit = `{organisation}'s ${"x".repeat(233)}`;
+    expect(noticeLength(atLimit, "Inkas")).toBe(240);
+    expect(noticeLength(`${atLimit}x`, "Inkas")).toBe(241);
   });
 
   it("knows the API's reasons for refusing a wording", () => {
