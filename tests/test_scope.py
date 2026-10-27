@@ -24,7 +24,7 @@ from backend.services.scope import (
     resolve_scope,
     usable_memberships,
 )
-from tests.conftest import add_membership, make_member, make_tenant
+from tests.conftest import add_membership, authenticate, make_member, make_tenant
 
 
 @pytest.fixture
@@ -232,11 +232,13 @@ def answer(resp) -> tuple[int, object]:
 
 
 def test_the_old_guard_checks_the_role_held_in_the_organisation_named(db, engine, two_org_person, harbourline, bluebay):
-    dana = small_app_client(engine, two_org_person)  # Owner of Harbourline (an old admin), Staff of Bluebay (a viewer)
+    """The old route bodies serve the account's own organisation (user.tenant_id), so the shim lets a member through
+    only there. Any other organisation, even one they belong to, is 404 until those routes move onto the scope."""
+    dana = small_app_client(engine, two_org_person)  # Owner of Harbourline (her account's own), Staff of Bluebay
     me = {"user_id": two_org_person.id, "recorded": two_org_person.id}
     assert answer(dana.get(f"/legacy/admins/{harbourline.id}")) == (200, me)
-    assert answer(dana.get(f"/legacy/admins/{bluebay.id}")) == (403, "Insufficient permissions")
-    assert answer(dana.get(f"/legacy/everyone?tenant_id={bluebay.id}")) == (200, me)
+    assert answer(dana.get(f"/legacy/admins/{bluebay.id}")) == (404, ORG_NOT_FOUND)
+    assert answer(dana.get(f"/legacy/everyone?tenant_id={bluebay.id}")) == (404, ORG_NOT_FOUND)
     assert answer(dana.get("/legacy/everyone")) == (422, CHOOSE_ORGANISATION)  # two organisations: name one
     assert answer(dana.get("/legacy/everyone?tenant_id=")) == (422, CHOOSE_ORGANISATION)  # blank means none
     assert answer(dana.get("/legacy/everyone?tenant_id=999")) == (404, ORG_NOT_FOUND)
@@ -267,3 +269,48 @@ def test_naming_another_organisation_is_404(outsider_client, tenant):
 
 def test_naming_no_organisation_gives_a_member_their_own(outsider_client, bluebay):
     assert outsider_client.get("/api/call-logs").status_code == 200
+
+
+def test_the_old_guard_checks_the_role_held_at_home(db, engine, tenant, bluebay):
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.staff)  # Staff at home, Admin of Bluebay
+    add_membership(db, ana, bluebay, MemberRole.admin)
+    assert answer(small_app_client(engine, ana).get(f"/legacy/admins/{tenant.id}")) == (403, "Insufficient permissions")
+
+
+# The reviewer's probes: Admin elsewhere must never reach the home organisation through the old routes.
+
+
+@pytest.fixture
+def ana_admin_elsewhere(db, app, tenant, bluebay):
+    """Staff of `tenant` (her account's own organisation), Admin of Bluebay; signed in."""
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.staff)
+    add_membership(db, ana, bluebay, MemberRole.admin)
+    return authenticate(TestClient(app), ana)
+
+
+def test_admin_elsewhere_cannot_list_the_home_organisations_people(ana_admin_elsewhere, admin, bluebay):
+    resp = ana_admin_elsewhere.get(f"/api/users?tenant_id={bluebay.id}")
+    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)
+
+
+def test_admin_elsewhere_cannot_rename_the_home_organisations_admin(ana_admin_elsewhere, db, admin, bluebay):
+    resp = ana_admin_elsewhere.put(f"/api/users/{admin.id}?tenant_id={bluebay.id}", json={"full_name": "Renamed"},
+                                   headers={"X-CSRF-Token": "test-csrf-token"})
+    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)
+    db.expire_all()
+    assert admin.full_name == "Admin"
+
+
+def test_switched_off_at_home_reads_nothing_of_home_through_another_organisation(db, app, tenant, bluebay):
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.staff, is_active=False)  # switched off at home
+    add_membership(db, ana, bluebay, MemberRole.staff)
+    resp = authenticate(TestClient(app), ana).get(f"/api/dashboard?tenant_id={bluebay.id}")
+    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)
+
+
+def test_a_member_account_with_no_organisation_of_its_own_is_refused(db, app, tenant, super_admin):
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.admin)
+    ana.tenant_id = None  # a membership, but no organisation on the account for the old routes to serve
+    db.commit()
+    resp = authenticate(TestClient(app), ana).get("/api/users")
+    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)  # never the operators (tenant_id IS NULL)
