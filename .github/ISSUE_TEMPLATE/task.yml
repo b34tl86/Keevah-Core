@@ -1,0 +1,26 @@
+name: Task
+description: Something to build, change or tidy up.
+labels: [task]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem it solves, or who asked for it.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What will be true when it's finished, as plain checks.
+      placeholder: |
+        - An admin can ...
+        - The tests cover ...
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Links, designs, limits, or what is out of scope.

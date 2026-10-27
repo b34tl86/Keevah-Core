@@ -6,8 +6,8 @@
 
 **Architecture:**
 - **Two repositories:**
-  - `b34tl86/Keevah` (private, source);
-  - `b34tl86/Keevah-AI` (public showcase, no source), built in a local folder `/Users/techadmin/Documents/Project/Keevah-AI`.
+  - `b34tl86/Keevah-Core` (private, source);
+  - `b34tl86/Keevah` (public showcase, no source), built in a local folder `/Users/techadmin/Documents/Project/Keevah-AI`.
 - **Visuals** derive from Keevah's own design rules (`DESIGN.md`).
 - **Releases:** tags `vX.Y.Z` in the private repo build the packages and create the release, which is mirrored to the showcase.
 
@@ -85,18 +85,18 @@ In `Keevah-AI/`:
 - `docs/getting-started.md`: the per-OS install guide for the preview packages, honest about live calls.
 
 ### G4: Private repository: checks, templates, release pipeline (Felix)
-In `b34tl86/Keevah`, after the launch pack is merged to master:
+In `b34tl86/Keevah-Core`, after the launch pack is merged to master:
 - `.github/workflows/ci.yml`: backend pytest; frontend vitest, tsc, lint and build; on pull requests and pushes.
 - `.github/workflows/release.yml`: on a `v*` tag:
   1. build the PyInstaller packages on ubuntu-latest, macos-latest and windows-latest;
   2. zip each (`keevah-<version>-<os>.zip`, plus checksums);
   3. create the GitHub release with notes from CHANGELOG's matching section;
-  4. mirror the release and assets to `b34tl86/Keevah-AI` using a `SHOWCASE_TOKEN` secret (the user creates a fine-grained token). Until then the lead mirrors with the `gh` CLI.
+  4. mirror the release and assets to `b34tl86/Keevah` using a `SHOWCASE_TOKEN` secret (the user creates a fine-grained token). Until then the lead mirrors with the `gh` CLI.
 - `packaging/` holds the PyInstaller spec and a small launcher (`keevah` / `keevah.exe`) that starts the backend (and telephony on Linux) and opens the dashboard.
 - PR and issue templates, `CODEOWNERS`, and `CONTRIBUTING.md` (internal).
 
 ### G5: GitHub settings and releases (lead)
-- **Create** `b34tl86/Keevah-AI` (public) with:
+- **Create** `b34tl86/Keevah` (public) with:
   - description, homepage `https://techtrust.ae`, topics;
   - Issues and Discussions on, Wiki off;
   - labels and milestones (v1.0.0, v1.1 Transfer options, v1.2 Built-in Asterisk, …);

@@ -89,6 +89,22 @@ def test_external_checks_run_on_demand(super_admin_client, monkeypatch):
     assert body["checks"][0]["status"] == "ok"
 
 
+def test_gemini_check_reports_not_configured_without_a_key(super_admin_client, monkeypatch):
+    """The packaged app may be set up without a key: the dashboard works, calls don't, and nothing calls Gemini."""
+    from google import genai
+
+    from backend.config import settings
+
+    def no_client(*_args, **_kwargs):
+        raise AssertionError("Gemini was called without a key")
+
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(genai, "Client", no_client)
+    checks = super_admin_client.post("/api/system/checks/gemini", headers=H).json()["checks"]
+    assert [c["status"] for c in checks] == ["not_configured"]
+    assert "GEMINI_API_KEY" in checks[0]["detail"]
+
+
 def test_asterisk_check_reports_not_configured_without_credentials(super_admin_client, monkeypatch):
     from backend.config import settings
 
