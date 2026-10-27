@@ -1,6 +1,7 @@
-from backend.models import Tenant
+from backend.database import utcnow
+from backend.models import MemberRole, Tenant
 from backend.services.crypto import decrypt_value
-from tests.conftest import make_tenant
+from tests.conftest import make_member, make_tenant
 
 NEW_TENANT = {
     "name": "New Corp", "subdomain": "newcorp", "pbx_host": "10.0.0.5", "ami_username": "admin",
@@ -145,3 +146,16 @@ def test_deactivating_tenant_locks_out_its_users(super_admin_client, admin_clien
     assert super_admin_client.delete(f"/api/tenants/{tenant.id}", headers=H).status_code == 204
     assert admin_client.get("/auth/me").status_code == 401
 
+
+
+def test_organisations_list_flags_needs_owner(super_admin_client, db, tenant):
+    assert [t["needs_owner"] for t in super_admin_client.get("/api/tenants").json()] == [True]
+    owner = make_member(db, tenant, "owner@test.com", MemberRole.owner, accepted=False)  # invited, not yet in
+    assert [t["needs_owner"] for t in super_admin_client.get("/api/tenants").json()] == [True]
+    owner.memberships[0].accepted_at = utcnow()
+    db.commit()
+    assert [t["needs_owner"] for t in super_admin_client.get("/api/tenants").json()] == [False]
+    assert super_admin_client.get(f"/api/tenants/{tenant.id}").json()["needs_owner"] is False
+    owner.is_active = False  # the account switched off: no active Owner
+    db.commit()
+    assert super_admin_client.get(f"/api/tenants/{tenant.id}").json()["needs_owner"] is True

@@ -155,7 +155,10 @@ def _hash(password: str) -> str:
 
 
 def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active=True):
-    from backend.models import User
+    """An old-style account, kept in step with its membership as the /api/users routes keep it: an admin is a
+    Membership(admin), a viewer a Membership(staff, transcripts on, export off); accepted, on or off with the
+    account. (Never the Owner: tests that need one use make_member or add_membership.)"""
+    from backend.models import MemberRole, User, UserRole
 
     u = User(
         email=email, hashed_password=_hash(password), full_name=email.split("@")[0].title(),
@@ -163,8 +166,43 @@ def make_user(db, email, role, tenant=None, password=DEFAULT_PASSWORD, is_active
     )
     db.add(u)
     db.commit()
+    legacy = {UserRole.admin: MemberRole.admin, UserRole.viewer: MemberRole.staff}
+    if tenant is not None and role in legacy:
+        add_membership(db, u, tenant, legacy[role], is_active=is_active)
     db.refresh(u)
     return u
+
+
+def make_member(db, tenant, email, role, *, password=DEFAULT_PASSWORD, is_active=True, accepted=True, **access):
+    """A member account (User.role member) with one membership, in `tenant`. is_active switches the membership,
+    not the account."""
+    from backend.models import User, UserRole
+
+    u = User(email=email, hashed_password=_hash(password), full_name=email.split("@")[0].title(),
+             role=UserRole.member, tenant_id=tenant.id)
+    db.add(u)
+    db.commit()
+    add_membership(db, u, tenant, role, is_active=is_active, accepted=accepted, **access)
+    db.refresh(u)
+    return u
+
+
+def add_membership(db, user, tenant, role, *, is_active=True, accepted=True, **access):
+    """`user` joins `tenant` as `role`. The switches default as for a new person: Owners, Admins and Managers read
+    transcripts and export; Staff read transcripts and don't export; every department. Pass can_read_transcripts,
+    can_export or departments to change them. Not accepted: an invite still pending."""
+    from backend.database import utcnow
+    from backend.models import MemberRole, Membership
+
+    switches = {"can_read_transcripts": True, "can_export": role != MemberRole.staff, "departments": None, **access}
+    now = utcnow()
+    m = Membership(user_id=user.id, tenant_id=tenant.id, role=role, is_active=is_active,
+                   accepted_at=now if accepted else None, invite_sent_at=None if accepted else now, **switches)
+    db.add(m)
+    db.commit()
+    db.refresh(m)
+    db.expire(user, ["memberships"])
+    return m
 
 
 @pytest.fixture
