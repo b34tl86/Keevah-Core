@@ -88,7 +88,6 @@ class Settings(BaseSettings):
     fastagi_port: int = 4573
     audiosocket_host: str = "127.0.0.1"
     audiosocket_port: int = 9092
-    whisper_sound_dir: str = "/var/lib/asterisk/sounds/ai-whisper"
 
     # Global SMTP defaults (used if tenant does not configure custom SMTP server)
     smtp_host: str | None = None

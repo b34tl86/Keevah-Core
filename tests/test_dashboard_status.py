@@ -32,8 +32,7 @@ def _names(panel):
 
 def test_the_super_admin_sees_every_check_with_details(super_admin_client):
     body = super_admin_client.get("/api/dashboard/status").json()
-    assert {"database", "disk", "telephony", "asterisk_ami", "ai_problems", "email", "failed_ingest",
-            "whisper_dir"} <= _names(body)
+    assert {"database", "disk", "telephony", "asterisk_ami", "ai_problems", "email", "failed_ingest"} <= _names(body)
     assert all(item["detail"] for item in body["items"])
     assert body["checked_at"]
 
