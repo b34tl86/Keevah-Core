@@ -688,3 +688,16 @@ async def test_missing_recording_falls_back_and_warns(tmp_path, caplog):
     assert "Your first words must be exactly the notice" in told and NOTICE_CONFIG["ai_notice_text"] in told
     played = build_service().bridge_factory({**config, "notice_played": True}).system_instruction
     assert "just heard a recorded notice" in played and NOTICE_CONFIG["ai_notice_text"] not in played
+
+
+def test_possessive_is_filled_in_one_pass_so_a_braced_name_stays_plain_text():
+    saved = "{organisation}'s AI assistant, {receptionist_name} speaking. This call is recorded."
+    assert ai_notice.fill(saved, "Acme {receptionist_name}", "Sarah") == (
+        "Acme {receptionist_name}'s AI assistant, Sarah speaking. This call is recorded.")
+    assert ai_notice.fill("{organisation}'s AI. Recorded.", "{organisation}", None) == "{organisation}'s AI. Recorded."
+
+
+def test_uppercase_possessive_s_in_a_saved_wording():
+    saved = "{organisation}'S AI assistant. This call is recorded."
+    assert ai_notice.fill(saved, "Inkas", None).startswith("Inkas' AI assistant")
+    assert ai_notice.fill(saved, "Acme", None).startswith("Acme's AI assistant")
