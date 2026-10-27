@@ -1,4 +1,5 @@
-// Settings → Organisation → Usage: an organisation's calls and call minutes, month by month, for the last 12 months.
+// Settings → Organisation → Usage: an organisation's calls and call minutes, month by month, from the month the
+// organisation joined (or its first calls), at most 12 months.
 // Admins see their own; a super admin picks one with ?tenant_id=. Never a cost: what the AI costs is the operator's
 // business, on Usage & AI cost. Viewers never reach this page (router + API).
 import { useQuery } from "@tanstack/react-query";

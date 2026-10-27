@@ -213,7 +213,7 @@ function SummarizingCallRow({ call, organisation, onOpen }: { call: LiveCall; or
         <div className="flex flex-wrap items-center gap-2">
           <ToneBadge tone="info" dot={false} className="gap-1">
             <Spinner className="size-2.5" />
-            Summarizing…
+            Summarising…
           </ToneBadge>
           <span className="text-xs text-muted-foreground">Call ended · Posting to logs</span>
         </div>
