@@ -8,6 +8,7 @@ Every test points the developer paths (the repo, ~/.claude, the page file) at it
 session logs and repository are never read.
 """
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -46,8 +47,13 @@ def office(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_office, "PROJECTS_DIR", home / "projects")
     monkeypatch.setattr(agent_office, "BRAIN_DIR", tmp_path / "brain")
     git = FakeGit()
-    monkeypatch.setattr(agent_office, "_git", git, raising=False)
-    return SimpleNamespace(repo=repo, home=home, tmp=tmp_path, git=git)
+    monkeypatch.setattr(agent_office, "_git", git)
+    # Each test starts with nothing cached, and a clock of its own.
+    clock = [1000.0]
+    monkeypatch.setattr(agent_office, "_clock", lambda: clock[0], raising=False)
+    monkeypatch.setattr(agent_office, "_live_cache", {}, raising=False)
+    monkeypatch.setattr(agent_office, "_page_cache", {}, raising=False)
+    return SimpleNamespace(repo=repo, home=home, tmp=tmp_path, git=git, clock=clock)
 
 
 class FakeGit:
@@ -300,6 +306,48 @@ def test_everything_else_keeps_the_dashboard_policy(client, super_admin_client):
     for path in ("/", "/login", "/auth/me", "/officex", "/office/x", LIVE, "/api/agent-office/assets/x.jpg"):
         assert client.get(path).headers["Content-Security-Policy"] == DASHBOARD_CSP, path
     assert super_admin_client.get(LIVE).headers["Content-Security-Policy"] == DASHBOARD_CSP
+
+
+# ------------------------------------------------------------------ Low: cost and rate
+
+def test_the_feed_is_worked_out_at_most_once_per_window(super_admin_client, office):
+    """The page polls every 2.5 s: git and the logs are read at most once in any 2 s, however many ask."""
+    write_session(office, main=[_tool_use("Bash", command="ls", description="First")])
+    first = _live(super_admin_client).json()
+    git_calls = len(office.git.calls)
+    assert git_calls > 0
+
+    write_session(office, main=[_tool_use("Bash", command="ls", description="First"),
+                                _tool_use("Bash", command="ls", description="Second")])
+    office.clock[0] += 1.9
+    assert _live(super_admin_client).json() == first  # still the cached answer
+    assert len(office.git.calls) == git_calls  # git wasn't asked again
+
+    office.clock[0] += 0.2  # 2.1 s after the first
+    later = _live(super_admin_client).json()
+    assert [e["detail"] for e in later["recentEvents"]] == ["First", "Second"]
+    assert len(office.git.calls) == 2 * git_calls
+
+
+def test_the_feed_is_rate_limited(super_admin_client):
+    limit = int(getattr(agent_office, "LIVE_LIMIT", "60/minute").split("/")[0])
+    assert limit >= 48  # two tabs polling every 2.5 s still fit
+    codes = [super_admin_client.get(LIVE).status_code for _ in range(limit + 1)]
+    assert codes[:limit] == [200] * limit
+    assert codes[-1] == 429
+
+
+def test_the_page_file_is_read_again_only_when_it_changes(client, office):
+    page = office.repo / "agent-office.html"
+    assert client.get("/office").text == PAGE_HTML
+    before = page.stat()
+    changed = PAGE_HTML.replace("Office", "Desk01")
+    page.write_text(changed)  # same size; the modification time is put back, so it looks unchanged
+    os.utime(page, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert client.get("/office").text == PAGE_HTML  # served from memory: the file wasn't read again
+    os.utime(page, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+    assert client.get("/office").text == changed
+    assert client.get("/agent-office").text == changed
 
 
 # ------------------------------------------------------------------ Low: hard-coded developer paths
