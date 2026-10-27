@@ -1,0 +1,258 @@
+# The packages for Windows, macOS and Linux, and the release that carries them.
+#
+# - A pushed tag vX.Y.Z builds, publishes the release here, and mirrors it to the public showcase.
+# - workflow_dispatch with a tag does the same for a tag that already exists (a re-run, or a missed mirror).
+# - A push to ci/** builds only: the packages are kept as workflow artifacts for a day, nothing is published.
+#
+# Each package is a PyInstaller one-folder app (packaging/keevah.spec), smoke-tested on its own system before it is
+# zipped as keevah-<version>-<os>.zip with a top folder keevah/. See CONTRIBUTING.md for the release steps.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["ci/**"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build and publish, such as v1.0.1
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SHOWCASE_REPO: b34tl86/Keevah-AI
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      tag: ${{ steps.pick.outputs.tag }}
+      ref: ${{ steps.pick.outputs.ref }}
+      publish: ${{ steps.pick.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - name: Version from the tag, checked against pyproject.toml
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          project=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$EVENT" = workflow_dispatch ]; then tag=$INPUT_TAG
+          elif [ "$REF_TYPE" = tag ]; then tag=$REF_NAME
+          else tag=""
+          fi
+          if [ -n "$tag" ]; then
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$tag isn't a version tag such as v1.0.1"; exit 1
+            fi
+            version=${tag#v}
+            if [ "$version" != "$project" ]; then
+              echo "::error::The tag $tag says $version, but pyproject.toml says $project. Bump pyproject.toml, then tag again."
+              exit 1
+            fi
+            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            version=$project
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Keevah $version${tag:+ ($tag)}: ${tag:+build and publish}${tag:-build only}" >> "$GITHUB_STEP_SUMMARY"
+
+  dashboard:
+    # Built once and shared: the dashboard is the same static files on every system, and macOS minutes cost ten
+    # times as much.
+    name: Dashboard build
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Licence notices of the dashboard's packages
+        run: python3 packaging/third_party_notices.py npm frontend/package-lock.json frontend/node_modules --out frontend/THIRD-PARTY-NPM.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dashboard
+          path: |
+            frontend/dist/
+            frontend/THIRD-PARTY-NPM.txt
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.name }})
+    needs: [version, dashboard]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux, exe: keevah, smoke: --telephony }  # older glibc reaches more systems
+          - { os: macos-latest, name: macos, exe: keevah, smoke: "" }  # Apple silicon
+          - { os: windows-latest, name: windows, exe: keevah.exe, smoke: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      ZIP: keevah-${{ needs.version.outputs.version }}-${{ matrix.name }}.zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: dashboard
+          path: frontend
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            packaging/requirements-build.txt
+      - name: Build environment
+        # Its own virtual environment, so the licence notices list what the build used and nothing else.
+        run: |
+          python -m venv .build-venv
+          if [ "$RUNNER_OS" = Windows ]; then py=$PWD/.build-venv/Scripts/python.exe; else py=$PWD/.build-venv/bin/python; fi
+          echo "PY=$py" >> "$GITHUB_ENV"
+          "$py" -m pip install --quiet --disable-pip-version-check -r requirements.txt -r packaging/requirements-build.txt
+      - name: PyInstaller
+        run: '"$PY" -m PyInstaller --noconfirm --clean --log-level WARN --distpath build/dist --workpath build/work packaging/keevah.spec'
+      - name: Smoke test
+        run: '"$PY" packaging/smoke_test.py "build/dist/keevah/${{ matrix.exe }}" ${{ matrix.smoke }}'
+      - name: Licence notices
+        run: '"$PY" packaging/third_party_notices.py python --npm frontend/THIRD-PARTY-NPM.txt --out build/dist/keevah/THIRD-PARTY-NOTICES.txt'
+      - name: Zip
+        run: |
+          cd build/dist
+          if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip -mx=9 "../$ZIP" keevah > /dev/null; else zip -qry9 "../$ZIP" keevah; fi
+          # For the record: what the package runs on.
+          case "$RUNNER_OS" in
+            macOS) { echo "Architectures: $(lipo -archs keevah/keevah)"; vtool -show-build keevah/keevah | grep -E 'platform|minos'; } || true ;;
+            Linux) { file keevah/keevah; echo "Built against $(ldd --version | head -n 1)"; } || true ;;
+            Windows) file keevah/keevah.exe || true ;;
+          esac
+          cd ..
+          "$PY" -c "import hashlib, os, sys; z = sys.argv[1]; print(hashlib.sha256(open(z, 'rb').read()).hexdigest(), z, f'{os.path.getsize(z) / 1e6:.1f} MB')" "$ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ZIP }}
+          path: build/${{ env.ZIP }}
+          compression-level: 0  # already a zip
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [version, package]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: keevah-${{ needs.version.outputs.version }}-*.zip
+          merge-multiple: true
+          path: assets
+      - name: Checksums
+        working-directory: assets
+        run: |
+          [ "$(ls keevah-*.zip | wc -l)" -eq 3 ] || { echo "::error::Expected three packages"; ls -l; exit 1; }
+          sha256sum keevah-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Release in this repository
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "The release $TAG exists: adding the packages and keeping its notes."
+            gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            python3 packaging/release_notes.py section CHANGELOG.md "$VERSION" --out notes.md
+            gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Keevah $VERSION" --notes-file notes.md
+          fi
+          echo "Published: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+
+  mirror:
+    name: Mirror to the showcase
+    needs: [version, publish]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHOWCASE_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - name: Showcase token
+        id: token
+        run: |
+          if [ -z "$SHOWCASE_TOKEN" ]; then
+            echo "::notice title=Not mirrored::SHOWCASE_TOKEN isn't set, so $TAG wasn't mirrored to $SHOWCASE_REPO. Add the secret, then run this workflow for $TAG, or mirror it with the gh CLI."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.ready == 'true'
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - name: The release and its packages, from this repository
+        if: steps.token.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern 'keevah-*.zip' --pattern SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name > title.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > private-notes.md
+          python3 packaging/release_notes.py showcase private-notes.md --out showcase-notes.md
+          ls -l assets
+      - name: Release in the showcase
+        if: steps.token.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+        run: |
+          if gh release view "$TAG" --repo "$SHOWCASE_REPO" > /dev/null 2>&1; then
+            echo "The showcase release $TAG exists: adding the packages and keeping its notes."
+            gh release upload "$TAG" assets/* --clobber --repo "$SHOWCASE_REPO"
+            gh release edit "$TAG" --latest --repo "$SHOWCASE_REPO"
+          else
+            gh release create "$TAG" assets/* --repo "$SHOWCASE_REPO" --target main --latest \
+              --title "$(cat title.txt)" --notes-file showcase-notes.md
+          fi
+          echo "Mirrored: $(gh release view "$TAG" --repo "$SHOWCASE_REPO" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
