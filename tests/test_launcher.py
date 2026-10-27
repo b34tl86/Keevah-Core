@@ -175,6 +175,22 @@ def test_a_database_without_its_env_file_is_refused(tmp_path):
     assert "keevah.db" in problem and "keevah.env" in problem
 
 
+def test_the_services_read_keevah_env_and_not_what_the_shell_has_set(tmp_path, monkeypatch):
+    """A GEMINI_API_KEY exported for other tools mustn't shadow the one keevah setup saved."""
+    launcher.write_env_file(tmp_path / "keevah.env", launcher.first_run_settings(tmp_path, "AIza-saved"))
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-from-the-shell")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///elsewhere.db")
+    monkeypatch.setenv("FASTAGI_PORT", "14573")  # not in keevah.env: still passed on
+    monkeypatch.setenv("KEEVAH_ADMIN_PASSWORD", "Str0ng!Passphrase")
+
+    env = launcher.service_environment(tmp_path, 8123)
+    assert "GEMINI_API_KEY" not in env and "DATABASE_URL" not in env
+    assert env["FASTAGI_PORT"] == "14573"
+    assert env["KEEVAH_ENV_FILE"] == str(tmp_path / "keevah.env")
+    assert env["BACKEND_URL"] == "http://127.0.0.1:8123"
+    assert "KEEVAH_ADMIN_PASSWORD" not in env  # the first run's answers stay in the launcher
+
+
 # ------------------------------------------------------------------ first run without questions
 
 

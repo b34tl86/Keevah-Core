@@ -64,6 +64,13 @@ def port_answers(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
+def readable(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except PermissionError:  # Windows: a file another process holds a lock on (the scheduler's lock file)
+        return b""
+
+
 def files_in(folder: Path) -> set[str]:
     return {str(path.relative_to(folder)) for path in folder.rglob("*")}
 
@@ -185,7 +192,7 @@ def main() -> int:
     bundle = executable.parent
     expected = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     port = args.port or free_port()
-    scratch = Path(tempfile.mkdtemp(prefix="keevah-smoke-"))
+    scratch = Path(tempfile.mkdtemp(prefix="keevah-smoke-")).resolve()  # as keevah shows it (no 8.3 or /var link)
     data = scratch / "Keevah Data"
     password = "Smoke-" + secrets.token_urlsafe(12) + "!9a"
     env = {k: v for k, v in os.environ.items() if k != "KEEVAH_ENV_FILE"}
@@ -239,7 +246,7 @@ def main() -> int:
         if not WINDOWS:
             check(env_file.stat().st_mode & 0o777 == 0o600, "keevah.env is owner-only (600)")
             check(data.stat().st_mode & 0o777 == 0o700, "the data folder is owner-only (700)")
-        holding = [p.name for p in data.rglob("*") if p.is_file() and password.encode() in p.read_bytes()]
+        holding = [p.name for p in data.rglob("*") if p.is_file() and password.encode() in readable(p)]
         check(not holding, f"the admin's password is in no file in the data folder {holding or ''}".strip())
 
         run.interrupt()
