@@ -406,19 +406,19 @@
     // Campus-Wide Subagent Stations (With Priority Long Table for All Part-Timers):
     const EXTRA_SEATS = [
       // 1. Communal Long Table Seats (Part-Timers sit together here!)
-      // North row (Seats 1-3): facing south into table. Laptop at y=16.3, chair directly behind at (x - 0.55, y - 0.55)
-      { x: 9.8,  y: 16.3, seatX: 9.25, seatY: 15.75, name: "Long Table Seat 1", zone: "partTimerStudio", isLongTable: true, seatIndex: 0, facing: 'south' },
-      { x: 11.5, y: 16.3, seatX: 10.95, seatY: 15.75, name: "Long Table Seat 2", zone: "partTimerStudio", isLongTable: true, seatIndex: 1, facing: 'south' },
-      { x: 13.2, y: 16.3, seatX: 12.65, seatY: 15.75, name: "Long Table Seat 3", zone: "partTimerStudio", isLongTable: true, seatIndex: 2, facing: 'south' },
+      // North row (Seats 1-3): facing south into table. Laptop at (x, 16.3). Chair behind table at gy=15.36
+      { x: 9.8,  y: 16.3, seatX: 8.86,  seatY: 15.36, name: "Long Table Seat 1", zone: "partTimerStudio", isLongTable: true, seatIndex: 0, facing: 'south' },
+      { x: 11.5, y: 16.3, seatX: 10.56, seatY: 15.36, name: "Long Table Seat 2", zone: "partTimerStudio", isLongTable: true, seatIndex: 1, facing: 'south' },
+      { x: 13.2, y: 16.3, seatX: 12.26, seatY: 15.36, name: "Long Table Seat 3", zone: "partTimerStudio", isLongTable: true, seatIndex: 2, facing: 'south' },
 
-      // South row (Seats 4-6): facing north into table. Laptop at y=16.9, chair directly in front at (x + 0.55, y + 0.55)
-      { x: 9.8,  y: 16.9, seatX: 10.35, seatY: 17.45, name: "Long Table Seat 4", zone: "partTimerStudio", isLongTable: true, seatIndex: 3, facing: 'north' },
-      { x: 11.5, y: 16.9, seatX: 12.05, seatY: 17.45, name: "Long Table Seat 5", zone: "partTimerStudio", isLongTable: true, seatIndex: 4, facing: 'north' },
-      { x: 13.2, y: 16.9, seatX: 13.75, seatY: 17.45, name: "Long Table Seat 6", zone: "partTimerStudio", isLongTable: true, seatIndex: 5, facing: 'north' },
+      // South row (Seats 4-6): facing north into table. Laptop at (x, 16.9). Chair in front of table at gy=17.01
+      { x: 9.8,  y: 16.9, seatX: 9.91,  seatY: 17.01, name: "Long Table Seat 4", zone: "partTimerStudio", isLongTable: true, seatIndex: 3, facing: 'north' },
+      { x: 11.5, y: 16.9, seatX: 11.61, seatY: 17.01, name: "Long Table Seat 5", zone: "partTimerStudio", isLongTable: true, seatIndex: 4, facing: 'north' },
+      { x: 13.2, y: 16.9, seatX: 13.31, seatY: 17.01, name: "Long Table Seat 6", zone: "partTimerStudio", isLongTable: true, seatIndex: 5, facing: 'north' },
 
       // Head seats (Seats 7-8): West and East ends of the communal table
-      { x: 9.0,  y: 16.6, seatX: 8.45,  seatY: 17.15, name: "Long Table Head Seat A", zone: "partTimerStudio", isLongTable: true, seatIndex: 6, facing: 'east' },
-      { x: 14.0, y: 16.6, seatX: 14.55, seatY: 16.05, name: "Long Table Head Seat B", zone: "partTimerStudio", isLongTable: true, seatIndex: 7, facing: 'west' },
+      { x: 9.0,  y: 16.6, seatX: 8.01,  seatY: 16.51, name: "Long Table Head Seat A", zone: "partTimerStudio", isLongTable: true, seatIndex: 6, facing: 'east' },
+      { x: 14.0, y: 16.6, seatX: 13.91, seatY: 15.61, name: "Long Table Head Seat B", zone: "partTimerStudio", isLongTable: true, seatIndex: 7, facing: 'west' },
 
       // 2. Meeting Room Conference Seats
       { x: 18.0, y: 15.5, seatX: 17.8, seatY: 15.3, name: "Meeting Room Chair 1", zone: "meetingRoom", facing: 'south' },
@@ -2252,11 +2252,19 @@
       // 8B. Conference & Meeting Room Presentation Video Wall (x: 19.5, y: 14.1)
       drawMeetingPresentationWall();
 
-      // 9. Dedicated Communal Long Table Workbench for Part-Timers (Part-Timer Studio)
+      // 9A. North-row chairs behind Long Table (drawn before table so table slab occludes legs)
+      EXTRA_SEATS.forEach(seat => {
+        if (seat.isLongTable && seat.facing === 'south') {
+          drawErgonomicMeshChair(seat.seatX || seat.x, seat.seatY || seat.y, 'south', false, false);
+        }
+      });
+
+      // 9B. Dedicated Communal Long Table Workbench for Part-Timers (Part-Timer Studio)
       drawPartTimerLongTable();
 
-      // 10. Executive Swivel Chairs for Boardroom & Overflow Stations
+      // 10. South-row, Head, Meeting Room & Pantry Chairs (drawn in front of table)
       EXTRA_SEATS.forEach(seat => {
+        if (seat.isLongTable && seat.facing === 'south') return; // already drawn behind table
         const isMeeting = seat.zone === 'meetingRoom';
         drawErgonomicMeshChair(seat.seatX || seat.x, seat.seatY || seat.y, seat.facing || 'south', isMeeting, false);
       });
