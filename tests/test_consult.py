@@ -7,10 +7,12 @@ import asyncio
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.services.ami_service import AmiClient
@@ -517,6 +519,69 @@ async def test_consult_start_failure_is_decline(factory):
     assert rig.asterisk.results == ["decline"] and audio_frames(rig.asterisk.colleague_writer) == []
     payload = await rig.hang_up()
     assert payload["transfer_attempts"] == attempt("declined", notes_due=True)
+
+
+def opens_after(session, failures=(), delay=0.0):
+    """A Live connection whose first tries fail with `failures` in turn (an exception, or "hang": never answers), then
+    opens `session` after `delay` seconds."""
+    left, tries = list(failures), []
+
+    @asynccontextmanager
+    async def connect(model, config):
+        tries.append(model)
+        failure = left.pop(0) if left else None
+        if failure == "hang":
+            await asyncio.Event().wait()
+        if failure is not None:
+            raise failure
+        await asyncio.sleep(delay)
+        yield session
+
+    connect.tries = tries
+    return connect
+
+
+def busy(code):
+    return genai_errors.ClientError(429, {"error": {"message": "slow down"}}) if code == 429 else \
+        genai_errors.ServerError(code, {"error": {"message": "unavailable"}})
+
+
+ACCEPTS = [[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calling. Can you take the call?")],
+           [heard("Sure."), decision(person=True, accept=True)], [KEEVA, said("Thanks, putting them through.")]]
+
+
+@pytest.mark.parametrize("failures,outcome,tries", [
+    ([busy(429)], ACCEPTED, 2), ([busy(503)], ACCEPTED, 2),  # busy once: tried again, and the consult goes ahead
+    ([busy(503), busy(503)], DECLINED, 2),  # tried again once only
+    ([genai_errors.ClientError(403, {"error": {"message": "no"}})], DECLINED, 1),  # a bad key isn't tried again
+], ids=["429-then-ok", "503-then-ok", "busy-twice", "permanent"])
+async def test_a_busy_gemini_is_tried_once_more_for_the_colleagues_leg(failures, outcome, tries):
+    consult = consult_for()
+    connect = opens_after(LiveSession(ACCEPTS), failures)
+    reader, writer = asyncio.StreamReader(), FakeWriter()
+    session = ConsultSession(consult, make_consult_bridge(connect, "test-live-model", consult), reader, writer,
+                             timing=replace(T, connect_backoff=0.01))
+    result = await asyncio.wait_for(session.run(), 5)
+    assert result.outcome == outcome and len(connect.tries) == tries
+    assert writer.closed
+
+
+@pytest.mark.parametrize("failures,delay,outcome", [((), 0.4, NO_ANSWER), (("hang",), 0.0, DECLINED)],
+                         ids=["slow-to-connect", "never-connects"])
+async def test_the_colleagues_six_seconds_start_when_their_audio_connects(failures, delay, outcome):
+    """Nobody speaks: the leg ends consult_first_speech after the colleague's audio connected, however long the Live
+    session took to open (one that doesn't open by then couldn't start: declined)."""
+    timing = replace(T, consult_first_speech=0.5, connect_timeout=3.0, connect_attempt_timeout=3.0,
+                     connect_backoff=0.01)
+    consult = consult_for()
+    connect = opens_after(LiveSession([]), failures, delay)  # open, and silent
+    reader, writer = asyncio.StreamReader(), FakeWriter()
+    session = ConsultSession(consult, make_consult_bridge(connect, "test-live-model", consult), reader, writer,
+                             timing=timing)
+    started = time.monotonic()
+    result = await asyncio.wait_for(session.run(), 5)
+    assert result == ConsultResult(outcome) and audio_frames(writer) == []
+    assert 0.5 <= time.monotonic() - started < 0.75
 
 
 @pytest.mark.parametrize("refuses", [True, False], ids=["originate-refused", "answered-but-never-consulted"])
