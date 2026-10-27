@@ -136,6 +136,8 @@
           <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="hunter">Hunter</button>
           <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="archie">Archie</button>
           <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="victor">Victor</button>
+          <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="reception">Reception</button>
+          <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="waitingRoom">Lounge</button>
           <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="bullpen">Bullpen</button>
           <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="server">Vault</button>
           <button class="nav-focus px-2 py-1 rounded-lg bg-white/5 border border-white/[0.08] hover:bg-white/10 text-slate-300 text-[11px] font-medium transition" data-target="parttimers">Part-Timers</button>
@@ -221,8 +223,9 @@
         <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-sky-400"></span> Data Vault</span>
         <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-rose-400"></span> UI Studio</span>
         <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-400"></span> Engineering</span>
-        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-cyan-400"></span> QA Lab</span>
-        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Cyber SOC</span>
+        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-cyan-400"></span> QA & SOC</span>
+        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-teal-400"></span> Lounge</span>
+        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Reception</span>
         <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-purple-400"></span> Part-Timers</span>
         <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-pink-400"></span> Meeting Room</span>
       </div>
@@ -362,28 +365,30 @@
     const TILE_W = 64;
     const TILE_H = 38;
 
-    // Room boundaries (9 Dedicated Functional Zones across 24x20 Campus):
+    // Room boundaries (10 Dedicated Functional Corporate Zones across 24x20 Grid):
     const ROOMS = {
-      pantry:          { name: "The Pantry & Refreshments", x1: 1, y1: 1, x2: 6, y2: 6 },
-      executive:       { name: "Executive Suite (Claude)", x1: 7, y1: 1, x2: 14, y2: 6 },
-      serverVault:     { name: "Data Vault & Server Core", x1: 15, y1: 1, x2: 23, y2: 6 },
-      uiStudio:        { name: "UI Design Studio (Ava)", x1: 1, y1: 7, x2: 6, y2: 13 },
-      bullpen:         { name: "Engineering Lab (Felix & Archie)", x1: 7, y1: 7, x2: 14, y2: 13 },
-      qaLab:           { name: "QA & Telecom Lab (Victor & Tally)", x1: 15, y1: 7, x2: 23, y2: 13 },
-      socLab:          { name: "Cyber SOC Defense (Hunter)", x1: 1, y1: 14, x2: 7, y2: 19 },
+      pantry:          { name: "The Pantry & Cafe", x1: 1, y1: 1, x2: 7, y2: 6 },
+      executive:       { name: "Executive Suite (Claude)", x1: 8, y1: 1, x2: 15, y2: 6 },
+      serverVault:     { name: "Data Vault & Server Core", x1: 16, y1: 1, x2: 23, y2: 6 },
+      uiStudio:        { name: "UI Design Studio (Ava)", x1: 1, y1: 7, x2: 7, y2: 13 },
+      bullpen:         { name: "Engineering Bullpen (Felix & Archie)", x1: 8, y1: 7, x2: 15, y2: 13 },
+      qaLab:           { name: "QA & Cyber SOC Lab (Victor & Hunter)", x1: 16, y1: 7, x2: 23, y2: 13 },
+      waitingRoom:     { name: "Waiting Room & Open Lounge", x1: 1, y1: 14, x2: 4, y2: 19 },
+      reception:       { name: "Front Reception (Tally)", x1: 5, y1: 14, x2: 7, y2: 19 },
       partTimerStudio: { name: "Part-Timer Studio (Long Table)", x1: 8, y1: 14, x2: 15, y2: 19 },
       meetingRoom:     { name: "Conference & Meeting Room", x1: 16, y1: 14, x2: 23, y2: 19 },
+      socLab:          { name: "QA & Cyber SOC Lab (Hunter)", x1: 16, y1: 7, x2: 23, y2: 13 }, // backward-compatibility alias
     };
 
     // Dedicated Specialist Desks (Permanent Core Squad):
     const DESK_SLOTS = [
-      { x: 10.5, y: 3.5, name: "Executive Lead Desk", zone: "executive", agentName: "Claude" },
-      { x: 18.0, y: 8.5, name: "Telecom Ops Desk", zone: "qaLab", agentName: "Tally" },
-      { x: 18.0, y: 11.5, name: "QA Lab Desk", zone: "qaLab", agentName: "Victor" },
-      { x: 3.5, y: 10.0, name: "UI Design Lead Desk", zone: "uiStudio", agentName: "Ava" },
-      { x: 9.5, y: 9.5, name: "Backend Core Desk", zone: "bullpen", agentName: "Felix" },
-      { x: 12.5, y: 11.0, name: "Documentation & Chronicler Desk", zone: "bullpen", agentName: "Archie" },
-      { x: 4.2, y: 16.5, name: "Cyber SOC Command Desk", zone: "socLab", agentName: "Hunter" },
+      { x: 11.5, y: 3.5,  seatX: 11.5, seatY: 3.0,  name: "Executive Lead Desk", zone: "executive", agentName: "Claude" },
+      { x: 5.6,  y: 16.0, seatX: 5.6,  seatY: 15.3, name: "Front Reception Desk", zone: "reception", agentName: "Tally" },
+      { x: 18.0, y: 10.0, seatX: 18.0, seatY: 9.5,  name: "QA Lab Desk", zone: "qaLab", agentName: "Victor" },
+      { x: 4.0,  y: 10.0, seatX: 4.0,  seatY: 9.5,  name: "UI Design Lead Desk", zone: "uiStudio", agentName: "Ava" },
+      { x: 10.0, y: 10.0, seatX: 10.0, seatY: 9.5,  name: "Backend Core Desk", zone: "bullpen", agentName: "Felix" },
+      { x: 13.2, y: 10.5, seatX: 13.2, seatY: 10.0, name: "Documentation & Chronicler Desk", zone: "bullpen", agentName: "Archie" },
+      { x: 21.0, y: 10.0, seatX: 21.0, seatY: 9.5,  name: "Cyber SOC Command Desk", zone: "qaLab", agentName: "Hunter" },
     ];
 
     function getDeskSeat(desk) {
@@ -402,6 +407,33 @@
       "Archie": DESK_SLOTS[5],
       "Hunter": DESK_SLOTS[6],
     };
+
+    // Architectural Translucent Glass Partition Wall System (Modern Corporate Division):
+    const GLASS_WALLS = [
+      // 1. Horizontal Glass Walls along y = 6.5 (Dividing North row from Middle row)
+      { id: 'wall_pantry_studio', x1: 0.5, y1: 6.5, x2: 7.5, y2: 6.5, doorPos: 4.0, doorW: 1.6, label: 'PANTRY / STUDIO' },
+      { id: 'wall_exec_bullpen',  x1: 7.5, y1: 6.5, x2: 15.5, y2: 6.5, doorPos: 11.5, doorW: 1.6, label: 'EXECUTIVE / BULLPEN' },
+      { id: 'wall_vault_qa',      x1: 15.5, y1: 6.5, x2: 23.5, y2: 6.5, doorPos: 19.5, doorW: 1.5, isSecure: true, label: 'DATA VAULT / QA' },
+
+      // 2. Horizontal Glass Walls along y = 13.5 (Dividing Middle row from South row)
+      { id: 'wall_studio_lounge',    x1: 0.5, y1: 13.5, x2: 4.5, y2: 13.5, doorPos: 2.5, doorW: 1.8, label: 'STUDIO / LOUNGE' },
+      { id: 'wall_studio_reception', x1: 4.5, y1: 13.5, x2: 7.5, y2: 13.5, doorPos: 6.0, doorW: 1.5, label: 'STUDIO / RECEPTION' },
+      { id: 'wall_bullpen_cowork',   x1: 7.5, y1: 13.5, x2: 15.5, y2: 13.5, doorPos: 11.5, doorW: 2.2, label: 'DEV / CO-WORKING' },
+      { id: 'wall_qa_meeting',       x1: 15.5, y1: 13.5, x2: 23.5, y2: 13.5, doorPos: 19.5, doorW: 1.6, label: 'QA / BOARDROOM' },
+
+      // 3. Vertical Glass Walls along x = 7.5 (Pantry/Studio/Reception vs Executive/Bullpen/LongTable)
+      { id: 'wall_pantry_exec',       x1: 7.5, y1: 0.5, x2: 7.5, y2: 6.5, doorPos: 3.5, doorW: 1.6, label: 'PANTRY / EXECUTIVE' },
+      { id: 'wall_studio_bullpen',    x1: 7.5, y1: 6.5, x2: 7.5, y2: 13.5, doorPos: 10.0, doorW: 1.6, label: 'DESIGN / DEV' },
+      { id: 'wall_reception_cowork',  x1: 7.5, y1: 13.5, x2: 7.5, y2: 19.5, doorPos: 16.5, doorW: 1.6, label: 'RECEPTION / CO-WORKING' },
+
+      // 4. Vertical Glass Walls along x = 15.5 (Executive/Bullpen/LongTable vs Server/QA/Meeting)
+      { id: 'wall_exec_vault',        x1: 15.5, y1: 0.5, x2: 15.5, y2: 6.5, doorPos: 3.5, doorW: 1.5, isSecure: true, label: 'DATA VAULT' },
+      { id: 'wall_bullpen_qa',        x1: 15.5, y1: 6.5, x2: 15.5, y2: 13.5, doorPos: 10.0, doorW: 1.6, label: 'DEV / QA' },
+      { id: 'wall_cowork_meeting',    x1: 15.5, y1: 13.5, x2: 15.5, y2: 19.5, doorPos: 16.5, doorW: 1.6, label: 'CO-WORKING / BOARDROOM' },
+
+      // 5. Vertical Glass Divider along x = 4.5 (Waiting Lounge vs Reception)
+      { id: 'wall_lounge_reception',  x1: 4.5, y1: 13.5, x2: 4.5, y2: 19.5, doorPos: 16.5, doorW: 2.0, label: 'LOUNGE / RECEPTION' },
+    ];
 
     // Campus-Wide Subagent Stations (With Priority Long Table for All Part-Timers):
     const EXTRA_SEATS = [
@@ -429,6 +461,10 @@
       // 3. The Pantry Bistro & Break Seating
       { x: 2.5,  y: 4.8,  seatX: 2.5,  seatY: 4.8,  name: "Pantry Bistro Stool 1", zone: "pantry", facing: 'east' },
       { x: 5.2,  y: 3.2,  seatX: 5.2,  seatY: 3.2,  name: "Pantry Espresso Bar Stool", zone: "pantry", facing: 'south' },
+
+      // 4. Waiting Room Open Lounge Seating
+      { x: 2.2,  y: 16.2, seatX: 2.2,  seatY: 16.2, name: "Waiting Lounge Sectional Seat", zone: "waitingRoom", facing: 'south' },
+      { x: 3.8,  y: 18.2, seatX: 3.8,  seatY: 18.2, name: "Waiting Lounge Accent Armchair", zone: "waitingRoom", facing: 'north' },
     ];
 
     // Room POIs & Interactive Prop Targets:
@@ -436,9 +472,9 @@
       coffeeMachine: { x: 2.8, y: 2.8, label: 'Espresso Bar' },
       waterCooler: { x: 5.5, y: 2.0, label: 'Water Dispenser' },
       pantrySnackCounter: { x: 1.5, y: 4.2, label: 'Pantry Snack Bar' },
-      loungeSofa: { x: 4.5, y: 4.8, label: 'Pantry Lounge Sofa' },
-      whiteboard: { x: 10.5, y: 1.0, label: 'Architecture Board' },
-      blueprintTable: { x: 7.5, y: 2.5, label: 'Drafting Table' },
+      pantryLounge: { x: 5.0, y: 4.8, label: 'Cafe High-Top' },
+      whiteboard: { x: 11.5, y: 1.0, label: 'Architecture Board' },
+      blueprintTable: { x: 8.5, y: 2.5, label: 'Drafting Table' },
       avaEasel: { x: 2.0, y: 8.0, label: 'UI Style Easel' },
       swatchBoard: { x: 1.2, y: 11.0, label: 'Palette Swatches' },
       serverRack1: { x: 17.0, y: 2.2, label: 'Web Cluster 01' },
@@ -447,11 +483,17 @@
       serverCooler: { x: 17.0, y: 4.5, label: 'CRAC Chiller Unit' },
       serverRack4: { x: 19.0, y: 4.5, label: 'Telecom PBX Core' },
       serverRack5: { x: 21.0, y: 4.5, label: 'Storage SAN Backup' },
-      kanban: { x: 11.0, y: 7.0, label: 'Sprint Kanban' },
-      partTimerLongTable: { x: 11.5, y: 16.8, label: 'Part-Timer Long Table' },
+      kanban: { x: 11.0, y: 7.2, label: 'Sprint Kanban' },
+      socRadar: { x: 21.5, y: 7.8, label: 'Threat Radar' },
+      waitingLoungeSofa: { x: 2.2, y: 16.2, label: 'Waiting Lounge Sofa' },
+      loungeSofa: { x: 2.2, y: 16.2, label: 'Waiting Lounge Sofa' }, // alias
+      waitingCoffeeTable: { x: 3.0, y: 17.5, label: 'Lounge Coffee Table' },
+      waitingArmchair: { x: 3.8, y: 18.2, label: 'Accent Armchair' },
+      receptionDesk: { x: 5.6, y: 16.0, label: 'Front Reception' },
+      logoWall: { x: 5.6, y: 13.6, label: 'Keevah Logo Wall' },
+      partTimerLongTable: { x: 11.5, y: 16.6, label: 'Part-Timer Long Table' },
       confTable: { x: 19.5, y: 16.5, label: 'Conference Table' },
       meetingScreen: { x: 19.5, y: 14.1, label: 'Meeting Presentation Wall' },
-      socRadar: { x: 2.2, y: 15.0, label: 'Threat Radar' },
     };
 
     // Primary Orchestrator (Claude Lead)
@@ -812,33 +854,37 @@
 
           if (visualTheme === 'cyber') {
             // CHOICE 3: Cyberpunk / Sci-Fi Operations War Room (Obsidian Carbon Grid)
-            if (x >= 1 && x <= 6 && y >= 1 && y <= 6) {
-              // The Pantry & Refreshments - Honey Amber Neon Grid
+            if (x >= 1 && x <= 7 && y >= 1 && y <= 6) {
+              // The Pantry & Cafe - Honey Amber Neon Grid
               tileColor = isAlt ? '#140c06' : '#0c0703';
               tileType = 'bistro';
-            } else if (x >= 7 && x <= 14 && y >= 1 && y <= 6) {
+            } else if (x >= 8 && x <= 15 && y >= 1 && y <= 6) {
               // Executive Command Bridge (Claude)
               tileColor = isAlt ? '#061325' : '#030a16';
               tileType = 'grate';
-            } else if (x >= 15 && x <= 23 && y >= 1 && y <= 6) {
+            } else if (x >= 16 && x <= 23 && y >= 1 && y <= 6) {
               // Data Vault Core
               tileColor = isAlt ? '#051824' : '#020d14';
               tileType = 'grate';
-            } else if (x >= 1 && x <= 6 && y >= 7 && y <= 13) {
+            } else if (x >= 1 && x <= 7 && y >= 7 && y <= 13) {
               // UI Studio (Ava) - Electric Neon Magenta Core
               tileColor = isAlt ? '#1d0628' : '#12031a';
               tileType = 'terrazzo';
-            } else if (x >= 7 && x <= 14 && y >= 7 && y <= 13) {
-              // Engineering Lab (Felix & Archie)
+            } else if (x >= 8 && x <= 15 && y >= 7 && y <= 13) {
+              // Engineering Bullpen (Felix & Archie)
               tileColor = isAlt ? '#09152b' : '#050c1b';
               tileType = 'matrix';
-            } else if (x >= 15 && x <= 23 && y >= 7 && y <= 13) {
-              // QA Lab (Victor & Tally)
+            } else if (x >= 16 && x <= 23 && y >= 7 && y <= 13) {
+              // QA & Cyber SOC Lab (Victor & Hunter)
               tileColor = isAlt ? '#041c24' : '#021015';
               tileType = 'plain';
-            } else if (x >= 1 && x <= 7 && y >= 14 && y <= 19) {
-              // Cyber SOC Defense (Hunter) - Deep Matrix
-              tileColor = isAlt ? '#02241b' : '#01150f';
+            } else if (x >= 1 && x <= 4 && y >= 14 && y <= 19) {
+              // Waiting Room Open Lounge - Deep Teal Neon
+              tileColor = isAlt ? '#041d24' : '#021217';
+              tileType = 'terrazzo';
+            } else if (x >= 5 && x <= 7 && y >= 14 && y <= 19) {
+              // Front Reception (Tally) - Emerald Welcome Grid
+              tileColor = isAlt ? '#03261a' : '#011710';
               tileType = 'matrix';
             } else if (x >= 8 && x <= 15 && y >= 14 && y <= 19) {
               // Part-Timer Studio [Long Table Workbench]
@@ -854,34 +900,38 @@
             }
           } else if (visualTheme === 'clay') {
             // CHOICE 2: 3D Isometric Claymorphism / Clean Matte 3D Studio
-            if (x >= 1 && x <= 6 && y >= 1 && y <= 6) {
+            if (x >= 1 && x <= 7 && y >= 1 && y <= 6) {
               // The Pantry - Soft Cream & Mocha Checkerboard
               tileColor = isAlt ? '#f8f4ee' : '#eae1d5';
               tileType = 'bistro';
-            } else if (x >= 7 && x <= 14 && y >= 1 && y <= 6) {
+            } else if (x >= 8 && x <= 15 && y >= 1 && y <= 6) {
               // Executive Suite - Warm Caramel Oak Clay
               tileColor = isAlt ? '#d9c2a7' : '#cfb597';
               tileType = 'wood';
-            } else if (x >= 15 && x <= 23 && y >= 1 && y <= 6) {
+            } else if (x >= 16 && x <= 23 && y >= 1 && y <= 6) {
               // Data Vault - Slate Ceramic Clay
               tileColor = isAlt ? '#cbd5e1' : '#b9c7d7';
               tileType = 'grate';
-            } else if (x >= 1 && x <= 6 && y >= 7 && y <= 13) {
+            } else if (x >= 1 && x <= 7 && y >= 7 && y <= 13) {
               // UI Studio - Soft Blush Rose Terrazzo
               tileColor = isAlt ? '#fce7f3' : '#fbcfe8';
               tileType = 'terrazzo';
-            } else if (x >= 7 && x <= 14 && y >= 7 && y <= 13) {
-              // Engineering Lab - Nordic Natural Oak
+            } else if (x >= 8 && x <= 15 && y >= 7 && y <= 13) {
+              // Engineering Bullpen - Nordic Natural Oak
               tileColor = isAlt ? '#e8ded4' : '#ded3c7';
               tileType = 'wood';
-            } else if (x >= 15 && x <= 23 && y >= 7 && y <= 13) {
-              // QA Lab - Mint/Sky Studio Ceramic
+            } else if (x >= 16 && x <= 23 && y >= 7 && y <= 13) {
+              // QA & SOC Lab - Mint/Sky Studio Ceramic
               tileColor = isAlt ? '#e0f2fe' : '#bae6fd';
               tileType = 'plain';
-            } else if (x >= 1 && x <= 7 && y >= 14 && y <= 19) {
-              // Cyber SOC - Soft Sage Green
-              tileColor = isAlt ? '#d1fae5' : '#a7f3d0';
-              tileType = 'matrix';
+            } else if (x >= 1 && x <= 4 && y >= 14 && y <= 19) {
+              // Waiting Room Lounge - Scandinavian Light Sage Wool
+              tileColor = isAlt ? '#e6f4ea' : '#d7ecdc';
+              tileType = 'terrazzo';
+            } else if (x >= 5 && x <= 7 && y >= 14 && y <= 19) {
+              // Front Reception - Warm Terracotta Travertine
+              tileColor = isAlt ? '#f5eee6' : '#ebdcd0';
+              tileType = 'wood';
             } else if (x >= 8 && x <= 15 && y >= 14 && y <= 19) {
               // Part-Timer Studio [Long Table] - Scandinavian Ash Wood
               tileColor = isAlt ? '#f0ebe2' : '#e5decfa0';
@@ -896,27 +946,30 @@
             }
           } else {
             // Default Classic Multi-Zone
-            if (x >= 1 && x <= 6 && y >= 1 && y <= 6) {
+            if (x >= 1 && x <= 7 && y >= 1 && y <= 6) {
               tileColor = isAlt ? (isNightMode ? '#1e293b' : '#f8fafc') : (isNightMode ? '#0f172a' : '#e2e8f0');
               tileType = 'bistro';
-            } else if (x >= 7 && x <= 14 && y >= 1 && y <= 6) {
+            } else if (x >= 8 && x <= 15 && y >= 1 && y <= 6) {
               tileColor = isAlt ? (isNightMode ? '#3d1602' : '#a14707') : (isNightMode ? '#5e2307' : '#853509');
               tileType = 'wood';
-            } else if (x >= 15 && x <= 23 && y >= 1 && y <= 6) {
+            } else if (x >= 16 && x <= 23 && y >= 1 && y <= 6) {
               tileColor = isAlt ? '#0a1022' : '#111b36';
               tileType = 'grate';
-            } else if (x >= 1 && x <= 6 && y >= 7 && y <= 13) {
+            } else if (x >= 1 && x <= 7 && y >= 7 && y <= 13) {
               tileColor = isAlt ? (isNightMode ? '#280c54' : '#fae8ff') : (isNightMode ? '#35085c' : '#f5d0fe');
               tileType = 'terrazzo';
-            } else if (x >= 7 && x <= 14 && y >= 7 && y <= 13) {
+            } else if (x >= 8 && x <= 15 && y >= 7 && y <= 13) {
               tileColor = isAlt ? (isNightMode ? '#1e1b18' : '#d7c4b7') : (isNightMode ? '#2c2724' : '#cbb3a3');
               tileType = 'wood';
-            } else if (x >= 15 && x <= 23 && y >= 7 && y <= 13) {
+            } else if (x >= 16 && x <= 23 && y >= 7 && y <= 13) {
               tileColor = isAlt ? (isNightMode ? '#083344' : '#cffafe') : (isNightMode ? '#0e4a5e' : '#a5f3fc');
               tileType = 'plain';
-            } else if (x >= 1 && x <= 7 && y >= 14 && y <= 19) {
-              tileColor = isAlt ? (isNightMode ? '#02241b' : '#d1fae5') : (isNightMode ? '#043b2c' : '#a7f3d0');
-              tileType = 'matrix';
+            } else if (x >= 1 && x <= 4 && y >= 14 && y <= 19) {
+              tileColor = isAlt ? (isNightMode ? '#082f49' : '#e0f2fe') : (isNightMode ? '#0c4a6e' : '#bae6fd');
+              tileType = 'terrazzo';
+            } else if (x >= 5 && x <= 7 && y >= 14 && y <= 19) {
+              tileColor = isAlt ? (isNightMode ? '#064e3b' : '#d1fae5') : (isNightMode ? '#043b2c' : '#a7f3d0');
+              tileType = 'wood';
             } else if (x >= 8 && x <= 15 && y >= 14 && y <= 19) {
               tileColor = isAlt ? (isNightMode ? '#1c1033' : '#fae8ff') : (isNightMode ? '#140926' : '#f3e8ff');
               tileType = 'wood';
@@ -971,15 +1024,16 @@
 
       // High-Contrast Typographic Floor Zone Decals
       const floorDecals = [
-        { label: '// THE PANTRY & REFRESHMENTS', x: 2.2, y: 5.8, color: '#f59e0b' },
+        { label: '// THE PANTRY & CAFE', x: 2.2, y: 5.8, color: '#f59e0b' },
         { label: '// EXECUTIVE SUITE (CLAUDE)', x: 9.5, y: 5.8, color: '#3b82f6' },
         { label: '// DATA VAULT & SERVER CORE', x: 18.0, y: 5.6, color: '#06b6d4' },
-        { label: '// UI/UX DESIGN LAB (AVA)', x: 2.5, y: 12.8, color: '#f43f5e' },
-        { label: '// ENGINEERING LAB (FELIX & ARCHIE)', x: 10.0, y: 12.8, color: '#3b82f6' },
-        { label: '// QA & TELECOM LAB (VICTOR & TALLY)', x: 18.5, y: 12.8, color: '#06b6d4' },
-        { label: '// CYBER SOC DEFENSE (HUNTER)', x: 3.2, y: 18.8, color: '#10b981' },
-        { label: '// PART-TIMER STUDIO [LONG TABLE]', x: 10.5, y: 18.8, color: '#a855f7' },
-        { label: '// CONFERENCE & MEETING ROOM', x: 18.5, y: 18.8, color: '#8b5cf6' },
+        { label: '// UI/UX DESIGN STUDIO (AVA)', x: 2.5, y: 12.8, color: '#f43f5e' },
+        { label: '// ENGINEERING BULLPEN (FELIX & ARCHIE)', x: 9.2, y: 12.8, color: '#3b82f6' },
+        { label: '// QA & CYBER SOC LAB (VICTOR & HUNTER)', x: 17.2, y: 12.8, color: '#06b6d4' },
+        { label: '// WAITING ROOM & OPEN LOUNGE', x: 1.5, y: 18.8, color: '#14b8a6' },
+        { label: '// FRONT RECEPTION (TALLY)', x: 5.2, y: 18.8, color: '#10b981' },
+        { label: '// PART-TIMER CO-WORKING [LONG TABLE]', x: 9.2, y: 18.8, color: '#a855f7' },
+        { label: '// CONFERENCE & MEETING BOARDROOM', x: 17.5, y: 18.8, color: '#8b5cf6' },
       ];
       floorDecals.forEach(d => {
         const dp = isoToScreen(d.x, d.y, 0);
@@ -1144,11 +1198,11 @@
 
       // 3. Departmental Wall Neon Signage Badges & Wayfinding Directory Totems
       const signConfigs = [
-        { label: 'EXECUTIVE // CLAUDE', x: 10.5, y: 0, color: '#f59e0b' },
-        { label: 'DATA VAULT // SERVER CORE', x: 19.0, y: 0, color: '#06b6d4' },
+        { label: 'EXECUTIVE // CLAUDE', x: 11.5, y: 0, color: '#f59e0b' },
+        { label: 'DATA VAULT // SERVER CORE', x: 19.5, y: 0, color: '#06b6d4' },
         { label: 'UI/UX STUDIO // AVA', x: 0, y: 10.0, color: '#f43f5e' },
-        { label: 'CYBER SOC // HUNTER', x: 0, y: 16.5, color: '#10b981' },
-        { label: 'WAR ROOM // BOARDROOM', x: 9.5, y: 14.5, color: '#8b5cf6', isTotem: true }
+        { label: 'WAITING LOUNGE', x: 0, y: 16.5, color: '#14b8a6' },
+        { label: 'CONFERENCE // BOARDROOM', x: 16.0, y: 14.0, color: '#8b5cf6', isTotem: true }
       ];
 
       signConfigs.forEach(sign => {
@@ -1261,238 +1315,648 @@
         }
       }
 
-      // 5. Architectural Interior Divider Walls (Pony Walls) with Brass Doorways
-      renderPonyWalls();
-
-      // 6. Dedicated Server Room Enclosure: Soundproof Left Wall & Smoked Glass Viewing Partition
-      renderServerRoomEnclosure();
+      // 5. Architectural Floor Metal Transition Inlays along Partition Lines
+      renderFloorPartitionInlays();
     }
 
-    // --- Server Room Structural Enclosure (Acoustic Wall & Smoked Glass Viewing Wall) ---
-    function renderServerRoomEnclosure() {
-      const wallH = 46 * zoom;
+    // --- Architectural Floor Metal Inlay Transition Strips ---
+    function renderFloorPartitionInlays() {
+      const isCyber = visualTheme === 'cyber';
+      const isClay = visualTheme === 'clay';
+      const inlayColor = isCyber ? 'rgba(6, 182, 212, 0.45)' : (isClay ? 'rgba(180, 83, 9, 0.35)' : 'rgba(255, 255, 255, 0.18)');
 
-      // A. Soundproof Left Partition Wall along x = 15.0 (y: 1.0 to 6.0)
-      for (let y = 1; y < 6; y++) {
-        const p1 = isoToScreen(15.0, y);
-        const p2 = isoToScreen(15.0, y + 1);
+      GLASS_WALLS.forEach(wall => {
+        const p1 = isoToScreen(wall.x1, wall.y1, 0);
+        const p2 = isoToScreen(wall.x2, wall.y2, 0);
+        ctx.strokeStyle = inlayColor;
+        ctx.lineWidth = 1.6 * zoom;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
-        ctx.lineTo(p2.x, p2.y - wallH);
-        ctx.lineTo(p1.x, p1.y - wallH);
+        ctx.stroke();
+      });
+    }
+
+    // --- Modern Architectural Translucent Glass Partition Wall System ---
+    function drawGlassPartitionWall(wall) {
+      const { x1, y1, x2, y2, doorPos, doorW = 1.6, isSecure = false } = wall;
+      const wallH = 40 * zoom;
+      const isCyber = visualTheme === 'cyber';
+      const isClay = visualTheme === 'clay';
+
+      const isHorizontal = Math.abs(y2 - y1) < 0.01;
+      const isVertical = Math.abs(x2 - x1) < 0.01;
+
+      // Helper to render a contiguous structural glass pane
+      function renderPane(gxA, gyA, gxB, gyB) {
+        const paneLen = Math.hypot(gxB - gxA, gyB - gyA);
+        if (paneLen < 0.15) return;
+
+        const pA0 = isoToScreen(gxA, gyA, 0);
+        const pB0 = isoToScreen(gxB, gyB, 0);
+        const pA1 = { x: pA0.x, y: pA0.y - wallH };
+        const pB1 = { x: pB0.x, y: pB0.y - wallH };
+
+        // 1. Translucent Architectural Laminated Safety Glass Glazing
+        ctx.save();
+        const glassGrad = ctx.createLinearGradient(pA1.x, pA1.y, pB0.x, pB0.y);
+        if (isCyber) {
+          glassGrad.addColorStop(0, 'rgba(6, 182, 212, 0.22)');
+          glassGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.12)');
+          glassGrad.addColorStop(1, 'rgba(59, 130, 246, 0.18)');
+        } else if (isClay) {
+          glassGrad.addColorStop(0, 'rgba(224, 242, 254, 0.36)');
+          glassGrad.addColorStop(0.5, 'rgba(240, 249, 255, 0.18)');
+          glassGrad.addColorStop(1, 'rgba(219, 234, 254, 0.28)');
+        } else {
+          glassGrad.addColorStop(0, 'rgba(148, 163, 184, 0.22)');
+          glassGrad.addColorStop(0.5, 'rgba(100, 116, 139, 0.10)');
+          glassGrad.addColorStop(1, 'rgba(71, 85, 105, 0.18)');
+        }
+
+        ctx.fillStyle = glassGrad;
+        ctx.beginPath();
+        ctx.moveTo(pA0.x, pA0.y);
+        ctx.lineTo(pB0.x, pB0.y);
+        ctx.lineTo(pB1.x, pB1.y);
+        ctx.lineTo(pA1.x, pA1.y);
         ctx.closePath();
-        ctx.fillStyle = isNightMode ? '#0f172a' : '#475569';
         ctx.fill();
-        ctx.strokeStyle = isNightMode ? '#1e293b' : '#64748b';
+
+        // Subtle Glass Perimeter Reflection
+        ctx.strokeStyle = isCyber ? 'rgba(6, 182, 212, 0.35)' : (isClay ? 'rgba(186, 230, 253, 0.65)' : 'rgba(255, 255, 255, 0.18)');
+        ctx.lineWidth = 0.9 * zoom;
+        ctx.stroke();
+
+        // 2. Floor Base Shoe Extruded Aluminum Track
+        ctx.strokeStyle = isCyber ? '#1e293b' : (isClay ? '#cbd5e1' : '#475569');
+        ctx.lineWidth = 2.4 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(pA0.x, pA0.y);
+        ctx.lineTo(pB0.x, pB0.y);
+        ctx.stroke();
+
+        // Floor track metallic sheen line
+        ctx.strokeStyle = isCyber ? '#06b6d480' : 'rgba(255, 255, 255, 0.4)';
+        ctx.lineWidth = 0.8 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(pA0.x, pA0.y);
+        ctx.lineTo(pB0.x, pB0.y);
+        ctx.stroke();
+
+        // 3. Top Transom Header Track
+        ctx.strokeStyle = isCyber ? '#0f172a' : (isClay ? '#cbd5e1' : '#334155');
+        ctx.lineWidth = 2.0 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(pA1.x, pA1.y);
+        ctx.lineTo(pB1.x, pB1.y);
+        ctx.stroke();
+
+        // 4. Frosted Safety Manifestation Bands (Dual horizontal stripes at eye level)
+        const b1H = wallH * 0.46;
+        const b2H = wallH * 0.54;
+        ctx.strokeStyle = isCyber ? 'rgba(56, 189, 248, 0.45)' : (isClay ? 'rgba(255, 255, 255, 0.70)' : 'rgba(255, 255, 255, 0.35)');
+        ctx.lineWidth = 1.3 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(pA0.x, pA0.y - b1H);
+        ctx.lineTo(pB0.x, pB0.y - b1H);
+        ctx.moveTo(pA0.x, pA0.y - b2H);
+        ctx.lineTo(pB0.x, pB0.y - b2H);
+        ctx.stroke();
+
+        // 5. Vertical Aluminum Mullions
+        const mullionCount = Math.floor(paneLen / 1.6);
+        if (mullionCount >= 1) {
+          for (let m = 1; m <= mullionCount; m++) {
+            const tm = m / (mullionCount + 1);
+            const pmX = gxA + (gxB - gxA) * tm;
+            const pmY = gyA + (gyB - gyA) * tm;
+            const pm0 = isoToScreen(pmX, pmY, 0);
+            const pm1 = { x: pm0.x, y: pm0.y - wallH };
+
+            ctx.strokeStyle = isCyber ? '#1e293b' : (isClay ? '#cbd5e1' : '#475569');
+            ctx.lineWidth = 1.2 * zoom;
+            ctx.beginPath();
+            ctx.moveTo(pm0.x, pm0.y);
+            ctx.lineTo(pm1.x, pm1.y);
+            ctx.stroke();
+
+            // Mullion bevel highlight
+            ctx.strokeStyle = isCyber ? '#06b6d450' : 'rgba(255, 255, 255, 0.35)';
+            ctx.lineWidth = 0.6 * zoom;
+            ctx.beginPath();
+            ctx.moveTo(pm0.x + 0.5 * zoom, pm0.y);
+            ctx.lineTo(pm1.x + 0.5 * zoom, pm1.y);
+            ctx.stroke();
+          }
+        }
+
+        // 6. Corner End Structural Posts
+        ctx.fillStyle = isCyber ? '#334155' : (isClay ? '#cbd5e1' : '#64748b');
+        ctx.fillRect(pA0.x - 1 * zoom, pA0.y - wallH, 2 * zoom, wallH);
+        ctx.fillRect(pB0.x - 1 * zoom, pB0.y - wallH, 2 * zoom, wallH);
+
+        ctx.restore();
+      }
+
+      // If doorway exists, partition into two glass panes + doorway opening
+      if (doorPos !== undefined && doorPos !== null) {
+        let t1 = 0, t2 = 0;
+        let dStart = {}, dEnd = {};
+
+        if (isHorizontal) {
+          const totalW = Math.abs(x2 - x1);
+          const minX = Math.min(x1, x2);
+          const tDoor = (doorPos - minX) / totalW;
+          const halfW = (doorW / 2) / totalW;
+          t1 = Math.max(0, tDoor - halfW);
+          t2 = Math.min(1, tDoor + halfW);
+
+          const xDoor1 = x1 + (x2 - x1) * t1;
+          const xDoor2 = x1 + (x2 - x1) * t2;
+
+          renderPane(x1, y1, xDoor1, y1);
+          renderPane(xDoor2, y2, x2, y2);
+
+          dStart = { x: xDoor1, y: y1 };
+          dEnd = { x: xDoor2, y: y2 };
+        } else if (isVertical) {
+          const totalH = Math.abs(y2 - y1);
+          const minY = Math.min(y1, y2);
+          const tDoor = (doorPos - minY) / totalH;
+          const halfW = (doorW / 2) / totalH;
+          t1 = Math.max(0, tDoor - halfW);
+          t2 = Math.min(1, tDoor + halfW);
+
+          const yDoor1 = y1 + (y2 - y1) * t1;
+          const yDoor2 = y1 + (y2 - y1) * t2;
+
+          renderPane(x1, y1, x1, yDoor1);
+          renderPane(x2, yDoor2, x2, y2);
+
+          dStart = { x: x1, y: yDoor1 };
+          dEnd = { x: x2, y: yDoor2 };
+        }
+
+        // Render Doorway Hardware (Threshold Inlay + Overhead Sliding Rail + Pull Handle)
+        const pD1 = isoToScreen(dStart.x, dStart.y, 0);
+        const pD2 = isoToScreen(dEnd.x, dEnd.y, 0);
+        const pD1_top = { x: pD1.x, y: pD1.y - wallH };
+        const pD2_top = { x: pD2.x, y: pD2.y - wallH };
+
+        // Floor Doorway Threshold Inlay Transition Plate
+        ctx.strokeStyle = isCyber ? 'rgba(6, 182, 212, 0.7)' : (isClay ? 'rgba(180, 83, 9, 0.55)' : 'rgba(203, 213, 225, 0.6)');
+        ctx.lineWidth = 2.4 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(pD1.x, pD1.y);
+        ctx.lineTo(pD2.x, pD2.y);
+        ctx.stroke();
+
+        // Overhead Glass Sliding Rail Track
+        ctx.strokeStyle = isCyber ? '#38bdf8' : (isClay ? '#94a3b8' : '#cbd5e1');
+        ctx.lineWidth = 2.2 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(pD1_top.x, pD1_top.y);
+        ctx.lineTo(pD2_top.x, pD2_top.y);
+        ctx.stroke();
+
+        // Overhead sliding roller clamps
+        ctx.fillStyle = isCyber ? '#06b6d4' : '#64748b';
+        ctx.beginPath();
+        ctx.arc(pD1_top.x + (pD2_top.x - pD1_top.x) * 0.25, pD1_top.y + (pD2_top.y - pD1_top.y) * 0.25 + 2 * zoom, 1.8 * zoom, 0, Math.PI * 2);
+        ctx.arc(pD1_top.x + (pD2_top.x - pD1_top.x) * 0.45, pD1_top.y + (pD2_top.y - pD1_top.y) * 0.45 + 2 * zoom, 1.8 * zoom, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sliding Glass Door Panel (drawn ~65% open)
+        const doorLeafT1 = 0.05;
+        const doorLeafT2 = 0.38;
+        const leafP1 = { x: pD1.x + (pD2.x - pD1.x) * doorLeafT1, y: pD1.y + (pD2.y - pD1.y) * doorLeafT1 };
+        const leafP2 = { x: pD1.x + (pD2.x - pD1.x) * doorLeafT2, y: pD1.y + (pD2.y - pD1.y) * doorLeafT2 };
+        const leafP1_top = { x: leafP1.x, y: leafP1.y - wallH + 1 * zoom };
+        const leafP2_top = { x: leafP2.x, y: leafP2.y - wallH + 1 * zoom };
+
+        ctx.fillStyle = isCyber ? 'rgba(6, 182, 212, 0.28)' : (isClay ? 'rgba(224, 242, 254, 0.45)' : 'rgba(148, 163, 184, 0.25)');
+        ctx.beginPath();
+        ctx.moveTo(leafP1.x, leafP1.y);
+        ctx.lineTo(leafP2.x, leafP2.y);
+        ctx.lineTo(leafP2_top.x, leafP2_top.y);
+        ctx.lineTo(leafP1_top.x, leafP1_top.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = isCyber ? '#06b6d4' : (isClay ? 'rgba(255, 255, 255, 0.8)' : '#cbd5e1');
         ctx.lineWidth = 1 * zoom;
         ctx.stroke();
 
-        // Top titanium capping
-        ctx.strokeStyle = '#06b6d4';
-        ctx.lineWidth = 1.2 * zoom;
+        // Stainless Steel Vertical Ladder Pull Handle (1.2m high)
+        const handleX = leafP2.x;
+        const handleY = leafP2.y - wallH * 0.5;
+        ctx.strokeStyle = isCyber ? '#38bdf8' : (isClay ? '#f8fafc' : '#e2e8f0');
+        ctx.lineWidth = 1.8 * zoom;
         ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y - wallH);
-        ctx.lineTo(p2.x, p2.y - wallH);
+        ctx.moveTo(handleX, handleY - 6 * zoom);
+        ctx.lineTo(handleX, handleY + 6 * zoom);
         ctx.stroke();
 
-        // Yellow warning placard on partition wall
-        if (y === 3) {
-          const midX = (p1.x + p2.x) / 2;
-          const midY = (p1.y + p2.y) / 2 - wallH + 18 * zoom;
-          ctx.fillStyle = '#facc15';
-          ctx.fillRect(midX - 10 * zoom, midY - 6 * zoom, 20 * zoom, 12 * zoom);
-          ctx.fillStyle = '#020617';
-          ctx.font = `bold ${Math.max(5, 5 * zoom)}px monospace`;
-          ctx.textAlign = 'center';
-          ctx.fillText('HALON', midX, midY - 1 * zoom);
-          ctx.fillText('PROTECT', midX, midY + 4 * zoom);
-        }
-      }
-
-      // B. Smoked Acoustic Glass Viewing Wall along y = 6.0 (x: 15.0 to 23.0)
-      for (let x = 15; x < 23; x++) {
-        const p1 = isoToScreen(x, 6.0);
-        const p2 = isoToScreen(x + 1, 6.0);
-        const isDoor = (x === 15);
-
-        if (isDoor) {
-          // --- AIR-TIGHT SLIDING SERVER DOOR ---
-          // Diagonal hazard safety threshold on floor
-          const threshY = p1.y;
-          ctx.fillStyle = '#eab308';
-          ctx.fillRect(p1.x - 2 * zoom, threshY - 2 * zoom, 16 * zoom, 4 * zoom);
+        // Security keycard scanner on jamb (for secure rooms like Server Vault)
+        if (isSecure) {
           ctx.fillStyle = '#0f172a';
-          for (let s = 0; s < 4; s++) {
-            ctx.fillRect(p1.x + s * 4 * zoom, threshY - 2 * zoom, 2 * zoom, 4 * zoom);
-          }
-
-          // Door Frame
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.lineTo(p2.x, p2.y - wallH);
-          ctx.lineTo(p1.x, p1.y - wallH);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-          ctx.fill();
-          ctx.strokeStyle = '#06b6d4';
-          ctx.lineWidth = 1.8 * zoom;
-          ctx.stroke();
-
-          // Biometric Keypad & RFID Card Reader
-          ctx.fillStyle = '#020617';
-          ctx.fillRect(p2.x - 3 * zoom, p2.y - wallH / 2 - 6 * zoom, 4 * zoom, 9 * zoom);
-          // Glowing Authorized Green LED
-          ctx.fillStyle = '#10b981';
-          ctx.beginPath();
-          ctx.arc(p2.x - 1 * zoom, p2.y - wallH / 2 - 3 * zoom, 1.2 * zoom, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Door Plaque
-          ctx.fillStyle = '#06b6d4';
-          ctx.font = `bold ${Math.max(5, 5 * zoom)}px monospace`;
-          ctx.textAlign = 'center';
-          ctx.fillText('RESTRICTED', (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - wallH / 2);
-        } else {
-          // --- SMOKED TEMPERED GLASS VIEWING BAY ---
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.lineTo(p2.x, p2.y - wallH);
-          ctx.lineTo(p1.x, p1.y - wallH);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.40)'; // Smoked translucent glass to see server racks inside
-          ctx.fill();
-          ctx.strokeStyle = '#38bdf840';
-          ctx.lineWidth = 1 * zoom;
-          ctx.stroke();
-
-          // Diagonal Glass Specular Sheen Reflection
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-          ctx.lineWidth = 1.5 * zoom;
-          ctx.beginPath();
-          ctx.moveTo(p1.x + 3 * zoom, p1.y - 8 * zoom);
-          ctx.lineTo(p2.x - 3 * zoom, p2.y - wallH + 10 * zoom);
-          ctx.stroke();
-
-          // Vertical Aluminum Mullion Pillar
-          ctx.fillStyle = '#334155';
-          ctx.fillRect(p2.x - 1.2 * zoom, p2.y - wallH, 2.4 * zoom, wallH);
+          ctx.fillRect(pD2.x - 2 * zoom, pD2.y - wallH * 0.5 - 4 * zoom, 4 * zoom, 8 * zoom);
+          ctx.fillStyle = '#10b981'; // Green authorized LED
+          ctx.fillRect(pD2.x - 1 * zoom, pD2.y - wallH * 0.5 - 2 * zoom, 2 * zoom, 2 * zoom);
         }
-
-        // Top Aluminum Header Rail with Neon Cyan LED Runner
-        ctx.strokeStyle = '#06b6d4';
-        ctx.lineWidth = 1.5 * zoom;
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y - wallH);
-        ctx.lineTo(p2.x, p2.y - wallH);
-        ctx.stroke();
+      } else {
+        renderPane(x1, y1, x2, y2);
       }
     }
 
-    // --- 4. Architectural Departmental Dividers: Low Planter Credenzas & Inlay Floor Lines ---
-    function drawPlanterDivider(x1, y1, x2, y2) {
-      const lenX = Math.abs(x2 - x1);
-      const lenY = Math.abs(y2 - y1);
-      const isX = lenX >= lenY;
-      const count = Math.max(1, Math.round(isX ? lenX : lenY));
-      const p1 = isoToScreen(x1, y1, 0);
-      const p2 = isoToScreen(x2, y2, 0);
-      const isClay = visualTheme === 'clay';
+    // --- Front Reception Desk & Illuminated 3D Logo Wall ---
+    function drawFrontReceptionDesk(isSeated, assignedAgent) {
+      const p = isoToScreen(POIS.receptionDesk.x, POIS.receptionDesk.y, 0);
       const isCyber = visualTheme === 'cyber';
+      const isClay = visualTheme === 'clay';
+      const isWorking = assignedAgent && assignedAgent.isWorking;
 
-      // 1. Sleek Inlay Floor Transition Strip
-      ctx.strokeStyle = isCyber ? 'rgba(6, 182, 212, 0.45)' : (isClay ? 'rgba(180, 83, 9, 0.35)' : 'rgba(255, 255, 255, 0.15)');
-      ctx.lineWidth = 1.8 * zoom;
+      // 1. Floor Ambient Occlusion Shadow
+      ctx.fillStyle = isNightMode ? 'rgba(0, 0, 0, 0.45)' : 'rgba(0, 0, 0, 0.26)';
       ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
+      ctx.ellipse(p.x, p.y + 10 * zoom, 34 * zoom, 16 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Curved Fluted Front Facade Counter
+      const counterW = 46 * zoom;
+      const counterH = 24 * zoom;
+      const counterX = p.x - counterW / 2;
+      const counterY = p.y - 23 * zoom;
+
+      // Counter body base (warm fluted dark bronze / smoked walnut)
+      const baseFill = isCyber ? '#091325' : (isClay ? '#ded3c7' : '#291305');
+      ctx.fillStyle = baseFill;
+      ctx.beginPath();
+      ctx.roundRect(counterX, counterY, counterW, counterH, 8 * zoom);
+      ctx.fill();
+
+      // Fluted Tambour Slat Lines on Front Facade
+      ctx.strokeStyle = isCyber ? '#06b6d440' : (isClay ? '#cbd5e1' : '#1a0b02');
+      ctx.lineWidth = 1 * zoom;
+      for (let sl = -18; sl <= 18; sl += 3.5) {
+        ctx.beginPath();
+        ctx.moveTo(p.x + sl * zoom, counterY + 3 * zoom);
+        ctx.lineTo(p.x + sl * zoom, counterY + counterH - 2 * zoom);
+        ctx.stroke();
+      }
+
+      // Warm LED Kickplate Glow along floor
+      ctx.strokeStyle = isCyber ? '#06b6d4' : (isClay ? '#f59e0b80' : '#f59e0b');
+      ctx.lineWidth = 1.6 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(counterX + 4 * zoom, counterY + counterH);
+      ctx.lineTo(counterX + counterW - 4 * zoom, counterY + counterH);
       ctx.stroke();
 
-      // 2. Discrete Modern Ceramic Planter Cubes spaced along the line
-      const plantColors = ['#10b981', '#059669', '#047857', '#34d399'];
-      for (let i = 0; i < count; i++) {
-        const t = (count === 1) ? 0.5 : (i / (count - 1));
-        const px = x1 + (x2 - x1) * t;
-        const py = y1 + (y2 - y1) * t;
-        const pt = isoToScreen(px, py, 0);
+      // 3. Overhanging Beveled Carrara Marble Countertop
+      const topW = 50 * zoom;
+      const topH = 8 * zoom;
+      const topX = p.x - topW / 2;
+      const topY = counterY - 3 * zoom;
+      const topColor = isCyber ? '#0b192e' : (isClay ? '#fdfbf7' : '#f8fafc');
+      const rimColor = isCyber ? '#040b15' : (isClay ? '#e2e8f0' : '#cbd5e1');
 
-        // Planter shadow
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-        ctx.beginPath();
-        ctx.ellipse(pt.x, pt.y + 2 * zoom, 6 * zoom, 3.5 * zoom, 0, 0, Math.PI * 2);
-        ctx.fill();
+      // Rim fascia thickness
+      ctx.fillStyle = rimColor;
+      ctx.beginPath();
+      ctx.roundRect(topX, topY + 3.5 * zoom, topW, topH, 4 * zoom);
+      ctx.fill();
 
-        // Modern Fluted Ceramic Planter Cylinder (Zero diamond points)
-        const potTop = isCyber ? '#0b1329' : (isClay ? '#fdfbf7' : '#334155');
-        const potBody = isCyber ? '#050a16' : (isClay ? '#e2e8f0' : '#1e293b');
-        ctx.fillStyle = potBody;
-        ctx.beginPath();
-        ctx.roundRect(pt.x - 3.5 * zoom, pt.y - 5.5 * zoom, 7 * zoom, 7 * zoom, 2 * zoom);
-        ctx.fill();
-        ctx.fillStyle = potTop;
-        ctx.beginPath();
-        ctx.ellipse(pt.x, pt.y - 5.5 * zoom, 3.5 * zoom, 1.8 * zoom, 0, 0, Math.PI * 2);
-        ctx.fill();
+      // Countertop marble slab
+      ctx.fillStyle = topColor;
+      ctx.beginPath();
+      ctx.roundRect(topX, topY, topW, topH, 4 * zoom);
+      ctx.fill();
+      ctx.strokeStyle = isCyber ? '#06b6d4' : (isClay ? '#ffffff' : 'rgba(255, 255, 255, 0.7)');
+      ctx.lineWidth = 1.2 * zoom;
+      ctx.stroke();
 
-        // Upright Snake Plant leaves emerging from pot
-        const leafP = { x: pt.x, y: pt.y - 5.5 * zoom };
-        const hLeaf = (7 + ((i * 3) % 4)) * zoom;
-        ctx.fillStyle = plantColors[i % plantColors.length];
+      // 4. Visitor Check-In iPad/Tablet Stand on Counter (Left side)
+      const tabX = p.x - 14 * zoom;
+      const tabY = topY - 14 * zoom;
+      // Angled aluminum kiosk stand
+      ctx.fillStyle = isCyber ? '#1e293b' : '#94a3b8';
+      ctx.fillRect(tabX + 4 * zoom, topY - 5 * zoom, 2.5 * zoom, 5 * zoom);
+      // Tablet body
+      ctx.fillStyle = '#020617';
+      ctx.beginPath();
+      ctx.roundRect(tabX, tabY, 11 * zoom, 9 * zoom, 1.5 * zoom);
+      ctx.fill();
+      ctx.strokeStyle = isCyber ? '#06b6d4' : '#cbd5e1';
+      ctx.lineWidth = 0.8 * zoom;
+      ctx.stroke();
+      // Glowing check-in screen
+      ctx.fillStyle = isCyber ? '#06b6d4' : '#38bdf8';
+      ctx.fillRect(tabX + 1.2 * zoom, tabY + 1.2 * zoom, 8.6 * zoom, 6.6 * zoom);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.max(3.5, 4 * zoom)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('CHECK IN', tabX + 5.5 * zoom, tabY + 5.5 * zoom);
+
+      // 5. PBX Multi-Line Telecom Phone Console (Right side)
+      const phX = p.x + 8 * zoom;
+      const phY = topY - 10 * zoom;
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.roundRect(phX, phY, 12 * zoom, 8 * zoom, 2 * zoom);
+      ctx.fill();
+      ctx.strokeStyle = isCyber ? '#38bdf8' : '#475569';
+      ctx.lineWidth = 0.8 * zoom;
+      ctx.stroke();
+      // Glowing line status LEDs
+      for (let led = 0; led < 3; led++) {
+        const isBlink = isWorking && (Math.sin(globalTick * 0.2 + led) > 0);
+        ctx.fillStyle = isBlink ? '#10b981' : '#047857';
+        ctx.fillRect(phX + 2 * zoom + led * 3 * zoom, phY + 2 * zoom, 1.8 * zoom, 1.8 * zoom);
+      }
+
+      // 6. Minimalist Ceramic Vase with White Flowers (Center)
+      const vaseX = p.x - 2 * zoom;
+      const vaseY = topY - 9 * zoom;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(vaseX, vaseY + 3 * zoom, 4 * zoom, 5 * zoom);
+      ctx.fillStyle = '#22c55e'; // Green stem
+      ctx.fillRect(vaseX + 1.5 * zoom, vaseY, 1 * zoom, 4 * zoom);
+      ctx.fillStyle = '#f8fafc'; // Petals
+      ctx.beginPath();
+      ctx.arc(vaseX + 2 * zoom, vaseY, 2.5 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f59e0b'; // Pistil
+      ctx.beginPath();
+      ctx.arc(vaseX + 2 * zoom, vaseY, 0.9 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 7. Illuminated Backlit 3D Corporate Logo Wall ("KEEVAH")
+      drawCorporateLogoWall();
+    }
+
+    // --- Backlit 3D Corporate Logo Wall behind Reception ---
+    function drawCorporateLogoWall() {
+      const p = isoToScreen(POIS.logoWall.x, POIS.logoWall.y, 0);
+      const isCyber = visualTheme === 'cyber';
+      const isClay = visualTheme === 'clay';
+
+      const wallW = 54 * zoom;
+      const wallH = 28 * zoom;
+      const wallX = p.x - wallW / 2;
+      const wallY = p.y - 48 * zoom;
+
+      // Architectural Acoustic Wood Slat Feature Wall Backdrop
+      const panelFill = isCyber ? '#06101e' : (isClay ? '#f1ede4' : '#1e1610');
+      ctx.fillStyle = panelFill;
+      ctx.beginPath();
+      ctx.roundRect(wallX, wallY, wallW, wallH, 4 * zoom);
+      ctx.fill();
+      ctx.strokeStyle = isCyber ? '#06b6d440' : (isClay ? '#d9c2a7' : '#3d2516');
+      ctx.lineWidth = 1 * zoom;
+      ctx.stroke();
+
+      // Vertical Slat Lines
+      ctx.strokeStyle = isCyber ? 'rgba(6, 182, 212, 0.15)' : (isClay ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.05)');
+      ctx.lineWidth = 1 * zoom;
+      for (let sl = wallX + 4 * zoom; sl < wallX + wallW - 2 * zoom; sl += 4.5 * zoom) {
         ctx.beginPath();
-        ctx.moveTo(leafP.x - 2.5 * zoom, leafP.y);
-        ctx.lineTo(leafP.x, leafP.y - hLeaf);
-        ctx.lineTo(leafP.x + 2.5 * zoom, leafP.y);
-        ctx.closePath();
+        ctx.moveTo(sl, wallY + 2 * zoom);
+        ctx.lineTo(sl, wallY + wallH - 2 * zoom);
+        ctx.stroke();
+      }
+
+      // Backlit LED Halo Glow behind 3D Letters
+      ctx.save();
+      ctx.shadowColor = isCyber ? '#06b6d4' : '#f59e0b';
+      ctx.shadowBlur = 12 * zoom;
+
+      // Extruded 3D Brand Typography: "KEEVAH"
+      ctx.font = `900 ${Math.max(12, 13 * zoom)}px "JetBrains Mono", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Drop shadow letter extrusion
+      ctx.fillStyle = isCyber ? '#030712' : '#78350f';
+      ctx.fillText('K E E V A H', p.x + 1 * zoom, wallY + 11 * zoom + 1 * zoom);
+
+      // Face of letters (Brushed Titanium / Warm Gold)
+      const letterFace = isCyber ? '#38bdf8' : (isClay ? '#ffffff' : '#fde68a');
+      ctx.fillStyle = letterFace;
+      ctx.fillText('K E E V A H', p.x, wallY + 11 * zoom);
+      ctx.restore();
+
+      // Subtitle: "AUTONOMOUS OPERATIONS HQ"
+      ctx.save();
+      ctx.font = `bold ${Math.max(5.5, 6 * zoom)}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = isCyber ? '#06b6d4' : (isClay ? '#78350f' : '#f59e0b');
+      ctx.textAlign = 'center';
+      ctx.fillText('AUTONOMOUS OPERATIONS HQ', p.x, wallY + 21 * zoom);
+      ctx.restore();
+    }
+
+    // --- Waiting Room Open Lounge Furniture ---
+    function drawWaitingRoomLounge() {
+      const isCyber = visualTheme === 'cyber';
+      const isClay = visualTheme === 'clay';
+
+      // 1. Designer Geometric Area Rug on Floor
+      const rugP = isoToScreen(POIS.waitingLoungeSofa.x + 0.6, POIS.waitingLoungeSofa.y + 0.6, 0);
+      ctx.fillStyle = isCyber ? 'rgba(6, 182, 212, 0.08)' : (isClay ? 'rgba(217, 194, 167, 0.35)' : 'rgba(30, 41, 59, 0.35)');
+      ctx.beginPath();
+      ctx.ellipse(rugP.x, rugP.y + 4 * zoom, 44 * zoom, 22 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isCyber ? 'rgba(6, 182, 212, 0.3)' : (isClay ? 'rgba(180, 83, 9, 0.25)' : 'rgba(255, 255, 255, 0.15)');
+      ctx.lineWidth = 1 * zoom;
+      ctx.stroke();
+
+      // 2. Modern L-Shaped Sectional Sofa at (2.2, 16.2)
+      const sp = isoToScreen(POIS.waitingLoungeSofa.x, POIS.waitingLoungeSofa.y, 0);
+      // Floor shadow
+      ctx.fillStyle = isNightMode ? 'rgba(0, 0, 0, 0.38)' : 'rgba(0, 0, 0, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y + 10 * zoom, 32 * zoom, 16 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sofa Tapered Walnut Legs
+      const legC = isCyber ? '#020617' : '#451a03';
+      ctx.fillStyle = legC;
+      ctx.fillRect(sp.x - 24 * zoom, sp.y + 6 * zoom, 2.5 * zoom, 5 * zoom);
+      ctx.fillRect(sp.x + 22 * zoom, sp.y + 6 * zoom, 2.5 * zoom, 5 * zoom);
+      ctx.fillRect(sp.x, sp.y + 8 * zoom, 2.5 * zoom, 5 * zoom);
+
+      // Sectional Cushion Upholstery (Tailored Slate/Teal or Warm Sand)
+      const sofaFill = isCyber ? '#0a1d2e' : (isClay ? '#e2ded5' : '#1e293b');
+      const sofaBorder = isCyber ? '#0284c7' : (isClay ? '#cbd5e1' : '#334155');
+
+      // Main Sofa Seat
+      ctx.fillStyle = sofaFill;
+      ctx.beginPath();
+      ctx.roundRect(sp.x - 26 * zoom, sp.y - 12 * zoom, 40 * zoom, 18 * zoom, 6 * zoom);
+      ctx.fill();
+      ctx.strokeStyle = sofaBorder;
+      ctx.lineWidth = 1 * zoom;
+      ctx.stroke();
+
+      // Chaise Lounge Return
+      ctx.beginPath();
+      ctx.roundRect(sp.x + 8 * zoom, sp.y - 6 * zoom, 16 * zoom, 18 * zoom, 5 * zoom);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cushioned Backrest
+      ctx.fillStyle = isCyber ? '#071524' : (isClay ? '#d4cec2' : '#0f172a');
+      ctx.beginPath();
+      ctx.roundRect(sp.x - 25 * zoom, sp.y - 24 * zoom, 38 * zoom, 13 * zoom, 5 * zoom);
+      ctx.fill();
+
+      // Designer Throw Pillows (Ochre Mustard & Burnt Terracotta)
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(sp.x - 20 * zoom, sp.y - 20 * zoom, 8 * zoom, 8 * zoom, 2 * zoom);
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.roundRect(sp.x - 10 * zoom, sp.y - 19 * zoom, 7 * zoom, 7 * zoom, 2 * zoom);
+      ctx.fill();
+
+      // Waffle-Knit Throw Blanket draped over chaise armrest
+      ctx.fillStyle = isClay ? '#ffffff' : '#f8fafc';
+      ctx.beginPath();
+      ctx.roundRect(sp.x + 16 * zoom, sp.y - 4 * zoom, 9 * zoom, 14 * zoom, 2 * zoom);
+      ctx.fill();
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 0.8 * zoom;
+      ctx.stroke();
+
+      // 3. Round Calacatta Marble & Smoked Glass Coffee Table at (3.0, 17.5)
+      const ctp = isoToScreen(POIS.waitingCoffeeTable.x, POIS.waitingCoffeeTable.y, 0);
+      // Floor shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(ctp.x, ctp.y + 6 * zoom, 16 * zoom, 8 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brass Hairpin Legs
+      ctx.strokeStyle = isCyber ? '#38bdf8' : '#d97706';
+      ctx.lineWidth = 1.2 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(ctp.x - 8 * zoom, ctp.y - 2 * zoom); ctx.lineTo(ctp.x - 10 * zoom, ctp.y + 5 * zoom);
+      ctx.moveTo(ctp.x + 8 * zoom, ctp.y - 2 * zoom); ctx.lineTo(ctp.x + 10 * zoom, ctp.y + 5 * zoom);
+      ctx.moveTo(ctp.x, ctp.y - 1 * zoom); ctx.lineTo(ctp.x, ctp.y + 6 * zoom);
+      ctx.stroke();
+
+      // Round Tabletop Slab
+      const tabTop = isCyber ? '#0b1626' : (isClay ? '#fdfbf7' : '#f8fafc');
+      ctx.fillStyle = tabTop;
+      ctx.beginPath();
+      ctx.ellipse(ctp.x, ctp.y - 6 * zoom, 15 * zoom, 7.5 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isCyber ? '#06b6d4' : (isClay ? '#e2e8f0' : 'rgba(255, 255, 255, 0.8)');
+      ctx.lineWidth = 1 * zoom;
+      ctx.stroke();
+
+      // Magazines & Minimalist Bowl on Table
+      ctx.fillStyle = '#f43f5e'; // Tech journal
+      ctx.fillRect(ctp.x - 6 * zoom, ctp.y - 8 * zoom, 5 * zoom, 3.5 * zoom);
+      ctx.fillStyle = '#38bdf8'; // Architecture monograph
+      ctx.fillRect(ctp.x + 1 * zoom, ctp.y - 8 * zoom, 5 * zoom, 3.5 * zoom);
+      ctx.fillStyle = '#10b981'; // Small ceramic succulent
+      ctx.beginPath();
+      ctx.arc(ctp.x - 1 * zoom, ctp.y - 6 * zoom, 1.8 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 4. Scandinavian Accent Lounge Armchair at (3.8, 18.2)
+      const acp = isoToScreen(POIS.waitingArmchair.x, POIS.waitingArmchair.y, 0);
+      // Floor shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(acp.x, acp.y + 5 * zoom, 12 * zoom, 6 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Curved Bentwood Oak Frame & Cognac Cushion
+      ctx.fillStyle = '#78350f'; // Bentwood frame
+      ctx.beginPath();
+      ctx.ellipse(acp.x, acp.y - 2 * zoom, 10 * zoom, 6.5 * zoom, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isCyber ? '#0b1b2d' : (isClay ? '#b45309' : '#d97706'); // Cognac leather cushion
+      ctx.beginPath();
+      ctx.ellipse(acp.x, acp.y - 4 * zoom, 8.5 * zoom, 5 * zoom, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      // Armchair back
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(acp.x - 6 * zoom, acp.y - 16 * zoom, 12 * zoom, 12 * zoom);
+      ctx.fillStyle = isCyber ? '#0b1b2d' : (isClay ? '#b45309' : '#d97706');
+      ctx.fillRect(acp.x - 5 * zoom, acp.y - 15 * zoom, 10 * zoom, 10 * zoom);
+
+      // 5. Arched Brass Floor Lamp at (1.4, 15.2)
+      const lp = isoToScreen(1.4, 15.2, 0);
+      // Heavy marble cylinder base
+      ctx.fillStyle = isNightMode ? '#1e293b' : '#f8fafc';
+      ctx.beginPath();
+      ctx.ellipse(lp.x, lp.y + 2 * zoom, 4.5 * zoom, 2.5 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Arched brass stem
+      ctx.strokeStyle = isCyber ? '#38bdf8' : '#f59e0b';
+      ctx.lineWidth = 1.6 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(lp.x, lp.y);
+      ctx.bezierCurveTo(lp.x - 4 * zoom, lp.y - 35 * zoom, lp.x + 10 * zoom, lp.y - 50 * zoom, lp.x + 18 * zoom, lp.y - 36 * zoom);
+      ctx.stroke();
+      // Hemispherical spun brass shade
+      ctx.fillStyle = isCyber ? '#06b6d4' : '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(lp.x + 18 * zoom, lp.y - 36 * zoom, 4.5 * zoom, Math.PI, 0);
+      ctx.fill();
+      // Warm light puddle pool
+      const lampGlow = ctx.createRadialGradient(lp.x + 18 * zoom, lp.y - 32 * zoom, 1 * zoom, lp.x + 18 * zoom, lp.y - 32 * zoom, 22 * zoom);
+      lampGlow.addColorStop(0, isCyber ? 'rgba(6, 182, 212, 0.35)' : 'rgba(254, 240, 138, 0.35)');
+      lampGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lampGlow;
+      ctx.beginPath();
+      ctx.arc(lp.x + 18 * zoom, lp.y - 32 * zoom, 22 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 6. Lush Fiddle Leaf Fig Tree at (1.5, 14.8)
+      drawIndoorFiddleTree(1.5, 14.8);
+    }
+
+    // --- Architectural Potted Fig Tree Helper ---
+    function drawIndoorFiddleTree(gx, gy) {
+      const p = isoToScreen(gx, gy, 0);
+      // Floor shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 3 * zoom, 9 * zoom, 5 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Terracotta cylinder pot
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.roundRect(p.x - 7 * zoom, p.y - 14 * zoom, 14 * zoom, 15 * zoom, 2.5 * zoom);
+      ctx.fill();
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - 14 * zoom, 7 * zoom, 3.5 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Trunk
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 14 * zoom);
+      ctx.lineTo(p.x - 1 * zoom, p.y - 32 * zoom);
+      ctx.lineTo(p.x + 2 * zoom, p.y - 44 * zoom);
+      ctx.stroke();
+      // Lush leaves
+      const foliage = ['#15803d', '#166534', '#14532d', '#22c55e'];
+      for (let l = 0; l < 6; l++) {
+        const ang = l * 1.1 + Math.sin(globalTick * 0.03 + l) * 0.07;
+        const lx = p.x + Math.cos(ang) * 9 * zoom;
+        const ly = p.y - 30 * zoom - l * 2.8 * zoom + Math.sin(ang) * 4 * zoom;
+        ctx.fillStyle = foliage[l % foliage.length];
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, 7.5 * zoom, 4.5 * zoom, ang, 0, Math.PI * 2);
         ctx.fill();
       }
-    }
-
-    function drawFloorDoorwayThreshold(x, y) {
-      const p = isoToScreen(x, y, 0);
-      const isCyber = visualTheme === 'cyber';
-      ctx.fillStyle = isCyber ? '#06b6d4' : '#b45309';
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y, 8 * zoom, 4 * zoom, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    function renderPonyWalls() {
-      // 1. The Pantry & UI Studio (y = 6.5, x: 1..6): Planters with Center Doorway
-      drawPlanterDivider(1.0, 6.5, 2.8, 6.5);
-      drawFloorDoorwayThreshold(3.5, 6.5);
-      drawPlanterDivider(4.2, 6.5, 6.0, 6.5);
-
-      // 2. Executive Suite & Engineering Lab (y = 6.5, x: 7..14): Planters with Center Doorway
-      drawPlanterDivider(7.0, 6.5, 9.8, 6.5);
-      drawFloorDoorwayThreshold(10.5, 6.5);
-      drawPlanterDivider(11.2, 6.5, 14.5, 6.5);
-
-      // 3. UI Studio & Cyber SOC (y = 13.5, x: 1..7): Planters with Center Doorway
-      drawPlanterDivider(1.0, 13.5, 3.5, 13.5);
-      drawFloorDoorwayThreshold(4.2, 13.5);
-      drawPlanterDivider(5.0, 13.5, 7.5, 13.5);
-
-      // 4. Engineering Lab & Part-Timer Studio (y = 13.5, x: 8..15): Planters with Double Doorway
-      drawPlanterDivider(8.0, 13.5, 10.5, 13.5);
-      drawFloorDoorwayThreshold(11.5, 13.5);
-      drawPlanterDivider(12.5, 13.5, 15.0, 13.5);
-
-      // 5. QA Lab & Meeting Room (y = 13.5, x: 16..23): Planters with Center Doorway
-      drawPlanterDivider(16.0, 13.5, 18.5, 13.5);
-      drawFloorDoorwayThreshold(19.5, 13.5);
-      drawPlanterDivider(20.5, 13.5, 23.0, 13.5);
-
-      // 6. Vertical Divider: Cyber SOC & Part-Timer Studio (x = 7.5, y: 14..19)
-      drawPlanterDivider(7.5, 14.0, 7.5, 16.0);
-      drawFloorDoorwayThreshold(7.5, 16.8);
-      drawPlanterDivider(7.5, 17.6, 7.5, 19.0);
-
-      // 7. Vertical Divider: Part-Timer Studio & Meeting Room (x = 15.5, y: 14..19)
-      drawPlanterDivider(15.5, 14.0, 15.5, 16.0);
-      drawFloorDoorwayThreshold(15.5, 16.8);
-      drawPlanterDivider(15.5, 17.6, 15.5, 19.0);
     }
 
     // --- 5. Ergonomic 3D Mesh Task Chair Component ---
@@ -2265,9 +2729,13 @@
       // 10. South-row, Head, Meeting Room & Pantry Chairs (drawn in front of table)
       EXTRA_SEATS.forEach(seat => {
         if (seat.isLongTable && seat.facing === 'south') return; // already drawn behind table
+        if (seat.zone === 'waitingRoom') return; // handled by drawWaitingRoomLounge
         const isMeeting = seat.zone === 'meetingRoom';
         drawErgonomicMeshChair(seat.seatX || seat.x, seat.seatY || seat.y, seat.facing || 'south', isMeeting, false);
       });
+
+      // 11. Waiting Room Open Space Lounge
+      drawWaitingRoomLounge();
     }
 
     // --- Presentation Video Wall in Meeting Room ---
@@ -3848,6 +4316,20 @@
       const isLead = desk.agentName === 'Claude' || desk.zone === 'executive';
       const isHunter = desk.agentName === 'Hunter' || desk.zone === 'socLab';
 
+      if (desk.zone === 'reception') {
+        // 1. Receptionist Chair behind desk
+        drawErgonomicMeshChair(seat.x, seat.y, 'south', false, isSeated);
+
+        // 2. Seated Receptionist (Tally) behind desk
+        if (isSeated && assignedAgent) {
+          drawSeatedAgent(assignedAgent, seat, desk);
+        }
+
+        // 3. Front Reception Executive Counter, Check-in Screen & 3D Logo Wall
+        drawFrontReceptionDesk(isSeated, assignedAgent);
+        return;
+      }
+
       // LAYER 1: Ambient Occlusion Floor Shadows & Chair Base
       ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
       ctx.beginPath();
@@ -4835,6 +5317,17 @@
         }
       });
 
+      // 4. Architectural Translucent Glass Partition Walls (Depth-Sorted)
+      GLASS_WALLS.forEach(wall => {
+        const midX = (wall.x1 + wall.x2) / 2;
+        const midY = (wall.y1 + wall.y2) / 2;
+        sceneItems.push({
+          type: 'glassWall',
+          depth: midX + midY,
+          wall
+        });
+      });
+
       sceneItems.sort((a, b) => a.depth - b.depth);
 
       sceneItems.forEach(item => {
@@ -4844,6 +5337,8 @@
           renderPartTimerWorkstation(item.desk, item.idx, item.assignedAgent, item.isSeated);
         } else if (item.type === 'walkingAgent') {
           drawWalkingAgent(item.agent);
+        } else if (item.type === 'glassWall') {
+          drawGlassPartitionWall(item.wall);
         }
       });
 
@@ -5067,11 +5562,13 @@
       executive:       { bg: '#0b162c', border: '#3b82f6', accent: '#60a5fa', label: 'EXECUTIVE SUITE', icon: '👑' },
       serverVault:     { bg: '#081726', border: '#06b6d4', accent: '#22d3ee', label: 'DATA VAULT', icon: '🗄️' },
       uiStudio:        { bg: '#1c0d1e', border: '#f43f5e', accent: '#fb7185', label: 'DESIGN STUDIO', icon: '🎨' },
-      bullpen:         { bg: '#091c16', border: '#3b82f6', accent: '#60a5fa', label: 'ENGINEERING LAB', icon: '⚡' },
-      qaLab:           { bg: '#081a24', border: '#0ea5e9', accent: '#38bdf8', label: 'QA & TELECOM LAB', icon: '🧪' },
-      socLab:          { bg: '#051d14', border: '#10b981', accent: '#4ade80', label: 'CYBER SOC DEFENSE', icon: '🥷' },
+      bullpen:         { bg: '#091c16', border: '#3b82f6', accent: '#60a5fa', label: 'ENGINEERING BULLPEN', icon: '⚡' },
+      qaLab:           { bg: '#081a24', border: '#0ea5e9', accent: '#38bdf8', label: 'QA & CYBER SOC LAB', icon: '🧪' },
+      waitingRoom:     { bg: '#07181c', border: '#14b8a6', accent: '#2dd4bf', label: 'WAITING ROOM LOUNGE', icon: '🛋️' },
+      reception:       { bg: '#051d14', border: '#10b981', accent: '#4ade80', label: 'FRONT RECEPTION', icon: '🛎️' },
       partTimerStudio: { bg: '#160d26', border: '#a855f7', accent: '#c084fc', label: 'PART-TIMER LONG TABLE', icon: '💻' },
       meetingRoom:     { bg: '#180d24', border: '#ec4899', accent: '#f472b6', label: 'CONFERENCE & MEETING', icon: '🤝' },
+      socLab:          { bg: '#051d14', border: '#10b981', accent: '#4ade80', label: 'CYBER SOC DEFENSE', icon: '🥷' },
     };
 
     function getTopDownScale() {
@@ -5183,6 +5680,47 @@
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(`${rc.icon} ${rc.label}`, tl.x + 26, tl.y + 18);
+      });
+
+      // 3B. Architectural Glass Partition Walls in 2D Blueprint View
+      GLASS_WALLS.forEach(wall => {
+        const p1 = toScreen(wall.x1, wall.y1);
+        const p2 = toScreen(wall.x2, wall.y2);
+
+        if (wall.doorPos !== undefined && wall.doorPos !== null) {
+          const isH = Math.abs(wall.y2 - wall.y1) < 0.01;
+          const total = isH ? Math.abs(wall.x2 - wall.x1) : Math.abs(wall.y2 - wall.y1);
+          const min = isH ? Math.min(wall.x1, wall.x2) : Math.min(wall.y1, wall.y2);
+          const tDoor = (wall.doorPos - min) / total;
+          const halfW = (wall.doorW / 2) / total;
+          const t1 = Math.max(0, tDoor - halfW);
+          const t2 = Math.min(1, tDoor + halfW);
+
+          const d1 = { x: p1.x + (p2.x - p1.x) * t1, y: p1.y + (p2.y - p1.y) * t1 };
+          const d2 = { x: p1.x + (p2.x - p1.x) * t2, y: p1.y + (p2.y - p1.y) * t2 };
+
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y); ctx.lineTo(d1.x, d1.y);
+          ctx.moveTo(d2.x, d2.y); ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+
+          // Door threshold dashed line
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(d1.x, d1.y); ctx.lineTo(d2.x, d2.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
       });
 
       // 4. Data Vault Server Racks with Animated LED Blade Blinkers
@@ -5390,6 +5928,44 @@
       ctx.fill();
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // 5D. Front Reception Counter Desk in 2D Blueprint View
+      const rcP = toScreen(POIS.receptionDesk.x, POIS.receptionDesk.y);
+      const rcW = sc * 2.8;
+      const rcH = sc * 1.3;
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.roundRect(rcP.x - rcW / 2, rcP.y - rcH / 2, rcW, rcH, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Check-in screen indicator
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(rcP.x - rcW * 0.35, rcP.y - 2, sc * 0.5, 4);
+
+      // 5E. Waiting Room Lounge Sofa & Table in 2D Blueprint View
+      const wsP = toScreen(POIS.waitingLoungeSofa.x, POIS.waitingLoungeSofa.y);
+      const wsW = sc * 2.6;
+      const wsH = sc * 1.5;
+      ctx.fillStyle = '#0a1d2e';
+      ctx.beginPath();
+      ctx.roundRect(wsP.x - wsW / 2, wsP.y - wsH / 2, wsW, wsH, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#14b8a6';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Coffee Table in 2D Blueprint View
+      const ctLP = toScreen(POIS.waitingCoffeeTable.x, POIS.waitingCoffeeTable.y);
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(ctLP.x, ctLP.y, sc * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#2dd4bf';
+      ctx.lineWidth = 1.0;
       ctx.stroke();
 
       // Empty Extra Chairs in Top-Down View
@@ -6302,29 +6878,34 @@
           document.getElementById('zoom-level').innerText = '100%';
           return;
         } else if (target === 'claude') {
-          tgx = 10.5; tgy = 3.5; tZoom = 1.35;
+          tgx = 11.5; tgy = 3.5; tZoom = 1.35;
           matchedAgent = agents.find(a => a.name === 'Claude');
         } else if (target === 'ava') {
-          tgx = 3.5; tgy = 10.0; tZoom = 1.35;
+          tgx = 4.0; tgy = 10.0; tZoom = 1.35;
           matchedAgent = agents.find(a => a.name === 'Ava');
         } else if (target === 'hunter') {
-          tgx = 4.2; tgy = 16.5; tZoom = 1.35;
+          tgx = 21.0; tgy = 10.0; tZoom = 1.35;
           matchedAgent = agents.find(a => a.name === 'Hunter');
         } else if (target === 'archie') {
-          tgx = 12.5; tgy = 11.0; tZoom = 1.35;
+          tgx = 13.2; tgy = 10.5; tZoom = 1.35;
           matchedAgent = agents.find(a => a.name === 'Archie');
         } else if (target === 'victor') {
-          tgx = 18.0; tgy = 11.5; tZoom = 1.35;
+          tgx = 18.0; tgy = 10.0; tZoom = 1.35;
           matchedAgent = agents.find(a => a.name === 'Victor');
+        } else if (target === 'reception') {
+          tgx = 5.6; tgy = 16.0; tZoom = 1.35;
+          matchedAgent = agents.find(a => a.name === 'Tally');
+        } else if (target === 'waitingRoom' || target === 'lounge') {
+          tgx = 2.5; tgy = 16.5; tZoom = 1.35;
         } else if (target === 'bullpen') {
-          tgx = 10.5; tgy = 10.0; tZoom = 1.25;
+          tgx = 11.5; tgy = 10.0; tZoom = 1.25;
         } else if (target === 'server') {
-          tgx = 19.0; tgy = 3.5; tZoom = 1.25;
+          tgx = 19.5; tgy = 3.5; tZoom = 1.25;
         } else if (target === 'parttimers') {
-          tgx = 11.5; tgy = 16.8; tZoom = 1.35;
+          tgx = 11.5; tgy = 16.6; tZoom = 1.35;
         } else if (target === 'meetingRoom' || target === 'warroom') {
           tgx = 19.5; tgy = 16.5; tZoom = 1.25;
-        } else if (target === 'pantry' || target === 'lounge') {
+        } else if (target === 'pantry') {
           tgx = 3.5; tgy = 3.5; tZoom = 1.25;
         }
 
