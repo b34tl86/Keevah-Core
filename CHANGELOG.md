@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Cold or warm, per department.** Settings → Departments has Transfer (Cold · Warm), Notes email and Send notes (Always · Ask the colleague · Never). Cold puts the caller straight through, with no ring limit. Warm: the receptionist asks your colleague first. Use Cold for ring groups, queues or menus. Existing departments become Warm with no notes, so nothing changes until someone edits them. Admins and super admins edit; viewers can't open Reception settings.
+- **Colleagues now answer out loud.** On a warm transfer the receptionist tells the caller she's checking, and a soft hold tone plays. She rings the colleague, waits for a person to speak, says who's calling and why, and asks whether they'll take the call (and, on "Ask the colleague", whether they want the notes by email). Only a yes puts the caller through. Voicemail, a recorded menu, music, or no one speaking within a few seconds count as no answer, and no caller details are spoken. If the colleague doesn't take the call, the receptionist comes back and offers a message. The colleague's words aren't recorded.
+- **One try per department per call.** A department that didn't take the call or didn't answer isn't rung again in that call.
+- **Call logs show the transfer attempts** ("Sales didn't take it · Support no answer · message taken"), and the list shows the last outcome.
+- **Call notes by email.** After the call, to the department's saved address only: the summary email's content, with the transcript only if the organisation includes transcripts. Subject: "Call notes: {caller} for {department}".
+
+### Changed
+
+- **Upgrade step: warm transfers need the new `[keevah-consult]` dialplan context.** Copy it from `asterisk/extensions.conf.example` into `extensions.conf` and run `asterisk -rx "dialplan reload"`. Until then every warm transfer counts as no answer and the receptionist offers to take a message; nobody is put through. Today's whisper-style warm transfer is gone.
+- **`[ai-transfer]` update (optional).** It now dials with no time limit when the department is Cold (channel variable `AI_TRANSFER_COLD=1`) and for 30 seconds otherwise. With the old context, cold transfers still ring, for 30 seconds only.
+
+### Removed
+
+- The whisper path: `[ai-agent-leg]`, the whisper recordings and the `ai-whisper` folder, the `WHISPER_SOUND_DIR` setting, and the System page's "Transfer announcements folder" check. An old `WHISPER_SOUND_DIR` in `.env` is ignored. You can delete the folder and the `[ai-agent-leg]` context.
+
 ### Fixed
 
 - **Names ending in "s" no longer sound wrong.** An organisation called "Inkas Armored Vehicles" is now "Inkas Armored Vehicles'", not "Inkas Armored Vehicles's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts. It applies to `{receptionist_name}'s` too ("James'"), accepts the lookalike apostrophes (‘ ʼ ´ `) in a saved wording, and leaves a name that already ends in "'s" ("Lloyd's") as it is. The notice's character counter follows the same rule.

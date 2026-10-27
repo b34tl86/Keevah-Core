@@ -316,6 +316,12 @@ Restrained and compact.
 - **Focus:** border turns to the ring colour with a 3px ring at 50%.
 - **Error / Disabled:** Destructive Red border and a 20% red ring; disabled at 50% opacity.
 
+### Segmented choice
+- **Use:** two to three exclusive options on a settings row (Transfer: Cold · Warm; Send notes: Always · Ask the colleague · Never). Native radios in a fieldset with a legend, so it is one tab stop and arrow keys move the choice.
+- **Style:** one bordered, rounded strip; the chosen segment is filled in the primary colour with semibold text, the others muted with a hover wash. Disabled at 50% opacity; an error draws a Destructive Red border and ring, with the message under it.
+- **Size:** each segment is a 44px target on phones, about 30px from 640px.
+- **Focus:** the ring sits on the label (the radio itself is visually hidden), drawn inside the segment in its own text colour so it shows on the chosen segment too.
+
 ### Navigation
 - **Sidebar:** the charcoal sign panel. Group labels in the Label style in Sign-Panel Muted. Items are 14px text with a 16px icon, 8px padding, 4.8px radius; hover fills Sign-Panel Active. The active item fills Sign-Panel Active, goes semibold white and carries the 3px yellow location bar on its left edge. Collapses to icons; on phones it opens as a sheet.
 - **Settings rail:** the same grammar on the ground: grouped items in Quiet Ink, the active item on a white fill, semibold, with the same yellow location bar. The long reception form adds its section links under the active item, indented behind a hairline.
