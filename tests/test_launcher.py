@@ -191,6 +191,52 @@ def test_the_services_read_keevah_env_and_not_what_the_shell_has_set(tmp_path, m
     assert "KEEVAH_ADMIN_PASSWORD" not in env  # the first run's answers stay in the launcher
 
 
+def test_a_setting_written_in_lower_case_in_keevah_env_still_wins(tmp_path, monkeypatch):
+    """The app reads setting names in any case, so the comparison ignores case on both sides."""
+    (tmp_path / "keevah.env").write_text('gemini_api_key="AIza-saved"\nexport Database_Url="sqlite:///here.db"\n')
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-from-the-shell")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///elsewhere.db")
+    env = launcher.service_environment(tmp_path, 8123, telephony=False)
+    assert "GEMINI_API_KEY" not in env and "DATABASE_URL" not in env
+
+
+def test_keevah_env_wins_over_the_shell_in_the_launchers_own_process(tmp_path, monkeypatch):
+    """The first run makes the database and the super admin in the launcher itself, so a setting keevah.env names
+    must not stay in its environment either (it would win over the file there)."""
+    values = launcher.first_run_settings(tmp_path, "AIza-saved")
+    launcher.write_env_file(tmp_path / "keevah.env", values)
+    for key in values:
+        monkeypatch.setenv(key, "from-the-shell")  # monkeypatch puts the suite's own values back afterwards
+    if os.name != "nt":
+        monkeypatch.setenv("database_url", "sqlite:///lower-case.db")  # one name to POSIX, the same to the settings
+    monkeypatch.setenv("FASTAGI_PORT", "14573")  # not in keevah.env: kept
+    monkeypatch.setenv("KEEVAH_ENV_FILE", "")
+    monkeypatch.chdir(tmp_path)
+
+    launcher.use_data_dir(tmp_path)
+    assert [key for key in os.environ if key.upper() in values] == []
+    assert os.environ["FASTAGI_PORT"] == "14573"
+    assert os.environ["KEEVAH_ENV_FILE"] == str(tmp_path / "keevah.env")
+
+
+def test_a_shell_database_url_doesnt_redirect_the_first_run(tmp_path):
+    """End to end, as a person runs it: `keevah setup --no-input` with a DATABASE_URL exported for something else.
+    The database and its super admin belong in the data folder that keevah.env names, not where the shell points."""
+    import sqlite3
+    import subprocess
+
+    data, elsewhere = tmp_path / "Keevah Data", tmp_path / "elsewhere.db"
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if key in os.environ}
+    env.update(ADMIN, HOME=str(tmp_path), DATABASE_URL="sqlite:///" + elsewhere.as_posix())
+    done = subprocess.run([sys.executable, str(ROOT / "packaging" / "launcher.py"), "setup", "--no-input",
+                           "--data-dir", str(data)], cwd=tmp_path, env=env, capture_output=True, text=True,
+                          timeout=180, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not elsewhere.exists()
+    with sqlite3.connect(data / "keevah.db") as db:
+        assert db.execute("SELECT email, role FROM users").fetchall() == [("owner@example.com", "super_admin")]
+
+
 def test_the_first_run_env_file_turns_secure_cookies_off(tmp_path):
     """Packaged, Keevah is production over plain http on 127.0.0.1, where Safari may refuse Secure cookies."""
     assert launcher.first_run_settings(tmp_path, "")["COOKIE_SECURE"] == "false"
