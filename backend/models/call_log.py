@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import Enum, ForeignKey, String
+from sqlalchemy import JSON, Enum, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database import Base, utcnow
@@ -58,6 +58,8 @@ class CallLog(Base):
     is_test: Mapped[bool] = mapped_column(default=False)
     # Why the call ended, as the telephony service saw it (caller_hangup, end_call, connect_failed, ...).
     end_reason: Mapped[str | None] = mapped_column(String(40))
+    # Every department the call was offered to, in order: [{department, style, outcome, notes_due}].
+    transfer_attempts: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     transcripts: Mapped[list[Transcript]] = relationship(

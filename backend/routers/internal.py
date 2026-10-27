@@ -28,7 +28,10 @@ from backend.schemas.internal import (
 )
 from backend.services import ai_models, ai_notice, test_calls
 from backend.services.call_service import ingest_call
-from backend.services.email_service import send_call_summary_job
+from backend.services.email_service import (
+    send_call_summary_job,
+    send_department_notes_job,
+)
 from backend.services.knowledge import providers
 from backend.services.knowledge.index import (
     embed_question,
@@ -76,6 +79,10 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         opening_hours=tenant.opening_hours,
         ai_fallback_extension=tenant.ai_fallback_extension,
         department_extensions=tenant.department_extensions or {},
+        department_options={
+            name: {"transfer": option.get("transfer", "warm"), "send_notes": option.get("send_notes", "never")}
+            for name, option in (tenant.department_options or {}).items()
+            if name in (tenant.department_extensions or {})},
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
@@ -137,6 +144,8 @@ def ingest(
         response.status_code = status.HTTP_200_OK
     else:
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
+        for department in dict.fromkeys(a["department"] for a in log.transfer_attempts or [] if a.get("notes_due")):
+            background_tasks.add_task(send_department_notes_job, tenant_id, log.id, department, db.get_bind())
     if body.call_uuid:
         registry.end(body.call_uuid)
     return log

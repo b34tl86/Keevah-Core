@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -17,6 +17,15 @@ class TranscriptEntry(BaseModel):
     speaker: Annotated[Speaker, Field(strict=False)]
     text: Annotated[str, StringConstraints(max_length=10000)]
     timestamp_ms: Annotated[int, Field(ge=0)]
+
+
+class TransferAttempt(BaseModel):
+    model_config = STRICT_INPUT
+
+    department: Annotated[str, StringConstraints(max_length=50)]
+    style: Literal["cold", "warm"]
+    outcome: Literal["put_through", "accepted", "declined", "no_answer"]
+    notes_due: bool = False
 
 
 class CallLogIngest(BaseModel):
@@ -41,6 +50,7 @@ class CallLogIngest(BaseModel):
     end_reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
     transcripts: Annotated[list[TranscriptEntry], Field(max_length=5000)] = Field(default_factory=list)
     unanswered_questions: Annotated[list[ShortText], Field(max_length=20)] = Field(default_factory=list)
+    transfer_attempts: Annotated[list[TransferAttempt], Field(max_length=10)] = Field(default_factory=list)
 
     @field_validator("call_uuid")
     @classmethod
@@ -73,6 +83,7 @@ class CallLogOut(BaseModel):
     ended_at: datetime | None
     transferred_to_extension: str | None
     transfer_warm: bool
+    transfer_attempts: list[TransferAttempt] = Field(default_factory=list)
     returned_at: datetime | None
     is_test: bool
     created_at: datetime

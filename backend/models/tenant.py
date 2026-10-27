@@ -43,6 +43,9 @@ class Tenant(Base):
     asterisk_context: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    # Per department: {"transfer": "cold"|"warm", "notes_email": str|None, "send_notes": "always"|"ask"|"never"}.
+    # A department with no entry uses the defaults (warm, no notes). Names not in department_extensions are ignored.
+    department_options: Mapped[dict[str, dict]] = mapped_column(JSON, default=dict, server_default="{}")
 
     # Its admins and viewers see server status on their dashboard (plain states only); set by super admins.
     show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -331,13 +331,44 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             _record_failure(db, tenant, call_log_id, msg)
 
 
-def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str) -> None:
+def send_department_notes_job(tenant_id: int, call_log_id: int, department: str, db_engine: Any = None) -> None:
+    """Background task: email a call's notes to the department it was put through to. The address is read now, from
+    the organisation's saved options; if it has gone since the call, nothing is sent."""
+    session_factory = (lambda: Session(db_engine)) if db_engine is not None else SessionLocal
+    with session_factory() as db:
+        tenant = db.get(Tenant, tenant_id)
+        if not tenant:
+            return
+        address = ((tenant.department_options or {}).get(department) or {}).get("notes_email")
+        if not address:
+            return
+        call_log = db.scalar(
+            select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
+        if not call_log:
+            return
+        extra = {"department": department}
+        config = resolve_smtp_config(db, tenant)
+        if not config:
+            _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, **extra)
+            return
+        _, plain_text, html_content = format_call_email(tenant, call_log)
+        subject = f"Call notes: {call_log.caller_name or call_log.caller_id or 'Unknown caller'} for {department}"
+        ok, msg = _sync_send_email(config, address, subject, plain_text, html_content)
+        if ok:
+            log.info("Sent call notes for call %s to the %s department", call_log_id, department)
+        else:
+            _record_failure(db, tenant, call_log_id, msg, to=address, **extra)
+
+
+def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, to: str | None = None,
+                    **details: str) -> None:
     """A summary nobody receives must not fail silently: it goes in the organisation's audit log, and the
     System page counts them."""
-    log.error("Call summary email for call %s to %s not sent: %s", call_log_id, tenant.notification_email, reason)
+    to = to or tenant.notification_email
+    log.error("Call email for call %s to %s not sent: %s", call_log_id, to, reason)
     audit_service.record(db, "call_logs.email_failed", tenant_id=tenant.id, outcome="failure",
                          target_type="call_log", target_id=call_log_id,
-                         details={"to": tenant.notification_email, "reason": reason[:300]})
+                         details={"to": to, "reason": reason[:300], **details})
     db.commit()
 
 

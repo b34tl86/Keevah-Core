@@ -28,6 +28,37 @@ Prompt = Annotated[str, StringConstraints(min_length=1, max_length=20000)]
 AmiUser = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 AmiSecret = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Departments = Annotated[dict[DepartmentKey, Extension], Field(max_length=50)]
+class DepartmentOptions(BaseModel):
+    """How one department takes a transfer. Cross-field rules are checked in the router, with plain messages."""
+    model_config = STRICT_INPUT
+
+    transfer: Literal["cold", "warm"] = "warm"
+    notes_email: EmailStr | None = None
+    send_notes: Literal["always", "ask", "never"] = "never"
+
+    @field_validator("notes_email", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+
+DepartmentOptionsMap = Annotated[dict[DepartmentKey, DepartmentOptions], Field(max_length=50)]
+
+
+def department_options_problem(options: dict, departments: dict) -> str | None:
+    """Why these options can't be saved with these departments, in plain words; None when they can."""
+    for name, option in options.items():
+        if name not in departments:
+            return f"There's no department called {name}."
+        if option["send_notes"] != "never" and not option["notes_email"]:
+            return "Choose a notes email before sending notes."
+        if option["transfer"] == "cold" and option["send_notes"] == "ask":
+            return "A cold transfer can't ask the colleague."
+    return None
+
+
 EmailTrigger = Literal["all", "action_required"]
 RECEPTIONIST_NAME_MAX = 40
 WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -167,6 +198,7 @@ class TenantUpdate(BaseModel):
     silence_hangup_seconds: SilenceHangupSeconds | None = None
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
+    department_options: DepartmentOptionsMap | None = None
 
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
@@ -227,6 +259,7 @@ class TenantOut(BaseModel):
     silence_hangup_seconds: int = 30
     ai_fallback_extension: str
     department_extensions: dict[str, str]
+    department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)
     show_server_status: bool = False
 
     notification_email: str | None = None
