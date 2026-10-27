@@ -16,6 +16,7 @@ from pathlib import Path
 from backend.config import Settings, settings
 from backend.services.ami_service import AmiClient
 from telephony.backend_client import BackendClient
+from telephony.consult import ConsultContext, make_consult_bridge
 from telephony.gemini_audio_bridge import (
     GREETING_PROMPT,
     NOTICE_GREETING_PROMPT,
@@ -23,7 +24,6 @@ from telephony.gemini_audio_bridge import (
     build_system_instruction,
     build_tools,
     gemini_connector,
-    synthesize_announcement,
 )
 from telephony.hours import office_note, office_status
 from telephony.service import TelephonyService
@@ -79,12 +79,13 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             hold_caller_until_first_turn=says_notice,
         )
 
-    async def synthesize(text: str, voice: str | None = None, model: str | None = None) -> bytes:
-        return await synthesize_announcement(connector, model or cfg.gemini_live_model, text, voice=voice)
+    def consult_bridge_factory(consult: ConsultContext) -> GeminiLiveBridge:
+        # A warm transfer's colleague leg: the organisation's voice and live model, the consult instruction and its one
+        # tool; never the persona, the AI notice or the knowledge base.
+        return make_consult_bridge(connector, cfg.gemini_live_model, consult)
 
     transferer = AsteriskTransferer(
         lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
-        synthesize, Path(cfg.whisper_sound_dir),
     )
     generators: dict[tuple[str, str | None], Generator] = {}  # one client per model pair, reused across calls
 
@@ -100,6 +101,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
         dead_letter_dir=LOG_DIR / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
+        consult_bridge_factory=consult_bridge_factory,
     )
 
 
