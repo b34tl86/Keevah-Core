@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-10-27
+
+The first downloadable packages (Preview) for Windows, macOS and Linux, the checks and release pipeline
+behind them, and a dozen wording and display fixes found while preparing the public showcase.
+
 ### Added
 - **Packages for Windows, macOS and Linux (Preview).** Each release carries `keevah-<version>-windows.zip`,
   `keevah-<version>-macos.zip` (Apple silicon) and `keevah-<version>-linux.zip` (x64), with `SHA256SUMS.txt`. They
