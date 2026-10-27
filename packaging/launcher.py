@@ -48,6 +48,7 @@ STOP_TIMEOUT = 15  # seconds each service gets to finish before it is ended
 NO_INPUT_VARIABLES = ("GEMINI_API_KEY", "KEEVAH_ADMIN_EMAIL", "KEEVAH_ADMIN_NAME", "KEEVAH_ADMIN_PASSWORD")
 NO_GEMINI_KEY = ("No Gemini API key for now. The dashboard works without one, but Keevah can't answer calls until "
                  "you add it with: keevah setup")
+USER_UMASK: int | None = None  # the person's own umask, set back for a browser Keevah starts (keep_files_private)
 
 
 class SetupError(Exception):
@@ -84,6 +85,15 @@ def resolve_data_dir(override: str | None) -> Path:
     if override:
         return Path(override).expanduser().resolve()
     return default_data_dir(platform.system(), os.environ, Path.home())
+
+
+def keep_files_private() -> None:
+    """POSIX: everything Keevah writes is its owner's alone (umask 077): the database, keys, logs, recordings and
+    documents. Keevah makes a new data folder 700, but --data-dir may name one that already exists and is open to
+    others. Called at start-up; the services inherit it."""
+    global USER_UMASK
+    if os.name != "nt":
+        USER_UMASK = os.umask(0o077)
 
 
 def make_data_dir(data_dir: Path) -> None:
@@ -537,6 +547,10 @@ def open_in_browser(url: str) -> None:
                 os.environ.pop("LD_LIBRARY_PATH", None)
             else:
                 os.environ["LD_LIBRARY_PATH"] = original
+    if USER_UMASK is not None:
+        # The browser may start as Keevah's child (xdg-open on Linux): the person's downloads keep their own umask.
+        # The services are already running with Keevah's, and this process writes nothing more.
+        os.umask(USER_UMASK)
     threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
@@ -754,6 +768,7 @@ def _own_console_window() -> bool:
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    keep_files_private()
     if not getattr(sys, "frozen", False):
         sys.path.insert(0, str(bundle_dir()))  # run from source: backend and telephony are in the project folder
     for stream in (sys.stdout, sys.stderr):
