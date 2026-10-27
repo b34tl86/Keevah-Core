@@ -1,4 +1,4 @@
-"""The AI notice every call opens with: "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed."
+"""The AI notice every call opens with: "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed."
 
 It is always on. Admins may reword it (Reception settings), but an empty wording means the default, and no setting
 turns it off. It is recorded once per (wording, voice, model) in the organisation's voice, with the speech path the
@@ -29,11 +29,12 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.models import Tenant
 from backend.services import ai_models
+from backend.services.wording import possessive
 
 log = logging.getLogger(__name__)
 
-DEFAULT = "Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. This call is transcribed."
-DEFAULT_NO_NAME = "Hello, you're through to {organisation}'s AI assistant. This call is transcribed."
+DEFAULT = "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed."
+DEFAULT_NO_NAME = "Hello, you're through to the AI assistant at {organisation}. This call is transcribed."
 DEFAULT_VOICE = "Aoede"  # as the telephony service: an organisation without a voice speaks in this one
 MAX_LENGTH = 240
 LONGEST_NAME = 40  # RECEPTIONIST_NAME_MAX: a wording's {receptionist_name} is measured at this length
@@ -50,6 +51,11 @@ SAYS_AI = "The notice must say the caller is speaking with an AI."
 SAYS_TRANSCRIBED = "The notice must say the call is transcribed or recorded."
 
 _PLACEHOLDER = re.compile(r"\{(receptionist_name|organisation)\}")
+# Everything fill() replaces, found in one pass so a name containing a placeholder is never expanded again. A saved
+# wording's "{organisation}'s" or "{receptionist_name}'s" (either case of the s, and the straight, curly or a
+# lookalike apostrophe: ' \u2019 \u2018 \u02bc \u00b4 `) takes the possessive house rule.
+_FILL = re.compile(
+    r"\{(organisation|receptionist_name)\}['\u2019\u2018\u02bc\u00b4`][sS]\b|\{receptionist_name\}|\{organisation\}")
 _LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
 _AI = re.compile(r"\bAI\b")
 _TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
@@ -87,7 +93,14 @@ def fill(template: str, organisation: str, receptionist_name: str | None) -> str
     """The two placeholders filled in as plain text. Never str.format: a wording's other braces could reach into
     objects, and a name's braces or backslashes are words, not more placeholders. Always one line."""
     values = {"organisation": organisation or "", "receptionist_name": receptionist_name or ""}
-    return " ".join(_PLACEHOLDER.sub(lambda m: values[m.group(1)], template).split())
+
+    def replace(match: re.Match) -> str:
+        token = match.group(0)
+        if token in ("{receptionist_name}", "{organisation}"):
+            return values[token[1:-1]]
+        return possessive(values[match.group(1)])
+
+    return " ".join(_FILL.sub(replace, template).split())
 
 
 def validate(template: str, tenant) -> str | None:

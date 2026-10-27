@@ -457,3 +457,78 @@ def test_migrations_add_the_invite_columns_to_an_old_database(tmp_path):
     with eng.connect() as conn:
         row = conn.execute(text("SELECT invite_sent_at, invite_failed FROM users WHERE id = 1")).one()
     assert tuple(row) == (None, 0)  # existing people aren't invited
+
+
+def test_two_accepts_of_one_link_at_the_same_moment_only_one_wins(tmp_path, monkeypatch):
+    """Two sessions both find the live link before either spends it (a file database, so they are two real
+    connections): exactly one sets the password, the other is told the link is spent."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.database import Base
+    from backend.dependencies import get_db
+    from backend.main import create_app
+    from backend.routers import invites
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 10})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with sessions() as setup:
+        user = make_user(setup, "new@test.com", UserRole.viewer, make_tenant(setup))
+        token = verification_codes.issue_link(setup, user, verification_codes.INVITE, timedelta(hours=72))
+        setup.commit()
+        user_id = user.id
+
+    def get_session():
+        with sessions() as session:
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_db] = get_session
+    first, second = TestClient(app), TestClient(app)
+    real_verify, replies = invites.verification_codes.verify_link, {}
+
+    def verify_then_let_the_other_accept(db, tok, purpose):
+        found = real_verify(db, tok, purpose)
+        if "begun" not in replies:  # the first request has the live link in hand; the second now runs in full
+            replies["begun"] = True
+            replies["second"] = _accept(second, tok, "Second!Passw0rd-22")
+        return found
+
+    monkeypatch.setattr(invites.verification_codes, "verify_link", verify_then_let_the_other_accept)
+
+    replies["first"] = _accept(first, token, "First!Passw0rd-11")
+
+    outcomes = [replies["first"], replies["second"]]
+    assert sorted(r.status_code for r in outcomes) == [204, 400]
+    assert next(r for r in outcomes if r.status_code == 400).json()["detail"] == EXPIRED
+    winner = "First!Passw0rd-11" if replies["first"].status_code == 204 else "Second!Passw0rd-22"
+    with sessions() as check:
+        assert verify_password(winner, check.get(User, user_id).hashed_password)
+        accepted = check.scalars(select(AuditEvent).where(AuditEvent.action == "user.invite_accepted")).all()
+        assert len(accepted) == 1  # one acceptance in the record, not two
+
+
+def test_a_token_with_leading_zeros_in_the_person_number_is_refused(admin_client, client, invites_on, db):
+    _invite(admin_client)
+    token = _token(invites_on[0])
+    user_id, _, secret = token.partition(".")
+
+    for padded in (f"0{user_id}.{secret}", f"000{user_id}.{secret}"):
+        assert _refused(_accept(client, padded)), padded
+    assert _accept(client, token).status_code == 204  # the token as emailed still works
+
+
+def test_the_invited_password_is_hashed_before_the_link_is_spent(admin_client, client, invites_on, monkeypatch):
+    from backend.routers import invites
+
+    order = []
+    real_hash, real_spend = invites.hash_password, verification_codes.spend
+    monkeypatch.setattr(invites, "hash_password", lambda p: order.append("hash") or real_hash(p))
+    monkeypatch.setattr(verification_codes, "spend", lambda db, row: order.append("spend") or real_spend(db, row))
+    _invite(admin_client)
+    order.clear()  # the invite itself hashed an unusable password
+
+    assert _accept(client, _token(invites_on[0])).status_code == 204
+
+    assert order == ["hash", "spend"]

@@ -24,6 +24,7 @@ from backend.services import ai_models, system_status, test_calls
 from backend.services.alerts.engine import REMIND_AT, AlertEngine, Observation
 from backend.services.ami_service import AmiClient, AmiError
 from backend.services.scheduler import Job
+from backend.services.wording import possessive
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +40,10 @@ CONTACT_OK = {"reachable", "avail", "unknown", "nonqualified", "nonqual"}
 # ------------------------------------------------------------------ one check each
 
 
-async def telephony_observation() -> Observation:
+async def telephony_observation() -> Observation | None:
+    """None when telephony is off on purpose (nothing to watch)."""
+    if not settings.telephony_enabled:
+        return None
     check = await system_status.check_telephony()
     return Observation("telephony", None, check.status == "ok", "Telephony service isn't answering", check.detail)
 
@@ -53,9 +57,11 @@ async def asterisk_observation() -> Observation | None:
 
 
 async def gemini_observation(session_factory: Callable[[], Session], check=system_status.check_gemini,
-                             now: Callable[[], datetime] = utcnow) -> Observation:
+                             now: Callable[[], datetime] = utcnow) -> Observation | None:
     """The models check, or calls that couldn't connect to Gemini: either one failing means Gemini is down. Test
-    calls aren't counted, as on the System page."""
+    calls aren't counted, as on the System page. None without an API key (nothing to watch)."""
+    if not settings.gemini_api_key.strip():
+        return None
     def read() -> tuple[ai_models.AiModels, int]:
         with session_factory() as db:
             failed = db.scalar(select(func.count(CallLog.id)).where(
@@ -185,7 +191,7 @@ async def line_observations(lines: list[Line], ami_factory: Callable[[], AmiClie
         elif good := [s for s in mine if s.lower() in REGISTRATION_OK]:
             results.append(_line(line, True, f"Trunk {line.trunk} is {good[0]}"))
         else:
-            results.append(_line(line, False, f"Trunk {line.trunk}'s registration is {mine[0]}"))
+            results.append(_line(line, False, f"Trunk {possessive(line.trunk)} registration is {mine[0]}"))
 
     async def worker() -> None:
         client = ami_factory()

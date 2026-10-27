@@ -25,6 +25,7 @@ from backend.schemas.tenant import (
     TenantCreate,
     TenantOut,
     TenantUpdate,
+    department_options_problem,
 )
 from backend.services import (
     ai_models,
@@ -135,6 +136,15 @@ def update_tenant(
                             "Only a super-admin can change name, subdomain, status, server status or phone wiring")
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
+    if changes.get("department_options") is not None:
+        changes["department_options"] = {name: dict(option) for name, option in changes["department_options"].items()}
+        if problem := department_options_problem(
+                changes["department_options"], changes.get("department_extensions", tenant.department_extensions) or {}):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    if "department_extensions" in changes and changes["department_extensions"] is not None:
+        # Renamed or deleted departments take their options with them, so a name coming back starts fresh.
+        kept = changes.get("department_options", tenant.department_options) or {}
+        changes["department_options"] = {n: o for n, o in kept.items() if n in changes["department_extensions"]}
     credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:

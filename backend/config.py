@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # Held by the one process that runs the timed jobs (retention, checks, backups). A relative path is from the
     # Keevah folder, so every process takes the same lock whatever directory it was started in.
     scheduler_lock_file: str = "data/scheduler.lock"
+    # The telephony log, and call records the telephony service couldn't deliver to the backend (failed_ingest/).
+    # A relative path is from the Keevah folder; the packaged app points it into its data folder.
+    log_dir: str = "logs"
 
     # Backups: deployment settings, never editable from the web. Off until BACKUP_DIR and BACKUP_AGE_RECIPIENT are
     # both set. The archive is encrypted to this age public key; its private key never comes near the server.
@@ -85,10 +88,10 @@ class Settings(BaseSettings):
     asterisk_ami_secret: str = Field("", repr=False)
 
     fastagi_host: str = "127.0.0.1"
+    telephony_enabled: bool = True  # false: the telephony service is off on purpose (the Mac and Windows packages)
     fastagi_port: int = 4573
     audiosocket_host: str = "127.0.0.1"
     audiosocket_port: int = 9092
-    whisper_sound_dir: str = "/var/lib/asterisk/sounds/ai-whisper"
 
     # Global SMTP defaults (used if tenant does not configure custom SMTP server)
     smtp_host: str | None = None
@@ -98,11 +101,20 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
 
+    # Whether the session, refresh, CSRF and sign-in-step cookies are Secure. None follows ENVIRONMENT=production.
+    # Set false for a production install served over plain http (the packaged app on 127.0.0.1); keep it on behind HTTPS.
+    cookie_secure: bool | None = None
+
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
 
-    @field_validator("ai_notice_dir", "scheduler_lock_file")
+    @property
+    def cookies_secure(self) -> bool:
+        """The one answer for every cookie and the CSRF middleware."""
+        return self.is_production if self.cookie_secure is None else self.cookie_secure
+
+    @field_validator("ai_notice_dir", "scheduler_lock_file", "log_dir")
     @classmethod
     def _from_the_project_folder(cls, value: str) -> str:
         return _anchored(value)

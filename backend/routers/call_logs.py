@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, require_role
-from backend.models import CallLog, Disposition, User, UserRole
+from backend.models import CallLog, Disposition, Tenant, User, UserRole
 from backend.schemas.call_log import (
     CallLogDetail,
     CallLogOut,
@@ -143,4 +143,8 @@ def mark_unreturned(call_id: int, request: Request, db: Session = Depends(get_db
 
 @router.get("/{call_id}", response_model=CallLogDetail)
 def call_log_detail(call_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ALL_ROLES))):
-    return get_call_log(db, user, call_id)
+    log = get_call_log(db, user, call_id)
+    detail = CallLogDetail.model_validate(log)
+    tenant = db.get(Tenant, log.tenant_id)
+    detail.receptionist_name = tenant.receptionist_name if tenant else None
+    return detail

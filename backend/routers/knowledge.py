@@ -55,6 +55,7 @@ from backend.services.knowledge.extract import (
     check_upload,
 )
 from backend.services.knowledge.index import TIMEOUTS, has_knowledge, index_source
+from backend.services.knowledge.index import _fail as index_fail
 from backend.services.knowledge.jobs import index_document_job, read_link_job
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 MAX_UPLOAD = 20 * 1024 * 1024
 LIMITS = {"document": 50, "link": 10, "note": 100}
 ASK_LIMIT = "10/minute"
+NOTE_DEADLINE_SECONDS = 14  # saving a note (its embed, and any retries) gives up before the page does
 ASK_DEADLINE_SECONDS = 14  # the whole ask (question embed, search, answer): the page gives up at 15 s
 STALE_AFTER = timedelta(minutes=10)  # a read that has shown no progress for this long was lost (restart, crash)
 NOT_FOUND = "Not found."
@@ -278,7 +280,16 @@ async def _save_note(scope: Scope, note: KnowledgeSource, text: str,
     if not editing:
         note.status, note.status_detail = "reading", None
         scope.db.commit()
-    ok = await index_source(scope.db, note.id, providers.document_embedder(), keep_on_failure=editing)
+    try:
+        ok = await asyncio.wait_for(
+            index_source(scope.db, note.id, providers.document_embedder(), keep_on_failure=editing),
+            NOTE_DEADLINE_SECONDS)
+    except TimeoutError:  # Gemini isn't answering: give up now rather than hold the request open
+        log.warning("Saving a note timed out")
+        scope.db.rollback()
+        ok = False
+        if not editing:
+            index_fail(scope.db, note.id, "Couldn't save in time: edit the note to try again")
     if not ok and editing:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't save the change: try again.")
     scope.db.refresh(note)

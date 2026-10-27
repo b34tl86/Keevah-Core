@@ -93,3 +93,72 @@ def test_requests_and_resets_are_audited(client, admin, mail_server, db):
     db.expire_all()
     actions = [e.action for e in db.query(AuditEvent).filter(AuditEvent.action.like("auth.password_reset%"))]
     assert actions == ["auth.password_reset_requested", "auth.password_reset_completed"]
+
+
+def test_two_resets_with_one_code_at_the_same_moment_only_one_wins(tmp_path, monkeypatch):
+    """Two sessions both find the live code before either spends it (a file database: two real connections)."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.database import Base
+    from backend.dependencies import get_db
+    from backend.main import create_app
+    from backend.models import UserRole
+    from backend.routers import password_reset
+    from backend.services import verification_codes
+    from backend.services.auth_service import verify_password
+    from tests.conftest import make_tenant, make_user
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 10})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with sessions() as setup:
+        user = make_user(setup, "admin@test.com", UserRole.admin, make_tenant(setup))
+        code = verification_codes.issue(setup, user, verification_codes.PASSWORD_RESET)
+        setup.commit()
+
+    def get_session():
+        with sessions() as session:
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_db] = get_session
+    first, second = TestClient(app), TestClient(app)
+    real_verify, replies = password_reset.verification_codes.verify, {}
+
+    def verify_then_let_the_other_reset(db, who, purpose, given):
+        found = real_verify(db, who, purpose, given)
+        if "begun" not in replies:
+            replies["begun"] = True
+            replies["second"] = _confirm(second, "admin@test.com", code, "Second!Passw0rd-22")
+        return found
+
+    monkeypatch.setattr(password_reset.verification_codes, "verify", verify_then_let_the_other_reset)
+
+    replies["first"] = _confirm(first, "admin@test.com", code, "First!Passw0rd-11")
+
+    outcomes = [replies["first"], replies["second"]]
+    assert sorted(r.status_code for r in outcomes) == [200, 400]
+    winner = "First!Passw0rd-11" if replies["first"].status_code == 200 else "Second!Passw0rd-22"
+    with sessions() as check:
+        from backend.models import User
+
+        assert verify_password(winner, check.scalars(select(User)).one().hashed_password)
+        done = check.scalars(select(AuditEvent).where(AuditEvent.action == "auth.password_reset_completed")).all()
+        assert len(done) == 1
+
+
+def test_the_password_is_hashed_before_the_code_or_link_is_spent(client, admin, mail_server, monkeypatch):
+    """Hashing takes a quarter of a second: not while the database's write lock is held for the spend."""
+    from backend.routers import password_reset
+    from backend.services import verification_codes
+
+    order = []
+    real_hash, real_spend = password_reset.hash_password, verification_codes.spend
+    monkeypatch.setattr(password_reset, "hash_password", lambda p: order.append("hash") or real_hash(p))
+    monkeypatch.setattr(verification_codes, "spend", lambda db, row: order.append("spend") or real_spend(db, row))
+    _request(client, admin.email)
+
+    assert _confirm(client, admin.email, code_in(mail_server[0])).status_code == 200
+
+    assert order == ["hash", "spend"]

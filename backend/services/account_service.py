@@ -94,7 +94,9 @@ def confirm_email_change(db: Session, request: Request, response: Response, user
         db.commit()
         raise field_error("code", CODE_PROBLEMS[problem.reason]) from None
     new_email = row.target or ""
-    verification_codes.consume(db, row)
+    if not verification_codes.spend(db, row):  # of two requests with the same code, one wins
+        db.rollback()
+        raise field_error("code", CODE_PROBLEMS["invalid"])
     if _email_taken(db, new_email, user):
         db.commit()
         raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN)

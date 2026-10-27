@@ -138,6 +138,11 @@ describe("Setup: the checklist", () => {
       ["Done", "Call summaries can be emailed"],
       ["To do", "Test call completed"],
     ]);
+    // Each label reads exactly as the API gave it: no stray quote or other character around it.
+    expect(within(required).getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "PBX connection tested", "Receptionist named, with a voice", "At least one department added",
+      "Call summaries can be emailed", "Test call completed",
+    ]); // the wiring step isn't a link for an admin
     expectItems(optional, [
       ["To do", "Opening hours set"],
       ["Done", "Knowledge added"],
@@ -224,6 +229,15 @@ describe("Setup: the test call", () => {
     vi.useRealTimers();
   });
 
+  it("a name ending in s takes only an apostrophe", async () => {
+    mockSetup({ tenant: makeTenant({ name: "Bluebay Clinics", receptionist_name: "Sarah" }) });
+    renderSetup();
+    await screen.findByRole("region", { name: "Test call" });
+    expect(card()).toHaveTextContent("through Bluebay Clinics' own phone line.");
+    expect(card()).toHaveTextContent("Bluebay Clinics' phone system to allow it.");
+    expect(card()).not.toHaveTextContent("Clinics's");
+  });
+
   it("test call card validates the number", async () => {
     const asked = mockSetup({ sequence: [testCall("ringing")] });
     const { user } = renderSetup();
@@ -274,7 +288,11 @@ describe("Setup: the test call", () => {
     await waitFor(() => expect(status).toHaveTextContent("Talking to Sarah"));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     await waitFor(() => expect(status).toHaveTextContent("Finished"));
-    expect(within(card()).getByRole("link", { name: "Read the call" })).toHaveAttribute("href", "/call-logs/555");
+    const read = within(card()).getByRole("link", { name: "Read the call" });
+    expect(read).toHaveAttribute("href", "/call-logs/555");
+    expect(read).toHaveTextContent(/^Read the call$/);
+    // It must look like a link (the text around it is muted grey), not plain words.
+    expect(read).toHaveClass("underline", "text-foreground");
 
     // Done: no more asking, and the checklist ticks the test call off.
     const polls = asked.polls.length;

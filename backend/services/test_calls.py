@@ -102,15 +102,15 @@ def token_digest(token: str) -> str:
 
 
 def emergency_number(target: str) -> bool:
-    """Whether `target` is an emergency number (EMERGENCY_NUMBERS), as it is or once its dialling prefixes are taken
-    off one at a time ("+" counts as "00"), until none is left."""
+    """Whether `target` is an emergency number (EMERGENCY_NUMBERS), as it is or once dialling prefixes are taken off
+    in any order ("+" counts as "00"). Every prefix is tried at each step: "0000" is a trunk 0 in front of "000",
+    though "00" also matches its front."""
     number = "00" + target[1:] if target.startswith("+") else target
-    while number not in EMERGENCY_NUMBERS:
-        prefix = next((p for p in DIALLING_PREFIXES if number.startswith(p) and len(number) > len(p)), None)
-        if prefix is None:
-            return False
-        number = number[len(prefix):]
-    return True
+
+    def check(n: str) -> bool:
+        return n in EMERGENCY_NUMBERS or any(
+            check(n[len(p):]) for p in DIALLING_PREFIXES if n.startswith(p) and len(n) > len(p))
+    return check(number)
 
 
 def local_target(target: str) -> bool:

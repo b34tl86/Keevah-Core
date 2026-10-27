@@ -17,7 +17,8 @@ service first). Every file it replaces is kept beside the new one as <name>.befo
 writes inside --root. It doesn't read Keevah's settings, so it works on a new machine before a .env exists.
 
 Where each part goes back to comes from the manifest, which nothing signs, so it's checked too, and printed before
-anything moves: the database must be a .db file and the settings a file named .env; the knowledge files and unsaved
+anything moves: the database must be a .db file, the file DATABASE_URL names (in this folder's .env or the
+backup's) or an existing SQLite database, and the settings a file named .env; the knowledge files and unsaved
 call records are folders; none may be --root itself, sit inside another part, or sit inside Keevah's own code
 (backend/, frontend/, telephony/, scripts/, .git/, .venv/) or the staging folder. Otherwise nothing is swapped in:
 every part stays in restore-staging, to be copied by hand.
@@ -136,7 +137,33 @@ def _key_note(manifest: dict, staging: Path) -> str:
             "settings and knowledge files won't open.")
 
 
-def _wrong_place(part: str, dest: Path, root: Path) -> str | None:
+def _configured_database(root: Path, staging: Path) -> set[Path]:
+    """The SQLite files DATABASE_URL names in this folder's .env and in the backup's (read as plain text settings,
+    never through Keevah's own settings, which need a working .env)."""
+    from dotenv import dotenv_values
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    found = set()
+    for env in (root / ".env", staging / ".env"):
+        try:
+            url = make_url(dotenv_values(env).get("DATABASE_URL") or "") if env.is_file() else None
+        except ArgumentError:
+            continue
+        if url is not None and url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
+            found.add((root / url.database).resolve())
+    return found
+
+
+def _is_sqlite_file(path: Path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
+def _wrong_place(part: str, dest: Path, root: Path, staging: Path) -> str | None:
     """Why `dest` (resolved) isn't somewhere this part of a backup can go back to, or None when it is."""
     if not dest.is_relative_to(root):
         return f"outside {root}"
@@ -149,8 +176,9 @@ def _wrong_place(part: str, dest: Path, root: Path) -> str | None:
         return "where there's a file, not a folder"
     if part not in FOLDERS and dest.is_dir():
         return "where there's a folder, not a file"
-    if part == "database" and dest.suffix != ".db":
-        return "which isn't a .db file"
+    if part == "database" and dest.suffix != ".db" and dest not in _configured_database(root, staging) \
+            and not _is_sqlite_file(dest):
+        return "which isn't a database file Keevah is set to use (a .db file, DATABASE_URL's, or an existing one)"
     if part == "env" and dest.name != ".env":
         return "which isn't a file named .env"
     return None
@@ -175,7 +203,7 @@ def _plan(manifest: dict, root: Path, staging: Path) -> list[tuple[str, Path, Pa
         if not recorded:
             continue  # e.g. a backup made without a .env: the current one stays
         dest = (root / recorded).resolve()
-        if why := _wrong_place(part, dest, root):
+        if why := _wrong_place(part, dest, root, staging):
             raise _refused(part, recorded, why, staging)
         plan.append((part, staging / member, dest))
         recorded_at[part] = recorded

@@ -12,6 +12,9 @@ READ_TIMEOUT = 5.0
 HEALTH_PATH = "/health"
 # After AudioSocket() returns, the dialplan asks whether the AI ended the call on purpose (see call_ended).
 ENDED_PATH = "/ended"
+# A warm transfer's colleague leg ([keevah-consult]): its AudioSocket UUID, then whether to Bridge the caller in.
+CONSULT_PATH = "/consult"
+CONSULT_RESULT_PATH = "/consult-result"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:@+\-]{0,200}$")
 # A test call's one-off token: Keevah's Originate puts it in KEEVAH_TEST on the channel it rings.
@@ -66,7 +69,8 @@ async def _test_token(reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 
 
 async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, register: Registrar,
-                  call_ended: Registrar | None = None) -> None:
+                  call_ended: Registrar | None = None, consult: Registrar | None = None,
+                  consult_result: Registrar | None = None) -> None:
     try:
         env = await _read_env(reader)
         path = urlparse(env.get("agi_request", "")).path
@@ -78,6 +82,15 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
             except Exception:
                 log.exception("FastAGI call-ended query failed; the dialplan will ring the fallback")
                 variables = {}
+        elif path in (CONSULT_PATH, CONSULT_RESULT_PATH):
+            # The colleague's leg of a warm transfer, never a call of its own. Whatever goes wrong hangs it up, so the
+            # caller is never bridged in without a yes.
+            answer = consult if path == CONSULT_PATH else consult_result
+            try:
+                variables = await answer(env) if answer else {HANGUP: "1"}
+            except Exception:
+                log.exception("FastAGI %s failed; hanging up the colleague's leg", path)
+                variables = {HANGUP: "1"}
         else:
             env.pop(TEST_TOKEN_KEY, None)  # only ever from the channel variable
             if token := await _test_token(reader, writer):
@@ -114,6 +127,9 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
 
 
 async def serve_fastagi(host: str, port: int, register: Registrar,
-                        call_ended: Registrar | None = None) -> asyncio.Server:
-    """`register` answers agi://.../session (a new call); `call_ended` answers agi://.../ended."""
-    return await asyncio.start_server(lambda r, w: _handle(r, w, register, call_ended), host, port)
+                        call_ended: Registrar | None = None, consult: Registrar | None = None,
+                        consult_result: Registrar | None = None) -> asyncio.Server:
+    """`register` answers agi://.../session (a new call); `call_ended` answers agi://.../ended; `consult` and
+    `consult_result` answer a warm transfer's agi://.../consult and agi://.../consult-result."""
+    return await asyncio.start_server(lambda r, w: _handle(r, w, register, call_ended, consult, consult_result),
+                                      host, port)

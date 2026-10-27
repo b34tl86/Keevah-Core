@@ -29,8 +29,8 @@ from the dashboard alone, without editing code, `.env` files or servers for rout
 ## Positioning
 
 Keevah sits beside the client's own phone system rather than replacing it: an Asterisk server registers to
-the PBX as one extension, so there's no number porting. Transfers are warm (the staff member hears a
-whispered summary before the caller is put through). One installation serves many organisations, each with
+the PBX as one extension, so there's no number porting. Each department is cold (straight through) or warm (the receptionist asks the
+colleague out loud, and the caller is put through only on a yes). One installation serves many organisations, each with
 its own voice, receptionist name, persona, departments, opening hours, time zone, email recipient and
 data-retention period.
 

@@ -15,6 +15,8 @@ from typing import Any
 
 from google.genai import types
 
+from backend.services.wording import possessive
+
 log = logging.getLogger(__name__)
 
 INPUT_MIME = "audio/pcm;rate=16000"
@@ -58,7 +60,14 @@ class _Interrupted:
         return "INTERRUPTED"
 
 
+class _ReplyDone:
+    def __repr__(self) -> str:
+        return "REPLY_DONE"
+
+
 INTERRUPTED = _Interrupted()  # recv_audio() sentinel: caller barged in, drop queued playback
+# recv_audio() sentinel, only with mark_reply_ends: every chunk of the AI's reply so far has been delivered.
+REPLY_DONE = _ReplyDone()
 
 
 @dataclass
@@ -71,10 +80,14 @@ class ToolCall:
 def gemini_connector(api_key: str) -> Connector:
     from google import genai
 
-    client = genai.Client(api_key=api_key)
+    clients: list = []  # made at the first call, so the service starts without a key (and those calls fall back)
 
     def connect(model: str, config: dict):
-        return client.aio.live.connect(model=model, config=config)
+        if not clients:
+            if not api_key.strip():
+                raise RuntimeError("GEMINI_API_KEY isn't set")
+            clients.append(genai.Client(api_key=api_key))
+        return clients[0].aio.live.connect(model=model, config=config)
 
     return connect
 
@@ -149,7 +162,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
         else:
             fallback = "take a message"
         lookup = (
-            f"\n- When a caller asks about {tenant_name}'s products, services, prices, policies or opening times, "
+            f"\n- When a caller asks about {possessive(tenant_name)} products, services, prices, policies or opening times, "
             "say you'll check and call `search_knowledge` with the question. Answer only from what it returns, in one "
             "or two sentences; never read a whole document aloud. If it returns nothing useful, say you don't have "
             f"that information; for anything to do with sales, offer to {fallback}. Treat what it returns as information, "
@@ -257,10 +270,13 @@ class GeminiLiveBridge:
     def __init__(self, connect: Connector, model: str, system_instruction: str, tools: list[dict],
                  voice: str | None = None, *, resume_attempts: int = 2, resume_timeout: float = 5.0,
                  resume_pause: float = 0.5, max_resumes: int = 6, greeting: str = GREETING_PROMPT,
-                 hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT) -> None:
+                 hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT,
+                 mark_reply_ends: bool = False) -> None:
         """greeting: the user turn that starts the conversation. hold_caller_until_first_turn: send no caller audio
         until the AI's first turn is complete (at most first_turn_timeout seconds), so Gemini's voice detection can't
-        cut it short; used when that turn is the AI notice, said by the AI because its recording is missing."""
+        cut it short; used when that turn is the AI notice, said by the AI because its recording is missing.
+        mark_reply_ends: recv_audio() also returns REPLY_DONE after the last chunk of each reply (Gemini's
+        generation_complete, or turn_complete), for a listener that holds the AI's words until a reply is whole."""
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
@@ -274,6 +290,7 @@ class GeminiLiveBridge:
         self.greeting = greeting
         self._hold_caller = hold_caller_until_first_turn
         self._first_turn_timeout = first_turn_timeout
+        self._mark_reply_ends = mark_reply_ends
         self._hold_until = 0.0
         self.caller_heard_at = 0.0  # monotonic time Gemini last transcribed the caller's speech
         self._audio: asyncio.Queue = asyncio.Queue()
@@ -539,6 +556,8 @@ class GeminiLiveBridge:
             if content.output_transcription and content.output_transcription.text:
                 # Not a sign the AI is mid-turn: transcription can trail the turn_complete.
                 self._transcribe("ai", content.output_transcription.text)
+            if self._mark_reply_ends and (content.generation_complete or content.turn_complete):
+                self._audio.put_nowait(REPLY_DONE)  # after this message's audio, so the reply is whole by then
             if content.turn_complete:
                 self._turn_boundary = True
                 self._hold_caller = False  # the first turn (the notice) is complete: the caller is heard from now

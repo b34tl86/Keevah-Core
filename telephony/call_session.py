@@ -1,4 +1,4 @@
-"""One phone call: AudioSocket audio <-> Gemini Live, tool handling, warm transfer, and the final call record."""
+"""One phone call: AudioSocket audio <-> Gemini Live, tool handling, transfers, and the final call record."""
 import asyncio
 import json
 import logging
@@ -22,9 +22,11 @@ from telephony.audio import (
     SAMPLE_WIDTH,
     Resampler,
     frame_rms,
+    hold_tone_pcm,
     ringback_pcm,
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
+from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, ConsultResult
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
 
@@ -33,6 +35,8 @@ log = logging.getLogger(__name__)
 # (transcripts, caller info, the call's config) -> (summary, action items); the config names the models.
 Summarizer = Callable[[list[dict], dict, dict], Awaitable[tuple[str | None, list[str]]]]
 DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
+# What a warm transfer's colleague leg gets from the call's settings (telephony/consult.py): never the AI notice.
+CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model", "noise_reduction")
 # Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
@@ -52,19 +56,28 @@ def awaits_answer(transcripts: list[dict]) -> bool:
 
 
 class Transferer(Protocol):
-    async def prepare_whisper(self, call_uuid: str, text: str, voice: str | None = None,
-                              model: str | None = None) -> str | None: ...
-
-    async def connect_agent(self, caller_channel: str, trunk: str, extension: str, whisper: str | None,
-                            caller_label: str, on_answered: Callable[[], None], *,
+    async def start_consult(self, caller_channel: str, trunk: str, extension: str, consult_id: str, label: str, *,
                             ring_timeout: int | None = None) -> bool:
-        """Ring the agent while the caller stays with the AI. Call on_answered() the instant they pick up
-        (Asterisk then pulls the caller into a bridge, closing the AudioSocket). False = no answer."""
+        """Ring the department into [keevah-consult] while the caller stays with the AI. True = answered (the
+        colleague's leg then runs the consult); False = no answer, or Asterisk refused the Originate. A dialplan
+        without [keevah-consult] usually rings and answers anyway: True, and the leg never reaches the consult."""
         ...
 
     async def redirect(self, channel: str, extension: str) -> bool:
         """Blind transfer, used when the AI itself is unavailable."""
         ...
+
+    async def cold_transfer(self, channel: str, extension: str) -> bool:
+        """Put the caller straight through to a department, with no check that anyone answers."""
+        ...
+
+
+class Consults(Protocol):
+    """The service's consult registry (telephony/service.py), as a call uses it for warm transfers."""
+
+    def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict) -> ConsultContext: ...
+
+    def close_consult(self, consult_id: str) -> None: ...
 
 
 class Backend(Protocol):
@@ -92,7 +105,6 @@ class Timing:
     drain_max: float = 8.0
     max_call: float = 30 * 60
     read_timeout: float = 30.0        # Asterisk sends audio every 20 ms; silence this long = dead socket
-    whisper_timeout: float = 8.0      # give up on the whisper and ring the agent without it
     connect_timeout: float = 10.0     # Gemini session start, retries included; then the caller goes to the fallback
     connect_attempt_timeout: float = 5.0  # one attempt; a stalled attempt is retried while the budget allows
     connect_attempts: int = 3         # a busy or briefly unavailable Gemini (429, 503, 1011) gets two more tries
@@ -108,7 +120,16 @@ class Timing:
     silence_poll: float = 0.25
     speech_rms: int = 300             # caller audio (after echo gate and noise reduction) at least this loud
                                       # (about -41 dBFS) counts as the caller being there
-    ring_timeout: int = 25            # how long an agent's phone rings on a warm transfer
+    ring_timeout: int = 25            # how long a colleague's phone rings on a warm transfer
+    # Warm transfers (telephony/consult.py). The caller hears the hold tone throughout and is back with the AI within
+    # the ring time plus consult_decision on any outcome but a yes.
+    consult_start: float = 5.0        # after the answer, the colleague's leg reaches /consult by then, or nobody's there
+    consult_first_speech: float = 6.0  # the colleague's leg: no person speaks within this = no answer
+    consult_settle: float = 0.5       # Keeva's first words wait for this long without new words from the colleague
+    consult_decision: float = 30.0    # after the answer: no yes or no by then = declined (no answer if nobody spoke)
+    consult_silence: float = 8.0      # once a person has spoken: this long with nobody speaking, no answer = declined
+    consult_bridge: float = 10.0      # after a yes: Keeva's thanks to the colleague, then Bridge() takes the caller
+    consult_goodbye: float = 4.0      # the longest Keeva's last words to the colleague may take
 
     def for_call(self, config: dict) -> "Timing":
         """These timings with the organisation's call handling applied (missing values keep the defaults)."""
@@ -136,33 +157,36 @@ def _clean(value, max_len: int) -> str | None:
     return text or None
 
 
+def _loop_frame(pattern: bytes, position: int) -> tuple[bytes, int]:
+    """The next 20 ms frame of a looping tone, and where the one after starts."""
+    frame = (pattern[position:position + FRAME_BYTES] + pattern)[:FRAME_BYTES]
+    return frame, (position + FRAME_BYTES) % len(pattern)
+
+
+def _said(department: str) -> str:
+    """A department as Keeva says it, and as the dashboard shows it: "customer_service" is "customer service"."""
+    return department.replace("_", " ")
+
+
 def _question_key(text: str | None) -> str:
     """Words only, any script, case-folded: the same question asked twice, punctuated differently, is one."""
     return " ".join(re.findall(r"\w+", (text or "").casefold()))
-
-
-def build_whisper_text(info: dict, reason: str | None, urgent: bool) -> str:
-    who = info.get("caller_name") or "a caller"
-    if info.get("caller_company"):
-        who += f" from {info['caller_company']}"
-    about = reason or (info.get("intent") or "a general enquiry").replace("_", " ")
-    text = f"{'Urgent call. ' if urgent else ''}AI receptionist transferring {who}, regarding {about}."
-    if info.get("reference_number"):
-        text += f" Reference {info['reference_number']}."
-    return text
 
 
 class CallSession:
     def __init__(self, ctx: CallContext, bridge, reader: asyncio.StreamReader, writer, backend: Backend,
                  transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
                  dead_letter_dir: Path | None = None, on_hang_up: Callable[[], None] | None = None,
-                 notice: bytes | None = None) -> None:
+                 notice: bytes | None = None, consults: Consults | None = None) -> None:
         """on_hang_up: called just before the audio connection closes on a call this session ended on purpose
         (see HANG_UP_REASONS), so the dialplan hangs up instead of ringing the fallback extension.
 
         notice: the AI notice's recording at 8 kHz (telephony/notice.py), played first, from the moment the audio
         connects, while the AI connects. Nothing the caller or the AI does cuts it short: it has its own buffer,
-        which barge-in and pressing 0 never clear, and the AI's greeting waits behind it. None: the AI says it."""
+        which barge-in and pressing 0 never clear, and the AI's greeting waits behind it. None: the AI says it.
+
+        consults: where a warm transfer opens its question to the colleague (the service); without it, warm transfers
+        are refused and the AI offers to take a message."""
         self.ctx = ctx
         self.bridge = bridge
         self.reader = reader
@@ -173,12 +197,14 @@ class CallSession:
         self.timing = timing
         self.dead_letter_dir = dead_letter_dir
         self.on_hang_up = on_hang_up
+        self.consults = consults
 
         self.info: dict[str, str] = {}
         self.voicemail_message: str | None = None
         self.callback_number: str | None = None
         self.transferred_to: str | None = None
         self.transfer_warm = False
+        self.transfer_attempts: list[dict] = []  # every try, in order: {department, style, outcome, notes_due}
         self.unanswered: list[str] = []  # questions the knowledge base could not answer, for the admins' list
 
         self._end_reason: str | None = None
@@ -186,11 +212,16 @@ class CallSession:
         self._notice_text = (ctx.config.get("ai_notice_text") or "").strip() if notice else ""
         self._outbuf = bytearray()
         self._pacer: asyncio.Task | None = None
+        self._tools: asyncio.Task | None = None
+        self._asking: ConsultContext | None = None  # a warm transfer's open question to a colleague
+        self._warned_no_consult = False  # the likely cause of an answered leg that never reached the consult, said once
         self._last_model_audio = 0.0
         self._tasks: list[asyncio.Task] = []
         self._side_tasks: set[asyncio.Task] = set()
         self._ringback = False
         self._ringback_pos = 0
+        self._hold = False  # the hold tone, while a colleague is asked about a warm transfer
+        self._hold_pos = 0
         self._transferring = False
         self._refused_hang_ups = 0
         self._caller_heard_at = 0.0  # last caller audio loud enough to be someone there
@@ -219,6 +250,7 @@ class CallSession:
             cancelled = True
             self._end_reason = self._end_reason or "shutdown"
         try:
+            await self._stop_tools()
             await self._let_notice_finish()
         except asyncio.CancelledError:
             cancelled = True
@@ -259,6 +291,18 @@ class CallSession:
             self._ringback = False
             self._ringback_pos = 0
 
+    async def _stop_tools(self) -> None:
+        """The AI's part of the call is over (the caller pressed 0 or hung up, the AI dropped out, the service is
+        stopping): no tool may act on the call any more. A colleague still being asked about a warm transfer is let go
+        first (a yes arriving now gets "decline" at /consult-result, so it can't Bridge() the caller while the fallback
+        Redirect moves them), and the try is recorded, before anything else happens to the caller."""
+        if self._asking is not None:
+            self._asking.close()
+        tools = self._tools
+        if tools is not None and not tools.done():
+            tools.cancel()
+            await asyncio.wait({tools})
+
     async def _let_notice_finish(self) -> None:
         """However the AI's part ends early (the caller pressed 0, the AI couldn't connect or dropped out), the
         caller hears the notice to its end before anything else happens. Not once they have hung up, or the audio
@@ -280,7 +324,7 @@ class CallSession:
         await self._live(status="in_progress")
         inbound = asyncio.create_task(self._pump_inbound(), name="inbound")
         model_audio = asyncio.create_task(self._receive_model_audio(), name="model-audio")
-        tools = asyncio.create_task(self._handle_tools(), name="tools")
+        tools = self._tools = asyncio.create_task(self._handle_tools(), name="tools")
         silence = asyncio.create_task(self._watch_silence(), name="silence")
         self._tasks += [inbound, model_audio, tools, silence]
         done, _ = await asyncio.wait([inbound, model_audio, tools, silence], timeout=self.timing.max_call,
@@ -401,6 +445,8 @@ class CallSession:
                 partial_ticks = 0
             elif self._ringback and time.monotonic() - self._last_model_audio >= 0.3:
                 frame = self._next_ringback_frame()
+            elif self._hold and time.monotonic() - self._last_model_audio >= 0.3:
+                frame, self._hold_pos = _loop_frame(hold_tone_pcm(), self._hold_pos)
             else:
                 continue
             try:
@@ -425,10 +471,7 @@ class CallSession:
         return frame
 
     def _next_ringback_frame(self) -> bytes:
-        pattern = ringback_pcm()
-        start = self._ringback_pos
-        frame = (pattern[start:start + FRAME_BYTES] + pattern)[:FRAME_BYTES]
-        self._ringback_pos = (start + FRAME_BYTES) % len(pattern)
+        frame, self._ringback_pos = _loop_frame(ringback_pcm(), self._ringback_pos)
         return frame
 
     def _ai_speaking(self, now: float) -> bool:
@@ -594,6 +637,15 @@ class CallSession:
             })
             return False
 
+        last = next((a for a in reversed(self.transfer_attempts) if a["department"] == department), None)
+        if last and last["outcome"] in ("declined", "no_answer"):  # one try per department
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": f"{_said(department)} has already been tried on this call and could not take it. Do not "
+                          f"ring them again. Offer to take a message for {_said(department)} instead.",
+            })
+            return False
+
         if not self.ctx.trunk:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
@@ -601,57 +653,173 @@ class CallSession:
             })
             return False
 
-        reason = _clean(call.args.get("reason"), 200)
-        whisper_task = asyncio.create_task(self.transferer.prepare_whisper(
-            self.ctx.call_uuid, build_whisper_text(self.info, reason, call.args.get("urgency") == "urgent"),
-            voice=self.ctx.config.get("ai_voice"), model=self.ctx.config.get("live_model")))
-        self._side_tasks.add(whisper_task)
+        option = (self.ctx.config.get("department_options") or {}).get(department) or {}
+        style = "cold" if option.get("transfer") == "cold" else "warm"
+        notes_due = option.get("send_notes", "never") == "always"
+        if style == "cold":
+            return await self._cold_transfer(call, department, extension, notes_due)
+
+        return await self._warm_transfer(call, department, extension, option.get("send_notes", "never"))
+
+    async def _warm_transfer(self, call: ToolCall, department: str, extension: str, send_notes: str) -> bool:
+        """Keeva asks the colleague first (telephony/consult.py): the caller hears the hold tone meanwhile, and is put
+        through only on their yes. Otherwise Keeva comes back and offers to take a message."""
+        if self.consults is None:
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": "Transfers are not available on this line. Offer to take a message instead.",
+            })
+            return False
+        always = send_notes == "always"
+        reason = _clean(call.args.get("reason"), 200) or (self.info.get("intent") or "a general enquiry").replace("_", " ")
+        summary = {"caller_name": self.info.get("caller_name"), "caller_company": self.info.get("caller_company"),
+                   "reason": reason, "urgency": "urgent" if call.args.get("urgency") == "urgent" else "normal",
+                   "department": department}
         await self.bridge.send_tool_result(call, {
             "transferring": True,
-            "instructions": "Tell the caller in one short sentence that you are connecting them and they will "
-                            "hear ringing, then stop speaking.",
+            "instructions": "Tell the caller in one short sentence that you'll check whether someone in "
+                            f"{_said(department)} is free to take the call, then stop speaking. Don't promise that "
+                            "anyone will.",
         })
         await self._live(status="transferring", department=department)
         await self._drain(wait_for_speech=True)
-        whisper_file = await self._await_whisper(whisper_task)
+        # What the colleague's leg needs, and nothing else: no AI notice, no persona, no knowledge base.
+        settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
+        consult = self.consults.open_consult(self.ctx.call_uuid, summary, ask_notes=send_notes == "ask",
+                                             settings=settings)
 
-        def on_answered() -> None:
-            # Runs before any further await: Asterisk is about to close our socket.
-            self.transferred_to = extension
-            self.transfer_warm = True
-            self._end_reason = "transferred"
+        def on_bridge(result: ConsultResult) -> None:
+            # The dialplan is about to Bridge() the caller to the colleague, which closes our socket: record it first.
+            self.transferred_to, self.transfer_warm, self._end_reason = extension, True, "transferred"
+            self._record_attempt(department, "warm", ACCEPTED, always or (consult.ask_notes and result.wants_notes))
 
-        self._ringback = True
+        consult.on_bridge = on_bridge
+        previous = self._end_reason
+        recorded = False
+        self._hold, self._hold_pos = True, 0
+        self._asking = consult
         try:
-            answered = await self.transferer.connect_agent(
-                self.ctx.channel, self.ctx.trunk, extension, whisper_file, self._caller_label(), on_answered,
-                ring_timeout=self.timing.ring_timeout)
+            try:
+                outcome = await self._consult(consult, extension)
+            finally:
+                self.consults.close_consult(consult.consult_id)  # its leg ends now, unless it's being bridged
+                self._asking = None
+            if outcome == ACCEPTED:
+                # Bridge() now takes the caller, closing our socket: the call ends, and this task with it.
+                await asyncio.sleep(self.timing.consult_bridge)
+                log.error("Call %s: the caller wasn't bridged to %s after the yes; back to the AI", self.ctx.call_uuid,
+                          extension)
+                self.transferred_to, self.transfer_warm = None, False
+                if self._end_reason == "transferred":
+                    self._end_reason = previous
+                self.transfer_attempts.pop()
+                outcome = DECLINED
+            self._record_attempt(department, "warm", outcome, always)
+            recorded = True
+            await self._live(status="in_progress")
+            notified = time.monotonic()
+            await self._tell_ai(f"[System notice: nobody in {_said(department)} can take the call right now. "
+                                "Apologise briefly and offer to take a message for them.]")
+            await self._until_the_ai_speaks(notified)  # the tone carries on until Keeva is back
+            return False
+        except asyncio.CancelledError:
+            # The caller hung up or pressed 0, or the call is ending: the colleague's leg is ended with it (closed
+            # above, so /consult-result says decline) and the try is recorded, unless the caller was put through.
+            if not recorded and not self.transferred_to:
+                self._record_attempt(department, "warm", DECLINED if consult.person_heard else NO_ANSWER, always)
+            raise
+        finally:
+            self._hold = False
+
+    async def _consult(self, consult: ConsultContext, extension: str) -> str:
+        """Ring the colleague and wait for their leg's answer. ACCEPTED only once the dialplan is bridging the caller
+        (on_bridge has run); otherwise DECLINED or NO_ANSWER, within the ring time plus consult_decision."""
+        timing = self.timing
+        try:
+            answered = await self.transferer.start_consult(self.ctx.channel, self.ctx.trunk, extension,
+                                                           consult.consult_id, self._caller_label(),
+                                                           ring_timeout=timing.ring_timeout)
         except Exception:
             log.exception("Call %s: ringing %s failed", self.ctx.call_uuid, extension)
             answered = False
+        if not answered:  # no answer, or an Asterisk without [keevah-consult]: nobody is put through
+            return NO_ANSWER
+        deadline = time.monotonic() + timing.consult_decision
+        try:
+            # The colleague's leg asks /consult within moments of answering; if it never does, nobody is there.
+            await asyncio.wait_for(consult.started.wait(), min(timing.consult_start, timing.consult_decision))
+        except TimeoutError:
+            if self._warned_no_consult:
+                log.info("Call %s: %s answered, but its leg never reached the consult either", self.ctx.call_uuid,
+                         extension)
+            else:
+                self._warned_no_consult = True
+                log.warning("Call %s: %s answered, but its leg never reached the consult. Most likely Asterisk's "
+                            "extensions.conf has no [keevah-consult] context: copy it from "
+                            "asterisk/extensions.conf.example and run 'asterisk -rx \"dialplan reload\"'. Until then "
+                            "colleagues' phones ring and go silent when answered, and callers are offered a message.",
+                            self.ctx.call_uuid, extension)
+            return NO_ANSWER
+        # Their leg's decision, or its end without one (e.g. its audio never connected and the dialplan moved on).
+        ended = asyncio.create_task(consult.wait_closed())
+        try:
+            await asyncio.wait({consult.result, ended}, timeout=max(0.0, deadline - time.monotonic()),
+                               return_when=asyncio.FIRST_COMPLETED)
         finally:
-            self._ringback = False
-        if answered and not self.transferred_to:
-            on_answered()
-        if self.transferred_to:
-            return True
+            ended.cancel()
+        if not consult.result.done():
+            log.info("Call %s: no decision from %s", self.ctx.call_uuid, extension)
+            return DECLINED if consult.person_heard else NO_ANSWER
+        if consult.result.result().outcome != ACCEPTED:
+            return consult.result.result().outcome
+        # A yes. Keeva thanks the colleague, their leg's audio ends, and /consult-result runs on_bridge before
+        # Bridge() takes the caller, closing our socket. Never close it ourselves first.
+        with suppress(TimeoutError):
+            await asyncio.wait_for(consult.wait_closed(), timing.consult_bridge)
+        return ACCEPTED if self.transferred_to else DECLINED  # not bridged: their leg was gone before the caller was
 
+    async def _until_the_ai_speaks(self, since: float) -> None:
+        deadline = time.monotonic() + self.timing.speech_start_timeout
+        while self._last_model_audio < since and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+
+    async def _cold_transfer(self, call: ToolCall, department: str, extension: str, notes_due: bool) -> bool:
+        """Straight through, nothing said to the department and no check that anyone answers."""
+        await self.bridge.send_tool_result(call, {
+            "transferring": True,
+            "instructions": "Tell the caller in one short sentence that you are putting them through now, then "
+                            "stop speaking. Do not mention ringing or promise that anyone will answer.",
+        })
+        await self._live(status="transferring", department=department)
+        await self._drain(wait_for_speech=True)
+        # Asterisk closes our socket the moment it takes the channel, often before the AMI reply, and the call is then
+        # torn down mid-await: so the record, the attempt included, is ready first.
+        previous = self._end_reason
+        self.transferred_to, self.transfer_warm, self._end_reason = extension, False, "transferred"
+        self._record_attempt(department, "cold", "put_through", notes_due)
+        try:
+            done = await self.transferer.cold_transfer(self.ctx.channel, extension)
+        except Exception:
+            log.exception("Call %s: cold transfer to %s failed", self.ctx.call_uuid, extension)
+            done = False
+        if done:
+            return True
+        self.transferred_to = None
+        if self._end_reason == "transferred":  # unless the call's ending changed meanwhile (e.g. its time limit)
+            self._end_reason = previous
+        self.transfer_attempts.pop()
+        self._record_attempt(department, "cold", "no_answer", False)
         await self._live(status="in_progress")
         await self.bridge.notify(
-            f"[System notice: nobody in {department} answered. Apologise briefly and offer to take a message.]"
+            f"[System notice: the call could not be put through to {_said(department)}. Apologise briefly and "
+            f"offer to take a message.]"
         )
         return False
 
-    async def _await_whisper(self, task: asyncio.Task) -> str | None:
-        try:
-            return await asyncio.wait_for(task, self.timing.whisper_timeout)
-        except TimeoutError:
-            log.warning("Call %s: whisper not ready in time; ringing without it", self.ctx.call_uuid)
-        except Exception:
-            log.exception("Call %s: whisper synthesis failed; ringing without it", self.ctx.call_uuid)
-        finally:
-            self._side_tasks.discard(task)
-        return None
+    def _record_attempt(self, department: str, style: str, outcome: str, notes_due: bool) -> None:
+        """notes_due: the department's notes go out after the call (always; or ask, and the colleague said yes)."""
+        self.transfer_attempts.append(
+            {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due})
 
     def _caller_label(self) -> str:
         name = self.info.get("caller_name") or self._caller_id()
@@ -734,6 +902,8 @@ class CallSession:
             "end_reason": (self._end_reason or "")[:40] or None,
             "transcripts": transcripts,
         }
+        if self.transfer_attempts:  # likewise: only sent when there is something to say
+            payload["transfer_attempts"] = self.transfer_attempts[:10]
         if self.unanswered:  # left out when empty, so an older backend that predates the field still accepts it
             payload["unanswered_questions"] = self.unanswered[:20]
         try:

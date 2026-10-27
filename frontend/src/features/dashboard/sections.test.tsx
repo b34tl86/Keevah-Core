@@ -58,22 +58,110 @@ const row = (id: number, name: string, overrides: Partial<BoardRow> = {}): Board
 });
 
 describe("HeadlineNumbers", () => {
+  /** The change line of a tile. */
+  const changeOf = (tile: string) =>
+    within(screen.getByRole("group", { name: tile })).queryByText(/^(↑|↓|Same as)/)?.textContent ?? null;
+  /** Every tile's change line. */
+  const changes = () =>
+    within(screen.getByRole("region", { name: "Headline numbers" })).queryAllByText(/^(↑|↓|Same as)/).map((p) => p.textContent);
+
   it("compares with the days before", () => {
-    renderPage(<HeadlineNumbers stats={makeStats({ change: { ...makeStats().change, calls: 0.18 } })} />);
+    const stats = makeStats({ totals: totals(59), previous: totals(50), change: { ...makeStats().change, calls: 0.18 } });
+    renderPage(<HeadlineNumbers stats={stats} />);
     const calls = screen.getByRole("group", { name: "Calls received" });
-    expect(calls).toHaveTextContent("5");
+    expect(calls).toHaveTextContent("59");
     expect(calls).toHaveTextContent("↑ 18% on the 24 days before");
   });
 
-  it("says nothing about a change when there was nothing before", () => {
-    renderPage(<HeadlineNumbers stats={makeStats({ change: { ...makeStats().change, calls: null } })} />);
-    expect(screen.getByRole("group", { name: "Calls received" })).not.toHaveTextContent("%");
-  });
-
   it("compares today with yesterday by this time", () => {
-    const stats = makeStats({ days: 1, includes_today: true, change: { ...makeStats().change, calls: -0.05 } });
+    const stats = makeStats({
+      days: 1, includes_today: true, totals: totals(38), previous: totals(40), change: { ...makeStats().change, calls: -0.05 },
+    });
     renderPage(<HeadlineNumbers stats={stats} />);
     expect(screen.getByRole("group", { name: "Calls received" })).toHaveTextContent("↓ 5% on yesterday by this time");
+  });
+
+  it("a change on fewer than 10 is the plain difference, never a percentage", () => {
+    // 1 call yesterday by this time, 33 today: the server's ratio would read "↑ 3200%".
+    const stats = makeStats({
+      days: 1, includes_today: true,
+      totals: { calls: 33, handled: 30, abandoned: 3, seconds: 1_200, average_seconds: 196 },
+      previous: { calls: 1, handled: 1, abandoned: 4, seconds: 300, average_seconds: 8 },
+      change: { calls: 32, handled: 29, abandoned: -0.25, seconds: 3, average_seconds: 23.5 },
+    });
+    renderPage(<HeadlineNumbers stats={stats} />);
+    expect(changeOf("Calls received")).toBe("↑ 32 calls on yesterday by this time");
+    expect(changeOf("Handled by the receptionist")).toBe("↑ 29 calls on yesterday by this time");
+    expect(changeOf("Hung up early")).toBe("↓ 1 call on yesterday by this time");
+    expect(changeOf("Minutes on the phone")).toBe("↑ 15 min on yesterday by this time"); // 5 min before, 20 now
+    expect(changeOf("Average call")).toBe("↑ 3:08 on yesterday by this time"); // 0:08 before, 3:16 now: the tile's own units
+    expect(changes().join(" ")).not.toContain("%");
+  });
+
+  it("an average that moves by under a minute is plain seconds, and a drop is shown the same way", () => {
+    const stats = makeStats({
+      days: 1, includes_today: true,
+      totals: { calls: 1, handled: 1, abandoned: 0, seconds: 100, average_seconds: 100 },
+      previous: { calls: 1, handled: 1, abandoned: 0, seconds: 55, average_seconds: 55 },
+      change: { calls: 0, handled: 0, abandoned: null, seconds: 1, average_seconds: 0.8 },
+    });
+    renderPage(<HeadlineNumbers stats={stats} />);
+    expect(changeOf("Average call")).toBe("↑ 45 s on yesterday by this time");
+  });
+
+  it("an average over fewer than 10 calls before is a plain difference too", () => {
+    // One 11-second call yesterday by this time, one of 99 seconds today: not "↑ 800%".
+    const stats = makeStats({
+      days: 1, includes_today: true,
+      totals: { calls: 1, handled: 1, abandoned: 0, seconds: 99, average_seconds: 99 },
+      previous: { calls: 1, handled: 0, abandoned: 1, seconds: 11, average_seconds: 11 },
+      change: { calls: 0, handled: null, abandoned: -1, seconds: 8, average_seconds: 8 },
+    });
+    renderPage(<HeadlineNumbers stats={stats} />);
+    expect(changeOf("Average call")).toBe("↑ 1:28 on yesterday by this time");
+    expect(changes().join(" ")).not.toContain("%");
+  });
+
+  it("a zero on either side reads sensibly", () => {
+    const zero = totals(0);
+    const before = (previous: Totals, now: Totals) =>
+      renderPage(
+        <HeadlineNumbers
+          stats={makeStats({ totals: now, previous, change: { calls: null, handled: null, abandoned: null, seconds: null, average_seconds: null } })}
+        />,
+      );
+    const { unmount } = before(zero, zero); // 0 -> 0
+    expect(changeOf("Calls received")).toBe("Same as the 24 days before");
+    expect(changeOf("Minutes on the phone")).toBe("Same as the 24 days before");
+    // An average of no calls isn't a figure: there is nothing to compare.
+    expect(changeOf("Average call")).toBeNull();
+    unmount();
+
+    const five = before(zero, totals(5)); // 0 -> 5
+    expect(changeOf("Calls received")).toBe("↑ 5 calls on the 24 days before");
+    expect(changeOf("Minutes on the phone")).toBe("↑ 5 min on the 24 days before");
+    expect(changeOf("Average call")).toBeNull();
+    expect(changes().join(" ")).not.toMatch(/Infinity|NaN|%/);
+    five.unmount();
+
+    before(totals(5), zero); // 5 -> 0
+    expect(changeOf("Calls received")).toBe("↓ 5 calls on the 24 days before");
+    expect(changeOf("Average call")).toBeNull();
+    expect(changes()).toHaveLength(4);
+    expect(changes().join(" ")).not.toMatch(/Infinity|NaN|%/);
+  });
+
+  it("from 10 up, a change is a percentage", () => {
+    const stats = makeStats({
+      totals: { calls: 12, handled: 12, abandoned: 0, seconds: 900, average_seconds: 75 },
+      previous: { calls: 10, handled: 10, abandoned: 0, seconds: 600, average_seconds: 60 },
+      change: { calls: 0.2, handled: 0.2, abandoned: null, seconds: 0.5, average_seconds: 0.25 },
+    });
+    renderPage(<HeadlineNumbers stats={stats} />);
+    expect(changeOf("Calls received")).toBe("↑ 20% on the 24 days before");
+    expect(changeOf("Minutes on the phone")).toBe("↑ 50% on the 24 days before"); // 10 min before
+    expect(changeOf("Average call")).toBe("↑ 25% on the 24 days before"); // 60 s before
+    expect(changeOf("Hung up early")).toBe("Same as the 24 days before"); // 0 -> 0
   });
 
   it("shows minutes, with hours when there are many, and the average as m:ss", () => {
@@ -154,6 +242,7 @@ describe("StatusPill", () => {
       [panelOf(check("telephony", "ok"), check("email", "not_configured")), "Calls are being answered"],
       [panelOf(check("telephony", "ok"), check("ai_problems", "warning"), check("disk", "error")), "2 things to look at"],
       [panelOf(check("telephony", "error"), check("ai_problems", "warning")), "Calls aren't being answered"],
+      [panelOf(check("telephony", "not_configured"), check("email", "not_configured")), "Live calls are off on this computer"],
     ];
     for (const [panel, words] of states) {
       const view = renderPage(<StatusPill panel={panel} />);
@@ -277,6 +366,43 @@ describe("CallsChart", () => {
     expect(barColours()).toEqual([]);
     expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(2); // still there, to show them again
     expect(tableTotal()).toHaveTextContent("5");
+  });
+
+  it("the axis reads whole numbers at even steps", () => {
+    const axis = () => [...document.querySelectorAll('svg text[text-anchor="end"]')].map((t) => t.textContent);
+    const chart = (most: number) =>
+      renderPage(
+        <CallsChart
+          stats={makeStats({
+            totals: totals(most + 1),
+            organisations: [org(1, totals(most + 1))],
+            buckets: [bucket(0, "2026-10-01", { "1": most }), bucket(1, "2026-10-02", { "1": 1 })],
+          })}
+          organisations={orgs(1)}
+          single
+        />,
+      );
+    const fifty = chart(50);
+    expect(axis()).toEqual(["0", "10", "20", "30", "40", "50"]); // not 0, 13, 25, 38, 50
+    fifty.unmount();
+    const three = chart(3);
+    expect(axis()).toEqual(["0", "1", "2", "3"]);
+    three.unmount();
+    chart(1250);
+    expect(axis()).toEqual(["0", "500", "1,000", "1,500"]);
+  });
+
+  it("the table for screen readers is clipped by a box of its own, so it can't push a phone's page sideways", async () => {
+    const { stats, organisations } = twoOrganisations();
+    const { user } = renderPage(<CallsChart stats={stats} organisations={organisations} single={false} />);
+    // A table can't shrink to sr-only's 1px, so the clipping is on its wrapper.
+    const table = screen.getByRole("table", { name: /Calls per day/ });
+    expect(table).not.toHaveClass("sr-only");
+    expect(table.parentElement).toHaveClass("sr-only");
+    // Shown, it scrolls inside the card when it is wider than a phone.
+    await user.click(screen.getByRole("button", { name: "Show as a table" }));
+    expect(table.parentElement).not.toHaveClass("sr-only");
+    expect(table.parentElement).toHaveClass("overflow-x-auto");
   });
 
   it("a chart of one organisation has no legend and isn't called stacked", () => {
@@ -563,6 +689,16 @@ describe("ServerStatusPanel", () => {
     expect(screen.getByText(/2 things to look at/)).toBeInTheDocument();
   });
 
+  it("says live calls are off, not failing, when telephony is off on purpose", () => {
+    const off = panel();
+    off.items = off.items.filter((i) => i.name !== "ai_problems" && i.name !== "email");
+    off.items[0] = { ...off.items[0]!, status: "not_configured", detail: "Not started on this computer." };
+    renderPage(<ServerStatusPanel panel={off} detailed />);
+    expect(screen.getByText(/Live calls are off on this computer/)).toBeInTheDocument();
+    expect(screen.queryByText(/Calls are being answered/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Calls aren't being answered/)).not.toBeInTheDocument();
+  });
+
   it("gives client staff plain states only", () => {
     const plain = panel();
     plain.items = plain.items.map((i) => ({ ...i, detail: null }));
@@ -621,6 +757,26 @@ describe("ByOrganisation", () => {
     expect(items[0]).toHaveTextContent("9 calls");
     expect(items[0]).toHaveTextContent("9 min");
     expect(screen.getByRole("table", { name: "By organisation" }).closest(".hidden")).toHaveClass("md:block");
+  });
+
+  it("the last call carries its zone, as the local time does", () => {
+    const stats = makeStats({ organisations: [org(7, totals(3)), org(8, totals(1))] });
+    const board = [
+      row(7, "Acme Corp", { calls_today: 3, last_call_at: "2026-10-24T14:11:00" }), // 18:11 in Dubai
+      row(8, "Wayne Trading", { time_zone: "Europe/London", calls_today: 0, last_call_at: "2026-10-23T09:30:00" }),
+    ];
+    renderPage(<ByOrganisation stats={stats} board={board} />);
+    const table = screen.getByRole("table", { name: "By organisation" });
+    const heads = within(table).getAllByRole("columnheader").map((th) => th.textContent);
+    const cell = (name: string, column: string) =>
+      within(within(table).getByRole("link", { name }).closest("tr")!).getAllByRole("cell")[heads.indexOf(column)]!;
+    expect(cell("Acme Corp", "Last call")).toHaveTextContent(/^18:11 GST$/);
+    expect(cell("Acme Corp", "Local time")).toHaveTextContent(/GST$/);
+    // An earlier day is a date on the organisation's calendar.
+    expect(cell("Wayne Trading", "Last call")).toHaveTextContent(/^23 Oct$/);
+    // Phones say the same.
+    const items = within(screen.getByRole("list", { name: "By organisation" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Last call 18:11 GST");
   });
 
   it("the organisation table sorts by a column", async () => {
