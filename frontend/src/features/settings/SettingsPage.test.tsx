@@ -888,6 +888,38 @@ describe("SettingsPage: how each department takes a transfer", () => {
     expect(within(await findRow("billing")).getByText("Notes email")).toBeVisible();
   });
 
+  it('keeps "Always" when the notes email is cleared and typed again', async () => {
+    const { puts } = mockTenantApi({
+      tenant: makeTenant({
+        department_options: { billing: { transfer: "warm", notes_email: "billing@acme.test", send_notes: "always" } },
+      }),
+    });
+    const { user } = renderSettings();
+
+    const billing = await findRow("billing");
+    expect(chosen(billing, "Send notes")).toEqual(["Always"]);
+    await user.clear(notesEmail(billing));
+    expect(chosen(billing, "Send notes")).toEqual(["Never"]); // no email, no notes
+    await user.type(notesEmail(billing), "accounts@acme.test");
+    expect(chosen(billing, "Send notes")).toEqual(["Always"]); // the choice comes back with the email
+
+    // A choice of Never comes back as Never; only a row that was Never for want of an email starts asking.
+    const support = await findRow("support");
+    await user.type(notesEmail(support), "support@acme.test");
+    expect(chosen(support, "Send notes")).toEqual(["Ask the colleague"]);
+    await user.click(within(group(support, "Send notes")).getByRole("radio", { name: "Never" }));
+    await user.clear(notesEmail(support));
+    await user.type(notesEmail(support), "help@acme.test");
+    expect(chosen(support, "Send notes")).toEqual(["Never"]);
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_options).toEqual({
+      billing: { transfer: "warm", notes_email: "accounts@acme.test", send_notes: "always" },
+      support: { transfer: "warm", notes_email: "help@acme.test", send_notes: "never" },
+    });
+  });
+
   it('"Ask the colleague" is not offered on a cold row', async () => {
     const { puts } = mockTenantApi({
       tenant: makeTenant({
