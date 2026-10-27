@@ -1,63 +1,64 @@
 """Release notes for .github/workflows/release.yml.
 
     python packaging/release_notes.py section CHANGELOG.md 1.0.1 --out notes.md
-        the version's section of CHANGELOG.md, for a release that doesn't exist yet
-    python packaging/release_notes.py showcase notes.md --out showcase.md
-        the same notes for the public showcase, b34tl86/Keevah: links to the private CHANGELOG go to the
-        showcase's own, and any other link into the private repository is reported (it would be a 404 there)
+        this repository's release: the version's section of CHANGELOG.md (private; it may name customers)
+    python packaging/release_notes.py showcase showcase-CHANGELOG.md 1.0.1 --out notes.md
+        the public showcase's release: the version's section of the showcase's OWN CHANGELOG.md, fetched from
+        b34tl86/Keevah. The private CHANGELOG and the private release's notes are never used for it.
+
+Either one fails, and writes nothing, when the section is missing; the showcase's notes also fail if they link into
+the private repository.
 """
 import argparse
 import re
 import sys
 from pathlib import Path
 
-PUBLIC_CHANGELOG = "https://github.com/b34tl86/Keevah/blob/main/CHANGELOG.md"
-_PRIVATE_CHANGELOG = re.compile(r"https://github\.com/b34tl86/Keevah-Core/blob/[^/\s)\]#]+/CHANGELOG\.md")
-_PRIVATE_LINK = re.compile(r"https://github\.com/b34tl86/Keevah-Core/[^\s)\]>\"']*")
+SHOWCASE_REPO = "b34tl86/Keevah"
+_PRIVATE_LINK = re.compile(r"https://github\.com/b34tl86/Keevah-Core\b[^\s)\]>\"']*")
 
 
 class NotesError(Exception):
     pass
 
 
-def section(changelog: str, version: str) -> str:
+def section(changelog: str, version: str, source: str = "CHANGELOG.md",
+            fix: str = "move the Unreleased notes into one") -> str:
     """The text under `## [version]`, up to the next `## [` heading."""
     found = re.search(rf"^## \[{re.escape(version)}\][^\n]*$", changelog, re.MULTILINE)
     if found is None:
-        raise NotesError(f"CHANGELOG.md has no '## [{version}]' section; move the Unreleased notes into one")
+        raise NotesError(f"{source} has no '## [{version}]' section; {fix}")
     rest = changelog[found.end():]
     following = re.search(r"^## \[", rest, re.MULTILINE)
     body = (rest[:following.start()] if following else rest).strip()
     if not body:
-        raise NotesError(f"CHANGELOG.md's '## [{version}]' section is empty")
+        raise NotesError(f"{source}'s '## [{version}]' section is empty")
     return body
 
 
-def for_showcase(notes: str) -> tuple[str, list[str]]:
-    """The notes with private CHANGELOG links made public, and the private links that are left."""
-    public = _PRIVATE_CHANGELOG.sub(PUBLIC_CHANGELOG, notes)
-    return public, [link.rstrip(".,;:") for link in _PRIVATE_LINK.findall(public)]
+def showcase_section(changelog: str, version: str) -> str:
+    """The showcase release's notes, from the showcase's own CHANGELOG.md, which is written for the public."""
+    body = section(changelog, version, source=f"The showcase's CHANGELOG.md ({SHOWCASE_REPO})",
+                   fix="add the version's public notes to it there, then run the mirror again")
+    if private := [link.rstrip(".,;:") for link in _PRIVATE_LINK.findall(body)]:
+        raise NotesError(f"The showcase's '## [{version}]' section links into the private repository: "
+                         + ", ".join(private))
+    return body
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    pick = commands.add_parser("section")
-    pick.add_argument("changelog", type=Path)
-    pick.add_argument("version")
-    pick.add_argument("--out", type=Path, required=True)
-    showcase = commands.add_parser("showcase")
-    showcase.add_argument("notes", type=Path)
-    showcase.add_argument("--out", type=Path, required=True)
+    for name in ("section", "showcase"):
+        command = commands.add_parser(name)
+        command.add_argument("changelog", type=Path)
+        command.add_argument("version")
+        command.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
+    pick = section if args.command == "section" else showcase_section
     try:
-        if args.command == "section":
-            text = section(args.changelog.read_text(encoding="utf-8"), args.version)
-        else:
-            text, leftover = for_showcase(args.notes.read_text(encoding="utf-8"))
-            for link in leftover:
-                print(f"::warning::The showcase notes link into the private repository: {link}")
+        text = pick(args.changelog.read_text(encoding="utf-8"), args.version)
     except NotesError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1

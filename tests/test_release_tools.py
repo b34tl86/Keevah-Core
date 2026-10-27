@@ -58,20 +58,76 @@ def test_a_version_without_a_section_is_an_error():
         notes.section(CHANGELOG, "1.0")  # never matches 1.0.0 or 1.0.1
 
 
-def test_showcase_notes_link_to_the_public_changelog():
-    private = ("The full list is in [CHANGELOG.md](https://github.com/b34tl86/Keevah-Core/blob/v1.0.0/CHANGELOG.md), and "
-               "also https://github.com/b34tl86/Keevah-Core/blob/master/CHANGELOG.md#100 and "
-               "[screens](https://github.com/b34tl86/Keevah/tree/main/screenshots).")
-    public, leftover = notes.for_showcase(private)
-    assert public == ("The full list is in [CHANGELOG.md](https://github.com/b34tl86/Keevah/blob/main/CHANGELOG.md), "
-                      "and also https://github.com/b34tl86/Keevah/blob/main/CHANGELOG.md#100 and "
-                      "[screens](https://github.com/b34tl86/Keevah/tree/main/screenshots).")
-    assert leftover == []
+# The public showcase's own CHANGELOG.md: written for the public, and the only source of the showcase's notes.
+SHOWCASE_CHANGELOG = """# Changelog
+
+## [1.0.1] - 2026-10-27
+
+Packages for Windows, macOS and Linux (Preview).
+
+## [1.0.0] - 2026-10-26
+
+The knowledge base.
+"""
 
 
-def test_other_links_into_the_private_repository_are_reported():
-    _, leftover = notes.for_showcase("See https://github.com/b34tl86/Keevah-Core/pull/1 for details.")
-    assert leftover == ["https://github.com/b34tl86/Keevah-Core/pull/1"]
+def test_the_showcase_notes_are_the_versions_section_of_the_showcases_own_changelog(tmp_path):
+    changelog, out = tmp_path / "showcase-CHANGELOG.md", tmp_path / "showcase-notes.md"
+    changelog.write_text(SHOWCASE_CHANGELOG, encoding="utf-8")
+    assert notes.main(["showcase", str(changelog), "1.0.1", "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == "Packages for Windows, macOS and Linux (Preview).\n"
+
+
+def test_without_its_section_in_the_showcase_changelog_nothing_is_written(tmp_path, capsys):
+    """The mirror then stops before it uploads anything: the private notes are never a fallback."""
+    changelog, out = tmp_path / "showcase-CHANGELOG.md", tmp_path / "showcase-notes.md"
+    changelog.write_text(SHOWCASE_CHANGELOG, encoding="utf-8")
+    assert notes.main(["showcase", str(changelog), "1.0.2", "--out", str(out)]) == 1
+    assert not out.exists()
+    error = capsys.readouterr().err
+    assert "::error::" in error and "showcase" in error and "## [1.0.2]" in error
+
+
+def test_a_link_into_the_private_repository_stops_the_showcase_notes():
+    changelog = SHOWCASE_CHANGELOG.replace("(Preview).", "(Preview). See https://github.com/b34tl86/Keevah-Core/pull/1.")
+    with pytest.raises(notes.NotesError, match="Keevah-Core/pull/1"):
+        notes.showcase_section(changelog, "1.0.1")
+
+
+# ------------------------------------------------------------------ the release workflow
+
+def _workflow() -> dict:
+    yaml = pytest.importorskip("yaml")  # comes with uvicorn[standard]
+    return yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+
+
+def _runs(job: str) -> str:
+    return "\n".join(step.get("run", "") for step in _workflow()["jobs"][job]["steps"])
+
+
+def test_the_mirror_takes_its_notes_only_from_the_showcases_own_changelog():
+    """The private release's notes come from the private CHANGELOG, which names customers and internal steps."""
+    mirror = _runs("mirror")
+    assert "--json body" not in mirror and "private-notes" not in mirror
+    assert 'repos/$SHOWCASE_REPO/contents/CHANGELOG.md' in mirror
+    assert 'release_notes.py showcase showcase-CHANGELOG.md "$VERSION" --out showcase-notes.md' in mirror
+    assert mirror.count("--notes-file") == 1 and "--notes-file showcase-notes.md" in mirror
+
+
+def test_the_showcase_token_is_given_only_to_the_steps_that_need_it():
+    workflow = _workflow()
+    assert "SHOWCASE_TOKEN" not in str(workflow.get("env"))
+    for name, job in workflow["jobs"].items():
+        assert "SHOWCASE_TOKEN" not in str(job.get("env")), name
+
+
+def test_the_mirror_uploads_only_checked_packages():
+    mirror = _runs("mirror")
+    assert "--pattern \"keevah-$VERSION-*.zip\" --pattern SHA256SUMS.txt" in mirror
+    assert "sha256sum -c" in mirror
+    assert mirror.index("sha256sum -c") < mirror.index("gh release create")
+    assert mirror.index("sha256sum -c") < mirror.index("gh release upload")
+    assert "assets/*" not in mirror
 
 
 # ------------------------------------------------------------------ third-party notices

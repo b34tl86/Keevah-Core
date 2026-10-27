@@ -211,20 +211,25 @@ jobs:
           echo "Published: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
 
   mirror:
+    # The showcase is public. Its notes come only from its own CHANGELOG.md, written for the public: never from this
+    # repository's CHANGELOG or release notes, which may name customers and internal steps. Its files are this
+    # release's packages, checked against SHA256SUMS.txt, and nothing else.
     name: Mirror to the showcase
     needs: [version, publish]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SHOWCASE_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
       TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Showcase token
         id: token
+        env:
+          SHOWCASE_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
         run: |
           if [ -z "$SHOWCASE_TOKEN" ]; then
-            echo "::notice title=Not mirrored::SHOWCASE_TOKEN isn't set, so $TAG wasn't mirrored to $SHOWCASE_REPO. Add the secret, then run this workflow for $TAG, or mirror it with the gh CLI."
+            echo "::notice title=Not mirrored::SHOWCASE_TOKEN isn't set, so $TAG wasn't mirrored to $SHOWCASE_REPO. Add the secret, then mirror it by hand as CONTRIBUTING.md's \"A missed mirror\" says: running this workflow again would rebuild the packages."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -233,27 +238,37 @@ jobs:
         if: steps.token.outputs.ready == 'true'
         with:
           ref: ${{ needs.version.outputs.ref }}
-      - name: The release and its packages, from this repository
+      - name: Notes from the showcase's own CHANGELOG
+        if: steps.token.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
+        run: |
+          gh api "repos/$SHOWCASE_REPO/contents/CHANGELOG.md" -H 'Accept: application/vnd.github.raw' > showcase-CHANGELOG.md
+          python3 packaging/release_notes.py showcase showcase-CHANGELOG.md "$VERSION" --out showcase-notes.md
+          cat showcase-notes.md
+      - name: The packages, from this repository's release, checked
         if: steps.token.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern 'keevah-*.zip' --pattern SHA256SUMS.txt
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name > title.txt
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > private-notes.md
-          python3 packaging/release_notes.py showcase private-notes.md --out showcase-notes.md
-          ls -l assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern "keevah-$VERSION-*.zip" --pattern SHA256SUMS.txt
+          cd assets
+          if [ "$(ls keevah-"$VERSION"-*.zip | wc -l)" -ne 3 ] || [ "$(wc -l < SHA256SUMS.txt)" -ne 3 ]; then
+            echo "::error::Expected the three packages of $VERSION and their three checksums"; ls -l; exit 1
+          fi
+          sha256sum -c --strict SHA256SUMS.txt
       - name: Release in the showcase
         if: steps.token.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.SHOWCASE_TOKEN }}
         run: |
+          files=(assets/keevah-"$VERSION"-*.zip assets/SHA256SUMS.txt)
           if gh release view "$TAG" --repo "$SHOWCASE_REPO" > /dev/null 2>&1; then
             echo "The showcase release $TAG exists: adding the packages and keeping its notes."
-            gh release upload "$TAG" assets/* --clobber --repo "$SHOWCASE_REPO"
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$SHOWCASE_REPO"
             gh release edit "$TAG" --latest --repo "$SHOWCASE_REPO"
           else
-            gh release create "$TAG" assets/* --repo "$SHOWCASE_REPO" --target main --latest \
-              --title "$(cat title.txt)" --notes-file showcase-notes.md
+            gh release create "$TAG" "${files[@]}" --repo "$SHOWCASE_REPO" --target main --latest \
+              --title "Keevah $VERSION" --notes-file showcase-notes.md
           fi
           echo "Mirrored: $(gh release view "$TAG" --repo "$SHOWCASE_REPO" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
