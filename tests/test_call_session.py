@@ -138,6 +138,7 @@ class FakeTransferer:
         self.on_answer = on_answer  # hook run right after answering (e.g. Asterisk pulling the caller away)
         self.whisper_delay = whisper_delay
         self.whispers, self.redirects, self.agent_calls = [], [], []
+        self.cold_calls = []
         self.whisper_voices = []
         self.ring_timeouts = []
         self.cancelled = False
@@ -169,6 +170,10 @@ class FakeTransferer:
 
     async def redirect(self, channel, extension):
         self.redirects.append((channel, extension))
+        return self.ok
+
+    async def cold_transfer(self, channel, extension):
+        self.cold_calls.append((channel, extension))
         return self.ok
 
 
@@ -1426,3 +1431,122 @@ async def test_an_unexpected_error_in_a_live_update_never_stops_the_call(caplog)
     assert payload["disposition"] == "abandoned"
     assert session._pacer.done()  # torn down with the rest, not left running
     assert "live update" in caplog.text
+
+
+# ---------------------------------------------------------------- cold transfers and attempts
+
+def with_options(session, **options):
+    session.ctx.config["department_extensions"] = {"billing": "1001", "support": "1002"}
+    session.ctx.config["department_options"] = options
+
+
+async def test_cold_transfer_redirects_without_whisper():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing", reason="Invoice")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [(CHANNEL, "1001")]
+    assert transferer.whispers == [] and transferer.agent_calls == []
+    result = transfer_result(bridge)
+    assert result["transferring"] is True
+    assert result["instructions"] == COLD_WORDS
+    assert payload["disposition"] == "transferred" and payload["transferred_to_extension"] == "1001"
+    assert payload["transfer_warm"] is False and payload["end_reason"] == "transferred"
+    assert_valid_ingest(payload)
+
+
+COLD_WORDS = ("Tell the caller in one short sentence that you are putting them through now, then stop speaking. "
+              "Do not mention ringing or promise that anyone will answer.")
+
+
+@pytest.mark.parametrize("send_notes,due", [("always", True), ("ask", False), ("never", False)])
+async def test_cold_attempt_recorded_with_notes_due_when_always(send_notes, due):
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge)
+    with_options(session, billing={"transfer": "cold", "send_notes": send_notes})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "cold", "outcome": "put_through", "notes_due": due}]
+    assert_valid_ingest(payload)
+
+
+async def test_cold_transfer_failure_leaves_caller_with_keeva():
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge, transferer=FakeTransferer(ok=False))
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert not task.done() and bridge.notes and "message" in bridge.notes[0].lower()
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transferred_to_extension"] is None and payload["disposition"] != "transferred"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "cold", "outcome": "no_answer", "notes_due": False}]
+
+
+async def test_declined_department_not_rung_again():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(answer=False)
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.sleep(0.2)
+    assert len(transferer.agent_calls) == 1, "the department must not be rung twice"
+    second = [r for n, r in bridge.tool_results if n == "request_warm_transfer"][1]
+    assert second["transferring"] is False
+    assert second["reason"] == REPEAT_WORDS
+    bridge.tool("request_warm_transfer", department="support")  # another department is still fine
+    await asyncio.sleep(0.2)
+    assert len(transferer.agent_calls) == 2
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert [(a["department"], a["outcome"]) for a in payload["transfer_attempts"]] == [
+        ("billing", "no_answer"), ("support", "no_answer")]
+    assert_valid_ingest(payload)
+
+
+REPEAT_WORDS = ("billing has already been tried on this call and could not take it. Do not ring them again. "
+                "Offer to take a message for billing instead.")
+
+
+async def test_defaults_when_no_options():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)  # department_options absent altogether
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [] and len(transferer.agent_calls) == 1  # warm
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "style": "warm", "outcome": "accepted", "notes_due": False}]
+
+
+async def test_attempts_only_in_payload_when_any():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert "transfer_attempts" not in payload
+
+
+def test_instruction_unchanged():
+    import hashlib
+
+    from telephony.gemini_audio_bridge import build_system_instruction
+
+    def digest(*args):
+        return hashlib.sha256(build_system_instruction(*args).encode()).hexdigest()
+
+    assert digest("Be warm.", "Acme Corp", {"billing": "1001", "tech_support": "1002"}) == \
+        "77fcfa06ad3270a1457881a889dd3375e0957b03433bfcc1edd07a747e94dd23"
+    assert digest("Be warm.", "Acme Corp", {}) == "65d9f2118cf717a9bae9aec01aec00b2e5bba3c3ba89d6859710bf0e667a9962"

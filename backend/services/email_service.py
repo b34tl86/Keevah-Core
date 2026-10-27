@@ -339,8 +339,9 @@ def send_department_notes_job(tenant_id: int, call_log_id: int, department: str,
         tenant = db.get(Tenant, tenant_id)
         if not tenant:
             return
-        address = ((tenant.department_options or {}).get(department) or {}).get("notes_email")
-        if not address:
+        option = (tenant.department_options or {}).get(department) or {}
+        address = option.get("notes_email")
+        if not address or option.get("send_notes", "never") == "never":  # switched off since the call
             return
         call_log = db.scalar(
             select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
