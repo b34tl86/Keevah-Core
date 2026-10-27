@@ -415,7 +415,8 @@ def files_in(root) -> dict:
     ("database", "scripts/keevah.db", "inside scripts/"),
     ("database", ".git/keevah.db", "inside .git/"),
     ("knowledge", ".venv/lib", "inside .venv/"),
-    ("database", "data/keevah.sqlite", "isn't a .db file"),
+    ("database", "data/keevah.dat", "isn't a database file Keevah is set to use"),
+    ("database", "data/notes.txt", "isn't a database file Keevah is set to use"),
     ("env", "data/settings.txt", "isn't a file named .env"),
     ("knowledge", "keevah.db", "a file, not a folder"),
     ("database", "logs", "a folder, not a file"),
@@ -434,6 +435,45 @@ def test_restore_refuses_a_destination_a_backup_never_has(tmp_path, live, part, 
     assert f"lived at {recorded}" in err and why in err and "nothing was swapped in" in err
     assert files_in(root) == before  # nothing moved, the code least of all
     assert (root / "restore-staging" / "database.db").is_file()  # left in staging, to be copied by hand
+
+
+def odd_named_install(root, name):
+    """A fake installation whose DATABASE_URL names a database file with an unusual extension."""
+    live = make_install(root)
+    live.database.rename(root / name)
+    (root / "keevah.db-wal").unlink(missing_ok=True)
+    (root / "keevah.db-shm").unlink(missing_ok=True)
+    (root / ".env").write_text(fake_env(closed_port()) + f"DATABASE_URL=sqlite:///./{name}\n")
+    return archive.Sources(root=root, database=root / name, env_file=root / ".env", knowledge=live.knowledge,
+                           failed_ingest=live.failed_ingest)
+
+
+@pytest.mark.parametrize("name", ["keevah.sqlite", "keevah.sqlite3", "keevah.store", "keevah"])
+def test_restore_puts_back_the_database_under_its_configured_name(tmp_path, name):
+    (tmp_path / "live").mkdir()
+    sources = odd_named_install(tmp_path / "live", name)
+    plain = build(sources, tmp_path)
+    root = tmp_path / "fresh"
+    root.mkdir()  # a new machine: no database yet (a .env, so the restore never probes the default port)
+    (root / ".env").write_text(f"BACKEND_URL=http://127.0.0.1:{closed_port()}\n")
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 0
+    assert rows_in(root / name) == 200
+
+
+def test_restore_over_an_existing_database_accepts_its_name(tmp_path, capsys):
+    (tmp_path / "live").mkdir()
+    sources = odd_named_install(tmp_path / "live", "keevah.store")
+    plain = forged(build(sources, tmp_path), tmp_path, env=None)  # the backup has no .env to say what it's called
+    root = restored_root(tmp_path)
+    (root / "keevah.db").rename(root / "keevah.store")  # but this installation's database is already there
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
+
+    assert code == 0, capsys.readouterr().err
+    assert rows_in(root / "keevah.store") == 200
 
 
 def test_restore_refuses_the_keevah_folder_itself(tmp_path, live, capsys):
