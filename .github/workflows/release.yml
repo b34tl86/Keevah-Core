@@ -121,7 +121,8 @@ jobs:
       run:
         shell: bash
     env:
-      ZIP: keevah-${{ needs.version.outputs.version }}-${{ matrix.name }}.zip
+      # Not ZIP: Info-ZIP's zip reads that variable as options of its own.
+      PACKAGE: keevah-${{ needs.version.outputs.version }}-${{ matrix.name }}.zip
     steps:
       - uses: actions/checkout@v7
         with:
@@ -153,19 +154,19 @@ jobs:
       - name: Zip
         run: |
           cd build/dist
-          if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip -mx=9 "../$ZIP" keevah > /dev/null; else zip -qry9 "../$ZIP" keevah; fi
+          if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip -mx=9 "../$PACKAGE" keevah > /dev/null; else zip -qry9 "../$PACKAGE" keevah; fi
           # For the record: what the package runs on.
           case "$RUNNER_OS" in
             macOS) { echo "Architectures: $(lipo -archs keevah/keevah)"; vtool -show-build keevah/keevah | grep -E 'platform|minos'; } || true ;;
-            Linux) { file keevah/keevah; echo "Built against $(ldd --version | head -n 1)"; } || true ;;
+            Linux) { file keevah/keevah; echo "Built against $(getconf GNU_LIBC_VERSION)"; } || true ;;
             Windows) file keevah/keevah.exe || true ;;
           esac
           cd ..
-          "$PY" -c "import hashlib, os, sys; z = sys.argv[1]; print(hashlib.sha256(open(z, 'rb').read()).hexdigest(), z, f'{os.path.getsize(z) / 1e6:.1f} MB')" "$ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$PY" -c "import hashlib, os, sys; z = sys.argv[1]; print(hashlib.sha256(open(z, 'rb').read()).hexdigest(), z, f'{os.path.getsize(z) / 1e6:.1f} MB')" "$PACKAGE" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ZIP }}
-          path: build/${{ env.ZIP }}
+          name: ${{ env.PACKAGE }}
+          path: build/${{ env.PACKAGE }}
           compression-level: 0  # already a zip
           retention-days: 1
           if-no-files-found: error
