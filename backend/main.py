@@ -31,6 +31,7 @@ from backend.services import ai_notice, call_tally
 from backend.services import alerts as alert_service
 from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import runner as backups
+from backend.services.knowledge import jobs as knowledge_jobs
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.services.test_calls import jobs as test_call_jobs
@@ -55,6 +56,7 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     if await scheduler.start():
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
+        knowledge_jobs.resume_interrupted(engine)  # likewise once: reads the last run left unfinished
     try:
         yield
     finally:

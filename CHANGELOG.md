@@ -23,6 +23,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The whisper path: `[ai-agent-leg]`, the whisper recordings and the `ai-whisper` folder, the `WHISPER_SOUND_DIR` setting, and the System page's "Transfer announcements folder" check. An old `WHISPER_SOUND_DIR` in `.env` is ignored. You can delete the folder and the `[ai-agent-leg]` context.
 
+## [1.0.2] - 2026-10-27
+
+Fixes for backups, invites and sign-in codes, the knowledge base, and test calls, left over from the
+commercial launch pack's reviews.
+
+### Fixed
+
+- **A password-reset or email-change code works once, even if sent twice at the same moment.** The second request is told the code is wrong or used, instead of both going through.
+- **Setting a password from an invite is quicker for everyone else.** The password is prepared before the link is spent, so other requests aren't held up meanwhile.
+- **A document that keeps crashing the server is read again only once.** After a restart, interrupted documents are read again one at a time; one that stops the server twice is marked failed ("Reading stopped twice..."). Notes left saving by a crash show as failed with "Edit the note to try again."
+- **Backups no longer refuse network drives that don't report their size.** The free-space check is skipped for a disk that says it has no size, and on a single disk only the larger of the two needs counts.
+- **Only Word files are accepted as Word files.** A spreadsheet or slide deck renamed to .docx is refused again; Word files that keep their main text under an unusual name still work.
+- **Reads cut short by a restart pick up again.** When Keevah starts, documents left on "Reading…" are read again, and links stuck reading are released so they can be updated straight away (a first read shows as failed, a re-read keeps its earlier pages).
+- **More Word files can be added to the knowledge base.** Files whose main text isn't stored under the usual name (some tools write it elsewhere) are now accepted and read; the size and file-type checks are unchanged.
+- **Saving a note no longer hangs when Gemini is down.** It gives up after 14 seconds, before the page does: a new note is kept and shown as failed, and an edit says "Couldn't save the change: try again" and keeps the old note.
+- **Invite links are read exactly as sent.** A link whose person number had extra leading zeros used to work as if they weren't there; it's now refused like any other altered link.
+- **An invite link works once, even if it's opened twice at the same moment.** Two people (or two tabs) setting a password from the same link can no longer both succeed; the second is told the link has been used.
+- **Restoring a backup accepts a database with any file name.** The restore script puts the database back under the name DATABASE_URL gives it (or the name of the database already there), not only a `.db` file.
+- **"Back up now" isn't used up by a refusal.** Pressing it while a backup is already running (or before backups are set up) gets the 409 message without starting the 10-minute wait before it can be pressed again.
+- **Backups check there's room first.** If the disk beside the database or the backup folder is too full for a backup, it now stops before writing anything and says which one is short, rather than failing half way and leaving a partial file.
+- **Test calls refuse "0000" too.** A trunk 0 in front of an emergency number written with zeros ("0000", "0971000") is now refused for everyone, like every other emergency number.
+
 ## [1.0.1] - 2026-10-27
 
 The first downloadable packages (Preview) for Windows, macOS and Linux, the checks and release pipeline
