@@ -17,7 +17,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
-import { formatDateTime, humanize, pluralize, zoneLabel } from "@/lib/format";
+import { callReasonLabel } from "@/lib/callReasons";
+import { formatDateTime, pluralize, zoneLabel } from "@/lib/format";
+import { formatPhone } from "@/lib/phone";
 import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLog } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
@@ -304,7 +306,8 @@ function CallLogRow({
   active: boolean;
   linkSearch: string;
 }) {
-  const sub = [log.caller_company, log.caller_id].filter(Boolean).join(" · ");
+  // One truncated line, so the number is never broken inside itself.
+  const sub = [log.caller_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
   return (
     <TableRow
       aria-current={active ? "true" : undefined}
@@ -331,7 +334,7 @@ function CallLogRow({
         </TableCell>
       )}
       <TableCell className={cn(COL.lgOnly, "font-mono text-xs")}>{log.reference_number || "—"}</TableCell>
-      <TableCell className={cn(COL.lgOnly, "max-w-48 truncate")}>{humanize(log.intent_detected)}</TableCell>
+      <TableCell className={cn(COL.lgOnly, "max-w-48 truncate")}>{callReasonLabel(log.intent_detected)}</TableCell>
       <TableCell>
         <span className="inline-flex items-center gap-1.5">
           <DispositionBadge value={log.disposition} />

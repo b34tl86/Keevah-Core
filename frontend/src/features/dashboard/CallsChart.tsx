@@ -5,11 +5,12 @@ import { useNow } from "@/hooks/use-now";
 import { minutesInZone } from "@/lib/format";
 import type { Stats } from "./api";
 import { count } from "./figures";
+import { chartScale } from "./scale";
 
 const MAX_SERIES = 7; // more organisations than this: the smallest fold into "Other"
 const W = 640;
 const H = 200;
-const LEFT = 30;
+const LEFT = 30; // room for the axis labels; wider when the top label is long ("1,500")
 const RIGHT = 8;
 const TOP = 10;
 const BOTTOM = 22;
@@ -35,14 +36,6 @@ function seriesFor(stats: Stats, organisations: { id: number; name: string }[]):
   );
   const other = byId.filter((o) => !kept.has(o.id)).map((o) => o.id);
   return [...toSeries(byId.filter((o) => kept.has(o.id))), { key: "other", name: "Other", color: "var(--series-8)", ids: other }];
-}
-
-/** A round top for the y axis: 1, 2, 5, 10, 20, 50… */
-function niceMax(value: number): number {
-  if (value <= 4) return 4;
-  const step = 10 ** Math.floor(Math.log10(value));
-  for (const m of [1, 2, 5, 10]) if (m * step >= value) return m * step;
-  return 10 * step;
 }
 
 function bucketName(label: string, hourly: boolean): string {
@@ -76,14 +69,16 @@ export function CallsChart({ stats, organisations, single, zone }: {
   const values = stats.buckets.map((b) => series.map((s) => s.ids.reduce((sum, i) => sum + (b.counts[String(i)] ?? 0), 0)));
   const totals = values.map((v) => v.reduce((a, b) => a + b, 0)); // everyone, for the table
   const drawn = values.map((v) => v.reduce((a, b, k) => a + (shown[k] ? b : 0), 0)); // the organisations shown
-  const top = niceMax(Math.max(0, ...drawn));
-  const plotW = W - LEFT - RIGHT;
+  // Whole numbers on an even 1, 2 or 5 step, so the axis never reads 0, 13, 25, 38, 50.
+  const { top, ticks } = chartScale(Math.max(0, ...drawn));
+  const left = Math.max(LEFT, 12 + 6.5 * count(top).length);
+  const plotW = W - left - RIGHT;
   const plotH = H - TOP - BOTTOM;
   const slot = plotW / Math.max(1, stats.buckets.length);
   const barW = Math.min(28, slot * 0.62);
   const y = (v: number) => TOP + plotH - (v / top) * plotH;
   const stride = hourly ? 3 : Math.max(1, Math.ceil(stats.buckets.length / 8));
-  const nowX = single && hourly && stats.includes_today && zone ? LEFT + (minutesInZone(zone, now) / 60) * slot : null;
+  const nowX = single && hourly && stats.includes_today && zone ? left + (minutesInZone(zone, now) / 60) * slot : null;
   const title = hourly ? "Calls per hour" : "Calls per day";
   const toggle = (s: Series, show: boolean) =>
     setHidden((before) => {
@@ -146,16 +141,16 @@ export function CallsChart({ stats, organisations, single, zone }: {
               <div className="relative">
                 <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
                      aria-label={stacked ? `${title}, stacked by organisation` : title}>
-                  {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-                    <g key={f}>
-                      <line x1={LEFT} x2={W - RIGHT} y1={y(top * f)} y2={y(top * f)} className="stroke-border" strokeWidth={1} />
-                      <text x={LEFT - 6} y={y(top * f) + 4} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
-                        {Math.round(top * f)}
+                  {ticks.map((tick) => (
+                    <g key={tick}>
+                      <line x1={left} x2={W - RIGHT} y1={y(tick)} y2={y(tick)} className="stroke-border" strokeWidth={1} />
+                      <text x={left - 6} y={y(tick) + 4} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+                        {count(tick)}
                       </text>
                     </g>
                   ))}
                   {stats.buckets.map((bucket, i) => {
-                    const x = LEFT + i * slot + (slot - barW) / 2;
+                    const x = left + i * slot + (slot - barW) / 2;
                     let base = TOP + plotH;
                     return (
                       <g key={bucket.index}>
@@ -173,7 +168,7 @@ export function CallsChart({ stats, organisations, single, zone }: {
                           </text>
                         )}
                         <rect
-                          x={LEFT + i * slot}
+                          x={left + i * slot}
                           y={TOP}
                           width={slot}
                           height={plotH}
@@ -200,7 +195,7 @@ export function CallsChart({ stats, organisations, single, zone }: {
                   <div
                     role="tooltip"
                     className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1.5 text-xs text-background shadow-md"
-                    style={{ left: `${((LEFT + active * slot + slot / 2) / W) * 100}%` }}
+                    style={{ left: `${((left + active * slot + slot / 2) / W) * 100}%` }}
                   >
                     <p className="font-semibold">{bucketName(stats.buckets[active]!.label, hourly)}</p>
                     {series.map((s, k) =>
@@ -217,37 +212,40 @@ export function CallsChart({ stats, organisations, single, zone }: {
             )}
           </>
         )}
-        {/* Full width only when shown: with sr-only, w-full would win over its 1px and push the page sideways. */}
-        <table className={cn("mt-4 text-sm", showTable ? "w-full" : "sr-only")}>
-          <caption className="sr-only">{title}</caption>
-          <thead>
-            <tr className="text-left text-xs text-muted-foreground">
-              <th scope="col" className="py-1 font-medium">{hourly ? "Hour" : "Day"}</th>
-              {series.map((s) => (
-                <th key={s.key} scope="col" className="py-1 text-right font-medium">{s.name}</th>
-              ))}
-              <th scope="col" className="py-1 text-right font-medium">Total</th>
-            </tr>
-          </thead>
-          <tbody className="tabular-nums">
-            {stats.buckets.map((bucket, i) => (
-              <tr key={bucket.index} className="border-t border-board-rule">
-                <th scope="row" className="py-1 text-left font-normal">{bucketName(bucket.label, hourly)}</th>
-                {series.map((s, k) => (
-                  <td key={s.key} className="py-1 text-right">{count(values[i]![k]!)}</td>
+        {/* A table can't shrink to sr-only's 1px, so a box of its own clips it: hidden, it can't push a phone's page
+            sideways; shown, it scrolls inside the card when it is wider than the screen. */}
+        <div className={showTable ? "mt-4 overflow-x-auto" : "sr-only"}>
+          <table className={cn("text-sm", showTable && "w-full")}>
+            <caption className="sr-only">{title}</caption>
+            <thead>
+              <tr className="text-left text-xs text-muted-foreground">
+                <th scope="col" className="py-1 font-medium">{hourly ? "Hour" : "Day"}</th>
+                {series.map((s) => (
+                  <th key={s.key} scope="col" className="py-1 text-right font-medium">{s.name}</th>
                 ))}
-                <td className="py-1 text-right">{count(totals[i]!)}</td>
+                <th scope="col" className="py-1 text-right font-medium">Total</th>
               </tr>
-            ))}
-            <tr className="border-t font-semibold">
-              <th scope="row" className="py-1 text-left">Total</th>
-              {series.map((s, k) => (
-                <td key={s.key} className="py-1 text-right">{count(values.reduce((sum, v) => sum + v[k]!, 0))}</td>
+            </thead>
+            <tbody className="tabular-nums">
+              {stats.buckets.map((bucket, i) => (
+                <tr key={bucket.index} className="border-t border-board-rule">
+                  <th scope="row" className="py-1 text-left font-normal">{bucketName(bucket.label, hourly)}</th>
+                  {series.map((s, k) => (
+                    <td key={s.key} className="py-1 text-right">{count(values[i]![k]!)}</td>
+                  ))}
+                  <td className="py-1 text-right">{count(totals[i]!)}</td>
+                </tr>
               ))}
-              <td className="py-1 text-right">{count(stats.totals.calls)}</td>
-            </tr>
-          </tbody>
-        </table>
+              <tr className="border-t font-semibold">
+                <th scope="row" className="py-1 text-left">Total</th>
+                {series.map((s, k) => (
+                  <td key={s.key} className="py-1 text-right">{count(values.reduce((sum, v) => sum + v[k]!, 0))}</td>
+                ))}
+                <td className="py-1 text-right">{count(stats.totals.calls)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   );

@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { formatDateTimeWithZone } from "@/lib/format";
+import { possessive } from "@/lib/wording";
 import type { TestCall, TestCallStatus } from "@/types/api";
 import { isActive, setupApi, setupKeys, testCallQuery, testCallsQuery } from "./api";
 
@@ -178,7 +179,7 @@ export function TestCallCard({
     <Section
       id="test-call"
       title="Test call"
-      description={`Keevah rings a number or extension through ${organisation}'s own phone line. Once it's answered, the call runs exactly as a caller's would, so you hear what they hear. Test calls aren't counted in usage or on the dashboard, and their summary email always goes out, with a subject starting "[Test call]".`}
+      description={`Keevah rings a number or extension through ${possessive(organisation)} own phone line. Once it's answered, the call runs exactly as a caller's would, so you hear what they hear. Test calls aren't counted in usage or on the dashboard, and their summary email always goes out, with a subject starting "[Test call]".`}
     >
       <div className="space-y-5">
         <form onSubmit={onSubmit} noValidate className="space-y-2">
@@ -209,7 +210,7 @@ export function TestCallCard({
           <FieldError id={errorId}>{fieldError}</FieldError>
           <FieldDescription id={helpId}>
             {isSuper ? ANY_NUMBER : LOCAL_NUMBERS} One test at a time, up to 5 an hour. Ringing outside numbers needs{" "}
-            {organisation}'s phone system to allow it.
+            {possessive(organisation)} phone system to allow it.
           </FieldDescription>
           {shownError && (
             <p role="alert" className="text-sm text-destructive">

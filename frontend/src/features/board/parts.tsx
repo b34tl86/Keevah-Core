@@ -115,15 +115,22 @@ function dayIn(zone: string, at: Date): string {
   return f.format(at);
 }
 
-/** The last call in the organisation's own time: a time when it was today, a date otherwise. */
+/**
+ * The last call in the organisation's own time: a time when it was today, with its zone as the local time column
+ * has it ("18:11 GST"), so a super admin's UTC elsewhere can't be mistaken for it; a date otherwise.
+ */
 export function LastCall({ row }: { row: BoardRow }) {
   const at = parseUtc(row.last_call_at);
   if (!at) return <span className="text-muted-foreground">—</span>;
-  const value = row.calls_today > 0 ? clockIn(row.time_zone, at).time : dayIn(row.time_zone, at);
+  const today = row.calls_today > 0;
+  const clock = clockIn(row.time_zone, at);
   return (
-    <time dateTime={row.last_call_at ?? undefined} className="tabular-nums">
-      <RollingValue value={value} />
-    </time>
+    <span className="whitespace-nowrap">
+      <time dateTime={row.last_call_at ?? undefined} className="tabular-nums">
+        <RollingValue value={today ? clock.time : dayIn(row.time_zone, at)} />
+      </time>
+      {today && <span className="text-xs text-muted-foreground"> {clock.zone}</span>}
+    </span>
   );
 }
 

@@ -82,6 +82,13 @@ describe("Usage (one organisation)", () => {
     expect(within(note).getByRole("link", { name: "Usage & AI cost" })).toHaveAttribute("href", "/settings/platform-usage");
   });
 
+  it("a name ending in s takes only an apostrophe", async () => {
+    mockUsage();
+    renderUsage(makeMe("admin", { tenant_name: "Harbourline Logistics" }));
+    await screen.findByRole("table", { name: "Calls and minutes by month" });
+    expect(screen.getByText(/months follow Harbourline Logistics' time zone/)).toBeInTheDocument();
+  });
+
   it("viewer has no Usage menu item", async () => {
     const asked = mockUsage();
     server.use(http.get("/api/live-calls", () => HttpResponse.json([])));

@@ -18,3 +18,34 @@ export const phoneField = z
 
 /** "+971501234567" as typed back into a field: unchanged (the stored form is already readable enough). */
 export const phoneForField = (phone: string | null | undefined) => phone ?? "";
+
+/**
+ * The number to dial ("+971 50 412 8890" -> "+971504128890"); null unless the whole text is one number (digits,
+ * spaces, hyphens, brackets, a leading +), as a callback someone left in words ("ask for Sam, after 5") isn't.
+ */
+export function dialable(value: string): string | null {
+  if (!/^\+?[\d\s()-]+$/.test(value.trim())) return null;
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 3 ? `${value.trim().startsWith("+") ? "+" : ""}${digits}` : null;
+}
+
+// UAE numbers, grouped as they are said: mobiles (5x) and the one-digit area codes (2, 3, 4, 6, 7, 9).
+const UAE = [
+  { pattern: /^\+971(5\d)(\d{3})(\d{4})$/, format: "+971 $1 $2 $3" },
+  { pattern: /^\+971([234679])(\d{3})(\d{4})$/, format: "+971 $1 $2 $3" },
+  { pattern: /^0(5\d)(\d{3})(\d{4})$/, format: "0$1 $2 $3" },
+  { pattern: /^0([234679])(\d{3})(\d{4})$/, format: "0$1 $2 $3" },
+];
+
+/**
+ * A phone number as people read it: "+971505550101" -> "+971 50 555 0101", "0505550101" -> "050 555 0101". A UAE
+ * number written with spaces or hyphens is regrouped the same way. Anything else (an extension, another country's
+ * number, "anonymous", words) is shown exactly as given.
+ */
+export function formatPhone(value: string | null | undefined): string {
+  if (!value) return "";
+  if (!/^\+?[\d\s-]+$/.test(value.trim())) return value;
+  const compact = value.replace(/[\s-]/g, "");
+  for (const { pattern, format } of UAE) if (pattern.test(compact)) return compact.replace(pattern, format);
+  return value;
+}

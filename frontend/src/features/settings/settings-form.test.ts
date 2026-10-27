@@ -1,6 +1,7 @@
 import { makeTenant } from "@/test/render";
 import {
   buildPayload,
+  DEFAULT_NOTICE_TEMPLATE,
   isNoticeProblem,
   makeSchema,
   noticeLength,
@@ -115,6 +116,12 @@ describe("buildPayload", () => {
 });
 
 describe("the AI notice", () => {
+  it("shows the server's standard wording (backend/services/ai_notice.py DEFAULT), word for word", () => {
+    expect(DEFAULT_NOTICE_TEMPLATE).toBe(
+      "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed.",
+    );
+  });
+
   it("is counted as the API counts it: names filled in, a receptionist name at 40, spaces collapsed", () => {
     expect(noticeLength("{organisation}", "Acme Corp")).toBe(9);
     expect(noticeLength("{receptionist_name}", "Acme Corp")).toBe(40);

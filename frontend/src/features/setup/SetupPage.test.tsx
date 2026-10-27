@@ -224,6 +224,15 @@ describe("Setup: the test call", () => {
     vi.useRealTimers();
   });
 
+  it("a name ending in s takes only an apostrophe", async () => {
+    mockSetup({ tenant: makeTenant({ name: "Bluebay Clinics", receptionist_name: "Sarah" }) });
+    renderSetup();
+    await screen.findByRole("region", { name: "Test call" });
+    expect(card()).toHaveTextContent("through Bluebay Clinics' own phone line.");
+    expect(card()).toHaveTextContent("Bluebay Clinics' phone system to allow it.");
+    expect(card()).not.toHaveTextContent("Clinics's");
+  });
+
   it("test call card validates the number", async () => {
     const asked = mockSetup({ sequence: [testCall("ringing")] });
     const { user } = renderSetup();
