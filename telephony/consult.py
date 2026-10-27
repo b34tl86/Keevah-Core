@@ -46,6 +46,7 @@ from telephony.gemini_audio_bridge import (
     GeminiLiveBridge,
     ToolCall,
     _plain_name,
+    is_transient_error,
 )
 from telephony.noise import NoiseSuppressor
 
@@ -57,6 +58,7 @@ log = logging.getLogger(__name__)
 ACCEPTED, DECLINED, NO_ANSWER = "accepted", "declined", "no_answer"
 DECISION_TOOL = "report_decision"
 DEFAULT_VOICE = "Aoede"
+CONNECT_TRIES = 2  # the leg's Live session: a busy Gemini is tried once more (see ConsultSession._connect)
 
 # Words a person picking up their phone doesn't say, but voicemail greetings, queues and menus do. A backstop to the
 # model's own judgement (it is told to report person=false for any recording): heard before a decision, they end the
@@ -228,8 +230,9 @@ class ConsultSession:
     Keeva waits for a person: her audio is held back until the colleague's words are heard (Gemini's transcription of
     the line), and dropped if they sound like a recording. No person within consult_first_speech, or a recording, is
     no answer. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no answer if nobody
-    spoke). Not starting at all is declined. The result is settled before the leg's audio ends, because the dialplan
-    asks /consult-result the moment it does."""
+    spoke). Both clocks count from the moment the colleague's audio connects. Not starting at all (a busy Gemini gets
+    one more try) is declined. The result is settled before the leg's audio ends, because the dialplan asks
+    /consult-result the moment it does."""
 
     def __init__(self, consult: ConsultContext, bridge, reader: asyncio.StreamReader, writer, *,
                  timing: Timing) -> None:
@@ -247,11 +250,12 @@ class ConsultSession:
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
 
     async def run(self) -> ConsultResult:
+        answered = time.monotonic()  # the colleague's audio has just connected: their clocks start now
         tasks: list[asyncio.Task] = []
         result = None
         try:
             try:
-                await asyncio.wait_for(self.bridge.connect(greet=False), self.timing.connect_timeout)
+                await self._connect(answered)
             except Exception as exc:  # noqa: BLE001 - however it failed to start, it counts as declined
                 log.warning("Call %s: the colleague's AI conversation couldn't start (%s); counted as declined",
                             self.consult.call_uuid, type(exc).__name__)
@@ -261,7 +265,7 @@ class ConsultSession:
             model_audio = asyncio.create_task(self._receive_model_audio(), name="consult-model-audio")
             decision = asyncio.create_task(self._next_decision(), name="consult-tools")
             tasks = [inbound, model_audio, decision, asyncio.create_task(self._pace_outbound(), name="consult-pacer")]
-            result, call = await self._decide(inbound, model_audio, decision)
+            result, call = await self._decide(inbound, model_audio, decision, since=answered)
             # Nobody to say goodbye to (no person, they hung up), or the caller's side gave up first: end at once.
             # Decided before the result goes out, since the caller's side closes the consult on hearing it.
             abrupt = result.outcome == NO_ANSWER or inbound.done() or self.consult.closed
@@ -288,10 +292,29 @@ class ConsultSession:
                 await self.writer.wait_closed()
             log.info("Call %s: the colleague's leg ended (%s)", self.consult.call_uuid, final.outcome)
 
-    async def _decide(self, inbound: asyncio.Task, model_audio: asyncio.Task,
-                      decision: asyncio.Task) -> tuple[ConsultResult, ToolCall | None]:
+    async def _connect(self, answered: float) -> None:
+        """Open the leg's Live session (Keeva doesn't speak first). A busy or briefly unavailable Gemini (429, 503, as
+        for a caller) is tried once more. All within the colleague's first-speech window: past it, they'd have been
+        listening to silence for too long, and the leg would end as no answer anyway. Raises if it couldn't."""
+        deadline = answered + min(self.timing.connect_timeout, self.timing.consult_first_speech)
+        for attempt in range(1, CONNECT_TRIES + 1):
+            try:
+                await asyncio.wait_for(self.bridge.connect(greet=False),
+                                       max(0.0, min(self.timing.connect_attempt_timeout, deadline - time.monotonic())))
+                return
+            except Exception as exc:
+                pause = self.timing.connect_backoff
+                if attempt == CONNECT_TRIES or not is_transient_error(exc) or time.monotonic() + pause >= deadline:
+                    raise
+                log.warning("Call %s: the colleague's AI conversation couldn't start (%s); trying again",
+                            self.consult.call_uuid, type(exc).__name__)
+                await asyncio.sleep(pause)
+
+    async def _decide(self, inbound: asyncio.Task, model_audio: asyncio.Task, decision: asyncio.Task, *,
+                      since: float) -> tuple[ConsultResult, ToolCall | None]:
+        """since: when the colleague's audio connected, which their first-speech and decision clocks count from."""
         timing = self.timing
-        start = time.monotonic()
+        start = since
         closed = asyncio.create_task(self.consult.wait_closed())
         try:
             while True:
