@@ -196,11 +196,17 @@ function DepartmentItem({
   const nameField = register(`${path}.name`);
   const emailField = register(`${path}.notes_email`);
   const label = row?.name?.trim() || `department ${index + 1}`;
+  // Every row has a Transfer, a Notes email and a Send notes: each one's name ends with its department ("Transfer for
+  // billing"), read from this hidden text, so a screen reader can tell the rows apart. The visible labels stay short.
+  const rowLabelId = `${id}-for`;
   const hasEmail = !!row?.notes_email?.trim();
   const cold = row?.transfer === "cold";
 
   return (
     <li className="space-y-1 py-4 first:pt-0 last:pb-0">
+      <span id={rowLabelId} hidden>
+        for {label}
+      </span>
       <div className={ROW_GRID}>
         <Input
           id={`${id}-name`}
@@ -257,6 +263,7 @@ function DepartmentItem({
             render={({ field }) => (
               <Segmented
                 legend="Transfer"
+                labelledBy={rowLabelId}
                 name={`${id}-transfer`}
                 choices={TRANSFERS}
                 value={field.value}
@@ -277,11 +284,12 @@ function DepartmentItem({
           />
 
           <div className="min-w-0">
-            <label htmlFor={`${id}-email`} className={OPTION_LABEL}>
+            <label id={`${id}-email-label`} htmlFor={`${id}-email`} className={OPTION_LABEL}>
               Notes email
             </label>
             <Input
               id={`${id}-email`}
+              aria-labelledby={`${id}-email-label ${rowLabelId}`}
               type="email"
               inputMode="email"
               autoComplete="off"
@@ -314,6 +322,7 @@ function DepartmentItem({
             render={({ field }) => (
               <Segmented
                 legend="Send notes"
+                labelledBy={rowLabelId}
                 name={`${id}-send-notes`}
                 // "Ask the colleague" is only for a warm transfer, where the receptionist asks.
                 choices={cold ? SEND_NOTES.filter((choice) => choice.value !== "ask") : SEND_NOTES}
@@ -356,6 +365,7 @@ type Choice<T extends string> = { value: T; label: string };
  */
 function Segmented<T extends string>({
   legend,
+  labelledBy,
   name,
   choices,
   value,
@@ -368,6 +378,8 @@ function Segmented<T extends string>({
   className,
 }: {
   legend: string;
+  /** Text that finishes the group's name after the legend, e.g. "for billing". */
+  labelledBy?: string;
   name: string;
   choices: Array<Choice<T>>;
   value: T;
@@ -387,8 +399,16 @@ function Segmented<T extends string>({
   );
   return (
     <div className={cn("min-w-0", className)}>
-      <fieldset role="radiogroup" disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={description}>
-        <legend className={OPTION_LABEL}>{legend}</legend>
+      <fieldset
+        role="radiogroup"
+        disabled={disabled}
+        aria-labelledby={labelledBy ? `${name}-legend ${labelledBy}` : undefined}
+        aria-invalid={invalid || undefined}
+        aria-describedby={description}
+      >
+        <legend id={`${name}-legend`} className={OPTION_LABEL}>
+          {legend}
+        </legend>
         <div
           className={cn(
             "flex w-full overflow-hidden rounded-lg border bg-card @min-[24rem]:w-fit",
