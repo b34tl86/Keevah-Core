@@ -106,7 +106,8 @@ const FAILURE_REASONS: Record<string, string> = {
   unknown_account: "No account with this email",
   wrong_password: "Wrong password",
   inactive_account: "Account is deactivated",
-  inactive_organisation: "Organisation is deactivated",
+  inactive_organisation: "Organisation is deactivated", // before memberships; kept for older events
+  no_organisation: "Not a member of any active organisation",
 };
 
 // Why an emailed code (password reset, email change) was refused.
