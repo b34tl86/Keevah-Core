@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from datetime import date
 
@@ -29,6 +30,21 @@ def _contains(value: str) -> str:
     return f"%{escaped}%"
 
 
+_NUMBER_LIKE = re.compile(r"[\d\s+()\-]+")
+_NUMBER_SEPARATORS = re.compile(r"[\s()\-]")
+
+
+def _caller_id_match(value: str):
+    """caller_id contains `value`. A number copied from the screen ("+971 50 555 0101") is matched in the stored
+    compact form ("+971505550101") too, so spaces, hyphens and brackets are dropped from it first."""
+    raw = CallLog.caller_id.ilike(_contains(value), escape="\\")
+    if _NUMBER_LIKE.fullmatch(value) and sum(c.isdigit() for c in value) >= 3:
+        compact = _NUMBER_SEPARATORS.sub("", value)
+        if compact != value:
+            return or_(raw, CallLog.caller_id.ilike(_contains(compact), escape="\\"))
+    return raw
+
+
 def scoped_query(user: User, filters: CallLogFilters) -> Select:
     query = select(CallLog)
     if user.role != UserRole.super_admin:
@@ -36,8 +52,9 @@ def scoped_query(user: User, filters: CallLogFilters) -> Select:
     elif filters.tenant_id is not None:
         query = query.where(CallLog.tenant_id == filters.tenant_id)
 
+    if filters.caller_id:
+        query = query.where(_caller_id_match(filters.caller_id))
     for column, value in (
-        (CallLog.caller_id, filters.caller_id),
         (CallLog.caller_name, filters.caller_name),
         (CallLog.caller_company, filters.caller_company),
         (CallLog.reference_number, filters.reference_number),
@@ -47,7 +64,7 @@ def scoped_query(user: User, filters: CallLogFilters) -> Select:
     if filters.q:
         pattern = _contains(filters.q)
         query = query.where(or_(
-            CallLog.caller_id.ilike(pattern, escape="\\"),
+            _caller_id_match(filters.q),
             CallLog.caller_name.ilike(pattern, escape="\\"),
             CallLog.caller_company.ilike(pattern, escape="\\"),
             CallLog.reference_number.ilike(pattern, escape="\\"),
