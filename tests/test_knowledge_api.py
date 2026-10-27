@@ -454,6 +454,48 @@ def test_a_failed_note_edit_keeps_the_old_note(admin_client, db, tenant, monkeyp
     assert not db.query(AuditEvent).filter_by(action="knowledge.note_edited").count()
 
 
+async def _never_answers(texts):
+    import asyncio
+
+    await asyncio.sleep(8)  # Gemini is down and the connection just hangs (long enough to show it)
+
+
+def test_saving_a_note_during_an_outage_comes_back_quickly(admin_client, db, tenant, monkeypatch):
+    import time
+
+    from backend.routers import knowledge as router
+
+    monkeypatch.setattr(router, "NOTE_DEADLINE_SECONDS", 0.3)
+    monkeypatch.setattr(providers, "document_embedder", lambda: _never_answers)
+
+    started = time.monotonic()
+    response = admin_client.post("/api/knowledge/notes", json={"text": "Open on Fridays."}, headers=H)
+
+    assert time.monotonic() - started < 5
+    assert response.status_code == 201  # kept, as any note that can't be indexed is, and shown as failed
+    assert response.json()["status"] == "failed" and response.json()["status_detail"]
+    assert db.query(KnowledgeSource).filter_by(status="reading").count() == 0  # nothing left "Reading…"
+
+
+def test_editing_a_note_during_an_outage_answers_503_and_keeps_the_old_one(admin_client, db, tenant, monkeypatch):
+    import time
+
+    from backend.routers import knowledge as router
+
+    note = admin_client.post("/api/knowledge/notes", json={"text": "The X-200 comes in steel."}, headers=H).json()
+    monkeypatch.setattr(router, "NOTE_DEADLINE_SECONDS", 0.3)
+    monkeypatch.setattr(providers, "document_embedder", lambda: _never_answers)
+
+    started = time.monotonic()
+    response = admin_client.put(f"/api/knowledge/notes/{note['id']}", json={"text": "Now only in black."}, headers=H)
+
+    assert time.monotonic() - started < 5
+    assert response.status_code == 503 and response.json()["detail"] == "Couldn't save the change: try again."
+    monkeypatch.setattr(providers, "document_embedder", lambda: fake_embedder)
+    (kept,) = admin_client.get("/api/knowledge").json()["notes"]
+    assert kept["text"] == "The X-200 comes in steel." and kept["status"] == "ready"
+
+
 def test_a_failed_first_read_that_set_read_at_is_read_afresh_by_an_update(admin_client, db, tenant, monkeypatch):
     from backend.database import utcnow
 

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Saving a note no longer hangs when Gemini is down.** It gives up after 14 seconds, before the page does: a new note is kept and shown as failed, and an edit says "Couldn't save the change: try again" and keeps the old note.
 - **Invite links are read exactly as sent.** A link whose person number had extra leading zeros used to work as if they weren't there; it's now refused like any other altered link.
 - **An invite link works once, even if it's opened twice at the same moment.** Two people (or two tabs) setting a password from the same link can no longer both succeed; the second is told the link has been used.
 - **Restoring a backup accepts a database with any file name.** The restore script puts the database back under the name DATABASE_URL gives it (or the name of the database already there), not only a `.db` file.
