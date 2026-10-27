@@ -3,6 +3,7 @@
 import type { Path } from "react-hook-form";
 import { z } from "zod";
 import type { FieldErrors } from "@/lib/errors";
+import { possessive } from "@/lib/wording";
 import type { Tenant, TenantUpdate } from "@/types/api";
 
 export const PROMPT_MAX = 20_000;
@@ -41,7 +42,10 @@ export const NOTICE_MAX = 240;
 export const NOTICE_NAME_LENGTH = 40;
 export const DEFAULT_NOTICE_TEMPLATE =
   "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed.";
-const NOTICE_PLACEHOLDER = /\{(receptionist_name|organisation)\}/g;
+// As the server's ai_notice._FILL: a "'s" after a placeholder (either case of the s; ' \u2019 \u2018 \u02bc \u00b4 or `)
+// takes the possessive rule, and the other placeholders are filled in plain.
+const NOTICE_PLACEHOLDER =
+  /\{(organisation|receptionist_name)\}['\u2019\u2018\u02bc\u00b4`][sS]\b|\{(receptionist_name|organisation)\}/g;
 /** Why the API refuses a wording (a 422 whose detail is one of these goes under the field). */
 const NOTICE_PROBLEMS = new Set([
   "The notice must fit on one line.",
@@ -55,8 +59,9 @@ export const usesReceptionistName = (template: string) => template.includes("{re
 
 /** The notice's length as the API checks it: names filled in, spaces collapsed, in characters. */
 export function noticeLength(template: string, organisation: string): number {
-  const filled = template.replace(NOTICE_PLACEHOLDER, (_, key: string) =>
-    key === "organisation" ? organisation : "x".repeat(NOTICE_NAME_LENGTH),
+  const value = (key: string) => (key === "organisation" ? organisation : "x".repeat(NOTICE_NAME_LENGTH));
+  const filled = template.replace(NOTICE_PLACEHOLDER, (_, possessiveKey?: string, plainKey?: string) =>
+    possessiveKey ? possessive(value(possessiveKey)) : value(plainKey!),
   );
   return charCount(filled.split(/\s+/).filter(Boolean).join(" "));
 }
