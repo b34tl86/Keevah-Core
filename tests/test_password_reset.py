@@ -1,7 +1,8 @@
 """Forgot password: an emailed code, then a new password. Never reveals which addresses have accounts."""
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from backend.models import AuditEvent, VerificationCode
+from backend.models import AuditEvent, Membership, VerificationCode
 from tests.conftest import code_in, csrf_headers, enrol_two_step, login
 
 NEW_PASSWORD = "Fresh!Passw0rd-26"
@@ -82,6 +83,21 @@ def test_two_step_sign_in_still_applies_afterwards(app, client, admin, mail_serv
 
 def test_deactivated_accounts_get_no_email(client, admin, mail_server, db):
     admin.is_active = False
+    db.commit()
+    assert _request(client, admin.email).status_code == 202
+    assert mail_server == []
+
+
+def test_someone_switched_off_in_their_only_organisation_gets_no_email(client, admin, mail_server, db):
+    (membership,) = db.scalars(select(Membership).where(Membership.user_id == admin.id))
+    membership.is_active = False
+    db.commit()
+    assert _request(client, admin.email).status_code == 202
+    assert mail_server == []
+
+
+def test_someone_whose_only_organisation_is_off_gets_no_email(client, admin, tenant, mail_server, db):
+    tenant.is_active = False
     db.commit()
     assert _request(client, admin.email).status_code == 202
     assert mail_server == []

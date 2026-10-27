@@ -216,6 +216,22 @@ describe("UserDialog as an admin", () => {
     await waitFor(() => expect(password).toHaveAttribute("aria-invalid", "false"));
   });
 
+  it("shows a duplicate email (409, with the full stop) on the email field", async () => {
+    mockUsers();
+    server.use(
+      http.post("/api/users", () =>
+        HttpResponse.json({ detail: "A user with this email already exists." }, { status: 409 }),
+      ),
+    );
+    const { user } = await renderUsers();
+    const dialog = await openAddDialog(user);
+    await user.type(within(dialog).getByLabelText("Full name"), "Vic Again");
+    await user.type(within(dialog).getByLabelText("Work email"), "vic@example.com");
+    await user.type(within(dialog).getByLabelText("Password"), STRONG_PASSWORD);
+    await user.click(within(dialog).getByRole("button", { name: "Add user" }));
+    expect(await within(dialog).findByText("A user with this email address already exists.")).toBeInTheDocument();
+  });
+
   it("shows a duplicate email (409) on the email field", async () => {
     mockUsers();
     server.use(
@@ -414,6 +430,38 @@ describe("UserDialog as a super admin", () => {
 });
 
 describe("Deactivate and reactivate", () => {
+  const LAST_OWNER = "Every organisation needs an owner. Make someone else an owner first.";
+
+  it("shows the last-Owner refusal (409) as a form error, not on the email field", async () => {
+    mockUsers();
+    server.use(http.put("/api/users/:id", () => HttpResponse.json({ detail: LAST_OWNER }, { status: 409 })));
+    const { user } = await renderUsers();
+    await user.click(screen.getByRole("button", { name: "Actions for Vic Viewer" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Vic Viewer" });
+    const name = within(dialog).getByLabelText("Full name");
+    await user.clear(name);
+    await user.type(name, "Victor Viewer");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    expect(await within(dialog).findByText(LAST_OWNER)).toBeInTheDocument();
+    expect(within(dialog).queryByText("A user with this email address already exists.")).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Work email")).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it("shows the server's message when deactivating the only Owner is refused (409)", async () => {
+    mockUsers();
+    server.use(http.delete("/api/users/:id", () => HttpResponse.json({ detail: LAST_OWNER }, { status: 409 })));
+    const { user } = await renderUsers();
+    await user.click(screen.getByRole("button", { name: "Actions for Vic Viewer" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Deactivate Vic Viewer?" });
+    await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
+
+    expect(await screen.findByText(LAST_OWNER)).toBeInTheDocument();
+    expect(screen.queryByText("Vic Viewer deactivated")).not.toBeInTheDocument();
+  });
+
   it("asks before deactivating: Cancel sends nothing, Deactivate sends DELETE", async () => {
     mockUsers();
     const deleted: string[] = [];

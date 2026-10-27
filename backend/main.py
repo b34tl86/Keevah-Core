@@ -29,7 +29,7 @@ from backend.routers import (
     users,
     voices,
 )
-from backend.services import ai_notice, call_tally
+from backend.services import ai_notice, call_tally, membership_backfill
 from backend.services import alerts as alert_service
 from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import runner as backups
@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     run_migrations(engine)
     with SessionLocal() as db:
         call_tally.backfill(db)
+        membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
     scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
     alert_engine = AlertEngine(SessionLocal)
     for job in monitors.jobs(alert_engine, SessionLocal):

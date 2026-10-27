@@ -1,10 +1,19 @@
 """Signing in with two-step sign-in: password first, then a code; no session until both are right."""
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from backend.models import AuditEvent, LoginChallenge, UserSession
+from backend.models import (
+    AuditEvent,
+    LoginChallenge,
+    MemberRole,
+    Membership,
+    UserSession,
+)
 from backend.services import totp
+from backend.services.security_policy import SecurityPolicy, requires_two_step
 from tests.conftest import (
     DEFAULT_PASSWORD,
+    add_membership,
     csrf_headers,
     enrol_two_step,
     login,
@@ -133,6 +142,16 @@ def test_a_deactivated_user_cannot_finish_signing_in(app, db, admin):
     assert _verify(desk, totp_code(secret)).status_code == 410
 
 
+def test_someone_switched_off_in_their_organisation_cannot_finish_signing_in(app, db, admin):
+    secret = enrol_two_step(db, admin)
+    desk = TestClient(app)
+    login(desk, admin.email)
+    (membership,) = db.scalars(select(Membership).where(Membership.user_id == admin.id))
+    membership.is_active = False  # their only organisation switched them off while the code was being typed
+    db.commit()
+    assert _verify(desk, totp_code(secret)).status_code == 410
+
+
 # ------------------------------------------------------------------ required for admins
 
 def test_a_required_admin_sets_two_step_up_before_getting_a_session(app, db, admin):
@@ -154,6 +173,42 @@ def test_a_required_admin_sets_two_step_up_before_getting_a_session(app, db, adm
 def test_viewers_are_never_required(app, db, viewer):
     _require_two_step(db)
     assert login(TestClient(app), viewer.email).json()["status"] == "signed_in"
+
+
+def test_two_step_is_required_of_operators_owners_and_admins_only(db, super_admin, owner, admin, manager, staff):
+    policy = SecurityPolicy(require_two_step_for_admins=True)
+    assert [requires_two_step(db, policy, u) for u in (super_admin, owner, admin, manager, staff)] == [
+        True, True, True, False, False]
+    assert not any(requires_two_step(db, SecurityPolicy(), u) for u in (super_admin, owner, admin))  # the rule off
+
+
+def test_an_owner_or_admin_switched_off_there_is_not_held_to_it(db, owner, staff, tenant, bluebay):
+    policy = SecurityPolicy(require_two_step_for_admins=True)
+    db.scalars(select(Membership).where(Membership.user_id == owner.id)).one().is_active = False
+    db.commit()
+    add_membership(db, staff, bluebay, MemberRole.admin)  # Staff here, Admin of Bluebay: held to it
+    assert [requires_two_step(db, policy, u) for u in (owner, staff)] == [False, True]
+
+
+def test_a_required_owner_sets_two_step_up_before_getting_a_session(app, db, owner):
+    _require_two_step(db)
+    assert login(TestClient(app), owner.email).json() == {"status": "two_step_setup_required"}
+
+
+def test_switching_the_rule_on_signs_out_owners_without_it_at_their_next_refresh(app, db, owner):
+    desk = TestClient(app)
+    assert login(desk, owner.email).json()["status"] == "signed_in"
+    _require_two_step(db)
+    resp = desk.post("/auth/refresh", headers=csrf_headers(desk))
+    assert resp.status_code == 401 and "Sign in again to set it up" in resp.json()["detail"]
+
+
+def test_my_account_tells_an_owner_it_is_required_and_keeps_it_on(owner_client, db, owner):
+    secret = enrol_two_step(db, owner)
+    _require_two_step(db)
+    body = {"current_password": DEFAULT_PASSWORD, "code": totp_code(secret)}
+    assert owner_client.post("/auth/two-step/disable", json=body, headers=H).status_code == 403
+    assert owner_client.get("/auth/two-step").json()["required"] is True
 
 
 def test_switching_the_rule_on_signs_out_admins_without_it_at_their_next_refresh(app, db, admin):

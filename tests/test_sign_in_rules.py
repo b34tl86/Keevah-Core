@@ -1,12 +1,20 @@
-"""Password rules and how long sign-ins last: set by a super admin, applied from the next password or sign-in."""
+"""Password rules and how long sign-ins last: set by a super admin, applied from the next password or sign-in. And who
+may sign in at all: an operator, or someone with a usable membership (on, accepted, in an organisation that is on)."""
 from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from backend.database import utcnow
-from backend.models import AuditEvent, UserSession
-from tests.conftest import DEFAULT_PASSWORD, csrf_headers, login
+from backend.models import AuditEvent, MemberRole, Membership, UserSession
+from tests.conftest import (
+    DEFAULT_PASSWORD,
+    add_membership,
+    csrf_headers,
+    login,
+    make_member,
+)
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 DEFAULTS = {"lockout_threshold": 10, "lockout_minutes": 15, "password_min_length": 12,
@@ -79,3 +87,63 @@ def test_sign_ins_last_as_long_as_the_policy_says(super_admin_client, app, db, a
     db.expire_all()
     session = db.query(UserSession).filter_by(user_id=admin.id).one()
     assert abs(session.expires_at - (utcnow() + timedelta(days=30))) < timedelta(minutes=1)
+
+
+# ------------------------------------------------------------------ who may sign in: memberships decide
+
+
+def last_audit(db, action) -> AuditEvent:
+    db.expire_all()
+    return db.scalars(select(AuditEvent).where(AuditEvent.action == action).order_by(AuditEvent.id.desc())).first()
+
+
+def membership(db, user) -> Membership:
+    db.expire_all()
+    return db.scalars(select(Membership).where(Membership.user_id == user.id)).one()
+
+
+def test_a_member_whose_only_organisation_is_off_cannot_sign_in(client, db, admin, tenant):
+    tenant.is_active = False
+    db.commit()
+    assert login(client, admin.email).status_code == 401
+    assert last_audit(db, "auth.login_failed").details["reason"] == "no_organisation"
+
+
+def test_switching_the_organisation_back_on_restores_access(client, db, admin, tenant):
+    tenant.is_active = False
+    db.commit()
+    tenant.is_active = True
+    db.commit()
+    assert login(client, admin.email).status_code == 200
+
+
+def test_one_organisation_off_still_lets_them_into_the_other(client, db, tenant, bluebay):
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.staff)  # staff of tenant (off) and of bluebay (on)
+    add_membership(db, ana, bluebay, MemberRole.staff)
+    tenant.is_active = False
+    db.commit()
+    assert login(client, ana.email).status_code == 200
+
+
+def test_someone_whose_only_membership_is_pending_cannot_sign_in(client, db, tenant):
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.staff, accepted=False)
+    assert login(client, ana.email).status_code == 401
+    assert last_audit(db, "auth.login_failed").details["reason"] == "no_organisation"
+
+
+def test_an_operator_signs_in_with_no_membership(client, super_admin):
+    assert login(client, super_admin.email).status_code == 200
+
+
+def test_an_open_session_ends_when_the_last_usable_membership_goes(admin_client, db, admin):
+    assert admin_client.get("/auth/me").status_code == 200
+    membership(db, admin).is_active = False
+    db.commit()
+    assert admin_client.get("/auth/me").status_code == 401
+
+
+def test_a_switched_off_account_is_refused_before_its_memberships_are_read(client, db, admin):
+    admin.is_active = False  # an operator switched the login itself off; its membership is still on
+    db.commit()
+    assert login(client, admin.email).status_code == 401
+    assert last_audit(db, "auth.login_failed").details["reason"] == "inactive_account"

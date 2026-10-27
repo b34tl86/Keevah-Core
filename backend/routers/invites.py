@@ -29,11 +29,15 @@ from backend.services import (
     audit_service,
     security_mail,
     session_service,
-    sign_in,
     verification_codes,
 )
 from backend.services.auth_service import hash_password
 from backend.services.email_service import resolve_smtp_config
+from backend.services.memberships import (
+    legacy_write,
+    mirror_legacy_user,
+    pending_membership,
+)
 from backend.services.public_links import public_url
 from backend.services.security_policy import require_strong_password
 from backend.services.verification_codes import INVITE, INVITE_TTL, CodeError
@@ -62,10 +66,13 @@ def unusable_password() -> str:
 
 def send(db: Session, background: BackgroundTasks, user: User) -> None:
     """A new link, replacing any earlier one, emailed after the response. Raises Cooldown within a minute of the
-    last. The caller audits and commits (before the email goes)."""
-    token = verification_codes.issue_link(db, user, INVITE, INVITE_TTL)
+    last. The caller audits and commits (before the email goes). The link names the organisation it joins, and the
+    person's membership shows the invite."""
+    target = str(user.tenant_id) if user.tenant_id is not None else None  # an operator's: no organisation
+    token = verification_codes.issue_link(db, user, INVITE, INVITE_TTL, target=target)
     user.invite_sent_at = utcnow()
     user.invite_failed = False
+    mirror_legacy_user(db, user)
     background.add_task(deliver, db.get_bind(), token)
 
 
@@ -85,10 +92,21 @@ def deliver(db_engine: Engine, token: str) -> None:
         # Only this link: if it was cancelled or replaced while sending, that change decides how they show.
         if not db.execute(delete(VerificationCode).where(VerificationCode.id == row.id)).rowcount:
             return
-        user.invite_failed = True
+        with legacy_write(db, user):  # their membership shows it failed too
+            user.invite_failed = True
         audit_service.record(db, "user.invite_failed", tenant_id=user.tenant_id, outcome="failure",
                              target_type="user", target_id=user.id, details={"email": user.email})
         db.commit()
+
+
+def _still_wanted(db: Session, user: User, target: str | None) -> bool:
+    """Whether the invite a link was issued for can still be accepted. For a member: their membership in the
+    organisation the link names is waiting, and it, the organisation and the account are on (not sign_in's check,
+    which refuses anyone whose only membership is the one waiting). An operator's link names no organisation: their
+    account must be on."""
+    if user.is_super_admin:
+        return user.is_active
+    return pending_membership(db, user, target) is not None
 
 
 @router.post("/auth/invite/accept", status_code=status.HTTP_204_NO_CONTENT)
@@ -100,7 +118,7 @@ def accept_invite(request: Request, body: InviteAccept, db: Session = Depends(ge
     except CodeError:
         db.commit()  # an expired link's row is deleted for good
         raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD) from None
-    if sign_in.blocked_reason(user) is not None:  # deactivated, or their organisation is
+    if not _still_wanted(db, user, row.target):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
     # A weak password is refused before the link is spent, so it can be tried again with a better one.
     require_strong_password(db, body.password, "password")
@@ -111,8 +129,10 @@ def accept_invite(request: Request, body: InviteAccept, db: Session = Depends(ge
         raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
     user.hashed_password = hashed
     session_service.revoke_all_sessions(db, user)
-    user.invite_sent_at = None
-    user.invite_failed = False
+    with legacy_write(db, user):  # the membership is accepted with the account
+        user.invite_sent_at = None
+        user.invite_failed = False
+        user.needs_password = False
     audit_service.record(db, "user.invite_accepted", actor=user, request=request, target_type="user",
                          target_id=user.id, details={"email": user.email})
     db.commit()

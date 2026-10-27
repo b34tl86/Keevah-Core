@@ -4,7 +4,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BeforeValidator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -18,6 +17,7 @@ from backend.schemas.call_log import (
     MessageOut,
     MessagePage,
 )
+from backend.schemas.common import Blankable
 from backend.services import audit_service
 from backend.services.call_service import (
     CallLogFilters,
@@ -35,14 +35,6 @@ CSV_COLUMNS = [
     "disposition", "duration_seconds", "transferred_to_extension", "transfer_warm", "callback_number",
     "ai_summary", "action_items",
 ]
-
-
-def _blank_to_none(value):
-    return None if isinstance(value, str) and not value.strip() else value
-
-
-# HTML forms submit every field; an empty date/select/number means "not filtered", not "invalid".
-Blankable = BeforeValidator(_blank_to_none)
 
 
 def call_log_filters(

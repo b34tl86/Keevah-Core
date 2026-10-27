@@ -27,6 +27,13 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
 
+def _blank_to_none(value):
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+# HTML forms submit every field; an empty date/select/number means "not filtered", not "invalid".
+Blankable = BeforeValidator(_blank_to_none)
+
 _PHONE_SEPARATORS = re.compile(r"[\s\-.()]")
 _PHONE = re.compile(r"^\+[1-9][0-9]{6,14}$")
 PHONE_HINT = "Enter the number with its country code, like +971 50 123 4567"
