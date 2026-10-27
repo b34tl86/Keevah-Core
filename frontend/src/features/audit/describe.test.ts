@@ -11,6 +11,11 @@ function event(action: string, details: Record<string, unknown>): AuditEvent {
 }
 
 describe("organisation events", () => {
+  it("label the owner backfill and a missing owner plainly", () => {
+    expect(eventLabel("membership.backfilled")).toBe("People moved to memberships");
+    expect(eventLabel("tenant.owner_missing")).toBe("Organisation has no owner");
+  });
+
   it("have plain-language labels", () => {
     expect(eventLabel("tenant.updated")).toBe("Changed organisation settings");
     expect(eventLabel("tenant.pbx_tested")).toBe("Tested the phone system connection");

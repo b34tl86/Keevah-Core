@@ -63,6 +63,8 @@ const LABELS: Record<string, string> = {
   "tenant.wiring_changed": "Changed the phone system wiring",
   "tenant.history_cleared": "Cleared an organisation's history",
   "tenant.removed": "Removed an organisation",
+  "membership.backfilled": "People moved to memberships",
+  "tenant.owner_missing": "Organisation has no owner",
   "test_call.requested": "Placed a test call",
   "test_call.finished": "A test call ended",
   "usage.exported": "Exported usage",
