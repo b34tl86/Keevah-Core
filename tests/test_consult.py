@@ -324,13 +324,15 @@ class FakeAsterisk:
     """Plays Asterisk for a warm transfer: rings the colleague, then runs [keevah-consult] against the service: AGI
     /consult, AudioSocket(KEEVAH_CONSULT_UUID) with `line` playing the colleague's phone, AGI /consult-result, then
     Bridge() (which takes the caller from their audio connection) or Hangup(). The phone rings on even when Keevah
-    stops waiting for it, as a real one does."""
+    stops waiting for it, as a real one does. A `line` that hangs up and sets colleague_gone ends the leg's dialplan
+    there, as Asterisk does on a hang-up: no /consult-result."""
 
     def __init__(self, ring=0.05, answer=True, line=stays_on_the_line):
         self.ring, self.answer, self.line = ring, answer, line
         self.service = self.caller_reader = self.colleague_writer = None
         self.consult_calls, self.results, self.redirects = [], [], []
         self.legs: list[asyncio.Task] = []
+        self.colleague_gone = False
 
     async def start_consult(self, caller_channel, trunk, extension, consult_id, label, *, ring_timeout=None):
         self.consult_calls.append((caller_channel, trunk, extension, consult_id))
@@ -361,6 +363,9 @@ class FakeAsterisk:
         phone = asyncio.create_task(self.line(reader))
         await self.service.handle_audiosocket(reader, self.colleague_writer)  # until the service ends the audio
         phone.cancel()
+        if self.colleague_gone:
+            self.results.append("colleague hung up")
+            return
         answer = (await self.service.consult_result(env))["KEEVAH_CONSULT_RESULT"]
         self.results.append(answer)
         if answer == "accept":
@@ -379,13 +384,13 @@ class Rig:
     """A caller's call to Acme that asks for billing (warm), and the colleague's leg, both through the service."""
 
     def __init__(self, *scripts, line=stays_on_the_line, ring=0.05, answer=True, send_notes="never",
-                 consult_bridge=None):
+                 consult_bridge=None, timing=T):
         self.scripts = list(scripts)
         self.backend = Backend({**CONFIG, "department_options": {"billing": {"transfer": "warm",
                                                                              "send_notes": send_notes}}})
         self.asterisk = FakeAsterisk(ring, answer, line)
         self.callers, self.consults = [], []
-        self.service = TelephonyService(self.backend, self._caller_bridge, self.asterisk, summarize, timing=T,
+        self.service = TelephonyService(self.backend, self._caller_bridge, self.asterisk, summarize, timing=timing,
                                         consult_bridge_factory=consult_bridge or self._consult_bridge)
         self.asterisk.service = self.service
 
@@ -638,3 +643,29 @@ async def test_a_colleague_who_declines_is_thanked_before_the_line_drops():
     assert len(spoken) >= 10 + 10  # her question, then her whole goodbye (0.2 s each, in 20 ms frames)
     payload = await rig.hang_up()
     assert payload["transfer_attempts"] == attempt("declined")
+
+
+async def test_a_colleague_who_says_yes_then_hangs_up_returns_the_caller_at_once():
+    """A yes, then they hang up during Keeva's thanks, before Bridge(). Asterisk ends their leg there without asking
+    /consult-result, so only the leg knows: it tells the caller's side, and Keeva is back at once instead of after
+    consult_bridge, with nobody put through."""
+    async def says_yes_then_hangs_up(reader):
+        await until(lambda: rig.consults and rig.consults[0].result.done())
+        await asyncio.sleep(0.02)  # Keeva has started her thanks
+        reader.feed_data(encode_frame(KIND_HANGUP))
+        rig.asterisk.colleague_gone = True
+
+    timing = replace(T, consult_bridge=2.0, consult_goodbye=1.0)
+    rig = await Rig([[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calling. Can you take the call?")],
+                     [heard("Yes, put them through."), decision(person=True, accept=True)],
+                     [KEEVA_LONG, said("Thanks, I'm putting them through now.")]],
+                    line=says_yes_then_hangs_up, timing=timing).start()
+    rig.transfer()
+    back = await rig.keeva_is_back()
+    await until(lambda: rig.asterisk.results)
+    assert rig.asterisk.results == ["colleague hung up"] and rig.consults[0].result.result() == ConsultResult(ACCEPTED)
+    assert back < 1.0  # not left on hold for consult_bridge (2 s here; 10 s in a real call)
+    assert rig.caller.notes == [NOT_TAKEN]
+    payload = await rig.hang_up()
+    assert payload["transfer_attempts"] == attempt("declined")
+    assert payload["transferred_to_extension"] is None and rig.service.consults == {}
