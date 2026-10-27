@@ -75,9 +75,13 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
         raise field_error("code", BAD_CODE) from None
     # A weak password is refused before the code is spent, so it can be tried again with a better one.
     require_strong_password(db, body.new_password, "new_password")
-    user.hashed_password = hash_password(body.new_password)
+    hashed = hash_password(body.new_password)  # slow: done before the spend, which takes the write lock
+    # Spent first, in one statement: of two requests that found the code live at the same moment, one wins.
+    if not verification_codes.spend(db, row):
+        db.rollback()
+        raise field_error("code", BAD_CODE)
+    user.hashed_password = hashed
     session_service.revoke_all_sessions(db, user)  # every device, and any sign-in waiting for a code
-    verification_codes.consume(db, row)
     verification_codes.cancel_invite(db, user)  # they've chosen a password: an invite link must not change it
     audit_service.record(db, "auth.password_reset_completed", actor=user, request=request, subject=user.email)
     db.commit()
