@@ -29,6 +29,8 @@ from backend.models import (
     KnowledgeQuestion,
     KnowledgeSource,
     LoginChallenge,
+    MemberRole,
+    Membership,
     RecoveryCode,
     Speaker,
     SystemSetting,
@@ -52,7 +54,13 @@ from backend.services import (
 from backend.services.crypto import encrypt_value
 from backend.services.knowledge import storage
 from backend.services.knowledge.index import embedding_tag, has_knowledge
-from tests.conftest import authenticate, make_call_log, make_tenant, make_user
+from tests.conftest import (
+    add_membership,
+    authenticate,
+    make_call_log,
+    make_tenant,
+    make_user,
+)
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
@@ -309,6 +317,43 @@ def test_remove_erases_users_and_their_sessions_codes_and_factors(super_admin_cl
         assert db.scalar(select(func.count()).select_from(model).where(model.user_id == gone)) == 0, model
         assert db.scalar(select(func.count()).select_from(model).where(model.user_id == kept)) == 1, model
     assert db.get(User, gone) is None and db.get(User, kept) is not None
+
+
+def test_removing_an_organisation_keeps_an_account_that_also_belongs_elsewhere(super_admin_client, db, two_orgs):
+    org, made, other, _ = two_orgs
+    shared = make_user(db, "shared@example.com", UserRole.viewer, org)  # also Staff of the other organisation
+    add_membership(db, shared, other, MemberRole.staff)
+    viewer = make_user(db, "viewer-a@example.com", UserRole.viewer, org)
+    org_id, other_id, shared_id = org.id, other.id, shared.id
+    sole_ids = [made["staff"].id, viewer.id]  # in this organisation only
+    sole_count, membership_count = len(sole_ids), _count(db, Membership.__table__, org_id)
+    assert membership_count == 3
+    _switch_off(db, org)
+
+    assert _remove(super_admin_client, org_id).status_code == 204
+
+    db.expire_all()
+    assert db.get(User, shared_id) is not None and all(db.get(User, i) is None for i in sole_ids)
+    assert [m.tenant_id for m in db.get(User, shared_id).memberships] == [other_id]
+    assert db.get(User, shared_id).tenant_id is None  # its old organisation is gone: nothing points at it
+    assert db.execute(text("PRAGMA foreign_key_check")).all() == []
+    erased = db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.removed")).one().details["erased"]
+    assert erased["users"] == sole_count and erased["memberships"] == membership_count
+
+
+def test_removing_an_organisation_never_deletes_an_operator(db, tenant, super_admin):
+    """An operator is in no organisation, even one whose id their account somehow carries."""
+    stray = make_user(db, "stray@keevah.test", UserRole.super_admin)
+    db.execute(update(User).where(User.id == stray.id).values(tenant_id=tenant.id))
+    db.commit()
+    stray_id = stray.id
+    _switch_off(db, tenant)
+
+    erased = org_erasure.remove(db, tenant, super_admin)
+
+    db.expire_all()
+    assert db.get(User, stray_id) is not None and db.get(User, stray_id).tenant_id is None
+    assert erased["users"] == 0
 
 
 def test_remove_deletes_knowledge_files_and_notice_audio_after_commit(super_admin_client, db, two_orgs):

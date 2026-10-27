@@ -73,7 +73,7 @@ def login(request: Request, body: LoginRequest, response: Response, db: Session 
         raise _login_failed(db, request, email, None, "unknown_account")
     if not verify_password(body.password, user.hashed_password):
         raise _login_failed(db, request, email, user, "wrong_password")
-    if reason := sign_in.blocked_reason(user):
+    if reason := sign_in.blocked_reason(db, user):
         raise _login_failed(db, request, email, user, reason)
 
     step = sign_in.next_step(db, user)
@@ -94,7 +94,7 @@ def _challenge(request: Request, db: Session, purpose: str) -> LoginChallenge:
     if challenge is None:
         raise HTTPException(status.HTTP_410_GONE, CHALLENGE_GONE)
     user = challenge.user
-    if sign_in.blocked_reason(user) is not None:  # deactivated while signing in
+    if sign_in.blocked_reason(db, user) is not None:  # switched off (or left no usable organisation) meanwhile
         login_challenge.resolve(db, challenge)
         db.commit()
         raise HTTPException(status.HTTP_410_GONE, CHALLENGE_GONE)
@@ -181,7 +181,7 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     if check is session_service.RefreshCheck.replay:
         # An old refresh token from this family was replayed: assume theft, end this device's session.
         return _end_session(db, session, "Session expired")
-    if requires_two_step(get_policy(db), user) and not two_step.is_enrolled(db, user):
+    if requires_two_step(db, get_policy(db), user) and not two_step.is_enrolled(db, user):
         # The policy now requires two-step sign-in: sign in again and set it up.
         return _end_session(db, session, NOW_REQUIRED)
     if check is session_service.RefreshCheck.current:
