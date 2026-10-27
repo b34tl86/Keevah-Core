@@ -3,9 +3,9 @@ import posixpath
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote
 from xml.etree import ElementTree
-from typing import NamedTuple
 
 import docx
 import pypdf
