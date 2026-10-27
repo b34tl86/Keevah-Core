@@ -250,3 +250,60 @@ def test_a_pdf_page_that_inflates_past_pypdfs_cap_is_refused_not_expanded():
     assert [p.text for p in extract.extract_pages(data, "fine.pdf")] == ["Warranty is two years"]
     with pypdf.apply_configuration(zlib_maximum_output_length=10_000), pytest.raises(extract.UnreadableFile):
         extract.extract_pages(data, "bomb.pdf")
+
+
+def _main_part_moved(new_name: str, *, absolute: bool = False, text: str = "Warranty is two years") -> bytes:
+    """A Word file whose main document part isn't word/document.xml, as some generators write them: the package
+    relationships (_rels/.rels) name where it is."""
+    import zipfile
+
+    base = _docx_bytes(text)
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(base)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            name = info.filename
+            if name == "word/document.xml":
+                name = new_name
+            elif name == "word/_rels/document.xml.rels":
+                name = new_name.replace("word/", "word/_rels/") + ".rels"
+            elif name == "_rels/.rels":
+                data = data.replace(b'Target="word/document.xml"',
+                                    b'Target="%s"' % (b"/" + new_name.encode() if absolute else new_name.encode()))
+            elif name == "[Content_Types].xml":
+                data = data.replace(b"/word/document.xml", b"/" + new_name.encode())
+            dst.writestr(name, data)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_a_word_file_whose_main_part_is_elsewhere_is_accepted_and_read(absolute):
+    data = _main_part_moved("word/main-document.xml", absolute=absolute)
+
+    extract.check_upload(data, ".docx")
+
+    assert [(p.number, p.text) for p in extract.extract_pages(data, "moved.docx")] == [(1, "Warranty is two years")]
+
+
+def test_a_word_file_whose_relationships_name_no_such_part_is_refused():
+    import zipfile
+
+    data = _main_part_moved("word/main-document.xml")
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            body = src.read(info.filename)
+            if info.filename == "_rels/.rels":
+                body = body.replace(b"word/main-document.xml", b"word/nothing-here.xml")
+            dst.writestr(info.filename, body)
+    for bad in (out.getvalue(), _rezip(_docx_bytes(), replace={"_rels/.rels": b"<Relationships/>"}),
+                _rezip(_docx_bytes(), replace={"_rels/.rels": b"not xml"})):
+        with pytest.raises(extract.UnreadableFile):
+            extract.check_upload(bad, ".docx")
+
+
+def test_a_moved_main_part_does_not_get_around_the_size_checks():
+    data = _rezip(_main_part_moved("word/main-document.xml"), declare={"word/main-document.xml": 50 * MB})
+
+    with pytest.raises(extract.TooLargeUnpacked):
+        extract.check_upload(data, ".docx")
