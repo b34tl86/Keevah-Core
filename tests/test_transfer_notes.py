@@ -98,14 +98,23 @@ def test_nothing_sent_when_no_notes_are_due(client, tenant, options, outbox):
     assert outbox == []
 
 
-def test_notes_skipped_when_address_removed_before_send(db, engine, tenant, options, outbox):
+def test_notes_not_sent_without_an_address_are_audited(db, engine, tenant, options, outbox, caplog):
+    """Notes were due, but by the time they go the department has lost its address, or was renamed or removed: nothing
+    is sent, and the organisation's audit log says so instead of the notes vanishing."""
     call = make_call_log(db, tenant)
+    tenant.notification_email = "owner@acme.example.com"  # the summary's recipient: never stands in for a department
     tenant.department_options = {"billing": {"transfer": "warm", "notes_email": None, "send_notes": "never"}}
     db.commit()
     send_department_notes_job(tenant.id, call.id, "billing", db_engine=engine)
     send_department_notes_job(tenant.id, call.id, "gone", db_engine=engine)
     assert outbox == []
-    assert db.scalars(select(AuditEvent)).all() == []
+    db.expire_all()
+    events = db.scalars(select(AuditEvent).where(AuditEvent.action == "call_logs.email_failed")).all()
+    assert [(e.tenant_id, e.outcome, e.target_id) for e in events] == [(tenant.id, "failure", str(call.id))] * 2
+    assert [e.details for e in events] == [
+        {"reason": "Notes not sent: the department has no notes address", "department": "billing"},
+        {"reason": "Notes not sent: the department has no notes address", "department": "gone"}]
+    assert "owner@acme.example.com" not in caplog.text and "billing" in caplog.text and str(call.id) in caplog.text
 
 
 def test_notes_skipped_when_switched_to_never_before_send(db, engine, tenant, options, outbox):
@@ -114,6 +123,14 @@ def test_notes_skipped_when_switched_to_never_before_send(db, engine, tenant, op
     db.commit()
     send_department_notes_job(tenant.id, call.id, "billing", db_engine=engine)
     assert outbox == []
+    assert db.scalars(select(AuditEvent)).all() == []  # the organisation's own choice, not a failure
+
+
+def test_notes_from_a_setup_test_call_say_so_in_the_subject(db, engine, tenant, options, outbox):
+    call = make_call_log(db, tenant, caller_name="Jane Doe", is_test=True)
+    send_department_notes_job(tenant.id, call.id, "billing", db_engine=engine)
+    (mail,) = outbox
+    assert mail["subject"] == "[Test call] Call notes: Jane Doe for billing"
 
 
 @pytest.mark.parametrize("include", [False, True])
@@ -129,8 +146,10 @@ def test_notes_respect_transcript_setting(db, engine, tenant, options, outbox, i
     assert ("My boiler has exploded" in mail["text"]) is include
 
 
-def test_notes_failure_audited(db, engine, tenant, options, monkeypatch):
-    monkeypatch.setattr(email_service, "_sync_send_email", lambda *a, **k: (False, "SMTP error: refused"))
+def test_notes_failure_audited(db, engine, tenant, options, monkeypatch, caplog):
+    # A refused recipient's error names the address: it goes in the audit entry, never in the logs.
+    refused = f"SMTP error: {{'{BILLING}': (550, b'refused')}}"
+    monkeypatch.setattr(email_service, "_sync_send_email", lambda *a, **k: (False, refused))
     call = make_call_log(db, tenant)
     send_department_notes_job(tenant.id, call.id, "billing", db_engine=engine)
     db.expire_all()
@@ -138,6 +157,9 @@ def test_notes_failure_audited(db, engine, tenant, options, monkeypatch):
     assert event.tenant_id == tenant.id and event.outcome == "failure" and event.target_id == str(call.id)
     assert event.details["to"] == BILLING and event.details["department"] == "billing"
     assert "refused" in event.details["reason"]
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert "billing" in record.getMessage() and str(call.id) in record.getMessage()
+    assert BILLING not in caplog.text
 
 
 def test_notes_with_no_email_server_audited(db, engine, tenant, options, monkeypatch):
