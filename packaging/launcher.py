@@ -35,6 +35,11 @@ from pathlib import Path
 
 APP = "Keevah"
 ENV_FILE = "keevah.env"
+# A comment line written above a setting in a new keevah.env.
+COMMENTS = {
+    "COOKIE_SECURE": "# Keevah is served over plain http on this computer, so its cookies are not marked Secure. "
+                     "Set this to true if you put it behind HTTPS.",
+}
 DATABASE_FILE = "keevah.db"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -110,6 +115,7 @@ def first_run_settings(data_dir: Path, gemini_api_key: str) -> dict[str, str]:
         "DB_ENCRYPT_KEY": Fernet.generate_key().decode(),
         "INTERNAL_API_SECRET": secrets.token_urlsafe(32),
         "ENVIRONMENT": "production",
+        "COOKIE_SECURE": "false",
         "DATABASE_URL": "sqlite:///" + inside(DATABASE_FILE),
         "KNOWLEDGE_DIR": inside("knowledge"),
         "AI_NOTICE_DIR": inside("ai-notice"),
@@ -129,7 +135,10 @@ def env_file_text(values: Mapping[str, str]) -> str:
         "# Back it up together with keevah.db; without DB_ENCRYPT_KEY the saved data can't be read.",
         "# Change the Gemini API key with: keevah setup",
     ]
-    lines += [f"{key}={_quoted(value)}" for key, value in values.items()]
+    for key, value in values.items():
+        if key in COMMENTS:
+            lines.append(COMMENTS[key])
+        lines.append(f"{key}={_quoted(value)}")
     return "\n".join(lines) + "\n"
 
 

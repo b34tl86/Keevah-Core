@@ -102,9 +102,18 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
 
+    # Whether the session, refresh, CSRF and sign-in-step cookies are Secure. None follows ENVIRONMENT=production.
+    # Set false for a production install served over plain http (the packaged app on 127.0.0.1); keep it on behind HTTPS.
+    cookie_secure: bool | None = None
+
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def cookies_secure(self) -> bool:
+        """The one answer for every cookie and the CSRF middleware."""
+        return self.is_production if self.cookie_secure is None else self.cookie_secure
 
     @field_validator("ai_notice_dir", "scheduler_lock_file", "log_dir")
     @classmethod

@@ -34,7 +34,7 @@ def set_session_cookies(response: Response, user: User, session: UserSession, db
     """Token and cookie lifetimes come from the sign-in security policy (access minutes, session days)."""
     policy = get_policy(db)
     claims = {"sub": str(user.id), "ver": user.session_version, "sid": session.id}
-    secure = settings.is_production
+    secure = settings.cookies_secure
     response.set_cookie(
         ACCESS_COOKIE, create_access_token(claims, policy.access_ttl),
         max_age=int(policy.access_ttl.total_seconds()),
@@ -56,7 +56,7 @@ def clear_session_cookies(response: Response) -> None:
 
 def set_challenge_cookie(response: Response, token: str) -> None:
     response.set_cookie(login_challenge.COOKIE, token, max_age=int(login_challenge.TTL.total_seconds()),
-                        httponly=True, secure=settings.is_production, samesite="strict",
+                        httponly=True, secure=settings.cookies_secure, samesite="strict",
                         path=login_challenge.COOKIE_PATH)
 
 

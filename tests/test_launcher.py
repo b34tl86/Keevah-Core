@@ -191,6 +191,14 @@ def test_the_services_read_keevah_env_and_not_what_the_shell_has_set(tmp_path, m
     assert "KEEVAH_ADMIN_PASSWORD" not in env  # the first run's answers stay in the launcher
 
 
+def test_the_first_run_env_file_turns_secure_cookies_off(tmp_path):
+    """Packaged, Keevah is production over plain http on 127.0.0.1, where Safari may refuse Secure cookies."""
+    assert launcher.first_run_settings(tmp_path, "")["COOKIE_SECURE"] == "false"
+    lines = launcher.env_file_text(launcher.first_run_settings(tmp_path, "")).splitlines()
+    comment = lines[lines.index('COOKIE_SECURE="false"') - 1]
+    assert comment.startswith("#") and "true" in comment and "HTTPS" in comment
+
+
 @pytest.mark.parametrize("started", [True, False])
 def test_the_backend_is_told_whether_telephony_started(tmp_path, monkeypatch, started):
     """TELEPHONY_ENABLED follows this run, even when keevah.env (or the shell) says otherwise."""
