@@ -774,6 +774,25 @@ def test_backup_route_super_admin_only_and_rate_limited(configured, super_admin,
     assert requested == [super_admin.id]
 
 
+def test_a_refused_back_up_now_does_not_use_up_the_slot(configured, super_admin_client, monkeypatch):
+    requested = []
+    monkeypatch.setattr(runner, "requested_backup", lambda user_id: requested.append(user_id))
+    url = "/api/system/backups/run"
+
+    monkeypatch.setattr(runner, "is_running", lambda: True)
+    for _ in range(2):  # refused while one runs, however often it's pressed
+        assert super_admin_client.post(url, headers=H).status_code == 409
+    monkeypatch.setattr(runner, "is_running", lambda: False)
+    monkeypatch.setattr(settings, "backup_dir", "")
+    assert super_admin_client.post(url, headers=H).status_code == 409  # not set up: refused too
+    monkeypatch.setattr(settings, "backup_dir", str(configured))
+
+    assert super_admin_client.post(url, headers=H).status_code == 202  # the slot was still free
+    assert requested != []
+    resp = super_admin_client.post(url, headers=H)
+    assert resp.status_code == 429 and int(resp.headers["Retry-After"]) > 0
+
+
 def test_backups_status_shows_the_last_run_and_copies(live, factory, configured, super_admin_client):
     result = runner.run_backup(factory, runner.folder_target(), NOW, sources=live)
 

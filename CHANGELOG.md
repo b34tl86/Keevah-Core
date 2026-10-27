@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **"Back up now" isn't used up by a refusal.** Pressing it while a backup is already running (or before backups are set up) gets the 409 message without starting the 10-minute wait before it can be pressed again.
 - **Backups check there's room first.** If the disk beside the database or the backup folder is too full for a backup, it now stops before writing anything and says which one is short, rather than failing half way and leaving a partial file.
 - **Test calls refuse "0000" too.** A trunk 0 in front of an emergency number written with zeros ("0000", "0971000") is now refused for everyone, like every other emergency number.
 - **Names ending in "s" no longer sound wrong.** An organisation called "Inkas Armored Vehicles" is now "Inkas Armored Vehicles'", not "Inkas Armored Vehicles's", in the AI notice (including a wording an organisation wrote with `{organisation}'s`), in what the receptionist says about products and services, and in trunk alerts.
