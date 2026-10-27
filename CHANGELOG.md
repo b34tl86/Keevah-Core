@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Backups no longer refuse network drives that don't report their size.** The free-space check is skipped for a disk that says it has no size, and on a single disk only the larger of the two needs counts.
 - **Only Word files are accepted as Word files.** A spreadsheet or slide deck renamed to .docx is refused again; Word files that keep their main text under an unusual name still work.
 - **Reads cut short by a restart pick up again.** When Keevah starts, documents left on "Reading…" are read again, and links stuck reading are released so they can be updated straight away (a first read shows as failed, a re-read keeps its earlier pages).
 - **More Word files can be added to the knowledge base.** Files whose main text isn't stored under the usual name (some tools write it elsewhere) are now accepted and read; the size and file-type checks are unchanged.

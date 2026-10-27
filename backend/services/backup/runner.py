@@ -171,27 +171,45 @@ def _data_size(sources: archive.Sources) -> int:
     return total
 
 
+_unmeasured_logged: set[str] = set()
+
+
+def _free_space(path: Path) -> int | None:
+    """Free bytes on `path`'s disk; None (logged once) when the disk doesn't report a size, as some network and
+    FUSE mounts don't: that's "can't tell", never "full"."""
+    usage = shutil.disk_usage(path)
+    if usage.total:
+        return usage.free
+    if str(path) not in _unmeasured_logged:
+        _unmeasured_logged.add(str(path))
+        log.warning("Backup: %s doesn't report its size, so its free space isn't checked", path)
+    return None
+
+
 def _check_room(sources: archive.Sources, target: BackupTarget) -> None:
     """Fail before anything is written when the staging area or the backup folder can't hold the run. Staging
     holds the plain copies and the archive at once (about twice the data); the folder gets one sealed archive (up
-    to the data's size, when it doesn't compress). On one disk the two add up."""
+    to the data's size, when it doesn't compress). On one disk the larger need counts: the plain copies are gone
+    before the folder gets its copy. A disk that reports no size isn't checked."""
     data = _data_size(sources)
     margin = max(SPACE_MARGIN, data // 10)
     staging_need, target_need = 2 * data + margin, data + margin
     free_bytes = getattr(target, "free_bytes", None)
     staging_dir = sources.database.parent
+    folder = getattr(target, "root", None)
     try:
-        staging_free = shutil.disk_usage(staging_dir).free
+        staging_free = _free_space(staging_dir)
         target_free = free_bytes() if free_bytes is not None else None
-        same_disk = target_free is not None and staging_dir.stat().st_dev == os.stat(
-            getattr(target, "root", staging_dir)).st_dev
+        same_disk = folder is not None and staging_dir.stat().st_dev == os.stat(folder).st_dev
     except OSError:
         return  # can't tell: let the run itself say what's wrong
+    if folder is not None and free_bytes is not None and target_free is None and str(folder) not in _unmeasured_logged:
+        _unmeasured_logged.add(str(folder))
+        log.warning("Backup: %s doesn't report its size, so its free space isn't checked", folder)
     if same_disk:
-        staging_need += target_need
-        target_need = staging_need
+        staging_need = target_need = max(staging_need, target_need)
     for free, need, where in ((staging_free, staging_need, f"beside the database ({staging_dir})"),
-                              (target_free, target_need, "in the backup folder")):
+                              (target_free, target_need, f"in the backup folder ({folder})")):
         if free is not None and free < need:
             raise BackupError(f"There isn't enough free space {where} for a backup: {_size(free)} free, about "
                               f"{_size(need)} needed. Free some space, then back up again.")

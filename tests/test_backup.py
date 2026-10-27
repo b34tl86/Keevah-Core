@@ -846,7 +846,7 @@ def test_backups_status_shows_the_last_run_and_copies(live, factory, configured,
 # ------------------------------------------------------------------ free space before writing
 
 
-def fake_free(monkeypatch, free_by_dir: dict, default=10**15):
+def fake_free(monkeypatch, free_by_dir: dict, default=10**15, total=10**15):
     """shutil.disk_usage reporting `free_by_dir[path]` bytes free for a path inside that folder."""
     import collections
     import shutil as real_shutil
@@ -856,8 +856,8 @@ def fake_free(monkeypatch, free_by_dir: dict, default=10**15):
     def disk_usage(path):
         for folder, free in free_by_dir.items():
             if str(path).startswith(str(folder)):
-                return usage(10**15, 0, free)
-        return usage(10**15, 0, default)
+                return usage(total, 0, free)
+        return usage(total, 0, default)
 
     monkeypatch.setattr(real_shutil, "disk_usage", disk_usage)
 
@@ -882,3 +882,29 @@ def test_backup_with_room_still_works(live, factory, folder, recipient, monkeypa
     fake_free(monkeypatch, {}, default=10**12)
 
     assert runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient).ok is True
+
+
+def test_a_disk_that_reports_no_size_is_not_checked(live, factory, folder, recipient, monkeypatch):
+    """Some network and FUSE mounts report 0 total and 0 free: "can't tell", never "full"."""
+    monkeypatch.setattr(runner, "_unmeasured_logged", set())
+    fake_free(monkeypatch, {}, default=0, total=0)
+
+    for _ in range(2):
+        assert runner.run_backup(factory, FolderTarget(folder), NOW + timedelta(minutes=_), sources=live,
+                                 recipient=recipient).ok is True
+
+
+def test_on_one_disk_the_larger_need_counts_not_the_sum(live, factory, folder, recipient, monkeypatch):
+    data = runner._data_size(live)
+    margin = max(runner.SPACE_MARGIN, data // 10)
+    fake_free(monkeypatch, {}, default=2 * data + margin + 10)  # holds the larger need, not both added up
+
+    assert runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient).ok is True
+
+
+def test_the_backup_folder_is_named_when_it_is_short_of_room(live, factory, folder, recipient, monkeypatch):
+    fake_free(monkeypatch, {folder: 1024})
+
+    result = runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient)
+
+    assert result.ok is False and f"in the backup folder ({folder})" in result.detail
