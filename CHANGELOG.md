@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Only Word files are accepted as Word files.** A spreadsheet or slide deck renamed to .docx is refused again; Word files that keep their main text under an unusual name still work.
 - **Reads cut short by a restart pick up again.** When Keevah starts, documents left on "Reading…" are read again, and links stuck reading are released so they can be updated straight away (a first read shows as failed, a re-read keeps its earlier pages).
 - **More Word files can be added to the knowledge base.** Files whose main text isn't stored under the usual name (some tools write it elsewhere) are now accepted and read; the size and file-type checks are unchanged.
 - **Saving a note no longer hangs when Gemini is down.** It gives up after 14 seconds, before the page does: a new note is kept and shown as failed, and an edit says "Couldn't save the change: try again" and keeps the old note.
