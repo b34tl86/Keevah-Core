@@ -1,5 +1,4 @@
 import asyncio
-import struct
 from pathlib import Path
 
 import pytest
@@ -118,50 +117,52 @@ async def test_action_refuses_header_injection(ami):
     assert not any(a.get("Action") == "Originate" for a in ami.actions)
 
 
-def transferer_for(ami, tmp_path, synthesize=None, client_timeout=5.0, ring_timeout=25):
-    async def default_synth(text, voice=None, model=None):
-        return b"\x10\x00" * 7200  # 0.3 s at 24 kHz
-
+def transferer_for(ami, tmp_path=None, client_timeout=5.0, ring_timeout=25):
     return AsteriskTransferer(
-        lambda: AmiClient("127.0.0.1", ami.port, "keevah", "ami-pass", timeout=client_timeout),
-        synthesize or default_synth, Path(tmp_path), ring_timeout=ring_timeout,
+        lambda: AmiClient("127.0.0.1", ami.port, "keevah", "ami-pass", timeout=client_timeout), ring_timeout=ring_timeout,
     )
 
 
-async def test_connect_agent_originates_agent_leg_and_reports_answer(ami, tmp_path):
-    answered = []
-    ok = await transferer_for(ami, tmp_path).connect_agent(
-        "PJSIP/acme-pbx-0001", "acme-pbx", "1001", "/sounds/ai-whisper/abc", "John Doe", lambda: answered.append(True))
-    assert ok is True and answered == [True]
+CONSULT_ID = "Zq3Jz8xTn_4bYw2LkPa9-w"  # secrets.token_urlsafe(16)
+
+
+async def test_start_consult_originates_into_keevah_consult_and_reports_answer(ami, tmp_path):
+    ok = await transferer_for(ami, tmp_path).start_consult("PJSIP/acme-pbx-0001", "acme-pbx", "1001", CONSULT_ID,
+                                                           "John Doe")
+    assert ok is True
     (originate,) = [a for a in ami.actions if a["Action"] == "Originate"]
     assert originate["Channel"] == "PJSIP/1001@acme-pbx"
-    assert (originate["Context"], originate["Exten"], originate["Priority"]) == ("ai-agent-leg", "s", "1")
+    assert (originate["Context"], originate["Exten"], originate["Priority"]) == ("keevah-consult", "s", "1")
     assert originate["Timeout"] == "25000"
-    assert originate["Variable"] == "AI_WHISPER=/sounds/ai-whisper/abc,AI_CALLER_CHANNEL=PJSIP/acme-pbx-0001"
+    assert originate["Variable"] == f"KEEVAH_CONSULT_ID={CONSULT_ID},AI_CALLER_CHANNEL=PJSIP/acme-pbx-0001"
     assert "John Doe" in originate["CallerID"]
-    assert originate.get("Async", "false").lower() != "true"  # synchronous: the reply means "agent answered"
+    assert originate.get("Async", "false").lower() != "true"  # synchronous: the reply means "they answered"
 
 
-async def test_connect_agent_waits_longer_than_the_normal_ami_timeout(tmp_path):
-    server = FakeAmi(delays={"Originate": 0.3})  # agent takes a while to pick up
+async def test_start_consult_rings_for_the_organisations_ring_time(tmp_path):
+    server = FakeAmi(delays={"Originate": 0.3})  # the colleague takes a while to pick up
     server.port = await server.start()
     transferer = transferer_for(server, tmp_path, client_timeout=0.1, ring_timeout=1)
-    assert await transferer.connect_agent("PJSIP/a-1", "acme-pbx", "1001", None, "x", lambda: None) is True
+    assert await transferer.start_consult("PJSIP/a-1", "acme-pbx", "1001", CONSULT_ID, "x") is True
+    assert await transferer.start_consult("PJSIP/a-1", "acme-pbx", "1001", CONSULT_ID, "x", ring_timeout=7) is True
+    assert [a["Timeout"] for a in server.actions if a["Action"] == "Originate"] == ["1000", "7000"]
     await server.stop()
 
 
-async def test_connect_agent_no_answer(tmp_path):
-    server = FakeAmi(fail={"Originate"})
+async def test_start_consult_no_answer(tmp_path):
+    server = FakeAmi(fail={"Originate"})  # no answer, or an Asterisk without [keevah-consult]
     server.port = await server.start()
-    answered = []
-    ok = await transferer_for(server, tmp_path).connect_agent("PJSIP/a-1", "acme-pbx", "1001", None, "x", lambda: answered.append(1))
-    assert ok is False and answered == []
+    assert await transferer_for(server, tmp_path).start_consult("PJSIP/a-1", "acme-pbx", "1001", CONSULT_ID, "x") \
+        is False
     await server.stop()
 
 
-@pytest.mark.parametrize("channel,trunk", [("", "acme-pbx"), ("PJSIP/a-1,EVIL=1", "acme-pbx"), ("PJSIP/a-1", "acme pbx")])
-async def test_connect_agent_refuses_unsafe_or_missing_values(ami, tmp_path, channel, trunk):
-    assert await transferer_for(ami, tmp_path).connect_agent(channel, trunk, "1001", None, "x", lambda: None) is False
+@pytest.mark.parametrize("channel,trunk,extension,consult_id", [
+    ("", "acme-pbx", "1001", CONSULT_ID), ("PJSIP/a-1,EVIL=1", "acme-pbx", "1001", CONSULT_ID),
+    ("PJSIP/a-1", "acme pbx", "1001", CONSULT_ID), ("PJSIP/a-1", "acme-pbx", "10,01", CONSULT_ID),
+    ("PJSIP/a-1", "acme-pbx", "1001", ""), ("PJSIP/a-1", "acme-pbx", "1001", "id,AI_CALLER_CHANNEL=PJSIP/x")])
+async def test_start_consult_refuses_unsafe_or_missing_values(ami, tmp_path, channel, trunk, extension, consult_id):
+    assert await transferer_for(ami, tmp_path).start_consult(channel, trunk, extension, consult_id, "x") is False
     assert not any(a["Action"] == "Originate" for a in ami.actions)
 
 
@@ -194,36 +195,9 @@ def test_example_dialplan_matches_single_digit_extensions():
     """Review I6: `_X.` needs 2+ characters, so operator extension "0" would hang the caller up."""
     dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
     assert "_X." not in dialplan
-    assert "[ai-agent-leg]" in dialplan and "Bridge(${AI_CALLER_CHANNEL})" in dialplan
+    assert "[keevah-consult]" in dialplan and "Bridge(${AI_CALLER_CHANNEL})" in dialplan
+    assert "[ai-agent-leg]" not in dialplan and "AI_WHISPER" not in dialplan  # the recorded whisper is gone
     assert "${TENANT_ID},${TENANT_TRUNK}" in dialplan  # trunk reaches the telephony service as AGI arg 2
-
-
-async def test_prepare_whisper_writes_8khz_sln(tmp_path, ami):
-    path = await transferer_for(ami, tmp_path).prepare_whisper("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "Call from John")
-    sln = Path(path + ".sln")
-    assert sln.parent == Path(tmp_path)
-    size = sln.stat().st_size
-    assert abs(size - 4800) <= 4  # 0.3 s at 8 kHz, 16-bit
-    assert struct.unpack("<h", sln.read_bytes()[100:102])[0] != 0
-
-
-async def test_prepare_whisper_speaks_in_the_given_voice(tmp_path, ami):
-    voices = []
-
-    async def synth(text, voice=None, model=None):
-        voices.append(voice)
-        return b"\x10\x00" * 2400
-
-    await transferer_for(ami, tmp_path, synth).prepare_whisper(
-        "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "Call from John", voice="Kore")
-    assert voices == ["Kore"]
-
-
-async def test_prepare_whisper_without_audio_returns_none(tmp_path, ami):
-    async def silent(text, voice=None, model=None):
-        return b""
-
-    assert await transferer_for(ami, tmp_path, silent).prepare_whisper("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "x") is None
 
 
 async def test_cold_transfer_sets_the_cold_variable_then_redirects_to_ai_transfer(ami, tmp_path):

@@ -7,10 +7,16 @@
    the AI notice's recording (or, when it is missing, with the AI told to say the notice itself).
 3. Dialplan runs AGI(agi://.../ended,${CALL_UUID})   -> call_ended(): did the AI end it on purpose? If not
    (we crashed, restarted, or a fallback redirect failed), the dialplan rings the fallback extension.
+
+A warm transfer's colleague leg ([keevah-consult], telephony/consult.py) comes through the same two listeners:
+AGI /consult (consult_started) gives it an AudioSocket UUID, the AudioSocket runs a ConsultSession, and AGI
+/consult-result (consult_result) says whether to Bridge the caller in. Its consult is opened and closed by the
+caller's CallSession (open_consult / close_consult), so it never outlives the caller's call.
 """
 import asyncio
 import logging
 import re
+import secrets
 import time
 import uuid
 from collections.abc import Callable
@@ -20,6 +26,7 @@ from pathlib import Path
 from telephony import notice
 from telephony.audiosocket import KIND_UUID, parse_uuid, read_frame
 from telephony.call_session import CallContext, CallSession, Summarizer, Timing, Transferer
+from telephony.consult import DECLINED, ConsultContext, ConsultResult, ConsultSession
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
 
 log = logging.getLogger(__name__)
@@ -31,14 +38,18 @@ SHUTDOWN_GRACE_SECONDS = 20.0   # let short calls finish naturally on restart
 SHUTDOWN_FINISH_SECONDS = 30.0  # then: fallback transfer + summary + ingest per remaining call
 SHUTDOWN_ENDED_QUERY_SECONDS = 2.0  # then: let the dialplan collect "the AI hung up" for calls just ended
 CLAIM_RETRY_SECONDS = 0.3  # before asking the backend about a test call a second time
+# A consult lasts the ring time plus about 45 s at most, and its call closes it; this only catches what nothing closed.
+CONSULT_TTL_SECONDS = 600
 
 
 class TelephonyService:
     def __init__(self, backend, bridge_factory: Callable[[dict], object], transferer: Transferer,
                  summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None,
-                 notice_dir: Path | None = None) -> None:
+                 notice_dir: Path | None = None,
+                 consult_bridge_factory: Callable[[ConsultContext], object] | None = None) -> None:
         """bridge_factory gets the call's settings plus caller_number and notice_played (False: the AI must say the
-        notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR)."""
+        notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR).
+        consult_bridge_factory: the Live session for a warm transfer's colleague leg (none: every consult declines)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
         self.transferer = transferer
@@ -46,6 +57,9 @@ class TelephonyService:
         self.timing = timing
         self.dead_letter_dir = dead_letter_dir
         self.notice_dir = notice_dir
+        self.consult_bridge_factory = consult_bridge_factory
+        self.consults: dict[str, ConsultContext] = {}  # consult_id -> its warm transfer's question to a colleague
+        self._consult_audio: dict[str, tuple[ConsultContext, float]] = {}  # leg AudioSocket UUID -> (consult, when)
         self.pending: dict[str, CallContext] = {}
         self._registered_at: dict[str, float] = {}
         self._hung_up: dict[str, float] = {}  # calls the AI ended on purpose, until the dialplan asks
@@ -104,12 +118,76 @@ class TelephonyService:
         return variables
 
     def _prune(self) -> None:
-        cutoff = time.monotonic() - PENDING_TTL_SECONDS
+        now = time.monotonic()
+        cutoff = now - PENDING_TTL_SECONDS
         for call_uuid in [u for u, t in self._registered_at.items() if t < cutoff]:
             self.pending.pop(call_uuid, None)
             self._registered_at.pop(call_uuid, None)
         for call_uuid in [u for u, t in self._hung_up.items() if t < cutoff]:
             del self._hung_up[call_uuid]  # the caller had hung up too, so the dialplan never asked
+        for audio_uuid in [u for u, (c, t) in self._consult_audio.items() if t < cutoff or c.closed]:
+            del self._consult_audio[audio_uuid]
+        for consult_id in [i for i, c in self.consults.items() if c.created_at < now - CONSULT_TTL_SECONDS]:
+            self.close_consult(consult_id)
+
+    # ------------------------------------------------------------------ warm transfers: the colleague's leg
+
+    def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict) -> ConsultContext:
+        """A warm transfer's question to a colleague, for the caller's CallSession. Its consult_id is single use."""
+        self._prune()
+        consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings)
+        self.consults[consult.consult_id] = consult
+        return consult
+
+    def close_consult(self, consult_id: str) -> None:
+        """The caller's side is done with it: its leg ends, and a leg that answers later is hung up."""
+        consult = self.consults.pop(consult_id, None)
+        if consult is not None:
+            consult.close()
+
+    async def consult_started(self, env: dict[str, str]) -> dict[str, str]:
+        """AGI /consult: the colleague answered. Their leg's AudioSocket UUID, once per consult. An unknown, used or
+        expired consult (the caller has gone) hangs the leg up before anyone hears anything."""
+        self._prune()
+        consult = self.consults.get(env.get("agi_arg_1", ""))
+        if consult is None or consult.closed or consult.started.is_set():
+            log.warning("A colleague's leg asked for an unknown, finished or already started consult; hanging it up")
+            return {HANGUP: "1"}
+        consult.started.set()
+        audio_uuid = str(uuid.uuid4())
+        self._consult_audio[audio_uuid] = (consult, time.monotonic())
+        log.info("Call %s: the colleague answered the warm transfer", consult.call_uuid)
+        return {"KEEVAH_CONSULT_UUID": audio_uuid}
+
+    async def consult_result(self, env: dict[str, str]) -> dict[str, str]:
+        """AGI /consult-result, once the colleague's audio has ended: "accept" Bridges the caller in (ConsultContext.
+        finish); anything else hangs the colleague's leg up. Single use."""
+        consult = self.consults.pop(env.get("agi_arg_1", ""), None)
+        answer = consult.finish() if consult is not None else "decline"
+        if consult is not None:
+            log.info("Call %s: the colleague's leg %s", consult.call_uuid,
+                     "is putting the caller through" if answer == "accept" else "is hung up")
+        return {"KEEVAH_CONSULT_RESULT": answer}
+
+    async def _run_consult(self, consult: ConsultContext, reader: asyncio.StreamReader,
+                           writer: asyncio.StreamWriter) -> None:
+        if consult.closed:
+            log.info("Call %s: the colleague's leg connected after the caller's side had finished", consult.call_uuid)
+            return
+        try:
+            bridge = self.consult_bridge_factory(consult) if self.consult_bridge_factory else None
+        except Exception:
+            log.exception("Call %s: couldn't set up the colleague's AI conversation", consult.call_uuid)
+            bridge = None
+        if bridge is None:
+            consult.settle(ConsultResult(DECLINED))  # couldn't start: counted as declined
+            return
+        task = asyncio.current_task()
+        self._active.add(task)
+        try:
+            await ConsultSession(consult, bridge, reader, writer, timing=self.timing).run()
+        finally:
+            self._active.discard(task)
 
     async def call_ended(self, env: dict[str, str]) -> dict[str, str]:
         """The dialplan's question once AudioSocket() returns with the caller still on the line: did the AI end
@@ -146,6 +224,10 @@ class TelephonyService:
             ctx = self.pending.pop(call_uuid, None)
             self._registered_at.pop(call_uuid, None)
             if ctx is None:
+                consult = self._consult_audio.pop(call_uuid, (None, 0.0))[0]
+                if consult is not None:
+                    await self._run_consult(consult, reader, writer)
+                    return
                 log.warning("AudioSocket for unknown or expired call %s; dropping", call_uuid)
                 return
             recording = await self._notice_recording(ctx)
@@ -154,7 +236,7 @@ class TelephonyService:
             session = CallSession(ctx, bridge, reader, writer, self.backend,
                                   self.transferer, self.summarizer, timing=self.timing.for_call(ctx.config),
                                   dead_letter_dir=self.dead_letter_dir,
-                                  on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording)
+                                  on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording, consults=self)
             task = asyncio.current_task()
             self._active.add(task)
             try:
@@ -210,7 +292,8 @@ class TelephonyService:
 
     async def start(self, fastagi_host: str, fastagi_port: int,
                     audiosocket_host: str, audiosocket_port: int) -> list[asyncio.Server]:
-        agi = await serve_fastagi(fastagi_host, fastagi_port, self.register, call_ended=self.call_ended)
+        agi = await serve_fastagi(fastagi_host, fastagi_port, self.register, call_ended=self.call_ended,
+                                  consult=self.consult_started, consult_result=self.consult_result)
         audio = await asyncio.start_server(self.handle_audiosocket, audiosocket_host, audiosocket_port)
         self._agi_server = agi
         return [agi, audio]
