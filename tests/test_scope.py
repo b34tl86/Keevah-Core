@@ -1,9 +1,19 @@
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from backend.dependencies import get_current_user, get_db, org_scope, platform_operator
-from backend.models import MemberRole
+from backend.dependencies import (
+    ADMIN_ROLES,
+    ALL_ROLES,
+    SUPER_ADMIN_ONLY,
+    get_current_user,
+    get_db,
+    org_scope,
+    platform_operator,
+    require_role,
+)
+from backend.models import MemberRole, Membership
 from backend.permissions import Cap
 from backend.services import scope
 from backend.services.scope import (
@@ -90,6 +100,11 @@ def test_operator_may_open_a_switched_off_organisation(db, super_admin, off_tena
     assert resolve_scope(db, super_admin, off_tenant.id).tenant_id == off_tenant.id
 
 
+def test_operator_inside_one_organisation_still_works_in_utc(db, super_admin, harbourline):
+    s = resolve_scope(db, super_admin, harbourline.id)  # Harbourline keeps Asia/Dubai; the operator's view doesn't
+    assert (s.tenant_id, s.zone.key) == (harbourline.id, "UTC")
+
+
 @pytest.mark.parametrize("state", ["not_member", "switched_off", "pending", "organisation_off", "account_off"])
 def test_member_naming_an_organisation_they_cannot_use_gets_404(db, state, harbourline, person):
     who = person(state)
@@ -115,6 +130,12 @@ def test_member_with_nothing_usable_gets_403(db, pending_only):
     assert status_of(lambda: resolve_scope(db, pending_only, None)) == (403, NO_ORGANISATION)
 
 
+def test_member_whose_account_is_off_naming_none_gets_403(db, ana):
+    ana.is_active = False  # the login itself switched off; the membership is still on
+    db.commit()
+    assert status_of(lambda: resolve_scope(db, ana, None)) == (403, NO_ORGANISATION)
+
+
 def test_org_gate_runs_for_member_scopes(db, ana, harbourline, monkeypatch):
     monkeypatch.setattr(scope, "_org_gate", refuse_403)
     assert status_of(lambda: resolve_scope(db, ana, harbourline.id))[0] == 403
@@ -133,6 +154,15 @@ def test_me_scope_never_raises(db, super_admin, two_org_person, bluebay):
     assert me_scope(db, two_org_person, 999).tenant.name == "Bluebay Clinic"
     assert me_scope(db, super_admin, None) is None and me_scope(db, super_admin, 999) is None
     assert me_scope(db, super_admin, bluebay.id).tenant_id == bluebay.id
+
+
+def test_me_scope_falls_back_to_the_first_usable_membership_when_the_one_asked_for_is_unusable(
+        db, two_org_person, harbourline, bluebay):
+    there = db.scalars(select(Membership).where(Membership.user_id == two_org_person.id,
+                                                Membership.tenant_id == bluebay.id)).one()
+    there.is_active = False  # Bluebay, first by name, switched dana off
+    db.commit()
+    assert me_scope(db, two_org_person, bluebay.id).tenant_id == harbourline.id
 
 
 def small_app_client(engine, user):
@@ -166,6 +196,19 @@ def small_app_client(engine, user):
     def platform(_=Depends(platform_operator)):
         return {}
 
+    # The old guard, now a shim over the scope.
+    @app.get("/legacy/admins/{tenant_id}")
+    def legacy_admins(request: Request, u=Depends(require_role(ADMIN_ROLES))):
+        return {"user_id": u.id, "recorded": request.state.user_id}
+
+    @app.get("/legacy/everyone")
+    def legacy_everyone(request: Request, u=Depends(require_role(ALL_ROLES))):
+        return {"user_id": u.id, "recorded": request.state.user_id}
+
+    @app.get("/legacy/operators")
+    def legacy_operators(u=Depends(require_role(SUPER_ADMIN_ONLY))):
+        return {"user_id": u.id}
+
     return TestClient(app)
 
 
@@ -179,3 +222,48 @@ def test_org_scope_binds_path_or_query_and_records_the_person(db, engine, ana, h
 def test_platform_operator_refuses_members(db, engine, ana, super_admin):
     assert small_app_client(engine, ana).get("/platform").status_code == 403
     assert small_app_client(engine, super_admin).get("/platform").status_code == 200
+
+
+# ------------------------------------------------------------------ the old guard (require_role), now a shim
+
+
+def answer(resp) -> tuple[int, object]:
+    return resp.status_code, resp.json().get("detail", resp.json())
+
+
+def test_the_old_guard_checks_the_role_held_in_the_organisation_named(db, engine, two_org_person, harbourline, bluebay):
+    dana = small_app_client(engine, two_org_person)  # Owner of Harbourline (an old admin), Staff of Bluebay (a viewer)
+    me = {"user_id": two_org_person.id, "recorded": two_org_person.id}
+    assert answer(dana.get(f"/legacy/admins/{harbourline.id}")) == (200, me)
+    assert answer(dana.get(f"/legacy/admins/{bluebay.id}")) == (403, "Insufficient permissions")
+    assert answer(dana.get(f"/legacy/everyone?tenant_id={bluebay.id}")) == (200, me)
+    assert answer(dana.get("/legacy/everyone")) == (422, CHOOSE_ORGANISATION)  # two organisations: name one
+    assert answer(dana.get("/legacy/everyone?tenant_id=")) == (422, CHOOSE_ORGANISATION)  # blank means none
+    assert answer(dana.get("/legacy/everyone?tenant_id=999")) == (404, ORG_NOT_FOUND)
+
+
+def test_the_old_guard_wants_a_number(db, engine, ana):
+    client = small_app_client(engine, ana)
+    for path in ("/legacy/admins/abc", "/legacy/everyone?tenant_id=abc", "/legacy/everyone?tenant_id=1.5"):
+        assert answer(client.get(path)) == (422, "tenant_id must be a number"), path
+
+
+def test_the_old_guard_refuses_members_on_operator_routes_without_resolving_a_scope(db, engine, two_org_person):
+    # Two organisations and none named would be 422 "Choose an organisation" if a scope were resolved.
+    assert answer(small_app_client(engine, two_org_person).get("/legacy/operators")) == (403, "Insufficient permissions")
+
+
+def test_the_old_guard_lets_operators_through_without_a_scope(db, engine, super_admin):
+    operator = small_app_client(engine, super_admin)
+    assert operator.get("/legacy/admins/999").status_code == 200  # the route itself decides about the organisation
+    assert operator.get("/legacy/everyone").json()["recorded"] == super_admin.id
+    assert operator.get("/legacy/operators").status_code == 200
+
+
+def test_naming_another_organisation_is_404(outsider_client, tenant):
+    resp = outsider_client.get(f"/api/call-logs?tenant_id={tenant.id}")
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Organisation not found")
+
+
+def test_naming_no_organisation_gives_a_member_their_own(outsider_client, bluebay):
+    assert outsider_client.get("/api/call-logs").status_code == 200

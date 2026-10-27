@@ -329,6 +329,80 @@ def viewer_client(app, viewer):
     return authenticate(TestClient(app), viewer)
 
 
+# ------------------------------------------------------------------ people by membership role (members of `tenant`)
+
+@pytest.fixture
+def owner(db, tenant):
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "owner@test.com", MemberRole.owner)
+
+
+@pytest.fixture
+def manager(db, tenant):
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "manager@test.com", MemberRole.manager)
+
+
+@pytest.fixture
+def staff(db, tenant):
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "staff@test.com", MemberRole.staff)
+
+
+@pytest.fixture
+def staff_limited(db, tenant):
+    """Staff who see only the support department."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "limited@test.com", MemberRole.staff, departments=["support"])
+
+
+@pytest.fixture
+def outsider(db, bluebay):
+    """An Admin of another organisation (Bluebay)."""
+    from backend.models import MemberRole
+
+    return make_member(db, bluebay, "outsider@bluebay.test", MemberRole.admin)
+
+
+@pytest.fixture
+def owner_client(app, owner):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), owner)
+
+
+@pytest.fixture
+def manager_client(app, manager):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), manager)
+
+
+@pytest.fixture
+def staff_client(app, staff):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), staff)
+
+
+@pytest.fixture
+def staff_limited_client(app, staff_limited):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), staff_limited)
+
+
+@pytest.fixture
+def outsider_client(app, outsider):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), outsider)
+
+
 # ------------------------------------------------------------------ account security helpers
 
 def enrol_two_step(db, user) -> str:
@@ -432,6 +506,7 @@ def world(db, harbourline, bluebay) -> World:
         Disposition,
         KnowledgeQuestion,
         KnowledgeSource,
+        MemberRole,
         TestCall,
         UserRole,
     )
@@ -469,11 +544,14 @@ def world(db, harbourline, bluebay) -> World:
 
     people = {
         "super_admin": make_user(db, "operator@keevah.test", UserRole.super_admin),
+        "owner": make_member(db, a, "owner@harbourline.test", MemberRole.owner),
         "admin": make_user(db, "admin@harbourline.test", UserRole.admin, a),
-        "viewer": make_user(db, "viewer@harbourline.test", UserRole.viewer, a),
+        "manager": make_member(db, a, "manager@harbourline.test", MemberRole.manager),
+        "staff": make_member(db, a, "staff@harbourline.test", MemberRole.staff),
+        "staff_limited": make_member(db, a, "limited@harbourline.test", MemberRole.staff, departments=["support"]),
         "outsider": make_user(db, "admin@bluebay.test", UserRole.admin, b),
     }
-    member = make_user(db, "member@harbourline.test", UserRole.viewer, a)
+    member = make_member(db, a, "member@harbourline.test", MemberRole.staff)
     ids = {
         "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
         "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,

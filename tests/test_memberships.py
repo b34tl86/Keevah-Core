@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 
 from backend.database import Base, get_engine
 from backend.models import MemberRole, Membership
-from backend.services.memberships import LAST_OWNER, active_owner_count, owner_guard
+from backend.services.memberships import (
+    LAST_OWNER,
+    active_owner_count,
+    owner_guard,
+    pending_membership,
+)
 from tests.conftest import make_member, make_tenant
 
 _numbers = itertools.count(1)
@@ -88,3 +93,24 @@ def test_two_owners_demoting_each_other_at_once_one_is_refused(tmp_path):
     with Session(engine) as check:
         assert active_owner_count(check, tenant_id) == 1
     engine.dispose()
+
+
+# ------------------------------------------------------------------ the invite an accept link is for
+
+
+@pytest.mark.parametrize("state", ["waiting", "accepted", "switched_off", "organisation_off", "account_off",
+                                   "other_organisation", "no_organisation", "not_a_number"])
+def test_pending_membership_is_the_waiting_invite_the_link_names(db, tenant, bluebay, state):
+    ana = make_member(db, tenant, "ana@harbourline.test", MemberRole.staff, accepted=state == "accepted",
+                      is_active=state != "switched_off")
+    target = {"other_organisation": str(bluebay.id), "no_organisation": None, "not_a_number": "1 OR 1=1"}.get(
+        state, str(tenant.id))
+    if state == "organisation_off":
+        tenant.is_active = False
+    if state == "account_off":
+        ana.is_active = False
+    db.commit()
+    found = pending_membership(db, ana, target)
+    assert (found is not None) == (state == "waiting")
+    if found is not None:
+        assert (found.user_id, found.tenant_id) == (ana.id, tenant.id)

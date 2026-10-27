@@ -13,13 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from backend.database import utcnow
 from backend.dependencies import ADMIN_ROLES, get_db, require_role
 from backend.models import Tenant, User, UserRole
 from backend.routers import invites
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
 from backend.services import audit_service, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
-from backend.services.memberships import legacy_write
+from backend.services.memberships import legacy_membership, legacy_write
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
 from backend.services.verification_codes import Cooldown
@@ -58,6 +59,28 @@ def _revoke_sessions(db: Session, user: User) -> None:
     revoke_all_sessions(db, user)
 
 
+# On or off lives on the membership. The account's own is_active is an operator's switch for the login itself, which
+# these routes never write for a member: someone switched off here can then be switched on from the Members page.
+
+def _switched_on(user: User) -> bool:
+    """On for this page: the login, and their membership in the organisation (an operator has only the login)."""
+    membership = legacy_membership(user)
+    return user.is_active and (membership is None or membership.is_active)
+
+
+def _switch(user: User, on: bool) -> None:
+    membership = legacy_membership(user)
+    if membership is None:  # an operator: the login is all there is
+        user.is_active = on
+    else:
+        membership.is_active = on
+        membership.updated_at = utcnow()
+
+
+def _out(user: User) -> UserOut:
+    return UserOut.model_validate(user).model_copy(update={"is_active": _switched_on(user)})
+
+
 def _placement(db: Session, actor: User, role: UserRole, tenant_id: int | None) -> int | None:
     """Whether `actor` may add someone with `role`, and to which organisation (returned). The same rules whether
     they set a password or send an invite: an admin adds only to their own organisation and never a super
@@ -83,12 +106,12 @@ def list_users(
     tenant_id: int | None = None,
     db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES)),
 ):
-    query = select(User).options(selectinload(User.factors)).order_by(User.email)
+    query = select(User).options(selectinload(User.factors), selectinload(User.memberships)).order_by(User.email)
     if not _is_super(actor):
         query = query.where(User.tenant_id == actor.tenant_id)
     elif tenant_id is not None:
         query = query.where(User.tenant_id == tenant_id)
-    return db.scalars(query).all()
+    return [_out(user) for user in db.scalars(query)]
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -125,7 +148,7 @@ def create_user(
         db.rollback()
         _email_conflict(exc)
     db.refresh(user)
-    return user
+    return _out(user)
 
 
 @router.post("/{user_id}/invite", response_model=UserOut, status_code=status.HTTP_202_ACCEPTED)
@@ -136,7 +159,7 @@ def resend_invite(
     """Email a pending (or undelivered) invite again, with a new link: the earlier one stops working."""
     target = _get_user_in_scope(db, actor, user_id)
     _placement(db, actor, target.role, target.tenant_id)
-    if not target.is_active:
+    if not _switched_on(target):
         raise HTTPException(status.HTTP_409_CONFLICT, invites.SWITCHED_OFF)
     if target.invite_status is None:
         raise HTTPException(status.HTTP_409_CONFLICT, invites.ALREADY_SET)
@@ -150,12 +173,12 @@ def resend_invite(
     _audit(db, "user.invite_resent", actor, target, request)
     db.commit()
     db.refresh(target)
-    return target
+    return _out(target)
 
 
 @router.get("/{user_id}", response_model=UserOut)
 def get_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(require_role(ADMIN_ROLES))):
-    return _get_user_in_scope(db, actor, user_id)
+    return _out(_get_user_in_scope(db, actor, user_id))
 
 
 @router.put("/{user_id}", response_model=UserOut)
@@ -207,12 +230,12 @@ def update_user(
                 verification_codes.cancel_invite(db, target)  # an invite link still out would overwrite it
                 _revoke_sessions(db, target)
                 _audit(db, "user.password_reset", actor, target, request)
-            if changes.get("is_active") is not None and changes["is_active"] != target.is_active:
-                target.is_active = changes["is_active"]
+            if changes.get("is_active") is not None and changes["is_active"] != _switched_on(target):
+                _switch(target, changes["is_active"])
                 _revoke_sessions(db, target)
-                if not target.is_active:
+                if not changes["is_active"]:
                     verification_codes.withdraw_invite(db, target)  # switched on again, an old link mustn't return
-                _audit(db, "user.reactivated" if target.is_active else "user.deactivated", actor, target, request)
+                _audit(db, "user.reactivated" if changes["is_active"] else "user.deactivated", actor, target, request)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -222,7 +245,7 @@ def update_user(
     if changes.get("password") is not None:
         security_mail.notify(db, background, target.email, security_mail.PASSWORD_RESET_BY_ADMIN)
     db.refresh(target)
-    return target
+    return _out(target)
 
 
 @router.post("/{user_id}/two-step/reset", status_code=status.HTTP_204_NO_CONTENT)
@@ -252,9 +275,9 @@ def deprovision_user(
     target = _get_user_in_scope(db, actor, user_id)
     if target.id == actor.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot deprovision your own account")
-    if target.is_active:
+    if _switched_on(target):
         with legacy_write(db, target):  # refused (409) if they're the organisation's last active Owner
-            target.is_active = False
+            _switch(target, False)
             _revoke_sessions(db, target)
             verification_codes.withdraw_invite(db, target)
             _audit(db, "user.deactivated", actor, target, request)

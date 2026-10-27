@@ -1,7 +1,9 @@
-"""Who may call every /api route today: one row per route, one answer per person.
+"""Who may call every /api route: one row per route, one answer per person.
 
-This pins the three fixed roles (super admin, admin, viewer) before they are replaced by memberships. A later change
-to who may call a route must edit that route's row in the same commit, so access only ever changes where intended.
+Access comes from memberships. Until each route moves onto org_scope, the old role guard (require_role) is a shim that
+resolves the person's organisation and checks their role's old equivalent: Owners and Admins pass as admins, Managers
+and Staff as viewers. A change to who may call a route must edit that route's row in the same commit, so access only
+ever changes where intended.
 
 The three answers are about the guard, not the route's own result:
   ALLOW   the request got past the guard (any status but 401, 403 or 404; a 422 or 400 from the route counts)
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import authenticate, set_cookie
 
 ALLOW, DENY, HIDDEN = "allow", "deny", "hidden"  # status not in {401, 403, 404} | 403 | 404
-PEOPLE = ("super_admin", "admin", "viewer", "outsider")
+PEOPLE = ("super_admin", "owner", "admin", "manager", "staff", "staff_limited", "outsider")
 
 
 @dataclass(frozen=True)
@@ -29,9 +31,12 @@ class Row:
     params: dict[str, str] | None = None  # path parameter -> World.ids key, when not its own name
 
 
-EVERYONE = {"super_admin": ALLOW, "admin": ALLOW, "viewer": ALLOW}  # ALL_ROLES (and /api/events/calls)
-ADMINS = {"super_admin": ALLOW, "admin": ALLOW, "viewer": DENY}  # ADMIN_ROLES
-SUPER = {"super_admin": ALLOW, "admin": DENY, "viewer": DENY}  # SUPER_ADMIN_ONLY
+EVERYONE = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": ALLOW, "staff": ALLOW,
+            "staff_limited": ALLOW}  # ALL_ROLES (and /api/events/calls)
+ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY, "staff": DENY,
+          "staff_limited": DENY}  # ADMIN_ROLES: Owners and Admins
+SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "staff": DENY,
+         "staff_limited": DENY}  # SUPER_ADMIN_ONLY
 
 
 def outsider(base: dict[str, str], answer: str) -> dict[str, str]:
@@ -51,43 +56,45 @@ def classify(status: int) -> str:
 NOTE = {"source_id": "note_id"}
 CONFIRM = {"confirm_name": "not the name"}  # wrong on purpose: past the guard it answers 400 and erases nothing
 
+# Every row names the outsider, an Admin of Bluebay who names Harbourline (tenant_id in the path, or in the query on
+# every other route): 404 wherever the guard resolves an organisation, 403 where only an operator may go.
 ROWS: list[Row] = [
     # --- call logs
-    Row("GET", "/api/call-logs", EVERYONE),
-    Row("GET", "/api/call-logs/export", ADMINS),
-    Row("GET", "/api/call-logs/messages", EVERYONE),
+    Row("GET", "/api/call-logs", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/call-logs/export", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/call-logs/messages", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/call-logs/{call_id}", outsider(EVERYONE, HIDDEN)),
     Row("POST", "/api/call-logs/{call_id}/returned", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the billing call is not a message
     Row("DELETE", "/api/call-logs/{call_id}/returned", outsider(ADMINS, HIDDEN)),  # past the guard: 409, as above
     # --- dashboard
-    Row("GET", "/api/dashboard", EVERYONE),
-    Row("GET", "/api/dashboard/status", EVERYONE),
-    Row("GET", "/api/metrics", EVERYONE),
-    Row("GET", "/api/board", EVERYONE),
-    Row("GET", "/api/live-calls", EVERYONE),
-    Row("GET", "/api/events/calls", EVERYONE),
+    Row("GET", "/api/dashboard", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/dashboard/status", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/metrics", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/board", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/live-calls", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/events/calls", outsider(EVERYONE, ALLOW)),  # until Task 4b: the stream ignores tenant_id (own organisation)
     # --- audit, usage, voices
-    Row("GET", "/api/audit-events", ADMINS),
-    Row("GET", "/api/usage", ADMINS),
-    Row("GET", "/api/voices", EVERYONE),
-    Row("GET", "/api/voices/{voice_name}/preview", ADMINS),
+    Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/usage", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/voices", outsider(EVERYONE, HIDDEN)),  # the shim resolves the tenant_id the request names
+    Row("GET", "/api/voices/{voice_name}/preview", outsider(ADMINS, HIDDEN)),
     # --- knowledge
-    Row("GET", "/api/knowledge", ADMINS),
-    Row("POST", "/api/knowledge/ask", ADMINS),
-    Row("POST", "/api/knowledge/documents", ADMINS),
-    Row("POST", "/api/knowledge/links", ADMINS),
+    Row("GET", "/api/knowledge", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/knowledge/ask", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/knowledge/documents", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/knowledge/links", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/knowledge/links/{source_id}/update", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the link is being read
-    Row("POST", "/api/knowledge/notes", ADMINS),
-    Row("PUT", "/api/knowledge/notes/{source_id}", outsider(ADMINS, ALLOW), params=NOTE),  # today: 422 before the organisation check
+    Row("POST", "/api/knowledge/notes", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/knowledge/notes/{source_id}", outsider(ADMINS, HIDDEN), params=NOTE),  # the guard now answers before the body is read
     Row("DELETE", "/api/knowledge/notes/{source_id}", outsider(ADMINS, HIDDEN), params=NOTE),
     Row("POST", "/api/knowledge/questions/{question_id}/dismiss", outsider(ADMINS, HIDDEN)),
     Row("DELETE", "/api/knowledge/sources/{source_id}", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the link is being read
     Row("GET", "/api/knowledge/sources/{source_id}/pages", outsider(ADMINS, HIDDEN)),
     # --- organisations
-    Row("GET", "/api/tenants", SUPER),
-    Row("POST", "/api/tenants", SUPER),
+    Row("GET", "/api/tenants", outsider(SUPER, DENY)),
+    Row("POST", "/api/tenants", outsider(SUPER, DENY)),
     Row("GET", "/api/tenants/{tenant_id}", outsider(ADMINS, HIDDEN)),
-    Row("PUT", "/api/tenants/{tenant_id}", outsider(ADMINS, ALLOW)),  # today: 422 before the organisation check
+    Row("PUT", "/api/tenants/{tenant_id}", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("DELETE", "/api/tenants/{tenant_id}", outsider(SUPER, DENY)),
     Row("GET", "/api/tenants/{tenant_id}/ai-notice", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/ai-notice/preview", outsider(ADMINS, HIDDEN)),
@@ -97,33 +104,33 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/test-pbx", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-smtp", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, ALLOW)),  # today: 422 before the organisation check
+    Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
     # --- people
-    Row("GET", "/api/users", ADMINS),
-    Row("POST", "/api/users", ADMINS),
+    Row("GET", "/api/users", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/users", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/users/{user_id}", outsider(ADMINS, HIDDEN)),
-    Row("PUT", "/api/users/{user_id}", outsider(ADMINS, ALLOW)),  # today: 422 before the organisation check
+    Row("PUT", "/api/users/{user_id}", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("DELETE", "/api/users/{user_id}", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/users/{user_id}/invite", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the member has already joined
     Row("POST", "/api/users/{user_id}/two-step/reset", outsider(ADMINS, HIDDEN)),
     # --- system
-    Row("GET", "/api/system/status", SUPER),
-    Row("POST", "/api/system/checks/{target}", SUPER),
-    Row("GET", "/api/system/ai-models", SUPER),
-    Row("PUT", "/api/system/ai-models", SUPER),
-    Row("GET", "/api/system/ai-cost-rates", SUPER),
-    Row("PUT", "/api/system/ai-cost-rates", SUPER),
-    Row("GET", "/api/system/security-policy", SUPER),
-    Row("PUT", "/api/system/security-policy", SUPER),
-    Row("GET", "/api/system/email-settings", SUPER),
-    Row("PUT", "/api/system/email-settings", SUPER),
-    Row("POST", "/api/system/test-smtp", SUPER),
-    Row("GET", "/api/system/backups", SUPER),
-    Row("POST", "/api/system/backups/run", SUPER),  # past the guard: 409, backups are off in tests
-    Row("GET", "/api/system/incidents", SUPER),
-    Row("POST", "/api/system/alerts/test", SUPER),
-    Row("GET", "/api/system/usage", SUPER),
+    Row("GET", "/api/system/status", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/checks/{target}", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/ai-models", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/ai-models", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/ai-cost-rates", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/ai-cost-rates", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/security-policy", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/security-policy", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/email-settings", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/email-settings", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/test-smtp", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/backups", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/backups/run", outsider(SUPER, DENY)),  # past the guard: 409, backups are off in tests
+    Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/usage", outsider(SUPER, DENY)),
 ]
 
 
@@ -178,8 +185,8 @@ def test_every_api_route_is_in_the_matrix(app):
     assert served == {(r.method, r.path) for r in ROWS}
 
 
-def test_every_row_names_everyone_but_the_outsider():
-    assert all(set(r.expect) >= set(PEOPLE) - {"outsider"} for r in ROWS)
+def test_every_row_names_everyone():
+    assert all(set(r.expect) == set(PEOPLE) for r in ROWS)
 
 
 @pytest.mark.parametrize("row", ROWS, ids=_row_id)
