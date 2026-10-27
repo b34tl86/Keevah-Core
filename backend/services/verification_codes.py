@@ -126,6 +126,13 @@ def consume(db: Session, row: VerificationCode) -> None:
     db.delete(row)
 
 
+def spend(db: Session, row: VerificationCode) -> bool:
+    """Spend a live code or link in one statement: True for the one caller whose delete removed it, False for
+    anyone else who found it live at the same moment. Use it before acting, so a single-use link works once even
+    when two requests race."""
+    return bool(db.execute(delete(VerificationCode).where(VerificationCode.id == row.id)).rowcount)
+
+
 def burn() -> None:
     """One wasted digest, so an unknown address takes as long as a known one."""
     _digest(0, PASSWORD_RESET, "000000")
