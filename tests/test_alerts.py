@@ -662,6 +662,16 @@ async def test_gemini_monitor_leaves_out_test_calls(factory, db, tenant):
     assert obs.ok is True  # two real calls; the test call doesn't count, as on the System page
 
 
+async def test_gemini_monitor_watches_nothing_without_a_key(factory, monkeypatch):
+    from backend.config import settings
+
+    async def must_not_check(_models):
+        raise AssertionError("checked Gemini without a key")
+
+    monkeypatch.setattr(settings, "gemini_api_key", "  ")
+    assert await monitors.gemini_observation(factory, check=must_not_check) is None  # not set up: nothing to watch
+
+
 def test_email_monitor_logs_in_and_sends_nothing(monkeypatch):
     from backend.services import email_service
 
