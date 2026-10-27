@@ -51,8 +51,9 @@ SAYS_AI = "The notice must say the caller is speaking with an AI."
 SAYS_TRANSCRIBED = "The notice must say the call is transcribed or recorded."
 
 _PLACEHOLDER = re.compile(r"\{(receptionist_name|organisation)\}")
-# A saved wording's "{organisation}'s" (straight or curly apostrophe): the name is made possessive by the house rule.
-_POSSESSIVE = re.compile(r"\{organisation\}['\u2019]s\b")
+# Everything fill() replaces, found in one pass so a name containing a placeholder is never expanded again. A saved
+# wording's "{organisation}'s" (straight or curly apostrophe, either case of the s) takes the possessive house rule.
+_FILL = re.compile(r"\{organisation\}['\u2019][sS]\b|\{receptionist_name\}|\{organisation\}")
 _LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
 _AI = re.compile(r"\bAI\b")
 _TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
@@ -90,8 +91,15 @@ def fill(template: str, organisation: str, receptionist_name: str | None) -> str
     """The two placeholders filled in as plain text. Never str.format: a wording's other braces could reach into
     objects, and a name's braces or backslashes are words, not more placeholders. Always one line."""
     values = {"organisation": organisation or "", "receptionist_name": receptionist_name or ""}
-    template = _POSSESSIVE.sub(lambda _: possessive(values["organisation"]), template)
-    return " ".join(_PLACEHOLDER.sub(lambda m: values[m.group(1)], template).split())
+
+
+    def replace(match: re.Match) -> str:
+        token = match.group(0)
+        if token == "{receptionist_name}":
+            return values["receptionist_name"]
+        return values["organisation"] if token == "{organisation}" else possessive(values["organisation"])
+
+    return " ".join(_FILL.sub(replace, template).split())
 
 
 def validate(template: str, tenant) -> str | None:
