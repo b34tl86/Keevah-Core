@@ -1,6 +1,6 @@
 # Contributing to Keevah (internal)
 
-This repository is private. Nothing from it goes into the public showcase, `b34tl86/Keevah-AI`, except the release
+This repository is private. Nothing from it goes into the public showcase, `b34tl86/Keevah`, except the release
 packages and release notes that `release.yml` mirrors there.
 
 ## Branches
@@ -79,7 +79,7 @@ folder that it deletes afterwards. It never touches a Keevah already running on 
      `keevah-1.0.1-linux.zip`, `keevah-1.0.1-macos.zip` and `keevah-1.0.1-windows.zip`, with `SHA256SUMS.txt`;
    - it creates the release here, with the notes from CHANGELOG's `## [1.0.1]` section. If you created the release
      yourself first, with hand-written notes, it only adds the files and keeps your notes;
-   - it mirrors the release and its files to `b34tl86/Keevah-AI`, tagged on that repository's `main` and marked as the
+   - it mirrors the release and its files to `b34tl86/Keevah`, tagged on that repository's `main` and marked as the
      latest release. Links to this repository's CHANGELOG become links to the showcase's own; any other link into
      this repository is flagged in the run's log, since the public can't open it.
 
@@ -89,12 +89,12 @@ To run it again for a tag that already exists (a failed build, or a release made
 ### The showcase token
 
 The mirror needs a repository secret named `SHOWCASE_TOKEN` in this repository: a fine-grained personal access token
-limited to `b34tl86/Keevah-AI`, with **Contents: Read and write**. Without it the mirror step only prints a notice,
+limited to `b34tl86/Keevah`, with **Contents: Read and write**. Without it the mirror step only prints a notice,
 and the release can be mirrored by hand:
 
 ```bash
-gh release download v1.0.1 --repo b34tl86/Keevah --dir release-files
-gh release create v1.0.1 release-files/* --repo b34tl86/Keevah-AI --target main --latest \
+gh release download v1.0.1 --repo b34tl86/Keevah-Core --dir release-files
+gh release create v1.0.1 release-files/* --repo b34tl86/Keevah --target main --latest \
   --title "Keevah 1.0.1" --notes-file showcase-notes.md
 ```
 

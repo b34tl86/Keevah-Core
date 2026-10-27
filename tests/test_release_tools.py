@@ -59,19 +59,19 @@ def test_a_version_without_a_section_is_an_error():
 
 
 def test_showcase_notes_link_to_the_public_changelog():
-    private = ("The full list is in [CHANGELOG.md](https://github.com/b34tl86/Keevah/blob/v1.0.0/CHANGELOG.md), and "
-               "also https://github.com/b34tl86/Keevah/blob/master/CHANGELOG.md#100 and "
-               "[screens](https://github.com/b34tl86/Keevah-AI/tree/main/screenshots).")
+    private = ("The full list is in [CHANGELOG.md](https://github.com/b34tl86/Keevah-Core/blob/v1.0.0/CHANGELOG.md), and "
+               "also https://github.com/b34tl86/Keevah-Core/blob/master/CHANGELOG.md#100 and "
+               "[screens](https://github.com/b34tl86/Keevah/tree/main/screenshots).")
     public, leftover = notes.for_showcase(private)
-    assert public == ("The full list is in [CHANGELOG.md](https://github.com/b34tl86/Keevah-AI/blob/main/CHANGELOG.md), "
-                      "and also https://github.com/b34tl86/Keevah-AI/blob/main/CHANGELOG.md#100 and "
-                      "[screens](https://github.com/b34tl86/Keevah-AI/tree/main/screenshots).")
+    assert public == ("The full list is in [CHANGELOG.md](https://github.com/b34tl86/Keevah/blob/main/CHANGELOG.md), "
+                      "and also https://github.com/b34tl86/Keevah/blob/main/CHANGELOG.md#100 and "
+                      "[screens](https://github.com/b34tl86/Keevah/tree/main/screenshots).")
     assert leftover == []
 
 
 def test_other_links_into_the_private_repository_are_reported():
-    _, leftover = notes.for_showcase("See https://github.com/b34tl86/Keevah/pull/1 for details.")
-    assert leftover == ["https://github.com/b34tl86/Keevah/pull/1"]
+    _, leftover = notes.for_showcase("See https://github.com/b34tl86/Keevah-Core/pull/1 for details.")
+    assert leftover == ["https://github.com/b34tl86/Keevah-Core/pull/1"]
 
 
 # ------------------------------------------------------------------ third-party notices

@@ -3,7 +3,7 @@
     python packaging/release_notes.py section CHANGELOG.md 1.0.1 --out notes.md
         the version's section of CHANGELOG.md, for a release that doesn't exist yet
     python packaging/release_notes.py showcase notes.md --out showcase.md
-        the same notes for the public showcase, b34tl86/Keevah-AI: links to the private CHANGELOG go to the
+        the same notes for the public showcase, b34tl86/Keevah: links to the private CHANGELOG go to the
         showcase's own, and any other link into the private repository is reported (it would be a 404 there)
 """
 import argparse
@@ -11,9 +11,9 @@ import re
 import sys
 from pathlib import Path
 
-PUBLIC_CHANGELOG = "https://github.com/b34tl86/Keevah-AI/blob/main/CHANGELOG.md"
-_PRIVATE_CHANGELOG = re.compile(r"https://github\.com/b34tl86/Keevah/blob/[^/\s)\]#]+/CHANGELOG\.md")
-_PRIVATE_LINK = re.compile(r"https://github\.com/b34tl86/Keevah/[^\s)\]>\"']*")
+PUBLIC_CHANGELOG = "https://github.com/b34tl86/Keevah/blob/main/CHANGELOG.md"
+_PRIVATE_CHANGELOG = re.compile(r"https://github\.com/b34tl86/Keevah-Core/blob/[^/\s)\]#]+/CHANGELOG\.md")
+_PRIVATE_LINK = re.compile(r"https://github\.com/b34tl86/Keevah-Core/[^\s)\]>\"']*")
 
 
 class NotesError(Exception):
