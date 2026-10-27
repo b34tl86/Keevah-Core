@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 FALLBACK_CONTEXT = "ai-transfer"
 AGENT_LEG_CONTEXT = "ai-agent-leg"
+COLD_CONTEXT = "ai-transfer-cold"
 WHISPER_MAX_AGE_SECONDS = 3600
 # Values travel in an AMI "Variable: a=b,c=d" header, so commas and spaces are refused too.
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_./@:+\-]{1,128}$")
@@ -102,6 +103,21 @@ class AsteriskTransferer:
             log.exception("AMI redirect of %s to %s failed", channel, extension)
             return False
         log.info("Redirected %s to %s,%s", channel, FALLBACK_CONTEXT, extension)
+        return True
+
+    async def cold_transfer(self, channel: str, extension: str) -> bool:
+        """Put the caller straight through: AMI Redirect into [ai-transfer-cold], which dials with no time limit so
+        the PBX's own no-answer handling (ring group, queue, voicemail) applies. True = Asterisk took the channel."""
+        if not channel or not _SAFE_TOKEN.match(channel) or not _EXTENSION.match(extension):
+            log.error("Cannot cold transfer %r to %r", channel, extension)
+            return False
+        try:
+            async with self._ami() as ami:
+                await ami.action("Redirect", Channel=channel, Context=COLD_CONTEXT, Exten=extension, Priority="1")
+        except (AmiError, OSError, TimeoutError):
+            log.exception("AMI cold transfer of %s to %s failed", channel, extension)
+            return False
+        log.info("Cold transferred %s to %s,%s", channel, COLD_CONTEXT, extension)
         return True
 
     def _close_later(self, ami: AmiClient) -> None:

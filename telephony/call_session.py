@@ -66,6 +66,10 @@ class Transferer(Protocol):
         """Blind transfer, used when the AI itself is unavailable."""
         ...
 
+    async def cold_transfer(self, channel: str, extension: str) -> bool:
+        """Put the caller straight through to a department, with no check that anyone answers."""
+        ...
+
 
 class Backend(Protocol):
     async def post_live(self, update: dict) -> None: ...
@@ -179,6 +183,7 @@ class CallSession:
         self.callback_number: str | None = None
         self.transferred_to: str | None = None
         self.transfer_warm = False
+        self.transfer_attempts: list[dict] = []  # every try, in order: {department, style, outcome, notes_due}
         self.unanswered: list[str] = []  # questions the knowledge base could not answer, for the admins' list
 
         self._end_reason: str | None = None
@@ -594,12 +599,27 @@ class CallSession:
             })
             return False
 
+        last = next((a for a in reversed(self.transfer_attempts) if a["department"] == department), None)
+        if last and last["outcome"] in ("declined", "no_answer"):  # one try per department
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": f"{department} has already been tried on this call and could not take it. Do not ring "
+                          f"them again. Offer to take a message for {department} instead.",
+            })
+            return False
+
         if not self.ctx.trunk:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
                 "reason": "Transfers are not available on this line. Offer to take a message instead.",
             })
             return False
+
+        option = (self.ctx.config.get("department_options") or {}).get(department) or {}
+        style = "cold" if option.get("transfer") == "cold" else "warm"
+        notes_due = option.get("send_notes", "never") == "always"
+        if style == "cold":
+            return await self._cold_transfer(call, department, extension, notes_due)
 
         reason = _clean(call.args.get("reason"), 200)
         whisper_task = asyncio.create_task(self.transferer.prepare_whisper(
@@ -633,6 +653,7 @@ class CallSession:
             self._ringback = False
         if answered and not self.transferred_to:
             on_answered()
+        self._record_attempt(department, "warm", "accepted" if self.transferred_to else "no_answer", notes_due)
         if self.transferred_to:
             return True
 
@@ -641,6 +662,40 @@ class CallSession:
             f"[System notice: nobody in {department} answered. Apologise briefly and offer to take a message.]"
         )
         return False
+
+    async def _cold_transfer(self, call: ToolCall, department: str, extension: str, notes_due: bool) -> bool:
+        """Straight through, nothing said to the department and no check that anyone answers."""
+        await self.bridge.send_tool_result(call, {
+            "transferring": True,
+            "instructions": "Tell the caller in one short sentence that you are putting them through now, then "
+                            "stop speaking. Do not mention ringing or promise that anyone will answer.",
+        })
+        await self._live(status="transferring", department=department)
+        await self._drain(wait_for_speech=True)
+        # Asterisk closes our socket the moment it takes the channel, so the record is ready first.
+        self.transferred_to, self.transfer_warm, self._end_reason = extension, False, "transferred"
+        try:
+            done = await self.transferer.cold_transfer(self.ctx.channel, extension)
+        except Exception:
+            log.exception("Call %s: cold transfer to %s failed", self.ctx.call_uuid, extension)
+            done = False
+        if done:
+            self._record_attempt(department, "cold", "put_through", notes_due)
+            return True
+        self.transferred_to, self._end_reason = None, None
+        self._record_attempt(department, "cold", "no_answer", False)
+        await self._live(status="in_progress")
+        await self.bridge.notify(
+            f"[System notice: the call could not be put through to {department}. Apologise briefly and offer to "
+            f"take a message.]"
+        )
+        return False
+
+    def _record_attempt(self, department: str, style: str, outcome: str, notes_due: bool) -> None:
+        # Notes follow a call that reached someone; a try that failed has nobody to send them to.
+        due = notes_due and outcome in ("put_through", "accepted")
+        self.transfer_attempts.append(
+            {"department": department, "style": style, "outcome": outcome, "notes_due": due})
 
     async def _await_whisper(self, task: asyncio.Task) -> str | None:
         try:
@@ -734,6 +789,8 @@ class CallSession:
             "end_reason": (self._end_reason or "")[:40] or None,
             "transcripts": transcripts,
         }
+        if self.transfer_attempts:  # likewise: only sent when there is something to say
+            payload["transfer_attempts"] = self.transfer_attempts[:10]
         if self.unanswered:  # left out when empty, so an older backend that predates the field still accepts it
             payload["unanswered_questions"] = self.unanswered[:20]
         try:

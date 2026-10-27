@@ -72,3 +72,14 @@ exten => s,1,NoOp(Warm transfer: agent answered for ${AI_CALLER_CHANNEL})
 exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
  same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},30,m)
  same => n,Hangup()
+
+; -------------------------------------------------------------------------------------------
+; Cold transfer: the caller is put straight through to a department, with no whisper and no
+; check that anyone will answer. The caller is AMI-Redirected here with EXTEN = the department's
+; extension. There is no dial time limit on purpose: a ring group, queue or menu on the PBX
+; decides what happens when nobody answers.
+; -------------------------------------------------------------------------------------------
+[ai-transfer-cold]
+exten => _X!,1,NoOp(Cold transfer of ${CALLERID(num)} to ${EXTEN})
+ same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},,m)
+ same => n,Hangup()

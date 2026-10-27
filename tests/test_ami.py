@@ -224,3 +224,26 @@ async def test_prepare_whisper_without_audio_returns_none(tmp_path, ami):
         return b""
 
     assert await transferer_for(ami, tmp_path, silent).prepare_whisper("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "x") is None
+
+
+async def test_cold_transfer_redirects_to_cold_context(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/acme-0001", "1001") is True
+    (redirect,) = [a for a in ami.actions if a["Action"] == "Redirect"]
+    assert (redirect["Channel"], redirect["Context"], redirect["Exten"], redirect["Priority"]) == (
+        "PJSIP/acme-0001", "ai-transfer-cold", "1001", "1")
+
+
+async def test_cold_transfer_failure_or_unsafe_values_return_false(tmp_path, ami):
+    assert await transferer_for(ami, tmp_path).cold_transfer("", "1001") is False
+    assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/a-1", "10,01") is False
+    assert not any(a["Action"] == "Redirect" for a in ami.actions)
+    server = FakeAmi(fail={"Redirect"})
+    server.port = await server.start()
+    assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001") is False
+    await server.stop()
+
+
+def test_example_dialplan_has_a_cold_transfer_context_without_a_time_limit():
+    dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
+    block = dialplan.split("[ai-transfer-cold]")[1].split("\n[")[0]
+    assert "Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},,m)" in block

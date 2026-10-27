@@ -99,6 +99,14 @@ def test_notes_skipped_when_address_removed_before_send(db, engine, tenant, opti
     assert db.scalars(select(AuditEvent)).all() == []
 
 
+def test_notes_skipped_when_switched_to_never_before_send(db, engine, tenant, options, outbox):
+    call = make_call_log(db, tenant)
+    tenant.department_options = {"billing": {"transfer": "warm", "notes_email": BILLING, "send_notes": "never"}}
+    db.commit()
+    send_department_notes_job(tenant.id, call.id, "billing", db_engine=engine)
+    assert outbox == []
+
+
 @pytest.mark.parametrize("include", [False, True])
 def test_notes_respect_transcript_setting(db, engine, tenant, options, outbox, include):
     from backend.models import Speaker, Transcript
