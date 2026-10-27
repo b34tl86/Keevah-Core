@@ -61,6 +61,10 @@ class FolderTarget:
                         self.root, mode)
         return self.root
 
+    def free_bytes(self) -> int:
+        """Space left where archives are written (a missing folder is the usual BackupError)."""
+        return shutil.disk_usage(self._folder()).free
+
     def put(self, name: str, source: Path) -> None:
         folder = self._folder()
         final = folder / _own(name)

@@ -152,6 +152,50 @@ def _leftovers_at_start(sources: archive.Sources | None, target_factory: Callabl
 
 # ------------------------------------------------------------------ one run
 
+SPACE_MARGIN = 64 * 1024 * 1024  # and at least a tenth of the data on top, for the archive's own overhead
+
+
+def _data_size(sources: archive.Sources) -> int:
+    """About what a backup copies: the database (and its write-ahead log), the .env and the files."""
+    total = 0
+    paths = [sources.database, sources.database.with_name(sources.database.name + "-wal")]
+    if sources.env_file is not None:
+        paths.append(sources.env_file)
+    for folder in (sources.knowledge, sources.failed_ingest):
+        paths.extend(archive._files_under(folder))
+    for path in paths:
+        try:
+            total += path.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def _check_room(sources: archive.Sources, target: BackupTarget) -> None:
+    """Fail before anything is written when the staging area or the backup folder can't hold the run. Staging
+    holds the plain copies and the archive at once (about twice the data); the folder gets one sealed archive (up
+    to the data's size, when it doesn't compress). On one disk the two add up."""
+    data = _data_size(sources)
+    margin = max(SPACE_MARGIN, data // 10)
+    staging_need, target_need = 2 * data + margin, data + margin
+    free_bytes = getattr(target, "free_bytes", None)
+    staging_dir = sources.database.parent
+    try:
+        staging_free = shutil.disk_usage(staging_dir).free
+        target_free = free_bytes() if free_bytes is not None else None
+        same_disk = target_free is not None and staging_dir.stat().st_dev == os.stat(
+            getattr(target, "root", staging_dir)).st_dev
+    except OSError:
+        return  # can't tell: let the run itself say what's wrong
+    if same_disk:
+        staging_need += target_need
+        target_need = staging_need
+    for free, need, where in ((staging_free, staging_need, f"beside the database ({staging_dir})"),
+                              (target_free, target_need, "in the backup folder")):
+        if free is not None and free < need:
+            raise BackupError(f"There isn't enough free space {where} for a backup: {_size(free)} free, about "
+                              f"{_size(need)} needed. Free some space, then back up again.")
+
 
 def _attempt(target: BackupTarget, now: datetime, sources: archive.Sources | None, recipient: str,
              keep: int) -> BackupResult:
@@ -162,6 +206,7 @@ def _attempt(target: BackupTarget, now: datetime, sources: archive.Sources | Non
         remove_leftovers(sources.database.parent, target)
         if not sources.database.is_file():
             raise BackupError(f"The database file {sources.database} doesn't exist.")
+        _check_room(sources, target)
         # Staged beside the database: room for its copy where the database itself fits, and never on the NAS.
         with tempfile.TemporaryDirectory(prefix=STAGING_PREFIX, dir=sources.database.parent) as tmp:
             plain = archive.build(Path(tmp), sources=sources)
