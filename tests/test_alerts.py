@@ -1028,3 +1028,11 @@ def test_steady_since_reaches_existing_databases(tmp_path):
     run_migrations(eng)  # twice is harmless
     with eng.begin() as conn:
         assert conn.execute(text("SELECT steady_since FROM incidents WHERE id = 1")).scalar() is None
+
+
+async def test_line_registration_message_uses_the_possessive_rule(db, local_manager):
+    local_manager.lists["PJSIPShowRegistrationsOutbound"] += [
+        {"Event": "OutboundRegistrationDetail", "ObjectName": "lines-reg", "Endpoint": "acme-lines",
+         "Status": "Rejected"}]
+    obs = await one_line(db, "Acme", "acme-lines")
+    assert obs.ok is False and obs.detail == "Trunk acme-lines' registration is Rejected"

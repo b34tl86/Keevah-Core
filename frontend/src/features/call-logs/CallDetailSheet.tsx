@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { DispositionBadge, TestBadge } from "@/components/common/badges";
+import { PhoneNumber } from "@/components/common/PhoneNumber";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
@@ -13,6 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { dashboardKeys } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
+import { callReasonLabel } from "@/lib/callReasons";
 import { isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
 import { isAdmin, isSuper } from "@/lib/roles";
@@ -153,7 +155,14 @@ function CallDetailSkeleton() {
 function CallDetailView({ call }: { call: CallLogDetail }) {
   const user = useUser();
   const tenantNames = useTenantNames();
-  const subtitle = [call.caller_company, call.caller_id].filter(Boolean).join(" · ");
+  // The caller's number stays whole on its own line, however the company before it wraps.
+  const subtitle = (
+    <>
+      {call.caller_company}
+      {call.caller_company && call.caller_id && " · "}
+      {call.caller_id && <PhoneNumber value={call.caller_id} />}
+    </>
+  );
   const actionItems = call.action_items?.filter((item) => item.trim()) ?? [];
 
   const meta: Array<{ label: string; value: ReactNode; mono?: boolean }> = [
@@ -161,7 +170,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
     { label: "Duration", value: formatDuration(call.duration_seconds), mono: true },
     ...(isSuper(user.role) ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
     { label: "Reference", value: call.reference_number || "—", mono: Boolean(call.reference_number) },
-    { label: "Reason", value: humanize(call.intent_detected) },
+    { label: "Reason", value: callReasonLabel(call.intent_detected) },
     {
       label: "Transferred to",
       value: call.transferred_to_extension ? (
@@ -173,7 +182,11 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         "—"
       ),
     },
-    { label: "Callback number", value: call.callback_number || "—", mono: Boolean(call.callback_number) },
+    {
+      label: "Callback number",
+      value: call.callback_number ? <PhoneNumber value={call.callback_number} /> : "—",
+      mono: Boolean(call.callback_number),
+    },
     ...(call.end_reason ? [{ label: "How it ended", value: describeEndReason(call.end_reason) }] : []),
   ];
 
@@ -240,7 +253,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           {call.transcripts.length ? (
             <ol className="space-y-3">
               {call.transcripts.map((turn, i) => (
-                <TranscriptTurn key={i} turn={turn} />
+                <TranscriptTurn key={i} turn={turn} receptionist={call.receptionist_name} />
               ))}
             </ol>
           ) : (
@@ -261,13 +274,14 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
   );
 }
 
-function TranscriptTurn({ turn }: { turn: TranscriptEntry }) {
+/** One turn of the transcript. The receptionist speaks under the organisation's name for it ("Keeva"). */
+function TranscriptTurn({ turn, receptionist }: { turn: TranscriptEntry; receptionist: string | null }) {
   const ai = turn.speaker === "ai";
   return (
     <li className={cn("flex", ai ? "justify-start" : "justify-end")}>
       <div className={cn("max-w-[85%] min-w-0 rounded-lg px-3 py-2", ai ? "bg-muted" : "bg-primary/10")}>
         <p className="mb-0.5 text-xs font-medium text-muted-foreground">
-          {ai ? "AI receptionist" : "Caller"} · {formatClock(turn.timestamp_ms / 1000)}
+          {ai ? receptionist?.trim() || "Receptionist" : "Caller"} · {formatClock(turn.timestamp_ms / 1000)}
         </p>
         <p className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
       </div>
