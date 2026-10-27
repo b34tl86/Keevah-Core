@@ -234,10 +234,12 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `INTERNAL_API_SECRET` | ≥ 16 characters; shared by the telephony service and the backend's `/internal` API |
 | `INTERNAL_ALLOWED_CLIENTS` | Addresses allowed to call `/internal` (default `["127.0.0.1","::1"]`) |
 | `DATABASE_URL` | Default `sqlite:///./keevah.db` |
-| `ENVIRONMENT` | `development` or `production`. Set it to `production` on a live server: that adds the `Secure` cookie flag and HSTS, and turns off `/docs` and `/openapi.json`. |
+| `ENVIRONMENT` | `development` or `production`. Set it to `production` on a live server: that adds the `Secure` cookie flag (unless `COOKIE_SECURE` says otherwise) and HSTS, and turns off `/docs` and `/openapi.json`. |
+| `COOKIE_SECURE` | Whether the session, refresh, CSRF and sign-in-step cookies are marked `Secure`. Unset (the default) follows `ENVIRONMENT`: on in production. Set `false` only for a production install served over plain http: the packages run on `http://127.0.0.1`, and their first run writes `COOKIE_SECURE="false"` into `keevah.env`. Set `true` behind HTTPS. |
 | `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
 | `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for warm-transfer redirects |
+| `TELEPHONY_ENABLED` | `true` (the default) or `false`. `false` means the telephony service is off on purpose, as in the Mac and Windows packages: the System page and the dashboard say live calls are off on this computer, neither the telephony service nor the transfer announcements folder is checked, and no outage alert is sent. The packaged launcher sets it for each run from `--telephony` / `--no-telephony` (on by default on Linux only), whatever `keevah.env` says. |
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `WHISPER_SOUND_DIR` | Where whisper prompts are written for Asterisk `Playback()` |
