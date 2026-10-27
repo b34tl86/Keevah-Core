@@ -26,7 +26,7 @@ from backend.models import (
 from backend.routers.tenants import tenant_out
 from backend.services import membership_backfill, verification_codes
 from backend.services.membership_backfill import FLAG_V1, BackfillReport, backfill
-from tests.conftest import _hash, make_tenant
+from tests.conftest import _hash, authenticate, code_in, csrf_headers, make_tenant
 
 DAY = timedelta(days=1)
 START = datetime(2026, 1, 5, 9, 0)
@@ -70,16 +70,22 @@ def old_shape_pending_oldest(db):
 
 
 @pytest.fixture
-def invited_admin(db):
+def old_invite(db):
     """Harbourline's only admin, invited and not yet accepted, with a live link from before the upgrade (no
-    organisation on it); and a password reset code of theirs, which isn't an invite."""
+    organisation on it; its token kept here, as their inbox would); and a password reset code of theirs, which isn't
+    an invite."""
     harbourline = make_tenant(db, "Harbourline Logistics", "harbourline")
     ana = old_user(db, "ana@harbourline.test", UserRole.admin, harbourline, invited=True)
-    verification_codes.issue_link(db, ana, verification_codes.INVITE, verification_codes.INVITE_TTL)
+    token = verification_codes.issue_link(db, ana, verification_codes.INVITE, verification_codes.INVITE_TTL)
     db.add(VerificationCode(user_id=ana.id, purpose=verification_codes.PASSWORD_RESET, code_hash="0" * 64,
                             expires_at=datetime(2030, 1, 1)))
     db.commit()
-    return ana
+    return SimpleNamespace(user=ana, token=token)
+
+
+@pytest.fixture
+def invited_admin(old_invite):
+    return old_invite.user
 
 
 def roles(db, subdomain) -> dict[str, tuple]:
@@ -290,3 +296,96 @@ def test_the_first_start_moves_an_old_database_across_once(tmp_path, monkeypatch
     with Session(engine) as db:
         assert snapshot(db) == first
     engine.dispose()
+
+
+# ------------------------------------------------------------------ after the move: choosing a password
+
+
+def _needs_password(db, user) -> bool:
+    db.expire_all()
+    return db.get(User, user.id).needs_password
+
+
+def test_a_migrated_invitee_who_accepts_no_longer_needs_a_password(db, old_invite, client):
+    backfill(db)  # their link from before the upgrade still works
+    resp = client.post("/auth/invite/accept", json={"token": old_invite.token, "password": "Fresh!Passw0rd-26"},
+                       headers=csrf_headers(client))
+    assert resp.status_code == 204
+    assert _needs_password(db, old_invite.user) is False
+    assert membership(db, old_invite.user).invite_status is None
+
+
+def test_a_migrated_invitee_given_a_password_by_an_operator_no_longer_needs_one(db, invited_admin,
+                                                                                 super_admin_client):
+    backfill(db)
+    resp = super_admin_client.put(f"/api/users/{invited_admin.id}", json={"password": "Br4nd!NewPassw0rd"},
+                                  headers={"X-CSRF-Token": "test-csrf-token"})
+    assert resp.status_code == 200
+    assert _needs_password(db, invited_admin) is False
+
+
+def test_a_migrated_invitee_who_resets_their_password_no_longer_needs_one(db, invited_admin, client, mail_server):
+    invited_admin.email = "ana@example.com"  # the reset form refuses special-use domains such as .test
+    verification_codes.discard(db, invited_admin, verification_codes.PASSWORD_RESET)  # the fixture's stand-in code
+    db.commit()
+    backfill(db)
+    asked = client.post("/auth/password-reset/request", json={"email": invited_admin.email},
+                        headers=csrf_headers(client))
+    assert asked.status_code == 202
+    done = client.post("/auth/password-reset/confirm",
+                       json={"email": invited_admin.email, "code": code_in(mail_server[-1]),
+                             "new_password": "Reset!Passw0rd-26"}, headers=csrf_headers(client))
+    assert done.status_code == 200
+    assert _needs_password(db, invited_admin) is False
+
+
+def test_a_migrated_invitee_who_changes_their_own_password_no_longer_needs_one(db, invited_admin, app):
+    from fastapi.testclient import TestClient
+
+    backfill(db)  # signed in somehow while still invited (their account has a password they know)
+    person = authenticate(TestClient(app), db.get(User, invited_admin.id))
+    resp = person.post("/auth/password", json={"current_password": "C0rrect!Horse99",
+                                               "new_password": "Ch0sen!Passw0rd-26"},
+                       headers={"X-CSRF-Token": "test-csrf-token"})
+    assert resp.status_code == 200, resp.text
+    assert _needs_password(db, invited_admin) is False
+
+
+# ------------------------------------------------------------------ a row the insert can't take
+
+
+def test_an_account_the_insert_skips_is_reported_and_logged(caplog):
+    """INSERT OR IGNORE skips a row that breaks a constraint without a word. An older schema let users.created_at be
+    empty, and a membership needs one: that person must be reported, not silently left behind."""
+    from sqlalchemy.schema import CreateTable
+
+    caplog.set_level(logging.ERROR, logger=membership_backfill.__name__)
+    engine = get_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    ddl = str(CreateTable(User.__table__).compile(engine))
+    assert ddl.count("created_at DATETIME NOT NULL") == 1
+    with engine.begin() as conn:  # the users table as an older schema had it
+        conn.execute(text("DROP TABLE users"))
+        conn.execute(text(ddl.replace("created_at DATETIME NOT NULL", "created_at DATETIME")))
+    with Session(engine) as db:
+        harbourline = make_tenant(db, "Harbourline Logistics", "harbourline")
+        ada = old_user(db, "ada@harbourline.test", UserRole.admin, harbourline)
+        db.execute(text("INSERT INTO users (email, hashed_password, full_name, role, tenant_id, is_active, "
+                        "session_version, invite_failed, needs_password, created_at) "
+                        "VALUES ('odd@harbourline.test', 'x', 'Odd', 'viewer', :t, 1, 0, 0, 0, NULL)"),
+                   {"t": harbourline.id})
+        db.commit()
+        odd_id = db.scalar(select(User.id).where(User.email == "odd@harbourline.test"))
+
+        report = backfill(db)
+
+        assert (report.memberships, report.skipped) == (1, (odd_id,))
+        assert roles(db, "harbourline") == {"ada@harbourline.test": ("owner", True, True, None)}
+        assert ada.id != odd_id
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and str(odd_id) in errors[0].getMessage()
+    engine.dispose()
+
+
+def test_nothing_skipped_is_reported_as_nothing(db, old_shape):
+    assert backfill(db).skipped == ()

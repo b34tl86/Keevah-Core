@@ -33,6 +33,13 @@ FLAG_V1 = "memberships_backfilled_v1"
 
 # Invited and not yet accepted: an invite went out, or it couldn't be sent.
 _INVITED = "(invite_sent_at IS NOT NULL OR invite_failed)"
+# Accounts in the old shape still without a membership in their organisation.
+_UNMOVED = """
+    SELECT id FROM users
+    WHERE tenant_id IS NOT NULL AND role IN ('admin', 'viewer')
+      AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = users.id AND m.tenant_id = users.tenant_id)
+    ORDER BY id
+"""
 
 
 @dataclass(frozen=True)
@@ -41,6 +48,7 @@ class BackfillReport:
     memberships: int  # made
     owners: int  # chosen
     owner_missing: tuple[int, ...]  # the organisations left without an Owner
+    skipped: tuple[int, ...] = ()  # accounts the insert couldn't move (a row breaking a constraint): logged as errors
 
 
 def backfill(db: Session) -> BackfillReport:
@@ -48,7 +56,9 @@ def backfill(db: Session) -> BackfillReport:
     if db.get(SystemSetting, FLAG_V1) is not None:
         return BackfillReport(False, 0, 0, ())
     try:
+        eligible = len(db.execute(text(_UNMOVED)).all())
         made = _copy_people(db)
+        skipped = tuple(db.scalars(text(_UNMOVED)))
         _rekey_invite_links(db)
         owners, missing = _promote_owners(db)
         for tenant in missing:
@@ -60,14 +70,19 @@ def backfill(db: Session) -> BackfillReport:
     except BaseException:
         db.rollback()
         raise
+    if skipped or made != eligible:
+        log.error("Moved %d of %d people into memberships. The database refused the rest; these accounts have no "
+                  "membership (user ids): %s", made, eligible, ", ".join(map(str, skipped)) or "-")
     for tenant in missing:
         log.warning("No Owner for the organisation %r (id %d): it has no admin who could own it. Choose one.",
                     tenant.name, tenant.id)
-    return BackfillReport(True, made, owners, tuple(t.id for t in missing))
+    return BackfillReport(True, made, owners, tuple(t.id for t in missing), skipped)
 
 
 def _copy_people(db: Session) -> int:
-    """A membership for every admin and viewer, in their organisation. Returns how many were made."""
+    """A membership for every admin and viewer, in their organisation. Returns how many were made. INSERT OR IGNORE
+    passes over a row that breaks a constraint (an empty created_at, say) without a word: backfill() counts who is
+    still without one and reports them."""
     made = db.execute(text(f"""
         INSERT OR IGNORE INTO memberships
             (user_id, tenant_id, role, can_read_transcripts, can_export, departments, is_active, created_at,
