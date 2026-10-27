@@ -60,7 +60,14 @@ class _Interrupted:
         return "INTERRUPTED"
 
 
+class _ReplyDone:
+    def __repr__(self) -> str:
+        return "REPLY_DONE"
+
+
 INTERRUPTED = _Interrupted()  # recv_audio() sentinel: caller barged in, drop queued playback
+# recv_audio() sentinel, only with mark_reply_ends: every chunk of the AI's reply so far has been delivered.
+REPLY_DONE = _ReplyDone()
 
 
 @dataclass
@@ -263,10 +270,13 @@ class GeminiLiveBridge:
     def __init__(self, connect: Connector, model: str, system_instruction: str, tools: list[dict],
                  voice: str | None = None, *, resume_attempts: int = 2, resume_timeout: float = 5.0,
                  resume_pause: float = 0.5, max_resumes: int = 6, greeting: str = GREETING_PROMPT,
-                 hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT) -> None:
+                 hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT,
+                 mark_reply_ends: bool = False) -> None:
         """greeting: the user turn that starts the conversation. hold_caller_until_first_turn: send no caller audio
         until the AI's first turn is complete (at most first_turn_timeout seconds), so Gemini's voice detection can't
-        cut it short; used when that turn is the AI notice, said by the AI because its recording is missing."""
+        cut it short; used when that turn is the AI notice, said by the AI because its recording is missing.
+        mark_reply_ends: recv_audio() also returns REPLY_DONE after the last chunk of each reply (Gemini's
+        generation_complete, or turn_complete), for a listener that holds the AI's words until a reply is whole."""
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
@@ -280,6 +290,7 @@ class GeminiLiveBridge:
         self.greeting = greeting
         self._hold_caller = hold_caller_until_first_turn
         self._first_turn_timeout = first_turn_timeout
+        self._mark_reply_ends = mark_reply_ends
         self._hold_until = 0.0
         self.caller_heard_at = 0.0  # monotonic time Gemini last transcribed the caller's speech
         self._audio: asyncio.Queue = asyncio.Queue()
@@ -545,6 +556,8 @@ class GeminiLiveBridge:
             if content.output_transcription and content.output_transcription.text:
                 # Not a sign the AI is mid-turn: transcription can trail the turn_complete.
                 self._transcribe("ai", content.output_transcription.text)
+            if self._mark_reply_ends and (content.generation_complete or content.turn_complete):
+                self._audio.put_nowait(REPLY_DONE)  # after this message's audio, so the reply is whole by then
             if content.turn_complete:
                 self._turn_boundary = True
                 self._hold_caller = False  # the first turn (the notice) is complete: the caller is heard from now

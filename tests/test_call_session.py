@@ -24,7 +24,7 @@ from telephony.gemini_audio_bridge import INTERRUPTED, ToolCall
 UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
 CHANNEL = "PJSIP/acme-trunk-00000001"
 FAST = Timing(frame_interval=0.005, speech_start_timeout=0.05, drain_idle=0.03, drain_max=1.0, max_call=5.0,
-              connect_timeout=0.3, summary_timeout=0.3, consult_start=0.3, consult_first_speech=0.3,
+              connect_timeout=0.3, summary_timeout=0.3, consult_start=0.3, consult_first_speech=0.3, consult_settle=0.02,
               consult_decision=1.0, consult_bridge=0.5, consult_goodbye=0.2)
 
 

@@ -113,13 +113,36 @@ class When(asyncio.Event):
         return True
 
 
-async def leg(script, *, ask_notes=False, line=stays_on_the_line, timing=T, consult=None):
+class Pause(asyncio.Event):
+    """In a scripted Live turn: the rest of the turn comes a moment later, so the leg checks the line in between. Live,
+    Gemini transcribes the colleague's line a few words at a time."""
+
+    def __init__(self, seconds=0.03):
+        super().__init__()
+        self.seconds = seconds
+
+    async def wait(self):
+        await asyncio.sleep(self.seconds)
+        return True
+
+
+def complete():
+    """Keeva's reply has been generated in full (Gemini's generation_complete)."""
+    return content_msg(generation_complete=True)
+
+
+def spoken(writer):
+    """The frames of Keeva's voice that reached the colleague."""
+    return [frame for frame in audio_frames(writer) if any(frame)]
+
+
+async def leg(script, *, ask_notes=False, line=stays_on_the_line, timing=T, consult=None, writer=None):
     """One colleague leg on its own: Gemini hears and says what `script` (fake Live session turns) holds, and `line`
     plays the colleague's phone. Returns (consult, result, writer to the colleague, Live session)."""
     consult = consult or consult_for(ask_notes)
     session = LiveSession(script)
     bridge = make_consult_bridge(connector_for(session), "test-live-model", consult)
-    reader, writer = asyncio.StreamReader(), FakeWriter()
+    reader, writer = asyncio.StreamReader(), writer or FakeWriter()
     phone = asyncio.create_task(line(reader))
     try:
         result = await asyncio.wait_for(ConsultSession(consult, bridge, reader, writer, timing=timing).run(), 5)
@@ -222,14 +245,16 @@ async def test_consult_instruction_has_no_notice_and_no_knowledge():
 @pytest.mark.parametrize("ask_notes,said_yes,wants_notes", [(True, True, True), (True, False, False),
                                                             (False, True, False)])
 async def test_report_decision_accept_with_notes(ask_notes, said_yes, wants_notes):
+    writer = FakeWriter()
     script = [[heard("Hello, billing, Sam speaking."), KEEVA,
                said("Hi Sam, it's Keeva at reception. John Doe from Globex is calling about a disputed invoice. "
                     "Can you take the call?"), content_msg(turn_complete=True)],
-              [heard("Yes, put them through."), KEEVA, said("Would you like the call notes emailed to you?")],
+              [When(lambda: spoken(writer)), heard("Yes, put them through."), KEEVA,
+               said("Would you like the call notes emailed to you?")],
               [heard("Yes please." if said_yes else "No thanks."),
                decision(person=True, accept=True, wants_notes=said_yes)],
               [KEEVA, said("Thanks, putting them through now.")]]
-    consult, result, writer, session = await leg(script, ask_notes=ask_notes)
+    consult, result, writer, session = await leg(script, ask_notes=ask_notes, writer=writer)
     assert result == ConsultResult(ACCEPTED, wants_notes=wants_notes) and consult.result.result() == result
     assert consult.person_heard
     assert any(any(frame) for frame in audio_frames(writer))  # Keeva spoke to the person who answered
@@ -267,11 +292,12 @@ async def test_consult_hears_music_or_voicemail_and_leaves_nothing(script):
 async def test_a_colleague_who_mentions_voicemail_is_a_person_saying_no(no):
     """Once a person has answered, "voicemail" or "take your call" is theirs to say: the model hears a no, and Keeva
     says goodbye politely instead of the line going dead."""
-    consult = consult_for()
-    script = [[heard("Hello, billing, Sam speaking."), KEEVA, said("John Doe from Globex is calling. Can you take it?")],
-              [When(lambda: consult.person_heard), heard(no), decision(person=True, accept=False)],
+    writer = FakeWriter()
+    script = [[heard("Hello, billing, Sam speaking."), KEEVA, said("John Doe from Globex is calling. Can you take it?"),
+               complete()],
+              [When(lambda: spoken(writer)), heard(no), decision(person=True, accept=False)],
               [KEEVA, said("No problem, thanks. Bye!")]]
-    consult, result, writer, session = await leg(script, consult=consult)
+    consult, result, writer, session = await leg(script, writer=writer)
     assert result == ConsultResult(DECLINED) and consult.person_heard
     ((response,),) = session.tool_responses
     assert response.name == "report_decision" and response.response["next_step"].startswith("Thank them")
@@ -281,12 +307,12 @@ async def test_a_colleague_who_mentions_voicemail_is_a_person_saying_no(no):
 async def test_a_person_who_answers_youve_reached_billing_is_asked():
     """Many people answer a desk phone with "You've reached Billing, Sam speaking": that's a person, so Keeva asks, and
     the model's decision stands (not no answer, which would leave the caller never put through)."""
-    consult = consult_for()
+    writer = FakeWriter()
     script = [[heard("You've reached Billing, Sam speaking."), KEEVA,
-               said("Hi Sam, John Doe from Globex is calling. Can you take the call?")],
-              [When(lambda: consult.person_heard), heard("Yes, put them through."), decision(person=True, accept=True)],
+               said("Hi Sam, John Doe from Globex is calling. Can you take the call?"), complete()],
+              [When(lambda: spoken(writer)), heard("Yes, put them through."), decision(person=True, accept=True)],
               [KEEVA, said("Thanks, putting them through now.")]]
-    consult, result, writer, session = await leg(script, consult=consult)
+    consult, result, writer, session = await leg(script, writer=writer)
     assert result == ConsultResult(ACCEPTED) and consult.person_heard
     ((response,),) = session.tool_responses
     assert "putting the caller through" in response.response["next_step"]
@@ -298,14 +324,103 @@ async def test_a_person_who_answers_youve_reached_billing_is_asked():
 async def test_a_recording_after_a_hello_still_ends_the_leg(recording):
     """An answering machine or queue that opens with something like a hello: the unmistakable recording phrases still
     end the leg at once, and nothing about the caller follows."""
-    consult = consult_for()
-    script = [[heard("Hello?"), KEEVA, said("Hi, it's Keeva at reception.")],
-              [When(lambda: consult.person_heard), heard(recording), KEEVA_LONG,
+    writer = FakeWriter()
+    script = [[heard("Hello?"), KEEVA, said("Hi, it's Keeva at reception."), complete()],
+              [When(lambda: spoken(writer)), heard(recording), KEEVA_LONG,
                said("John Doe from Globex is calling about a disputed invoice.")]]
-    consult, result, writer, session = await leg(script, consult=consult)
+    _consult, result, writer, session = await leg(script, writer=writer)
     assert result == ConsultResult(NO_ANSWER) and session.tool_responses == []
-    assert len([frame for frame in audio_frames(writer) if any(frame)]) <= 10  # her hello at most, never the caller
+    assert 0 < len(spoken(writer)) <= 12  # her hello (10 frames), never the caller
     assert writer.closed
+
+
+# ------------------------------------------------------------------ the line transcribed in pieces, as it is live
+
+# The final review's probe: each greeting reached the leg a few words at a time, and "Hi," alone was taken for a person.
+GREETINGS_IN_PIECES = {
+    "personal-greeting": ["Hi,", " this is Sam.", " I can't take your call right now,", " please leave a message."],
+    "voicemail-word-only": ["Hello,", " you've reached Sam's voicemail."],
+    "queue-position": ["Thank you for calling.", " You are caller number three", " in the queue."],
+}
+CALLER_DETAILS = said("Hi Sam, it's Keeva at reception. John Doe from Globex is calling about a disputed invoice.")
+
+
+class Transcript:
+    """Only what Gemini has transcribed of the colleague's line so far."""
+
+    def __init__(self):
+        self.pieces = []
+
+    @property
+    def transcripts(self):
+        return [{"speaker": "caller", "text": "".join(self.pieces)}] if self.pieces else []
+
+
+@pytest.mark.parametrize("pieces", GREETINGS_IN_PIECES.values(), ids=GREETINGS_IN_PIECES)
+async def test_the_probe_greetings_in_pieces_are_recordings(pieces):
+    """The probe itself: the leg's check runs between pieces (it runs every silence_poll and on each chunk of Keeva's
+    audio), and the first piece's words mustn't narrow it to the short list."""
+    transcript = Transcript()
+    session = ConsultSession(consult_for(), transcript, None, None, timing=T)
+    for piece in pieces:
+        transcript.pieces.append(piece)
+        session._listen()
+    assert session._recording
+
+
+@pytest.mark.parametrize("keeva_starts", ["after-the-first-piece", "after-the-greeting"])
+@pytest.mark.parametrize("pieces", GREETINGS_IN_PIECES.values(), ids=GREETINGS_IN_PIECES)
+async def test_a_greeting_in_pieces_is_no_answer_and_hears_nothing(pieces, keeva_starts):
+    """The colleague's whole first turn, up to Keeva's first complete reply, is checked against the full list before
+    she says a word: a voicemail, a queue or a menu that opens with "Hi," still ends the leg as no answer, and hears
+    nothing about the caller. Even if Gemini starts answering the "Hi," while the greeting carries on."""
+    first, *rest = pieces
+    turn = [heard(first), Pause()]
+    if keeva_starts == "after-the-first-piece":
+        turn += [KEEVA, CALLER_DETAILS, Pause()]
+    for piece in rest:
+        turn += [heard(piece), Pause()]
+    turn += [KEEVA_LONG, CALLER_DETAILS, complete()]
+    consult, result, writer, session = await leg([turn], line=plays_music)
+    assert result == ConsultResult(NO_ANSWER) and consult.result.result() == result
+    assert audio_frames(writer) == []  # not a word: the caller's details never reach the mailbox or the queue
+    assert session.tool_responses == [] and writer.closed
+
+
+async def test_a_person_whose_hello_comes_in_pieces_is_asked():
+    """"Hi," then "Sales, Sam speaking": a person. Once Keeva's reply is complete and their greeting has been checked,
+    she asks, and their yes puts the caller through."""
+    writer = FakeWriter()
+    script = [[heard("Hi,"), Pause(), heard(" Sales, Sam speaking."), Pause(), KEEVA,
+               said("Hi Sam, John Doe from Globex is calling about a disputed invoice. Can you take the call?"),
+               complete()],
+              [When(lambda: spoken(writer)), heard("Yes, put them through."), decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    consult, result, writer, session = await leg(script, writer=writer)
+    assert result == ConsultResult(ACCEPTED) and consult.person_heard
+    assert len(spoken(writer)) >= 10 + 10  # her question, then her thanks
+    ((response,),) = session.tool_responses
+    assert "putting the caller through" in response.response["next_step"]
+
+
+async def test_a_reply_cut_short_while_still_held_is_never_played():
+    """Gemini answered a pause, then the line carried on talking and cut it short: that reply is dropped, and only the
+    reply to the whole greeting is spoken."""
+    script = [[heard("Hi,"), Pause(), KEEVA_LONG, content_msg(interrupted=True), heard(" Sales, Sam speaking."),
+               Pause(), KEEVA, said("Hi Sam, John Doe is calling. Can you take the call?"), complete()]]
+    timing = replace(T, consult_decision=0.6)
+    _consult, result, writer, _ = await leg(script, timing=timing)
+    assert result == ConsultResult(DECLINED)  # a person, who never answered
+    assert 0 < len(spoken(writer)) <= 12  # the 0.2 s reply (10 frames), never the 1 s one cut short
+
+
+async def test_a_yes_before_keeva_has_asked_puts_nobody_through():
+    """report_decision(accept) while Keeva's first words are still held back: nobody heard who's calling, so it isn't
+    a yes to the question."""
+    script = [[heard("Hello, billing, yes?"), decision(person=True, accept=True)], [KEEVA, said("Thanks!")]]
+    consult, result, writer, _ = await leg(script)
+    assert result == ConsultResult(DECLINED) and consult.person_heard
+    assert spoken(writer) == []
 
 
 # ------------------------------------------------------------------ the round trip, through the service
@@ -568,8 +683,11 @@ def busy(code):
         genai_errors.ServerError(code, {"error": {"message": "unavailable"}})
 
 
-ACCEPTS = [[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calling. Can you take the call?")],
-           [heard("Sure."), decision(person=True, accept=True)], [KEEVA, said("Thanks, putting them through.")]]
+def accepts(writer):
+    """A colleague who says yes once Keeva's question has reached them (on `writer`)."""
+    return [[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calling. Can you take the call?"), complete()],
+            [When(lambda: spoken(writer)), heard("Sure."), decision(person=True, accept=True)],
+            [KEEVA, said("Thanks, putting them through.")]]
 
 
 @pytest.mark.parametrize("failures,outcome,tries", [
@@ -579,8 +697,8 @@ ACCEPTS = [[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calli
 ], ids=["429-then-ok", "503-then-ok", "busy-twice", "permanent"])
 async def test_a_busy_gemini_is_tried_once_more_for_the_colleagues_leg(failures, outcome, tries):
     consult = consult_for()
-    connect = opens_after(LiveSession(ACCEPTS), failures)
     reader, writer = asyncio.StreamReader(), FakeWriter()
+    connect = opens_after(LiveSession(accepts(writer)), failures)
     session = ConsultSession(consult, make_consult_bridge(connect, "test-live-model", consult), reader, writer,
                              timing=replace(T, connect_backoff=0.01))
     result = await asyncio.wait_for(session.run(), 5)
@@ -648,16 +766,16 @@ def test_example_dialplan_bridges_only_on_accept():
 
 async def test_a_colleague_who_declines_is_thanked_before_the_line_drops():
     goodbye = asyncio.Event()  # released once Keeva has reported the no
-    rig = await Rig([[heard("Hello, billing?"), KEEVA, said("John Doe is calling. Can you take the call?")],
-                     [heard("Sorry, not now."), decision(person=True, accept=False)],
+    rig = await Rig([[heard("Hello, billing?"), KEEVA, said("John Doe is calling. Can you take the call?"), complete()],
+                     [When(lambda: spoken(rig.asterisk.colleague_writer)), heard("Sorry, not now."),
+                      decision(person=True, accept=False)],
                      [goodbye, KEEVA, said("No problem, thanks. Bye!")]]).start()
     rig.transfer()
     await rig.keeva_is_back()  # the caller's side has the no, and closes the consult at once
     goodbye.set()
     await until(lambda: rig.asterisk.results)
     assert rig.asterisk.results == ["decline"]
-    spoken = [frame for frame in audio_frames(rig.asterisk.colleague_writer) if any(frame)]
-    assert len(spoken) >= 10 + 10  # her question, then her whole goodbye (0.2 s each, in 20 ms frames)
+    assert len(spoken(rig.asterisk.colleague_writer)) >= 10 + 10  # her question, then her whole goodbye (0.2 s each)
     payload = await rig.hang_up()
     assert payload["transfer_attempts"] == attempt("declined")
 
@@ -673,8 +791,10 @@ async def test_a_colleague_who_says_yes_then_hangs_up_returns_the_caller_at_once
         rig.asterisk.colleague_gone = True
 
     timing = replace(T, consult_bridge=2.0, consult_goodbye=1.0)
-    rig = await Rig([[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calling. Can you take the call?")],
-                     [heard("Yes, put them through."), decision(person=True, accept=True)],
+    rig = await Rig([[heard("Hello, billing?"), KEEVA, said("John Doe from Globex is calling. Can you take the call?"),
+                      complete()],
+                     [When(lambda: spoken(rig.asterisk.colleague_writer)), heard("Yes, put them through."),
+                      decision(person=True, accept=True)],
                      [KEEVA_LONG, said("Thanks, I'm putting them through now.")]],
                     line=says_yes_then_hangs_up, timing=timing).start()
     rig.transfer()
