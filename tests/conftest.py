@@ -394,7 +394,40 @@ class World:
 
 
 @pytest.fixture
-def world(db) -> World:
+def harbourline(db) -> Tenant:
+    t = make_tenant(db, "Harbourline Logistics", "harbourline")
+    t.time_zone = "Asia/Dubai"
+    db.commit()
+    return t
+
+
+@pytest.fixture
+def bluebay(db) -> Tenant:
+    t = make_tenant(db, "Bluebay Clinic", "bluebay")
+    t.time_zone = "Europe/London"
+    db.commit()
+    return t
+
+
+@pytest.fixture
+def two_org_person(db, harbourline, bluebay) -> User:
+    """dana@harbourline.test: Owner of Harbourline, Staff of Bluebay."""
+    from backend.models import MemberRole
+
+    dana = make_member(db, harbourline, "dana@harbourline.test", MemberRole.owner)
+    add_membership(db, dana, bluebay, MemberRole.staff)
+    return dana
+
+
+@pytest.fixture
+def two_org_client(app, two_org_person):
+    from fastapi.testclient import TestClient
+
+    return authenticate(TestClient(app), two_org_person)
+
+
+@pytest.fixture
+def world(db, harbourline, bluebay) -> World:
     from backend.models import (
         Disposition,
         KnowledgeQuestion,
@@ -403,8 +436,7 @@ def world(db) -> World:
         UserRole,
     )
 
-    a = make_tenant(db, "Harbourline Logistics", "harbourline")
-    b = make_tenant(db, "Bluebay Clinic", "bluebay")
+    a, b = harbourline, bluebay
     for tenant in (a, b):
         tenant.pbx_port = 1
     a.show_server_status = True

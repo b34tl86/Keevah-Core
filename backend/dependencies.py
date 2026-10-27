@@ -1,11 +1,15 @@
 from collections.abc import Callable, Iterator
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from backend.database import get_session, utcnow
 from backend.models import User, UserRole, UserSession
+from backend.permissions import Cap
+from backend.schemas.common import Blankable
 from backend.services.auth_service import decode_token
+from backend.services.scope import OrgScope, resolve_scope
 
 ACCESS_COOKIE = "access_token"
 REFRESH_COOKIE = "refresh_token"
@@ -61,6 +65,31 @@ def require_role(roles: list[str]) -> Callable[..., User]:
         return user
 
     return dependency
+
+
+def org_scope(*caps: Cap, allow_platform: bool = False) -> Callable[..., OrgScope]:
+    """The organisation this request is for and what the person may do there. tenant_id binds to the path when the
+    route has {tenant_id}, otherwise to the query. Checks every capability given."""
+
+    def dependency(
+        request: Request,
+        tenant_id: Annotated[int | None, Blankable] = None,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> OrgScope:
+        request.state.user_id = user.id  # per-person rate limits
+        scope = resolve_scope(db, user, tenant_id, allow_platform=allow_platform)
+        for cap in caps:
+            scope.require(cap)
+        return scope
+
+    return dependency
+
+
+def platform_operator(user: User = Depends(get_current_user)) -> User:
+    if not user.is_super_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+    return user
 
 
 # The old roles, spelt out: UserRole also has member, whose access comes from memberships, never from these lists.
