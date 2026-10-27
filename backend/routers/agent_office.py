@@ -1,0 +1,409 @@
+"""Agent Office live telemetry router.
+Reads real-time session logs, subagents, and tool executions from local Claude Code runs
+and exposes them to the virtual office visualizer.
+"""
+import glob
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Response
+from fastapi.responses import FileResponse, HTMLResponse
+
+router = APIRouter(prefix="/api/agent-office", tags=["agent-office"])
+
+CLAUDE_HOME = Path.home() / ".claude"
+PROJECTS_DIR = CLAUDE_HOME / "projects"
+REPO_PATH = Path("/Users/techadmin/Documents/Project/Keevah")
+
+PART_TIMER_NAMES = [
+    "Kai", "Finn", "Elena", "Alex", "Maya", "Devon", "Sam", "Zara", "Leo",
+    "Nico", "Chloe", "Toby", "Rory", "Iris", "Milo", "Tara",
+]
+
+
+def detect_persona_candidate(task: str) -> str | None:
+    """Detect if task belongs to one of the dedicated core specialists."""
+    import re
+    t_lower = task.lower()
+    if re.search(r"\b(hunter|soc)\b", t_lower) or any(k in t_lower for k in ("vulnerab", "pentest", "hacker", "injection", "idor", "bola", "xss", "cve", "threat")):
+        return "Hunter"
+    if re.search(r"\b(felix|ci|sip|pjsip)\b", t_lower) or any(k in t_lower for k in ("fastapi", "backend", "endpoint", "sqlalchemy", "telephony", "asterisk", "package")):
+        return "Felix"
+    if re.search(r"\b(ava|ui|ux)\b", t_lower) or any(k in t_lower for k in ("frontend", "css", "tailwind", "design", "figma", "styling", "gui", "screen")):
+        return "Ava"
+    if re.search(r"\b(archie)\b", t_lower) or any(k in t_lower for k in ("doc", "changelog", "chronicl", "readme", "spec", "wiki", "memory", "review launch")):
+        return "Archie"
+    if re.search(r"\b(victor|qa)\b", t_lower) or any(k in t_lower for k in ("correctness", "fuzz", "pytest", "test", "verif")):
+        return "Victor"
+    if re.search(r"\b(tally)\b", t_lower) or any(k in t_lower for k in ("call_tally", "telecom", "billing", "cdr", "trunk")):
+        return "Tally"
+    return None
+
+
+def generate_friendly_name(sub_id: str, task: str, used_names: set[str]) -> str:
+    """Assign to a dedicated core specialist or assign a distinct part-timer contractor name."""
+    candidate = detect_persona_candidate(task)
+    if candidate and candidate not in used_names:
+        used_names.add(candidate)
+        return candidate
+
+    # Dynamic part-timer agent deterministic fallback
+    base_idx = sum(ord(c) for c in sub_id) % len(PART_TIMER_NAMES)
+    for offset in range(len(PART_TIMER_NAMES)):
+        name = PART_TIMER_NAMES[(base_idx + offset) % len(PART_TIMER_NAMES)]
+        if name not in used_names:
+            used_names.add(name)
+            return name
+
+    return f"Engineer {sub_id[:4].upper()}"
+
+
+def clean_role_title(task: str) -> str:
+    """Turn raw prompt instructions into a crisp human role title."""
+    t = task.strip()
+    t_lower = t.lower()
+    if "hunter" in t_lower or "security" in t_lower or "vulnerab" in t_lower or "pentest" in t_lower or "hacker" in t_lower:
+        return "Security & Pentest Auditor"
+    if "felix" in t_lower or "backend" in t_lower or "telephony" in t_lower or "database" in t_lower:
+        return "Backend & Telephony Core"
+    if "ava" in t_lower or "designer" in t_lower or "ui" in t_lower or "ux" in t_lower:
+        return "Frontend Designer & UI/UX"
+    if "victor" in t_lower or "qa" in t_lower or "safety" in t_lower:
+        return "Bug & Safety QA Auditor"
+    if "archie" in t_lower or any(k in t_lower for k in ("doc", "changelog", "chronicl", "readme", "wiki", "memory")):
+        return "Lead Code Chronicler & Docs"
+    if "review" in t_lower or "audit" in t_lower or "adherence" in t_lower:
+        return "Code & Architecture Reviewer"
+    if "hourly call tally" in t_lower:
+        return "Hourly Call Tally"
+    if "account-security" in t_lower or "loginpage" in t_lower:
+        return "Account Security UI"
+    if "full-stack" in t_lower or "fastapi" in t_lower:
+        return "Full-Stack Backend"
+    if "simplicity" in t_lower or "dry" in t_lower:
+        return "Simplicity Reviewer"
+    if "two-step" in t_lower or "sign-in" in t_lower:
+        return "Authentication Flows"
+    if "my account" in t_lower or "password section" in t_lower:
+        return "Account Dashboard"
+
+    for prefix in ("You are implementing ", "You are a ", "Build ", "Tidy ", "Review "):
+        if t.startswith(prefix):
+            t = t[len(prefix):]
+    return t[:34].rstrip("., ")
+
+
+def find_project_dir() -> Path | None:
+    """Find the Claude project folder matching this repo."""
+    if not PROJECTS_DIR.exists():
+        return None
+    # Claude formats paths by replacing '/' with '-'
+    repo_sanitized = str(REPO_PATH).replace("/", "-")
+    target = PROJECTS_DIR / repo_sanitized
+    if target.exists():
+        return target
+    # Fallback to any folder containing Keevah
+    matches = list(PROJECTS_DIR.glob("*Keevah*"))
+    return matches[0] if matches else None
+
+
+def get_git_info() -> dict[str, Any]:
+    """Fetch recent git status and commits."""
+    info = {"branch": "feat/react-dashboard", "recentCommits": [], "uncommittedCount": 0}
+    try:
+        branch = subprocess.check_output(
+            ["git", "-C", str(REPO_PATH), "rev-parse", "--abbrev-ref", "HEAD"],
+            text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        info["branch"] = branch
+
+        status_out = subprocess.check_output(
+            ["git", "-C", str(REPO_PATH), "status", "--porcelain"],
+            text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        if status_out:
+            info["uncommittedCount"] = len(status_out.splitlines())
+
+        log_out = subprocess.check_output(
+            ["git", "-C", str(REPO_PATH), "log", "-n", "3", "--pretty=format:%h|%s|%ar"],
+            text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        if log_out:
+            for line in log_out.splitlines():
+                parts = line.split("|", 2)
+                if len(parts) == 3:
+                    info["recentCommits"].append({"hash": parts[0], "message": parts[1], "age": parts[2]})
+    except Exception:
+        pass
+    return info
+
+
+@router.get("/ui", response_class=HTMLResponse)
+@router.get("/visualizer", response_class=HTMLResponse)
+def get_visualizer_ui() -> HTMLResponse:
+    """Serve the real-time agent office visualizer HTML interface."""
+    candidates = [
+        REPO_PATH / "agent-office.html",
+        REPO_PATH.parent / "vibehq" / "vibehq" / "generator" / "visualizer.html",
+        Path("/Users/techadmin/.gemini/antigravity/brain/9cfaa546-f1eb-4c46-bc19-a7a908fd25ea/agent-office.html"),
+    ]
+    for p in candidates:
+        if p.exists():
+            content = p.read_text(encoding="utf-8")
+            try:
+                import fastapi
+                dummy_resp = fastapi.Response()
+                state = get_live_state(dummy_resp)
+                state_json = json.dumps(state)
+                inject_tag = f"<script>window.__INITIAL_OFFICE_STATE__ = {state_json};</script>"
+                content = content.replace("<head>", f"<head>\n  {inject_tag}", 1)
+            except Exception:
+                pass
+            return HTMLResponse(content=content)
+    return HTMLResponse("<h1>Visualizer interface not found</h1>", status_code=404)
+
+
+@router.get("/assets/{asset_name}")
+def get_office_asset(asset_name: str) -> Response:
+    """Serve visual style assets for the virtual office visualizer."""
+    clean_name = os.path.basename(asset_name)
+    asset_path = REPO_PATH / "backend" / "static" / "office" / clean_name
+    if asset_path.exists():
+        return FileResponse(asset_path, media_type="image/jpeg")
+    brain_path = Path("/Users/techadmin/.gemini/antigravity/brain/9cfaa546-f1eb-4c46-bc19-a7a908fd25ea") / clean_name
+    if brain_path.exists():
+        return FileResponse(brain_path, media_type="image/jpeg")
+    return Response(status_code=404)
+
+
+@router.options("/live")
+def live_options(response: Response) -> dict[str, Any]:
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "*"
+    return {}
+
+
+@router.get("/live")
+def get_live_state(response: Response) -> dict[str, Any]:
+    """Return real-time Claude Code sessions, active subagents, and recent tool executions."""
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "*"
+    response.headers["Connection"] = "close"
+    state: dict[str, Any] = {
+        "connected": False,
+        "session": None,
+        "subagents": [],
+        "recentEvents": [],
+        "git": get_git_info(),
+        "metrics": {"totalToolCalls": 0, "activeSubagents": 0},
+    }
+
+    project_dir = find_project_dir()
+    if not project_dir:
+        return state
+
+    # 1. Latest main session JSONL
+    jsonl_files = sorted(glob.glob(str(project_dir / "*.jsonl")), key=os.path.getmtime, reverse=True)
+    if not jsonl_files:
+        return state
+
+    main_jsonl = jsonl_files[0]
+    session_id = Path(main_jsonl).stem
+
+    # 2. Discover matching session info from ~/.claude/sessions/
+    session_status = "idle"
+    session_pid = None
+    session_files = sorted(glob.glob(str(CLAUDE_HOME / "sessions" / "*.json")), key=os.path.getmtime, reverse=True)
+    for sf in session_files:
+        try:
+            with open(sf) as f:
+                s_data = json.load(f)
+                cwd = s_data.get("cwd", "")
+                sid = s_data.get("sessionId", "")
+                if str(REPO_PATH) in cwd or sid == session_id:
+                    session_status = s_data.get("status", "idle")
+                    session_pid = s_data.get("pid")
+                    break
+        except Exception:
+            continue
+    state["connected"] = True
+    state["session"] = {
+        "id": session_id,
+        "pid": session_pid,
+        "status": session_status,
+        "is_working": session_status == "busy",
+        "model": "claude-opus-5-5",
+    }
+
+    # 3. Read tail of main JSONL for live events
+    events = []
+    tool_count = 0
+    try:
+        with open(main_jsonl, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            seek_pos = max(0, size - 262144)  # 256KB tail
+            f.seek(seek_pos)
+            lines = f.readlines()
+            if seek_pos > 0 and lines:
+                lines = lines[1:]
+
+            for line in lines:
+                try:
+                    d = json.loads(line.decode("utf-8", errors="ignore"))
+                    tp = d.get("type")
+                    ts = d.get("timestamp", "")
+                    if tp == "assistant":
+                        msg = d.get("message", {})
+                        for item in msg.get("content", []):
+                            if item.get("type") == "tool_use":
+                                tool_count += 1
+                                name = item.get("name")
+                                inp = item.get("input", {})
+                                detail = ""
+                                if name == "Bash":
+                                    detail = inp.get("description") or inp.get("command", "")[:90]
+                                elif name in ("Read", "Edit", "Write"):
+                                    p = inp.get("file_path", "")
+                                    detail = f"{name} {Path(p).name}" if p else name
+                                elif name == "Agent":
+                                    detail = inp.get("description") or "Dispatched subagent"
+                                else:
+                                    detail = name
+
+                                events.append({
+                                    "source": "Claude Orchestrator",
+                                    "tool": name,
+                                    "detail": detail,
+                                    "timestamp": ts,
+                                })
+                    elif tp == "queue-operation" and d.get("operation") == "enqueue":
+                        content = str(d.get("content", ""))
+                        if "<summary>" in content:
+                            import re
+                            m = re.search(r"<summary>(.*?)</summary>", content)
+                            if m:
+                                events.append({
+                                    "source": "Subagent Notice",
+                                    "tool": "TaskComplete",
+                                    "detail": m.group(1),
+                                    "timestamp": ts,
+                                })
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    state["recentEvents"] = events[-25:]
+    state["metrics"]["totalToolCalls"] = tool_count
+
+    # 4. Read Subagents in subagents/ directory
+    subagents_dir = project_dir / session_id / "subagents"
+    if subagents_dir.exists():
+        sub_files = sorted(glob.glob(str(subagents_dir / "agent-*.jsonl")), key=os.path.getmtime, reverse=True)
+        now = time.time()
+        raw_subs: list[dict[str, Any]] = []
+
+        for sf in sub_files[:20]:
+            mtime = os.path.getmtime(sf)
+            age_seconds = now - mtime
+            sub_id = Path(sf).stem.replace("agent-", "")
+            sub_state: dict[str, Any] = {
+                "id": sub_id,
+                "name": "",
+                "role": "",
+                "task": "Working on assigned subtask...",
+                "status": "active",
+                "lastTool": "init",
+                "toolCount": 0,
+                "files": [],
+                "age_seconds": int(age_seconds),
+            }
+            # Check if companion .meta.json exists
+            meta_path = Path(str(sf).replace(".jsonl", ".meta.json"))
+            if meta_path.exists():
+                try:
+                    with open(meta_path) as mf:
+                        m_data = json.load(mf)
+                        if m_data.get("description"):
+                            sub_state["task"] = m_data["description"]
+                except Exception:
+                    pass
+
+            try:
+                with open(sf, "rb") as f:
+                    s_lines = f.readlines()
+                    for line in s_lines:
+                        try:
+                            d = json.loads(line.decode("utf-8", errors="ignore"))
+                            if d.get("type") == "user" and sub_state["task"] == "Working on assigned subtask...":
+                                content = d.get("message", {}).get("content", "")
+                                if isinstance(content, str):
+                                    first_line = content.strip().split("\n")[0]
+                                    sub_state["task"] = first_line[:70]
+                            elif d.get("type") == "assistant":
+                                for item in d.get("message", {}).get("content", []):
+                                    if item.get("type") == "tool_use":
+                                        sub_state["toolCount"] += 1
+                                        tool_name = item.get("name")
+                                        sub_state["lastTool"] = tool_name
+                                        fp = item.get("input", {}).get("file_path")
+                                        if fp:
+                                            bname = Path(fp).name
+                                            if bname not in sub_state["files"] and len(sub_state["files"]) < 5:
+                                                sub_state["files"].append(bname)
+                                        if tool_name == "SubagentHandback":
+                                            sub_state["status"] = "completed"
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
+            is_active = (age_seconds < 300 and sub_state["status"] != "completed")
+            sub_state["is_working"] = is_active
+            sub_state["status"] = "active" if is_active else "completed"
+            sub_state["recently_completed"] = (sub_state["status"] == "completed" and age_seconds < 600)
+            sub_state["persona_candidate"] = detect_persona_candidate(sub_state["task"])
+            sub_state["role"] = clean_role_title(sub_state["task"])
+
+            # Keep active or reasonably recent (within 20m)
+            if is_active or age_seconds < 1200:
+                raw_subs.append(sub_state)
+
+        # Sort: Active subagents FIRST (so active always claims its persona), then by lowest age_seconds
+        raw_subs.sort(key=lambda s: (not s["is_working"], s["age_seconds"]))
+
+        used_names: set[str] = set()
+        final_subs: list[dict[str, Any]] = []
+        active_count = 0
+
+        for sub_state in raw_subs:
+            cand = sub_state.get("persona_candidate")
+            if cand and cand not in used_names:
+                sub_state["name"] = cand
+                sub_state["is_part_timer"] = False
+                used_names.add(cand)
+            else:
+                # Part-timer contractor agent
+                part_name = generate_friendly_name(sub_state["id"], sub_state["task"], used_names)
+                sub_state["name"] = part_name
+                sub_state["is_part_timer"] = True
+                if "Part-Timer" not in sub_state["role"] and "Contractor" not in sub_state["role"]:
+                    sub_state["role"] = f"Part-Timer ({sub_state['role']})"
+
+            if sub_state["is_working"]:
+                active_count += 1
+
+            final_subs.append(sub_state)
+
+        state["subagents"] = final_subs
+        state["metrics"]["activeSubagents"] = active_count
+
+    return state
+

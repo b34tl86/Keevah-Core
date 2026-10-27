@@ -1,0 +1,137 @@
+[
+  {
+    "id": "lead",
+    "name": "Claude",
+    "title": "Lead Architect & Orchestrator",
+    "department": "executive",
+    "avatar": "\ud83d\udc51",
+    "color": "#f59e0b",
+    "shirtColor": "#3b82f6",
+    "pantsColor": "#1e293b",
+    "hairColor": "#fef08a",
+    "tag": "[LEAD]",
+    "description": "Leads architectural decomposition, planning, integration, and coordinates subagent handoffs.",
+    "skills": [
+      "writing-plans",
+      "executing-plans",
+      "dispatching-parallel-agents"
+    ],
+    "screenType": "uml_topology",
+    "deskFinish": "polished_mahogany",
+    "prop": "brass_lamp",
+    "roomName": "Executive Suite",
+    "roomFloor": "mahogany"
+  },
+  {
+    "id": "frontend",
+    "name": "Ava",
+    "title": "Frontend Designer & UI/UX Lead",
+    "department": "uiStudio",
+    "avatar": "\ud83c\udfa8",
+    "color": "#f43f5e",
+    "shirtColor": "#f43f5e",
+    "pantsColor": "#0f172a",
+    "hairColor": "#fecdd3",
+    "tag": "[DESIGN]",
+    "description": "Leads UI/UX design, visual polish, layout restructuring, typography, design systems (DESIGN.md), and accessibility (WCAG 2.2 AA).",
+    "skills": [
+      "frontend-design",
+      "impeccable",
+      "generative_ui"
+    ],
+    "screenType": "vector_canvas",
+    "deskFinish": "nordic_birch",
+    "prop": "pantone_swatches",
+    "roomName": "UI/UX Design Studio",
+    "roomFloor": "terrazzo"
+  },
+  {
+    "id": "backend",
+    "name": "Felix",
+    "title": "Backend & Telephony Core Engineer",
+    "department": "bullpen",
+    "avatar": "\u26a1",
+    "color": "#8b5cf6",
+    "shirtColor": "#8b5cf6",
+    "pantsColor": "#1e293b",
+    "hairColor": "#ddd6fe",
+    "tag": "[BACKEND]",
+    "description": "Builds high-performance APIs, database models, middleware, background workers, and service integrations.",
+    "skills": [
+      "systematic-debugging",
+      "feature-dev"
+    ],
+    "screenType": "code_editor",
+    "deskFinish": "natural_oak",
+    "prop": "dual_monitor",
+    "roomName": "Engineering Bullpen",
+    "roomFloor": "oak_parquet"
+  },
+  {
+    "id": "security",
+    "name": "Hunter",
+    "title": "Security & Penetration Auditor (SOC)",
+    "department": "socLab",
+    "avatar": "\ud83e\udd77",
+    "color": "#10b981",
+    "shirtColor": "#0f172a",
+    "pantsColor": "#020617",
+    "hairColor": "#34d399",
+    "tag": "[SECURITY]",
+    "description": "Audits OWASP Top 10 vulnerabilities, auth bypass, IDOR/BOLA multi-tenant boundaries, SQL injection, and cryptographic integrity.",
+    "skills": [
+      "security-audit",
+      "systematic-debugging",
+      "test-driven-development"
+    ],
+    "screenType": "matrix_rain",
+    "deskFinish": "carbon_fiber",
+    "prop": "threat_radar",
+    "roomName": "Cyber SOC Enclave",
+    "roomFloor": "matrix_grid"
+  },
+  {
+    "id": "qa",
+    "name": "Victor",
+    "title": "Bug & Safety QA Auditor",
+    "department": "qaLab",
+    "avatar": "\ud83e\uddea",
+    "color": "#06b6d4",
+    "shirtColor": "#06b6d4",
+    "pantsColor": "#0f172a",
+    "hairColor": "#a5f3fc",
+    "tag": "[QA]",
+    "description": "Writes rigorous automated test suites, edge case fuzzers, regression verifications, and enforces verification before completion.",
+    "skills": [
+      "test-driven-development",
+      "verification-before-completion"
+    ],
+    "screenType": "oscilloscope",
+    "deskFinish": "slate_lab",
+    "prop": "oscilloscope",
+    "roomName": "QA Verification Lab",
+    "roomFloor": "antistatic_cyan"
+  },
+  {
+    "id": "docs",
+    "name": "Archie",
+    "title": "Lead Code Chronicler & Documentation Specialist",
+    "department": "bullpen",
+    "avatar": "\ud83d\udcdc",
+    "color": "#f59e0b",
+    "shirtColor": "#f59e0b",
+    "pantsColor": "#1e293b",
+    "hairColor": "#fef08a",
+    "tag": "[DOCS]",
+    "description": "Records all code features, maintains CHANGELOG.md, README.md, technical specifications, and guards codebase memory across sessions.",
+    "skills": [
+      "writing-plans",
+      "feature-dev"
+    ],
+    "screenType": "markdown_diff",
+    "deskFinish": "walnut",
+    "prop": "docs_folio",
+    "roomName": "Archives & Library",
+    "roomFloor": "oak_parquet"
+  }
+]

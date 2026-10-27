@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1440"><title>Terminal Wayfinding</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;font-family:"Frutiger","Segoe UI","Fira Sans",system-ui,sans-serif;background:#FFFFFF;color:#111214;display:grid;grid-template-columns:232px 1fr}
+aside{background:#111214;color:#F2F2F2;padding:20px 0}
+.brand{padding:6px 22px 24px}.brand b{font-size:22px}.brand small{display:block;font-size:12px;color:#C8CBD0}
+.nav a{display:flex;align-items:center;gap:12px;padding:12px 22px;color:#E6E7EA;font-size:15px;text-decoration:none}
+.nav a .pg{width:22px;height:22px;background:#2B2E33;border-radius:3px}
+.nav a.on{background:#FFD100;color:#111214;font-weight:700}.nav a.on .pg{background:#111214}
+main{display:grid;grid-template-rows:72px 1fr;min-width:0}
+.band{background:#FFD100;display:flex;align-items:center;gap:18px;padding:0 32px}
+.band b{font-size:28px;letter-spacing:-.01em}.band .arrow{width:34px;height:34px;background:#111214;border-radius:3px}
+.band span{font-size:22px}
+.work{padding:28px 32px;display:grid;grid-template-columns:1fr 340px;gap:28px}
+h1{font-size:40px;letter-spacing:-.02em;margin-bottom:18px}
+.row{display:grid;grid-template-columns:44px 2fr 1.4fr 1fr 1fr;align-items:center;gap:16px;padding:16px 0;border-bottom:1px solid #E3E5E8;font-size:15px}
+.row.hd{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#4C535C;border-bottom:2px solid #111214;padding:10px 0}
+.pict{width:44px;height:44px;background:#111214;border-radius:4px}
+.row b{font-size:18px;display:block}.row small{color:#5B6470;font-size:13px}
+.n{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.st{font-weight:700}
+.side .sign{background:#111214;color:#fff;border-radius:6px;padding:18px 20px;margin-bottom:14px}
+.side .sign b{display:block;font-size:20px;margin-bottom:6px}.side .sign p{font-size:14px;color:#D6D8DC}
+.side .sign.warn{border-left:8px solid #C62828}
+</style></head><body>
+<aside><div class="brand"><b>Keevah</b><small>AI Receptionist</small></div>
+<nav class="nav"><a class="on" href="#"><span class="pg"></span>All organisations</a><a href="#"><span class="pg"></span>Live calls</a><a href="#"><span class="pg"></span>Call logs</a><a href="#"><span class="pg"></span>Settings</a><a href="#"><span class="pg"></span>Users</a><a href="#"><span class="pg"></span>Audit log</a><a href="#"><span class="pg"></span>System</a></nav></aside>
+<main>
+ <div class="band"><span class="arrow"></span><b>All organisations</b><span>4 organisations · 41 calls today</span></div>
+ <div class="work">
+  <section>
+   <h1>Where things stand</h1>
+   <div class="row hd"><span></span><span>Organisation</span><span>Status</span><span>Calls today</span><span>Last call</span></div>
+   <div class="row"><span class="pict"></span><span><b>Credo Novus</b><small>Sarah · Dubai · 22:14</small></span><span class="st" style="color:#5B6470">Closed · Sun 09:00</span><span class="n">18</span><span>19:51</span></div>
+   <div class="row"><span class="pict"></span><span><b>Sunrise Logistics</b><small>Maya · Dubai · 22:14</small></span><span class="st" style="color:#9A6A00">AI problem</span><span class="n">15</span><span>21:58</span></div>
+   <div class="row"><span class="pict"></span><span><b>Wayne Trading</b><small>London · 19:14</small></span><span class="st" style="color:#2E7D4F">Open</span><span class="n">8</span><span>19:02</span></div>
+   <div class="row"><span class="pict"></span><span><b>test</b><small>UTC · 18:14</small></span><span class="st" style="color:#C62828">PBX unreachable</span><span class="n">0</span><span>—</span></div>
+  </section>
+  <section class="side">
+   <div class="sign warn"><b>Sunrise Logistics</b><p>2 calls lost the AI in the last hour</p></div>
+   <div class="sign warn"><b>Credo Novus</b><p>Call summaries can't be emailed</p></div>
+   <div class="sign"><b>Next: set up the email server</b><p>Settings · Email</p></div>
+  </section>
+ </div>
+</main></body></html>

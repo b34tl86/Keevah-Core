@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1440"><title>Concourse Status Board</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;font-family:"Frutiger","Segoe UI","Fira Sans","Source Sans 3",system-ui,sans-serif;background:#F3F4F1;color:#16191D;display:grid;grid-template-columns:232px 1fr}
+aside{background:#262B33;color:#E9EBEE;padding:20px 14px;display:flex;flex-direction:column;gap:6px}
+.brand{display:flex;gap:10px;align-items:center;padding:6px 8px 22px}
+.brand b{display:block;font-size:22px;letter-spacing:-.01em}.brand small{font-size:12px;color:#B8BFC8}
+.mark{width:36px;height:36px;border-radius:8px;background:#F2A900}
+.nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:6px;color:#C9CED6;font-size:15px;text-decoration:none}
+.nav a.on{background:#323944;color:#fff;box-shadow:inset 4px 0 0 #F2A900}
+.nav .i{width:18px;height:18px;border-radius:4px;background:#4A525E}
+.grp{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#AAB2BC;padding:16px 12px 6px}
+main{display:grid;grid-template-rows:64px 44px 1fr;min-width:0}
+header{display:flex;align-items:center;gap:16px;padding:0 28px;border-bottom:1px solid #DADDD6;background:#fff}
+header h1{font-size:15px;font-weight:600}header .sp{flex:1}
+.search{width:300px;height:36px;border:1px solid #CFD3CB;border-radius:6px;background:#F7F8F5}
+.clock{font-variant-numeric:tabular-nums;font-size:15px}
+.platform{display:flex;gap:28px;align-items:center;padding:0 28px;font-size:13px;color:#4A515B;border-bottom:1px solid #DADDD6}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:middle}
+.work{display:grid;grid-template-columns:1fr 340px;gap:24px;padding:24px 28px;min-height:0}
+.title{display:flex;align-items:baseline;gap:18px;margin-bottom:16px}
+.title h2{font-size:40px;font-weight:600;letter-spacing:-.02em}
+.title span{font-size:15px;color:#5C636D}
+.board{background:#fff;border:1px solid #D7DAD3;border-radius:10px;overflow:hidden}
+.board .hd,.board .row{display:grid;grid-template-columns:2.2fr 0.8fr 1.5fr 1.7fr 0.8fr 0.9fr;align-items:center;padding:0 18px}
+.board .hd{height:40px;background:#16191D;color:#AEB5BF;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.board .row{height:72px;border-top:1px solid #E6E8E3;font-size:15px}
+.org b{display:block;font-size:17px}.org small{font-size:12px;color:#6A717B}
+.num{font-variant-numeric:tabular-nums;font-size:24px;font-weight:600}
+.status{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.strip{position:relative;height:14px;background:#ECEEEA;border-radius:3px;overflow:hidden;width:92%}
+.strip i{position:absolute;top:0;bottom:0;background:#BFE3CF}
+.strip u{position:absolute;top:-2px;width:2px;height:18px;background:#16191D;text-decoration:none}
+.side h3{font-size:22px;font-weight:600;margin-bottom:12px}
+.issue{background:#fff;border:1px solid #D7DAD3;border-left:5px solid #F2A900;border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.issue.red{border-left-color:#C9352B}.issue b{display:block;font-size:16px;margin-bottom:4px}.issue p{font-size:13px;color:#5C636D}
+</style></head><body>
+<aside>
+ <div class="brand"><span class="mark"></span><span><b>Keevah</b><small>AI Receptionist</small></span></div>
+ <nav class="nav">
+  <a class="on" href="#"><span class="i"></span>All organisations</a>
+  <a href="#"><span class="i"></span>Live calls</a>
+  <a href="#"><span class="i"></span>Call logs</a>
+  <div class="grp">Manage</div>
+  <a href="#"><span class="i"></span>Settings</a>
+  <a href="#"><span class="i"></span>Users</a>
+  <a href="#"><span class="i"></span>Audit log</a>
+  <a href="#"><span class="i"></span>System</a>
+ </nav>
+</aside>
+<main>
+ <header><h1>Keevah</h1><div class="sp"></div><div class="search"></div><div class="clock">Sat 24 Oct · 22:14 GST</div></header>
+ <div class="platform">
+  <span><i class="dot" style="background:#1F8A5B"></i>Telephony service running</span>
+  <span><i class="dot" style="background:#1F8A5B"></i>Gemini reachable</span>
+  <span><i class="dot" style="background:#C9352B"></i>Email server not set up</span>
+  <span><i class="dot" style="background:#1F8A5B"></i>1 call in progress</span>
+ </div>
+ <div class="work">
+  <section>
+   <div class="title"><h2>All organisations</h2><span>3 organisations · 41 calls today</span></div>
+   <div class="board">
+    <div class="hd"><span>Organisation</span><span>Local time</span><span>Status</span><span>Today, 00–24</span><span>Calls</span><span>Last call</span></div>
+    <div class="row"><span class="org"><b>Credo Novus</b><small>Sarah · Aoede voice · Dubai</small></span><span class="num" style="font-size:18px">22:14</span><span class="status" style="color:#5C636D">Closed · reopens Sun 09:00</span><span class="strip"><i style="left:37%;width:37%"></i><u style="left:40%"></u><u style="left:46%"></u><u style="left:61%"></u><u style="left:70%"></u></span><span class="num">18</span><span>19:51</span></div>
+    <div class="row"><span class="org"><b>Sunrise Logistics</b><small>Maya · Kore voice · Dubai</small></span><span class="num" style="font-size:18px">22:14</span><span class="status" style="color:#A66F00">AI problem · 2 calls</span><span class="strip"><i style="left:33%;width:42%"></i><u style="left:35%"></u><u style="left:52%"></u><u style="left:66%"></u></span><span class="num">15</span><span>21:58</span></div>
+    <div class="row"><span class="org"><b>Wayne Trading</b><small>Leda voice · London</small></span><span class="num" style="font-size:18px">19:14</span><span class="status" style="color:#1F8A5B">Open · until 20:00</span><span class="strip"><i style="left:37%;width:46%"></i><u style="left:44%"></u><u style="left:58%"></u><u style="left:79%"></u></span><span class="num">8</span><span>19:02</span></div>
+    <div class="row"><span class="org"><b>test</b><small>Aoede voice · UTC</small></span><span class="num" style="font-size:18px">18:14</span><span class="status" style="color:#C9352B">PBX unreachable</span><span class="strip"><i style="left:0;width:100%;background:#E3ECE6"></i></span><span class="num">0</span><span>—</span></div>
+   </div>
+  </section>
+  <section class="side">
+   <h3>Needs attention</h3>
+   <div class="issue"><b>Sunrise Logistics</b><p>2 calls lost the AI mid-call in the last hour</p></div>
+   <div class="issue red"><b>Credo Novus</b><p>4 call summaries couldn't be emailed: no email server</p></div>
+   <div class="issue red"><b>test</b><p>PBX login failed at 18:02</p></div>
+  </section>
+ </div>
+</main>
+</body></html>
