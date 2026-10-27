@@ -33,6 +33,7 @@ from backend.services.membership_backfill import (
 )
 from tests.conftest import (
     _hash,
+    add_membership,
     authenticate,
     code_in,
     csrf_headers,
@@ -462,3 +463,16 @@ def test_an_account_the_insert_skips_is_reported_and_logged(caplog):
 
 def test_nothing_skipped_is_reported_as_nothing(db, old_shape):
     assert backfill(db).skipped == ()
+
+
+def test_v2_wants_the_membership_in_the_accounts_own_organisation(db, old_shape):
+    """A membership elsewhere doesn't hold the switch-off of the organisation the account names: that stays on the
+    login."""
+    backfill(db)
+    db.delete(db.get(SystemSetting, FLAG_V2))  # v1 done, v2 still to run (as the release before this one left it)
+    stray = old_user(db, "stray@harbourline.test", UserRole.viewer, old_shape.harbourline, is_active=False)
+    add_membership(db, stray, old_shape.bluebay, MemberRole.staff)  # a membership, but not in Harbourline
+    db.commit()
+    backfill(db)
+    db.expire_all()
+    assert db.get(User, stray.id).is_active is False
