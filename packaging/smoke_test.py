@@ -6,9 +6,13 @@ Runs the packaged app as a person would, without questions: a temporary data fol
 macOS's "Application Support"), no browser, and a first run that reads a test admin from the environment with an
 empty Gemini key. Then it checks that:
 - `keevah --version` and the System page report the version in pyproject.toml;
-- the dashboard answers, and the test admin can sign in through the API;
+- the dashboard answers, and the test admin can sign in through the API, with no cookie marked Secure (a package
+  serves plain http on 127.0.0.1);
+- with --telephony the telephony service answers its health check; without it (as on macOS and Windows) the System
+  page reports telephony and the transfer announcements folder as not set up, not as faults;
 - a second copy on the same port refuses with the plain port message;
-- keevah.env is owner-only (macOS, Linux) and the admin's password is in no file;
+- keevah.env, the data folder and everything in it are owner-only (macOS, Linux), and the admin's password is in no
+  file;
 - nothing was written into the bundle;
 - SIGINT (Ctrl+Break on Windows) stops the launcher and every service it started;
 - a launcher that is killed outright takes its services with it;
@@ -75,13 +79,27 @@ def files_in(folder: Path) -> set[str]:
     return {str(path.relative_to(folder)) for path in folder.rglob("*")}
 
 
+def open_to_others(folder: Path) -> list[str]:
+    """What in the folder its owner's group or others may read, write or enter (POSIX)."""
+    found = []
+    for path in folder.rglob("*"):
+        try:
+            if path.stat().st_mode & 0o077:
+                found.append(str(path.relative_to(folder)))
+        except FileNotFoundError:  # Keevah is running: SQLite's -wal and -shm come and go
+            pass
+    return sorted(found)
+
+
 class Http:
-    """Just enough of a browser: cookies by hand, since the app marks them Secure in production (it runs on
-    127.0.0.1, which browsers treat as secure), and never through a proxy."""
+    """Just enough of a browser: cookies kept by hand, every Set-Cookie recorded, and never through a proxy. A
+    package's first run writes COOKIE_SECURE=false into keevah.env, since it serves plain http on 127.0.0.1, where
+    Safari may drop a Secure cookie; so no cookie may be marked Secure."""
 
     def __init__(self, port: int):
         self.base = f"http://127.0.0.1:{port}"
         self.cookies: dict[str, str] = {}
+        self.set_cookies: list[http.cookies.Morsel] = []
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
@@ -104,6 +122,7 @@ class Http:
             jar.load(header)
             for name, morsel in jar.items():
                 self.cookies[name] = morsel.value
+                self.set_cookies.append(morsel)
         return status, content
 
 
@@ -222,6 +241,9 @@ def main() -> int:
         check(status == 200 and b'id="root"' in page, f"the dashboard answers (HTTP {status})")
         status, body = client.request("POST", "/auth/login", {"email": env["KEEVAH_ADMIN_EMAIL"], "password": password})
         check(status == 200 and json.loads(body).get("status") == "signed_in", f"the test admin signs in (HTTP {status})")
+        secure = sorted(morsel.key for morsel in client.set_cookies if morsel["secure"])
+        check(bool(client.set_cookies) and not secure,
+              "signing in sets cookies, none marked Secure" + (f": {secure}" if secure else ""))
         status, body = client.request("GET", "/api/system/status")
         system = json.loads(body) if status == 200 else {}
         check(system.get("version") == expected, f"the System page reports version {system.get('version')}")
@@ -235,6 +257,12 @@ def main() -> int:
                     break
                 time.sleep(1)
             check(telephony["status"] == "ok", f"the telephony service answers its health check ({telephony['detail']})")
+        else:  # macOS and Windows: telephony is off on purpose, a known state rather than an outage
+            checks = {c["name"]: c for c in system.get("checks", [])}
+            for name in ("telephony", "whisper_dir"):
+                found = checks.get(name, {})
+                check(found.get("status") == "not_configured",
+                      f"{name} is reported as not set up, not as a fault ({found.get('status')}: {found.get('detail')})")
 
         second = subprocess.run([executable, "--data-dir", data, "--port", str(port), "--no-browser", "--no-input"],
                                 env=env, capture_output=True, text=True, timeout=120)
@@ -246,6 +274,9 @@ def main() -> int:
         if not WINDOWS:
             check(env_file.stat().st_mode & 0o777 == 0o600, "keevah.env is owner-only (600)")
             check(data.stat().st_mode & 0o777 == 0o700, "the data folder is owner-only (700)")
+            # umask 077: the database, its -wal and -shm, the lock and the logs, not just the files Keevah sets itself
+            shared = open_to_others(data)
+            check(not shared, "everything in the data folder is owner-only" + (f": {shared}" if shared else ""))
         holding = [p.name for p in data.rglob("*") if p.is_file() and password.encode() in readable(p)]
         check(not holding, f"the admin's password is in no file in the data folder {holding or ''}".strip())
 
