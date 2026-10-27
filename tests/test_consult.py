@@ -759,8 +759,8 @@ async def test_the_colleagues_six_seconds_start_when_their_audio_connects(failur
 
 @pytest.mark.parametrize("refuses", [True, False], ids=["originate-refused", "answered-but-never-consulted"])
 async def test_old_dialplan_originate_failure_is_no_answer(refuses):
-    """An Asterisk without [keevah-consult] refuses the Originate: no answer, and nobody is put through. (One that
-    rang the colleague anyway would never reach /consult: no answer as well.)"""
+    """An Originate Asterisk refuses is no answer, and nobody is put through. An Asterisk without [keevah-consult]
+    usually rings and answers anyway, but the leg never reaches /consult: no answer as well."""
     ami = FakeAmi(fail={"Originate"} if refuses else ())
     ami.port = await ami.start()
     try:

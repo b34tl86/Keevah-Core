@@ -64,8 +64,10 @@ exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
 ;                    closing the connection when it's done must not end the dialplan here.
 ;   /consult-result  sets KEEVAH_CONSULT_RESULT: "accept" only for a yes while the caller is still waiting.
 ; Anything else (a no, no person, a timeout, a telephony service that can't be reached) hangs the colleague's
-; leg up: the caller is never put through without a yes. An Asterisk without this context refuses the
-; Originate, which counts as no answer.
+; leg up: the caller is never put through without a yes. Without this context, the colleague's phone still
+; rings, but once answered the leg is dropped (or goes to the default context): they hear silence. The
+; telephony service counts it as no answer, offers the caller a message, and logs a warning naming
+; [keevah-consult]. Nobody is put through.
 ; -------------------------------------------------------------------------------------------
 [keevah-consult]
 exten => s,1,NoOp(Warm transfer: asking before putting ${AI_CALLER_CHANNEL} through)

@@ -1722,6 +1722,33 @@ def test_instruction_unchanged():
     assert digest("Be warm.", "Acme Corp", {}) == "65d9f2118cf717a9bae9aec01aec00b2e5bba3c3ba89d6859710bf0e667a9962"
 
 
+class OldDialplan(FakeTransferer):
+    """An Asterisk without [keevah-consult]: the colleague's phone rings and is answered, but their leg never reaches
+    AGI /consult (Asterisk drops it, or sends it to the default context)."""
+
+    async def start_consult(self, caller_channel, trunk, extension, consult_id, label, *, ring_timeout=None):
+        self.consult_calls.append((caller_channel, trunk, extension, consult_id, label))
+        return True
+
+
+async def test_an_answered_leg_that_never_reaches_the_consult_warns_once_per_call_with_the_likely_cause(caplog):
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=OldDialplan())
+    with_options(session)  # billing and support, both warm
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes)
+    bridge.tool("request_warm_transfer", department="support")
+    await until(lambda: len(bridge.notes) == 2)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert [a["outcome"] for a in payload["transfer_attempts"]] == ["no_answer", "no_answer"]  # the caller: a message
+    warnings = [r.getMessage() for r in caplog.records
+                if r.name == "telephony.call_session" and r.levelno == logging.WARNING and "consult" in r.getMessage()]
+    assert len(warnings) == 1, warnings
+    assert "1001 answered" in warnings[0] and "[keevah-consult]" in warnings[0] and "dialplan reload" in warnings[0]
+
+
 async def test_failed_cold_transfer_keeps_the_calls_own_ending():
     """The rollback restores what the call's ending was, or what it became meanwhile, instead of clearing it."""
     bridge = FakeBridge()

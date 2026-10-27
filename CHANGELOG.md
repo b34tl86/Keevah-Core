@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **Upgrade step: warm transfers need the new `[keevah-consult]` dialplan context.** Copy it from `asterisk/extensions.conf.example` into `extensions.conf` and run `asterisk -rx "dialplan reload"`. Until then every warm transfer counts as no answer and the receptionist offers to take a message; nobody is put through. Today's whisper-style warm transfer is gone.
+- **Upgrade step: warm transfers need the new `[keevah-consult]` dialplan context.** Copy it from `asterisk/extensions.conf.example` into `extensions.conf` and run `asterisk -rx "dialplan reload"`. Until then colleagues' phones may still ring and go silent when answered, every warm transfer counts as no answer, and the receptionist offers the caller a message; nobody is put through. The telephony log warns once per call, naming `[keevah-consult]`. Today's whisper-style warm transfer is gone.
 - **`[ai-transfer]` update (optional).** It now dials with no time limit when the department is Cold (channel variable `AI_TRANSFER_COLD=1`) and for 30 seconds otherwise. With the old context, cold transfers still ring, for 30 seconds only.
 
 ### Removed
