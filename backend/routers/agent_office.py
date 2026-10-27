@@ -18,16 +18,18 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse
 
 from backend.config import settings
 from backend.dependencies import SUPER_ADMIN_ONLY, require_role
+from backend.middleware.rate_limit import limiter
 
 
 def hidden_in_production() -> None:
@@ -64,6 +66,13 @@ MAIN_LOG_TAIL_BYTES = 262144  # 256 KB
 RECENT_EVENTS = 15  # the page shows the last 15
 SUBAGENT_LOGS = 20
 GIT_TIMEOUT_SECONDS = 3
+LIVE_LIMIT = "60/minute"  # per address: the page polls every 2.5 s (24 a minute), so two tabs fit
+LIVE_CACHE_SECONDS = 2.0  # under the page's 2.5 s poll: git and the logs are read at most once per window
+
+_clock = time.monotonic
+_live_lock = threading.Lock()
+_live_cache: dict[str, Any] = {}  # "at": when it was worked out, "state": the feed
+_page_cache: dict[Path, tuple[int, str]] = {}  # page file -> (modification time in ns, its text)
 
 _UNSAFE_CHARS = re.compile(r"[\x00-\x1f\x7f<>]")
 _LONG_RUN = re.compile(r"[A-Za-z0-9_-]{20,}")
@@ -393,8 +402,21 @@ def get_visualizer_ui() -> HTMLResponse:
     ]
     for p in candidates:
         if p.is_file():
-            return HTMLResponse(content=p.read_text(encoding="utf-8"))
+            try:
+                return HTMLResponse(content=_read_page(p))
+            except OSError:  # removed or unreadable since: try the next one
+                continue
     return HTMLResponse("<h1>Visualizer interface not found</h1>", status_code=404)
+
+
+def _read_page(path: Path) -> str:
+    """The page's text: read once, then again only when the file's modification time changes."""
+    mtime = path.stat().st_mtime_ns
+    cached = _page_cache.get(path)
+    if cached is None or cached[0] != mtime:
+        cached = (mtime, path.read_text(encoding="utf-8"))
+        _page_cache[path] = cached
+    return cached[1]
 
 
 @router.get("/assets/{asset_name}")
@@ -459,10 +481,20 @@ def build_live_state() -> dict[str, Any]:
     return state
 
 
+def _cached_live_state() -> dict[str, Any]:
+    """build_live_state at most once per LIVE_CACHE_SECONDS, whoever asks: requests in between share it."""
+    with _live_lock:
+        now = _clock()
+        if "state" not in _live_cache or now - _live_cache["at"] >= LIVE_CACHE_SECONDS:
+            _live_cache.update(at=now, state=build_live_state())
+        return _live_cache["state"]
+
+
 @router.get("/live")
-def get_live_state() -> dict[str, Any]:
+@limiter.limit(LIVE_LIMIT)
+def get_live_state(request: Request) -> dict[str, Any]:  # the rate limiter reads `request`
     """Return real-time Claude Code sessions, active subagents, and recent tool executions.
 
     Same-origin only: no CORS headers, so no other website can read it from a viewer's browser.
     """
-    return build_live_state()
+    return _cached_live_state()
