@@ -6,9 +6,11 @@
 2. Once the colleague answers, the dialplan asks AGI /consult for the leg's AudioSocket UUID
    (TelephonyService.consult_started) and connects the colleague's audio here.
 3. ConsultSession runs a short Gemini Live conversation on it. It waits for a person to speak, says who is calling and
-   why, asks whether they'll take the call, and ends with report_decision. Music, a menu, a queue or a voicemail
-   greeting is told nothing. The colleague's words are not stored, and nothing they say becomes a number, an address or
-   a command: the leg's one tool reports three yes/no answers.
+   why, asks whether they'll take the call, and ends with report_decision. Keeva's first words wait until the
+   colleague's whole first turn has been checked for a recording, so music, a menu, a queue or a voicemail greeting
+   is meant to hear nothing (the model's judgement and an English phrase list; not a guarantee). The colleague's words
+   are not stored, and nothing they say becomes a number, an address or a command: the leg's one tool reports three
+   yes/no answers.
 4. When the leg's audio ends, the dialplan asks AGI /consult-result (ConsultContext.finish): "accept" only for a yes
    while the caller is still waiting, and Bridge() then takes the caller to the colleague. Anything else hangs the
    colleague's leg up.
@@ -42,6 +44,7 @@ from telephony.audiosocket import (
 )
 from telephony.gemini_audio_bridge import (
     INTERRUPTED,
+    REPLY_DONE,
     Connector,
     GeminiLiveBridge,
     ToolCall,
@@ -67,14 +70,15 @@ CONNECT_TRIES = 2  # the leg's Live session: a busy Gemini is tried once more (s
 # "after the tone" is still caught).
 _UNMISTAKABLE = (r"after the (tone|beep)|your call is important"
                  r"|\bpress (\d|zero|one|two|three|four|five|six|seven|eight|nine|star|hash|pound)\b")
-# Before anyone has spoken: all of them.
+# The colleague's whole first turn (their greeting, up to Keeva's first complete reply): all of them. Gemini transcribes
+# the line a few words at a time, so a voicemail's "Hi," arrives on its own long before its "leave a message".
 RECORDING = re.compile(
     _UNMISTAKABLE + r"|leave (a|your|me a) (short |brief )?message|record your message|take your call|voice ?mail"
     r"|mail ?box|in the queue|caller number|all (of )?our (agents|lines|operators|staff|team)",
     re.IGNORECASE,
 )
-# Once a person has spoken, only the unmistakable ones: a colleague may say "send them to my voicemail" or "I can't take
-# your call", and that's a no for the model to hear and answer politely.
+# Once Keeva has spoken to them, only the unmistakable ones: a colleague may say "send them to my voicemail" or "I can't
+# take your call", and that's a no for the model to hear and answer politely.
 RECORDING_AFTER_A_PERSON = re.compile(_UNMISTAKABLE, re.IGNORECASE)
 _ANNOTATION = re.compile(r"\[[^\]]*\]|\([^)]*\)|<[^>]*>")  # "[music]", "(noise)", "<noise>": not words anyone said
 
@@ -222,18 +226,21 @@ def make_consult_bridge(connect: Connector, default_model: str, consult: Consult
         connect, settings.get("live_model") or default_model,
         build_consult_instruction(settings.get("tenant_name") or "", settings.get("receptionist_name"),
                                   consult.summary, consult.ask_notes),
-        consult_tools(), voice=settings.get("ai_voice") or DEFAULT_VOICE,
+        consult_tools(), voice=settings.get("ai_voice") or DEFAULT_VOICE, mark_reply_ends=True,
     )
 
 
 class ConsultSession:
     """The colleague's leg: AudioSocket audio <-> a short Gemini Live conversation, ending in a ConsultResult.
 
-    Keeva waits for a person: her audio is held back until the colleague's words are heard (Gemini's transcription of
-    the line), and dropped if they sound like a recording. No person within consult_first_speech, or a recording, is
-    no answer. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no answer if nobody
-    spoke). Both clocks count from the moment the colleague's audio connects. Not starting at all (a busy Gemini gets
-    one more try) is declined. The result is settled before the leg's audio ends, because the dialplan asks
+    Keeva waits for a person. Her audio is held back through the colleague's whole first turn: until words have been
+    heard (Gemini's transcription of the line), her reply to them is complete, and the line has had no new words for
+    consult_settle. Everything heard by then is checked against the full recording list (RECORDING), and only then
+    does she speak; after that, only the unmistakable phrases end the leg. A recording is no answer, and her held audio
+    is dropped. So is a reply Gemini cuts short because the line kept talking. No person within consult_first_speech
+    is no answer. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no answer if
+    nobody spoke). Both clocks count from the moment the colleague's audio connects. Not starting at all (a busy Gemini
+    gets one more try) is declined. The result is settled before the leg's audio ends, because the dialplan asks
     /consult-result the moment it does."""
 
     def __init__(self, consult: ConsultContext, bridge, reader: asyncio.StreamReader, writer, *,
@@ -243,9 +250,11 @@ class ConsultSession:
         self.reader = reader
         self.writer = writer
         self.timing = timing
-        self._outbuf = bytearray()  # Keeva's audio for the colleague, once a person has been heard
-        self._held = bytearray()  # Keeva's audio from before that: sent only if a person is heard
-        self._person = False
+        self._outbuf = bytearray()  # Keeva's audio for the colleague, once their first turn has been checked
+        self._held = bytearray()  # Keeva's audio from before that: sent only if it wasn't a recording
+        self._person = False  # words heard on the line
+        self._spoke = False  # their first turn was checked and Keeva's reply to it went out: she has asked
+        self._reply_done = False  # every chunk of Keeva's latest reply has arrived (bridge REPLY_DONE)
         self._recording = False
         self._last_model_audio = 0.0
         self._out_levels: deque[tuple[float, int]] = deque()
@@ -355,24 +364,38 @@ class ConsultSession:
             return ConsultResult(NO_ANSWER)
         if args.get("accept") is not True:
             return ConsultResult(DECLINED)
+        if not self._spoke:  # Keeva's words were still held back: nobody has been told who's calling, or asked
+            log.warning("Call %s: a yes was reported before the colleague was asked; counted as declined",
+                        self.consult.call_uuid)
+            return ConsultResult(DECLINED)
         return ConsultResult(ACCEPTED, wants_notes=self.consult.ask_notes and args.get("wants_notes") is True)
 
     def _undecided(self) -> ConsultResult:
         return ConsultResult(DECLINED if self._person else NO_ANSWER)
 
     def _listen(self) -> None:
-        """What the colleague's line has said so far: a recording ends the leg; a person's words let Keeva speak."""
+        """What the colleague's line has said so far: a recording ends the leg. Words are a person's only once their
+        whole first turn has passed the full list; then Keeva's held reply goes out (see the class docstring)."""
         if self._recording:
             return
         heard = " ".join(t["text"] for t in self.bridge.transcripts if t["speaker"] == "caller")
-        if (RECORDING_AFTER_A_PERSON if self._person else RECORDING).search(heard):
+        if (RECORDING_AFTER_A_PERSON if self._spoke else RECORDING).search(heard):
             self._recording = True
             self._outbuf.clear()
             self._held.clear()
-        elif not self._person and re.search(r"\w", _ANNOTATION.sub(" ", heard)):
+            return
+        if not self._person and re.search(r"\w", _ANNOTATION.sub(" ", heard)):
             self._person = self.consult.person_heard = True
+        if self._person and not self._spoke and self._reply_done and self._held and self._line_settled():
+            self._spoke = True
             self._outbuf.extend(self._held)
             self._held.clear()
+
+    def _line_settled(self) -> bool:
+        """No new words from the colleague's line for consult_settle: their turn is over, and its transcript (which can
+        trail Keeva's reply) is all in."""
+        heard_at = getattr(self.bridge, "caller_heard_at", 0.0) or 0.0
+        return time.monotonic() - heard_at >= self.timing.consult_settle
 
     async def _next_decision(self) -> ToolCall | None:
         while True:
@@ -408,13 +431,20 @@ class ConsultSession:
             item = await self.bridge.recv_audio()
             if item is None:
                 return
-            if item is INTERRUPTED:
+            if item is INTERRUPTED:  # the line talked over her: a reply cut short, still held or not, is never sent
                 self._outbuf.clear()
+                self._held.clear()
+                self._reply_done = False
+                continue
+            if item is REPLY_DONE:
+                self._reply_done = True
+                self._listen()
                 continue
             self._listen()  # transcription of the line usually arrives first; check it before this audio goes out
             if self._recording:
                 continue
-            (self._outbuf if self._person else self._held).extend(resampler.convert(item))
+            self._reply_done = False
+            (self._outbuf if self._spoke else self._held).extend(resampler.convert(item))
             self._last_model_audio = time.monotonic()
 
     async def _pace_outbound(self) -> None:
