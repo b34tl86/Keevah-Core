@@ -21,7 +21,7 @@ import { ByDepartment } from "./ByDepartment";
 import { ByOrganisation } from "./ByOrganisation";
 import { CallOutcomes } from "./CallOutcomes";
 import { CallsChart } from "./CallsChart";
-import { DateRangePicker } from "./DateRangePicker";
+import { DateRangePicker, HEADER_CONTROL } from "./DateRangePicker";
 import { HeadlineNumbers } from "./HeadlineNumbers";
 import { LiveCalls } from "./LiveCalls";
 import { MessagesToReturn } from "./MessagesToReturn";
@@ -172,10 +172,11 @@ export function DashboardPage() {
         }
         back={isSuper && !group ? { to: `/${search}`, label: "Group dashboard" } : undefined}
         actions={
+          // Phones: two rows, the quick dates, then the calendar beside this page's action.
           <>
             <DateRangePicker value={period} onChange={setPeriod} />
             {group ? (
-              <Button variant="outline" asChild>
+              <Button variant="outline" asChild className={HEADER_CONTROL}>
                 <Link to="/settings/organisations">
                   <PlusIcon data-icon="inline-start" aria-hidden="true" />
                   New organisation
@@ -183,7 +184,7 @@ export function DashboardPage() {
               </Button>
             ) : (
               user.role !== "viewer" && (
-                <Button variant="outline" asChild>
+                <Button variant="outline" asChild className={HEADER_CONTROL}>
                   <Link to={settingsLink}>
                     <SlidersHorizontalIcon data-icon="inline-start" aria-hidden="true" />
                     Settings

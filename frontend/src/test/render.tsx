@@ -54,6 +54,7 @@ export function makeCallLogDetail(overrides: Partial<CallLogDetail> = {}): CallL
     action_items: ["Call Alice back before 5pm"],
     callback_number: "+971501234567",
     voicemail_message: null,
+    receptionist_name: "Sarah",
     transcripts: [
       { speaker: "ai", text: "Good morning, Acme Corp, how can I help?", timestamp_ms: 0 },
       { speaker: "caller", text: "Hi, I have a question about my invoice.", timestamp_ms: 3500 },

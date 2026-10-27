@@ -210,6 +210,19 @@ describe("DashboardPage: the group", () => {
     expect(screen.queryByRole("region", { name: "Recent calls" })).not.toBeInTheDocument();
   });
 
+  it("on phones the header's controls are two rows of full-size tap targets", async () => {
+    withApi();
+    renderRoutes(routes, { path: "/", me: superMe });
+    await screen.findByRole("table", { name: "By organisation" });
+    // Row one: the quick dates across the width. Row two: the calendar and the page's action, side by side.
+    const quick = screen.getByRole("group", { name: "Quick dates" });
+    expect(quick).toHaveClass("basis-full");
+    for (const button of within(quick).getAllByRole("button")) expect(button).toHaveClass("min-h-11", "flex-1");
+    for (const control of [screen.getByRole("button", { name: "Choose dates" }), screen.getByRole("link", { name: "New organisation" })]) {
+      expect(control).toHaveClass("h-11", "flex-1");
+    }
+  });
+
   it("puts server status at the bottom, after the numbers and the table", async () => {
     withApi({ data: makeData([row()], { server_status_visible: true }) });
     renderRoutes(routes, { path: "/", me: superMe });
@@ -461,6 +474,33 @@ describe("DashboardPage: one organisation", () => {
     expect(screen.getByText("No calls in progress.")).toBeInTheDocument();
   });
 
+  it("live calls name the reason in the dashboard's words and group the caller's number", async () => {
+    stream([{ call_uuid: "u1", tenant_id: 7, caller_id: "+971505550101", intent: "billing_inquiry", status: "in_progress" }]);
+    withApi({ items: [] });
+    const { user } = renderRoutes(routes, { path: "/" });
+    const live = screen.getByRole("region", { name: /Live calls/ });
+    const caller = await within(live).findByText("+971 50 555 0101");
+    expect(within(live).getByText("Billing question")).toBeInTheDocument();
+    expect(live).not.toHaveTextContent("Billing inquiry");
+
+    await user.click(caller);
+    const dialog = await screen.findByRole("dialog", { name: "+971 50 555 0101" });
+    expect(within(dialog).getByText("Reason for calling").nextElementSibling).toHaveTextContent(/^Billing question$/);
+    expect(within(dialog).getByText("Caller number").nextElementSibling).toHaveTextContent(/^\+971 50 555 0101$/);
+  });
+
+  it("recent calls give the reason in the dashboard's words and the number grouped", async () => {
+    withApi({
+      items: [
+        makeCallLog({ id: 9, caller_name: null, caller_company: null, caller_id: "+971505550101", intent_detected: "billing_inquiry" }),
+      ],
+    });
+    renderRoutes(routes, { path: "/" });
+    const recent = await screen.findByRole("region", { name: /Recent calls/ });
+    expect(await within(recent).findByRole("link", { name: "+971 50 555 0101" })).toBeInTheDocument();
+    expect(within(recent).getByText("Billing question")).toBeInTheDocument();
+  });
+
   it("gracefully transitions ending calls to a summarizing state", async () => {
     const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", caller_id: "+15550100", status: "in_progress" }]);
     withApi({ items: [] });
@@ -506,7 +546,7 @@ describe("DashboardPage: one organisation", () => {
     expect(await within(calls).findByText("Alice Wong")).toBeInTheDocument();
     live.end("u2");
     expect(within(calls).queryByText("Bob Builder")).not.toBeInTheDocument();
-    expect(within(calls).queryByText("Summarizing…")).not.toBeInTheDocument();
+    expect(within(calls).queryByText("Summarising…")).not.toBeInTheDocument();
   });
 
   it("puts how calls ended before recent calls, so phones reach it before the long list", async () => {
@@ -562,9 +602,9 @@ describe("DashboardPage: one organisation", () => {
     expect(first).toHaveTextContent("Invoice 4471 was charged twice.");
     expect(first).not.toHaveTextContent("Please call before Tuesday");
     expect(within(first!).getByRole("link", { name: "Call +971 50 412 8890" })).toHaveAttribute("href", "tel:+971504128890");
-    // No name: the number stands in, and it is the number to ring back.
-    expect(within(second!).getByRole("link", { name: "+97143382017" })).toHaveAttribute("href", "/call-logs/12");
-    expect(within(second!).getByRole("link", { name: "Call +97143382017" })).toHaveAttribute("href", "tel:+97143382017");
+    // No name: the number stands in, grouped, and it is the number to ring back.
+    expect(within(second!).getByRole("link", { name: "+971 4 338 2017" })).toHaveAttribute("href", "/call-logs/12");
+    expect(within(second!).getByRole("link", { name: "Call +971 4 338 2017" })).toHaveAttribute("href", "tel:+97143382017");
 
     expect(within(section).getByText("4 waiting")).toBeInTheDocument();
     expect(section).toHaveTextContent("2 more waiting");
@@ -581,7 +621,7 @@ describe("DashboardPage: one organisation", () => {
     expect(messages.returned).toEqual([11]);
     expect(messages.asked.length).toBeGreaterThan(asked);
     expect(within(section).getByText("3 waiting")).toBeInTheDocument();
-    expect(within(section).getByRole("link", { name: "+97143382017" })).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "+971 4 338 2017" })).toBeInTheDocument();
   });
 
   it("marking a message returned keeps focus in the list", async () => {

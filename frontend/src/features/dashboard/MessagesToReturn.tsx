@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { callLogKeys, markReturned } from "@/features/call-logs/api";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn, parseUtc } from "@/lib/format";
+import { dialable, formatPhone } from "@/lib/phone";
 import { dashboardKeys, messagesQuery, type Message } from "./api";
 import { count } from "./figures";
 import { SectionHead } from "./SectionHead";
@@ -16,7 +17,7 @@ import { SectionHead } from "./SectionHead";
 /** How many messages are listed; the rest are counted. */
 const SHOWN = 5;
 
-const who = (m: Message) => m.caller_name || m.caller_id;
+const who = (m: Message) => m.caller_name || formatPhone(m.caller_id);
 
 /** "today 14:27", or "Sat 24 Oct 16:40" for an earlier day, on `zone`'s clock. */
 function whenIn(zone: string, startedAt: string, now: number): string {
@@ -24,16 +25,6 @@ function whenIn(zone: string, startedAt: string, now: number): string {
   if (!at) return "";
   const day = dayLineIn(zone, at);
   return `${day === dayLineIn(zone, now) ? "today" : day} ${clockIn(zone, at).time}`;
-}
-
-/**
- * The number to ring back as a `tel:` address ("+971 50 412 8890" -> "+971504128890"); null unless the whole
- * text is one number (digits, spaces, hyphens, brackets, a leading +). Anything else is shown as written.
- */
-function dialable(number: string): string | null {
-  if (!/^\+?[\d\s()-]+$/.test(number.trim())) return null;
-  const digits = number.replace(/\D/g, "");
-  return digits.length >= 3 ? `${number.trim().startsWith("+") ? "+" : ""}${digits}` : null;
 }
 
 /**
@@ -143,9 +134,9 @@ export function MessagesToReturn({ scope, zone, canMark }: {
                       <div className="flex flex-wrap items-center gap-2">
                         {tel ? (
                           <Button variant="outline" asChild>
-                            <a href={`tel:${tel}`} aria-label={`Call ${number}`} className="tabular-nums">
+                            <a href={`tel:${tel}`} aria-label={`Call ${formatPhone(number)}`} className="tabular-nums">
                               <PhoneIcon data-icon="inline-start" aria-hidden="true" />
-                              {number}
+                              {formatPhone(number)}
                             </a>
                           </Button>
                         ) : (

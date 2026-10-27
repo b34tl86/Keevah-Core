@@ -4,7 +4,7 @@ A call belongs to the month of its organisation's local date. Minutes are each c
 minute. Test calls are never tallied.
 """
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -47,13 +47,22 @@ def recent_months(today: date, months: int) -> list[str]:
 
 
 def monthly(db: Session, tenant_id: int, months: int = 12, today: date | None = None) -> list[MonthUsage]:
-    """The last `months` months, newest first and including this one; months without calls show 0."""
+    """Newest first, including this month, back to the earlier of the organisation's creation month (in its own
+    time zone) and its earliest month with calls, but never more than `months`; months without calls show 0."""
     months = max(1, min(months, MAX_MONTHS))
+    tenant = db.get(Tenant, tenant_id)
+    tz = local_time.zone(tenant.time_zone if tenant else "UTC")
     if today is None:
-        tenant = db.get(Tenant, tenant_id)
-        today = local_time.today(local_time.zone(tenant.time_zone if tenant else "UTC"))
-    wanted = recent_months(today, months)
+        today = local_time.today(tz)
     month = _month_of(CallTally.local_date)
+    earliest = db.scalar(select(func.min(month)).where(CallTally.tenant_id == tenant_id))
+    if tenant is not None and tenant.created_at is not None:
+        created = tenant.created_at.replace(tzinfo=UTC).astimezone(tz)
+        start = f"{created.year:04d}-{created.month:02d}"
+        earliest = min(earliest, start) if earliest else start
+    wanted = recent_months(today, months)
+    if earliest:
+        wanted = [m for m in wanted if m >= earliest] or wanted[:1]
     found = {m: (c, n) for m, c, n in db.execute(
         select(month, func.sum(CallTally.calls), func.sum(CallTally.rounded_minutes))
         .where(CallTally.tenant_id == tenant_id, month.in_(wanted)).group_by(month))}

@@ -333,6 +333,14 @@ describe("Danger zone: Remove organisation", () => {
 const CLEARED = { erased: { calls: 1204, questions: 3, usage_hours: 48, test_calls: 1, dead_letters: 0 } };
 
 describe("Danger zone: the confirm dialog", () => {
+  it("a name ending in s takes only an apostrophe", async () => {
+    mockOrganisations([makeTenant({ name: "Inkas Armored Vehicles" })]);
+    const { user } = renderEditView();
+    const zone = await dangerZone();
+    await user.click(within(zone).getByRole("button", { name: "Clear history…" }));
+    expect(await screen.findByRole("alertdialog", { name: "Clear Inkas Armored Vehicles' history?" })).toBeInTheDocument();
+  });
+
   it("starts on Cancel and keeps the danger button off until the exact name is typed", async () => {
     mockOrganisations([makeTenant()]);
     const { user } = renderEditView();

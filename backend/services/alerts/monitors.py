@@ -24,6 +24,7 @@ from backend.services import ai_models, system_status, test_calls
 from backend.services.alerts.engine import REMIND_AT, AlertEngine, Observation
 from backend.services.ami_service import AmiClient, AmiError
 from backend.services.scheduler import Job
+from backend.services.wording import possessive
 
 log = logging.getLogger(__name__)
 
@@ -185,7 +186,7 @@ async def line_observations(lines: list[Line], ami_factory: Callable[[], AmiClie
         elif good := [s for s in mine if s.lower() in REGISTRATION_OK]:
             results.append(_line(line, True, f"Trunk {line.trunk} is {good[0]}"))
         else:
-            results.append(_line(line, False, f"Trunk {line.trunk}'s registration is {mine[0]}"))
+            results.append(_line(line, False, f"Trunk {possessive(line.trunk)} registration is {mine[0]}"))
 
     async def worker() -> None:
         client = ami_factory()

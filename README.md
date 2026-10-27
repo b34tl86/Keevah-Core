@@ -519,7 +519,7 @@ Rules: one test at a time per organisation, at most 5 an hour, the ring time is 
 
 ### The AI notice
 
-Every call opens with a short recorded notice: "Hello, you're through to Sarah, Acme's AI assistant. This call is transcribed." (without the name when no receptionist name is set). It can't be switched off. Admins can reword it in Reception settings → AI receptionist (one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, it must say AI and say the call is transcribed or recorded), listen to it, and reset it.
+Every call opens with a short recorded notice: "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed." (without the name when no receptionist name is set). It can't be switched off. Admins can reword it in Reception settings → AI receptionist (one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, it must say AI and say the call is transcribed or recorded), listen to it, and reset it.
 
 The backend records it in the organisation's voice into `AI_NOTICE_DIR` (default `data/ai-notice`; a relative path is from the Keevah folder, so the backend and the telephony service see the same folder wherever each is started). The telephony service plays it as the first audio of each call while the live model connects, and the caller talking can't cut it short. Both processes need the folder: the backend writes it, the telephony service reads it.
 
@@ -527,7 +527,7 @@ If the recording is missing or unreadable, that call still opens with the notice
 
 ### Usage and AI cost
 
-Settings → Organisation → **Usage** shows an organisation's calls and call minutes for this month and the last 12. A call counts in the month of the organisation's own calendar, and its minutes are rounded up to the whole minute. The figures come from the hourly tally, so they don't shrink when data retention deletes old calls, and test calls are never counted.
+Settings → Organisation → **Usage** shows an organisation's calls and call minutes month by month, from the month the organisation joined (or its first calls, if earlier), up to 12 months. A call counts in the month of the organisation's own calendar, and its minutes are rounded up to the whole minute. The figures come from the hourly tally, so they don't shrink when data retention deletes old calls, and test calls are never counted.
 
 Super admins also have Settings → Platform → **Usage & AI cost**: pick a month for one row per organisation (calls, minutes, estimated cost), totals, and a CSV download (audited). The cost is minutes times the rate per minute plus calls times the rate per call, using the rates in force that month; rates and currency are entered on that page, apply from the month they are saved, and never rewrite earlier months. "The month they are saved" is the month in the latest time zone (UTC+14), which is also the month the page opens on: a rate saved at 21:00 UTC on 31 October starts in November, because October has already ended for organisations east of UTC. It is an estimate, not a bill, and admins never see cost.
 

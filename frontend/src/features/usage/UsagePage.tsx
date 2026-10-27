@@ -1,4 +1,5 @@
-// Settings → Organisation → Usage: an organisation's calls and call minutes, month by month, for the last 12 months.
+// Settings → Organisation → Usage: an organisation's calls and call minutes, month by month, from the month the
+// organisation joined (or its first calls), at most 12 months.
 // Admins see their own; a super admin picks one with ?tenant_id=. Never a cost: what the AI costs is the operator's
 // business, on Usage & AI cost. Viewers never reach this page (router + API).
 import { useQuery } from "@tanstack/react-query";
@@ -12,6 +13,7 @@ import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
+import { possessive } from "@/lib/wording";
 import type { UsageMonth } from "@/types/api";
 import { organisationUsageQuery } from "./api";
 import { formatCount, formatMonth } from "./format";
@@ -62,7 +64,7 @@ export function UsagePage() {
     <div className="max-w-3xl space-y-6">
       <PageHeader
         title={PAGE_TITLE}
-        description={`Calls the receptionist answered and their minutes, month by month; months follow ${organisation}'s time zone. Each call counts in whole minutes, rounded up. Test calls aren't counted.`}
+        description={`Calls the receptionist answered and their minutes, month by month; months follow ${possessive(organisation)} time zone. Each call counts in whole minutes, rounded up. Test calls aren't counted.`}
       />
       {isSuper && (
         <p className="text-sm text-muted-foreground">

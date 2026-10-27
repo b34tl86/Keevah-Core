@@ -62,6 +62,8 @@ def test_usage_month_uses_local_date(db, tenant):
 
 
 def test_monthly_returns_12_months_with_zeros(db, tenant):
+    tenant.created_at = datetime(2025, 1, 5)
+    db.commit()
     _ingest(db, tenant, datetime(2026, 3, 10, 9, 0), seconds=60)
     rows = usage.monthly(db, tenant.id, today=date(2026, 10, 26))
     assert [r.month for r in rows] == [f"2026-{m:02d}" for m in range(10, 0, -1)] + ["2025-12", "2025-11"]
@@ -189,3 +191,42 @@ def test_messages_board_and_metrics_exclude_test_calls(admin_client, db, tenant)
     make_call_log(db, tenant, started_at=now, disposition=Disposition.voicemail)
     assert admin_client.get("/api/call-logs/messages").json()["total"] == 1
     assert admin_client.get("/api/metrics").json()["calls_today"] == 1
+
+
+def _months(db, tenant, today=date(2026, 10, 26)):
+    return [m.month for m in usage.monthly(db, tenant.id, 12, today=today)]
+
+
+def test_months_start_at_the_organisations_creation_month(db, tenant):
+    tenant.created_at = datetime(2026, 9, 15, 10, 0)
+    db.commit()
+    assert _months(db, tenant) == ["2026-10", "2026-09"]
+
+
+def test_organisation_created_this_month_shows_one_month(db, tenant):
+    tenant.created_at = datetime(2026, 10, 3, 10, 0)
+    db.commit()
+    assert _months(db, tenant) == ["2026-10"]
+
+
+def test_creation_month_is_in_the_organisations_own_time_zone(db, tenant):
+    tenant.time_zone = "Asia/Dubai"
+    tenant.created_at = datetime(2026, 9, 30, 22, 30)  # 02:30 on 1 October in Dubai
+    db.commit()
+    assert _months(db, tenant) == ["2026-10"]
+
+
+def test_older_tallies_are_still_shown(db, tenant):
+    tenant.created_at = datetime(2026, 9, 15, 10, 0)
+    db.commit()
+    _ingest(db, tenant, datetime(2026, 7, 10, 9, 0))
+    months = _months(db, tenant)
+    assert months == ["2026-10", "2026-09", "2026-08", "2026-07"]
+    assert usage.monthly(db, tenant.id, 12, today=date(2026, 10, 26))[-1].calls == 1
+
+
+def test_months_are_capped_at_the_number_asked_for(db, tenant):
+    tenant.created_at = datetime(2020, 1, 1)
+    db.commit()
+    assert len(usage.monthly(db, tenant.id, 6, today=date(2026, 10, 26))) == 6
+    assert len(_months(db, tenant)) == 12
