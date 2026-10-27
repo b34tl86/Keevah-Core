@@ -9,7 +9,12 @@ from backend.models import User, UserRole, UserSession
 from backend.permissions import LEGACY_ROLE, Cap
 from backend.schemas.common import Blankable
 from backend.services.auth_service import decode_token
-from backend.services.scope import OrgScope, has_usable_membership, resolve_scope
+from backend.services.scope import (
+    ORG_NOT_FOUND,
+    OrgScope,
+    has_usable_membership,
+    resolve_scope,
+)
 
 ACCESS_COOKIE = "access_token"
 REFRESH_COOKIE = "refresh_token"
@@ -82,7 +87,11 @@ def require_role(roles: list[str]) -> Callable[..., User]:
     Operators pass when "super_admin" is listed. A member is refused a list without an organisation role, with no
     scope resolved; otherwise the scope is resolved for the organisation the request names (or their only one), and
     they pass when their role there maps (LEGACY_ROLE) to a listed one: Owners and Admins as "admin", Managers and
-    Staff as "viewer". So naming an organisation they can't use answers 404."""
+    Staff as "viewer". So naming an organisation they can't use answers 404.
+
+    The routes behind this guard still serve the account's own organisation (user.tenant_id), whatever was named. So
+    a member passes only when the scope is that organisation: any other one, even one they belong to, answers 404,
+    and so does an account with no organisation of its own (the old routes would read "tenant_id IS NULL")."""
     member_roles = {UserRole.admin.value, UserRole.viewer.value} & set(roles)
 
     def dependency(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
@@ -94,6 +103,8 @@ def require_role(roles: list[str]) -> Callable[..., User]:
         if not member_roles:
             raise _forbidden()
         scope = resolve_scope(db, user, _named_tenant_id(request))
+        if user.tenant_id is None or scope.tenant_id != user.tenant_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ORG_NOT_FOUND)
         if LEGACY_ROLE[scope.role] not in member_roles:
             raise _forbidden()
         return user
