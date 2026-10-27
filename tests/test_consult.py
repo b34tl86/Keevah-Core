@@ -249,7 +249,10 @@ async def test_report_decision_accept_with_notes(ask_notes, said_yes, wants_note
     [[heard("Thank you for calling Acme. For sales, press 1."), decision(person=False, accept=False)]],
     # A greeting the backstop doesn't know: the model's own judgement, as its instruction asks.
     [[heard("Hello, this is Sam, I'm away from my desk until Monday."), decision(person=False, accept=False)]],
-], ids=["voicemail", "music", "menu", "away-greeting"])
+    # A greeting that opens like a person answering their desk phone, and a model that talks anyway.
+    [[heard("You've reached Sam's voicemail, please leave a message after the tone."), KEEVA,
+      said("Hi Sam, John Doe from Globex is calling about a disputed invoice.")]],
+], ids=["voicemail", "music", "menu", "away-greeting", "youve-reached-voicemail"])
 async def test_consult_hears_music_or_voicemail_and_leaves_nothing(script):
     started = time.monotonic()
     consult, result, writer, _ = await leg(script, line=plays_music)
@@ -275,9 +278,23 @@ async def test_a_colleague_who_mentions_voicemail_is_a_person_saying_no(no):
     assert len([frame for frame in audio_frames(writer) if any(frame)]) >= 10 + 10  # her question, then her goodbye
 
 
+async def test_a_person_who_answers_youve_reached_billing_is_asked():
+    """Many people answer a desk phone with "You've reached Billing, Sam speaking": that's a person, so Keeva asks, and
+    the model's decision stands (not no answer, which would leave the caller never put through)."""
+    consult = consult_for()
+    script = [[heard("You've reached Billing, Sam speaking."), KEEVA,
+               said("Hi Sam, John Doe from Globex is calling. Can you take the call?")],
+              [When(lambda: consult.person_heard), heard("Yes, put them through."), decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    consult, result, writer, session = await leg(script, consult=consult)
+    assert result == ConsultResult(ACCEPTED) and consult.person_heard
+    ((response,),) = session.tool_responses
+    assert "putting the caller through" in response.response["next_step"]
+    assert len([frame for frame in audio_frames(writer) if any(frame)]) >= 10 + 10  # her question, then her thanks
+
+
 @pytest.mark.parametrize("recording", ["Sorry I missed you, please leave a message after the tone.",
-                                       "For sales, press 1.", "Hi, you've reached Sam's desk.",
-                                       "Your call is important to us."])
+                                       "For sales, press 1.", "Your call is important to us."])
 async def test_a_recording_after_a_hello_still_ends_the_leg(recording):
     """An answering machine or queue that opens with something like a hello: the unmistakable recording phrases still
     end the leg at once, and nothing about the caller follows."""
