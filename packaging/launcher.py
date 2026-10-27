@@ -412,9 +412,17 @@ def child_command(args: list[str]) -> list[str]:
     return [sys.executable, str(Path(__file__).resolve()), *args]
 
 
+def _keys_in(env_file: Path) -> set[str]:
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
+    return {line.split("=", 1)[0].strip() for line in lines if "=" in line and not line.lstrip().startswith("#")}
+
+
 def service_environment(data_dir: Path, port: int) -> dict[str, str]:
-    env = dict(os.environ)
-    env["KEEVAH_ENV_FILE"] = str(data_dir / ENV_FILE)
+    env_file = data_dir / ENV_FILE
+    # keevah.env decides: a setting the shell also has (a GEMINI_API_KEY for other tools) would otherwise win.
+    shadowing = _keys_in(env_file)
+    env = {key: value for key, value in os.environ.items() if key.upper() not in shadowing}  # read in any case
+    env["KEEVAH_ENV_FILE"] = str(env_file)
     env["BACKEND_URL"] = f"http://{HOST}:{port}"  # where the telephony service reaches the backend this run
     for name in NO_INPUT_VARIABLES[1:]:
         env.pop(name, None)  # the first run's answers, the password among them, stay in this process
@@ -572,17 +580,20 @@ def _stop_with_the_launcher() -> None:
     def watch() -> None:
         if os.name == "nt":
             import ctypes
+            from ctypes import wintypes
 
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
             handle = kernel32.OpenProcess(0x00100000, False, parent)  # SYNCHRONIZE: enough to wait for its end
             if not handle:
                 return
-            kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
-            signal.raise_signal(signal.SIGBREAK)
+            kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)  # INFINITE
         else:
             while os.getppid() == parent:  # an orphan is handed to another parent
                 time.sleep(1)
-            signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)  # both services stop on SIGINT as on Ctrl+C
 
     threading.Thread(target=watch, name="launcher-watch", daemon=True).start()
 
@@ -636,6 +647,23 @@ def self_check(argv: list[str]) -> int:
     zoneinfo.ZoneInfo("Asia/Dubai")  # opening hours; Windows has no time-zone files of its own
     genai.Client(api_key="self-check")
     assert (bundle_dir() / "frontend" / "dist" / "index.html").is_file(), "the dashboard isn't in the bundle"
+
+    import asyncio
+    import tempfile
+
+    from backend.database import SessionLocal
+    from backend.services.scheduler import Scheduler
+
+    async def one_scheduler(lock: Path) -> None:  # the timed jobs run in one process only, on every system
+        first, second = Scheduler(SessionLocal, lock_path=lock), Scheduler(SessionLocal, lock_path=lock)
+        assert await first.start(), "the scheduler couldn't take its lock"
+        try:
+            assert not await second.start(), "a second scheduler took the lock as well"
+        finally:
+            await first.stop()
+
+    with tempfile.TemporaryDirectory() as folder:
+        asyncio.run(one_scheduler(Path(folder) / "scheduler.lock"))
     version = system_status.app_version()
     assert version == app_version(), f"the app reports version {version}"
     print(f"Self-check passed: Keevah {version}")
@@ -708,6 +736,6 @@ if __name__ == "__main__":
         # Line by line, also into a pipe or a log file; a folder name the console can't show mustn't stop Keevah.
         stream.reconfigure(line_buffering=True, errors="backslashreplace")
     code = main()
-    if code not in (0, 130) and os.name == "nt" and _own_console_window():
+    if code not in (0, 130) and os.name == "nt" and sys.stdin.isatty() and _own_console_window():
         input("\nPress Enter to close this window.")
     sys.exit(code)
