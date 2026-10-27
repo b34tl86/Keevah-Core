@@ -165,27 +165,36 @@ def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> 
 
 RESTARTED = "Reading stopped when Keevah restarted: update the link to read it again"
 FILE_LOST = "Couldn't read this file"
+READING_AGAIN = "Reading again after a restart"
+READ_TWICE = "Reading stopped twice. Remove it and upload it again, or try a smaller file."
+NOTE_LOST = "Edit the note to try again."
 _resumed: set[asyncio.Task] = set()  # tasks are only weakly held by the loop
 
 
 def sweep_interrupted(engine: Any) -> list[int]:
     """Settle what a server that stopped mid-read left behind, and return the documents to read again.
 
-    A document still "Reading…" is read again when its file is on disk, and failed when it isn't. A link still
-    being read is released so it can be updated: a first read becomes failed, and a re-read keeps its earlier
-    pages and says the update didn't finish. Run once at start-up, by the one process that runs the timed jobs: no
-    read is running yet, so every source still marked as reading was interrupted."""
+    A document still "Reading…" is read again, once, when its file is on disk (it is marked READING_AGAIN; if the
+    next start-up finds it still reading, reading it stopped the server twice and it is failed, so a file that
+    crashes the process can't do it at every start). A document whose file is missing is failed. A link still being
+    read is released so it can be updated: a first read becomes failed, and a re-read keeps its earlier pages and
+    says the update didn't finish. A note still saving is failed. Run once at start-up, by the one process that
+    runs the timed jobs: no read is running yet, so every source still marked as reading was interrupted."""
     again: list[int] = []
     with Session(engine) as db:
         stuck = db.scalars(select(KnowledgeSource).where(
-            KnowledgeSource.kind.in_(("document", "link")),
             (KnowledgeSource.is_reading.is_(True)) | (KnowledgeSource.status == "reading"))).all()
         for source in stuck:
             if source.kind == "document":
-                if storage.path_for(source.tenant_id, source.id, source.file_name or "").is_file():
+                if source.status_detail == READING_AGAIN:
+                    source.status, source.status_detail, source.is_reading = "failed", READ_TWICE, False
+                elif storage.path_for(source.tenant_id, source.id, source.file_name or "").is_file():
+                    source.status_detail = READING_AGAIN
                     again.append(source.id)
-                    continue
-                source.status, source.status_detail, source.is_reading = "failed", FILE_LOST, False
+                else:
+                    source.status, source.status_detail, source.is_reading = "failed", FILE_LOST, False
+            elif source.kind == "note":
+                source.status, source.status_detail, source.is_reading = "failed", NOTE_LOST, False
             elif source.status in ("ready", "partial"):
                 n = source.pages_read
                 source.status_detail = ("Couldn't update: it stopped when Keevah restarted · "
@@ -197,14 +206,21 @@ def sweep_interrupted(engine: Any) -> list[int]:
     return again
 
 
+async def _read_in_turn(source_ids: list[int], engine: Any) -> None:
+    for source_id in source_ids:  # one at a time: a big file that ran the server out of memory mustn't have company
+        try:
+            await index_document_job(source_id, engine)
+        except Exception:
+            log.exception("Reading document %s again failed", source_id)
+
+
 def resume_interrupted(engine: Any) -> list[asyncio.Task]:
-    """sweep_interrupted, then start reading each document again in the background (needs a running loop)."""
-    tasks = []
-    for source_id in sweep_interrupted(engine):
-        task = asyncio.ensure_future(index_document_job(source_id, engine))
-        _resumed.add(task)
-        task.add_done_callback(_resumed.discard)
-        tasks.append(task)
-    if tasks:
-        log.info("Knowledge: reading %d interrupted document(s) again", len(tasks))
-    return tasks
+    """sweep_interrupted, then read each document again in one background task (needs a running loop)."""
+    ids = sweep_interrupted(engine)
+    if not ids:
+        return []
+    log.info("Knowledge: reading %d interrupted document(s) again, one at a time", len(ids))
+    task = asyncio.ensure_future(_read_in_turn(ids, engine))
+    _resumed.add(task)
+    task.add_done_callback(_resumed.discard)
+    return [task]

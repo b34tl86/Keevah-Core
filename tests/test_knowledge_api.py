@@ -807,7 +807,7 @@ async def test_the_start_up_sweep_requeues_documents_and_releases_links(db, engi
     tasks = jobs.resume_interrupted(engine)
     await asyncio.gather(*tasks)
 
-    assert len(tasks) == 1  # only the document whose file is on disk is read again
+    assert len(tasks) == 1  # one background task; only the document whose file is on disk is read again
     db.expire_all()
     assert (doc.status, doc.is_reading) == ("ready", False)
     assert db.query(KnowledgeChunk).filter_by(source_id=doc.id).count() >= 1
@@ -861,3 +861,62 @@ def test_the_sweep_runs_once_at_start_up_in_the_process_that_runs_the_timed_jobs
         pass
     db.expire_all()
     assert swept == [engine] and not db.get(KnowledgeSource, first.id).is_reading
+
+
+TWICE = "Reading stopped twice. Remove it and upload it again, or try a smaller file."
+
+
+def test_a_document_is_read_again_only_once_after_a_restart(db, engine, tenant):
+    doc, *_ = _interrupted(db, tenant)
+
+    assert jobs.sweep_interrupted(engine) == [doc.id]  # the first restart: read again
+    db.expire_all()
+    assert (doc.status, doc.is_reading) == ("reading", True)
+    # ... and the process dies again while reading it. The next start-up:
+    assert jobs.sweep_interrupted(engine) == []
+    db.expire_all()
+    assert (doc.status, doc.status_detail, doc.is_reading) == ("failed", TWICE, False)
+    assert jobs.sweep_interrupted(engine) == []
+
+
+async def test_interrupted_documents_are_read_one_at_a_time(db, engine, tenant, monkeypatch):
+    import asyncio
+
+    from backend.services.knowledge import storage
+
+    for i in range(3):
+        d = KnowledgeSource(tenant_id=tenant.id, kind="document", title=f"d{i}.docx", file_name=f"d{i}.docx",
+                            bytes=10, status="reading", is_reading=True)
+        db.add(d)
+        db.commit()
+        storage.save(tenant.id, d.id, d.file_name, docx_bytes(f"Document number {i}"))
+    running, most = [0], [0]
+
+    async def watching(texts):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        await asyncio.sleep(0.05)
+        running[0] -= 1
+        return await fake_embedder(texts)
+
+    monkeypatch.setattr(providers, "document_embedder", lambda: watching)
+
+    tasks = jobs.resume_interrupted(engine)
+    await asyncio.gather(*tasks)
+
+    assert len(tasks) == 1 and most[0] == 1
+    db.expire_all()
+    assert {s.status for s in db.query(KnowledgeSource).all()} == {"ready"}
+
+
+def test_a_note_left_reading_by_a_crash_is_failed_with_a_way_forward(db, engine, tenant):
+    note = KnowledgeSource(tenant_id=tenant.id, kind="note", title="Note", status="reading", note_text="Hours")
+    ready = KnowledgeSource(tenant_id=tenant.id, kind="note", title="Note", status="ready", note_text="Fine")
+    db.add_all([note, ready])
+    db.commit()
+
+    jobs.sweep_interrupted(engine)
+
+    db.expire_all()
+    assert (note.status, note.status_detail) == ("failed", "Edit the note to try again.")
+    assert ready.status == "ready"
