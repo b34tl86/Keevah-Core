@@ -22,6 +22,34 @@ from backend.database import Base, get_engine  # noqa: E402
 from backend.models import Tenant  # noqa: E402
 
 
+LIVE_PORTS = (8000, 8002, 4573, 9092, 5038)  # a live system runs here: no test may reach it
+
+
+@pytest.fixture(autouse=True)
+def no_live_ports(monkeypatch):
+    """Tests never reach the real system's ports. The restore script's default backend address is moved to a port
+    nothing listens on, and a connection to a live port is refused (as if nothing listened) before it leaves the machine."""
+    import socket
+
+    from scripts import restore_backup
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        free = s.getsockname()[1]
+    monkeypatch.setattr(restore_backup, "DEFAULT_BACKEND_URL", f"http://127.0.0.1:{free}")
+
+    def guarded(original):
+        def wrapper(self, address, *args, **kwargs):
+            if isinstance(address, tuple) and len(address) >= 2 and address[1] in LIVE_PORTS:
+                # Refused like a port nothing listens on, so code that checks a service sees it as down.
+                raise ConnectionRefusedError(f"A test tried to connect to {address[0]}:{address[1]}, a live port")
+            return original(self, address, *args, **kwargs)
+        return wrapper
+
+    monkeypatch.setattr(socket.socket, "connect", guarded(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded(socket.socket.connect_ex))
+
+
 SPA_INDEX = "<!doctype html><title>Keevah</title><div id=root></div>"
 
 
