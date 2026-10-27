@@ -82,7 +82,9 @@ def verify_link(db: Session, token: str, purpose: str) -> tuple[User, Verificati
     spent or cancelled token, and CodeError("expired") for the right token too late (the row is deleted: the
     caller commits). Not spent here, so the caller can still refuse (a weak password, say) without wasting it."""
     user_part, _, secret = token.partition(".")
-    well_formed = user_part.isascii() and user_part.isdigit() and len(user_part) <= 18 and bool(secret)
+    # The person number is written as issued: "07.…" would otherwise digest like "7.…" and be a second spelling.
+    well_formed = (user_part.isascii() and user_part.isdigit() and len(user_part) <= 18 and bool(secret)
+                   and (user_part == "0" or not user_part.startswith("0")))
     user_id = int(user_part) if well_formed else 0
     row = None
     if well_formed:
