@@ -20,7 +20,11 @@ from backend.routers import invites
 from backend.schemas.user import UserCreate, UserOut, UserUpdate
 from backend.services import audit_service, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
-from backend.services.memberships import legacy_membership, legacy_write
+from backend.services.memberships import (
+    legacy_membership,
+    legacy_write,
+    mirror_legacy_user,
+)
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
 from backend.services.verification_codes import Cooldown
@@ -61,6 +65,8 @@ def _revoke_sessions(db: Session, user: User) -> None:
 
 # On or off lives on the membership. The account's own is_active is an operator's switch for the login itself, which
 # these routes never write for a member: someone switched off here can then be switched on from the Members page.
+LOGIN_OFF = "This person's sign-in is switched off everywhere, so they can't be switched on here."
+
 
 def _switched_on(user: User) -> bool:
     """On for this page: the login, and their membership in the organisation (an operator has only the login)."""
@@ -68,13 +74,17 @@ def _switched_on(user: User) -> bool:
     return user.is_active and (membership is None or membership.is_active)
 
 
-def _switch(user: User, on: bool) -> None:
-    membership = legacy_membership(user)
-    if membership is None:  # an operator: the login is all there is
+def _switch(db: Session, user: User, on: bool) -> None:
+    """An operator's login, or a member's membership in their organisation. A member the first-start move left
+    without one gets it now (mirror_legacy_user), so the switch has somewhere to live and can be undone here."""
+    if user.is_super_admin:  # the login is all an operator has
         user.is_active = on
-    else:
-        membership.is_active = on
-        membership.updated_at = utcnow()
+        return
+    membership = legacy_membership(user) or mirror_legacy_user(db, user)
+    if membership is None:  # a member account with no membership here: nothing this page can switch
+        raise HTTPException(status.HTTP_409_CONFLICT, "This person has no membership of this organisation to switch.")
+    membership.is_active = on
+    membership.updated_at = utcnow()
 
 
 def _out(user: User) -> UserOut:
@@ -203,6 +213,10 @@ def update_user(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Super-admin role and tenant membership are exclusive")
     if changes.get("password") is not None:
         require_strong_password(db, changes["password"])
+    if changes.get("is_active") is True and not target.is_active and not target.is_super_admin:
+        # Their login itself is off: an operator's switch, never written here for a member. Refused before anything
+        # changes, so nothing is revoked or recorded for a switch-on that couldn't happen.
+        raise HTTPException(status.HTTP_409_CONFLICT, LOGIN_OFF)
 
     old_email = target.email
     changed: dict[str, list] = {}
@@ -231,7 +245,7 @@ def update_user(
                 _revoke_sessions(db, target)
                 _audit(db, "user.password_reset", actor, target, request)
             if changes.get("is_active") is not None and changes["is_active"] != _switched_on(target):
-                _switch(target, changes["is_active"])
+                _switch(db, target, changes["is_active"])
                 _revoke_sessions(db, target)
                 if not changes["is_active"]:
                     verification_codes.withdraw_invite(db, target)  # switched on again, an old link mustn't return
@@ -277,7 +291,7 @@ def deprovision_user(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot deprovision your own account")
     if _switched_on(target):
         with legacy_write(db, target):  # refused (409) if they're the organisation's last active Owner
-            _switch(target, False)
+            _switch(db, target, False)
             _revoke_sessions(db, target)
             verification_codes.withdraw_invite(db, target)
             _audit(db, "user.deactivated", actor, target, request)

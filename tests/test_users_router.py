@@ -437,3 +437,32 @@ def test_an_invited_person_has_no_session_to_change_email_in(admin_client, clien
     assert asked.status_code == 401
     user, m = _both(db, "p@test.com")
     assert (m.invite_status, user.invite_status, user.needs_password) == ("pending", "pending", True)
+
+
+def test_someone_v1_left_without_a_membership_is_switched_off_and_on_through_one(admin_client, client, db, viewer):
+    db.delete(membership(db, viewer))  # as the first-start move left an account it couldn't move
+    db.commit()
+    off = admin_client.put(f"/api/users/{viewer.id}", json={"is_active": False}, headers=H)
+    assert off.status_code == 200 and off.json()["is_active"] is False
+    assert membership(db, viewer).is_active is False and db.get(User, viewer.id).is_active is True  # never the login
+    assert login(client, viewer.email).status_code == 401
+    on = admin_client.put(f"/api/users/{viewer.id}", json={"is_active": True}, headers=H)
+    assert on.status_code == 200 and on.json()["is_active"] is True and membership(db, viewer).is_active is True
+    assert login(client, viewer.email).status_code == 200
+
+
+LOGIN_OFF = "This person's sign-in is switched off everywhere, so they can't be switched on here."
+
+
+def test_switching_on_someone_whose_login_is_off_is_refused_and_changes_nothing(app, admin_client, db, viewer):
+    from backend.models import AuditEvent, UserSession
+
+    authenticate(TestClient(app), viewer)  # a session of theirs
+    viewer.is_active = False  # the login itself switched off (an operator's switch)
+    db.commit()
+    resp = admin_client.put(f"/api/users/{viewer.id}", json={"is_active": True}, headers=H)
+    assert (resp.status_code, resp.json()["detail"]) == (409, LOGIN_OFF)
+    db.expire_all()
+    assert db.query(UserSession).filter_by(user_id=viewer.id).count() == 1  # not revoked
+    assert db.query(AuditEvent).filter_by(action="user.reactivated").count() == 0
+    assert db.get(User, viewer.id).is_active is False and membership(db, viewer).is_active is True
