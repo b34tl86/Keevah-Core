@@ -813,8 +813,9 @@ describe("SettingsPage: departments", () => {
 });
 
 describe("SettingsPage: how each department takes a transfer", () => {
-  const HELP =
-    "Cold puts the caller straight through. Warm: Keeva asks your colleague first. Use Cold for ring groups, queues or menus.";
+  const helpFor = (name: string) =>
+    `Cold puts the caller straight through. Warm: ${name} asks your colleague first. Use Cold for ring groups, queues or menus.`;
+  const HELP = helpFor("the receptionist");
   /** The Departments row whose name field holds `name`. */
   const findRow = async (name: string) => {
     await screen.findByRole("region", { name: "Departments" });
@@ -1060,6 +1061,25 @@ describe("SettingsPage: how each department takes a transfer", () => {
     expect(within(section).getByText(HELP)).toBeInTheDocument();
     const billing = await findRow("billing");
     expect(group(billing, "Transfer")).toHaveAccessibleDescription(HELP);
+  });
+
+  it("names the organisation's receptionist in the help line, as typed, or says the receptionist", async () => {
+    mockTenantApi({ tenant: makeTenant({ receptionist_name: "Noor" }) });
+    renderSettings();
+    const section = await screen.findByRole("region", { name: "Departments" });
+    expect(within(section).getByText(helpFor("Noor"))).toBeInTheDocument();
+    const name = screen.getByLabelText("Receptionist name");
+    fireEvent.change(name, { target: { value: "Layla" } });
+    expect(within(section).getByText(helpFor("Layla"))).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: "" } });
+    expect(within(section).getByText(helpFor("the receptionist"))).toBeInTheDocument();
+  });
+
+  it("says the receptionist in the help line when the organisation has no name for it", async () => {
+    mockTenantApi({ tenant: makeTenant({ receptionist_name: null }) });
+    renderSettings();
+    const section = await screen.findByRole("region", { name: "Departments" });
+    expect(within(section).getByText(helpFor("the receptionist"))).toBeInTheDocument();
   });
 });
 

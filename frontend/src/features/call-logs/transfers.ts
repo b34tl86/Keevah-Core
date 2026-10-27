@@ -8,7 +8,9 @@ import type { CallLog, TransferAttempt } from "@/types/api";
  */
 export function describeAttempt(attempt: TransferAttempt, { style = true }: { style?: boolean } = {}): string {
   const department = humanize(attempt.department);
-  const through = style ? `Put through to ${department} · ${attempt.style}` : `Put through to ${department}`;
+  // A style newer than this page is left out rather than printed raw.
+  const known = attempt.style === "cold" || attempt.style === "warm";
+  const through = style && known ? `Put through to ${department} · ${attempt.style}` : `Put through to ${department}`;
   switch (attempt.outcome) {
     case "put_through":
       return through;
@@ -20,6 +22,8 @@ export function describeAttempt(attempt: TransferAttempt, { style = true }: { st
     case "no_answer":
       return `${department} no answer`;
     default:
+      // No outcome at all: just who it was.
+      if (!attempt.outcome) return department;
       // An outcome newer than this page, in its own words.
       return `${department} ${humanize(String(attempt.outcome)).toLowerCase()}`;
   }
