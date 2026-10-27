@@ -4,6 +4,7 @@ A link that already has content (status `ready` or `partial`) is re-read without
 stays, `is_reading` is true, and progress shows in `status_detail` ("Updating… 3 of about 6 pages"). If the
 re-read fails, the previous pages and chunks stay and the detail says so; `failed` is only for a first read.
 """
+import asyncio
 import logging
 from collections import Counter
 from typing import Any
@@ -13,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.models import KnowledgePage, KnowledgeSource
-from backend.services.knowledge import providers
+from backend.services.knowledge import providers, storage
 from backend.services.knowledge.crawl import CrawlError, CrawlResult, crawl
 from backend.services.knowledge.index import index_source
 
@@ -158,3 +159,52 @@ def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> 
             detail += f" · {skipped_summary([reason for _, reason in result.skipped])}"
         source.status_detail = detail
     db.commit()
+
+
+# ------------------------------------------------------------------ reads the last run left unfinished
+
+RESTARTED = "Reading stopped when Keevah restarted: update the link to read it again"
+FILE_LOST = "Couldn't read this file"
+_resumed: set[asyncio.Task] = set()  # tasks are only weakly held by the loop
+
+
+def sweep_interrupted(engine: Any) -> list[int]:
+    """Settle what a server that stopped mid-read left behind, and return the documents to read again.
+
+    A document still "Reading…" is read again when its file is on disk, and failed when it isn't. A link still
+    being read is released so it can be updated: a first read becomes failed, and a re-read keeps its earlier
+    pages and says the update didn't finish. Run once at start-up, by the one process that runs the timed jobs: no
+    read is running yet, so every source still marked as reading was interrupted."""
+    again: list[int] = []
+    with Session(engine) as db:
+        stuck = db.scalars(select(KnowledgeSource).where(
+            KnowledgeSource.kind.in_(("document", "link")),
+            (KnowledgeSource.is_reading.is_(True)) | (KnowledgeSource.status == "reading"))).all()
+        for source in stuck:
+            if source.kind == "document":
+                if storage.path_for(source.tenant_id, source.id, source.file_name or "").is_file():
+                    again.append(source.id)
+                    continue
+                source.status, source.status_detail, source.is_reading = "failed", FILE_LOST, False
+            elif source.status in ("ready", "partial"):
+                n = source.pages_read
+                source.status_detail = ("Couldn't update: it stopped when Keevah restarted · "
+                                        f"still using the {n} page{'' if n == 1 else 's'} read before")
+                source.is_reading = False
+            else:
+                source.status, source.status_detail, source.is_reading = "failed", RESTARTED, False
+        db.commit()
+    return again
+
+
+def resume_interrupted(engine: Any) -> list[asyncio.Task]:
+    """sweep_interrupted, then start reading each document again in the background (needs a running loop)."""
+    tasks = []
+    for source_id in sweep_interrupted(engine):
+        task = asyncio.ensure_future(index_document_job(source_id, engine))
+        _resumed.add(task)
+        task.add_done_callback(_resumed.discard)
+        tasks.append(task)
+    if tasks:
+        log.info("Knowledge: reading %d interrupted document(s) again", len(tasks))
+    return tasks
