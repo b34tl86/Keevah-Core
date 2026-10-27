@@ -237,6 +237,58 @@ def test_a_shell_database_url_doesnt_redirect_the_first_run(tmp_path):
         assert db.execute("SELECT email, role FROM users").fetchall() == [("owner@example.com", "super_admin")]
 
 
+def _umask() -> int:
+    mask = os.umask(0o077)
+    os.umask(mask)
+    return mask
+
+
+@POSIX_ONLY
+def test_everything_keevah_writes_in_an_existing_data_folder_is_owner_only(tmp_path):
+    """Keevah makes a new data folder 700, but --data-dir may name one that exists already (755, say). The database
+    it writes there holds every organisation's calls, so it must still be the owner's alone."""
+    import subprocess
+
+    data = tmp_path / "Existing"
+    data.mkdir(mode=0o755)
+    env = {key: os.environ[key] for key in ("PATH",) if key in os.environ}
+    env.update(ADMIN, HOME=str(tmp_path))
+    done = subprocess.run([sys.executable, str(ROOT / "packaging" / "launcher.py"), "setup", "--no-input",
+                           "--data-dir", str(data)], cwd=tmp_path, env=env, capture_output=True, text=True,
+                          timeout=180, check=False, umask=0o022)  # the usual umask of a person's shell
+    assert done.returncode == 0, done.stdout + done.stderr
+    written = {path.name: stat.S_IMODE(path.stat().st_mode) for path in data.rglob("*")}
+    assert "keevah.db" in written
+    assert {name: oct(mode) for name, mode in written.items() if mode & 0o077} == {}
+
+
+@POSIX_ONLY
+def test_a_browser_keevah_starts_keeps_the_persons_own_umask(monkeypatch):
+    """On Linux xdg-open may start the browser as Keevah's child: its downloads mustn't become owner-only."""
+    from types import SimpleNamespace
+
+    class AtOnce:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+
+        def start(self):
+            self.target(*self.args)
+
+    seen = []
+    monkeypatch.setattr(launcher, "threading", SimpleNamespace(Thread=AtOnce))
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url: seen.append(_umask()))
+    monkeypatch.setattr(launcher.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(launcher, "USER_UMASK", None)
+    previous = os.umask(0o022)
+    try:
+        launcher.keep_files_private()
+        assert _umask() == 0o077
+        launcher.open_in_browser("http://127.0.0.1:8123")
+    finally:
+        os.umask(previous)
+    assert seen == [0o022]
+
+
 def test_the_first_run_env_file_turns_secure_cookies_off(tmp_path):
     """Packaged, Keevah is production over plain http on 127.0.0.1, where Safari may refuse Secure cookies."""
     assert launcher.first_run_settings(tmp_path, "")["COOKIE_SECURE"] == "false"

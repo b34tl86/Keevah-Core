@@ -54,6 +54,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   a `DATABASE_URL` (or another setting `keevah.env` holds) set for something else. `keevah.env` now wins over the
   shell in the launcher itself, as it already did for the backend and the telephony service, whatever the case of
   the setting's name.
+- On macOS and Linux, everything the packaged Keevah writes (the database, logs, recordings, documents) is readable
+  only by its owner, also when `--data-dir` names a folder that already existed. Before, only a data folder Keevah
+  made itself was private. The warm-transfer whisper stays readable by Asterisk, which plays it as its own user.
 
 ## [1.0.0] - 2026-10-26
 

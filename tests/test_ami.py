@@ -1,4 +1,6 @@
 import asyncio
+import os
+import stat
 import struct
 from pathlib import Path
 
@@ -205,6 +207,20 @@ async def test_prepare_whisper_writes_8khz_sln(tmp_path, ami):
     size = sln.stat().st_size
     assert abs(size - 4800) <= 4  # 0.3 s at 8 kHz, 16-bit
     assert struct.unpack("<h", sln.read_bytes()[100:102])[0] != 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="file modes are a POSIX idea")
+async def test_asterisk_can_read_the_whisper_even_under_an_owner_only_umask(tmp_path, ami):
+    """Asterisk plays the whisper as its own user. The packaged launcher runs Keevah with umask 077, so the file
+    (and a folder Keevah makes for it) must be readable by others on purpose: it is a spoken caller name, no key."""
+    folder = tmp_path / "ai-whisper"
+    previous = os.umask(0o077)
+    try:
+        path = await transferer_for(ami, folder).prepare_whisper("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", "Call from John")
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(Path(path + ".sln").stat().st_mode) == 0o644
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o755
 
 
 async def test_prepare_whisper_speaks_in_the_given_voice(tmp_path, ami):
