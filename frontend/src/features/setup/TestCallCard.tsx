@@ -252,7 +252,12 @@ function TestStatus({ test, receptionist }: { test: TestCall; receptionist: stri
       {test.detail && <p className="pl-4 text-muted-foreground">{test.detail}</p>}
       {test.status === "finished" && test.call_log_id !== null && (
         <p className="pl-4 text-muted-foreground">
-          Its transcript and summary are in Call logs, marked Test. <Link to={`/call-logs/${test.call_log_id}`}>Read the call</Link>
+          Its transcript and summary are in Call logs, marked Test. <Link
+            to={`/call-logs/${test.call_log_id}`}
+            className="font-medium text-foreground underline underline-offset-2 hover:no-underline"
+          >
+            Read the call
+          </Link>
         </p>
       )}
     </>
