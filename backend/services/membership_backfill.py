@@ -65,15 +65,15 @@ def backfill(db: Session) -> BackfillReport:
 
 
 def _backfill_v2(db: Session) -> None:
-    """Switch on every old-style account that has a membership, once, after v1. An account without one (v1 couldn't
-    move it) keeps its switch-off: it has nowhere else to keep it."""
+    """Switch on every old-style account that has a membership in its own organisation, once, after v1. An account
+    without one (v1 couldn't move it) keeps its switch-off: it has nowhere else to keep it."""
     if db.get(SystemSetting, FLAG_V1) is None or db.get(SystemSetting, FLAG_V2) is not None:
         return
     try:
         switched_on = db.execute(text("""
             UPDATE users SET is_active = 1
             WHERE role IN ('admin', 'viewer') AND is_active = 0
-              AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = users.id)
+              AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = users.id AND m.tenant_id = users.tenant_id)
         """)).rowcount
         db.add(SystemSetting(key=FLAG_V2, value={"done": True}))
         db.commit()
