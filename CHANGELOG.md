@@ -12,6 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The default AI notice reads better.** "Hello, you're through to Keeva, the AI assistant at Harbourline Logistics. This call is transcribed." Organisations on the default wording get it automatically. Each new wording is recorded in the background; until then the AI says the notice at the start of the call.
 - **Usage starts when the organisation does.** The monthly list no longer shows a year of empty months for a new organisation. It begins at the month the organisation was created, or at its earliest month with calls if that is earlier.
 - **A call's details include the receptionist's name** (the current one), for the dashboard.
+- **The dashboard says names ending in "s" properly too:** on the test call card, the Usage page, the Knowledge page and the Clear history question ("Clear Inkas Armored Vehicles' history?"). Reception settings show the new default AI notice.
+- **The calls chart's axis reads in whole, even steps:** 0, 10, 20, 30, 40, 50, never 0, 13, 25, 38, 50, whether there are 3 calls or 1,250.
+- **No more "↑ 3200% on yesterday".** When the earlier figure is under 10 (calls, minutes or seconds), or an average rests on fewer than 10 calls, the headline tiles give the plain difference instead ("↑ 32 calls on yesterday by this time"). 0 to 0 says "Same as …", and an average of no calls isn't compared at all.
+- **Phone numbers are grouped and stay in one piece:** "+971 50 555 0101", "04 555 0101". A number no longer breaks across two lines on the call sheet. Extensions, other countries' numbers and callbacks written in words are shown as given.
+- **A call's reason reads the same everywhere:** "Billing question" in the call sheet, the call logs, Live calls and Recent calls, as on the dashboard (not "Billing inquiry").
+- **The transcript names the receptionist** ("Keeva · 0:00"), or says "Receptionist" when the organisation hasn't named one, instead of "AI receptionist".
+- **The By organisation table gives the last call's time zone** ("18:11 GST"), as its Local time column does, so it can't be mistaken for the UTC used elsewhere for super admins.
+- **The dashboard header fits a phone:** the date controls and Settings or New organisation take two rows at most, with 44 px tap targets, and the group dashboard no longer scrolls sideways at 390 px.
 
 ## [1.0.0] - 2026-10-26
 

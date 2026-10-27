@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isStatus } from "@/lib/errors";
+import { possessive } from "@/lib/wording";
 import { knowledgeApi, type KnowledgeScope } from "./api";
 import { ASK_LIMITED, answerSources, failureText, QUESTION_MAX, salesAdvice, seconds, sentence, type SalesRoute } from "./format";
 import { KnowledgeSection } from "./KnowledgeSection";
@@ -75,7 +76,7 @@ export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScop
             <p className="max-w-prose text-sm whitespace-pre-line [overflow-wrap:anywhere]">
               {answer.found
                 ? answer.answer
-                : `I couldn't find that in ${organisation}'s knowledge. ${salesAdvice(route)}`}
+                : `I couldn't find that in ${possessive(organisation)} knowledge. ${salesAdvice(route)}`}
             </p>
             {sources.length === 1 ? (
               <p className="text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]">

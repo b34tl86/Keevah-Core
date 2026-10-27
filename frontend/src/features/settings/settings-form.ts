@@ -40,7 +40,7 @@ export const NOTICE_MAX = 240;
 /** A wording's {receptionist_name} is measured at the longest name allowed, so a later name can't push it over. */
 export const NOTICE_NAME_LENGTH = 40;
 export const DEFAULT_NOTICE_TEMPLATE =
-  "Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. This call is transcribed.";
+  "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed.";
 const NOTICE_PLACEHOLDER = /\{(receptionist_name|organisation)\}/g;
 /** Why the API refuses a wording (a 422 whose detail is one of these goes under the field). */
 const NOTICE_PROBLEMS = new Set([

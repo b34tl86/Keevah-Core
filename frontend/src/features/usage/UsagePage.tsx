@@ -12,6 +12,7 @@ import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
+import { possessive } from "@/lib/wording";
 import type { UsageMonth } from "@/types/api";
 import { organisationUsageQuery } from "./api";
 import { formatCount, formatMonth } from "./format";
@@ -62,7 +63,7 @@ export function UsagePage() {
     <div className="max-w-3xl space-y-6">
       <PageHeader
         title={PAGE_TITLE}
-        description={`Calls the receptionist answered and their minutes, month by month; months follow ${organisation}'s time zone. Each call counts in whole minutes, rounded up. Test calls aren't counted.`}
+        description={`Calls the receptionist answered and their minutes, month by month; months follow ${possessive(organisation)} time zone. Each call counts in whole minutes, rounded up. Test calls aren't counted.`}
       />
       {isSuper && (
         <p className="text-sm text-muted-foreground">

@@ -8,7 +8,9 @@ import { EmptyState, ErrorState } from "@/components/common/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useNow } from "@/hooks/use-now";
-import { clockIn, dayLineIn, humanize, parseUtc, zoneLabel } from "@/lib/format";
+import { callReasonLabel } from "@/lib/callReasons";
+import { clockIn, dayLineIn, parseUtc, zoneLabel } from "@/lib/format";
+import { formatPhone } from "@/lib/phone";
 import { RECENT_LIMIT, recentCallsQuery } from "./api";
 import { SectionHead } from "./SectionHead";
 
@@ -82,11 +84,11 @@ export function RecentCalls({
                       to={`/call-logs/${log.id}`}
                       className="block truncate font-medium after:absolute after:inset-0 focus-visible:outline-none"
                     >
-                      {log.caller_name || log.caller_id}
+                      {log.caller_name || formatPhone(log.caller_id)}
                     </Link>
                     {(log.caller_company || log.caller_name || log.intent_detected) && (
                       <span className="block truncate text-xs text-muted-foreground">
-                        {log.caller_company || (log.caller_name ? log.caller_id : humanize(log.intent_detected))}
+                        {log.caller_company || (log.caller_name ? formatPhone(log.caller_id) : callReasonLabel(log.intent_detected))}
                       </span>
                     )}
                   </TableCell>

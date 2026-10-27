@@ -25,8 +25,8 @@ const routes: RouteObject[] = [
 ];
 
 const SAVED = "Settings saved. New calls use them immediately.";
-const DEFAULT_TEMPLATE = "Hello, you're through to {receptionist_name}, {organisation}'s AI assistant. This call is transcribed.";
-const DEFAULT_HEARD = "Hello, you're through to Acme Corp's AI assistant. This call is transcribed.";
+const DEFAULT_TEMPLATE = "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed.";
+const DEFAULT_HEARD = "Hello, you're through to the AI assistant at Acme Corp. This call is transcribed.";
 const defaultNotice: AiNotice = { text: DEFAULT_HEARD, is_default: true, audio_ready: true, problem: null };
 
 // Sonner keeps toasts in a module-level store and replays active ones to the next <Toaster>.
