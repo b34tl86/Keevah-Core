@@ -1,6 +1,12 @@
-"""Agent Office live telemetry router.
-Reads real-time session logs, subagents, and tool executions from local Claude Code runs
-and exposes them to the virtual office visualizer.
+"""Agent Office live telemetry router: a developer visualiser of local Claude Code runs.
+
+Reads the session logs, subagents and tool calls of local Claude Code runs and gives the virtual office
+a summary of them. It is a developer tool:
+- every /api/agent-office route is for a signed-in super admin only;
+- nothing is readable cross-site (no CORS headers);
+- in production every route, the pages included, answers 404 as if it didn't exist.
+The /office and /agent-office pages (registered in main.py) stay public: they hold no data, and everything
+they show comes from the protected /live feed.
 """
 import glob
 import json
@@ -10,14 +16,30 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse, HTMLResponse
 
-router = APIRouter(prefix="/api/agent-office", tags=["agent-office"])
+from backend.config import settings
+from backend.dependencies import SUPER_ADMIN_ONLY, require_role
+
+
+def hidden_in_production() -> None:
+    """The whole feature is off in production: answer exactly like a path that doesn't exist."""
+    if settings.is_production:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
+# Order matters: in production the 404 comes first, so a signed-out visitor can't tell the routes exist.
+router = APIRouter(
+    prefix="/api/agent-office",
+    tags=["agent-office"],
+    dependencies=[Depends(hidden_in_production), Depends(require_role(SUPER_ADMIN_ONLY))],
+)
 
 CLAUDE_HOME = Path.home() / ".claude"
 PROJECTS_DIR = CLAUDE_HOME / "projects"
 REPO_PATH = Path("/Users/techadmin/Documents/Project/Keevah")
+BRAIN_DIR = Path("/Users/techadmin/.gemini/antigravity/brain/9cfaa546-f1eb-4c46-bc19-a7a908fd25ea")
 
 PART_TIMER_NAMES = [
     "Kai", "Finn", "Elena", "Alex", "Maya", "Devon", "Sam", "Zara", "Leo",
@@ -145,25 +167,20 @@ def get_git_info() -> dict[str, Any]:
 @router.get("/ui", response_class=HTMLResponse)
 @router.get("/visualizer", response_class=HTMLResponse)
 def get_visualizer_ui() -> HTMLResponse:
-    """Serve the real-time agent office visualizer HTML interface."""
+    """Serve the agent office page, exactly as it is on disk.
+
+    Also called by the public /office and /agent-office routes in main.py, so it checks production itself.
+    The live state is never baked into the page: it is public, and its data comes only from /live.
+    """
+    hidden_in_production()
     candidates = [
         REPO_PATH / "agent-office.html",
         REPO_PATH.parent / "vibehq" / "vibehq" / "generator" / "visualizer.html",
-        Path("/Users/techadmin/.gemini/antigravity/brain/9cfaa546-f1eb-4c46-bc19-a7a908fd25ea/agent-office.html"),
+        BRAIN_DIR / "agent-office.html",
     ]
     for p in candidates:
-        if p.exists():
-            content = p.read_text(encoding="utf-8")
-            try:
-                import fastapi
-                dummy_resp = fastapi.Response()
-                state = get_live_state(dummy_resp)
-                state_json = json.dumps(state)
-                inject_tag = f"<script>window.__INITIAL_OFFICE_STATE__ = {state_json};</script>"
-                content = content.replace("<head>", f"<head>\n  {inject_tag}", 1)
-            except Exception:
-                pass
-            return HTMLResponse(content=content)
+        if p.is_file():
+            return HTMLResponse(content=p.read_text(encoding="utf-8"))
     return HTMLResponse("<h1>Visualizer interface not found</h1>", status_code=404)
 
 
@@ -171,30 +188,18 @@ def get_visualizer_ui() -> HTMLResponse:
 def get_office_asset(asset_name: str) -> Response:
     """Serve visual style assets for the virtual office visualizer."""
     clean_name = os.path.basename(asset_name)
-    asset_path = REPO_PATH / "backend" / "static" / "office" / clean_name
-    if asset_path.exists():
-        return FileResponse(asset_path, media_type="image/jpeg")
-    brain_path = Path("/Users/techadmin/.gemini/antigravity/brain/9cfaa546-f1eb-4c46-bc19-a7a908fd25ea") / clean_name
-    if brain_path.exists():
-        return FileResponse(brain_path, media_type="image/jpeg")
+    for asset_path in (REPO_PATH / "backend" / "static" / "office" / clean_name, BRAIN_DIR / clean_name):
+        if asset_path.is_file():
+            return FileResponse(asset_path, media_type="image/jpeg")
     return Response(status_code=404)
 
 
-@router.options("/live")
-def live_options(response: Response) -> dict[str, Any]:
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "*"
-    return {}
-
-
 @router.get("/live")
-def get_live_state(response: Response) -> dict[str, Any]:
-    """Return real-time Claude Code sessions, active subagents, and recent tool executions."""
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "*"
-    response.headers["Connection"] = "close"
+def get_live_state() -> dict[str, Any]:
+    """Return real-time Claude Code sessions, active subagents, and recent tool executions.
+
+    Same-origin only: no CORS headers, so no other website can read it from a viewer's browser.
+    """
     state: dict[str, Any] = {
         "connected": False,
         "session": None,
