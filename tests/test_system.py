@@ -17,6 +17,16 @@ def _check(body, name):
     return next(c for c in body["checks"] if c["name"] == name)
 
 
+def test_the_suite_never_reaches_a_live_telephony_service():
+    """A phone service may be running on this computer (FastAGI on 4573, AudioSocket on 9092). tests/conftest.py
+    points every test at port 1, where nothing listens, whatever the shell has set."""
+    from backend.config import Settings, settings
+
+    for loaded in (settings, Settings(_env_file=None)):
+        assert (loaded.fastagi_host, loaded.fastagi_port) == ("127.0.0.1", 1)
+        assert (loaded.audiosocket_host, loaded.audiosocket_port) == ("127.0.0.1", 1)
+
+
 def test_system_pages_are_super_admin_only(admin_client, viewer_client, client):
     for path in ("/api/system/status", "/api/system/security-policy"):
         assert admin_client.get(path).status_code == 403
