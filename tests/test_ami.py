@@ -1,4 +1,7 @@
 import asyncio
+import logging
+import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -137,6 +140,41 @@ async def test_start_consult_originates_into_keevah_consult_and_reports_answer(a
     assert originate["Variable"] == f"KEEVAH_CONSULT_ID={CONSULT_ID},AI_CALLER_CHANNEL=PJSIP/acme-pbx-0001"
     assert "John Doe" in originate["CallerID"]
     assert originate.get("Async", "false").lower() != "true"  # synchronous: the reply means "they answered"
+    assert str(uuid.UUID(originate["ChannelId"])) == originate["ChannelId"]  # the leg's own id, to hang it up by
+    assert not any(a["Action"] == "Hangup" for a in ami.actions)  # answered: their leg is the consult's to end
+
+
+async def until_seen(server, action, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    while not any(a["Action"] == action for a in server.actions):
+        assert time.monotonic() < deadline, f"no {action}"
+        await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize("hangup_fails", [False, True])
+async def test_a_consult_given_up_while_ringing_hangs_the_colleagues_phone_up(tmp_path, caplog, hangup_fails):
+    """The caller hangs up or presses 0 while the colleague's phone rings: Keevah stops waiting (the call cancels
+    start_consult), and the ringing leg is hung up by the ChannelId it was originated with, so it doesn't ring on for
+    nobody. Best effort: a Hangup that fails is logged, never raised."""
+    server = FakeAmi(delays={"Originate": 0.5}, fail={"Hangup"} if hangup_fails else ())  # still ringing
+    server.port = await server.start()
+    caplog.set_level(logging.INFO, "telephony.warm_transfer")
+    first = asyncio.create_task(transferer_for(server, tmp_path).start_consult("PJSIP/a-1", "acme-pbx", "1001",
+                                                                                CONSULT_ID, "x"))
+    await until_seen(server, "Originate")
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await until_seen(server, "Hangup")
+    (originate,) = [a for a in server.actions if a["Action"] == "Originate"]
+    (hangup,) = [a for a in server.actions if a["Action"] == "Hangup"]
+    assert hangup["Channel"] == originate["ChannelId"]
+    deadline = time.monotonic() + 3
+    while "1001" not in caplog.text:
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.005)
+    assert ("Couldn't stop extension 1001 ringing" in caplog.text) is hangup_fails
+    await server.stop()
 
 
 async def test_start_consult_rings_for_the_organisations_ring_time(tmp_path):

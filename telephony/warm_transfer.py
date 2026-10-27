@@ -2,13 +2,15 @@
 
 1. start_consult(): a warm transfer. Synchronous AMI Originate of PJSIP/<ext>@<trunk> into [keevah-consult] while the
    caller stays on hold with the AI. Asterisk replies only once the colleague answers (or the ring times out); their
-   leg then talks to the AI (telephony/consult.py), and the dialplan Bridge()s the caller in only on a yes.
+   leg then talks to the AI (telephony/consult.py), and the dialplan Bridge()s the caller in only on a yes. The leg is
+   originated with its own ChannelId, so if the caller hangs up or presses 0 while it rings, it is hung up too.
 2. cold_transfer(): a department set to Cold. AMI Redirect of the caller into [ai-transfer] with no time limit.
 3. redirect(): blind AMI Redirect into [ai-transfer], used when the AI itself is unavailable or the caller presses 0.
 """
 import asyncio
 import logging
 import re
+import uuid
 from collections.abc import Callable
 from contextlib import suppress
 
@@ -42,6 +44,7 @@ class AsteriskTransferer:
             log.error("Refusing to ring %r via %r for %r: unsafe or missing value", extension, trunk, caller_channel)
             return False
         label = "".join(c for c in label if c.isalnum() or c in " .'-+")[:40]
+        channel_id = str(uuid.uuid4())  # the colleague's leg, by an id we know: see the CancelledError below
         ami = self._ami()
         try:
             await ami.__aenter__()
@@ -57,15 +60,32 @@ class AsteriskTransferer:
                 Timeout=str(ring * 1000),
                 CallerID=f'"AI: {label}"',
                 Variable=f"KEEVAH_CONSULT_ID={consult_id},AI_CALLER_CHANNEL={caller_channel}",
+                ChannelId=channel_id,
             )
         except (AmiError, OSError, TimeoutError):
             log.info("Extension %s did not answer the warm transfer", extension)
             answered = False
+        except asyncio.CancelledError:
+            # The caller hung up or pressed 0 while the colleague's phone rings. Asterisk rings on regardless (and an
+            # answer would find the consult gone), so hang the leg up, in the background: the call is ending now.
+            self._in_background(self._hang_up(channel_id, extension))
+            raise
         else:
             answered = True
         finally:
             self._close_later(ami)  # Logoff in the background: the caller is waiting on what happens next
         return answered
+
+    async def _hang_up(self, channel_id: str, extension: str) -> None:
+        """Best effort: AMI Hangup of a leg we originated. A failure is logged; an answer then finds no consult and
+        is hung up by the dialplan anyway."""
+        try:
+            async with self._ami() as ami:
+                await ami.action("Hangup", Channel=channel_id)
+        except (AmiError, OSError, TimeoutError):
+            log.warning("Couldn't stop extension %s ringing after the warm transfer was given up", extension)
+        else:
+            log.info("Stopped extension %s ringing: the warm transfer was given up", extension)
 
     async def redirect(self, channel: str, extension: str) -> bool:
         if not channel or not _EXTENSION.match(extension):
@@ -112,6 +132,9 @@ class AsteriskTransferer:
         return True
 
     def _close_later(self, ami: AmiClient) -> None:
-        task = asyncio.create_task(ami.__aexit__(None, None, None))
+        self._in_background(ami.__aexit__(None, None, None))
+
+    def _in_background(self, coro) -> None:
+        task = asyncio.create_task(coro)
         self._closing.add(task)
         task.add_done_callback(self._closing.discard)
