@@ -59,7 +59,8 @@ class Transferer(Protocol):
     async def start_consult(self, caller_channel: str, trunk: str, extension: str, consult_id: str, label: str, *,
                             ring_timeout: int | None = None) -> bool:
         """Ring the department into [keevah-consult] while the caller stays with the AI. True = answered (the
-        colleague's leg then runs the consult); False = no answer, or Asterisk refused (e.g. an old dialplan)."""
+        colleague's leg then runs the consult); False = no answer, or Asterisk refused the Originate. A dialplan
+        without [keevah-consult] usually rings and answers anyway: True, and the leg never reaches the consult."""
         ...
 
     async def redirect(self, channel: str, extension: str) -> bool:
@@ -213,6 +214,7 @@ class CallSession:
         self._pacer: asyncio.Task | None = None
         self._tools: asyncio.Task | None = None
         self._asking: ConsultContext | None = None  # a warm transfer's open question to a colleague
+        self._warned_no_consult = False  # the likely cause of an answered leg that never reached the consult, said once
         self._last_model_audio = 0.0
         self._tasks: list[asyncio.Task] = []
         self._side_tasks: set[asyncio.Task] = set()
@@ -747,7 +749,16 @@ class CallSession:
             # The colleague's leg asks /consult within moments of answering; if it never does, nobody is there.
             await asyncio.wait_for(consult.started.wait(), min(timing.consult_start, timing.consult_decision))
         except TimeoutError:
-            log.warning("Call %s: %s answered, but its leg never reached the consult", self.ctx.call_uuid, extension)
+            if self._warned_no_consult:
+                log.info("Call %s: %s answered, but its leg never reached the consult either", self.ctx.call_uuid,
+                         extension)
+            else:
+                self._warned_no_consult = True
+                log.warning("Call %s: %s answered, but its leg never reached the consult. Most likely Asterisk's "
+                            "extensions.conf has no [keevah-consult] context: copy it from "
+                            "asterisk/extensions.conf.example and run 'asterisk -rx \"dialplan reload\"'. Until then "
+                            "colleagues' phones ring and go silent when answered, and callers are offered a message.",
+                            self.ctx.call_uuid, extension)
             return NO_ANSWER
         # Their leg's decision, or its end without one (e.g. its audio never connected and the dialplan moved on).
         ended = asyncio.create_task(consult.wait_closed())

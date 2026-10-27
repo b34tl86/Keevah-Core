@@ -188,7 +188,7 @@ async def test_start_consult_rings_for_the_organisations_ring_time(tmp_path):
 
 
 async def test_start_consult_no_answer(tmp_path):
-    server = FakeAmi(fail={"Originate"})  # no answer, or an Asterisk without [keevah-consult]
+    server = FakeAmi(fail={"Originate"})  # no answer, or Asterisk refused the Originate
     server.port = await server.start()
     assert await transferer_for(server, tmp_path).start_consult("PJSIP/a-1", "acme-pbx", "1001", CONSULT_ID, "x") \
         is False

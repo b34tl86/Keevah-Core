@@ -36,8 +36,10 @@ class AsteriskTransferer:
                             ring_timeout: int | None = None) -> bool:
         """Ring the department's extension into [keevah-consult] while the caller waits on hold. True = answered
         (their leg then reaches AGI /consult with KEEVAH_CONSULT_ID); False = no answer, or Asterisk refused the
-        Originate (e.g. a dialplan without [keevah-consult]). `ring_timeout` is the organisation's ring time in
-        seconds; without it, the service default."""
+        Originate. A dialplan without [keevah-consult] usually still rings and answers (True), then drops the leg or
+        sends it to the default context, so it never reaches /consult (CallSession counts that as no answer and logs
+        the likely cause). `ring_timeout` is the organisation's ring time in seconds; without it, the service
+        default."""
         ring = ring_timeout or self.ring_timeout
         if not _EXTENSION.match(extension) or not all(v and _SAFE_TOKEN.match(v)
                                                       for v in (caller_channel, trunk, consult_id)):
