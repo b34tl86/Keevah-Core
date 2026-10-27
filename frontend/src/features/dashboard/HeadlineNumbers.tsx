@@ -16,7 +16,8 @@ const PLAIN_BELOW = 10;
 
 const inCalls = (n: number) => `${count(n)} ${n === 1 ? "call" : "calls"}`;
 const inMinutes = (n: number) => `${count(n)} min`;
-const inSeconds = (n: number) => `${count(n)} s`;
+/** The average call is shown as m:ss, so its change is too ("3:08"); under a minute, plain seconds ("45 s"). */
+const inSeconds = (n: number) => (n < 60 ? `${count(n)} s` : minutesSeconds(n));
 
 /**
  * "↑ 18% on the 24 days before". From fewer than 10 before, the plain difference in the tile's unit instead

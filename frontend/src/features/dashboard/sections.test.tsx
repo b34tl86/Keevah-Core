@@ -94,8 +94,19 @@ describe("HeadlineNumbers", () => {
     expect(changeOf("Handled by the receptionist")).toBe("↑ 29 calls on yesterday by this time");
     expect(changeOf("Hung up early")).toBe("↓ 1 call on yesterday by this time");
     expect(changeOf("Minutes on the phone")).toBe("↑ 15 min on yesterday by this time"); // 5 min before, 20 now
-    expect(changeOf("Average call")).toBe("↑ 188 s on yesterday by this time"); // 8 s before, 196 s now
+    expect(changeOf("Average call")).toBe("↑ 3:08 on yesterday by this time"); // 0:08 before, 3:16 now: the tile's own units
     expect(changes().join(" ")).not.toContain("%");
+  });
+
+  it("an average that moves by under a minute is plain seconds, and a drop is shown the same way", () => {
+    const stats = makeStats({
+      days: 1, includes_today: true,
+      totals: { calls: 1, handled: 1, abandoned: 0, seconds: 100, average_seconds: 100 },
+      previous: { calls: 1, handled: 1, abandoned: 0, seconds: 55, average_seconds: 55 },
+      change: { calls: 0, handled: 0, abandoned: null, seconds: 1, average_seconds: 0.8 },
+    });
+    renderPage(<HeadlineNumbers stats={stats} />);
+    expect(changeOf("Average call")).toBe("↑ 45 s on yesterday by this time");
   });
 
   it("an average over fewer than 10 calls before is a plain difference too", () => {
@@ -107,7 +118,7 @@ describe("HeadlineNumbers", () => {
       change: { calls: 0, handled: null, abandoned: -1, seconds: 8, average_seconds: 8 },
     });
     renderPage(<HeadlineNumbers stats={stats} />);
-    expect(changeOf("Average call")).toBe("↑ 88 s on yesterday by this time");
+    expect(changeOf("Average call")).toBe("↑ 1:28 on yesterday by this time");
     expect(changes().join(" ")).not.toContain("%");
   });
 
