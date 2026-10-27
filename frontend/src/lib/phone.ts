@@ -39,13 +39,16 @@ const UAE = [
 
 /**
  * A phone number as people read it: "+971505550101" -> "+971 50 555 0101", "0505550101" -> "050 555 0101". A UAE
- * number written with spaces or hyphens is regrouped the same way. Anything else (an extension, another country's
+ * number written with spaces or hyphens, or without its "+" ("971…", "00971…"), is regrouped the same way. Anything else (an extension, another country's
  * number, "anonymous", words) is shown exactly as given.
  */
 export function formatPhone(value: string | null | undefined): string {
   if (!value) return "";
   if (!/^\+?[\d\s-]+$/.test(value.trim())) return value;
-  const compact = value.replace(/[\s-]/g, "");
+  let compact = value.replace(/[\s-]/g, "");
+  // The country code without its "+": "971505550101", or dialled out as "00971505550101".
+  if (compact.startsWith("00971")) compact = `+${compact.slice(2)}`;
+  else if (compact.startsWith("971")) compact = `+${compact}`;
   for (const { pattern, format } of UAE) if (pattern.test(compact)) return compact.replace(pattern, format);
   return value;
 }

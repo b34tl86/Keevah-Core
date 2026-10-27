@@ -18,6 +18,19 @@ describe("formatPhone", () => {
     expect(formatPhone("04 555 0101")).toBe("04 555 0101");
   });
 
+  it("groups a UAE number written without the +", () => {
+    expect(formatPhone("971505550101")).toBe("+971 50 555 0101");
+    expect(formatPhone("00971505550101")).toBe("+971 50 555 0101");
+    expect(formatPhone("0097145550101")).toBe("+971 4 555 0101");
+    expect(formatPhone("00971 50 555 0101")).toBe("+971 50 555 0101");
+  });
+
+  it("returns other strings exactly as given", () => {
+    for (const value of ["441234567890", "0044123456789", "9715055501", "97150555010199", "anonymous", " 12345 "]) {
+      expect(formatPhone(value)).toBe(value);
+    }
+  });
+
   it("never mangles anything else", () => {
     for (const value of ["anonymous", "Withheld", "+44 20 7123 4567", "ask for Sam after 5", "+9715055501", "800123"]) {
       expect(formatPhone(value)).toBe(value);
