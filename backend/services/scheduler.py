@@ -5,7 +5,6 @@ the rest run none. A job raising is logged and shown in `status()`; it never sto
 server local time. A daily job that was missed (the server was off at its time) runs once on the next start.
 """
 import asyncio
-import fcntl
 import inspect
 import logging
 from collections.abc import Callable
@@ -19,9 +18,24 @@ from backend.config import settings
 from backend.database import SessionLocal
 from backend.models import SystemSetting
 
+try:
+    import fcntl
+except ImportError:  # Windows: the lock file's first byte, locked with msvcrt
+    fcntl = None
+    import msvcrt
+
 log = logging.getLogger(__name__)
 
 TICK_SECONDS = 5  # the longest the loop sleeps; a job is never more than this late
+
+
+def _lock_exclusively(handle) -> None:
+    """Raises OSError while another process (or handle) holds it. Closing the handle releases it."""
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
 
 
 @dataclass
@@ -95,7 +109,7 @@ class Scheduler:
             self._lock_note = f"Couldn't open the lock file: {exc}"
             return False
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_exclusively(handle)
         except OSError:
             handle.close()
             log.info("Scheduler: another process runs the jobs; this one runs none")
