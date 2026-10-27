@@ -28,9 +28,10 @@ SESSION_ID = "5e55f00d-0000-4000-8000-00000000c0de"
 SESSION_PID = 987654
 
 LIVE = "/api/agent-office/live"
-API_ROUTES = (LIVE, "/api/agent-office/ui", "/api/agent-office/visualizer", "/api/agent-office/assets/cyberpunk.jpg")
+# Every route the router has, so a route added later is covered too (the asset route gets a file name).
+API_ROUTES = tuple(route.path.replace("{asset_name}", "cyberpunk.jpg") for route in agent_office.router.routes)
 PAGES = ("/office", "/agent-office")
-REAL_GIT = getattr(agent_office, "_git", None)
+REAL_GIT = agent_office._git
 EMPTY_FEED = {"connected": False, "session": None, "subagents": [], "recentEvents": [],
               "git": {"branch": "", "recentCommits": []}, "metrics": {"totalToolCalls": 0, "activeSubagents": 0}}
 
@@ -50,9 +51,9 @@ def office(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_office, "_git", git)
     # Each test starts with nothing cached, and a clock of its own.
     clock = [1000.0]
-    monkeypatch.setattr(agent_office, "_clock", lambda: clock[0], raising=False)
-    monkeypatch.setattr(agent_office, "_live_cache", {}, raising=False)
-    monkeypatch.setattr(agent_office, "_page_cache", {}, raising=False)
+    monkeypatch.setattr(agent_office, "_clock", lambda: clock[0])
+    monkeypatch.setattr(agent_office, "_live_cache", {})
+    monkeypatch.setattr(agent_office, "_page_cache", {})
     return SimpleNamespace(repo=repo, home=home, tmp=tmp_path, git=git, clock=clock)
 
 
@@ -134,10 +135,15 @@ def test_the_live_feed_needs_a_signed_in_super_admin(client, admin_client, viewe
 
 
 def test_every_agent_office_api_route_is_super_admin_only(client, admin_client, viewer_client):
-    for path in API_ROUTES:
-        assert client.get(path).status_code == 401, path
-        assert admin_client.get(path).status_code == 403, path
-        assert viewer_client.get(path).status_code == 403, path
+    routes = agent_office.router.routes
+    assert {LIVE, "/api/agent-office/ui", "/api/agent-office/visualizer"} <= {r.path for r in routes}
+    for route in routes:
+        path = route.path.replace("{asset_name}", "cyberpunk.jpg")
+        assert "{" not in path, f"give {route.path} a sample value here"
+        for method in route.methods:
+            assert client.request(method, path).status_code == 401, (method, path)
+            assert admin_client.request(method, path).status_code == 403, (method, path)
+            assert viewer_client.request(method, path).status_code == 403, (method, path)
 
 
 def test_a_super_admin_gets_the_api_pages(super_admin_client):
@@ -163,7 +169,7 @@ def test_no_cross_site_reading(super_admin_client, office):
     responses = [
         super_admin_client.get(LIVE, headers=origin),
         super_admin_client.options(LIVE, headers={**origin, "Access-Control-Request-Method": "GET"}),
-        *(super_admin_client.get(path, headers=origin) for path in (*PAGES, *API_ROUTES[1:])),
+        *(super_admin_client.get(path, headers=origin) for path in (*PAGES, *API_ROUTES) if path != LIVE),
     ]
     for resp in responses:
         cors = [h for h in resp.headers if h.lower().startswith("access-control-")]
@@ -263,6 +269,69 @@ def test_labels_cannot_carry_markup(super_admin_client, office):
     assert body["subagents"][0]["task"] == "script alert(1) /script Tidy up"
 
 
+# ------------------------------------------------------------------ labels: tricky inputs (review round 1)
+
+AWS_STYLE_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"  # AWS's documented example key, not a real one
+SECRET_LIKE = [
+    AWS_STYLE_SECRET,
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMTIz",  # a JWT: dots inside
+    "dGhpcyBpcyBhIGZha2Ugc2VjcmV0IHZhbHVl+/==",  # base64 with + / and = padding
+    "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh",  # 34 letters, mixed case, no digit
+    "ghp_FAKE0token1for2tests3only4abcdef",
+]
+
+
+@pytest.mark.parametrize("secret", SECRET_LIKE)
+def test_a_key_like_run_is_hidden(secret):
+    label = agent_office._label(f"Use {secret} now", 80)
+    assert label == "Use … now"
+
+
+@pytest.mark.parametrize(("raw", "shown"), [
+    ("Sign in with pw=Sup3rS3cret!", "Sign in with pw=…"),
+    ("PASSWORD=\"correct horse battery staple\" ./run", "PASSWORD=… ./run"),
+    ("pass='a b c' then", "pass=… then"),
+    ("api_key = 12345 rest", "api_key = … rest"),
+    ("--token=abc next", "--token=… next"),
+    ("AWS_SECRET_ACCESS_KEY=abc", "AWS_SECRET_ACCESS_KEY=…"),
+    ("Secret=x&user=y", "Secret=…"),
+])
+def test_a_secret_looking_pair_is_hidden(raw, shown):
+    assert agent_office._label(raw, 80) == shown
+
+
+@pytest.mark.parametrize("text", [
+    "Run the tests", "Edit agent_office.py", "Read README.md", "test_agent_office_security.py",
+    "keyboard=us", "monkey=1", "passport=ok", "src=x", "AgentOfficeSecurityReview", "Release v1.2.3",
+    "backend/routers/agent_office.py", "2026-10-27 09:15",
+])
+def test_ordinary_text_is_kept(text):
+    assert agent_office._label(text, 80) == text
+
+
+def test_a_cap_never_reveals_part_of_a_key():
+    label = agent_office._label("x" * 30 + " " + AWS_STYLE_SECRET, 40)
+    assert label == "x" * 30 + " …"
+    assert not any(part in label for part in ("wJal", "K7MD", "bPxR"))
+
+
+def test_quotes_and_ampersands_are_stripped_as_well_as_angle_brackets():
+    """A second line of defence for attribute contexts: no quote of any kind, no & to start an entity."""
+    label = agent_office._label("""Say "hi" & 'bye' `now` <b>x</b>""", 80)
+    assert label == "Say hi bye now b x /b"
+    assert not set(label) & set("\"'`&<>")
+
+
+def test_secrets_in_the_feed_are_hidden(super_admin_client, office):
+    write_session(office, main=[
+        _tool_use("Bash", command="ls", description="Sign in with pw=Sup3rS3cret!"),
+        _tool_use("Agent", description=f"Rotate {AWS_STYLE_SECRET}"),
+    ])
+    resp = _live(super_admin_client)
+    assert "Sup3rS3cret" not in resp.text and "wJalr" not in resp.text
+    assert [e["detail"] for e in resp.json()["recentEvents"]] == ["Sign in with pw=…", "Rotate …"]
+
+
 # ------------------------------------------------------------------ Medium: the pages' security policy
 
 OFFICE_CSP = (
@@ -330,7 +399,7 @@ def test_the_feed_is_worked_out_at_most_once_per_window(super_admin_client, offi
 
 
 def test_the_feed_is_rate_limited(super_admin_client):
-    limit = int(getattr(agent_office, "LIVE_LIMIT", "60/minute").split("/")[0])
+    limit = int(agent_office.LIVE_LIMIT.split("/")[0])
     assert limit >= 48  # two tabs polling every 2.5 s still fit
     codes = [super_admin_client.get(LIVE).status_code for _ in range(limit + 1)]
     assert codes[:limit] == [200] * limit
@@ -397,6 +466,24 @@ def test_a_missing_page_or_asset_is_a_plain_404(client, super_admin_client, offi
     assert super_admin_client.get("/api/agent-office/ui").status_code == 404
     assert super_admin_client.get("/api/agent-office/assets/cyberpunk.jpg").status_code == 404
     assert super_admin_client.get("/api/agent-office/assets/..").status_code == 404  # a folder is not an asset
+
+
+def test_a_subagent_log_is_read_only_from_its_tail(super_admin_client, office):
+    """Like the main log: only the last MAIN_LOG_TAIL_BYTES of a subagent log is read, however long it grows."""
+    filler = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x" * 1000}]}}
+    records = [_tool_use("Edit", file_path="/a/early.py")]
+    records += [filler] * (agent_office.MAIN_LOG_TAIL_BYTES // 1000 + 10)  # pushes "early" out of the tail
+    records += [_tool_use("Edit", file_path="/a/late.py")]
+    write_session(office, main=[], subagents=[("0123456789abcdef", records, {"description": "Long run"})])
+    [sub] = _live(super_admin_client).json()["subagents"]
+    assert (sub["files"], sub["toolCount"], sub["lastTool"]) == (["late.py"], 1, "Edit")
+
+
+def test_a_page_file_that_isnt_utf8_is_a_plain_404(client, super_admin_client, office):
+    (office.repo / "agent-office.html").write_bytes(b"<html>\xff\xfe\xfa not utf-8</html>")
+    for path in PAGES:
+        assert client.get(path).status_code == 404, path
+    assert super_admin_client.get("/api/agent-office/ui").status_code == 404
 
 
 # ------------------------------------------------------------------ name and role helpers
