@@ -201,6 +201,8 @@ function DepartmentItem({
   const rowLabelId = `${id}-for`;
   const hasEmail = !!row?.notes_email?.trim();
   const cold = row?.transfer === "cold";
+  // Send notes as it was when the email was cleared, so retyping the email brings that choice back.
+  const sendBeforeClear = useRef<SendNotes | null>(null);
 
   return (
     <li className="space-y-1 py-4 first:pt-0 last:pb-0">
@@ -302,10 +304,17 @@ function DepartmentItem({
               onChange={(event) => {
                 const had = !!getValues(`${path}.notes_email`).trim();
                 const has = !!event.target.value.trim();
-                // No email, no notes. A first email on a warm row asks the colleague, the spec's default.
-                if (!has) setValue(`${path}.send_notes`, "never", { shouldDirty: true });
-                else if (!had && getValues(`${path}.transfer`) === "warm") {
-                  setValue(`${path}.send_notes`, "ask", { shouldDirty: true });
+                if (had && !has) {
+                  // No email, no notes, until it's typed again.
+                  sendBeforeClear.current = getValues(`${path}.send_notes`);
+                  setValue(`${path}.send_notes`, "never", { shouldDirty: true });
+                } else if (!had && has) {
+                  // The choice the row had before its email was cleared. A row that was on Never for want of an
+                  // email asks the colleague when it's warm, the spec's default. A cold row can't ask.
+                  const warm = getValues(`${path}.transfer`) === "warm";
+                  const next = sendBeforeClear.current ?? (warm ? "ask" : "never");
+                  sendBeforeClear.current = null;
+                  setValue(`${path}.send_notes`, next === "ask" && !warm ? "never" : next, { shouldDirty: true });
                 }
                 if (has !== had) clearErrors(`${path}.send_notes`);
                 return emailField.onChange(event);
