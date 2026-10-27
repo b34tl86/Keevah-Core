@@ -78,18 +78,25 @@ folder that it deletes afterwards. It never touches a Keevah already running on 
    ```
 
 5. `release.yml` takes it from there:
-   - it checks that the tag and `pyproject.toml` say the same version, and stops if they don't;
+   - it checks that the tag and `pyproject.toml` say the same version, and that both CHANGELOGs (this one and the
+     showcase's) have the version's section. If not, it stops in its first minute, before any package is built;
    - it builds and smoke-tests the packages on Linux, macOS and Windows, and zips them as
      `keevah-1.0.1-linux.zip`, `keevah-1.0.1-macos.zip` and `keevah-1.0.1-windows.zip`, with `SHA256SUMS.txt`;
    - it creates the release here, with the notes from CHANGELOG's `## [1.0.1]` section. If you created the release
-     yourself first, with hand-written notes, it only adds the files and keeps your notes;
+     yourself first, with hand-written notes, it only adds the files and keeps your notes. Publish such a release
+     before you tag: if it is still a draft, the run stops with an error and nothing is published or mirrored;
    - it mirrors the release to `b34tl86/Keevah`, tagged on that repository's `main` and marked as the latest
      release. The files are the three packages and `SHA256SUMS.txt` exactly as published here, checked against the
      checksums first. The notes are the `## [1.0.1]` section of the showcase's own `CHANGELOG.md`, fetched from
      `b34tl86/Keevah`; if it has none, or it links into this repository, the mirror stops and uploads nothing.
 
+A tag with a pre-release part, such as `v1.1.0-rc.1` (and `version = "1.1.0-rc.1"` in `pyproject.toml`), is
+published as a pre-release here and on the showcase, and is never marked the latest release.
+
 To run it again for a tag whose build failed before anything was published, open **Actions → Release → Run
-workflow** and give the tag. For a release that is published here but wasn't mirrored, don't: see *A missed mirror*.
+workflow** and give the tag. A run never replaces packages that are already published: if the release here has
+them, it stops. For a release that is published here but wasn't mirrored, see *A missed mirror*. Release runs are
+never cancelled by a newer push, and neither are CI runs on `master`.
 
 ### The showcase token
 
@@ -115,6 +122,7 @@ gh release create "$TAG" mirror/keevah-"$VERSION"-*.zip mirror/SHA256SUMS.txt --
   --target main --latest --title "Keevah $VERSION" --notes-file mirror/showcase-notes.md
 ```
 
-If the showcase release exists already, add the files to it instead:
+For a pre-release, use `--prerelease --latest=false` instead of `--latest`. If the showcase release exists already,
+add the files to it instead:
 `gh release upload "$TAG" mirror/keevah-"$VERSION"-*.zip mirror/SHA256SUMS.txt --clobber --repo b34tl86/Keevah`.
 Then delete the `mirror` folder.
