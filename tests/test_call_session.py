@@ -5,6 +5,7 @@ import math
 import secrets
 import struct
 import time
+from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime
 
@@ -1136,6 +1137,48 @@ async def test_pressing_0_while_an_agent_is_ringing_still_reaches_the_fallback()
     payload = await asyncio.wait_for(task, 3)
     assert transferer.cancelled and transferer.redirects == [(CHANNEL, "100")]
     assert payload["end_reason"] == "caller_pressed_0"
+
+
+class YesDuringTheRedirect(FakeTransferer):
+    """The colleague's yes reaches /consult-result while the fallback Redirect is still on its way to Asterisk."""
+
+    async def redirect(self, channel, extension):
+        (consult,) = self.consults.opened.values()
+        self.closed_at_redirect = consult.closed
+        consult.settle(ConsultResult("accepted"))
+        self.late_answer = consult.finish()  # AGI /consult-result
+        await asyncio.sleep(0.05)  # the Redirect's AMI round trip
+        return await super().redirect(channel, extension)
+
+
+@pytest.mark.parametrize("ending,person", [("caller_pressed_0", True), ("caller_pressed_0", False),
+                                           ("bridge_closed", True), ("shutdown", False)])
+async def test_a_consult_is_ended_before_the_fallback_moves_the_caller(ending, person):
+    """Pressing 0, the AI dropping out or the service stopping while a colleague is being asked: their leg is let go
+    first, so a yes that arrives during the fallback Redirect is told "decline" and can't Bridge() the caller too."""
+    bridge, backend = FakeBridge(), FakeBackend()
+    transferer = YesDuringTheRedirect(decision=None, person=person)  # the colleague hasn't decided yet
+    session, reader, _ = build(bridge, transferer=transferer, backend=backend)
+    with_options(session, billing={"transfer": "warm", "send_notes": "ask"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: any(c.started.is_set() for c in session.consults.opened.values()))
+    if ending == "caller_pressed_0":
+        press(reader, b"0")
+    elif ending == "bridge_closed":
+        await bridge.close()  # the AI drops out
+    else:
+        task.cancel()  # the service is shutting down
+    with suppress(asyncio.CancelledError):
+        await asyncio.wait_for(task, 3)
+    ((_, payload),) = backend.ingested
+    assert transferer.closed_at_redirect and transferer.late_answer == "decline"
+    assert transferer.redirects == [(CHANNEL, "100")] and transferer.leg_results == ["decline"]
+    assert payload["end_reason"] == ending
+    assert (payload["transferred_to_extension"], payload["transfer_warm"]) == ("100", False)
+    assert payload["transfer_attempts"] == [{"department": "billing", "style": "warm",
+                                             "outcome": "declined" if person else "no_answer", "notes_due": False}]
+    assert_valid_ingest(payload)
 
 
 async def test_other_digits_are_ignored():

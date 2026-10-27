@@ -204,6 +204,8 @@ class CallSession:
         self._notice_text = (ctx.config.get("ai_notice_text") or "").strip() if notice else ""
         self._outbuf = bytearray()
         self._pacer: asyncio.Task | None = None
+        self._tools: asyncio.Task | None = None
+        self._asking: ConsultContext | None = None  # a warm transfer's open question to a colleague
         self._last_model_audio = 0.0
         self._tasks: list[asyncio.Task] = []
         self._side_tasks: set[asyncio.Task] = set()
@@ -239,6 +241,7 @@ class CallSession:
             cancelled = True
             self._end_reason = self._end_reason or "shutdown"
         try:
+            await self._stop_tools()
             await self._let_notice_finish()
         except asyncio.CancelledError:
             cancelled = True
@@ -279,6 +282,18 @@ class CallSession:
             self._ringback = False
             self._ringback_pos = 0
 
+    async def _stop_tools(self) -> None:
+        """The AI's part of the call is over (the caller pressed 0 or hung up, the AI dropped out, the service is
+        stopping): no tool may act on the call any more. A colleague still being asked about a warm transfer is let go
+        first (a yes arriving now gets "decline" at /consult-result, so it can't Bridge() the caller while the fallback
+        Redirect moves them), and the try is recorded, before anything else happens to the caller."""
+        if self._asking is not None:
+            self._asking.close()
+        tools = self._tools
+        if tools is not None and not tools.done():
+            tools.cancel()
+            await asyncio.wait({tools})
+
     async def _let_notice_finish(self) -> None:
         """However the AI's part ends early (the caller pressed 0, the AI couldn't connect or dropped out), the
         caller hears the notice to its end before anything else happens. Not once they have hung up, or the audio
@@ -300,7 +315,7 @@ class CallSession:
         await self._live(status="in_progress")
         inbound = asyncio.create_task(self._pump_inbound(), name="inbound")
         model_audio = asyncio.create_task(self._receive_model_audio(), name="model-audio")
-        tools = asyncio.create_task(self._handle_tools(), name="tools")
+        tools = self._tools = asyncio.create_task(self._handle_tools(), name="tools")
         silence = asyncio.create_task(self._watch_silence(), name="silence")
         self._tasks += [inbound, model_audio, tools, silence]
         done, _ = await asyncio.wait([inbound, model_audio, tools, silence], timeout=self.timing.max_call,
@@ -672,11 +687,13 @@ class CallSession:
         previous = self._end_reason
         recorded = False
         self._hold, self._hold_pos = True, 0
+        self._asking = consult
         try:
             try:
                 outcome = await self._consult(consult, extension)
             finally:
                 self.consults.close_consult(consult.consult_id)  # its leg ends now, unless it's being bridged
+                self._asking = None
             if outcome == ACCEPTED:
                 # Bridge() now takes the caller, closing our socket: the call ends, and this task with it.
                 await asyncio.sleep(self.timing.consult_bridge)
