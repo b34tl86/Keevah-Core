@@ -406,24 +406,29 @@
     // Campus-Wide Subagent Stations (With Priority Long Table for All Part-Timers):
     const EXTRA_SEATS = [
       // 1. Communal Long Table Seats (Part-Timers sit together here!)
-      { x: 9.6,  y: 16.1, seatX: 9.6,  seatY: 15.75, name: "Long Table Seat 1", zone: "partTimerStudio", isLongTable: true, seatIndex: 0, facing: 'south' },
-      { x: 11.5, y: 16.1, seatX: 11.5, seatY: 15.75, name: "Long Table Seat 2", zone: "partTimerStudio", isLongTable: true, seatIndex: 1, facing: 'south' },
-      { x: 13.4, y: 16.1, seatX: 13.4, seatY: 15.75, name: "Long Table Seat 3", zone: "partTimerStudio", isLongTable: true, seatIndex: 2, facing: 'south' },
-      { x: 9.6,  y: 17.5, seatX: 9.6,  seatY: 17.85, name: "Long Table Seat 4", zone: "partTimerStudio", isLongTable: true, seatIndex: 3, facing: 'north' },
-      { x: 11.5, y: 17.5, seatX: 11.5, seatY: 17.85, name: "Long Table Seat 5", zone: "partTimerStudio", isLongTable: true, seatIndex: 4, facing: 'north' },
-      { x: 13.4, y: 17.5, seatX: 13.4, seatY: 17.85, name: "Long Table Seat 6", zone: "partTimerStudio", isLongTable: true, seatIndex: 5, facing: 'north' },
-      { x: 8.6,  y: 16.8, seatX: 8.2,  seatY: 16.8,  name: "Long Table Head Seat A", zone: "partTimerStudio", isLongTable: true, seatIndex: 6, facing: 'east' },
-      { x: 14.4, y: 16.8, seatX: 14.8, seatY: 16.8,  name: "Long Table Head Seat B", zone: "partTimerStudio", isLongTable: true, seatIndex: 7, facing: 'west' },
+      // North row (Seats 1-3): facing south into table. Laptop at y=16.3, chair directly behind at (x - 0.55, y - 0.55)
+      { x: 9.8,  y: 16.3, seatX: 9.25, seatY: 15.75, name: "Long Table Seat 1", zone: "partTimerStudio", isLongTable: true, seatIndex: 0, facing: 'south' },
+      { x: 11.5, y: 16.3, seatX: 10.95, seatY: 15.75, name: "Long Table Seat 2", zone: "partTimerStudio", isLongTable: true, seatIndex: 1, facing: 'south' },
+      { x: 13.2, y: 16.3, seatX: 12.65, seatY: 15.75, name: "Long Table Seat 3", zone: "partTimerStudio", isLongTable: true, seatIndex: 2, facing: 'south' },
+
+      // South row (Seats 4-6): facing north into table. Laptop at y=16.9, chair directly in front at (x + 0.55, y + 0.55)
+      { x: 9.8,  y: 16.9, seatX: 10.35, seatY: 17.45, name: "Long Table Seat 4", zone: "partTimerStudio", isLongTable: true, seatIndex: 3, facing: 'north' },
+      { x: 11.5, y: 16.9, seatX: 12.05, seatY: 17.45, name: "Long Table Seat 5", zone: "partTimerStudio", isLongTable: true, seatIndex: 4, facing: 'north' },
+      { x: 13.2, y: 16.9, seatX: 13.75, seatY: 17.45, name: "Long Table Seat 6", zone: "partTimerStudio", isLongTable: true, seatIndex: 5, facing: 'north' },
+
+      // Head seats (Seats 7-8): West and East ends of the communal table
+      { x: 9.0,  y: 16.6, seatX: 8.45,  seatY: 17.15, name: "Long Table Head Seat A", zone: "partTimerStudio", isLongTable: true, seatIndex: 6, facing: 'east' },
+      { x: 14.0, y: 16.6, seatX: 14.55, seatY: 16.05, name: "Long Table Head Seat B", zone: "partTimerStudio", isLongTable: true, seatIndex: 7, facing: 'west' },
 
       // 2. Meeting Room Conference Seats
-      { x: 18.0, y: 15.5, seatX: 17.8, seatY: 15.3, name: "Meeting Room Chair 1", zone: "meetingRoom" },
-      { x: 21.0, y: 15.5, seatX: 21.2, seatY: 15.3, name: "Meeting Room Chair 2", zone: "meetingRoom" },
-      { x: 18.0, y: 17.5, seatX: 17.8, seatY: 17.7, name: "Meeting Room Chair 3", zone: "meetingRoom" },
-      { x: 21.0, y: 17.5, seatX: 21.2, seatY: 17.7, name: "Meeting Room Chair 4", zone: "meetingRoom" },
+      { x: 18.0, y: 15.5, seatX: 17.8, seatY: 15.3, name: "Meeting Room Chair 1", zone: "meetingRoom", facing: 'south' },
+      { x: 21.0, y: 15.5, seatX: 21.2, seatY: 15.3, name: "Meeting Room Chair 2", zone: "meetingRoom", facing: 'south' },
+      { x: 18.0, y: 17.5, seatX: 17.8, seatY: 17.7, name: "Meeting Room Chair 3", zone: "meetingRoom", facing: 'north' },
+      { x: 21.0, y: 17.5, seatX: 21.2, seatY: 17.7, name: "Meeting Room Chair 4", zone: "meetingRoom", facing: 'north' },
 
       // 3. The Pantry Bistro & Break Seating
-      { x: 2.5,  y: 4.8,  seatX: 2.5,  seatY: 4.8,  name: "Pantry Bistro Stool 1", zone: "pantry" },
-      { x: 5.2,  y: 3.2,  seatX: 5.2,  seatY: 3.2,  name: "Pantry Espresso Bar Stool", zone: "pantry" },
+      { x: 2.5,  y: 4.8,  seatX: 2.5,  seatY: 4.8,  name: "Pantry Bistro Stool 1", zone: "pantry", facing: 'east' },
+      { x: 5.2,  y: 3.2,  seatX: 5.2,  seatY: 3.2,  name: "Pantry Espresso Bar Stool", zone: "pantry", facing: 'south' },
     ];
 
     // Room POIs & Interactive Prop Targets:
@@ -1577,23 +1582,29 @@
       // F. High-Back Breathable Mesh Backrest with Dynamic Spine Y-Frame
       ctx.strokeStyle = isCyber ? '#334155' : (isClay ? '#cbd5e1' : '#94a3b8');
       ctx.lineWidth = 2 * zoom;
+
+      const isNorthFacing = facingDir === 'north';
+      const spineStartY = isNorthFacing ? p.y + 0.5 * zoom : p.y - 1.5 * zoom;
+      const spineEndY = isNorthFacing ? p.y - 10 * zoom : p.y - 16 * zoom;
       ctx.beginPath();
-      ctx.moveTo(p.x, p.y - 1.5 * zoom);
-      ctx.lineTo(p.x, p.y - 16 * zoom);
+      ctx.moveTo(p.x, spineStartY);
+      ctx.lineTo(p.x, spineEndY);
       ctx.stroke();
 
       // Horizontal Lumbar Support Band
+      const lumbarY = isNorthFacing ? p.y - 6 * zoom : p.y - 11 * zoom;
       ctx.fillStyle = isCyber ? '#020617' : (isClay ? '#e2e8f0' : '#0f172a');
       ctx.beginPath();
-      ctx.roundRect(p.x - 5.5 * zoom, p.y - 11 * zoom, 11 * zoom, 2.8 * zoom, 1.2 * zoom);
+      ctx.roundRect(p.x - 5.5 * zoom, lumbarY, 11 * zoom, 2.8 * zoom, 1.2 * zoom);
       ctx.fill();
 
       // Mesh Backrest Frame (Curved ergonomic contour)
+      const meshBackY = isNorthFacing ? p.y - 12 * zoom : p.y - 18 * zoom;
       ctx.fillStyle = isCyber 
         ? 'rgba(11, 19, 41, 0.88)' 
         : (isClay ? 'rgba(248, 250, 252, 0.90)' : (isNightMode ? 'rgba(15, 23, 42, 0.85)' : 'rgba(100, 116, 139, 0.85)'));
       ctx.beginPath();
-      ctx.roundRect(p.x - 7 * zoom, p.y - 18 * zoom, 14 * zoom, 14 * zoom, 3.5 * zoom);
+      ctx.roundRect(p.x - 7 * zoom, meshBackY, 14 * zoom, 14 * zoom, 3.5 * zoom);
       ctx.fill();
       ctx.strokeStyle = seatBorder;
       ctx.lineWidth = 1.2 * zoom;
@@ -2247,8 +2258,7 @@
       // 10. Executive Swivel Chairs for Boardroom & Overflow Stations
       EXTRA_SEATS.forEach(seat => {
         const isMeeting = seat.zone === 'meetingRoom';
-        const isFacingNorth = seat.facing === 'north';
-        drawErgonomicMeshChair(seat.seatX || seat.x, seat.seatY || seat.y, isFacingNorth ? 'desk' : 'table', isMeeting, false);
+        drawErgonomicMeshChair(seat.seatX || seat.x, seat.seatY || seat.y, seat.facing || 'south', isMeeting, false);
       });
     }
 
@@ -2377,53 +2387,94 @@
       ctx.fill();
     }
 
-    // --- Dedicated Communal Long Table Workbench for Part-Timers ---
+    // --- Dedicated Communal Long Table Workbench for Part-Timers (True 3D Isometric POD) ---
     function drawPartTimerLongTable() {
       const isCyber = visualTheme === 'cyber';
       const isClay = visualTheme === 'clay';
 
-      // Center of the Part-Timer Long Table at (11.5, 16.8)
-      const pCenter = isoToScreen(11.5, 16.8, 0);
-      const tableY = pCenter.y - 20 * zoom;
+      // World grid bounds of the Communal Long Table
+      const x1 = 8.6;
+      const x2 = 14.4;
+      const y1 = 15.95;
+      const y2 = 17.25;
+      const tableZ = 15.0; // Elevation in isometric units (~17.25px at zoom 1.0)
+      const slabThick = 4.5 * zoom;
 
-      // 1. Broad Ambient Floor Shadow under the entire Long Table
-      ctx.fillStyle = isNightMode ? 'rgba(0, 0, 0, 0.40)' : 'rgba(0, 0, 0, 0.22)';
+      // 1. Broad Ambient Floor Shadow under the entire Long Table (Floor gz = 0)
+      const fNW = isoToScreen(x1, y1, 0);
+      const fNE = isoToScreen(x2, y1, 0);
+      const fSE = isoToScreen(x2, y2, 0);
+      const fSW = isoToScreen(x1, y2, 0);
+
+      ctx.fillStyle = isNightMode ? 'rgba(0, 0, 0, 0.42)' : 'rgba(0, 0, 0, 0.22)';
       ctx.beginPath();
-      ctx.ellipse(pCenter.x, pCenter.y + 14 * zoom, 120 * zoom, 34 * zoom, 0, 0, Math.PI * 2);
+      ctx.moveTo(fNW.x, fNW.y + 4 * zoom);
+      ctx.lineTo(fNE.x + 4 * zoom, fNE.y + 4 * zoom);
+      ctx.lineTo(fSE.x, fSE.y + 8 * zoom);
+      ctx.lineTo(fSW.x - 4 * zoom, fSW.y + 8 * zoom);
+      ctx.closePath();
       ctx.fill();
 
       // 2. Heavy Architectural Steel Trestle Bases (3 Sturdy Pylons: Left, Center, Right)
       const trestleXs = [9.4, 11.5, 13.6];
       const legColor = isCyber ? '#030712' : (isClay ? '#cbd5e1' : '#1e293b');
+      const legBorder = isCyber ? '#06b6d440' : (isClay ? '#94a3b8' : '#334155');
+
       trestleXs.forEach(tx => {
-        const lp = isoToScreen(tx, 16.8, 0);
+        const tTop = isoToScreen(tx, 16.6, tableZ - 2);
+        const tFloor = isoToScreen(tx, 16.6, 0);
+        const colW = 10 * zoom;
+
+        // Vertical Pylon Column
         ctx.fillStyle = legColor;
         ctx.beginPath();
-        ctx.roundRect(lp.x - 9 * zoom, lp.y - 14 * zoom, 18 * zoom, 22 * zoom, 3 * zoom);
+        ctx.roundRect(tFloor.x - colW / 2, tTop.y, colW, tFloor.y - tTop.y + 2 * zoom, 2 * zoom);
         ctx.fill();
-
-        ctx.strokeStyle = isCyber ? '#06b6d440' : (isClay ? '#94a3b8' : '#334155');
+        ctx.strokeStyle = legBorder;
         ctx.lineWidth = 1 * zoom;
         ctx.stroke();
 
-        // Floor base spreader bar
-        ctx.fillRect(lp.x - 14 * zoom, lp.y + 6 * zoom, 28 * zoom, 3 * zoom);
+        // Floor Base Spreader Bar along Y
+        const spNorth = isoToScreen(tx, 16.1, 0);
+        const spSouth = isoToScreen(tx, 17.1, 0);
+        ctx.strokeStyle = legColor;
+        ctx.lineWidth = 4 * zoom;
+        ctx.beginPath();
+        ctx.moveTo(spNorth.x, spNorth.y);
+        ctx.lineTo(spSouth.x, spSouth.y);
+        ctx.stroke();
       });
 
-      // 3. Continuous Long Tabletop Slab
-      const slabW = 114 * zoom;
-      const slabH = 26 * zoom;
-      const slabThick = 4.5 * zoom;
+      // 3. 3D Elevated Tabletop Corners (Elevated at tableZ)
+      const pNW = isoToScreen(x1, y1, tableZ);
+      const pNE = isoToScreen(x2, y1, tableZ);
+      const pSE = isoToScreen(x2, y2, tableZ);
+      const pSW = isoToScreen(x1, y2, tableZ);
 
-      // Under-bevel / rim thickness
-      const rimColor = isCyber ? '#020617' : (isClay ? '#e2e8f0' : '#0f172a');
+      // Fascia Under-Bevel / Rim Drop (Facing Viewer: South Front Face & East End Face)
+      const rimColor = isCyber ? '#020617' : (isClay ? '#cbd5e1' : '#0f172a');
       ctx.fillStyle = rimColor;
+
+      // A. South Front Fascia (pSW to pSE)
       ctx.beginPath();
-      ctx.roundRect(pCenter.x - slabW, tableY + slabThick, slabW * 2, slabH, 6 * zoom);
+      ctx.moveTo(pSW.x, pSW.y);
+      ctx.lineTo(pSE.x, pSE.y);
+      ctx.lineTo(pSE.x, pSE.y + slabThick);
+      ctx.lineTo(pSW.x, pSW.y + slabThick);
+      ctx.closePath();
       ctx.fill();
 
-      // Tabletop Surface (Warm Birch Clay or Dark Carbon Cyber)
-      const topGrad = ctx.createLinearGradient(pCenter.x - slabW, tableY, pCenter.x + slabW, tableY + slabH);
+      // B. East End Fascia (pSE to pNE)
+      ctx.beginPath();
+      ctx.moveTo(pSE.x, pSE.y);
+      ctx.lineTo(pNE.x, pNE.y);
+      ctx.lineTo(pNE.x, pNE.y + slabThick);
+      ctx.lineTo(pSE.x, pSE.y + slabThick);
+      ctx.closePath();
+      ctx.fill();
+
+      // 4. Main Isometric Tabletop Surface
+      const topGrad = ctx.createLinearGradient(pSW.x, pSW.y, pNE.x, pNE.y);
       if (isCyber) {
         topGrad.addColorStop(0, '#0a1020');
         topGrad.addColorStop(0.5, '#070c18');
@@ -2439,43 +2490,65 @@
 
       ctx.fillStyle = topGrad;
       ctx.beginPath();
-      ctx.roundRect(pCenter.x - slabW, tableY, slabW * 2, slabH, 6 * zoom);
+      ctx.moveTo(pNW.x, pNW.y);
+      ctx.lineTo(pNE.x, pNE.y);
+      ctx.lineTo(pSE.x, pSE.y);
+      ctx.lineTo(pSW.x, pSW.y);
+      ctx.closePath();
       ctx.fill();
 
+      // Perimeter Trim & Piping
       ctx.strokeStyle = isCyber ? '#a855f7' : (isClay ? '#cbd5e1' : '#475569');
       ctx.lineWidth = 1.2 * zoom;
       ctx.stroke();
 
-      // Specular highlight along front chamfer
+      // Specular Highlight along Front Chamfer (pSW -> pSE -> pNE)
       ctx.strokeStyle = isCyber ? '#c084fc' : (isClay ? 'rgba(255, 255, 255, 0.9)' : '#64748b');
       ctx.lineWidth = 1 * zoom;
       ctx.beginPath();
-      ctx.moveTo(pCenter.x - slabW + 6 * zoom, tableY + slabH);
-      ctx.lineTo(pCenter.x + slabW - 6 * zoom, tableY + slabH);
+      ctx.moveTo(pSW.x, pSW.y);
+      ctx.lineTo(pSE.x, pSE.y);
+      ctx.lineTo(pNE.x, pNE.y);
       ctx.stroke();
 
-      // 4. Center Aluminum Power & Data Raceway Spine
-      const spineY = tableY + slabH / 2 - 2 * zoom;
+      // 5. Center Aluminum Power & Data Raceway Channel along the length
+      const raceNW = isoToScreen(x1 + 0.6, 16.55, tableZ);
+      const raceNE = isoToScreen(x2 - 0.6, 16.55, tableZ);
+      const raceSE = isoToScreen(x2 - 0.6, 16.65, tableZ);
+      const raceSW = isoToScreen(x1 + 0.6, 16.65, tableZ);
+
       ctx.fillStyle = isCyber ? '#020617' : (isClay ? '#e2e8f0' : '#0f172a');
       ctx.beginPath();
-      ctx.roundRect(pCenter.x - slabW + 16 * zoom, spineY, (slabW * 2) - 32 * zoom, 4 * zoom, 1.5 * zoom);
+      ctx.moveTo(raceNW.x, raceNW.y);
+      ctx.lineTo(raceNE.x, raceNE.y);
+      ctx.lineTo(raceSE.x, raceSE.y);
+      ctx.lineTo(raceSW.x, raceSW.y);
+      ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = isCyber ? 'rgba(168, 85, 247, 0.5)' : '#94a3b8';
+      ctx.lineWidth = 0.8 * zoom;
+      ctx.stroke();
 
-      // Power indicators along the spine
+      // Pulsing Power LEDs along the channel
       const socketCount = 6;
       for (let s = 0; s < socketCount; s++) {
-        const sockX = pCenter.x - slabW + 28 * zoom + s * (slabW * 2 - 56 * zoom) / (socketCount - 1);
+        const st = s / (socketCount - 1);
+        const sockGx = (x1 + 1.0) + st * (x2 - x1 - 2.0);
+        const sockP = isoToScreen(sockGx, 16.6, tableZ);
         ctx.fillStyle = isCyber ? '#a855f7' : (isClay ? '#10b981' : '#38bdf8');
-        ctx.fillRect(sockX - 2 * zoom, spineY + 1 * zoom, 4 * zoom, 2 * zoom);
+        ctx.beginPath();
+        ctx.arc(sockP.x, sockP.y, 1.4 * zoom, 0, Math.PI * 2);
+        ctx.fill();
       }
 
-      // 5. Part-Timer Studio Signage Plaque at table front
+      // 6. Part-Timer Studio Signage Plaque at table front
+      const pPlaque = isoToScreen(11.5, 17.3, 0);
       ctx.save();
       ctx.font = `bold ${Math.max(6.5, 7.5 * zoom)}px "JetBrains Mono", monospace`;
       ctx.fillStyle = isCyber ? '#a855f7' : (isClay ? '#64748b' : '#94a3b8');
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('PART-TIMER COMMUNAL WORKBENCH // 8-SEAT POD', pCenter.x, tableY + slabH + 9 * zoom);
+      ctx.fillText('PART-TIMER COMMUNAL WORKBENCH // 8-SEAT POD', pPlaque.x, pPlaque.y + 12 * zoom);
       ctx.restore();
     }
 
@@ -3822,7 +3895,7 @@
         drawErgonomicMeshChair(seat.x, seat.y, isMeeting ? 'table' : 'desk', false, isSeated);
       } else {
         // Long Table: Draw chair aligned with communal table
-        const chairFacing = desk.facing === 'north' ? 'desk' : 'table';
+        const chairFacing = desk.facing || 'south';
         drawErgonomicMeshChair(seat.x, seat.y, chairFacing, false, isSeated);
       }
 
@@ -5280,6 +5353,49 @@
           ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
           ctx.fillRect(mugX - 0.5, mugY - 4 - (globalTick % 10) * 0.4, 1.5, 2);
         }
+      });
+
+      // 5B. Part-Timer Studio Communal Long Table (Top-Down Blueprint)
+      const ltTL = toScreen(8.6, 15.95);
+      const ltBR = toScreen(14.4, 17.25);
+      const ltW = ltBR.x - ltTL.x;
+      const ltH = ltBR.y - ltTL.y;
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.roundRect(ltTL.x, ltTL.y, ltW, ltH, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Center Aluminum Power Raceway
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(ltTL.x + 8, ltTL.y + ltH / 2 - 2, ltW - 16, 4);
+
+      // 5C. Conference & Meeting Room Racetrack Oval Table (Top-Down Blueprint)
+      const ctP = toScreen(19.5, 16.5);
+      const ctW = sc * 4.2;
+      const ctH = sc * 2.2;
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.ellipse(ctP.x, ctP.y, ctW / 2, ctH / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Empty Extra Chairs in Top-Down View
+      EXTRA_SEATS.forEach(seat => {
+        const isOccupied = agents.some(a => a.desk === seat);
+        if (isOccupied) return;
+        const sp = toScreen(seat.seatX || seat.x, seat.seatY || seat.y);
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sc * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = seat.isLongTable ? '#a855f780' : '#475569';
+        ctx.lineWidth = 1;
+        ctx.stroke();
       });
 
       // 6. ANIMATED LASER DATA TRANSMISSION STREAMS (Executive Command Hub <---> Active Workers)
