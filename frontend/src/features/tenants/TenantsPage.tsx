@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Building2Icon, PlusIcon, SearchXIcon } from "lucide-react";
 import { useMemo, useRef, useState, type MouseEvent } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ActiveBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
@@ -11,9 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
 import { useTableControls } from "@/hooks/use-table-controls";
 import { formatDate, parseUtc } from "@/lib/format";
+import { parseTenantId } from "@/lib/params";
 import type { Tenant } from "@/types/api";
 import { tenantsQuery } from "./api";
 import { NewTenantDialog } from "./NewTenantDialog";
+import { OrganisationInspector } from "./OrganisationInspector";
 
 type StatusFilter = "any" | "active" | "inactive";
 type SortKey = "name" | "created";
@@ -33,6 +35,7 @@ const sorters: Record<SortKey, (t: Tenant) => string | number> = {
 
 export function TenantsPage() {
   const tenants = useQuery(tenantsQuery());
+  const [params, setParams] = useSearchParams();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("any");
   const filtered = useMemo(
     () => (tenants.data ?? []).filter((t) => statusFilter === "any" || t.is_active === (statusFilter === "active")),
@@ -45,6 +48,25 @@ export function TenantsPage() {
     initialSort: { key: "name", direction: "asc" },
   });
   const total = tenants.data?.length ?? 0;
+
+  const paramTenantId = parseTenantId(params.get("tenant_id"));
+  const activeTenantId = useMemo(() => {
+    if (paramTenantId !== null && tenants.data?.some((t) => t.id === paramTenantId)) {
+      return paramTenantId;
+    }
+    return table.visible[0]?.id ?? tenants.data?.[0]?.id ?? null;
+  }, [paramTenantId, tenants.data, table.visible]);
+
+  const selectTenant = (id: number) => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("tenant_id", String(id));
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const [open, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -85,10 +107,12 @@ export function TenantsPage() {
         }
       />
 
-      <Card className="gap-0 py-0">
-        {tenants.isError ? (
+      {tenants.isError ? (
+        <Card className="gap-0 py-0">
           <ErrorState error={tenants.error} title="Couldn't load organisations" onRetry={() => void tenants.refetch()} />
-        ) : tenants.isSuccess && total === 0 ? (
+        </Card>
+      ) : tenants.isSuccess && total === 0 ? (
+        <Card className="gap-0 py-0">
           <EmptyState
             icon={Building2Icon}
             title="No organisations yet"
@@ -100,8 +124,11 @@ export function TenantsPage() {
               </Button>
             }
           />
-        ) : (
-          <>
+        </Card>
+      ) : (
+        <div className="xl:grid xl:grid-cols-[28rem_minmax(0,1fr)] xl:gap-8 items-start">
+          {/* Master Column: Fleet Directory */}
+          <Card className="gap-0 py-0 overflow-hidden shadow-sm">
             <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
               <SearchInput
                 label="Search organisations"
@@ -167,47 +194,79 @@ export function TenantsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {table.visible.map((tenant) => (
-                    <TableRow key={tenant.id}>
-                      <TableCell className="pl-(--card-spacing)">
-                        <Link
-                          to={`/settings/reception?tenant_id=${tenant.id}`}
-                          className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded"
-                        >
-                          {tenant.name}
-                        </Link>
-                        <div className="text-xs text-muted-foreground">{tenant.subdomain}</div>
-                      </TableCell>
-                      <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">
-                        {tenant.pbx_host}:{tenant.pbx_port}
-                      </TableCell>
-                      <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
-                        {Object.keys(tenant.department_extensions ?? {}).length}
-                      </TableCell>
-                      <TableCell>
-                        <ActiveBadge active={tenant.is_active} />
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
-                        {formatDate(tenant.created_at)}
-                      </TableCell>
-                      <TableCell className="pr-(--card-spacing) text-right">
-                        <Button variant="outline" size="sm" asChild>
-                          <Link to={`/settings/reception?tenant_id=${tenant.id}`} aria-label={`Configure ${tenant.name}`}>
-                            Configure
+                  {table.visible.map((tenant) => {
+                    const isSelected = tenant.id === activeTenantId;
+                    return (
+                      <TableRow
+                        key={tenant.id}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected ? "bg-muted/80 shadow-[inset_3px_0_0_var(--wayfinding)] font-semibold" : ""
+                        }`}
+                        onClick={() => selectTenant(tenant.id)}
+                      >
+                        <TableCell className="pl-(--card-spacing)">
+                          <Link
+                            to={`/settings/reception?tenant_id=${tenant.id}`}
+                            onClick={(e) => {
+                              // On desktop split view, clicking sets active inspector without navigating away
+                              if (window.innerWidth >= 1280) {
+                                e.preventDefault();
+                                selectTenant(tenant.id);
+                              }
+                            }}
+                            className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded"
+                          >
+                            {tenant.name}
                           </Link>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                          <div className="text-xs text-muted-foreground font-mono">{tenant.subdomain}</div>
+                        </TableCell>
+                        <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">
+                          {tenant.pbx_host}:{tenant.pbx_port}
+                        </TableCell>
+                        <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
+                          {Object.keys(tenant.department_extensions ?? {}).length}
+                        </TableCell>
+                        <TableCell>
+                          <ActiveBadge active={tenant.is_active} />
+                        </TableCell>
+                        <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
+                          {formatDate(tenant.created_at)}
+                        </TableCell>
+                        <TableCell className="pr-(--card-spacing) text-right">
+                          <Button variant="outline" size="sm" asChild>
+                            <Link to={`/settings/reception?tenant_id=${tenant.id}`} aria-label={`Configure ${tenant.name}`}>
+                              Configure
+                            </Link>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             )}
             {tenants.isSuccess && (
               <TableSummary shown={table.visible.length} total={total} noun={["organisation", "organisations"]} />
             )}
-          </>
-        )}
-      </Card>
+          </Card>
+
+          {/* Inspector Column: Configuration Command Hub */}
+          <div className="mt-6 xl:mt-0 sticky top-6">
+            {activeTenantId ? (
+              <OrganisationInspector
+                tenantId={activeTenantId}
+                initialTenant={tenants.data?.find((t) => t.id === activeTenantId)}
+              />
+            ) : (
+              <Card className="p-8 text-center text-muted-foreground">
+                <Building2Icon className="mx-auto mb-2 h-8 w-8 opacity-40" />
+                <p className="font-medium text-foreground">Select an organisation</p>
+                <p className="text-xs">Choose any client from the fleet directory to inspect or configure.</p>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
 
       <NewTenantDialog open={open} onOpenChange={setOpen} onCloseAutoFocus={onDialogCloseAutoFocus} />
     </div>
