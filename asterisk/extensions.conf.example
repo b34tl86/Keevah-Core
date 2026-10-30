@@ -49,7 +49,7 @@ exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
  same => n,TryExec(AudioSocket(${CALL_UUID},${NG_AUDIOSOCKET}))
  same => n,AGI(${NG_FASTAGI_ENDED},${CALL_UUID})
  same => n,GotoIf($["${KEEVAH_END}" = "hangup"]?done)
- same => n(fallback),NoOp(AI receptionist unavailable; ringing ${FALLBACK_EXT})
+ same => n(fallback),NoOp(AI receptionist unavailable\; ringing ${FALLBACK_EXT})
  same => n,Dial(PJSIP/${FALLBACK_EXT}@${TENANT_TRUNK},30)
  same => n(done),Hangup()
 

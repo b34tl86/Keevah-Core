@@ -28,7 +28,7 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
    - `collect_caller_info` updates the dashboard's live view.
    - `request_warm_transfer(department)` puts the caller through to a department, as that department is set to **Cold** or **Warm** in Reception settings (the tool keeps its name). A department is tried once per call: if it didn't take the call or didn't answer, the receptionist offers a message instead of ringing it again.
      - **Cold:** the receptionist says she's putting the caller through, and the caller is redirected to the extension with no time limit.
-     - **Warm:** the receptionist tells the caller she's checking, and plays a soft hold tone. She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. If the colleague doesn't take the call (a no, or about 8 seconds of silence after she asks), the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
+     - **Warm:** the receptionist tells the caller she's checking, and plays a soft hold tone. She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. If the colleague doesn't take the call (a no, or about 15 seconds of silence after she asks), the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 
@@ -282,7 +282,7 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ (any) | ✓ (own) | |
 | Usage: calls and minutes per month | ✓ (any) | ✓ (own) | |
 | AI cost: rates, per-organisation cost table, CSV | ✓ | | |
-| AI notice wording: edit, listen, reset (it can't be turned off) | ✓ (any) | ✓ (own) | |
+| AI notice: on/off switch, wording, listen, reset | ✓ (any) | ✓ (own) | |
 | Include the transcript in summary emails | ✓ (any) | ✓ (own) | |
 | Setup checklist and its dashboard banner | ✓ (any) | ✓ (own) | |
 | Placing a test call | ✓ (any organisation, any number) | ✓ (own; extensions and UAE numbers only, see *Test calls*) | |
@@ -624,7 +624,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 
 ## Known limitations
 
-- The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream or Yeastar hardware or a live Gemini Live session in this repository's CI. Do a staged test call before go-live.
+- The telephony path is verified with protocol-level tests and fakes. It has **not** yet been exercised against physical Grandstream hardware or in this repository's CI. The warm-transfer consult leg has now been run against a real Yeastar PBX and a live Gemini Live session, which surfaced and fixed a real bug: Asterisk's `AudioSocket()` was silently ending the colleague's leg after about two seconds of intentional silence (while Keeva waits for them to speak), well inside both the colleague's first-speech window and a normal Gemini round trip. Do a staged test call before go-live.
 - Session resumption was checked against the live Gemini model by dropping a connection mid-call. Gemini's own 10-minute cut-off and its busy (429/503) answers were not reproduced live. Press 0, the crash fallback and ringback while connecting follow Asterisk 20's documentation and source, but haven't been tried on a real Asterisk yet.
 - Knowledge base: scanned or image-only PDFs aren't read (there is no OCR). A document whose first reading is interrupted by a restart stays "Reading…"; remove it and upload it again. Re-reading a URL link is manual (**Update**). Answers come only in the receptionist's language: the knowledge base is not translated.
 - Single server: SQLite and an in-memory live-call registry mean one backend worker. Moving to PostgreSQL is a `DATABASE_URL` change; scaling out live state would need a shared pub/sub such as Redis.
