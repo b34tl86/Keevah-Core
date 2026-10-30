@@ -287,7 +287,7 @@ async def test_consult_hears_music_or_voicemail_and_leaves_nothing(script):
     started = time.monotonic()
     consult, result, writer, _ = await leg(script, line=plays_music)
     assert result == ConsultResult(NO_ANSWER) and consult.result.result() == result
-    assert audio_frames(writer) == []  # not a single frame: nothing about the caller, nor anything else
+    assert spoken(writer) == []  # not a single word: nothing about the caller, nor anything else
     assert writer.closed
     assert time.monotonic() - started < T.consult_first_speech + 0.3  # at most about 6 s in real time
     assert consult.person_heard is False
@@ -388,7 +388,7 @@ async def test_a_greeting_in_pieces_is_no_answer_and_hears_nothing(pieces, keeva
     turn += [KEEVA_LONG, CALLER_DETAILS, complete()]
     consult, result, writer, session = await leg([turn], line=plays_music)
     assert result == ConsultResult(NO_ANSWER) and consult.result.result() == result
-    assert audio_frames(writer) == []  # not a word: the caller's details never reach the mailbox or the queue
+    assert spoken(writer) == []  # not a word: the caller's details never reach the mailbox or the queue
     assert session.tool_responses == [] and writer.closed
 
 
@@ -607,15 +607,15 @@ async def test_consult_times_out_as_decline():
     assert result == ConsultResult(DECLINED) and writer.closed
     # ...no answer when nobody did.
     _consult, result, writer, _ = await leg([[]], timing=replace(T, consult_first_speech=10.0))
-    assert result == ConsultResult(NO_ANSWER) and audio_frames(writer) == []
+    assert result == ConsultResult(NO_ANSWER) and spoken(writer) == []
 
 
 KEEVA_QUESTION = audio_msg(b"\x10\x27" * 48000)  # 2 s of Keeva asking: 0.5 s to play at FAST's 5 ms frames
 
 
 async def test_silence_after_keevas_question_is_a_no_without_waiting_for_the_limit():
-    """The spec: about 8 seconds of silence counts as a no. Once a person has spoken, consult_silence with nobody
-    speaking and no decision is "didn't take it", well before consult_decision; counted from the end of her question."""
+    """The spec: once a person has spoken, consult_silence (currently 15 s) with nobody speaking and no decision is
+    "didn't take it", well before consult_decision; counted from the end of her question."""
     timing = replace(T, consult_silence=0.3, consult_decision=3.0)
     script = [[heard("Hello?"), KEEVA_QUESTION, said("John Doe from Globex is calling. Can you take the call?"),
                complete()]]
@@ -753,7 +753,7 @@ async def test_the_colleagues_six_seconds_start_when_their_audio_connects(failur
                              timing=timing)
     started = time.monotonic()
     result = await asyncio.wait_for(session.run(), 5)
-    assert result == ConsultResult(outcome) and audio_frames(writer) == []
+    assert result == ConsultResult(outcome) and spoken(writer) == []
     assert 0.5 <= time.monotonic() - started < 0.75
 
 

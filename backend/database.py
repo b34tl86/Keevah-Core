@@ -139,6 +139,9 @@ def run_migrations(eng: Engine) -> None:
             _ensure_column(conn, "tenants", column, "VARCHAR(64)")
             conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS ix_tenants_{column} ON tenants ({column})"))
             conn.commit()
+        # Per-tenant switch for the AI notice; on by default, so existing organisations keep the disclosure they
+        # already had.
+        _ensure_column(conn, "tenants", "ai_notice_enabled", "BOOLEAN NOT NULL DEFAULT 1")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

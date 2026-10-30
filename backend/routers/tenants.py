@@ -115,7 +115,7 @@ NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "
 def _record_notice(db: Session, tenant: Tenant, background: BackgroundTasks) -> None:
     """Record the organisation's AI notice after the response when what it sounds like has changed (its key, made
     from the wording, receptionist name, organisation name, voice and live model, has no recording yet)."""
-    if not tenant.is_active:
+    if not tenant.is_active or not tenant.ai_notice_enabled:
         return
     notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
     if not ai_notice.audio_ready(notice.key):
@@ -204,10 +204,12 @@ def update_tenant(
 
 @router.get("/{tenant_id}/ai-notice", response_model=AiNoticeOut)
 def get_ai_notice(tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES))):
-    """What callers hear first, whether it is the default wording, and whether its recording is ready."""
+    """Whether the notice is on, what callers hear first, whether it is the default wording, and whether its
+    recording is ready."""
     tenant = get_tenant_in_scope(db, user, tenant_id)
     notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
-    return AiNoticeOut(text=notice.text, is_default=ai_notice.normalise(tenant.ai_notice_template) is None,
+    return AiNoticeOut(enabled=tenant.ai_notice_enabled, text=notice.text,
+                       is_default=ai_notice.normalise(tenant.ai_notice_template) is None,
                        audio_ready=ai_notice.audio_ready(notice.key), problem=ai_notice.problem(tenant))
 
 

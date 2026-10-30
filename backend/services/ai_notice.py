@@ -1,9 +1,11 @@
 """The AI notice every call opens with: "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed."
 
-It is always on. Admins may reword it (Reception settings), but an empty wording means the default, and no setting
-turns it off. It is recorded once per (wording, voice, model) in the organisation's voice, with the speech path the
-voice samples use, and kept in AI_NOTICE_DIR as 24 kHz 16-bit mono PCM named by its key. The telephony service plays
-it as each call's first audio (telephony/notice.py); a call whose recording is missing has the AI say it instead.
+On by default. Admins may reword it (Reception settings), but an empty wording means the default; Tenant.ai_notice_enabled
+is the only switch that turns it off, and doing so is a compliance decision for the organisation, not a product
+default - see the column's comment. It is recorded once per (wording, voice, model) in the organisation's voice, with
+the speech path the voice samples use, and kept in AI_NOTICE_DIR as 24 kHz 16-bit mono PCM named by its key. The
+telephony service plays it as each call's first audio (telephony/notice.py); a call whose recording is missing has
+the AI say it instead.
 
 Recorded in the background whenever the wording, receptionist name, organisation name, voice or live model changes,
 and for every active organisation at start-up, then hourly (which also retries a recording that failed).
@@ -266,9 +268,11 @@ async def ensure_all(notices: Iterable[Notice]) -> None:
 
 
 def active_notices(db: Session) -> list[tuple[Tenant, Notice]]:
-    """Every active organisation with the notice its calls use now."""
+    """Every active organisation with the notice enabled, with the notice its calls use now."""
     model = ai_models.get_models(db).live_model
-    tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name, Tenant.id))
+    tenants = db.scalars(
+        select(Tenant).where(Tenant.is_active.is_(True), Tenant.ai_notice_enabled.is_(True))
+        .order_by(Tenant.name, Tenant.id))
     return [(tenant, for_tenant(tenant, model)) for tenant in tenants]
 
 

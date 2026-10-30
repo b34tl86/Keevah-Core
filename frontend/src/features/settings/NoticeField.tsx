@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,11 +29,13 @@ const RECORDING_CHECK_MS = 5_000;
 const RECORDING_CHECK_FOR_MS = 2 * 60_000;
 
 /**
- * The AI notice every call opens with: the wording (empty is the standard one), Listen and Reset to default, and
- * what callers hear now. There is deliberately no way to turn it off.
+ * The AI notice every call opens with: whether it's on, the wording (empty is the standard one), Listen and Reset
+ * to default, and what callers hear now. Turning it off is a compliance decision for the organisation: in many
+ * places, disclosing that callers are speaking with an AI and that the call is recorded is a legal requirement.
  */
 export function NoticeField({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
   const { errors } = form.formState;
+  const enabled = useWatch({ control: form.control, name: "ai_notice_enabled" }) ?? true;
   const template = useWatch({ control: form.control, name: "ai_notice_template" }) ?? "";
   const organisation = useWatch({ control: form.control, name: "name" }) || tenant.name;
   const receptionistName = useWatch({ control: form.control, name: "receptionist_name" }) ?? "";
@@ -70,13 +73,14 @@ export function NoticeField({ form, tenant }: { form: UseFormReturn<SettingsValu
       <FieldLabel htmlFor="ai-notice">AI notice</FieldLabel>
       <FieldDescription id={ids.description}>
         Every call opens with this, before the receptionist speaks. It must say callers are talking to an AI and that
-        the call is transcribed or recorded. It can&apos;t be turned off; leave it empty for the standard wording.
+        the call is transcribed or recorded. Leave it empty for the standard wording.
       </FieldDescription>
       <Textarea
         id="ai-notice"
         rows={3}
         className="field-sizing-fixed min-h-0 resize-y leading-relaxed"
         placeholder={DEFAULT_NOTICE_TEMPLATE}
+        disabled={!enabled}
         aria-invalid={!!errors.ai_notice_template}
         aria-describedby={describedBy(
           ids.description,
@@ -105,7 +109,45 @@ export function NoticeField({ form, tenant }: { form: UseFormReturn<SettingsValu
 
       <NoticeActions form={form} tenantId={tenant.id} template={template} onReset={reset} />
       {notice.data && <HeardNow notice={notice.data} tenant={tenant} />}
+
+      <NoticeEnabledToggle form={form} />
     </Field>
+  );
+}
+
+function NoticeEnabledToggle({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const enabled = useWatch({ control: form.control, name: "ai_notice_enabled" }) ?? true;
+  return (
+    <div className="grid gap-2 rounded-md border px-3 py-2.5">
+      <Field orientation="horizontal" className="items-start gap-3">
+        <Checkbox
+          id="ai-notice-enabled"
+          className="mt-0.5"
+          checked={enabled}
+          aria-describedby="ai-notice-enabled-description"
+          onCheckedChange={(checked) => form.setValue("ai_notice_enabled", checked === true, { shouldDirty: true })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="ai-notice-enabled" className="cursor-pointer">
+            Play this notice on calls
+          </FieldLabel>
+          <FieldDescription id="ai-notice-enabled-description">
+            Recommended, and on by default. Turning it off is your organisation&apos;s own compliance decision: in
+            many places, telling callers they&apos;re speaking with an AI and that the call is recorded is a legal
+            requirement, not just a courtesy.
+          </FieldDescription>
+        </div>
+      </Field>
+      {!enabled && (
+        <p className="flex items-start gap-2 text-sm text-tone-warning-fg">
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>
+            Calls will open straight into the receptionist, with no AI or recording disclosure. Make sure that&apos;s
+            allowed where your callers are.
+          </span>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -231,6 +273,15 @@ function HeardNow({ notice, tenant }: { notice: AiNotice; tenant: Tenant }) {
   const saved = tenant.ai_notice_template ?? "";
   const waitingForName = usesReceptionistName(saved) && !tidyName(tenant.receptionist_name ?? "");
   const ownWording = !notice.is_default && !notice.problem && !waitingForName;
+  const isEnabled = notice.enabled ?? true;
+  if (!isEnabled) {
+    return (
+      <div className="grid gap-1.5 rounded-md border px-3 py-2.5">
+        <p className="text-xs text-muted-foreground">Off: callers hear nothing before the receptionist</p>
+        <p className="max-w-[65ch] text-sm text-muted-foreground">{`Would say: “${notice.text}”`}</p>
+      </div>
+    );
+  }
   return (
     <div className="grid gap-1.5 rounded-md border px-3 py-2.5">
       <p className="text-xs text-muted-foreground">Callers hear now</p>
