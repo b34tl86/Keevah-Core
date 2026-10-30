@@ -69,7 +69,7 @@ def _active_tenant(db: Session, tenant_id: int) -> Tenant:
 def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
     models = ai_models.get_models(db)
-    notice = ai_notice.for_tenant(tenant, models.live_model)
+    notice = ai_notice.for_tenant(tenant, models.live_model) if tenant.ai_notice_enabled else None
     return TelephonyConfig(
         tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
         ai_voice=tenant.ai_voice or "Aoede",
@@ -88,7 +88,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         live_model=models.live_model, summary_model=models.summary_model,
         summary_fallback_model=models.summary_fallback_model,
         has_knowledge=has_knowledge(db, tenant.id),
-        ai_notice_text=notice.text, ai_notice_key=notice.key,
+        ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
     )
 
 

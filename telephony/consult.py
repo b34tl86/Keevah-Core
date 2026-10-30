@@ -268,6 +268,11 @@ class ConsultSession:
         tasks: list[asyncio.Task] = []
         result = None
         try:
+            # Started before the Gemini connection, and independent of it: Asterisk's AudioSocket() ends a leg
+            # after about 2 seconds with nothing sent in either direction, which is well inside both the time
+            # Gemini can take to connect and the colleague's first-speech window (consult_first_speech, several
+            # times longer). The pacer alone keeps the link alive by sending silence until there's something to say.
+            tasks = [asyncio.create_task(self._pace_outbound(), name="consult-pacer")]
             try:
                 await self._connect(answered)
             except Exception as exc:  # noqa: BLE001 - however it failed to start, it counts as declined
@@ -278,7 +283,7 @@ class ConsultSession:
             inbound = asyncio.create_task(self._pump_inbound(), name="consult-inbound")
             model_audio = asyncio.create_task(self._receive_model_audio(), name="consult-model-audio")
             decision = asyncio.create_task(self._next_decision(), name="consult-tools")
-            tasks = [inbound, model_audio, decision, asyncio.create_task(self._pace_outbound(), name="consult-pacer")]
+            tasks += [inbound, model_audio, decision]
             result, call = await self._decide(inbound, model_audio, decision, since=answered)
             # Nobody to say goodbye to (no person, they hung up), or the caller's side gave up first: end at once.
             # Decided before the result goes out, since the caller's side closes the consult on hearing it.
@@ -465,6 +470,11 @@ class ConsultSession:
             self._last_model_audio = time.monotonic()
 
     async def _pace_outbound(self) -> None:
+        """Keeva's audio, paced to the AudioSocket frame cadence - and silence in between, even with nothing queued.
+        Asterisk's AudioSocket() watches for any activity at all on the link; without this, the long stretches
+        where Keeva is deliberately quiet (waiting for the colleague to speak first) would go unanswered and end
+        the leg early. Silence frames never count as Keeva's voice: _last_played and _out_levels (consult_silence,
+        echo gating) only move for audio that was actually queued."""
         loop = asyncio.get_running_loop()
         next_tick = loop.time()
         while True:
@@ -473,17 +483,20 @@ class ConsultSession:
             if delay < -0.1:
                 next_tick, delay = loop.time(), 0.0
             await asyncio.sleep(max(0.0, delay))
-            if not self._outbuf or self._recording:
-                continue
-            frame = bytes(self._outbuf[:FRAME_BYTES]).ljust(FRAME_BYTES, b"\x00")
-            del self._outbuf[:FRAME_BYTES]
+            has_audio = bool(self._outbuf) and not self._recording
+            if has_audio:
+                frame = bytes(self._outbuf[:FRAME_BYTES]).ljust(FRAME_BYTES, b"\x00")
+                del self._outbuf[:FRAME_BYTES]
+            else:
+                frame = bytes(FRAME_BYTES)
             try:
                 self.writer.write(encode_frame(KIND_AUDIO, frame))
                 await self.writer.drain()
             except ConnectionError:
                 return
-            self._last_played = time.monotonic()
-            self._out_levels.append((self._last_played, frame_rms(frame)))
+            if has_audio:
+                self._last_played = time.monotonic()
+                self._out_levels.append((self._last_played, frame_rms(frame)))
 
     def _gate_echo(self, frame: bytes) -> bytes:
         """Keeva's own voice leaking back from the colleague's phone isn't the colleague talking (see CallSession)."""

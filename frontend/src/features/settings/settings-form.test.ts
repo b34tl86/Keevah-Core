@@ -86,6 +86,7 @@ describe("buildPayload", () => {
       ai_persona_prompt: "You are the receptionist for Acme Corp.",
       ai_voice: "Aoede",
       receptionist_name: "",
+      ai_notice_enabled: true,
       noise_reduction: true,
       time_zone: "UTC",
       opening_hours: null,

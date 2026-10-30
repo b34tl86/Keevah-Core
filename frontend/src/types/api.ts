@@ -180,8 +180,11 @@ export interface Tenant {
   ai_persona_prompt: string;
   ai_voice: string;
   receptionist_name: string | null;
-  /** The AI notice every call opens with; null means the standard wording. It can't be turned off. */
+  /** The AI notice every call opens with; null means the standard wording. */
   ai_notice_template?: string | null;
+  /** Off is a compliance decision for the organisation: in many places, disclosing an AI call and recording is a
+   * legal requirement. On by default. */
+  ai_notice_enabled?: boolean;
   noise_reduction: boolean;
   time_zone: string;
   opening_hours: Record<string, string[][]> | null;
@@ -240,6 +243,7 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   show_server_status?: boolean;
   /** null or "": the standard wording. */
   ai_notice_template?: string | null;
+  ai_notice_enabled?: boolean;
   email_include_transcript?: boolean;
   /** Replaces the saved options. Options for a department not in department_extensions are refused (422). */
   department_options?: Record<string, DepartmentOptions>;
@@ -268,7 +272,9 @@ export interface HistoryCleared {
 
 /** GET /api/tenants/{id}/ai-notice: what callers hear first. */
 export interface AiNotice {
-  /** The words as callers hear them now. */
+  /** Whether the notice plays at all. */
+  enabled?: boolean;
+  /** The words as callers would hear them, enabled or not. */
   text: string;
   /** No wording of the organisation's own is saved. */
   is_default: boolean;

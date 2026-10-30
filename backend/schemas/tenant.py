@@ -187,7 +187,8 @@ class TenantUpdate(BaseModel):
     ai_persona_prompt: Prompt | None = None
     ai_voice: VoiceName | None = None
     receptionist_name: str | None = None
-    ai_notice_template: NoticeTemplate | None = None  # null or "" means the default wording; it can't be turned off
+    ai_notice_template: NoticeTemplate | None = None  # null or "" means the default wording
+    ai_notice_enabled: bool | None = None  # off is a compliance decision for the organisation; see the column
     noise_reduction: bool | None = None
     time_zone: str | None = None
     opening_hours: OpeningHours | None = None
@@ -249,6 +250,7 @@ class TenantOut(BaseModel):
     ai_voice: str = "Aoede"
     receptionist_name: str | None = None
     ai_notice_template: str | None = None
+    ai_notice_enabled: bool = True
     noise_reduction: bool = True
     time_zone: str = "UTC"
     opening_hours: dict[str, list[list[str]]] | None = None
@@ -276,7 +278,8 @@ class TenantOut(BaseModel):
 
 
 class AiNoticeOut(BaseModel):
-    text: str  # what callers hear now
+    enabled: bool  # whether the notice plays at all
+    text: str  # what callers would hear, enabled or not (so the wording can still be previewed while off)
     is_default: bool  # no wording of the organisation's own is saved
     audio_ready: bool  # recorded; until then the AI says it on each call
     # Why the saved wording isn't used (callers hear the default), e.g. after a rename made it too long; else None.

@@ -1,0 +1,64 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/assigned.html"
+        ],
+        "createdAt": "2026-10-24T19:42:49.489Z",
+        "reason": "builder decision: throwaway decision-round thumbnail sketch, rendered as a skeleton and never shipped; the built app does not use side-tab borders"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/assigned.html"
+        ],
+        "createdAt": "2026-10-24T19:42:49.503Z",
+        "reason": "builder decision: throwaway decision-round thumbnail sketch, rendered as a skeleton and never shipped; the built app does not use side-tab borders"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/challenger-terminal-yellow.html"
+        ],
+        "createdAt": "2026-10-24T19:42:49.515Z",
+        "reason": "builder decision: throwaway decision-round thumbnail sketch, rendered as a skeleton and never shipped; the built app does not use side-tab borders"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/challenger-terminal-yellow.html"
+        ],
+        "createdAt": "2026-10-24T19:42:49.528Z",
+        "reason": "builder decision: throwaway decision-round thumbnail sketch, rendered as a skeleton and never shipped; the built app does not use side-tab borders"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/assigned.html",
+          ".impeccable/mocks/decision/challenger-terminal-yellow.html",
+          ".impeccable/mocks/decision/model-pick.html"
+        ],
+        "createdAt": "2026-10-24T20:00:10.226Z",
+        "reason": "decision-round sketches from before DESIGN.md existed; never shipped; the built app uses only Fira Sans"
+      },
+      {
+        "rule": "skipped-heading",
+        "value": "*",
+        "files": [
+          ".superpowers/brainstorm/**"
+        ],
+        "createdAt": "2026-10-25T05:32:19.731Z",
+        "reason": "throwaway brainstorming mockups shown in the visual companion; never shipped (the real dashboard will be built in frontend/src and checked there)"
+      }
+    ]
+  }
+}

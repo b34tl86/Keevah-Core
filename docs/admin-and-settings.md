@@ -70,7 +70,7 @@ read-only where useful).
 | Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
 | Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
-| AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. **No off switch.** | Per organisation | Added |
+| AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. On by default; the organisation can switch it off (its own compliance decision). | Per organisation | Added |
 | Notifications | Include the transcript in summary emails (off for every organisation) | Per organisation (Reception settings → Email notifications) | Added |
 | Phone system | Trunk name and route name on Keevah's Asterisk, unique across organisations | Per organisation (super admin; Reception settings → PBX connection) | Added |
 | Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour; admins ring extensions and UAE numbers only) | Per organisation (Settings → Organisation → Setup) | Added |
@@ -144,7 +144,7 @@ Settings → Reception settings → Departments. Each department has a name, an 
 | Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
 | Usage: calls and minutes per month | any org | own org | |
 | AI cost: rates, per-organisation cost table, CSV (audited) | ✓ | | |
-| AI notice wording: edit, listen, reset (audited) | any org | own org | |
+| AI notice: on/off switch, wording, listen, reset (audited) | any org | own org | |
 | Include the transcript in summary emails (audited) | any org | own org | |
 | Setup checklist and dashboard banner | any org | own org | |
 | Place a test call (audited, with the number dialled, and how it ended) | any org, any number | own org; extensions (2–6 digits) and UAE numbers only, never `0900`/`+971 900` premium or international numbers (403 "Ask the platform operator to ring this number.") | |
