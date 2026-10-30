@@ -20,9 +20,13 @@ class Tenant(Base):
     ai_voice: Mapped[str] = mapped_column(String(50), default="Aoede")
     # The name the AI introduces itself with ("Demo Company, this is Sarah speaking"); none by default.
     receptionist_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    # The AI notice every call opens with, in the organisation's own words; None means the default wording. There
-    # is no off switch (backend/services/ai_notice.py).
+    # The AI notice every call opens with, in the organisation's own words; None means the default wording
+    # (backend/services/ai_notice.py).
     ai_notice_template: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Whether the AI notice plays at all. Default on: in many jurisdictions disclosing that callers are speaking
+    # with an AI, and that the call is recorded, is a legal requirement, not just a product choice. An org that
+    # turns this off is making that compliance call for itself.
+    ai_notice_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # Turn down steady background noise in callers' audio before Gemini hears it (telephony/noise.py).
     noise_reduction: Mapped[bool] = mapped_column(Boolean, default=True)
     # IANA name, e.g. "Asia/Dubai". Opening hours are in this zone; the AI is told the local time.

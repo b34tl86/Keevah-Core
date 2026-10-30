@@ -1,5 +1,5 @@
 """The AI notice every call opens with: its wording rules, its recording on disk, the routes, the health check, the
-telephony side that plays it, and that nobody can switch it off."""
+telephony side that plays it, that wording alone can't turn it off, and the ai_notice_enabled switch that can."""
 import asyncio
 import io
 import logging
@@ -429,13 +429,14 @@ def test_relative_notice_folder_is_anchored_at_the_project_root(tmp_path, monkey
 def test_ai_notice_route_reports_text_default_and_audio(admin_client, super_admin_client, viewer_client, db, tenant,
                                                          synth):
     body = admin_client.get(notice_route(tenant)).json()
-    assert body == {"text": DEFAULT_TEST_CORP, "is_default": True, "audio_ready": False, "problem": None}
+    assert body == {"enabled": True, "text": DEFAULT_TEST_CORP, "is_default": True, "audio_ready": False,
+                    "problem": None}
     asyncio.run(ai_notice.ensure_audio(DEFAULT_TEST_CORP, "Aoede", live_model()))
     assert admin_client.get(notice_route(tenant)).json()["audio_ready"] is True
     admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": GOOD}, headers=H)
     body = admin_client.get(notice_route(tenant)).json()
-    assert body == {"text": "You're through to Test Corp's AI receptionist. Calls are recorded.", "is_default": False,
-                    "audio_ready": True, "problem": None}
+    assert body == {"enabled": True, "text": "You're through to Test Corp's AI receptionist. Calls are recorded.",
+                    "is_default": False, "audio_ready": True, "problem": None}
     assert super_admin_client.get(notice_route(tenant)).status_code == 200
     assert viewer_client.get(notice_route(tenant)).status_code == 403
     other = make_tenant(db, name="Globex", subdomain="globex")
@@ -555,7 +556,8 @@ def test_health_warns_when_notice_audio_missing(super_admin_client, db, tenant, 
 # ------------------------------------------------------------------ always on
 
 
-def test_notice_cannot_be_turned_off(app, admin_client, client, db, tenant):
+def test_wording_alone_cannot_be_turned_off(app, admin_client, client, db, tenant):
+    """Emptying the wording falls back to the standard notice; it never means "say nothing"."""
     for empty in (None, "", "   "):
         resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_template": empty}, headers=H)
         assert resp.status_code == 200 and resp.json()["ai_notice_template"] is None
@@ -565,23 +567,37 @@ def test_notice_cannot_be_turned_off(app, admin_client, client, db, tenant):
         assert config["ai_notice_text"] == DEFAULT_TEST_CORP
         assert config["ai_notice_key"] == ai_notice.key(DEFAULT_TEST_CORP, "Aoede", live_model())
 
-    # The telephony service is never sent a call without one.
-    assert TelephonyConfig.model_fields["ai_notice_text"].is_required()
-    assert TelephonyConfig.model_fields["ai_notice_key"].is_required()
-    sent = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
-    for empty in ("", None):
-        with pytest.raises(ValidationError):
-            TelephonyConfig(**{**sent, "ai_notice_text": empty})
-
-    # Nothing an admin can send switches it off: the wording is the only notice field there is.
-    assert {f for f in TenantUpdate.model_fields if "notice" in f} == {"ai_notice_template"}
-    for attempt in ({"ai_notice_enabled": False}, {"ai_notice": False}, {"ai_notice_template": False},
-                    {"ai_notice_template": 0}):
+    # Only ai_notice_enabled turns the notice off; nothing else does.
+    assert {f for f in TenantUpdate.model_fields if "notice" in f} == {"ai_notice_template", "ai_notice_enabled"}
+    for attempt in ({"ai_notice": False}, {"ai_notice_template": False}, {"ai_notice_template": 0},
+                    {"ai_notice_enabled": None}):
         assert admin_client.put(f"/api/tenants/{tenant.id}", json=attempt, headers=H).status_code == 422
     # And no route does: the notice's own routes only read it and play it.
     routes = {(path, frozenset(methods)) for path, methods in app.openapi()["paths"].items() if "notice" in path}
     assert routes == {("/api/tenants/{tenant_id}/ai-notice", frozenset({"get"})),
                       ("/api/tenants/{tenant_id}/ai-notice/preview", frozenset({"post"}))}
+
+
+def test_ai_notice_enabled_turns_it_off(admin_client, client, db, tenant):
+    """The one switch that does turn it off: calls get no notice text or key at all."""
+    assert tenant.ai_notice_enabled is True  # on by default
+
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_enabled": False}, headers=H)
+    assert resp.status_code == 200 and resp.json()["ai_notice_enabled"] is False
+    assert admin_client.get(notice_route(tenant)).json()["enabled"] is False
+
+    config = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert config["ai_notice_text"] is None and config["ai_notice_key"] is None
+    # The schema accepts a call config with neither, but still refuses an empty (as opposed to absent) notice text.
+    TelephonyConfig(**{**config, "ai_notice_text": None, "ai_notice_key": None})
+    with pytest.raises(ValidationError):
+        TelephonyConfig(**{**config, "ai_notice_text": ""})
+
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_notice_enabled": True}, headers=H)
+    assert resp.status_code == 200 and resp.json()["ai_notice_enabled"] is True
+    config = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert config["ai_notice_text"] == DEFAULT_TEST_CORP
+    assert config["ai_notice_key"] == ai_notice.key(DEFAULT_TEST_CORP, "Aoede", live_model())
 
 
 # ------------------------------------------------------------------ the telephony side

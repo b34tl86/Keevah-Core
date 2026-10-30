@@ -27,7 +27,7 @@ const routes: RouteObject[] = [
 const SAVED = "Settings saved. New calls use them immediately.";
 const DEFAULT_TEMPLATE = "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed.";
 const DEFAULT_HEARD = "Hello, you're through to the AI assistant at Acme Corp. This call is transcribed.";
-const defaultNotice: AiNotice = { text: DEFAULT_HEARD, is_default: true, audio_ready: true, problem: null };
+const defaultNotice: AiNotice = { enabled: true, text: DEFAULT_HEARD, is_default: true, audio_ready: true, problem: null };
 
 // Sonner keeps toasts in a module-level store and replays active ones to the next <Toaster>.
 afterEach(() => {
@@ -242,6 +242,7 @@ describe("SettingsPage: saving", () => {
       ai_persona_prompt: "You are the receptionist for Acme Corp.",
       ai_voice: "Aoede",
       receptionist_name: "",
+      ai_notice_enabled: true,
       noise_reduction: true,
       time_zone: "UTC",
       opening_hours: null,
@@ -1360,7 +1361,7 @@ describe("SettingsPage: AI notice", () => {
     const custom = "You're through to Acme's AI assistant. Calls are recorded.";
     const { puts } = mockTenantApi({
       tenant: makeTenant({ ai_notice_template: custom }),
-      notice: { text: custom, is_default: false, audio_ready: true, problem: null },
+      notice: { enabled: true, text: custom, is_default: false, audio_ready: true, problem: null },
     });
     const { user } = renderSettings();
 
@@ -1377,17 +1378,24 @@ describe("SettingsPage: AI notice", () => {
     expect(puts[0]).toMatchObject({ ai_notice_template: null });
   });
 
-  it("no control turns the notice off", async () => {
-    mockTenantApi();
-    renderSettings();
+  it("a checkbox turns the notice off, on by default, with a warning while it's off", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
 
     const notice = await screen.findByLabelText("AI notice");
-    const section = screen.getByRole("region", { name: "AI receptionist" });
-    expect(within(section).queryAllByRole("switch")).toHaveLength(0);
-    expect(within(section).queryAllByRole("checkbox", { name: /notice/i })).toHaveLength(0);
-    // Its only checkbox is background-noise reduction.
-    expect(within(section).getAllByRole("checkbox")).toHaveLength(1);
-    expect(notice).toHaveAccessibleDescription(/can't be turned off/);
+    const toggle = await screen.findByRole("checkbox", { name: "Play this notice on calls" });
+    expect(toggle).toBeChecked();
+    expect(notice).toBeEnabled();
+    expect(screen.queryByText(/Calls will open straight into the receptionist/)).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(notice).toBeDisabled();
+    expect(screen.getByText(/Calls will open straight into the receptionist/)).toBeInTheDocument();
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ ai_notice_enabled: false });
   });
 
   it("counts the notice as it's spoken, with a receptionist name at its longest", async () => {
@@ -1408,7 +1416,7 @@ describe("SettingsPage: AI notice", () => {
     const wording = "{receptionist_name} here, {organisation}'s AI assistant. Calls are recorded.";
     mockTenantApi({
       tenant: makeTenant({ ai_notice_template: wording, receptionist_name: null }),
-      notice: { text: DEFAULT_HEARD, is_default: false, audio_ready: true, problem: null },
+      notice: { enabled: true, text: DEFAULT_HEARD, is_default: false, audio_ready: true, problem: null },
     });
     const { user } = renderSettings();
 
@@ -1420,7 +1428,8 @@ describe("SettingsPage: AI notice", () => {
   it("says why a saved wording isn't used, and when the recording isn't ready", async () => {
     mockTenantApi({
       tenant: makeTenant({ ai_notice_template: "Acme's AI line. Calls are recorded." }),
-      notice: { text: DEFAULT_HEARD, is_default: false, audio_ready: false, problem: "The notice can be up to 240 characters." },
+      notice: { enabled: true, text: DEFAULT_HEARD, is_default: false, audio_ready: false,
+               problem: "The notice can be up to 240 characters." },
     });
     renderSettings();
 

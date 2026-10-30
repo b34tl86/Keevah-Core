@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1440"><title>While You Were Out</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;background:#F7F6F2;color:#1C1D22;display:grid;grid-template-columns:232px 1fr}
+aside{background:#2A3F8F;color:#EEF1FA;padding:20px 14px}
+.brand{padding:6px 8px 24px}.brand b{display:block;font-size:22px}.brand small{font-size:12px;color:#D3DAF0}
+.nav a{display:block;padding:10px 12px;border-radius:6px;color:#DCE2F5;font-size:15px;text-decoration:none}
+.nav a.on{background:#F7F6F2;color:#2A3F8F;font-weight:600}
+main{padding:24px 32px;display:grid;grid-template-rows:auto 1fr;gap:20px}
+.top{display:flex;align-items:baseline;justify-content:space-between}
+.top h1{font-size:40px;letter-spacing:-.02em;font-weight:700}.top span{font-size:15px;color:#4F535C}
+.grid{display:grid;grid-template-columns:1fr 380px;gap:24px;min-height:0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #E1DED6;border-radius:10px;overflow:hidden}
+th{text-align:left;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#4F535C;padding:12px 16px;border-bottom:2px solid #C23B2E}
+td{padding:18px 16px;border-bottom:1px solid #EFECE6;font-size:15px}
+td b{font-size:17px}
+.chip{display:inline-block;padding:4px 10px;border-radius:4px;font-size:13px;font-weight:600;margin-right:6px;border:1px solid #C23B2E;color:#C23B2E}
+.chip.blue{border-color:#2A3F8F;color:#2A3F8F}
+.n{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.slips h2{font-size:22px;margin-bottom:12px}
+.slip{background:#F3C3BB;border-radius:6px;padding:14px 16px 16px;margin-bottom:14px;box-shadow:0 1px 0 #D99C92}
+.slip .k{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#7A2A22;border-bottom:1px solid #C23B2E;padding-bottom:6px;margin-bottom:8px}
+.slip b{display:block;font-size:18px;color:#2A3F8F}.slip p{font-size:13px;color:#3B2B2A;margin-top:4px}
+.boxes{display:flex;gap:14px;margin-top:10px;font-size:12px;color:#7A2A22}
+.boxes i{display:inline-block;width:12px;height:12px;border:1.5px solid #7A2A22;margin-right:5px;vertical-align:-2px}
+.boxes i.x{background:#2A3F8F;border-color:#2A3F8F}
+</style></head><body>
+<aside><div class="brand"><b>Keevah</b><small>AI Receptionist</small></div>
+<nav class="nav"><a class="on" href="#">All organisations</a><a href="#">Messages</a><a href="#">Call logs</a><a href="#">Settings</a><a href="#">Users</a><a href="#">Audit log</a><a href="#">System</a></nav></aside>
+<main>
+ <div class="top"><h1>While you were out</h1><span>Sat 24 Oct · 22:14 GST · 7 open messages</span></div>
+ <div class="grid">
+  <table>
+   <tr><th>Organisation</th><th>Open messages</th><th>Calls today</th><th>Status</th></tr>
+   <tr><td><b>Credo Novus</b><br><small>Closed · reopens Sun 09:00</small></td><td><span class="n">4</span> <span class="chip">Urgent 1</span><span class="chip blue">Please call 3</span></td><td class="n">18</td><td>Emails failing</td></tr>
+   <tr><td><b>Sunrise Logistics</b><br><small>Open</small></td><td><span class="n">2</span> <span class="chip blue">Please call 2</span></td><td class="n">15</td><td>AI problem</td></tr>
+   <tr><td><b>Wayne Trading</b><br><small>Open until 20:00</small></td><td><span class="n">1</span> <span class="chip blue">Left a message</span></td><td class="n">8</td><td>OK</td></tr>
+   <tr><td><b>test</b><br><small>UTC</small></td><td><span class="n">0</span></td><td class="n">0</td><td>PBX unreachable</td></tr>
+  </table>
+  <section class="slips"><h2>Newest messages</h2>
+   <div class="slip"><div class="k">Credo Novus · 19:51 · Urgent</div><b>Steven, Sunrise Logistics</b><p>Charged twice on invoice 4471. Call back on +971 50 123 4567.</p><div class="boxes"><span><i class="x"></i>Telephoned</span><span><i class="x"></i>Please call</span><span><i></i>Will call again</span></div></div>
+   <div class="slip"><div class="k">Sunrise Logistics · 21:58</div><b>Neljandre Vera</b><p>Wants a delivery window moved to Monday morning.</p><div class="boxes"><span><i class="x"></i>Telephoned</span><span><i class="x"></i>Please call</span><span><i></i>Will call again</span></div></div>
+  </section>
+ </div>
+</main></body></html>

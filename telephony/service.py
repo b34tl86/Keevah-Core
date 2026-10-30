@@ -250,11 +250,15 @@ class TelephonyService:
 
     async def _notice_recording(self, ctx: CallContext) -> bytes | None:
         """The AI notice's recording for this call, at 8 kHz. Read and converted in a worker thread the first time
-        (tens of milliseconds), then kept, so other calls' audio never waits on it."""
+        (tens of milliseconds), then kept, so other calls' audio never waits on it. None without a warning when the
+        organisation has no notice key at all (it turned the notice off); a warning only when one was expected."""
+        key = ctx.config.get("ai_notice_key")
+        if not key:
+            return None
         recording = None
-        if self.notice_dir is not None and ctx.config.get("ai_notice_key"):
+        if self.notice_dir is not None:
             try:
-                recording = await asyncio.to_thread(notice.load, ctx.config["ai_notice_key"], self.notice_dir)
+                recording = await asyncio.to_thread(notice.load, key, self.notice_dir)
             except Exception:
                 log.exception("Call %s: couldn't read the AI notice recording", ctx.call_uuid)
         if recording is None:

@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-10-30
+
+The warm transfer's colleague leg was being silently killed by Asterisk before it could ever ask a colleague
+anything, which had gone unnoticed because the path had only ever run against protocol-level fakes. This release
+fixes that against a real PBX and a live Gemini session, adds an on/off switch for the AI notice, and brings in an
+internal Agent Office visualiser and an Organisation Inspector panel for the Organisations page.
+
+### Added
+
+- **The AI notice can be switched off per organisation.** Reception settings → AI notice has a checkbox, on by default. Turning it off is the organisation's own compliance decision: in many places, telling callers they're speaking with an AI and that the call is recorded is a legal requirement, not just a courtesy. Admins and super admins change it; nothing changes for an organisation that leaves it on.
+- **Organisation Inspector.** The Organisations page gets a side panel (Overview, PBX, AI receptionist, Departments, Danger zone) for a selected organisation, addressable by `?tenant_id=`.
+- **Agent Office.** An internal, super-admin-only visualisation of background agent activity; off in production.
+
+### Fixed
+
+- **Warm transfers: a colleague who answered and spoke was almost always hung up on as "no answer" within about two seconds.** Asterisk's `AudioSocket()` ends a channel after roughly two seconds with nothing sent in either direction. Keeva's colleague leg is built to stay silent for several seconds while waiting for them to speak first, so in practice the leg was killed before she could say a word — this had never been caught because the warm-transfer path had only been exercised with protocol-level fakes, not a real PBX. The colleague's leg now keeps the link alive with silence while she's deliberately quiet, both before and during the Gemini connection.
+- **`asterisk/extensions.conf.example`'s fallback line failed to load.** An unescaped `;` inside `NoOp(AI receptionist unavailable; ringing ${FALLBACK_EXT})` was read as a comment by Asterisk's dialplan parser ("No closing parenthesis found?"), breaking the rest of the `[from-<tenant>]` context. Existing installs should re-copy that `NoOp()` line (or the whole context) and run `asterisk -rx "dialplan reload"`.
+
+### Changed
+
+- **A colleague's warm-transfer leg now waits 15 seconds of silence before giving up, not 8.** Gives a slow Gemini reply room to arrive before the system assumes the colleague walked away.
+
 ## [1.2.0] - 2026-10-27
 
 People now belong to organisations through memberships, with Owner, Admin, Manager and Staff roles underneath
