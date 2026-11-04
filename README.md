@@ -6,21 +6,24 @@ Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX sys
 
 ## Install on a server
 
-A guided installer sets up everything on one Ubuntu 24.04 LTS server: the dashboard, the backend, Asterisk for live
-calls, HTTPS and the firewall. It asks its questions first, shows a summary, and changes nothing until you say yes.
+One command sets up everything on an Ubuntu 24.04 LTS server: the dashboard, the backend, Asterisk for live calls,
+HTTPS and the firewall. It asks nothing. When it's done it prints the dashboard's address, and you finish setting up
+there, in the browser: your account, the Gemini key and the first organisation.
 
 ### What you need
 
 - **A server or virtual machine with Ubuntu 24.04 LTS**, internet access and an account that can use `sudo`. 2 CPUs,
   4 GB of memory and 20 GB of disk are plenty. It must reach the PBX over SIP and RTP (the same office network is
   simplest).
-- **A Google Gemini API key** from https://aistudio.google.com/apikey, with access to the Live voice models.
+- **A Google Gemini API key** from https://aistudio.google.com/apikey, with access to the Live voice models. It's
+  entered in the dashboard, not on the server.
 - **On the PBX** (the menus are under [On the PBX](#2-on-the-pbx)):
   - an extension for the AI receptionist, such as `8000`, and its SIP password
   - AMI turned on, with a user allowed from the server's IP address (Yeastar's port is 5038, Grandstream UCM's 7777)
   - the front desk's extension, and the extension of each department callers can ask for
 - **For a domain name with a free Let's Encrypt certificate:** the domain's DNS pointing at the server, and port 80
-  reachable from the internet. Without one, use the server's IP address with a self-signed certificate.
+  reachable from the internet. Without one, the dashboard is on the server's IP address with a self-signed
+  certificate.
 
 On Windows Server, run Ubuntu 24.04 in a Hyper-V virtual machine on an *External* virtual switch, so it has its own
 address on the office network, and install inside it. Live calls need Linux; only the dashboard runs on Windows.
@@ -38,42 +41,56 @@ password a personal access token, not your GitHub password. To make one, go to G
 settings → Personal access tokens → Fine-grained tokens*, with access to only this repository and *Contents:
 Read-only*. Git doesn't save it on the server.
 
-To see the questions and the plan first, without changing anything, add `--dry-run` to the last line.
+Installing usually takes under 10 minutes. It needs no answers, so it also runs unattended (from cloud-init, say).
+Add options to the last line when you need them:
 
-It asks about:
+| Option | What it does |
+|---|---|
+| `--domain reception.example.com` | The dashboard on that domain, with a Let's Encrypt certificate. Add `--email you@example.com` for its expiry notices. |
+| `--pbx-from 203.0.113.10` | Lets calls in from a PBX outside the server's private network. The firewall already lets them in from 10/8, 172.16/12 and 192.168/16. |
+| `--no-firewall` | Leaves the firewall as it is. Otherwise ufw is turned on, allowing SSH, the dashboard, and SIP and call audio from the PBX. |
+| `--backup-key age1...` | An encrypted backup every night, to that age public key, in `/var/backups/keevah` (or `--backup-dir`). See [Backups and restoring](#backups-and-restoring). |
+| `--dry-run` | Shows what it would do, and changes nothing. |
 
-| | Section | What it asks |
-|---|---|---|
-| 1 | The first super admin | Email, name and password (12 or more characters, with upper and lower case letters, a digit and a symbol). This account signs in to the dashboard and sets up every organisation. |
-| 2 | Google Gemini | The API key. It's checked with Google straight away. |
-| 3 | The dashboard's address | A domain name with Let's Encrypt, the server's IP address with a self-signed certificate, or only on the server itself (for your own proxy). |
-| 4 | Live calls | Whether to set up Asterisk on this server. |
-| 5 | The first organisation | Its name, the PBX (Grandstream UCM, Yeastar S-Series or another Asterisk-based PBX), the PBX's address and AMI login, the AI's extension and SIP password, the fallback extension, the departments, the receptionist's name and voice, the time zone, an email for call summaries and a sentence about the business. You can skip this and add organisations in the dashboard later. |
-| 6 | Firewall | Whether to turn on ufw, allowing only SSH, the dashboard, and SIP and call audio from the PBX. |
-| 7 | Backups | Whether to make an encrypted backup every night. It needs an age public key (see [Backups and restoring](#backups-and-restoring)). |
+### Finish in the browser
 
-Installing usually takes under 10 minutes. It ends with what to set on the PBX, for the PBX type you chose.
+The installer ends with a link like this one, and the setup code in it:
 
-### After it finishes
+```
+Open this in your browser to finish setting up:
 
-1. Open the address it prints (for example `https://192.168.1.20`) and sign in as the super admin. With a self-signed
-   certificate, the browser warns once; continue to the site.
-2. Copy `DB_ENCRYPT_KEY` from `/opt/keevah/.env` into a password manager (`sudo grep DB_ENCRYPT_KEY /opt/keevah/.env`).
-   It encrypts transcripts and PBX passwords; without it they can't be recovered.
-3. On the PBX, send the inbound route to the AI's extension, as the installer's last screen says. Then check that
-   Asterisk has signed in to the PBX: `sudo asterisk -rx "pjsip show registrations"` should say `Registered`.
-4. In the dashboard, set up **Settings → Email server** (invites, password resets and outage alerts need it), add each
-   organisation's admin under **Settings → Users**, and set opening hours and transfers in **Reception settings**.
-5. Call the main number. The receptionist answers, and the call appears on the dashboard.
+  https://192.168.1.20/welcome#code=K7QF-M2XA-9PLD
+```
 
-The installer doesn't write the admin password into `.env`, so the "remove SUPER_ADMIN_PASSWORD from .env" line it
-prints needs nothing from you.
+With a self-signed certificate the browser warns once; continue to the site. The page takes you through three steps:
+
+1. **Your account.** Your name, work email and a password (12 or more characters, with upper and lower case letters,
+   a digit and a symbol). You become the super admin, who sets up every organisation. The setup code makes sure
+   nobody else on the network gets there first; it works once. Lost the link? `sudo grep SETUP_CODE /opt/keevah/.env`.
+2. **Google Gemini.** Paste the API key. It's checked with Google, then kept encrypted. You can leave it for later
+   (Settings → AI models); until then calls go straight to a person.
+3. **The first organisation.** Its name, the PBX's address and AMI login, and the fallback extension. Its setup
+   checklist then takes you through the rest.
+
+Then, in **Settings → Reception settings → PBX → Phone system wiring**, enter the AI receptionist's extension and its
+SIP password. Saving writes the organisation's trunk and route into Asterisk and reloads it: nothing is typed on the
+server. On the PBX, send the inbound route to that extension. To check that Asterisk has signed in to the PBX:
+`sudo asterisk -rx "pjsip show registrations"` should say `Registered`, and the System page shows *Asterisk wiring*.
+
+After that:
+
+- Copy `DB_ENCRYPT_KEY` from `/opt/keevah/.env` into a password manager (`sudo grep DB_ENCRYPT_KEY /opt/keevah/.env`).
+  It encrypts transcripts and passwords; without it they can't be recovered.
+- Set up **Settings → Email server** (invites, password resets and outage alerts need it), add each organisation's
+  admin under **Settings → Users**, and set opening hours and transfers in **Reception settings**.
+- Make a test call from the organisation's **Setup** page, then call the main number. The receptionist answers, and
+  the call appears on the dashboard.
 
 ### Running it again
 
-Run the same command to change your answers, add another organisation (with its own Asterisk wiring), or finish an
-install that stopped. It keeps the keys in `.env` and all data, and every file it changes in `/etc` is kept beside the
-new one as `<name>.keevah-<time>`.
+Run the same command after an update, or to finish an install that stopped. It keeps the keys in `.env`, the database
+and everything set up in the dashboard, and every file it changes in `/etc` is kept beside the new one as
+`<name>.keevah-<time>`. Options it was given before (the domain, backups) stay; give one again only to change it.
 
 If something fails, it stops and says what went wrong. Fix that and run it again. Everything it did is in
 `/var/log/keevah-install.log`.
@@ -148,7 +165,7 @@ backend/          FastAPI app: auth, RBAC, REST API, internal API for telephony
 frontend/         Admin dashboard: React + Vite + TypeScript, shadcn/ui + Tailwind CSS, light/dark themes
 telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call session, warm transfer
 asterisk/         extensions.conf / pjsip.conf / manager.conf examples
-scripts/          install.sh (guided install on a Linux server), seed_db.py, create_org.py, replay_failed_ingest.py,
+scripts/          install.sh (one-command install on a Linux server), seed_db.py, replay_failed_ingest.py,
                   backup_now.py, restore_backup.py, reset_two_step.py, mic_call.py (test call from a headset), run.sh, run.ps1
 packaging/        the keevah launcher, the PyInstaller spec and the package smoke test (see Releases and packages)
 .github/          CI checks, the release workflow, pull request and issue templates, CODEOWNERS
@@ -211,15 +228,17 @@ cp .env.example .env                     # Windows: copy .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"                              # → JWT_SECRET_KEY
 python -c "import secrets; print(secrets.token_urlsafe(32))"                              # → INTERNAL_API_SECRET
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" # → DB_ENCRYPT_KEY
-#    Edit .env: paste the three values, set GEMINI_API_KEY and SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD
-#    (the password needs 12+ characters with upper and lower case, a digit and a symbol).
+#    Edit .env: paste the three values. The Gemini key and the first super admin come later, in the dashboard.
 
-# 3. Create the database and the super-admin
+# 3. Create the database (with SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD set it makes that super admin too)
 python -m scripts.seed_db
 
 # 4. Build the dashboard, then run the backend and the telephony service
 ./scripts/run.sh                         # Windows: powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 ```
+
+Then open http://127.0.0.1:8000. On a computer with no account yet it opens the Welcome page, which creates the
+first super admin (opened from this computer it needs no setup code), then asks for the Gemini key.
 
 `run.sh` builds the dashboard into `frontend/dist` (`npm ci && npm run build`) whenever it's missing or older than its sources, so the first start takes a minute. To build by hand: `cd frontend && npm ci && npm run build`.
 
@@ -322,7 +341,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 
 | Variable | Purpose |
 |---|---|
-| `GEMINI_API_KEY` | Google Gemini API key |
+| `GEMINI_API_KEY` | Google Gemini API key. Usually entered in the dashboard instead (the Welcome page, or **Settings → AI models**), which keeps it encrypted in the database and takes precedence; this one is the fallback (the packages set it here). Empty: no key yet. |
 | `GEMINI_LIVE_MODEL` | Live (voice) model (default `gemini-3.8-live`). Used until a super admin saves models in **Settings → AI models**, which applies from the next call. Google retires models: press **Check these models** there after setting up. |
 | `GEMINI_SUMMARY_MODEL` | Model for post-call summaries (default `gemini-3.5-flash`); also changeable in Settings → AI models |
 | `GEMINI_SUMMARY_FALLBACK_MODEL` | Tried when the summary model is busy, retired or slow (default `gemini-3.1-flash-lite`; empty retries the main model). If both fail, the call is stored without a summary. |
@@ -334,8 +353,10 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `ENVIRONMENT` | `development` or `production`. Set it to `production` on a live server: that adds the `Secure` cookie flag (unless `COOKIE_SECURE` says otherwise) and HSTS, and turns off `/docs` and `/openapi.json`. |
 | `COOKIE_SECURE` | Whether the session, refresh, CSRF and sign-in-step cookies are marked `Secure`. Unset (the default) follows `ENVIRONMENT`: on in production. Set `false` only for a production install served over plain http: the packages run on `http://127.0.0.1`, and their first run writes `COOKIE_SECURE="false"` into `keevah.env`. Set `true` behind HTTPS. |
 | `BACKEND_URL` | Where the telephony service reaches the backend (default `http://127.0.0.1:8000`) |
-| `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Read once by `scripts/seed_db.py`; remove the password from `.env` after the first sign-in |
+| `SETUP_CODE` | The one-time code the dashboard's Welcome page asks for before it creates the first super admin. The installer makes one and prints it with the link. Empty: only a browser on the server itself (127.0.0.1) may create that account. Worth nothing once a super admin exists. |
+| `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Optional: read once by `scripts/seed_db.py` to make the first super admin from the server instead; remove the password from `.env` after the first sign-in |
 | `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for transfers and warm-transfer calls |
+| `ASTERISK_CONFIG_DIR` | A folder in Asterisk's configuration (the installer uses `/etc/asterisk/keevah`) where Keevah writes each organisation's trunk and route from **Reception settings → PBX → Phone system wiring**. Asterisk's `pjsip.conf` and `extensions.conf` `#include` its two files, and the `keevah-asterisk-reload.path` unit reloads Asterisk when Keevah writes `reload` there. Empty (the default): Keevah leaves Asterisk alone; wire it by hand from the examples. |
 | `TELEPHONY_ENABLED` | `true` (the default) or `false`. `false` means the telephony service is off on purpose, as in the Mac and Windows packages: the System page and the dashboard say live calls are off on this computer, the telephony service isn't checked, and no outage alert is sent. The packaged launcher sets it for each run from `--telephony` / `--no-telephony` (on by default on Linux only), whatever `keevah.env` says. |
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
@@ -460,13 +481,16 @@ covers running it. What it sets up:
 
 - the system packages (Python, Node.js 22 for the build, Nginx, ufw, Asterisk, and certbot for a domain), and the
   `keevah` system user, which owns the Keevah folder and runs both services
-- `.env` with fresh keys, readable only by `keevah`, and `ENVIRONMENT=production`
-- the dashboard build, the database, the super admin and the first organisation (`scripts/create_org.py`)
-- Asterisk's `manager.conf`, `pjsip.conf` and `extensions.conf`, from the examples in [asterisk/](asterisk/)
+- `.env` with fresh keys and a setup code, readable only by `keevah`, and `ENVIRONMENT=production`
+- the dashboard build and the database (the super admin, the Gemini key and the organisations come from the
+  dashboard's Welcome page and settings)
+- Asterisk's `manager.conf`, `pjsip.conf` and `extensions.conf`, from the examples in [asterisk/](asterisk/), with
+  `#include keevah/...` lines; `/etc/asterisk/keevah`, which the backend writes each organisation's trunk and route
+  into (owned by `keevah`, group `asterisk`); and `keevah-asterisk-reload.path`, which reloads Asterisk when it does
 - the `keevah-backend` and `keevah-telephony` systemd services, Nginx with HTTPS, and ufw
 
-On a re-run, `.env` keeps its keys, the database is kept, and a new organisation's trunk and route are added to the
-end of Asterisk's files. Every file it changes in `/etc` is kept beside the new one as `<name>.keevah-<time>`.
+On a re-run, `.env` keeps its keys and the database is kept. Every file it changes in `/etc` is kept beside the new
+one as `<name>.keevah-<time>`.
 
 The steps below are what it does, for a manual install or another system.
 

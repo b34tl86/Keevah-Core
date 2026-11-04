@@ -64,11 +64,19 @@ export interface AiModels {
   summary_fallback_model: string | null;
 }
 
+/** GET/PUT /api/system/gemini-key: whether there is a key, where it comes from (server: .env), its last four characters. */
+export interface GeminiKeyState {
+  configured: boolean;
+  source: "dashboard" | "server" | null;
+  last4: string | null;
+}
+
 export const systemKeys = {
   status: ["system", "status"] as const,
   policy: ["system", "security-policy"] as const,
   emailSettings: ["system", "email-settings"] as const,
   aiModels: ["system", "ai-models"] as const,
+  geminiKey: ["system", "gemini-key"] as const,
   backups: ["system", "backups"] as const,
   incidents: ["system", "incidents"] as const,
 };
@@ -94,6 +102,12 @@ export const emailSettingsQuery = () =>
   queryOptions({
     queryKey: systemKeys.emailSettings,
     queryFn: ({ signal }) => api.get<SystemEmailSettings>("/api/system/email-settings", undefined, signal),
+  });
+
+export const geminiKeyQuery = () =>
+  queryOptions({
+    queryKey: systemKeys.geminiKey,
+    queryFn: ({ signal }) => api.get<GeminiKeyState>("/api/system/gemini-key", undefined, signal),
   });
 
 export const aiModelsQuery = () =>
@@ -125,6 +139,8 @@ export const systemApi = {
     api.put<SystemEmailSettings>("/api/system/email-settings", body),
   testSmtp: () => api.post<SmtpTestResult>("/api/system/test-smtp"),
   saveAiModels: (body: AiModels) => api.put<AiModels>("/api/system/ai-models", body),
+  /** Checked with Google first: 422 (on api_key) when Google refuses it. Saved as entered when Google can't be reached. */
+  saveGeminiKey: (apiKey: string) => api.put<GeminiKeyState>("/api/system/gemini-key", { api_key: apiKey }),
   /** 202: the backup starts once the request is answered; GET /backups shows how it went. 409 while one runs. */
   runBackup: () => api.post<{ started: boolean }>("/api/system/backups/run"),
   /** Emails every active super admin, the way outage alerts go. */

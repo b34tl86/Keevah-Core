@@ -29,6 +29,7 @@ from backend.middleware.rate_limit import (
     limiter,
 )
 from backend.models import LoginChallenge, User
+from backend.config import settings
 from backend.routers import invites
 from backend.schemas.account import CodeOnly, SecondStep, TwoStepSetupOut
 from backend.schemas.auth import LoginRequest, MeResponse
@@ -43,6 +44,7 @@ from backend.services import (
     two_step,
 )
 from backend.services.auth_service import burn_password_check, verify_password
+from backend.services.bootstrap import needs_first_admin
 from backend.services.email_service import resolve_smtp_config
 from backend.services.security_policy import get_policy, requires_two_step
 
@@ -219,8 +221,11 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
 @router.get("/auth/options")
 def sign_in_options(db: Session = Depends(get_db)):
     """Public: what the sign-in page can offer. Password reset needs an email server to send the code. Invites
-    (offered in the user dialog) also need the public address for their link."""
-    return {"password_reset": resolve_smtp_config(db) is not None, "invites": invites.available(db)}
+    (offered in the user dialog) also need the public address for their link. first_run: nobody can sign in yet,
+    so the sign-in page sends people to the Welcome page, which asks for the setup code when one is set."""
+    first_run = needs_first_admin(db)
+    return {"password_reset": resolve_smtp_config(db) is not None, "invites": invites.available(db),
+            "first_run": first_run, "setup_code_required": first_run and bool(settings.setup_code.strip())}
 
 
 def me_response(user: User) -> MeResponse:

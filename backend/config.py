@@ -31,7 +31,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=os.environ.get("KEEVAH_ENV_FILE", ".env") or None, extra="ignore",
                                       hide_input_in_errors=True)
 
-    gemini_api_key: str = Field(repr=False)
+    # Normally entered in the dashboard (first-run setup, or Settings > AI models), which keeps it encrypted in the
+    # database and takes precedence (backend/services/gemini_key.py). This is the fallback: the packaged app and
+    # manual installs set it here. Empty: no key yet.
+    gemini_api_key: str = Field("", repr=False)
     # Google retires models; the System page's "Check Gemini models" confirms these still work.
     gemini_live_model: str = "gemini-3.8-live"
     gemini_summary_model: str = "gemini-3.5-flash"
@@ -78,6 +81,11 @@ class Settings(BaseSettings):
     backup_time: time = time(2, 30)  # the nightly run, server local time ("HH:MM")
     backup_age_recipient: str = ""  # age1…
 
+    # The one-time code the dashboard's first-run page asks for before it creates the first super admin; the
+    # installer makes one and prints it with the link. Empty: only a visitor on this computer (127.0.0.1) may.
+    # Useless once a super admin exists.
+    setup_code: str = Field("", repr=False)
+
     super_admin_email: str | None = None
     super_admin_password: str | None = Field(None, repr=False)
     super_admin_name: str = "System Administrator"
@@ -86,6 +94,12 @@ class Settings(BaseSettings):
     asterisk_ami_port: int = 5038
     asterisk_ami_username: str = ""
     asterisk_ami_secret: str = Field("", repr=False)
+
+    # A folder in Asterisk's configuration (/etc/asterisk/keevah) where Keevah writes each organisation's trunk and
+    # route from the dashboard (backend/services/asterisk_config.py). Asterisk's pjsip.conf and extensions.conf
+    # #include the files, and the installer's keevah-asterisk-reload.path unit reloads Asterisk when they change.
+    # Empty: Keevah leaves Asterisk's configuration alone (set it up by hand from asterisk/*.example).
+    asterisk_config_dir: str = ""
 
     fastagi_host: str = "127.0.0.1"
     telephony_enabled: bool = True  # false: the telephony service is off on purpose (the Mac and Windows packages)

@@ -49,12 +49,15 @@ export function AuthHeading({
   title,
   description,
   descriptionId,
+  eyebrow,
   ref,
 }: {
   title: string;
   description?: ReactNode;
   /** Lets a field point aria-describedby at the instructions. */
   descriptionId?: string;
+  /** A short line above the title, such as "Step 1 of 3". */
+  eyebrow?: string;
   ref?: Ref<HTMLHeadingElement>;
 }) {
   return (
@@ -62,6 +65,7 @@ export function AuthHeading({
       <span className="mb-4 flex size-11 items-center justify-center rounded-md bg-primary text-primary-foreground lg:hidden">
         <PhoneCallIcon className="size-5" aria-hidden="true" />
       </span>
+      {eyebrow && <p className="mb-1 text-sm font-medium text-muted-foreground">{eyebrow}</p>}
       <h1
         ref={ref}
         tabIndex={-1}

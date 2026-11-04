@@ -109,17 +109,15 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
       form.setError(department, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
       return;
     }
+    // A clash on the wiring or the PBX address goes under that field (admins can meet the PBX one too); any other
+    // conflict a super admin meets is the subdomain.
+    const clash = error instanceof ApiError && error.status === 409 ? wiringClashField(error.message) : null;
+    if (clash) {
+      form.setError(clash, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
+      return;
+    }
     if (error instanceof ApiError && error.status === 409 && isSuper) {
-      const wiring = wiringClashField(error.message);
-      if (wiring) {
-        form.setError(wiring, { type: "server", message: error.message }, { shouldFocus: true });
-      } else {
-        form.setError(
-          "subdomain",
-          { type: "server", message: "That subdomain is already in use." },
-          { shouldFocus: true },
-        );
-      }
+      form.setError("subdomain", { type: "server", message: "That subdomain is already in use." }, { shouldFocus: true });
       return;
     }
     setFormError(errorMessage(error));

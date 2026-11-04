@@ -18,11 +18,11 @@ def _confirm(client, email, code, password=NEW_PASSWORD):
 
 
 def test_the_sign_in_page_offers_it_only_with_an_email_server(client, no_mail_server):
-    assert client.get("/auth/options").json() == {"password_reset": False, "invites": False}
+    assert client.get("/auth/options").json().items() >= {"password_reset": False, "invites": False}.items()
 
 
 def test_the_sign_in_page_offers_it_with_an_email_server(client, mail_server):
-    assert client.get("/auth/options").json() == {"password_reset": True, "invites": False}
+    assert client.get("/auth/options").json().items() >= {"password_reset": True, "invites": False}.items()
 
 
 def test_known_and_unknown_addresses_get_the_same_answer(client, admin, mail_server):

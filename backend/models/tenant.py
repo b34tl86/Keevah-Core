@@ -45,6 +45,11 @@ class Tenant(Base):
     # No two organisations share either; the test call checks them before dialling.
     asterisk_trunk: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     asterisk_context: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    # The SIP extension Keevah's Asterisk registers to the PBX as (the AI receptionist's, e.g. "8000") and its
+    # password (encrypted). With the trunk and route above, Keevah writes the organisation's Asterisk configuration
+    # (services/asterisk_config.py). Set by a super admin.
+    sip_extension: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    sip_password_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_fallback_extension: Mapped[str] = mapped_column(String(32))
     department_extensions: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     # Per department: {"transfer": "cold"|"warm", "notes_email": str|None, "send_notes": "always"|"ask"|"never"}.

@@ -142,6 +142,10 @@ def run_migrations(eng: Engine) -> None:
         # Per-tenant switch for the AI notice; on by default, so existing organisations keep the disclosure they
         # already had.
         _ensure_column(conn, "tenants", "ai_notice_enabled", "BOOLEAN NOT NULL DEFAULT 1")
+        # The AI receptionist's SIP extension on the PBX and its password, for the Asterisk configuration Keevah
+        # writes from the dashboard.
+        _ensure_column(conn, "tenants", "sip_extension", "VARCHAR(15)")
+        _ensure_column(conn, "tenants", "sip_password_enc", "TEXT")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

@@ -70,13 +70,15 @@ export function noticeLength(template: string, organisation: string): number {
 export const WIRING_FIELDS = ["asterisk_trunk", "asterisk_context"] as const;
 type WiringField = (typeof WIRING_FIELDS)[number];
 const WIRING_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SIP_PASSWORD_RE = /^[!-:<-~]{1,128}$/;
 const WIRING_MESSAGE = "Use letters, digits, full stops, hyphens and underscores only (up to 64).";
-const WIRING_CLASHES: Record<string, WiringField> = {
+const WIRING_CLASHES: Record<string, WiringField | "pbx_host"> = {
+  "Another organisation's PBX already has this address.": "pbx_host",
   "Another organisation already uses this trunk.": "asterisk_trunk",
   "Another organisation already uses this route.": "asterisk_context",
 };
 /** Which wiring field a 409 is about, or null for another conflict (the subdomain). */
-export const wiringClashField = (message: string): WiringField | null => WIRING_CLASHES[message] ?? null;
+export const wiringClashField = (message: string): WiringField | "pbx_host" | null => WIRING_CLASHES[message] ?? null;
 
 /** The names the operator's convention gives a subdomain (acme -> acme-pbx, from-acme); "" when too long. */
 export function suggestedWiring(subdomain: string): Record<WiringField, string> {
@@ -239,6 +241,13 @@ export function makeSchema(isSuper: boolean) {
     : z.string();
   // Blank is "not wired yet".
   const wiring = isSuper ? z.string().trim().refine((v) => !v || WIRING_RE.test(v), WIRING_MESSAGE) : z.string();
+  const sipExtension = isSuper
+    ? z.string().trim().refine((v) => !v || /^[0-9]{1,15}$/.test(v), "Use digits only, like 8000.")
+    : z.string();
+  // It goes into Asterisk's pjsip.conf, where ";" starts a comment and a space would end it. Blank keeps the saved one.
+  const sipPassword = isSuper
+    ? z.string().refine((v) => !v || SIP_PASSWORD_RE.test(v), "Use up to 128 characters without spaces or semicolons (;).")
+    : z.string();
 
   return z.object({
     name,
@@ -271,6 +280,8 @@ export function makeSchema(isSuper: boolean) {
     email_include_transcript: z.boolean(),
     asterisk_trunk: wiring,
     asterisk_context: wiring,
+    sip_extension: sipExtension,
+    sip_password: sipPassword,
     receptionist_name: z
       .string()
       .refine(
@@ -337,6 +348,8 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     email_include_transcript: tenant.email_include_transcript ?? false,
     asterisk_trunk: tenant.asterisk_trunk ?? "",
     asterisk_context: tenant.asterisk_context ?? "",
+    sip_extension: tenant.sip_extension ?? "",
+    sip_password: "",
     noise_reduction: tenant.noise_reduction ?? true,
     time_zone: tenant.time_zone ?? "UTC",
     retention_days: tenant.retention_days ? String(tenant.retention_days) : "",
@@ -432,6 +445,9 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
       const name = values[field].trim() || null;
       if (name !== (saved[field] ?? null)) body[field] = name;
     }
+    const extension = values.sip_extension.trim() || null;
+    if (extension !== (saved.sip_extension ?? null)) body.sip_extension = extension;
+    if (values.sip_password) body.sip_password = values.sip_password;
   }
   return body;
 }
@@ -444,6 +460,8 @@ const DIRECT_FIELDS = [
   "pbx_port",
   "ami_username",
   "ami_password",
+  "sip_extension",
+  "sip_password",
   "asterisk_trunk",
   "asterisk_context",
   "ai_persona_prompt",
@@ -462,7 +480,7 @@ const DIRECT_FIELDS = [
   "notification_email",
   "email_trigger",
 ] as const satisfies readonly SettingsPath[];
-const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status", ...WIRING_FIELDS]);
+const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status", ...WIRING_FIELDS, "sip_extension", "sip_password"]);
 const FIELD_LABELS: Record<string, string> = {
   name: "Organisation name",
   subdomain: "Subdomain",
@@ -491,6 +509,8 @@ const FIELD_LABELS: Record<string, string> = {
   email_include_transcript: "Include the transcript in summary emails",
   asterisk_trunk: "Trunk name",
   asterisk_context: "Route name",
+  sip_extension: "AI receptionist's extension",
+  sip_password: "SIP password",
   department_extensions: "Departments",
 };
 const DEPT_PREFIX = "department_extensions.";
