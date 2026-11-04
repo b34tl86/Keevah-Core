@@ -70,5 +70,5 @@ async def test_the_service_starts_without_a_gemini_key_and_calls_fall_back(monke
         monkeypatch.delenv(name, raising=False)
     service = build_service(settings.model_copy(update={"gemini_api_key": ""}))
     bridge = service.bridge_factory(CONFIG)
-    with pytest.raises(RuntimeError, match="GEMINI_API_KEY isn't set"):
+    with pytest.raises(RuntimeError, match="No Gemini API key"):
         await bridge.connect()

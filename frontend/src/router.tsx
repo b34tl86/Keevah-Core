@@ -17,6 +17,11 @@ export const routes: RouteObject[] = [
     path: "/forgot-password",
     lazy: async () => ({ Component: (await import("@/features/login/ForgotPasswordPage")).ForgotPasswordPage }),
   },
+  // Public: the first visit (creates the first super admin), then the Gemini key and the first organisation.
+  {
+    path: "/welcome",
+    lazy: async () => ({ Component: (await import("@/features/welcome/WelcomePage")).WelcomePage }),
+  },
   // Public: an emailed invite's link (its token after "#") lands here, signed in or not.
   {
     path: "/set-password",

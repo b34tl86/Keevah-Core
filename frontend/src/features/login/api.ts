@@ -8,12 +8,28 @@ export type LoginResult =
   | { status: "two_step_required"; methods: SecondStepMethod[] }
   | { status: "two_step_setup_required" };
 
+export interface SignInOptions {
+  password_reset: boolean;
+  invites?: boolean;
+  first_run?: boolean;
+  /** The Welcome page must ask for the setup code the installer printed. */
+  setup_code_required?: boolean;
+}
+
+/** POST /auth/first-run: the first super admin. 403: wrong setup code (on setup_code), or not on this computer. 409: done already. */
+export interface FirstAdmin {
+  setup_code: string;
+  full_name: string;
+  email: string;
+  password: string;
+}
+
 export const signInOptionsQuery = () =>
   queryOptions({
     queryKey: ["auth", "options"] as const,
     // invites: the email server and the public address are both set, so the user dialog can offer them.
-    queryFn: ({ signal }) =>
-      api.get<{ password_reset: boolean; invites?: boolean }>("/auth/options", undefined, signal),
+    // first_run: nobody can sign in yet; the Welcome page creates the first super admin.
+    queryFn: ({ signal }) => api.get<SignInOptions>("/auth/options", undefined, signal),
     staleTime: 5 * 60_000,
   });
 
@@ -34,4 +50,5 @@ export const signInApi = {
    * gets that answer). 422: the password doesn't meet the rules, and the link still works.
    */
   acceptInvite: (body: { token: string; password: string }) => api.post<void>("/auth/invite/accept", body),
+  createFirstAdmin: (body: FirstAdmin) => api.post<{ email: string }>("/auth/first-run", body),
 };

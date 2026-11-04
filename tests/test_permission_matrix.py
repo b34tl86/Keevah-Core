@@ -119,6 +119,8 @@ ROWS: list[Row] = [
     Row("POST", "/api/system/checks/{target}", outsider(SUPER, DENY)),
     Row("GET", "/api/system/ai-models", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/ai-models", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/gemini-key", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/gemini-key", outsider(SUPER, DENY)),
     Row("GET", "/api/system/ai-cost-rates", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/ai-cost-rates", outsider(SUPER, DENY)),
     Row("GET", "/api/system/security-policy", outsider(SUPER, DENY)),

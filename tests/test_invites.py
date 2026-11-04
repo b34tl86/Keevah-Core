@@ -439,11 +439,11 @@ def test_password_reset_cancels_invite(admin_client, client, invites_on, db):
 
 def test_options_reports_invites(client, mail_server, monkeypatch):
     monkeypatch.setattr(settings, "public_base_url", "")
-    assert client.get("/auth/options").json() == {"password_reset": True, "invites": False}
+    assert client.get("/auth/options").json().items() >= {"password_reset": True, "invites": False}.items()
     monkeypatch.setattr(settings, "public_base_url", BASE)
-    assert client.get("/auth/options").json() == {"password_reset": True, "invites": True}
+    assert client.get("/auth/options").json().items() >= {"password_reset": True, "invites": True}.items()
     monkeypatch.setattr(settings, "smtp_host", None)
-    assert client.get("/auth/options").json() == {"password_reset": False, "invites": False}
+    assert client.get("/auth/options").json().items() >= {"password_reset": False, "invites": False}.items()
 
 
 def test_failed_invite_email_audited_and_marked_failed(admin_client, client, invites_on, db, monkeypatch):

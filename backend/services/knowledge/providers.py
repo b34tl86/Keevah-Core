@@ -1,5 +1,6 @@
 """The outside services the knowledge base uses. Tests replace these functions with fakes."""
 from backend.config import settings
+from backend.services import gemini_key
 from backend.services.knowledge import ask, crawl, index
 
 _embedders: dict[tuple[str, str, str], index.Embedder] = {}
@@ -8,7 +9,7 @@ _answerers: dict[tuple[str, str], ask.Answerer] = {}
 
 def _embedder(task_type: str) -> index.Embedder:
     """One client per (key, model, task type), reused: a live call must not pay to build one for every lookup."""
-    key = (settings.gemini_api_key, settings.gemini_embedding_model, task_type)
+    key = (gemini_key.current(), settings.gemini_embedding_model, task_type)
     if key not in _embedders:
         _embedders[key] = index.gemini_embedder(*key)
     return _embedders[key]
@@ -26,7 +27,7 @@ def question_embedder() -> index.Embedder:
 
 def answerer(model: str) -> ask.Answerer:
     """One client per (key, model), reused, like the embedders."""
-    key = (settings.gemini_api_key, model)
+    key = (gemini_key.current(), model)
     if key not in _answerers:
         _answerers[key] = ask.gemini_answerer(*key)
     return _answerers[key]
