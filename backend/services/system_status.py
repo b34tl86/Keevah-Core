@@ -5,6 +5,7 @@ local Asterisk manager) run on the page only when a super-admin asks, because th
 the outage alerts also run them on a timer (backend/services/alerts/monitors.py).
 """
 import asyncio
+import os
 import shutil
 import time
 import tomllib
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.database import utcnow
 from backend.models import AuditEvent, CallLog, Tenant
+from backend.services import asterisk_config, gemini_key
 from backend.services.ai_models import AiModels
 from backend.services.ami_service import check_ami
 from backend.services.live_calls import registry
@@ -211,6 +213,18 @@ def check_ai_notice(db: Session) -> Check:
                                          "again every hour.")
 
 
+def check_asterisk_config(db: Session) -> Check:
+    """The folder Keevah writes each organisation's Asterisk trunk and route into (services/asterisk_config.py)."""
+    name, label = "asterisk_config", "Asterisk wiring"
+    if not asterisk_config.enabled():
+        return Check(name, label, "not_configured", "ASTERISK_CONFIG_DIR isn't set: trunks are set up by hand")
+    folder = Path(settings.asterisk_config_dir)
+    if not (folder.is_dir() and os.access(folder, os.W_OK)):
+        return Check(name, label, "error", f"Keevah can't write {folder}; run the installer again to fix it")
+    wired = sum(asterisk_config.is_wired(t) for t in db.scalars(select(Tenant)))
+    return Check(name, label, "ok", f"{wired} organisation{'s' if wired != 1 else ''} wired to Asterisk")
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -218,17 +232,20 @@ def check_live_calls() -> Check:
 
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
-            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db)]
+            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db),
+            check_asterisk_config(db)]
 
 
-async def check_gemini(chosen: "AiModels") -> list[Check]:
-    """Confirm the API key works and the chosen models exist (models.get; no audio session is opened)."""
+async def check_gemini(chosen: "AiModels", api_key: str | None = None) -> list[Check]:
+    """Confirm the API key works and the chosen models exist (models.get; no audio session is opened). api_key:
+    the key to check; None reads the one in use."""
     from google import genai
 
-    if not settings.gemini_api_key.strip():
+    key = gemini_key.current() if api_key is None else api_key
+    if not key.strip():
         return [Check("gemini_api_key", "Gemini API key", "not_configured",
-                      "GEMINI_API_KEY isn't set; the dashboard works, but calls can't be answered")]
-    client = genai.Client(api_key=settings.gemini_api_key)
+                      "No Gemini API key yet (Settings > AI models); the dashboard works, but calls can't be answered")]
+    client = genai.Client(api_key=key)
     results = []
     models = [("gemini_live_model", "Live voice model", chosen.live_model),
               ("gemini_summary_model", "Summary model", chosen.summary_model)]

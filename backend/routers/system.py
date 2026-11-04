@@ -7,13 +7,14 @@ from limits import parse
 from sqlalchemy.orm import Session
 
 from backend.config import settings
-from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
+from backend.dependencies import SUPER_ADMIN_ONLY, get_db, platform_operator, require_role
 from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
 from backend.models import User
 from backend.services import (
     ai_models,
     ai_notice,
     audit_service,
+    gemini_key,
     system_status,
     two_step,
 )
@@ -57,9 +58,37 @@ async def run_external_check(
     request: Request, target: Literal["gemini", "asterisk"],
     db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
 ):
-    checks = await (system_status.check_gemini(ai_models.get_models(db)) if target == "gemini"
+    checks = await (system_status.check_gemini(ai_models.get_models(db), gemini_key.current(db)) if target == "gemini"
                     else system_status.check_asterisk())
     return {"checks": [c.as_dict() for c in checks]}
+
+
+@router.get("/gemini-key", response_model=gemini_key.GeminiKeyState)
+def read_gemini_key(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
+    """Whether there is a key, where it comes from, and its last four characters; never the key itself."""
+    return gemini_key.state(db)
+
+
+@router.put("/gemini-key", response_model=gemini_key.GeminiKeyState)
+@limiter.limit(EXTERNAL_CHECK_LIMIT)
+async def update_gemini_key(
+    body: gemini_key.GeminiKeyUpdate, request: Request, background: BackgroundTasks,
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
+):
+    """Checked with Google first: a key Google refuses isn't saved. When Google can't be reached it is saved as
+    entered (the System page's Check Gemini tries it later). Applies from the next call."""
+    verdict = await gemini_key.check(body.api_key)
+    if verdict == "refused":
+        raise HTTPException(422, [{"loc": ["body", "api_key"], "type": "value_error",
+                                   "msg": "Google refused this key. Check it was copied whole, from "
+                                          "aistudio.google.com/apikey."}])
+    gemini_key.save(db, body.api_key, user)
+    audit_service.record(db, "settings.gemini_key_updated", actor=user, request=request,
+                         details={"last4": body.api_key[-4:], "checked_with_google": verdict == "ok"})
+    db.commit()
+    # The AI notices couldn't be recorded without a key (or were, with the old one): record them now.
+    background.add_task(ai_notice.ensure_all, [notice for _, notice in ai_notice.active_notices(db)])
+    return gemini_key.state(db)
 
 
 @router.get("/ai-models", response_model=ai_models.AiModels)

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.database import utcnow
 from backend.models import CallLog, Tenant
-from backend.services import ai_models, system_status, test_calls
+from backend.services import ai_models, gemini_key, system_status, test_calls
 from backend.services.alerts.engine import REMIND_AT, AlertEngine, Observation
 from backend.services.ami_service import AmiClient, AmiError
 from backend.services.scheduler import Job
@@ -60,8 +60,13 @@ async def gemini_observation(session_factory: Callable[[], Session], check=syste
                              now: Callable[[], datetime] = utcnow) -> Observation | None:
     """The models check, or calls that couldn't connect to Gemini: either one failing means Gemini is down. Test
     calls aren't counted, as on the System page. None without an API key (nothing to watch)."""
-    if not settings.gemini_api_key.strip():
+    def has_key() -> bool:
+        with session_factory() as db:
+            return bool(gemini_key.current(db))
+
+    if not await asyncio.to_thread(has_key):
         return None
+
     def read() -> tuple[ai_models.AiModels, int]:
         with session_factory() as db:
             failed = db.scalar(select(func.count(CallLog.id)).where(

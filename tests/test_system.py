@@ -40,7 +40,7 @@ def test_status_reports_version_environment_and_local_checks(super_admin_client)
     assert body["version"] == VERSION and body["environment"] == "development"
     names = {c["name"] for c in body["checks"]}
     assert names == {"database", "disk", "telephony", "failed_ingest", "live_calls", "ai_problems", "email",
-                     "alerts", "ai_notice"}
+                     "alerts", "ai_notice", "asterisk_config"}
     assert _check(body, "database")["status"] == "ok"
     for check in body["checks"]:
         assert check["status"] in {"ok", "warning", "error", "not_configured"}
@@ -91,7 +91,7 @@ def test_status_never_contains_secrets(super_admin_client):
 
 
 def test_external_checks_run_on_demand(super_admin_client, monkeypatch):
-    async def fake_gemini(models):
+    async def fake_gemini(models, api_key=None):
         return [system_status.Check("gemini_live_model", "Live voice model", "ok", "gemini-3.8-live is available")]
 
     monkeypatch.setattr(system_status, "check_gemini", fake_gemini)
@@ -112,7 +112,7 @@ def test_gemini_check_reports_not_configured_without_a_key(super_admin_client, m
     monkeypatch.setattr(genai, "Client", no_client)
     checks = super_admin_client.post("/api/system/checks/gemini", headers=H).json()["checks"]
     assert [c["status"] for c in checks] == ["not_configured"]
-    assert "GEMINI_API_KEY" in checks[0]["detail"]
+    assert "No Gemini API key" in checks[0]["detail"]
 
 
 def test_asterisk_check_reports_not_configured_without_credentials(super_admin_client, monkeypatch):

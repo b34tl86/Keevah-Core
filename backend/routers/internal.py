@@ -26,7 +26,7 @@ from backend.schemas.internal import (
     TestCallClaim,
     TestCallClaimOut,
 )
-from backend.services import ai_models, ai_notice, test_calls
+from backend.services import ai_models, ai_notice, gemini_key, test_calls
 from backend.services.call_service import ingest_call
 from backend.services.email_service import (
     send_call_summary_job,
@@ -86,7 +86,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
-        summary_fallback_model=models.summary_fallback_model,
+        summary_fallback_model=models.summary_fallback_model, gemini_api_key=gemini_key.current(db) or None,
         has_knowledge=has_knowledge(db, tenant.id),
         ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
     )

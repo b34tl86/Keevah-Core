@@ -30,6 +30,7 @@ from backend.schemas.tenant import (
 from backend.services import (
     ai_models,
     ai_notice,
+    asterisk_config,
     audit_service,
     memberships,
     org_erasure,
@@ -48,7 +49,7 @@ ERASE_LIMIT = "10/minute"
 WRONG_NAME = "Type the organisation's name exactly to confirm."
 STILL_ON = "Switch the organisation off first."
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
-CREDENTIAL_FIELDS = ("ami_password",)
+CREDENTIAL_FIELDS = ("ami_password", "sip_password")
 LONG_TEXT_FIELDS = ("ai_persona_prompt",)
 # Phone wiring on Keevah's Asterisk: no two organisations may share a trunk or a route.
 WIRING_FIELDS = {"asterisk_trunk": "trunk", "asterisk_context": "route"}
@@ -74,7 +75,8 @@ def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> Te
     """The organisation as the API shows it, with needs_owner: no active Owner. `owned`: the organisations that
     have one, when the caller already looked them up."""
     has_owner = tenant.id in owned if owned is not None else memberships.active_owner_count(db, tenant.id) > 0
-    return TenantOut.model_validate(tenant).model_copy(update={"needs_owner": not has_owner})
+    return TenantOut.model_validate(tenant).model_copy(
+        update={"needs_owner": not has_owner, "has_sip_password": bool(tenant.sip_password_enc)})
 
 
 @router.get("", response_model=list[TenantOut])
@@ -109,6 +111,7 @@ def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depen
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
+                   "sip_extension",
                    *WIRING_FIELDS}
 
 
@@ -158,11 +161,26 @@ def update_tenant(
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:
         tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
+    if "sip_password" in changes:
+        sip_password = changes.pop("sip_password")
+        if sip_password is not None:
+            tenant.sip_password_enc = encrypt_value(sip_password)
 
     for field, value in changes.items():
         if value is None and field not in NULLABLE_FIELDS:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be null")
         setattr(tenant, field, value)
+    # Keevah writes Asterisk's configuration itself, so the trunk and route names are its own to choose: the first
+    # time the AI's extension is set, the subdomain's names are used unless another organisation already has them.
+    if (asterisk_config.enabled() and changes.get("sip_extension")
+            and not (tenant.asterisk_trunk or tenant.asterisk_context)):
+        suggested = {"asterisk_trunk": f"{tenant.subdomain}-pbx", "asterisk_context": f"from-{tenant.subdomain}"}
+        if all(len(name) <= 64 for name in suggested.values()) and not _wiring_clash(db, tenant.id, suggested):
+            for field, name in suggested.items():
+                before.setdefault(field, getattr(tenant, field))
+                setattr(tenant, field, name)
+    if asterisk_config.enabled() and (clash := asterisk_config.host_clash(db, tenant)):
+        raise HTTPException(status.HTTP_409_CONFLICT, clash)
     # Checked with this request's other changes applied (a new organisation name counts towards its length). Nothing
     # is saved when it fails: the session is never committed.
     if changes.get("ai_notice_template") and (problem := ai_notice.validate(tenant.ai_notice_template, tenant)):
@@ -173,7 +191,7 @@ def update_tenant(
     changed.pop("email_include_transcript", None)  # audited on its own below
     notice_changed = "ai_notice_template" in changed
     notice_before = changed.pop("ai_notice_template", None)  # and this
-    wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in WIRING_FIELDS if f in changed}  # and this
+    wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in (*WIRING_FIELDS, "sip_extension") if f in changed}
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
         details["changes"] = plain
@@ -199,6 +217,7 @@ def update_tenant(
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
     _record_notice(db, tenant, background)
+    asterisk_config.sync(db)  # its trunk and route follow the PBX address, wiring, fallback and on/off
     return tenant_out(db, tenant)
 
 
@@ -306,6 +325,7 @@ def deactivate_tenant(
         tenant.is_active = False
         _audit(db, "tenant.deactivated", user, tenant, request)
     db.commit()
+    asterisk_config.sync(db)  # a switched-off organisation's trunk and route come out
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

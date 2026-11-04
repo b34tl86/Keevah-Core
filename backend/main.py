@@ -18,6 +18,7 @@ from backend.routers import (
     auth,
     call_logs,
     dashboard,
+    first_run,
     internal,
     invites,
     knowledge,
@@ -29,7 +30,7 @@ from backend.routers import (
     users,
     voices,
 )
-from backend.services import ai_notice, call_tally, membership_backfill
+from backend.services import ai_notice, asterisk_config, call_tally, membership_backfill
 from backend.services import alerts as alert_service
 from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import runner as backups
@@ -47,6 +48,7 @@ async def lifespan(_app: FastAPI):
     with SessionLocal() as db:
         call_tally.backfill(db)
         membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
+        asterisk_config.sync(db)  # Asterisk's trunks and routes match the organisations, even after a restore
     scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
     alert_engine = AlertEngine(SessionLocal)
     for job in monitors.jobs(alert_engine, SessionLocal):
@@ -85,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(account.router)
     app.include_router(password_reset.router)
+    app.include_router(first_run.router)
     app.include_router(invites.router)
     app.include_router(tenants.router)
     app.include_router(test_calls.router)

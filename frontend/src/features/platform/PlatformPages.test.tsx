@@ -179,6 +179,45 @@ describe("Email server", () => {
 });
 
 describe("AI models", () => {
+  beforeEach(() => {
+    server.use(http.get("/api/system/gemini-key", () => HttpResponse.json({ configured: true, source: "server", last4: "abcd" })));
+  });
+
+  it("shows which key is in use, never the key, and saves a new one", async () => {
+    const saved: unknown[] = [];
+    server.use(
+      http.get("/api/system/ai-models", () =>
+        HttpResponse.json({ live_model: "gemini-3.8-live", summary_model: "gemini-3.5-flash", summary_fallback_model: null }),
+      ),
+      http.put("/api/system/gemini-key", async ({ request }) => {
+        saved.push(await request.json());
+        return HttpResponse.json({ configured: true, source: "dashboard", last4: "WXYZ" });
+      }),
+    );
+    const { user } = renderPage(<AiModelsPage />, { path: "/settings/ai-models", me: superMe });
+    expect(await screen.findByText(/From the server's \.env file/)).toBeInTheDocument();
+    expect(screen.getByText("abcd")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("New key"), "AIzaSyD-new-key_0123456789abcdefWXYZ");
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    expect(await screen.findByText("Gemini key saved. The next call uses it.")).toBeInTheDocument();
+    expect(saved).toEqual([{ api_key: "AIzaSyD-new-key_0123456789abcdefWXYZ" }]);
+    expect(await screen.findByText("WXYZ")).toBeInTheDocument();
+    expect(screen.getByLabelText("New key")).toHaveValue("");
+  });
+
+  it("says when there is no key yet", async () => {
+    server.use(
+      http.get("/api/system/gemini-key", () => HttpResponse.json({ configured: false, source: null, last4: null })),
+      http.get("/api/system/ai-models", () =>
+        HttpResponse.json({ live_model: "gemini-3.8-live", summary_model: "gemini-3.5-flash", summary_fallback_model: null }),
+      ),
+    );
+    renderPage(<AiModelsPage />, { path: "/settings/ai-models", me: superMe });
+    expect(await screen.findByText(/No key yet/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Key")).toBeInTheDocument();
+  });
+
   it("changes the models every call uses, and checks them on request", async () => {
     const saved: unknown[] = [];
     server.use(
