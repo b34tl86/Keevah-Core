@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
 
@@ -34,6 +34,9 @@ class TelephonyConfig(BaseModel):
     live_model: str
     summary_model: str
     summary_fallback_model: str | None = None
+    # The Gemini API key entered in the dashboard (or .env's), likewise sent with every call so a new key applies to
+    # the next one. Only on this loopback-only, shared-secret route; never logged (repr off). None: no key.
+    gemini_api_key: str | None = Field(None, repr=False)
     has_knowledge: bool = False
     # The AI notice: text (never empty when set; the default wording when the organisation has none of its own) and
     # the key naming its recording in AI_NOTICE_DIR, without which the AI is told to say the notice itself. Both are

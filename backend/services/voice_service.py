@@ -6,6 +6,7 @@ import wave
 from pathlib import Path
 
 from backend.config import settings
+from backend.services import gemini_key
 from backend.voice_catalog import VOICES
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ def pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000) -> bytes:
 async def _synthesize(voice: str, model: str) -> bytes:
     from telephony.gemini_audio_bridge import gemini_connector, synthesize_announcement
 
-    return await synthesize_announcement(gemini_connector(settings.gemini_api_key), model,
+    return await synthesize_announcement(gemini_connector(gemini_key.current()), model,
                                          SAMPLE_TEXT, timeout=15, voice=voice)
 
 

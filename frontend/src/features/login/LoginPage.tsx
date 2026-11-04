@@ -73,6 +73,8 @@ export function LoginPage() {
 
   // signedIn() is only ever called from finish(), so a later step is never cut short by this.
   if (status === "authenticated") return <Navigate to={next} replace />;
+  // Nobody can sign in yet: the Welcome page creates the first account.
+  if (options.data?.first_run) return <Navigate to="/welcome" replace />;
 
   /** The session cookies are set: load the user, then go where they were heading. */
   const finish = async () => {

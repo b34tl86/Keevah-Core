@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import AuditEvent, Tenant, TestCall
+from backend.services import asterisk_config
 from backend.services.email_service import resolve_smtp_config
 from backend.services.knowledge.index import has_knowledge
 
@@ -36,11 +37,20 @@ def _has_finished_test_call(db: Session, tenant: Tenant) -> bool:
                      .limit(1)) is not None
 
 
+def _wiring_done(tenant: Tenant) -> bool:
+    """The trunk and route names; and, where Keevah writes Asterisk's configuration, the AI's SIP extension and password
+    too, without which there is no trunk to register."""
+    named = bool(tenant.asterisk_trunk and tenant.asterisk_context)
+    if not asterisk_config.enabled():
+        return named
+    return named and bool(tenant.sip_extension and tenant.sip_password_enc)
+
+
 def build(db: Session, tenant: Tenant) -> Setup:
     pbx = _latest_pbx_test(db, tenant)
     pbx_detail = {"failure": "The last connection test failed.", None: "Not tested yet."}.get(pbx)
     rows = [
-        ("wiring", "Phone system wiring entered", bool(tenant.asterisk_trunk and tenant.asterisk_context), True,
+        ("wiring", "Phone system wiring entered", _wiring_done(tenant), True,
          "/settings/reception#pbx", None),
         ("pbx", "PBX connection tested", pbx == "success", True, "/settings/reception#pbx", pbx_detail),
         ("receptionist", "Receptionist named, with a voice",

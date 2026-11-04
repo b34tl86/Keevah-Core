@@ -207,6 +207,10 @@ export interface Tenant {
   /** Phone wiring on Keevah's Asterisk (super admins set it): the trunk (PJSIP endpoint) and route (context). */
   asterisk_trunk?: string | null;
   asterisk_context?: string | null;
+  /** The AI receptionist's SIP extension on the PBX, which Keevah's Asterisk registers as (super admins set it). */
+  sip_extension?: string | null;
+  /** A SIP password is saved for it; the password itself is never sent back. */
+  has_sip_password?: boolean;
   is_active: boolean;
   /** Its admins and viewers see server status on their dashboard; only super admins change it. */
   show_server_status: boolean;
@@ -239,6 +243,9 @@ export interface TenantCreate {
 
 export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   ami_password?: string;
+  /** Super admins: the AI's SIP extension ("" or null removes it) and its password (leave out to keep it). */
+  sip_extension?: string | null;
+  sip_password?: string;
   is_active?: boolean;
   show_server_status?: boolean;
   /** null or "": the standard wording. */

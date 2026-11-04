@@ -168,6 +168,45 @@ const WIRING = [
   },
 ] as const;
 
+/** The extension Keevah's Asterisk registers to the PBX as, and its SIP password (write-only: blank keeps it). */
+function SipLoginFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
+  const { errors } = form.formState;
+  return (
+    <div className="grid gap-5 sm:grid-cols-3">
+      <Field data-invalid={!!errors.sip_extension}>
+        <FieldLabel htmlFor="sip-extension">AI receptionist&apos;s extension</FieldLabel>
+        <Input
+          id="sip-extension"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="8000"
+          className="font-mono"
+          aria-invalid={!!errors.sip_extension}
+          aria-describedby={describedBy("sip-extension-description", errors.sip_extension && "sip-extension-error")}
+          {...form.register("sip_extension")}
+        />
+        <FieldDescription id="sip-extension-description">The PBX extension the AI answers on.</FieldDescription>
+        <FieldError id="sip-extension-error">{errors.sip_extension?.message}</FieldError>
+      </Field>
+      <Field data-invalid={!!errors.sip_password} className="sm:col-span-2">
+        <FieldLabel htmlFor="sip-password">SIP password</FieldLabel>
+        <PasswordInput
+          id="sip-password"
+          autoComplete="new-password"
+          placeholder={tenant.has_sip_password ? "Leave blank to keep the current password" : undefined}
+          aria-invalid={!!errors.sip_password}
+          aria-describedby={describedBy("sip-password-description", errors.sip_password && "sip-password-error")}
+          {...form.register("sip_password")}
+        />
+        <FieldDescription id="sip-password-description">
+          {tenant.has_sip_password ? "Saved, encrypted." : "The extension's password, as set on the PBX."}
+        </FieldDescription>
+        <FieldError id="sip-password-error">{errors.sip_password?.message}</FieldError>
+      </Field>
+    </div>
+  );
+}
+
 /**
  * Super admins only (the API refuses anyone else): which trunk and route on Keevah's own Asterisk belong to this
  * organisation. Empty names stay empty: the subdomain's names (acme-pbx, from-acme) are only suggested, as
@@ -192,10 +231,12 @@ function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; t
       <div className="space-y-1">
         <h3 className="text-sm font-semibold">Phone system wiring</h3>
         <p className="max-w-[65ch] text-sm text-muted-foreground">
-          Only super admins see and change these. No two organisations can share a trunk or a route, and test calls
-          check them before they ring anyone.
+          Only super admins see and change these. Keevah&apos;s Asterisk signs in to the PBX as the AI
+          receptionist&apos;s extension: on the PBX, add it as an ordinary SIP extension and send inbound calls to it.
+          Saving sets up the trunk and route; no two organisations can share either.
         </p>
       </div>
+      <SipLoginFields form={form} tenant={tenant} />
       <div className="grid gap-5 sm:grid-cols-2">
         {WIRING.map(({ name, id, label, description }, i) => {
           const error = errors[name]?.message;

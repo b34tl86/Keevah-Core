@@ -75,6 +75,9 @@ SilenceHangupSeconds = Annotated[int, Field(ge=10, le=300)]
 # A trunk (PJSIP endpoint) or route (dialplan context) name on Keevah's Asterisk. It goes into AMI headers and
 # dial strings, so letters, digits and _ . - only; blank clears it.
 WiringName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.\-]{1,64}$")]
+# Written into Asterisk's pjsip.conf as password=..., where ";" starts a comment and a space or a line break would
+# end the value: printable ASCII without either.
+SipSecret = Annotated[str, StringConstraints(pattern=r"^[!-:<-~]{1,128}$")]
 # The AI notice's wording. Its rules (one line, placeholders, what it must say, 240 characters as spoken) need the
 # organisation, so they are checked in the router with plain messages; this only caps what is read.
 NoticeTemplate = Annotated[str, StringConstraints(max_length=2000)]
@@ -209,6 +212,8 @@ class TenantUpdate(BaseModel):
     # Phone wiring on Keevah's Asterisk (super admin only).
     asterisk_trunk: WiringName | None = None
     asterisk_context: WiringName | None = None
+    sip_extension: Extension | None = None  # the AI receptionist's extension on the PBX; "" removes it
+    sip_password: SipSecret | None = None  # its SIP password; leave out to keep the saved one
 
     @field_validator("receptionist_name")
     @classmethod
@@ -225,7 +230,7 @@ class TenantUpdate(BaseModel):
     def _sensible_hours(cls, v: dict | None) -> dict | None:
         return valid_opening_hours(v)
 
-    @field_validator("notification_email", "asterisk_trunk", "asterisk_context", mode="before")
+    @field_validator("notification_email", "asterisk_trunk", "asterisk_context", "sip_extension", mode="before")
     @classmethod
     def _empty_str_to_none(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():
@@ -234,7 +239,7 @@ class TenantUpdate(BaseModel):
 
 
 SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status", "asterisk_trunk",
-                                       "asterisk_context"})
+                                       "asterisk_context", "sip_extension", "sip_password"})
 
 
 class TenantOut(BaseModel):
@@ -270,6 +275,9 @@ class TenantOut(BaseModel):
 
     asterisk_trunk: str | None = None
     asterisk_context: str | None = None
+    sip_extension: str | None = None
+    # Whether a SIP password is saved; never the password. Not a column: routers/tenants.py fills it in.
+    has_sip_password: bool = False
 
     is_active: bool
     created_at: datetime

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { cn } from "cn";
 import { PageHeader } from "@/components/common/PageHeader";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { aiModelsQuery, systemApi, systemKeys, type AiModels } from "@/features/system/api";
+import { aiModelsQuery, geminiKeyQuery, systemApi, systemKeys, type AiModels } from "@/features/system/api";
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
@@ -35,8 +36,9 @@ export function AiModelsPage() {
     <div className="max-w-3xl space-y-6">
       <PageHeader
         title="AI models"
-        description="The Google Gemini models every organisation's calls use. A change applies from the next call; nothing restarts. The API key stays in the server's .env file."
+        description="The Google Gemini key and models every organisation's calls use. A change applies from the next call; nothing restarts."
       />
+      <GeminiKeySection />
       {models.isError ? (
         <ErrorState error={models.error} title="Couldn't load the models" onRetry={() => void models.refetch()} />
       ) : models.isPending ? (
@@ -45,6 +47,89 @@ export function AiModelsPage() {
         <ModelsForm saved={models.data} />
       )}
     </div>
+  );
+}
+
+const API_KEY = /^[A-Za-z0-9._-]{20,200}$/;
+const keySchema = z.object({
+  api_key: z.string().trim().regex(API_KEY, "That doesn't look like an API key: letters, digits, - and _, with no spaces."),
+});
+type KeyValues = z.infer<typeof keySchema>;
+
+/** The API key: never shown, only its last four characters; a new one is checked with Google before it's saved. */
+function GeminiKeySection() {
+  const queryClient = useQueryClient();
+  const key = useQuery(geminiKeyQuery());
+  const [formError, setFormError] = useState<string | null>(null);
+  const form = useForm<KeyValues>({ resolver: zodResolver(keySchema), defaultValues: { api_key: "" } });
+  const { errors, isDirty } = form.formState;
+
+  const save = useMutation({
+    mutationFn: (v: KeyValues) => systemApi.saveGeminiKey(v.api_key),
+    meta: { handlesErrors: true },
+    onSuccess: (state) => {
+      queryClient.setQueryData(systemKeys.geminiKey, state);
+      void queryClient.invalidateQueries({ queryKey: systemKeys.status });
+      form.reset({ api_key: "" });
+      toast.success("Gemini key saved. The next call uses it.");
+    },
+    onError: (error) => {
+      setFormError(isStatus(error, 422) ? applyFieldErrors(form, (error as ApiError).fieldErrors, ["api_key"]) : errorMessage(error));
+    },
+  });
+  const onSubmit = form.handleSubmit((v) => {
+    setFormError(null);
+    save.mutate(v);
+  });
+
+  const current = key.data;
+  const where =
+    current?.source === "server"
+      ? "From the server's .env file. A key saved here takes its place."
+      : "Saved here, encrypted.";
+  return (
+    <form onSubmit={onSubmit} noValidate>
+      <Section id="api-key" title="API key" description="Make one at aistudio.google.com/apikey, with access to the Live voice models.">
+        {key.isError ? (
+          <ErrorState error={key.error} title="Couldn't load the key" onRetry={() => void key.refetch()} />
+        ) : (
+          <div className="space-y-4">
+            <p className="text-sm" role="status">
+              {key.isPending ? (
+                "Loading…"
+              ) : current?.configured ? (
+                <>
+                  In use: the key ending <span className="font-mono">{current.last4}</span>. {where}
+                </>
+              ) : (
+                <span className="text-destructive">No key yet: calls go straight to a person until there is one.</span>
+              )}
+            </p>
+            <FormError message={formError} />
+            <Field data-invalid={!!errors.api_key}>
+              <FieldLabel htmlFor="gemini-api-key">{current?.configured ? "New key" : "Key"}</FieldLabel>
+              <div className="max-w-md">
+                <PasswordInput
+                  id="gemini-api-key"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
+                  aria-invalid={!!errors.api_key}
+                  aria-describedby={`gemini-api-key-help${errors.api_key ? " gemini-api-key-error" : ""}`}
+                  {...form.register("api_key")}
+                />
+              </div>
+              <FieldDescription id="gemini-api-key-help">Checked with Google first; a key Google refuses isn't saved.</FieldDescription>
+              <FieldError id="gemini-api-key-error">{errors.api_key?.message}</FieldError>
+            </Field>
+            <Button type="submit" disabled={!isDirty || save.isPending}>
+              {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+              {save.isPending ? "Checking with Google…" : "Save key"}
+            </Button>
+          </div>
+        )}
+      </Section>
+    </form>
   );
 }
 

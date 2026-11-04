@@ -20,6 +20,7 @@ from telephony.consult import ConsultContext, make_consult_bridge
 from telephony.gemini_audio_bridge import (
     GREETING_PROMPT,
     NOTICE_GREETING_PROMPT,
+    Connector,
     GeminiLiveBridge,
     build_system_instruction,
     build_tools,
@@ -47,9 +48,21 @@ def pick_sales_department(departments: dict[str, str]) -> str | None:
 
 
 def build_service(cfg: Settings = settings) -> TelephonyService:
-    connector = gemini_connector(cfg.gemini_api_key)
+    # The key comes with each call's settings (entered in the dashboard; .env's as the fallback), so a new key
+    # applies from the next call. One connector per key, reused across calls.
+    connectors: dict[str, Connector] = {}
+
+    def api_key(config: dict | None) -> str:
+        return (config or {}).get("gemini_api_key") or cfg.gemini_api_key
+
+    def connector_for(config: dict | None) -> Connector:
+        key = api_key(config)
+        if key not in connectors:
+            connectors[key] = gemini_connector(key)
+        return connectors[key]
 
     def bridge_factory(config: dict) -> GeminiLiveBridge:
+        connector = connector_for(config)
         hours, time_zone = config.get("opening_hours"), config.get("time_zone")
         # After hours nobody can take a transfer, so the AI isn't offered one (nor told to suggest pressing 0)
         # and takes a message instead. Pressing 0 itself still rings the fallback extension.
@@ -80,21 +93,23 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     def consult_bridge_factory(consult: ConsultContext) -> GeminiLiveBridge:
         # A warm transfer's colleague leg: the organisation's voice and live model, the consult instruction and its one
         # tool; never the persona, the AI notice or the knowledge base.
-        return make_consult_bridge(connector, cfg.gemini_live_model, consult)
+        return make_consult_bridge(connector_for(consult.settings), cfg.gemini_live_model, consult)
 
     transferer = AsteriskTransferer(
         lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
     )
-    generators: dict[tuple[str, str | None], Generator] = {}  # one client per model pair, reused across calls
+    # One client per key and model pair, reused across calls.
+    generators: dict[tuple[str, str, str | None], Generator] = {}
 
     async def summarizer(transcripts: list[dict], info: dict, config: dict | None = None):
         config = config or {}
         models = (config.get("summary_model") or cfg.gemini_summary_model,
                   config.get("summary_fallback_model") if config.get("summary_model")
                   else cfg.gemini_summary_fallback_model or None)
-        if models not in generators:
-            generators[models] = gemini_generator(cfg.gemini_api_key, *models)
-        return await summarize_call(generators[models], transcripts, info)
+        key = (api_key(config), *models)
+        if key not in generators:
+            generators[key] = gemini_generator(*key)
+        return await summarize_call(generators[key], transcripts, info)
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,

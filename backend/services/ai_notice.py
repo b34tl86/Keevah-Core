@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.models import Tenant
-from backend.services import ai_models
+from backend.services import ai_models, gemini_key
 from backend.services.wording import possessive
 
 log = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ async def _synthesize(text: str, voice: str, model: str) -> bytes:
     """24 kHz PCM spoken by Gemini: the path the voice samples and the transfer announcements use."""
     from telephony.gemini_audio_bridge import gemini_connector, synthesize_announcement
 
-    return await synthesize_announcement(gemini_connector(settings.gemini_api_key), model, text,
+    return await synthesize_announcement(gemini_connector(gemini_key.current()), model, text,
                                          timeout=SYNTH_TIMEOUT, voice=voice)
 
 

@@ -161,6 +161,27 @@ describe("buildPayload", () => {
     expect(blank).not.toHaveProperty("asterisk_trunk");
     expect(blank).not.toHaveProperty("asterisk_context");
   });
+
+  it("sends the AI's SIP login for super admins only: the extension when it changed, a password only when typed", () => {
+    const saved = makeTenant({ sip_extension: "8000", has_sip_password: true });
+    expect(buildPayload(valuesFrom(saved), true, saved)).not.toHaveProperty("sip_extension");
+    expect(buildPayload(valuesFrom(saved), true, saved)).not.toHaveProperty("sip_password");
+
+    const changed = { ...valuesFrom(saved), sip_extension: " 8100 ", sip_password: "Ext-pa$$" };
+    expect(buildPayload(changed, true, saved)).toMatchObject({ sip_extension: "8100", sip_password: "Ext-pa$$" });
+    expect(buildPayload({ ...changed, sip_extension: "" }, true, saved)).toMatchObject({ sip_extension: null });
+    expect(buildPayload(changed, false, saved)).not.toHaveProperty("sip_extension");
+    expect(buildPayload(changed, false, saved)).not.toHaveProperty("sip_password");
+  });
+
+  it("refuses a SIP password Asterisk couldn't hold", () => {
+    const schema = makeSchema(true);
+    const check = (sip_password: string) =>
+      schema.safeParse({ ...valuesFrom(makeTenant()), sip_password }).error?.issues.some((i) => i.path[0] === "sip_password");
+    expect(check("fine-pa$$word")).toBeFalsy();
+    expect(check("semi;colon")).toBe(true);
+    expect(check("has space")).toBe(true);
+  });
 });
 
 describe("the AI notice", () => {

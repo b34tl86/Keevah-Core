@@ -85,7 +85,7 @@ def gemini_connector(api_key: str) -> Connector:
     def connect(model: str, config: dict):
         if not clients:
             if not api_key.strip():
-                raise RuntimeError("GEMINI_API_KEY isn't set")
+                raise RuntimeError("No Gemini API key: enter one in the dashboard (Settings > AI models)")
             clients.append(genai.Client(api_key=api_key))
         return clients[0].aio.live.connect(model=model, config=config)
 
