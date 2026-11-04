@@ -58,8 +58,8 @@ backend/          FastAPI app: auth, RBAC, REST API, internal API for telephony
 frontend/         Admin dashboard: React + Vite + TypeScript, shadcn/ui + Tailwind CSS, light/dark themes
 telephony/        FastAGI + AudioSocket servers, Gemini Live bridge, call session, warm transfer
 asterisk/         extensions.conf / pjsip.conf / manager.conf examples
-scripts/          seed_db.py, replay_failed_ingest.py, backup_now.py, restore_backup.py, reset_two_step.py,
-                  mic_call.py (test call from a headset), run.sh, run.ps1
+scripts/          install.sh (guided install on a Linux server), seed_db.py, create_org.py, replay_failed_ingest.py,
+                  backup_now.py, restore_backup.py, reset_two_step.py, mic_call.py (test call from a headset), run.sh, run.ps1
 packaging/        the keevah launcher, the PyInstaller spec and the package smoke test (see Releases and packages)
 .github/          CI checks, the release workflow, pull request and issue templates, CODEOWNERS
 tests/            pytest suite (backend + telephony); frontend tests live next to the code in frontend/src
@@ -359,6 +359,33 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 ---
 
 ## Production deployment
+
+### The installer
+
+On a fresh Ubuntu 24.04 LTS server, the installer does everything in this section for you:
+
+```bash
+sudo git clone https://github.com/b34tl86/Keevah-Core /opt/keevah
+sudo bash /opt/keevah/scripts/install.sh
+```
+
+It asks its questions first and changes nothing until you confirm the summary: the first super admin, the Gemini API
+key (checked with Google), how people reach the dashboard (a domain with Let's Encrypt, the server's IP with a
+self-signed certificate, or local only), whether to set up Asterisk, the first organisation (PBX type and address, AMI
+login, the AI's extension and SIP password, fallback extension, departments, receptionist name, voice, time zone),
+the firewall and backups. Then it installs the packages, builds the dashboard, writes `.env` with fresh keys, creates
+the super admin and the organisation (`scripts/create_org.py`), writes Asterisk's `manager.conf`, `pjsip.conf` and
+`extensions.conf` from the examples in [asterisk/](asterisk/), sets up the systemd services, Nginx and ufw, and ends
+with what to set on the PBX. `--dry-run` asks the questions and shows the plan without changing anything.
+
+Run it again to change answers or add an organisation: `.env` keeps its keys, the database is kept, a new
+organisation's trunk and route are added to the end of Asterisk's files, and every file it changes in `/etc` is kept
+beside the new one as `<name>.keevah-<time>`. The log is in `/var/log/keevah-install.log`. Other apt-based systems
+(Ubuntu 22.04, Debian 12 and later) get the dashboard, and live calls too when their Asterisk is 20 or newer.
+
+The steps below are what it does, for a manual install or another system.
+
+### By hand
 
 1. Run the backend and telephony service as an unprivileged user (systemd units below). Bind everything to `127.0.0.1`.
 2. Put Nginx (or another TLS proxy) in front of the backend only:

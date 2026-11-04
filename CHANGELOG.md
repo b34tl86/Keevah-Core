@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A guided installer for Linux servers.** `sudo bash scripts/install.sh` asks for the first super admin, the Gemini API key, the dashboard's address, the first organisation and its PBX, the firewall and backups, shows a summary, then installs and wires everything: packages, the dashboard build, `.env` with fresh keys, Asterisk from the examples, systemd services, Nginx with Let's Encrypt or a self-signed certificate, and ufw. Safe to run again to change answers or add an organisation. `--dry-run` only asks. See README → Production deployment.
+- **`python -m scripts.create_org`** creates an organisation from the server (JSON on stdin, checked by the same rules as the dashboard's New organisation form), for installs before anyone has signed in.
+
 ## [1.3.0] - 2026-10-30
 
 The warm transfer's colleague leg was being silently killed by Asterisk before it could ever ask a colleague
