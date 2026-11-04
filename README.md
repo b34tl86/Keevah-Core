@@ -4,6 +4,96 @@ Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX sys
 
 ---
 
+## Install on a server
+
+A guided installer sets up everything on one Ubuntu 24.04 LTS server: the dashboard, the backend, Asterisk for live
+calls, HTTPS and the firewall. It asks its questions first, shows a summary, and changes nothing until you say yes.
+
+### What you need
+
+- **A server or virtual machine with Ubuntu 24.04 LTS**, internet access and an account that can use `sudo`. 2 CPUs,
+  4 GB of memory and 20 GB of disk are plenty. It must reach the PBX over SIP and RTP (the same office network is
+  simplest).
+- **A Google Gemini API key** from https://aistudio.google.com/apikey, with access to the Live voice models.
+- **On the PBX** (the menus are under [On the PBX](#2-on-the-pbx)):
+  - an extension for the AI receptionist, such as `8000`, and its SIP password
+  - AMI turned on, with a user allowed from the server's IP address (Yeastar's port is 5038, Grandstream UCM's 7777)
+  - the front desk's extension, and the extension of each department callers can ask for
+- **For a domain name with a free Let's Encrypt certificate:** the domain's DNS pointing at the server, and port 80
+  reachable from the internet. Without one, use the server's IP address with a self-signed certificate.
+
+On Windows Server, run Ubuntu 24.04 in a Hyper-V virtual machine on an *External* virtual switch, so it has its own
+address on the office network, and install inside it. Live calls need Linux; only the dashboard runs on Windows.
+
+### Install
+
+```bash
+sudo apt update && sudo apt install -y git      # if git isn't installed yet
+sudo git clone https://github.com/b34tl86/Keevah-Core /opt/keevah
+sudo bash /opt/keevah/scripts/install.sh
+```
+
+While the repository is private, `git clone` asks for a username and password. Enter your GitHub username, and as the
+password a personal access token, not your GitHub password. To make one, go to GitHub → *Settings → Developer
+settings → Personal access tokens → Fine-grained tokens*, with access to only this repository and *Contents:
+Read-only*. Git doesn't save it on the server.
+
+To see the questions and the plan first, without changing anything, add `--dry-run` to the last line.
+
+It asks about:
+
+| | Section | What it asks |
+|---|---|---|
+| 1 | The first super admin | Email, name and password (12 or more characters, with upper and lower case letters, a digit and a symbol). This account signs in to the dashboard and sets up every organisation. |
+| 2 | Google Gemini | The API key. It's checked with Google straight away. |
+| 3 | The dashboard's address | A domain name with Let's Encrypt, the server's IP address with a self-signed certificate, or only on the server itself (for your own proxy). |
+| 4 | Live calls | Whether to set up Asterisk on this server. |
+| 5 | The first organisation | Its name, the PBX (Grandstream UCM, Yeastar S-Series or another Asterisk-based PBX), the PBX's address and AMI login, the AI's extension and SIP password, the fallback extension, the departments, the receptionist's name and voice, the time zone, an email for call summaries and a sentence about the business. You can skip this and add organisations in the dashboard later. |
+| 6 | Firewall | Whether to turn on ufw, allowing only SSH, the dashboard, and SIP and call audio from the PBX. |
+| 7 | Backups | Whether to make an encrypted backup every night. It needs an age public key (see [Backups and restoring](#backups-and-restoring)). |
+
+Installing usually takes under 10 minutes. It ends with what to set on the PBX, for the PBX type you chose.
+
+### After it finishes
+
+1. Open the address it prints (for example `https://192.168.1.20`) and sign in as the super admin. With a self-signed
+   certificate, the browser warns once; continue to the site.
+2. Copy `DB_ENCRYPT_KEY` from `/opt/keevah/.env` into a password manager (`sudo grep DB_ENCRYPT_KEY /opt/keevah/.env`).
+   It encrypts transcripts and PBX passwords; without it they can't be recovered.
+3. On the PBX, send the inbound route to the AI's extension, as the installer's last screen says. Then check that
+   Asterisk has signed in to the PBX: `sudo asterisk -rx "pjsip show registrations"` should say `Registered`.
+4. In the dashboard, set up **Settings → Email server** (invites, password resets and outage alerts need it), add each
+   organisation's admin under **Settings → Users**, and set opening hours and transfers in **Reception settings**.
+5. Call the main number. The receptionist answers, and the call appears on the dashboard.
+
+The installer doesn't write the admin password into `.env`, so the "remove SUPER_ADMIN_PASSWORD from .env" line it
+prints needs nothing from you.
+
+### Running it again
+
+Run the same command to change your answers, add another organisation (with its own Asterisk wiring), or finish an
+install that stopped. It keeps the keys in `.env` and all data, and every file it changes in `/etc` is kept beside the
+new one as `<name>.keevah-<time>`.
+
+If something fails, it stops and says what went wrong. Fix that and run it again. Everything it did is in
+`/var/log/keevah-install.log`.
+
+| To | Run |
+|---|---|
+| See the services | `sudo systemctl status keevah-backend keevah-telephony asterisk` |
+| Follow the backend's log | `sudo journalctl -u keevah-backend -f` |
+| Follow the telephony log | `sudo tail -f /opt/keevah/logs/telephony.log` |
+| Get the latest version | `sudo -u keevah git -C /opt/keevah pull`, then run the installer again. The folder belongs to the `keevah` user, so a plain `sudo git pull` stops with "detected dubious ownership". |
+
+No audio, or audio one way only, usually means the PBX reaches the server through NAT: add `external_media_address`
+and `external_signaling_address` to `[transport-udp]` in `/etc/asterisk/pjsip.conf`. More in
+[Troubleshooting](#troubleshooting).
+
+Other apt-based systems (Ubuntu 22.04, Debian 12 and later) get the dashboard, and live calls too when their Asterisk
+is 20 or newer. To install by hand, or on another system, see [Production deployment](#production-deployment).
+
+---
+
 ## How it works
 
 ```
@@ -75,6 +165,9 @@ docs/             admin-and-settings.md (what administrators can configure); sup
 - **Node.js 20.19 or newer** (with npm) to build the dashboard. It's needed at build time only; nothing runs on Node in production.
 
 The dashboard and API run on Windows, macOS or Linux. Asterisk, and therefore live calls, needs Linux.
+
+These are for working on Keevah. To install it on a server, see [Install on a server](#install-on-a-server): the
+installer brings everything here except the Gemini key and the PBX.
 
 ---
 
@@ -362,26 +455,18 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 
 ### The installer
 
-On a fresh Ubuntu 24.04 LTS server, the installer does everything in this section for you:
+On Ubuntu 24.04 LTS, `scripts/install.sh` does everything in this section. [Install on a server](#install-on-a-server)
+covers running it. What it sets up:
 
-```bash
-sudo git clone https://github.com/b34tl86/Keevah-Core /opt/keevah
-sudo bash /opt/keevah/scripts/install.sh
-```
+- the system packages (Python, Node.js 22 for the build, Nginx, ufw, Asterisk, and certbot for a domain), and the
+  `keevah` system user, which owns the Keevah folder and runs both services
+- `.env` with fresh keys, readable only by `keevah`, and `ENVIRONMENT=production`
+- the dashboard build, the database, the super admin and the first organisation (`scripts/create_org.py`)
+- Asterisk's `manager.conf`, `pjsip.conf` and `extensions.conf`, from the examples in [asterisk/](asterisk/)
+- the `keevah-backend` and `keevah-telephony` systemd services, Nginx with HTTPS, and ufw
 
-It asks its questions first and changes nothing until you confirm the summary: the first super admin, the Gemini API
-key (checked with Google), how people reach the dashboard (a domain with Let's Encrypt, the server's IP with a
-self-signed certificate, or local only), whether to set up Asterisk, the first organisation (PBX type and address, AMI
-login, the AI's extension and SIP password, fallback extension, departments, receptionist name, voice, time zone),
-the firewall and backups. Then it installs the packages, builds the dashboard, writes `.env` with fresh keys, creates
-the super admin and the organisation (`scripts/create_org.py`), writes Asterisk's `manager.conf`, `pjsip.conf` and
-`extensions.conf` from the examples in [asterisk/](asterisk/), sets up the systemd services, Nginx and ufw, and ends
-with what to set on the PBX. `--dry-run` asks the questions and shows the plan without changing anything.
-
-Run it again to change answers or add an organisation: `.env` keeps its keys, the database is kept, a new
-organisation's trunk and route are added to the end of Asterisk's files, and every file it changes in `/etc` is kept
-beside the new one as `<name>.keevah-<time>`. The log is in `/var/log/keevah-install.log`. Other apt-based systems
-(Ubuntu 22.04, Debian 12 and later) get the dashboard, and live calls too when their Asterisk is 20 or newer.
+On a re-run, `.env` keeps its keys, the database is kept, and a new organisation's trunk and route are added to the
+end of Asterisk's files. Every file it changes in `/etc` is kept beside the new one as `<name>.keevah-<time>`.
 
 The steps below are what it does, for a manual install or another system.
 
