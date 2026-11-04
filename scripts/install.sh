@@ -45,6 +45,7 @@ PRIVATE_NETWORKS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 
 DRY_RUN=no
 LOGGING=no
+CURRENT_STEP=""
 WARNINGS=()
 REPLACED=()
 DOMAIN="" LE_EMAIL="" PBX_FROM="" FIREWALL=yes BACKUP_KEY="" BACKUP_FOLDER="" AST_VERSION="" CALLS=no
@@ -60,7 +61,7 @@ fi
 
 say() { printf '%s\n' "$*"; }
 section() { printf '\n%s%s%s\n' "$B$CYN" "$1" "$R"; }
-step() { printf '\n%s==> %s%s\n' "$B" "$1" "$R"; }
+step() { CURRENT_STEP=$1; printf '\n%s==> %s%s\n' "$B" "$1" "$R"; }
 ok() { printf '  %s✓%s %s\n' "$GRN" "$R" "$1"; }
 note() { printf '  %s%s%s\n' "$YEL" "$1" "$R"; }
 warn() { printf '  %s! %s%s\n' "$YEL" "$1" "$R" >&2; WARNINGS+=("$1"); }
@@ -68,7 +69,12 @@ die() { printf '\n%sError: %s%s\n' "$RED" "$1" "$R" >&2; exit 1; }
 row() { printf '  %-14s %s\n' "$1" "$2"; }
 
 on_error() {
-    printf '\n%sThe installer stopped at line %s (exit status %s).%s\n' "$RED" "$2" "$1" "$R" >&2
+    local where=""
+    if [ -n "$CURRENT_STEP" ]; then where=" while ${CURRENT_STEP,}"; fi
+    printf '\n%sThe installer stopped%s (line %s, exit status %s).%s\n' "$RED" "$where" "$2" "$1" "$R" >&2
+    if [ "$1" = 243 ]; then  # npm's "permission denied" (EACCES): it says which file or folder above
+        printf 'npm was refused permission to write a file or folder; the lines above name it.\n' >&2
+    fi
     if [ "$LOGGING" = yes ]; then
         printf 'What it did is in %s. Fix the problem above, then run it again; it keeps what is already done:\n' "$LOG" >&2
         printf '  sudo bash %s/scripts/install.sh\n' "$APP_DIR" >&2
@@ -306,7 +312,11 @@ create_service_user() {
     if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
         useradd --system --user-group --create-home --home-dir "$SERVICE_HOME" --shell /usr/sbin/nologin "$SERVICE_USER"
     fi
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR"
+    # Where npm and pip keep their caches (as_app sets HOME to it). Made every time: a keevah user that already
+    # existed (made by hand, or left from another install) may have no such folder, or one root owns, and npm then
+    # stops with "permission denied" (exit status 243).
+    install -d -m 750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$SERVICE_HOME"
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$SERVICE_HOME" "$APP_DIR"
     ok "Keevah runs as $SERVICE_USER and owns $APP_DIR"
 }
 
@@ -412,8 +422,7 @@ pjsip_transport() { awk '/^; -+ Tenant/ {exit} {print}' "$APP_DIR/asterisk/pjsip
 dialplan_base() { awk '/^\[from-acme\]/ {skip = 1} skip && /^$/ {skip = 0; next} !skip' "$APP_DIR/asterisk/extensions.conf.example"; }
 
 wait_for_asterisk() {
-    local i
-    for i in $(seq 1 30); do
+    for _ in $(seq 1 30); do
         if asterisk -rx "core show version" >/dev/null 2>&1; then return 0; fi
         sleep 1
     done
