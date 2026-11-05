@@ -203,8 +203,9 @@ class FakeConsults:
         self.opened: dict[str, ConsultContext] = {}
         self.closed: list[str] = []
 
-    def open_consult(self, call_uuid, summary, *, ask_notes, settings):
-        consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings)
+    def open_consult(self, call_uuid, summary, *, ask_notes, settings, caller_channel=""):
+        consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings,
+                                 caller_channel=caller_channel)
         self.opened[consult.consult_id] = consult
         return consult
 
@@ -2048,3 +2049,16 @@ async def test_a_caller_hanging_up_while_a_person_rings_records_the_try():
     assert payload["transfer_attempts"] == [
         {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "no_answer", "notes_due": False}]
     assert_valid_ingest(payload)
+
+
+async def test_a_warm_transfer_names_the_callers_channel_for_after_the_bridge():
+    """consult_result marks this channel KEEVAH_END=hangup, so a colleague who hangs up first ends the call rather
+    than sending the caller to the fallback extension."""
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge, transferer=FakeTransferer(decision="accepted"))
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["end_reason"] == "transferred"
+    (consult,) = session.consults.opened.values()
+    assert consult.caller_channel == CHANNEL
