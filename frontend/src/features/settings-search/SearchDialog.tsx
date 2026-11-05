@@ -20,7 +20,9 @@ export default function SearchDialog({ onClose, initialQuery = "" }: { onClose: 
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
-  // Once a setting is picked, focus belongs to it on its page, not back on whatever opened the search.
+  // Esc gives focus back to what had it (the Settings menu's box, or wherever Ctrl+K was pressed). Radix would
+  // only return it to a DialogTrigger, which this has none of. Once a setting is picked, focus belongs to it instead.
+  const [returnTo] = useState(() => document.activeElement);
   const picked = useRef(false);
   const listId = useId();
   const optionId = (i: number) => `${listId}-option-${i}`;
@@ -55,10 +57,12 @@ export default function SearchDialog({ onClose, initialQuery = "" }: { onClose: 
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent
-        data-settings-search=""
         showCloseButton={false}
         className="top-[max(1rem,10vh)] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
-        onCloseAutoFocus={(event) => picked.current && event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (!picked.current && returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
+        }}
       >
         <DialogTitle className="sr-only">Search settings</DialogTitle>
         <DialogDescription className="sr-only">

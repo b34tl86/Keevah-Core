@@ -9,6 +9,7 @@ import { useUser } from "@/auth/auth";
 import { NativeSelect } from "@/components/ui/native-select";
 import { boardQuery } from "@/features/board/api";
 import { IdentityPlate } from "@/features/board/parts";
+import { SettingsSearchBox } from "@/features/settings-search/SettingsSearch";
 import { tenantsQuery } from "@/features/tenants/api";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { parseTenantId } from "@/lib/params";
@@ -76,6 +77,7 @@ export function SettingsLayout() {
     <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-10">
       <aside className="mb-6 lg:mb-0">
         <div className="space-y-5 lg:sticky lg:top-20">
+          <SettingsSearchBox />
           {/* Phones: the same destinations as one menu. */}
           <div className="space-y-2 lg:hidden">
             {isSuper && <OrganisationPicker tenantId={tenantId} />}
