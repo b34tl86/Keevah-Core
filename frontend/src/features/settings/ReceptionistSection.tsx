@@ -142,6 +142,7 @@ function VoicePicker({ form }: { form: UseFormReturn<SettingsValues> }) {
 
   return (
     <div
+      id="ai-voice"
       role="radiogroup"
       aria-labelledby="ai-voice-label"
       aria-describedby="ai-voice-description"
