@@ -37,3 +37,28 @@ describe("describeAttempt for a person", () => {
     expect(describeAttempt(attempt({ person: null }))).toBe("Put through to Sales · warm · accepted");
   });
 });
+
+describe("describeAttempt for a dial-out", () => {
+  const dialOut = (over: Record<string, unknown>) =>
+    attempt({ department: null, style: "cold", outcome: "put_through", dialled: "+971501234567", ...over });
+
+  it("names the contact, the number as dialled in the UAE, and who asked", () => {
+    expect(describeAttempt(dialOut({ contact: "Ahmed at Emaar", person: "John Smith" }))).toBe(
+      "Dialled Ahmed at Emaar (050 123 4567) for John Smith",
+    );
+    // The list's shorter form reads the same.
+    expect(describeAttempt(dialOut({ contact: "Ahmed at Emaar", person: "John Smith" }), { style: false })).toBe(
+      "Dialled Ahmed at Emaar (050 123 4567) for John Smith",
+    );
+  });
+
+  it("gives the number alone without a contact, and leaves out who without a person", () => {
+    expect(describeAttempt(dialOut({ person: "John Smith" }))).toBe("Dialled 050 123 4567 for John Smith");
+    expect(describeAttempt(dialOut({ contact: "Ahmed at Emaar", person: null }))).toBe("Dialled Ahmed at Emaar (050 123 4567)");
+    expect(describeAttempt(dialOut({ person: null }))).toBe("Dialled 050 123 4567");
+  });
+
+  it("groups a landline by its area code", () => {
+    expect(describeAttempt(dialOut({ dialled: "+97142345678", person: "John Smith" }))).toBe("Dialled 04 234 5678 for John Smith");
+  });
+});
