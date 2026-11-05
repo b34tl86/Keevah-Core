@@ -72,3 +72,18 @@ async def test_the_service_starts_without_a_gemini_key_and_calls_fall_back(monke
     bridge = service.bridge_factory(CONFIG)
     with pytest.raises(RuntimeError, match="No Gemini API key"):
         await bridge.connect()
+
+
+async def test_the_colleagues_leg_connects_with_the_key_from_the_dashboard(monkeypatch):
+    """With .env's key empty, a warm transfer's colleague leg uses the key that came with the call."""
+    from backend.config import settings
+    from telephony import server
+    from telephony.consult import ConsultContext
+
+    keys = []
+    monkeypatch.setattr(server, "gemini_connector", lambda key: keys.append(key) or (lambda model, config: None))
+    service = build_service(settings.model_copy(update={"gemini_api_key": ""}))
+    consult = ConsultContext("c1", "call-1", {"department": "billing"}, ask_notes=False,
+                             settings={"tenant_name": "Acme", "gemini_api_key": "dashboard-key-0123456789"})
+    service.consult_bridge_factory(consult)
+    assert keys == ["dashboard-key-0123456789"]

@@ -35,8 +35,9 @@ log = logging.getLogger(__name__)
 # (transcripts, caller info, the call's config) -> (summary, action items); the config names the models.
 Summarizer = Callable[[list[dict], dict, dict], Awaitable[tuple[str | None, list[str]]]]
 DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
-# What a warm transfer's colleague leg gets from the call's settings (telephony/consult.py): never the AI notice.
-CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model", "noise_reduction")
+# What a warm transfer's colleague leg gets from the call's settings (telephony/consult.py): never the AI notice. The
+# Gemini key too: it's entered in the dashboard and comes with the call, and the server's .env usually has none.
+CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model", "noise_reduction", "gemini_api_key")
 # Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
