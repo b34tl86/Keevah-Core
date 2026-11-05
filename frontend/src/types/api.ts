@@ -49,11 +49,21 @@ export type TransferStyle = "cold" | "warm";
  * spoken was being asked); no_answer is nobody, or a recording, picking up.
  */
 export interface TransferAttempt {
-  department: string;
+  /** null when the caller asked for a person who has no department. */
+  department: string | null;
+  /** The person asked for by name, when there was one. */
+  person?: string | null;
   style: TransferStyle;
   outcome: "put_through" | "accepted" | "declined" | "no_answer";
   /** The department's notes email is due after the call. */
   notes_due: boolean;
+}
+
+/** One person callers can ask for by name (backend StaffMember). */
+export interface StaffMember {
+  name: string;
+  extension: string;
+  department: string | null;
 }
 
 /** CallLogOut */
@@ -199,6 +209,8 @@ export interface Tenant {
   department_extensions: Record<string, string>;
   /** By department name; a department missing here takes the defaults. */
   department_options?: Record<string, DepartmentOptions>;
+  /** The people callers can ask for by name. */
+  staff_directory: StaffMember[];
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
@@ -254,6 +266,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   email_include_transcript?: boolean;
   /** Replaces the saved options. Options for a department not in department_extensions are refused (422). */
   department_options?: Record<string, DepartmentOptions>;
+  /** Replaces the saved list. */
+  staff_directory?: StaffMember[];
   /** Super admins only; null clears. */
   asterisk_trunk?: string | null;
   asterisk_context?: string | null;
