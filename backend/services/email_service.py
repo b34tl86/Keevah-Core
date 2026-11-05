@@ -332,8 +332,10 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             _record_failure(db, tenant, call_log_id, msg, to=tenant.notification_email)
 
 
-def send_department_notes_job(tenant_id: int, call_log_id: int, department: str, db_engine: Any = None) -> None:
-    """Background task: email a call's notes to the department it was put through to. The address is read now, from
+def send_department_notes_job(tenant_id: int, call_log_id: int, department: str, db_engine: Any = None,
+                               person: str | None = None) -> None:
+    """Background task: email a call's notes to the department it was put through to (the subject names the person
+    when the caller asked for one). The address is read now, from
     the organisation's saved options. If the department has lost its address since the call (or was renamed or
     removed), nothing is sent and the audit log says so; if its notes were switched to Never, nothing is sent.
     The department's address never goes in the logs: the audit entry keeps it."""
@@ -359,7 +361,7 @@ def send_department_notes_job(tenant_id: int, call_log_id: int, department: str,
             _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, **extra)
             return
         _, plain_text, html_content = format_call_email(tenant, call_log)
-        named = department.replace("_", " ")  # as the dashboard shows it: "customer service"
+        named = person or department.replace("_", " ")  # as the dashboard shows it: "customer service"
         subject = f"Call notes: {call_log.caller_name or call_log.caller_id or 'Unknown caller'} for {named}"
         if call_log.is_test:  # from Setup's test call, as the summary email says too
             subject = f"[Test call] {subject}"
