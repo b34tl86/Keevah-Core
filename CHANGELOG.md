@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-05
+
+Callers can now ask for a person by name, not only a department. A Linux server installs with one command and
+is finished in the browser, where the Gemini key and each organisation's Asterisk wiring are now entered too.
+
 ### Added
 
 - **Callers can ask for a person by name.** Reception settings has a **Staff** section under Departments: each person's name, extension and department (or none), up to 200 per organisation. Names are as said on the phone, in any language, up to 50 characters and each once; two people can share an extension.
