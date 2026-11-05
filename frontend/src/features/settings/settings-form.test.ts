@@ -6,6 +6,7 @@ import {
   isBlankStaffRow,
   SECTIONS,
   staffList,
+  staffProblemPath,
   staffRow,
   type StaffRow,
   DEFAULT_NOTICE_TEMPLATE,
@@ -476,5 +477,25 @@ describe("staff", () => {
       expect(fields).toEqual([{ path: "staff", message: "Up to 200 people." }]);
       expect(resolveServerErrors({ "staff_directory.1.extension": "bad" }, form, false).fields[0]?.path).toBe("staff");
     });
+  });
+});
+
+describe("staffProblemPath", () => {
+  const form = values({
+    staff: [staffRow("John Smith", "1", "sales"), staffRow("", "", "ghost"), staffRow("Ann", "2", "billing"), staffRow("john  smith", "3", "sales")],
+  });
+
+  it("finds the later row with that name", () => {
+    expect(staffProblemPath("There's already someone called John Smith.", form)).toBe("staff.3.name");
+  });
+
+  it("finds the first row in that department, blank rows aside", () => {
+    expect(staffProblemPath("There's no department called sales.", form)).toBe("staff.0.department");
+    expect(staffProblemPath("There's no department called ghost.", form)).toBeNull();
+  });
+
+  it("is null when no row matches or the message is about something else", () => {
+    expect(staffProblemPath("There's already someone called Zed.", form)).toBeNull();
+    expect(staffProblemPath("Up to 200 people.", form)).toBeNull();
   });
 });
