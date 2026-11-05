@@ -36,16 +36,17 @@ The backend runs as the `keevah` user and can't run the installer, which needs r
 
 - **Installed by `install.sh`:**
   - `/usr/local/lib/keevah/keevah-update`: the updater, a root-owned copy of `scripts/update.sh`, refreshed on every install.
-  - `keevah-update.path`, watching `/var/lib/keevah/update/request`.
+  - `keevah-update.path`, watching `/var/lib/keevah-update/request/update.json`. The folder `/var/lib/keevah-update` belongs to root and holds the status and log; only its `request/` subfolder belongs to `keevah`.
   - `keevah-update.service`: a root oneshot that runs the updater.
-- **Asking:** the backend writes `request` as JSON: `{"tag": "v1.5.0", "requested_by": <user id>, "at": "<UTC>"}`. A scheduled update is written by the backend's scheduler (`backend/services/scheduler.py`) at its time.
+- **Asking:** the backend writes `request/update.json` as JSON: `{"tag": "v1.5.0", "requested_by": <user id>, "at": "<UTC>"}`. A scheduled update is written by the backend's scheduler (`backend/services/scheduler.py`) at its time.
 - **The updater:**
   1. Reads the tag and checks it matches `^v\d+\.\d+\.\d+$` and is newer than the installed version.
   2. As `keevah`: `git fetch --tags origin`. It checks the working tree has no local changes, then runs `git checkout --detach <tag>`. Git runs with hooks off (`-c core.hooksPath=/dev/null`).
-  3. Takes a backup if backups are set up.
-  4. As root: `bash /opt/keevah/scripts/install.sh < /dev/null`.
-  5. On failure, it checks out the previous commit, runs the installer again, and records the failure.
-- **Progress:** the updater writes `/var/lib/keevah/update/status.json` (step, versions, started, finished, outcome) and `update.log`. The backend reads them. The backend restarts during step 4, and the page polls until it answers again.
+  3. As root: `bash /opt/keevah/scripts/install.sh < /dev/null`.
+  4. On failure, it checks out the previous commit, runs the installer again, and records the failure.
+
+  The backup is taken by the backend before it writes the request. A failed backup stops the update.
+- **Progress:** the updater writes `/var/lib/keevah-update/status.json` (step, versions, started, finished, outcome) and `update.log`. The backend reads them. The backend restarts during step 4, and the page polls until it answers again.
 - **The clone afterwards** sits on a release tag (detached), not on `master`. The README's manual update becomes `sudo -u keevah git -C /opt/keevah fetch --tags && sudo -u keevah git -C /opt/keevah checkout vX.Y.Z`, then the installer, or the dashboard.
 
 ### Checking for releases
@@ -56,7 +57,7 @@ The backend runs `git ls-remote --tags origin` as `keevah`, using the clone's ex
 
 - `GET /api/system/updates`: the installed version, the latest release and what's new. Also any pending schedule, the running or last update's status, and whether updates are available here.
 - `POST /api/system/updates/check`
-- `POST /api/system/updates`: `{password, at?: UTC datetime}`. Without `at` it starts now. It's refused while one is running or pending (409), and when the password is wrong (403).
+- `POST /api/system/updates`: `{current_password, at?: UTC datetime}`. Without `at` it starts now. A new request replaces a pending schedule. It's refused while an update is preparing or running (409). A wrong password gets the same error as on My account (400, under the password field).
 - `DELETE /api/system/updates/scheduled`: cancels the pending update.
 
 ### Security (to review)
