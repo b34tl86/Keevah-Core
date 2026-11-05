@@ -234,3 +234,48 @@ describe("updates", () => {
     );
   });
 });
+
+describe("dial-out, PIN and contact events", () => {
+  it.each([
+    ["call.dialled_out", "Dialled an outside number"],
+    ["staff.pin_set", "Set a dial-out PIN"],
+    ["staff.pin_removed", "Removed a dial-out PIN"],
+    ["staff.pin_failed", "Wrong dial-out PIN"],
+    ["staff.pin_locked", "Dial-out locked (too many wrong PINs)"],
+    ["contact.created", "Added a contact"],
+    ["contact.updated", "Changed a contact"],
+    ["contact.deleted", "Deleted a contact"],
+  ])("%s reads %s", (action, label) => {
+    expect(eventLabel(action)).toBe(label);
+  });
+
+  it("say who dialled which number, with the contact's name when there is one", () => {
+    expect(
+      eventSummary(event("call.dialled_out", { person: "John Smith", number: "+971501234567", contact: "Ahmed at Emaar" })),
+    ).toBe("John Smith dialled Ahmed at Emaar (050 123 4567)");
+    expect(eventSummary(event("call.dialled_out", { person: "John Smith", number: "+97142345678", contact: null }))).toBe(
+      "John Smith dialled 04 234 5678",
+    );
+  });
+
+  it("name the person on a PIN event and never show a PIN", () => {
+    // Even if a PIN somehow reached the details, it isn't shown.
+    const summary = eventSummary(event("staff.pin_failed", { person: "John Smith", pin: "4821" }));
+    expect(summary).toBe("John Smith");
+    expect(summary).not.toContain("4821");
+    expect(eventSummary(event("staff.pin_set", { person: "John Smith" }))).toBe("John Smith");
+    expect(eventSummary(event("staff.pin_locked", { person: "John Smith" }))).toBe("John Smith can't dial out for an hour");
+  });
+
+  it("say which contact, and its number", () => {
+    expect(eventSummary(event("contact.deleted", { name: "Ahmed at Emaar", number: "+971501234567" }))).toBe(
+      "Ahmed at Emaar · 050 123 4567",
+    );
+  });
+
+  it("label the dial-out settings in an organisation change", () => {
+    expect(
+      eventSummary(event("tenant.updated", { changes: { dial_out_enabled: [false, true], outside_line_prefix: ["", "9"] } })),
+    ).toBe("Staff dial-out: off → on; Outside line prefix: none → 9");
+  });
+});

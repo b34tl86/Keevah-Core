@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from backend.services.crypto import encrypt_value
+from backend.services.phone_numbers import national, uae_number
 from telephony.audio import (
     ASTERISK_RATE,
     FRAME_BYTES,
@@ -29,6 +30,7 @@ from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP
 from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, ConsultResult
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
+from telephony.staff_calls import find_contact, recognise
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +46,17 @@ HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 # The model sometimes asks "anything else?" and calls end_call in the same breath. That hang-up is refused
 # until the caller answers; after this many refusals it is obeyed, so the model can't get stuck retrying.
 MAX_REFUSED_HANG_UPS = 3
+# Staff dialling out: a PIN keyed in on the keypad, ending with #. Two wrong ones end dialling out for the call (the
+# backend also locks a person after five in an hour).
+PIN_TRIES = 2
+PIN_MAX_DIGITS = 6
+PIN_WAIT_SECONDS = 30
+DIAL_OUT_REFUSALS = {
+    "locked": "there have been too many wrong PINs, so their dialling out is locked for an hour",
+    "no_pin": "they don't have a dial-out PIN; an admin sets one in Reception settings, under Staff",
+    "off": "dialling out isn't switched on for their organisation",
+    "bad_number": "only UAE mobiles and landlines can be dialled",
+}
 
 
 def awaits_answer(transcripts: list[dict]) -> bool:
@@ -90,6 +103,7 @@ class Backend(Protocol):
     async def post_live(self, update: dict) -> None: ...
     async def ingest(self, tenant_id: int, payload: dict) -> bool: ...
     async def search_knowledge(self, tenant_id: int, question: str) -> list[dict]: ...
+    async def dial_out(self, request: dict) -> dict | None: ...
 
 
 @dataclass
@@ -231,6 +245,8 @@ class CallSession:
         self._hold = False  # the hold tone, while a colleague is asked about a warm transfer
         self._hold_pos = 0
         self._transferring = False
+        self._pin_keys: asyncio.Queue[str] | None = None  # keypad keys while a dial-out PIN is being keyed in
+        self._pin_failures = 0  # wrong dial-out PINs on this call; PIN_TRIES of them end dialling out
         self._refused_hang_ups = 0
         self._caller_heard_at = 0.0  # last caller audio loud enough to be someone there
         self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
@@ -390,10 +406,14 @@ class CallSession:
                 self._end_reason = self._end_reason or "caller_hangup"
                 return
             elif kind == KIND_DTMF:
-                if payload == b"0" and self._caller_wants_a_person():
+                if self._pin_keys is not None:
+                    # A member of staff keying in their dial-out PIN: every key goes to it, 0 included. Never logged.
+                    self._pin_keys.put_nowait(payload[:1].decode("ascii", "ignore"))
+                elif payload == b"0" and self._caller_wants_a_person():
                     return
-                # Other digits may be PINs or card numbers: never log them.
-                log.debug("Call %s: DTMF digit ignored", self.ctx.call_uuid)
+                else:
+                    # Other digits may be PINs or card numbers: never log them.
+                    log.debug("Call %s: DTMF digit ignored", self.ctx.call_uuid)
 
     def _caller_wants_a_person(self) -> bool:
         """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback extension."""
@@ -545,6 +565,7 @@ class CallSession:
             "leave_voicemail_note": self._on_voicemail,
             "end_call": self._on_end_call,
             "search_knowledge": self._on_search_knowledge,
+            "dial_out": self._on_dial_out,
         }
         while True:
             call = await self.bridge.get_tool_call()
@@ -888,13 +909,136 @@ class CallSession:
         return False
 
     def _record_attempt(self, department: str | None, style: str, outcome: str, notes_due: bool,
-                        person: str | None = None) -> None:
+                        person: str | None = None, *, dialled: str | None = None, contact: str | None = None) -> None:
         """notes_due: the department's notes go out after the call (always; or ask, and the colleague said yes).
-        person: someone the caller asked for by name; only their tries carry one."""
+        person: someone the caller asked for by name; only their tries carry one. dialled: an outside number (E.164)
+        a member of staff (person) had Keevah dial, saved as `contact`."""
         attempt = {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due}
         if person:
             attempt["person"] = person
+        if dialled:
+            attempt["dialled"] = dialled
+            if contact:
+                attempt["contact"] = contact
         self.transfer_attempts.append(attempt)
+
+    # ------------------------------------------------------------ staff dialling out
+
+    async def _on_dial_out(self, call: ToolCall) -> bool:
+        self._transferring = True  # keying in a PIN is quiet, not silence
+        self._pin_keys = asyncio.Queue()
+        try:
+            return await self._dial_out(call)
+        finally:
+            self._pin_keys = None
+            self._transferring = False
+
+    async def _dial_out(self, call: ToolCall) -> bool:
+        """A member of staff calling from their extension asked to dial an outside UAE number. Nothing is dialled until
+        the backend has checked the PIN they key in; two wrong PINs end dialling out for the call."""
+        config = self.ctx.config
+        callers = recognise(config.get("staff_directory"), self.ctx.caller_id)
+        if not (config.get("dial_out_enabled") and callers and self.ctx.trunk):
+            return await self._refuse(call, "Dialling out isn't available on this call. Say so in one sentence.")
+        names = [p["name"] for p in callers]
+        staff = _clean(call.args.get("staff"), 50)
+        if staff not in names:
+            if len(names) > 1:
+                return await self._refuse(call, f"Ask which of them is calling: {' or '.join(names)}. Then call "
+                                                "dial_out again, with their name as staff.")
+            staff = names[0]
+        if self._pin_failures >= PIN_TRIES:
+            return await self._refuse(call, "Their PIN was wrong twice on this call, so dialling out is off for the rest "
+                                            "of it. Say so in one sentence and offer to help another way.")
+        contact = find_contact(config.get("contacts"), call.args.get("contact"))
+        spoken = _clean(call.args.get("number"), 40)
+        number = contact["number"] if contact else uae_number(spoken)
+        if number is None:
+            return await self._refuse(call, f"{spoken} isn't a UAE mobile or landline number, so it can't be dialled. "
+                                            "Say so in one sentence: only UAE numbers can be dialled." if spoken
+                                      else "Ask them for the number, or which saved contact they mean.")
+        name = None if contact else (_clean(call.args.get("name"), 80) or None)
+        await self.bridge.send_tool_result(call, {"dialling": False, "instructions": (
+            "Ask them in one short sentence to key in their dial-out PIN on the phone's keypad and press hash, then "
+            "stop speaking and wait. Never ask them to say it aloud.")})
+        while True:
+            pin = await self._collect_pin()
+            if pin is None:
+                await self.bridge.notify("[System notice: no PIN was keyed in, so nothing was dialled. Ask whether "
+                                         "they'd like to try again.]")
+                return False
+            answer = await self.backend.dial_out({"tenant_id": self.ctx.tenant_id, "call_uuid": self.ctx.call_uuid,
+                                                  "staff": staff, "pin": pin, "number": number, "name": name})
+            if answer is None:
+                await self.bridge.notify("[System notice: dialling out isn't working right now, so nothing was "
+                                         "dialled. Apologise and offer to help another way.]")
+                return False
+            if answer.get("ok") and answer.get("dial") and answer.get("number"):
+                return await self._dial_through(answer["dial"], answer["number"], answer.get("contact"), staff)
+            if answer.get("reason") == "wrong_pin":
+                self._pin_failures += 1
+                if self._pin_failures < PIN_TRIES:
+                    await self.bridge.notify("[System notice: that PIN wasn't right. Ask them to key it in again and "
+                                             "press hash, then stop speaking.]")
+                    continue
+                await self.bridge.notify("[System notice: the PIN was wrong again, so dialling out is off for the rest "
+                                         "of this call. Say so briefly and offer to help another way.]")
+                return False
+            why = DIAL_OUT_REFUSALS.get(answer.get("reason"), "it couldn't be dialled")
+            await self.bridge.notify(f"[System notice: nothing was dialled: {why}. Tell them in one sentence and offer "
+                                     "to help another way.]")
+            return False
+
+    async def _refuse(self, call: ToolCall, instructions: str) -> bool:
+        await self.bridge.send_tool_result(call, {"dialling": False, "instructions": instructions})
+        return False
+
+    async def _collect_pin(self) -> str | None:
+        """Keypad keys up to # (or PIN_MAX_DIGITS digits), within PIN_WAIT_SECONDS; * starts again. None when no
+        digits arrive. Keys pressed before the question are dropped."""
+        keys = self._pin_keys
+        if keys is None:
+            return None
+        while not keys.empty():
+            keys.get_nowait()
+        digits = ""
+        deadline = time.monotonic() + PIN_WAIT_SECONDS
+        while len(digits) < PIN_MAX_DIGITS:
+            try:
+                key = await asyncio.wait_for(keys.get(), max(0.0, deadline - time.monotonic()))
+            except TimeoutError:
+                break
+            if key == "#":
+                break
+            digits = "" if key == "*" else digits + (key if key.isdigit() else "")
+        return digits or None
+
+    async def _dial_through(self, dial: str, number: str, contact: str | None, staff: str) -> bool:
+        """The PIN was right: a cold transfer of the caller to the outside number, as dialled by the PBX."""
+        who = contact or national(number)
+        await self.bridge.notify(f"[System notice: PIN accepted. Tell them in one short sentence that you're dialling "
+                                 f"{who} now, then stop speaking.]")
+        await self._live(status="transferring", department=who)
+        await self._drain(wait_for_speech=True)
+        previous = self._end_reason
+        self.transferred_to, self.transfer_warm, self._end_reason = dial, False, "transferred"
+        self._record_attempt(None, "cold", "put_through", False, staff, dialled=number, contact=contact)
+        try:
+            done = await self.transferer.cold_transfer(self.ctx.channel, dial)
+        except Exception:
+            log.exception("Call %s: dialling out failed", self.ctx.call_uuid)
+            done = False
+        if done:
+            return True
+        self.transferred_to = None
+        if self._end_reason == "transferred":
+            self._end_reason = previous
+        self.transfer_attempts.pop()
+        self._record_attempt(None, "cold", "no_answer", False, staff, dialled=number, contact=contact)
+        await self._live(status="in_progress")
+        await self.bridge.notify(f"[System notice: the call to {who} couldn't be placed. Apologise briefly and offer "
+                                 "to help another way.]")
+        return False
 
     def _caller_label(self) -> str:
         name = self.info.get("caller_name") or self._caller_id()

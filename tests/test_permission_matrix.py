@@ -134,6 +134,13 @@ ROWS: list[Row] = [
     Row("POST", "/api/system/updates/check", outsider(SUPER, DENY)),  # past the guard: 409, no updater in tests
     Row("POST", "/api/system/updates", outsider(SUPER, DENY), body={"current_password": "x"}),  # past the guard: 409
     Row("DELETE", "/api/system/updates/scheduled", outsider(SUPER, DENY)),
+    # --- contacts and dial-out PINs
+    Row("GET", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN), body={"name": "Sara", "number": "050 765 4321"}),
+    Row("PUT", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN), body={"name": "Ahmed", "number": "050 123 4567"}),
+    Row("DELETE", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/staff-pins", outsider(ADMINS, HIDDEN), body={"name": "Nobody", "pin": "2580"}),  # past the guard: 422, no such person
+    Row("DELETE", "/api/tenants/{tenant_id}/staff-pins/{name}", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),

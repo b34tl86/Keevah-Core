@@ -503,6 +503,7 @@ def two_org_client(app, two_org_person):
 @pytest.fixture
 def world(db, harbourline, bluebay) -> World:
     from backend.models import (
+        Contact,
         Disposition,
         KnowledgeQuestion,
         KnowledgeSource,
@@ -539,7 +540,8 @@ def world(db, harbourline, bluebay) -> World:
     question = KnowledgeQuestion(tenant_id=a.id, normalised_text="is there parking", display_text="Is there parking?")
     test = TestCall(tenant_id=a.id, target="+15550003333", status="finished", token_hash="0" * 64,
                     call_uuid=test_log.call_uuid, call_log_id=test_log.id)
-    db.add_all([link, note, question, test])
+    contact = Contact(tenant_id=a.id, name="Ahmed at Emaar", number="+971501234567")
+    db.add_all([link, note, question, test, contact])
     db.commit()
 
     people = {
@@ -555,6 +557,6 @@ def world(db, harbourline, bluebay) -> World:
     ids = {
         "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
         "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,
-        "user_id": member.id, "voice_name": "Aoede", "target": "asterisk",
+        "user_id": member.id, "voice_name": "Aoede", "target": "asterisk", "contact_id": contact.id, "name": "Nobody",
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

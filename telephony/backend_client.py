@@ -96,3 +96,21 @@ class BackendClient:
             if attempt < self._retries:
                 await asyncio.sleep(self._backoff * 2 ** (attempt - 1))
         return False
+
+    async def dial_out(self, request: dict) -> dict | None:
+        """Ask the backend to check a staff member's PIN and, if it's right, save the number and say what to dial.
+        None when it can't be reached or answers oddly: nothing is dialled then. The request holds the PIN keyed in,
+        so neither it nor the response is ever logged."""
+        try:
+            resp = await self._http.post("/internal/dial-out", json=request, headers=self._headers, timeout=10.0)
+        except httpx.HTTPError:
+            log.warning("Dial-out check failed: the backend couldn't be reached")
+            return None
+        if resp.status_code != 200:
+            log.warning("Dial-out check rejected (HTTP %s)", resp.status_code)
+            return None
+        try:
+            answer = resp.json()
+        except ValueError:
+            return None
+        return answer if isinstance(answer, dict) else None
