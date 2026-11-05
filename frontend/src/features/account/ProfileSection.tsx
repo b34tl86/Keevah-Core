@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -36,8 +36,8 @@ const formValues = (me: Me): ProfileInput => ({ full_name: me.full_name, phone: 
 
 export function ProfileSection() {
   const me = useUser();
-  const id = useId();
-  const ids = { name: `${id}-name`, phone: `${id}-phone` };
+  // Fixed ids so the settings search can open a field.
+  const ids = { name: "profile-name", phone: "profile-phone" };
   const queryClient = useQueryClient();
   const [formError, setFormError] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);

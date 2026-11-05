@@ -4,6 +4,7 @@ import { Outlet, useLocation } from "react-router";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
+import { SettingsSearchShortcut } from "@/features/settings-search/SettingsSearch";
 import { useTenantNames } from "@/features/tenants/api";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn } from "@/lib/format";
@@ -123,6 +124,7 @@ export function AppShell() {
       </a>
       <AppSidebar />
       <ShellContent />
+      <SettingsSearchShortcut />
     </SidebarProvider>
   );
 }

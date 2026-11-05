@@ -1,7 +1,7 @@
 // Reception settings: how the AI receptionist answers one organisation's calls.
 // Admins edit their own organisation; super admins pick one with ?tenant_id= (from Organisations).
 import { useQuery } from "@tanstack/react-query";
-import { Link, Navigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/states";
@@ -33,6 +33,8 @@ export function SettingsPage() {
 
 function SuperAdminDefaultSettings() {
   const tenants = useQuery(tenantsQuery());
+  // Keeps a link's #field, so it opens once the organisation is picked.
+  const { hash } = useLocation();
 
   if (tenants.isPending) return <SettingsSkeleton />;
   if (tenants.isError) {
@@ -42,7 +44,7 @@ function SuperAdminDefaultSettings() {
   if (!first) {
     return <Navigate to="/settings/organisations" replace />;
   }
-  return <Navigate to={`/settings/reception?tenant_id=${first.id}`} replace />;
+  return <Navigate to={`/settings/reception?tenant_id=${first.id}${hash}`} replace />;
 }
 
 function TenantSettings({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
