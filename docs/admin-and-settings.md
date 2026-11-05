@@ -98,8 +98,9 @@ Navigation since the 2026-10-24 redesign:
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
   checklist and test calls); Reception settings, one page with sections Organisation · PBX connection ·
   AI receptionist · Call handling · Email notifications · Departments · Staff · Opening hours · Data retention,
-  and, for super admins, a Danger zone at its foot; Users; Usage (admins and super admins); and Knowledge
-  (documents, URL links, notes, Couldn't answer, Ask Keevah).
+  and, for super admins, a Danger zone at its foot; Knowledge (documents, URL links, notes, Couldn't answer, Ask
+  Keevah); Contacts (admins and super admins: the numbers staff can dial out to); Users; and Usage (admins and super
+  admins).
 - **Platform** (super admins): Organisations, Email server, AI models, Usage & AI cost, Sign-in security.
 - **You:** My account.
 
@@ -156,6 +157,25 @@ Settings → Reception settings → Staff, under Departments. The people callers
 - **Dashboard:** a call put through to a person counts under their department in "Put through to staff", and under their name in "Put through to people", which is shown when anyone was put through by name (up to ten rows, the quietest people together on the last). Both count from the call's own record, so renaming or moving someone later doesn't change past figures.
 - **Upgrade:** people added as departments to get around the old 50-department limit stay departments. Move them to Staff by hand.
 
+### Dial-out PIN
+
+Each saved person in Staff has a **Dial-out PIN** line: "PIN set" or "No PIN", and a button that opens a small dialog to set, change or remove it.
+
+- **The PIN:** 4 to 6 digits ("Use 4 to 6 digits."). Easy ones such as 1111, 1234 or 654321 are refused ("Choose a PIN that's harder to guess."). It's never shown again, only changed or removed, and it never appears in a toast, a log or the audit log.
+- **It acts at once,** apart from the page's Save. A person not saved yet, or renamed and not saved, shows "Save first". **Renaming or removing someone removes their PIN**, so a renamed person needs a new one.
+- **What it's for:** staff calling from their own extension can ask the receptionist to dial an outside number when **Call handling → Staff can dial outside numbers through Keevah** is on. They key in the PIN on their phone and press #. People without a PIN can't dial out.
+- **Call handling** also has an optional **Outside line prefix** (up to 4 digits, shown once dial-out is on) for a phone system that needs, say, 9 before an outside number.
+- **Who can change them:** admins (their organisation) and super admins. The audit log records `staff.pin_set` and `staff.pin_removed` with the person's name.
+
+### Contacts
+
+Settings → **Contacts** (admins and super admins). The outside numbers staff can ask Keevah to dial by name.
+
+- **The list** shows each contact's name, number (as dialled in the UAE: 050 123 4567, 04 234 5678), when it was last dialled and by whom, and how many times. Search finds a contact by name or by number however it's typed.
+- **Filled in by calls:** each number staff dial is saved with the name they gave, or as the number when they gave none. Dialling it again updates its count; it's never added twice.
+- **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. Delete asks first. Up to 1,000 contacts per organisation. A deleted number dialled again is saved again.
+- **The audit log** records `contact.created`, `contact.updated` and `contact.deleted` with the name and number.
+
 ## 4. Permission matrix (enforced by the API)
 
 | Capability | Super admin | Admin | Viewer |
@@ -171,6 +191,7 @@ Settings → Reception settings → Staff, under Departments. The people callers
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Departments: Transfer, Notes email, Send notes (audited) | any org | own org | |
 | Staff list (audited as edited, never the names) | any org | own org | |
+| Dialling out: the switch, outside-line prefix, staff dial-out PINs and Contacts (audited; PINs never shown) | any org | own org (Owners and Admins) | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |

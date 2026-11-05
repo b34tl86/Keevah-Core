@@ -120,7 +120,7 @@ describe("the list of settings", () => {
   it("has every page of the Settings menu", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
-      "/settings/setup", "/settings/reception", "/settings/knowledge", "/settings/users", "/settings/usage",
+      "/settings/setup", "/settings/reception", "/settings/knowledge", "/settings/contacts", "/settings/users", "/settings/usage",
       "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/platform-usage",
       "/settings/security", "/account",
     ]) {
@@ -154,6 +154,11 @@ describe("the words people use", () => {
     ["business hours", "admin", "Opening hours"],
     ["transfer", "admin", "Warm or cold transfer"],
     ["smtp password", "super_admin", "SMTP password"],
+    ["outside numbers", "admin", "Staff can dial outside numbers through Keevah"],
+    ["dial out", "admin", "Dial-out PIN"],
+    ["PIN", "admin", "Dial-out PIN"],
+    ["contacts", "admin", "Contacts"],
+    ["outside line prefix", "admin", "Outside line prefix"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);
   });

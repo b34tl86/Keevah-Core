@@ -9,7 +9,8 @@ type Page = Pick<Setting, "page" | "path" | "roles" | "scoped">;
 const SETUP: Page = { page: "Setup", path: "/settings/setup", roles: ADMIN_ROLES, scoped: true };
 const RECEPTION: Page = { page: "Reception settings", path: "/settings/reception", roles: ADMIN_ROLES, scoped: true };
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", roles: ADMIN_ROLES, scoped: true };
-const USERS: Page = { page: "Users", path: "/settings/users", roles: ADMIN_ROLES, scoped: true };
+const CONTACTS: Page = { page: "Contacts", path: "/settings/contacts", roles: ADMIN_ROLES, scoped: true };
+const USERS: Page ={ page: "Users", path: "/settings/users", roles: ADMIN_ROLES, scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", roles: ADMIN_ROLES, scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", roles: SUPER_ADMIN_ONLY };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", roles: SUPER_ADMIN_ONLY };
@@ -154,6 +155,21 @@ export const SETTINGS: readonly Setting[] = [
     id: "call-silence_hangup_seconds",
     words: ["silence", "hang up", "disconnect", "end call"],
   },
+  {
+    ...RECEPTION,
+    label: "Staff can dial outside numbers through Keevah",
+    section: "Call handling",
+    id: "dial-out-enabled",
+    words: ["dial out", "outbound", "outside line", "call out", "external calls"],
+  },
+  // The prefix only shows while dial-out is on, so it opens at the switch above it.
+  {
+    ...RECEPTION,
+    label: "Outside line prefix",
+    section: "Call handling",
+    id: "dial-out-enabled",
+    words: ["dial out", "9 for an outside line", "outbound"],
+  },
 
   { ...RECEPTION, label: "Email notifications", id: "notifications", words: ["alerts", "summaries", "emails"] },
   {
@@ -207,6 +223,13 @@ export const SETTINGS: readonly Setting[] = [
   },
   {
     ...RECEPTION,
+    label: "Dial-out PIN",
+    section: "Staff",
+    id: "staff",
+    words: ["pin", "pin code", "dial out", "passcode", "outbound"],
+  },
+  {
+    ...RECEPTION,
     label: "Opening hours",
     id: "hours",
     words: ["business hours", "office hours", "schedule", "open", "closed", "after hours", "days", "weekend"],
@@ -256,7 +279,8 @@ export const SETTINGS: readonly Setting[] = [
     words: ["unanswered questions", "gaps", "missing answers"],
   },
 
-  // ---- Organisation → Users, Usage
+  // ---- Organisation → Contacts, Users, Usage
+  whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
   whole(USERS, ["people", "team", "accounts", "invite", "roles", "permissions", "viewers", "admins"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
 

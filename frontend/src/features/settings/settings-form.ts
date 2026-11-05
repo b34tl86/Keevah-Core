@@ -148,6 +148,9 @@ const wholeIn = (min: number, max: number) =>
     .string()
     .trim()
     .refine((v) => /^\d{1,4}$/.test(v) && Number(v) >= min && Number(v) <= max, `Enter a whole number from ${min} to ${max}.`);
+/** Same rule and words as backend TenantUpdate.outside_line_prefix. */
+const PREFIX_RE = /^[0-9]{0,4}$/;
+export const PREFIX_MESSAGE = "Use up to 4 digits, or leave it empty.";
 const PLAIN_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
 /** Mirrors backend/schemas/tenant.py receptionist_name(): the name goes into the AI's instructions. */
 export const tidyName = (value: string) => value.trim().replace(/\s+/g, " ");
@@ -341,6 +344,8 @@ export function makeSchema(isSuper: boolean) {
     max_call_minutes: wholeIn(2, 120),
     silence_prompt_seconds: wholeIn(5, 120),
     silence_hangup_seconds: wholeIn(10, 300),
+    dial_out_enabled: z.boolean(),
+    outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
     hours: z
       .object({
@@ -370,6 +375,11 @@ export function makeSchema(isSuper: boolean) {
     email_trigger: z.enum(["all", "action_required"]),
     departments: departmentRows,
     staff: staffRows,
+  }).refine((v) => !v.dial_out_enabled || PREFIX_RE.test(v.outside_line_prefix.trim()), {
+    message: PREFIX_MESSAGE,
+    path: ["outside_line_prefix"],
+    // Checked even while another field is wrong, so every problem shows at once.
+    when: () => true,
   });
 }
 
@@ -404,6 +414,8 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     max_call_minutes: String(tenant.max_call_minutes ?? 30),
     silence_prompt_seconds: String(tenant.silence_prompt_seconds ?? 15),
     silence_hangup_seconds: String(tenant.silence_hangup_seconds ?? 30),
+    dial_out_enabled: tenant.dial_out_enabled ?? false,
+    outside_line_prefix: tenant.outside_line_prefix ?? "",
     hours_enabled: tenant.opening_hours != null,
     // Before any hours are saved, start from Monday to Friday 09:00-18:00.
     hours: Object.fromEntries(
@@ -489,6 +501,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     max_call_minutes: Number(values.max_call_minutes),
     silence_prompt_seconds: Number(values.silence_prompt_seconds),
     silence_hangup_seconds: Number(values.silence_hangup_seconds),
+    dial_out_enabled: values.dial_out_enabled,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
       : null,
@@ -502,6 +515,8 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     staff_directory: staffList(values.staff),
   };
   if (values.ami_password) body.ami_password = values.ami_password;
+  // The prefix is only on screen, and only checked, while dial-out is on; off, the saved one is kept.
+  if (values.dial_out_enabled) body.outside_line_prefix = values.outside_line_prefix.trim();
   const notice = noticeOf(values.ai_notice_template);
   if (notice !== noticeOf(saved.ai_notice_template)) body.ai_notice_template = notice;
   if (isSuper) {
@@ -544,6 +559,8 @@ const DIRECT_FIELDS = [
   "max_call_minutes",
   "silence_prompt_seconds",
   "silence_hangup_seconds",
+  "dial_out_enabled",
+  "outside_line_prefix",
   "time_zone",
   "retention_days",
   "ai_fallback_extension",
@@ -573,6 +590,8 @@ const FIELD_LABELS: Record<string, string> = {
   max_call_minutes: "Longest call",
   silence_prompt_seconds: "Check on a silent caller after",
   silence_hangup_seconds: "Then hang up after",
+  dial_out_enabled: "Staff can dial outside numbers through Keevah",
+  outside_line_prefix: "Outside line prefix",
   ai_fallback_extension: "Fallback extension",
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",

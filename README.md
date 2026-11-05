@@ -139,10 +139,16 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
    - `transfer_to_person(person)` puts the caller through to someone on the organisation's staff list, by their name exactly as listed. When two people match the name a caller gives, the receptionist asks which one they mean, naming their departments; for someone who isn't listed, she says she can't find them and offers a department or a message.
      - A person takes the call the way their department is set up (Cold or Warm, and its notes choice). Someone with no department is Warm, with no notes. On a warm transfer the receptionist asks them by name.
      - Each person is tried once per call, and their try doesn't use up their department's. If they don't take the call, the receptionist offers their department instead, or a message for them; once the department itself has been tried, only a message. The department is only offered, never rung without the caller agreeing.
+   - `dial_out` is offered only to staff calling from their own extension, and only when the organisation has switched dialling out on. It dials an outside number for them.
+     - **Who's calling:** when the caller ID is a staff member's extension, the receptionist greets them by first name, at any hour. On a shared extension she asks which of them it is. The caller ID only decides the greeting.
+     - **Dialling:** they ask for a UAE mobile or landline, or a saved contact by name. The receptionist asks them to key in their dial-out PIN on the keypad and press #; she never hears it.
+     - **The check:** the backend checks the PIN and dials only UAE mobiles and landlines, never international, premium (900), free-phone, short or emergency numbers. It saves the number to the organisation's contact list.
+     - **The call through:** the caller is put through to the outside-line prefix plus the number. Two wrong PINs end dialling out for the call, and five in an hour lock the person's PIN for an hour.
+     - **Records:** every dial-out is in the audit log and on the call's record.
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 
-   Outside the organisation's opening hours the transfer tools aren't offered and nobody is offered by name. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
+   Outside the organisation's opening hours the transfer tools aren't offered and nobody is offered by name; staff calling in can still dial out. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
 
    Callers can press 0 at any time to be put through to the fallback extension. During opening hours the AI mentions this when it can't help or the caller wants a person. If the caller goes silent, the AI asks after 15 seconds whether they're still there, and ends the call after 30 more seconds of silence.
 
@@ -249,6 +255,7 @@ Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is
 
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
 2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
+   To let staff dial outside numbers through Keevah, turn it on under **Call handling** (with an outside line prefix if your phone system needs one), and give each person who may dial out a **Dial-out PIN** under **Staff**. The numbers they dial are kept in **Settings → Contacts**.
 3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
@@ -329,6 +336,11 @@ Menu names vary by firmware version. These are the usual locations.
 1. *Settings → PBX → Extensions → Add*: a SIP extension `8000` with a strong registration password.
 2. *Settings → PBX → Call Control → Inbound Routes*: set the destination to extension `8000`.
 3. Enable the AMI interface (under *Settings → System* / *API* on most firmware). Add a user allowed from the AI server's IP. The default port is **5038**.
+
+**For staff dialling out through Keevah** (Reception settings → Call handling, off by default):
+- **Let extension `8000` use an outbound route.** On the UCM, add it to the outbound route's allowed extensions, or give it a permission level that allows national calls. On Yeastar, add it to the outbound route's extensions. Without this the PBX refuses the call and the receptionist says it couldn't be placed.
+- **The outside-line prefix:** if your PBX needs a digit before outside numbers (often 9), enter it there. Keevah dials the prefix, then the number as dialled within the UAE (050 123 4567 as `0501234567`).
+- **Calls are charged to the organisation.** Only staff calling from their own extension, with a dial-out PIN set for them, can dial out, and only to UAE mobiles and landlines.
 
 ### 3. Verify
 

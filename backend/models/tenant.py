@@ -58,6 +58,11 @@ class Tenant(Base):
     # The people callers can ask for by name: [{"name", "extension", "department": key or None}]. Two may share an
     # extension; a department that no longer exists is cleared when departments are saved.
     staff_directory: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
+    # Staff calling from their extension may ask Keevah to dial a UAE number, after their PIN (models/staff_pin.py).
+    # Off until the organisation turns it on: the calls are on its phone bill.
+    dial_out_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Digits the PBX needs before an outside number ("9", say); empty for none.
+    outside_line_prefix: Mapped[str] = mapped_column(String(4), default="", server_default="")
 
     # Its admins and viewers see server status on their dashboard (plain states only); set by super admins.
     show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)
