@@ -38,6 +38,15 @@ const UAE = [
 ];
 
 /**
+ * A UAE number as it's dialled inside the country: "+971501234567" -> "050 123 4567", "+97142345678" ->
+ * "04 234 5678". Anything else is shown as formatPhone shows it.
+ */
+export function formatUaeNational(value: string | null | undefined): string {
+  const local = /^\+971(\d{8,9})$/.exec(value?.trim() ?? "")?.[1];
+  return local ? formatPhone(`0${local}`) : formatPhone(value);
+}
+
+/**
  * A phone number as people read it: "+971505550101" -> "+971 50 555 0101", "0505550101" -> "050 555 0101". A UAE
  * number written with spaces or hyphens, or without its "+" ("971…", "00971…"), is regrouped the same way. Anything else (an extension, another country's
  * number, "anonymous", words) is shown exactly as given.
