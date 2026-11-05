@@ -535,6 +535,20 @@ async def test_the_colleague_hears_the_organisations_voice():
     assert consult.settings["tenant_name"] == "Acme" and consult.settings["receptionist_name"] == "Keeva"
 
 
+async def test_the_colleagues_leg_uses_the_calls_gemini_key():
+    # The key entered in the dashboard comes with each call's settings, and the server's .env may have none. Without it
+    # the colleague's leg can't start: every warm transfer would hang up on the colleague and tell the caller no.
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge)
+    session.ctx.config["gemini_api_key"] = "dashboard-key-0123456789"
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await asyncio.wait_for(task, 3)
+    (consult,) = session.consults.opened.values()
+    assert consult.settings["gemini_api_key"] == "dashboard-key-0123456789"
+    assert "dashboard-key" not in repr(consult)
+
+
 async def test_unanswered_transfer_lets_ai_take_a_message():
     """Review I5: nobody answers → the caller stays with the AI, which is told to take a message."""
     bridge = FakeBridge()

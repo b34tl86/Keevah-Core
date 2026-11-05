@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The Gemini API key is entered in the dashboard.** The Welcome page and Settings → AI models check it with Google, then store it encrypted; it takes precedence over `GEMINI_API_KEY` in `.env`, which is now optional. The telephony service is sent it with each call's settings, so a new key applies from the next call without a restart.
 - **Each organisation's Asterisk wiring is written from the dashboard.** Reception settings → PBX → Phone system wiring takes the AI receptionist's SIP extension and password (super admins; the password is stored encrypted and never shown). With `ASTERISK_CONFIG_DIR` set (the installer sets `/etc/asterisk/keevah`), saving writes every organisation's trunk and route from the examples into files Asterisk `#include`s, and the installer's `keevah-asterisk-reload.path` unit reloads Asterisk; the trunk and route are named after the subdomain unless chosen. Switching an organisation off takes them out. Asterisk tells organisations apart by their PBX's address, so no two wired organisations may share one (an organisation admin can't claim another's calls by taking its PBX address). The System page has an *Asterisk wiring* check.
 
+### Fixed
+
+- **Warm transfers with the Gemini key entered in the dashboard hung up on every colleague.** The colleague's leg is its own Gemini conversation, and it was given the call's voice and model but not its key, so it fell back to `.env`'s `GEMINI_API_KEY`, which the installer leaves empty. It failed the moment the colleague answered ("the colleague's AI conversation couldn't start (RuntimeError); counted as declined" in the telephony log), their leg was hung up, and the caller was told nobody could take the call. The leg now uses the call's key.
+- **The installer stopped while building the dashboard (exit status 243) when the `keevah` user already existed without its home folder.** npm keeps its cache there; the installer now makes `/var/lib/keevah` for `keevah` on every run, and names the step it was on when something fails.
+
 ## [1.3.0] - 2026-10-30
 
 The warm transfer's colleague leg was being silently killed by Asterisk before it could ever ask a colleague
