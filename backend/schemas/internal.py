@@ -14,6 +14,13 @@ class DepartmentTransfer(BaseModel):
     send_notes: Literal["always", "ask", "never"]
 
 
+class StaffPerson(BaseModel):
+    """One person the AI may put a caller through to by name."""
+    name: str
+    extension: str
+    department: str | None = None
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -26,6 +33,7 @@ class TelephonyConfig(BaseModel):
     ai_fallback_extension: str
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentTransfer] = {}
+    staff_directory: list[StaffPerson] = []
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15
