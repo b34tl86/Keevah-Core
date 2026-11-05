@@ -105,6 +105,7 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     ai_fallback_extension: "100",
     department_extensions: { billing: "1001", support: "1002" },
     department_options: {},
+    staff_directory: [],
     notification_email: null,
     email_trigger: "all",
     email_include_transcript: false,

@@ -68,6 +68,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # and takes a message instead. Pressing 0 itself still rings the fallback extension.
         is_open = office_status(hours, time_zone).open
         departments = (config.get("department_extensions") or {}) if is_open else {}
+        staff = (config.get("staff_directory") or []) if is_open else []
         knowledge = bool(config.get("has_knowledge"))
         sales_department = pick_sales_department(departments)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
@@ -83,8 +84,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      receptionist_name=config.get("receptionist_name"),
                                      press_zero=is_open and bool(config.get("ai_fallback_extension")),
                                      knowledge=knowledge, sales_department=sales_department,
-                                     notice_played=notice_played, notice_text=notice_text),
-            build_tools(departments, knowledge=knowledge),
+                                     notice_played=notice_played, notice_text=notice_text, staff=staff),
+            build_tools(departments, knowledge=knowledge, staff=staff),
             voice=config.get("ai_voice") or "Aoede",
             greeting=NOTICE_GREETING_PROMPT if says_notice else GREETING_PROMPT,
             hold_caller_until_first_turn=says_notice,

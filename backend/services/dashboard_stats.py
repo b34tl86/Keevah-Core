@@ -115,6 +115,7 @@ class Stats(BaseModel):
     by_weekday_hour: list[list[int]]  # calls, Monday first, 7 x 24; empty for a single date
     intents: dict[str, int]  # current period, all organisations in view
     departments: dict[str, int]
+    people: dict[str, int]
 
 
 @dataclass
@@ -206,6 +207,7 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
 
     intents: dict[str, int] = {}
     departments: dict[str, int] = {}
+    people: dict[str, int] = {}
     if windows:
         crumbs = db.execute(
             select(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
@@ -219,8 +221,9 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
         for crumb in crumbs:
             w = windows[crumb.tenant_id]
             if w.first <= crumb.local_date <= w.last:
-                target = intents if crumb.kind == "intent" else departments
-                target[crumb.key] = target.get(crumb.key, 0) + crumb.calls
+                target = {"intent": intents, "department": departments, "person": people}.get(crumb.kind)
+                if target is not None:
+                    target[crumb.key] = target.get(crumb.key, 0) + crumb.calls
 
     group, previous = _Sums(), _Sums()
     for w in windows.values():
@@ -245,4 +248,5 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
                         abandoned=bucket_sums[i].abandoned, seconds=bucket_sums[i].seconds)
                  for i, counts in enumerate(buckets)],
         organisations=organisations, by_weekday_hour=grid, intents=intents, departments=departments,
+        people=people,
     )

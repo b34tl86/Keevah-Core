@@ -7,6 +7,7 @@ import type { Bucket, OrgStats, Stats, StatusItem, StatusPanel, Totals } from ".
 import { averageByWeekday, busiestSentence, weekdaysIn } from "./breakdowns";
 import { BusiestTimes } from "./BusiestTimes";
 import { ByDepartment } from "./ByDepartment";
+import { ByPerson } from "./ByPerson";
 import { ByOrganisation } from "./ByOrganisation";
 import { CallOutcomes } from "./CallOutcomes";
 import { CallsChart } from "./CallsChart";
@@ -47,6 +48,7 @@ function makeStats(overrides: Partial<Stats> = {}): Stats {
     by_weekday_hour: [],
     intents: {},
     departments: {},
+    people: {},
     ...overrides,
   };
 }
@@ -859,5 +861,31 @@ describe("ByOrganisation", () => {
     expect(items[0]).toHaveTextContent("9 calls · 9 min · 2 messages · 3 after hours");
     expect(items[2]).toHaveTextContent("5 calls · 5 min · 1 message");
     expect(items[2]).not.toHaveTextContent("after hours");
+  });
+});
+
+describe("ByPerson", () => {
+  it("ranks the people callers were put through to, by the names as given", () => {
+    renderPage(<ByPerson people={{ "Sam Lee": 1, "John Smith": 3 }} />);
+    const section = screen.getByRole("region", { name: "Put through to people" });
+    expect(section).toHaveTextContent("4 calls, by person");
+    expect(rankedRows("Put through to people")).toEqual([["John Smith", "3", "75%"], ["Sam Lee", "1", "25%"]]);
+  });
+
+  it("shows at most ten rows, the quietest people together in the last", () => {
+    // Person A had 12 calls, Person B 11, down to Person L with 1.
+    const people = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`Person ${String.fromCharCode(65 + i)}`, 12 - i]));
+    renderPage(<ByPerson people={people} />);
+    const rows = rankedRows("Put through to people");
+    expect(rows).toHaveLength(10);
+    expect(rows[0]!.slice(0, 2)).toEqual(["Person A", "12"]);
+    expect(rows[8]!.slice(0, 2)).toEqual(["Person I", "4"]);
+    expect(rows[9]!.slice(0, 2)).toEqual(["3 other people", "6"]);
+    expect(screen.getByRole("region", { name: "Put through to people" })).toHaveTextContent("78 calls, by person");
+  });
+
+  it("shows nothing when nobody was put through by name", () => {
+    renderPage(<ByPerson people={{}} />);
+    expect(screen.queryByRole("region", { name: "Put through to people" })).not.toBeInTheDocument();
   });
 });

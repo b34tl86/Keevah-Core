@@ -119,6 +119,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "ai_notice_template", "TEXT")
         # Transfer options: per department, cold or warm and where the notes go; and a call's transfer attempts.
         _ensure_column(conn, "tenants", "department_options", "JSON NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "tenants", "staff_directory", "JSON NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "call_logs", "transfer_attempts", "JSON NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "call_tallies", "after_hours", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "returned_at", "DATETIME")

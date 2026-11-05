@@ -9,10 +9,10 @@ from tests.conftest import make_call_log, make_tenant
 
 
 def _ingest(db, tenant, started_at, disposition=Disposition.completed, seconds=60, call_uuid=None,
-            intent=None, extension=None):
+            intent=None, extension=None, attempts=()):
     data = CallLogIngest(caller_id="+15550001111", disposition=disposition, duration_seconds=seconds,
                          started_at=started_at, call_uuid=call_uuid, intent_detected=intent,
-                         transferred_to_extension=extension)
+                         transferred_to_extension=extension, transfer_attempts=list(attempts))
     return call_service.ingest_call(db, tenant.id, data)
 
 
@@ -206,3 +206,24 @@ def test_backfill_v2_adds_to_a_breakdown_already_there(db):
     assert rows == {("intent", "sales"): 3}
     assert call_tally.backfill(db) == 0
     assert db.scalars(select(CallTallyBreakdown)).one().calls == 3
+
+
+def test_a_call_to_a_person_counts_under_their_department_and_them(db):
+    tenant = make_tenant(db)  # 1023 is shared by John and Maria and is no department's extension
+    attempt = {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "accepted",
+               "notes_due": False}
+    _ingest(db, tenant, datetime(2026, 10, 20, 10, 0), disposition=Disposition.transferred, extension="1023",
+            attempts=[attempt])
+    rows = {(r.kind, r.key): r.calls for r in db.scalars(select(CallTallyBreakdown))}
+    assert rows == {("intent", "none"): 1, ("department", "billing"): 1, ("person", "John Smith"): 1}
+
+
+def test_calls_without_attempts_keep_the_extension_lookup(db):
+    tenant = make_tenant(db)
+    declined = {"department": "support", "person": "Maria Lopez", "style": "warm", "outcome": "declined",
+                "notes_due": False}
+    _ingest(db, tenant, datetime(2026, 10, 20, 10, 0), disposition=Disposition.transferred, extension="1001")
+    _ingest(db, tenant, datetime(2026, 10, 20, 11, 0), disposition=Disposition.transferred, extension="1002",
+            attempts=[declined])  # nobody took it, so the extension decides
+    rows = {(r.kind, r.key): r.calls for r in db.scalars(select(CallTallyBreakdown))}
+    assert rows == {("intent", "none"): 2, ("department", "billing"): 1, ("department", "support"): 1}

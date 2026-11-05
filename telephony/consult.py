@@ -171,10 +171,20 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
         value = _value(summary.get(key))
         return f'- {label}: "{value}"' if value else f"- {label}: not given"
 
-    return f"""You are {me}. You have phoned a colleague in {department} because a caller wants to speak to them, and the caller is waiting on hold. Your only job on this call: tell the colleague who is calling and why, ask whether they can take the call, and report their answer with `report_decision`.
+    person = _value(summary.get("person"), 50)  # a person the caller asked for by name (a department transfer has none)
+    if person:
+        opening = (f"You have phoned {person} because a caller wants to speak to them, "
+                   "and the caller is waiting on hold.")
+        greeting = f'"Hello?" or "{person.split()[0]} speaking"'
+    else:
+        opening = (f"You have phoned a colleague in {department} because a caller wants to speak to them, "
+                   "and the caller is waiting on hold.")
+        greeting = f'"Hello?" or "{department}, Sam speaking"'
+
+    return f"""You are {me}. {opening} Your only job on this call: tell the colleague who is calling and why, ask whether they can take the call, and report their answer with `report_decision`.
 
 ## Wait for a person
-- Say nothing until a person speaks, for example "Hello?" or "{department}, Sam speaking".
+- Say nothing until a person speaks, for example {greeting}.
 - If what you hear is music, a recorded menu or queue message, a voicemail greeting or any other recording, don't speak at all: call `report_decision` with person false straight away. Never give the caller's details to a recording or a voicemail.
 - If you hear nothing, stay silent; the call ends by itself.
 

@@ -34,6 +34,7 @@ read-only where useful).
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
 | AI receptionist | Departments: Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
+| AI receptionist | Staff: people callers can ask for by name (name, extension, department), up to 200 | Per organisation (admins and super admins) | Added |
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
@@ -95,7 +96,7 @@ Navigation since the 2026-10-24 redesign:
 
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
   checklist and test calls); Reception settings, one page with sections Organisation · PBX connection ·
-  AI receptionist · Call handling · Email notifications · Departments · Opening hours · Data retention,
+  AI receptionist · Call handling · Email notifications · Departments · Staff · Opening hours · Data retention,
   and, for super admins, a Danger zone at its foot; Users; Usage (admins and super admins); and Knowledge
   (documents, URL links, notes, Couldn't answer, Ask Keevah).
 - **Platform** (super admins): Organisations, Email server, AI models, Usage & AI cost, Sign-in security.
@@ -123,6 +124,28 @@ Settings → Reception settings → Departments. Each department has a name, an 
 - **Notes emails** go after the call, to the department's saved address only. They hold the same content as the call summary email, with the transcript only if the organisation includes transcripts. The subject is "Call notes: {caller} for {department}", with "[Test call] " in front for Setup's test call. A failure is recorded in the audit log as an email failure, and so are notes that can't go because the department has lost its notes address (or was renamed) since the call ("Notes not sent: the department has no notes address"). The logs name the department and the call, never the address.
 - **Upgrade:** warm transfers need the `[keevah-consult]` context in `extensions.conf` and a `dialplan reload` (see the README). Until then colleagues' phones may still ring and go silent when answered, every warm transfer counts as no answer, and the receptionist offers the caller a message. The telephony log warns once per call, naming `[keevah-consult]`. The old whisper-style warm transfer (the staff member hearing a recorded summary) is gone, and so are `WHISPER_SOUND_DIR` and the System page's "Transfer announcements folder" check.
 
+### Staff
+
+Settings → Reception settings → Staff, under Departments. The people callers can ask for by name.
+
+| Field | Rule |
+|---|---|
+| Name | As said on the phone, for example "John Smith". Up to 50 characters: letters in any language with their accents, spaces and `. ' -`, starting with a letter ("Use letters for the name."). Each name once per organisation, whatever its capitals or spacing ("There's already someone called John Smith.", shown on the later row). |
+| Extension | Digits, up to 15. Two people can share one, such as a shared desk phone. |
+| Department | One of the organisation's departments, or None. |
+
+- **Up to 200 people** per organisation ("Up to 200 people.").
+- **A person takes calls the way their department is set up:** Cold or Warm, and its notes choice. Someone with no department is Warm, with no notes. There are no per-person transfer or notes settings.
+- **Asking for someone:** during opening hours the receptionist knows who she can put through by name, with their departments. If more than one person matches the name a caller gives ("John", with two Johns), she asks which one, naming their departments. If the caller asks for someone who isn't listed, she says she can't find them and offers a department that fits, or a message. After hours nobody is offered by name.
+- **On a warm transfer** the receptionist asks the person by name whether they'll take the call.
+- **When the person can't take it**, the receptionist offers their department instead, or a message for them. The department is only offered, never rung unless the caller agrees. Each person is tried once per call, and their try doesn't use up their department's one try; once the department itself has been tried, only a message is offered.
+- **Renaming a department** in Reception settings moves its people with it. **Removing a department** asks first and says how many people are in it ("1 person in billing will have no department."); they're left with no department. An API save that renames or removes a department without sending the staff list also leaves its people with no department.
+- **Who can edit:** the same people as departments: admins (their organisation) and super admins. The audit log says the staff list was edited ("Staff edited"), never who is on it.
+- **Call logs** name the person: "Put through to John Smith (Billing) · warm · accepted", or "Sam Lee no answer" for someone with no department.
+- **Notes emails** for a person go to their department's notes address, with the subject "Call notes: {caller} for John Smith". People with no department get no notes.
+- **Dashboard:** a call put through to a person counts under their department in "Put through to staff", and under their name in "Put through to people", which is shown when anyone was put through by name (up to ten rows, the quietest people together on the last). Both count from the call's own record, so renaming or moving someone later doesn't change past figures.
+- **Upgrade:** people added as departments to get around the old 50-department limit stay departments. Move them to Staff by hand.
+
 ## 4. Permission matrix (enforced by the API)
 
 | Capability | Super admin | Admin | Viewer |
@@ -137,6 +160,7 @@ Settings → Reception settings → Departments. Each department has a name, an 
 | Change own name, phone, email; two-step sign-in; devices; activity | My account (email and two-step changes need the password) | same | same |
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Departments: Transfer, Notes email, Send notes (audited) | any org | own org | |
+| Staff list (audited as edited, never the names) | any org | own org | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |

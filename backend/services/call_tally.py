@@ -44,9 +44,18 @@ def department_name(tenant: Tenant, extension: str) -> str:
     return names.get(extension, f"ext {extension}")
 
 
-def _breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None) -> list[tuple[str, str]]:
+def _breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None,
+                    attempts: list[dict] | None = None) -> list[tuple[str, str]]:
+    """What a call counts under. The last attempt that reached someone decides the department and the person;
+    without one, the extension it was transferred to names the department."""
     keys = [("intent", intent or "none")]
-    if extension:
+    reached = [a for a in attempts or [] if a.get("outcome") in ("put_through", "accepted")]
+    if reached:
+        if reached[-1].get("department"):
+            keys.append(("department", reached[-1]["department"]))
+        if reached[-1].get("person"):
+            keys.append(("person", reached[-1]["person"]))
+    elif extension:
         keys.append(("department", department_name(tenant, extension)))
     return keys
 
@@ -84,7 +93,7 @@ def record(db: Session, tenant: Tenant, log: CallLog) -> None:
               "after_hours": CallTally.after_hours + after_hours,
               "rounded_minutes": CallTally.rounded_minutes + minutes, outcome: getattr(CallTally, outcome) + 1},
     ))
-    keys = _breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension)
+    keys = _breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension, log.transfer_attempts)
     _add_breakdowns(db, tenant.id, {(local_date, kind, key): 1 for kind, key in keys})
 
 

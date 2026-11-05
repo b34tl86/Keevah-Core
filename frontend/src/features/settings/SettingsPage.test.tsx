@@ -214,6 +214,7 @@ describe("SettingsPage: which organisation", () => {
       ["Call handling", "#call-handling"],
       ["Email notifications", "#notifications"],
       ["Departments", "#departments"],
+      ["Staff", "#staff"],
       ["Opening hours", "#hours"],
       ["Data retention", "#retention"],
     ]);
@@ -257,6 +258,7 @@ describe("SettingsPage: saving", () => {
       email_include_transcript: false,
       department_extensions: { billing: "1001", support: "1002" },
       department_options: {},
+      staff_directory: [],
     });
     // Nor the wiring (super admins only), nor an unchanged notice wording.
     for (const key of [
@@ -810,6 +812,230 @@ describe("SettingsPage: departments", () => {
     const add = await screen.findByRole("button", { name: "Add department" });
     expect(add).toBeDisabled();
     expect(add).toHaveAccessibleDescription("You've reached the limit of 50 departments.");
+  });
+});
+
+describe("SettingsPage: staff", () => {
+  const JOHN = { name: "John Smith", extension: "1023", department: "billing" };
+  const SAM = { name: "Sam Lee", extension: "1024", department: "support" };
+  const staffSection = () => screen.findByRole("region", { name: "Staff" });
+  /** The Department select on the staff row whose name field holds `name`. */
+  const departmentOf = async (name: string) => {
+    const staff = await staffSection();
+    const input = await waitFor(() => {
+      const found = within(staff)
+        .getAllByRole("textbox", { name: "Name" })
+        .find((el) => (el as HTMLInputElement).value === name);
+      expect(found).toBeDefined();
+      return found!;
+    });
+    return within(input.closest("li")!).getByRole("combobox", { name: "Department" });
+  };
+  const optionsOf = (select: HTMLElement) => within(select).getAllByRole("option").map((o) => o.textContent);
+  /** The Departments row's name field that holds `name`. */
+  const departmentName = async (name: string) => {
+    const departments = await screen.findByRole("region", { name: "Departments" });
+    return within(departments)
+      .getAllByRole("textbox", { name: "Department name" })
+      .find((el) => (el as HTMLInputElement).value === name)!;
+  };
+
+  it("adds a person and saves them, tidying the name", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const staff = await staffSection();
+    expect(within(staff).getByText(/^No staff yet\./)).toBeInTheDocument();
+    await user.click(within(staff).getByRole("button", { name: "Add person" }));
+    const name = within(staff).getByRole("textbox", { name: "Name" });
+    expect(name).toHaveFocus();
+    expect(within(staff).getByRole("button", { name: "Remove person 1" })).toBeInTheDocument();
+
+    await user.type(name, "  John   Smith ");
+    await user.type(within(staff).getByRole("textbox", { name: "Extension" }), "1023");
+    expect(name).toHaveValue("John Smith");
+    await user.selectOptions(within(staff).getByRole("combobox", { name: "Department" }), "Billing");
+    expect(within(staff).getByRole("button", { name: "Remove John Smith" })).toBeInTheDocument();
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([JOHN]);
+  });
+
+  it("removes a person without asking, and moves focus to Add person", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    await departmentOf("John Smith");
+    await user.click(screen.getByRole("button", { name: "Remove John Smith" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add person" })).toHaveFocus();
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([]);
+  });
+
+  it("offers the departments being edited, and None", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [{ ...JOHN, department: null }] }) });
+    const { user } = renderSettings();
+
+    const select = await departmentOf("John Smith");
+    expect(select).toHaveDisplayValue("None");
+    expect(optionsOf(select)).toEqual(["None", "Billing", "Support"]);
+
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    await user.type(screen.getAllByRole("textbox", { name: "Department name" })[2]!, "Sales Team");
+    expect(optionsOf(select)).toEqual(["None", "Billing", "Support", "Sales team"]);
+  });
+
+  it("moves people with a renamed department", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    const select = await departmentOf("John Smith");
+    const billing = await departmentName("billing");
+    await user.clear(billing);
+    await user.type(billing, "Accounts");
+    // Half typed, nobody moves yet, and the person still shows where they are.
+    expect(select).toHaveDisplayValue("Billing");
+    await user.tab();
+    expect(select).toHaveDisplayValue("Accounts");
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_extensions).toEqual({ accounts: "1001", support: "1002" });
+    expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: "accounts" }]);
+  });
+
+  it("moves them when the rename is saved with Enter", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    await departmentOf("John Smith");
+    const billing = await departmentName("billing");
+    await user.clear(billing);
+    await user.type(billing, "accounts{Enter}");
+
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: "accounts" }]);
+  });
+
+  it("keeps people where they are while a renamed department clashes with another", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM] }) });
+    const { user } = renderSettings();
+
+    const john = await departmentOf("John Smith");
+    const sam = await departmentOf("Sam Lee");
+    const billing = await departmentName("billing");
+    await user.clear(billing);
+    await user.type(billing, "support");
+    await user.tab();
+    expect(john).toHaveDisplayValue("Billing");
+    expect(sam).toHaveDisplayValue("Support");
+
+    await user.clear(billing);
+    await user.type(billing, "accounts");
+    await user.tab();
+    expect(john).toHaveDisplayValue("Accounts");
+    expect(sam).toHaveDisplayValue("Support");
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: "accounts" }, SAM]);
+  });
+
+  it("asks before removing a department people are in, and leaves them without one", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    const select = await departmentOf("John Smith");
+    await user.click(screen.getByRole("button", { name: "Remove billing" }));
+    let dialog = await screen.findByRole("alertdialog", { name: "Remove billing?" });
+    expect(dialog).toHaveTextContent("Callers asking for billing will go to the fallback extension.");
+    expect(dialog).toHaveTextContent("1 person in billing will have no department.");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getAllByRole("textbox", { name: "Department name" })).toHaveLength(2);
+    expect(select).toHaveDisplayValue("Billing");
+
+    await user.click(screen.getByRole("button", { name: "Remove billing" }));
+    dialog = await screen.findByRole("alertdialog", { name: "Remove billing?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(select).toHaveDisplayValue("None");
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_extensions).toEqual({ support: "1002" });
+    expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: null }]);
+  });
+
+  it("asks before removing a new department people were put in", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM] }) });
+    const { user } = renderSettings();
+
+    const john = await departmentOf("John Smith");
+    const sam = await departmentOf("Sam Lee");
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    await user.type(screen.getAllByRole("textbox", { name: "Department name" })[2]!, "sales");
+    await user.type(screen.getAllByRole("textbox", { name: "Extension" })[2]!, "1003");
+    await user.selectOptions(john, "Sales");
+    await user.selectOptions(sam, "Sales");
+
+    await user.click(screen.getByRole("button", { name: "Remove sales" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove sales?" });
+    expect(dialog).toHaveTextContent("2 people in sales will have no department.");
+    expect(dialog).not.toHaveTextContent("fallback extension");
+  });
+
+  it("marks a duplicate name on the later row", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    const staff = await staffSection();
+    await departmentOf("John Smith");
+    await user.click(within(staff).getByRole("button", { name: "Add person" }));
+    const name = within(staff).getAllByRole("textbox", { name: "Name" })[1]!;
+    await user.type(name, "john  smith");
+    await user.type(within(staff).getAllByRole("textbox", { name: "Extension" })[1]!, "1025");
+    await user.click(saveButton());
+
+    expect(await screen.findByText("There's already someone called john smith.")).toBeInTheDocument();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAccessibleDescription("There's already someone called john smith.");
+    expect(name).toHaveFocus();
+    expect(within(staff).getAllByRole("textbox", { name: "Name" })[0]).toHaveAttribute("aria-invalid", "false");
+    expect(puts).toHaveLength(0);
+  });
+
+  it("puts the server's staff problem on the row it's about", async () => {
+    const message = "There's no department called sales.";
+    mockTenantApi({
+      tenant: makeTenant({ staff_directory: [{ ...JOHN, department: "sales" }] }),
+      put: () => HttpResponse.json({ detail: message }, { status: 422 }),
+    });
+    const { user } = renderSettings();
+
+    const select = await departmentOf("John Smith");
+    expect(select).toHaveDisplayValue("Sales");
+    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.click(saveButton());
+
+    await waitFor(() => expect(select).toHaveAccessibleDescription(message));
+    expect(select).toHaveAttribute("aria-invalid", "true");
+    expect(select).toHaveFocus();
+    expect(screen.queryByText("Your changes weren't saved")).not.toBeInTheDocument();
+  });
+
+  it("stops adding at 200 people", async () => {
+    // Names are letters only: "Person Aa" to "Person Hr".
+    const letters = (i: number) => String.fromCharCode(65 + Math.floor(i / 26), 97 + (i % 26));
+    const people = Array.from({ length: 200 }, (_, i) => ({ name: `Person ${letters(i)}`, extension: String(2000 + i), department: null }));
+    mockTenantApi({ tenant: makeTenant({ staff_directory: people }) });
+    renderSettings();
+
+    const add = await screen.findByRole("button", { name: "Add person" });
+    expect(add).toBeDisabled();
+    expect(add).toHaveAccessibleDescription("Up to 200 people.");
   });
 });
 

@@ -71,6 +71,8 @@ export interface Stats {
   intents: Record<string, number>;
   /** Put through to staff: department name (or "ext 1001") -> calls. */
   departments: Record<string, number>;
+  /** Put through to a person asked for by name: their name -> calls. */
+  people: Record<string, number>;
 }
 
 export interface DashboardData {

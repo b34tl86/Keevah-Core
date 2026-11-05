@@ -1852,3 +1852,199 @@ async def test_a_leg_that_ends_without_a_decision_returns_the_caller_at_once():
     payload = await asyncio.wait_for(task, 3)
     assert payload["transfer_attempts"] == [
         {"department": "billing", "style": "warm", "outcome": "no_answer", "notes_due": False}]
+
+
+# ---------------------------------------------------------------- people by name
+
+JOHN = {"name": "John Smith", "extension": "1023", "department": "billing"}
+PERSON_CHECKING_WORDS = ("Tell the caller in one short sentence that you'll check whether John Smith is free to take "
+                         "the call, then stop speaking. Don't promise that they will.")
+OFFER_BILLING = ("[System notice: John Smith can't take the call right now. Apologise briefly, then offer to put them "
+                 "through to billing instead, or to take a message for John Smith.]")
+MESSAGE_FOR_JOHN = ("[System notice: John Smith can't take the call right now. Apologise briefly and offer to take a "
+                    "message for John Smith.]")
+
+
+def with_john(session, **john):
+    session.ctx.config["staff_directory"] = [{**JOHN, **john}]
+
+
+def person_results(bridge):
+    return [r for n, r in bridge.tool_results if n == "transfer_to_person"]
+
+
+async def test_a_caller_is_put_through_to_a_person_by_name():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(ring_seconds=0.05, decision="accepted")
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    payload = await asyncio.wait_for(task, 3)
+    assert [extension for _, _, extension, _, _ in transferer.consult_calls] == ["1023"]
+    (consult,) = session.consults.opened.values()
+    assert consult.summary["person"] == "John Smith" and consult.summary["department"] == "billing"
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "accepted", "notes_due": False}]
+    assert person_results(bridge) == [{"transferring": True, "instructions": PERSON_CHECKING_WORDS}]
+    assert {"status": "transferring", "department": "John Smith"} in [
+        {k: u.get(k) for k in ("status", "department")} for u in session.backend.live]
+    assert payload["transferred_to_extension"] == "1023" and payload["transfer_warm"] is True
+    assert_valid_ingest(payload)
+
+
+async def test_a_person_follows_their_departments_cold_setting():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [(CHANNEL, "1023")] and transferer.consult_calls == []
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "person": "John Smith", "style": "cold", "outcome": "put_through", "notes_due": True}]
+    assert {"status": "transferring", "department": "John Smith"} in [
+        {k: u.get(k) for k in ("status", "department")} for u in session.backend.live]
+    assert_valid_ingest(payload)
+
+
+async def test_a_person_without_a_department_is_warm_with_no_notes():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(decision="accepted", wants_notes=True)
+    session, _reader, _ = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})  # not John's: he has no department
+    with_john(session, department=None)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [] and len(transferer.consult_calls) == 1
+    (consult,) = session.consults.opened.values()
+    assert consult.ask_notes is False and consult.summary["person"] == "John Smith"
+    assert payload["transfer_attempts"] == [
+        {"department": None, "person": "John Smith", "style": "warm", "outcome": "accepted", "notes_due": False}]
+    assert_valid_ingest(payload)
+
+
+async def test_when_a_person_declines_the_ai_offers_their_department():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(decision="declined")
+    session, reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    await until(lambda: bridge.notes)
+    assert bridge.notes == [OFFER_BILLING] and not task.done()
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert len(transferer.consult_calls) == 1  # the department is only offered, never rung by itself
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "declined", "notes_due": False}]
+    assert_valid_ingest(payload)
+
+
+async def test_once_the_department_has_been_tried_only_a_message_is_offered():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(decision="declined")
+    session, reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes)
+    bridge.tool("transfer_to_person", person="John Smith")  # the department's try doesn't use up John's
+    await until(lambda: len(bridge.notes) == 2)
+    assert bridge.notes == [NOT_TAKEN, MESSAGE_FOR_JOHN]
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert [extension for _, _, extension, _, _ in transferer.consult_calls] == ["1001", "1023"]
+    assert [(a["department"], a.get("person"), a["outcome"]) for a in payload["transfer_attempts"]] == [
+        ("billing", None, "declined"), ("billing", "John Smith", "declined")]
+    assert_valid_ingest(payload)
+
+
+async def test_the_department_can_still_be_rung_after_the_person_declined():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(decision="declined")
+    session, reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    await until(lambda: bridge.notes)
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: len(bridge.notes) == 2)
+    assert transfer_result(bridge)["transferring"] is True
+    assert bridge.notes == [OFFER_BILLING, NOT_TAKEN]
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert [extension for _, _, extension, _, _ in transferer.consult_calls] == ["1023", "1001"]
+    assert_valid_ingest(payload)
+
+
+async def test_a_cold_transfer_to_a_person_that_fails_names_them():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge, transferer=FakeTransferer(ok=False))
+    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    await until(lambda: bridge.notes)
+    assert bridge.notes == ["[System notice: the call could not be put through to John Smith. Apologise briefly and "
+                            "offer to take a message.]"] and not task.done()
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transferred_to_extension"] is None
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "person": "John Smith", "style": "cold", "outcome": "no_answer", "notes_due": False}]
+
+
+async def test_a_person_is_tried_once():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(answer=False)
+    session, reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    await until(lambda: bridge.notes)
+    assert bridge.notes == [OFFER_BILLING]  # no answer: the same offer as a no
+    bridge.tool("transfer_to_person", person="John Smith")
+    await until(lambda: len(person_results(bridge)) == 2)
+    second = person_results(bridge)[1]
+    assert second["transferring"] is False and "has already been tried on this call" in second["reason"]
+    assert len(transferer.consult_calls) == 1, "a person must not be rung twice"
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "no_answer", "notes_due": False}]
+
+
+async def test_an_unknown_person_is_refused():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="Nobody Here")
+    await until(lambda: person_results(bridge))
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert person_results(bridge) == [
+        {"transferring": False, "reason": "Unknown person. Offer a department that fits, or take a message."}]
+    assert transferer.consult_calls == [] and transferer.cold_calls == []
+    assert "transfer_attempts" not in payload
+
+
+async def test_a_caller_hanging_up_while_a_person_rings_records_the_try():
+    bridge = FakeBridge()
+    transferer = FakeTransferer(answer=None)  # rings forever
+    session, reader, _ = build(bridge, transferer=transferer)
+    with_john(session)
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    await until(lambda: transferer.consult_calls)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cancelled and payload["transferred_to_extension"] is None
+    assert payload["transfer_attempts"] == [
+        {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "no_answer", "notes_due": False}]
+    assert_valid_ingest(payload)

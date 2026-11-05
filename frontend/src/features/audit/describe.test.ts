@@ -213,3 +213,9 @@ describe("commercial launch pack events", () => {
     expect(ended({ call_log_id: 555 })).toBe("To 201");
   });
 });
+
+describe("the staff list", () => {
+  it("is said to be edited, never who is on it", () => {
+    expect(eventSummary(event("tenant.updated", { edited: ["staff_directory"] }))).toBe("Staff edited");
+  });
+});

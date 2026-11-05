@@ -129,17 +129,20 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
 ```
 
 1. The PBX routes an inbound call to the AI server's Asterisk, which registers to the PBX as an ordinary extension (for example 8000).
-2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>,<trunk>)`. The telephony service fetches that tenant's settings from the backend (persona, voice, receptionist name, departments, fallback extension, opening hours and time zone) and returns a `CALL_UUID`.
+2. The dialplan runs `AGI(agi://127.0.0.1:4573/session,<tenant id>,<trunk>)`. The telephony service fetches that tenant's settings from the backend (persona, voice, receptionist name, departments, staff, fallback extension, opening hours and time zone) and returns a `CALL_UUID`.
 3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. Steady background noise on the caller's side is turned down before Gemini hears it (a per-organisation switch). When the caller talks over the AI, queued speech is dropped.
 4. Gemini calls tools as the conversation goes:
    - `collect_caller_info` updates the dashboard's live view.
    - `request_warm_transfer(department)` puts the caller through to a department, as that department is set to **Cold** or **Warm** in Reception settings (the tool keeps its name). A department is tried once per call: if it didn't take the call or didn't answer, the receptionist offers a message instead of ringing it again.
      - **Cold:** the receptionist says she's putting the caller through, and the caller is redirected to the extension with no time limit.
      - **Warm:** the receptionist tells the caller she's checking, and plays a soft hold tone. She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. If the colleague doesn't take the call (a no, or about 15 seconds of silence after she asks), the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
+   - `transfer_to_person(person)` puts the caller through to someone on the organisation's staff list, by their name exactly as listed. When two people match the name a caller gives, the receptionist asks which one they mean, naming their departments; for someone who isn't listed, she says she can't find them and offers a department or a message.
+     - A person takes the call the way their department is set up (Cold or Warm, and its notes choice). Someone with no department is Warm, with no notes. On a warm transfer the receptionist asks them by name.
+     - Each person is tried once per call, and their try doesn't use up their department's. If they don't take the call, the receptionist offers their department instead, or a message for them; once the department itself has been tried, only a message. The department is only offered, never rung without the caller agreeing.
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 
-   Outside the organisation's opening hours the transfer tool isn't offered. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
+   Outside the organisation's opening hours the transfer tools aren't offered and nobody is offered by name. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
 
    Callers can press 0 at any time to be put through to the fallback extension. During opening hours the AI mentions this when it can't help or the caller wants a person. If the caller goes silent, the AI asks after 15 seconds whether they're still there, and ends the call after 30 more seconds of silence.
 
@@ -245,7 +248,7 @@ first super admin (opened from this computer it needs no setup code), then asks 
 Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is the group dashboard: every organisation's calls, minutes and live calls for the dates you choose, each organisation's local time and whether it's open, server status, and what needs fixing. Everything you can change is under **Settings**:
 
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
-2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
+2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
 3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
@@ -386,7 +389,7 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Show server status on an organisation's dashboard | ✓ | | |
 | Messages to return: mark as returned, or undo it | ✓ (any) | ✓ (own) | (sees the list) |
 | Manage users in an organisation | ✓ (any) | ✓ (own) | |
-| Reception settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
+| Reception settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, staff, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
 | View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
 | Export call logs to CSV | ✓ | ✓ | |
 | Audit log | ✓ (all) | ✓ (own) | |
