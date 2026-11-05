@@ -233,7 +233,7 @@ def test_example_dialplan_matches_single_digit_extensions():
     """Review I6: `_X.` needs 2+ characters, so operator extension "0" would hang the caller up."""
     dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
     assert "_X." not in dialplan
-    assert "[keevah-consult]" in dialplan and "Bridge(${AI_CALLER_CHANNEL})" in dialplan
+    assert "[keevah-consult]" in dialplan and "Bridge(${AI_CALLER_CHANNEL},x)" in dialplan  # x: hung up when the colleague hangs up first
     assert "[ai-agent-leg]" not in dialplan and "AI_WHISPER" not in dialplan  # the recorded whisper is gone
     assert "${TENANT_ID},${TENANT_TRUNK}" in dialplan  # trunk reaches the telephony service as AGI arg 2
 
@@ -293,3 +293,21 @@ async def test_cold_transfer_clears_the_cold_variable_when_the_redirect_fails(tm
     assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001") is False
     assert [a["Value"] for a in server.actions if a["Action"] == "Setvar"] == ["1"]
     await server.stop()
+
+
+async def test_a_warm_transfer_marks_the_caller_to_hang_up_after_the_bridge(ami, tmp_path):
+    """When the colleague hangs up first, Asterisk puts the caller back in [from-…] after AudioSocket(): KEEVAH_END
+    makes that hang up instead of ringing the fallback extension."""
+    assert await transferer_for(ami, tmp_path).end_after_bridge("PJSIP/acme-0001") is True
+    setvar = next(a for a in ami.actions if a["Action"] == "Setvar")
+    assert (setvar["Channel"], setvar["Variable"], setvar["Value"]) == ("PJSIP/acme-0001", "KEEVAH_END", "hangup")
+    assert await transferer_for(ami, tmp_path).end_after_bridge("PJSIP/x\r\nAction: Hangup") is False
+
+
+def test_the_dialplan_hangs_up_a_caller_marked_with_keevah_end():
+    """The caller comes back here after a bridged colleague hangs up: KEEVAH_END=hangup must reach Hangup()."""
+    dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
+    route = dialplan.split("[from-acme]", 1)[1].split("\n\n", 1)[0]
+    ended = route.index("AGI(${NG_FASTAGI_ENDED}")
+    check = route.index('GotoIf($["${KEEVAH_END}" = "hangup"]?done)')
+    assert ended < check < route.index("n(fallback)")

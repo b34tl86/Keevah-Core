@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-11-05
+
+A fix for warm transfers: when the colleague hung up first, the caller was sent to the fallback extension.
+
+### Fixed
+
+- **A caller rang the fallback extension when the colleague they'd been put through to hung up first.** On a warm transfer Asterisk pulls the caller into the colleague's call. When the colleague ended it, Asterisk didn't hang up the caller: it restarted them in their own dialplan, after the AI's step. There Keevah didn't recognise the call as finished, so the fallback extension rang. Now the caller's line is marked to hang up the moment the colleague says yes, and the example dialplan's `Bridge()` hangs them up too (its `x` option). The mark works with the dialplan servers already have: nothing on Asterisk needs changing.
+
 ## [1.5.0] - 2026-11-05
 
 Keevah can now be updated from the dashboard: System health shows each new release, and installs it now or at a
