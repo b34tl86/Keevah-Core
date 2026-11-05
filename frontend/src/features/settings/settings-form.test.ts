@@ -104,6 +104,7 @@ describe("buildPayload", () => {
       max_call_minutes: 30,
       silence_prompt_seconds: 15,
       silence_hangup_seconds: 30,
+      dial_out_enabled: false,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
