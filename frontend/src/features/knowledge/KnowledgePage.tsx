@@ -3,7 +3,7 @@
 // pick the organisation with ?tenant_id=, passed on every call; viewers never reach this page (router + API).
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, Navigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
 import { PageHeader, useDocumentTitle } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/states";
@@ -29,6 +29,7 @@ const PAGE_TITLE = "Knowledge";
 export function KnowledgePage() {
   const user = useUser();
   const [params] = useSearchParams();
+  const { hash } = useLocation();
   const isSuper = isSuperRole(user.role);
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
   const scope = useMemo<KnowledgeScope>(() => (isSuper && tenantId !== null ? { tenant_id: tenantId } : {}), [isSuper, tenantId]);
@@ -46,7 +47,7 @@ export function KnowledgePage() {
     if (!choosing) return <Navigate to="/settings/organisations" replace />;
     if (tenants.data) {
       const first = tenants.data[0];
-      return <Navigate to={first ? `/settings/knowledge?tenant_id=${first.id}` : "/settings/organisations"} replace />;
+      return <Navigate to={first ? `/settings/knowledge?tenant_id=${first.id}${hash}` : "/settings/organisations"} replace />;
     }
     if (tenants.isError) {
       return <ErrorState error={tenants.error} title="Couldn't load organisations" onRetry={() => void tenants.refetch()} />;

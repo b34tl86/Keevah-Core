@@ -10,6 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { boardQuery } from "@/features/board/api";
 import { IdentityPlate } from "@/features/board/parts";
 import { tenantsQuery } from "@/features/tenants/api";
+import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { parseTenantId } from "@/lib/params";
 import { ADMIN_ROLES, isSuper as isSuperRole } from "@/lib/roles";
 import type { Role } from "@/types/api";
@@ -67,6 +68,9 @@ export function SettingsLayout() {
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
   const groups = useGroups(isSuper, user.role);
   const href = (item: Item) => (item.scoped && isSuper && tenantId ? `${item.path}?tenant_id=${tenantId}` : item.path);
+  // A link to a section or a field ("#pbx" from the setup checklist, "#call-ring_seconds" from the search) opens there,
+  // on whichever settings page it is.
+  useScrollToHash();
 
   return (
     <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-10">
