@@ -1,5 +1,5 @@
 // One place for every setting: the organisation's (setup, reception, call handling, email, hours, retention, knowledge,
-// users, usage), the platform's (organisations, email server, AI models, usage and AI cost, sign-in security) and your
+// contacts, users, usage), the platform's (organisations, email server, AI models, usage and AI cost, sign-in security) and your
 // own account.
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
@@ -27,7 +27,14 @@ interface Item {
 }
 
 /** The Organisation pages that are about one organisation, so switching organisation keeps you on them. */
-const SCOPED_PATHS = ["/settings/setup", "/settings/reception", "/settings/knowledge", "/settings/users", "/settings/usage"];
+const SCOPED_PATHS = [
+  "/settings/setup",
+  "/settings/reception",
+  "/settings/knowledge",
+  "/settings/contacts",
+  "/settings/users",
+  "/settings/usage",
+];
 
 function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: Item[] }> {
   const groups = [
@@ -37,6 +44,7 @@ function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: 
         { path: "/settings/setup", label: "Setup", scoped: true, roles: ADMIN_ROLES },
         { path: "/settings/reception", label: "Reception settings", scoped: true },
         { path: "/settings/knowledge", label: "Knowledge", scoped: true },
+        { path: "/settings/contacts", label: "Contacts", scoped: true, roles: ADMIN_ROLES },
         { path: "/settings/users", label: "Users", scoped: true },
         { path: "/settings/usage", label: "Usage", scoped: true, roles: ADMIN_ROLES },
       ],

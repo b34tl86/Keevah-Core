@@ -51,12 +51,36 @@ export type TransferStyle = "cold" | "warm";
 export interface TransferAttempt {
   /** null when the caller asked for a person who has no department. */
   department: string | null;
-  /** The person asked for by name, when there was one. */
+  /** The person asked for by name, when there was one; on a dial-out, the member of staff who dialled. */
   person?: string | null;
   style: TransferStyle;
   outcome: "put_through" | "accepted" | "declined" | "no_answer";
   /** The department's notes email is due after the call. */
   notes_due: boolean;
+  /** A member of staff dialled out: the number (E.164, "+9715…"). Never counted as put through to staff. */
+  dialled?: string | null;
+  /** The saved contact's name for the dialled number, when there is one. */
+  contact?: string | null;
+}
+
+/** ContactOut: a number staff have dialled out to, or an admin saved. Settings → Contacts. */
+export interface Contact {
+  id: number;
+  name: string;
+  /** E.164, "+971501234567". */
+  number: string;
+  created_at: string;
+  /** The member of staff who first dialled it, or the admin who added it. */
+  created_by: string;
+  last_dialled_at: string | null;
+  last_dialled_by: string | null;
+  times_dialled: number;
+}
+
+/** POST and PUT /api/tenants/{id}/contacts. */
+export interface ContactInput {
+  name: string;
+  number: string;
 }
 
 /** One person callers can ask for by name (backend StaffMember). */
@@ -211,6 +235,12 @@ export interface Tenant {
   department_options?: Record<string, DepartmentOptions>;
   /** The people callers can ask for by name. */
   staff_directory: StaffMember[];
+  /** Staff calling from their extension can ask Keevah to dial a UAE number, after keying in their PIN. */
+  dial_out_enabled: boolean;
+  /** 0–4 digits put in front of every outside number, for a PBX that needs "9" for an outside line. */
+  outside_line_prefix: string;
+  /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
+  staff_with_pin: string[];
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
@@ -266,8 +296,11 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   email_include_transcript?: boolean;
   /** Replaces the saved options. Options for a department not in department_extensions are refused (422). */
   department_options?: Record<string, DepartmentOptions>;
-  /** Replaces the saved list. */
+  /** Replaces the saved list. Anyone no longer on it loses their dial-out PIN. */
   staff_directory?: StaffMember[];
+  dial_out_enabled?: boolean;
+  /** "^[0-9]{0,4}$"; "" for none. */
+  outside_line_prefix?: string;
   /** Super admins only; null clears. */
   asterisk_trunk?: string | null;
   asterisk_context?: string | null;
