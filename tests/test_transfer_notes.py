@@ -16,8 +16,8 @@ BILLING = "billing-team@acme.example.com"
 SUPPORT = "support-team@acme.example.com"
 
 
-def attempt(department="billing", outcome="accepted", notes_due=True, style="warm"):
-    return {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due}
+def attempt(department="billing", outcome="accepted", notes_due=True, style="warm", person=None):
+    return {"department": department, "person": person, "style": style, "outcome": outcome, "notes_due": notes_due}
 
 
 @pytest.fixture(autouse=True)
@@ -184,3 +184,31 @@ def test_a_replayed_call_sends_no_second_notes_email(client, tenant, options, ou
     client.post(url, json=payload, headers=SECRET)
     client.post(url, json=payload, headers=SECRET)
     assert len([m for m in outbox if m["subject"].startswith("Call notes")]) == 1
+
+
+def test_notes_for_a_person_name_them(client, tenant, options, outbox):
+    resp = ingest(client, tenant, caller_name="Jane Doe", transfer_attempts=[attempt("billing", person="John Smith")])
+    assert resp.status_code == 201, resp.json()
+    assert resp.json()["transfer_attempts"][0]["person"] == "John Smith"
+    (mail,) = [m for m in outbox if m["subject"].startswith("Call notes")]
+    assert mail["to"] == BILLING
+    assert mail["subject"] == "Call notes: Jane Doe for John Smith"
+
+
+def test_two_people_on_one_call_get_one_email_each(client, tenant, options, outbox):
+    ingest(client, tenant, caller_name="Jane Doe",
+           transfer_attempts=[attempt("billing", person="John Smith"), attempt("billing", person="Maria Lopez"),
+                              attempt("billing", person="John Smith")])
+    notes = [m for m in outbox if m["subject"].startswith("Call notes")]
+    assert sorted(m["subject"] for m in notes) == ["Call notes: Jane Doe for John Smith",
+                                                   "Call notes: Jane Doe for Maria Lopez"]
+    assert all(m["to"] == BILLING for m in notes)
+
+
+def test_a_person_without_a_department_sends_no_notes(client, tenant, options, outbox, monkeypatch):
+    started = []
+    monkeypatch.setattr("backend.routers.internal.send_department_notes_job", lambda *a, **k: started.append((a, k)))
+    resp = ingest(client, tenant, transfer_attempts=[attempt(None, person="Sam")])
+    assert resp.status_code == 201, resp.json()
+    assert started == []
+    assert [m for m in outbox if m["subject"].startswith("Call notes")] == []

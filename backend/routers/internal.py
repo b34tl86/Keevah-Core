@@ -145,8 +145,11 @@ def ingest(
         response.status_code = status.HTTP_200_OK
     else:
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
-        for department in dict.fromkeys(a["department"] for a in log.transfer_attempts or [] if a.get("notes_due")):
-            background_tasks.add_task(send_department_notes_job, tenant_id, log.id, department, db.get_bind())
+        due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
+                            if a.get("notes_due") and a.get("department"))
+        for department, person in due:
+            background_tasks.add_task(send_department_notes_job, tenant_id, log.id, department, db.get_bind(),
+                                      person=person)
     if body.call_uuid:
         registry.end(body.call_uuid)
     return log

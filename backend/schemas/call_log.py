@@ -22,7 +22,8 @@ class TranscriptEntry(BaseModel):
 class TransferAttempt(BaseModel):
     model_config = STRICT_INPUT
 
-    department: Annotated[str, StringConstraints(max_length=50)]
+    department: Annotated[str, StringConstraints(max_length=50)] | None
+    person: Annotated[str, StringConstraints(max_length=50)] | None = None
     style: Literal["cold", "warm"]
     outcome: Literal["put_through", "accepted", "declined", "no_answer"]
     notes_due: bool = False
