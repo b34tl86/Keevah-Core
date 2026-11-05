@@ -195,7 +195,8 @@ export const staffRow = (name = "", extension = "", department = ""): StaffRow =
 /** A row with no name and no extension is ignored on save, whatever department it has. */
 export const isBlankStaffRow = (row: StaffRow) => !row.name.trim() && !row.extension.trim();
 
-const staffKey = (name: string) => tidyName(name).toLowerCase();
+/** A name as the duplicate check compares it: tidied, in any case. */
+export const staffKey = (name: string) => tidyName(name).toLowerCase();
 
 const staffRows = z.array(z.object({ name: z.string(), extension: z.string(), department: z.string() })).superRefine((rows, ctx) => {
   const seen = new Set<string>();
@@ -447,6 +448,12 @@ export function staffList(rows: StaffRow[]): StaffMember[] {
   return rows
     .filter((row) => !isBlankStaffRow(row))
     .map((row) => ({ name: tidyName(row.name), extension: row.extension.trim(), department: row.department || null }));
+}
+
+/** The departments a person can be in: each one being edited, under the name it will save as, once, in list order. */
+export function departmentChoices(rows: DepartmentRow[]): string[] {
+  const names = rows.filter((row) => !isBlankRow(row)).map((row) => normaliseDepartmentName(row.name));
+  return [...new Set(names.filter((name) => DEPARTMENT_RE.test(name)))];
 }
 
 /** Staff in a renamed department go with it. */

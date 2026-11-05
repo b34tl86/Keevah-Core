@@ -22,6 +22,7 @@ import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
+import { StaffSection } from "./StaffSection";
 import {
   buildPayload,
   departmentProblemPath,
@@ -175,6 +176,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <CallHandlingSection form={form} />
           <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
+          <StaffSection form={form} />
           <HoursSection form={form} />
           <RetentionSection form={form} />
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}

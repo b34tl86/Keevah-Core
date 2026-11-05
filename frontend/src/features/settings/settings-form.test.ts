@@ -2,6 +2,7 @@ import { makeTenant } from "@/test/render";
 import {
   buildPayload,
   clearDepartment,
+  departmentChoices,
   followDepartmentRename,
   isBlankStaffRow,
   SECTIONS,
@@ -497,5 +498,12 @@ describe("staffProblemPath", () => {
   it("is null when no row matches or the message is about something else", () => {
     expect(staffProblemPath("There's already someone called Zed.", form)).toBeNull();
     expect(staffProblemPath("Up to 200 people.", form)).toBeNull();
+  });
+});
+
+describe("departmentChoices", () => {
+  it("offers each department as it will be saved, once, in list order, blank and invalid names aside", () => {
+    const rows = [dept("Sales Team", "1"), dept("", ""), dept("billing", "2"), dept("2nd floor", "3"), dept("sales_team", "4"), dept("", "5")];
+    expect(departmentChoices(rows)).toEqual(["sales_team", "billing"]);
   });
 });
