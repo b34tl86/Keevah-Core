@@ -9,7 +9,7 @@ Callers often ask for someone by name ("Can I speak to John Smith?"). Today the 
 ## Goals
 
 1. **A staff list per organisation**, edited in Settings → Reception settings → **Staff**, under Departments, and saved with the rest of that page. Each person has:
-   - **name:** as said on the phone, for example "John Smith". 1–60 characters: letters in any script, with their accents, plus spaces and `. ' -`. Unique within the organisation, ignoring case and extra spaces.
+   - **name:** as said on the phone, for example "John Smith". 1–50 characters (the limit the live view and transfer records already use): letters in any script, with their accents, plus spaces and `. ' -`. Unique within the organisation, ignoring case and extra spaces.
    - **extension:** digits, 1–15, the same rule as a department's extension. Two people may share one, for example a shared desk phone.
    - **department:** one of the organisation's departments, or none.
 
@@ -25,7 +25,7 @@ Callers often ask for someone by name ("Can I speak to John Smith?"). Today the 
    - Each person is tried once per call, the same rule as departments.
    - If they decline or don't answer, the receptionist tells the caller. If the person has a department that hasn't been tried on this call, she offers to put the caller through to it. Otherwise, or if the caller would rather not, she offers to take a message for the person.
    - The department is never rung without the caller agreeing.
-5. **The call's record.** Each transfer attempt records the person as well as the department (the person's department, or none). Call details read "Put through to John Smith (Sales)" or "John Smith didn't answer". Notes emails for a person go to their department's notes address, with the subject "Call notes: {caller} for John Smith".
+5. **The call's record.** Each transfer attempt records the person as well as the department (the person's department, or none). Call details read "Put through to John Smith (Sales)" or "John Smith (Sales) no answer", the same pattern as departments. Notes emails for a person go to their department's notes address, with the subject "Call notes: {caller} for John Smith".
 6. **The dashboard.**
    - "By department" counts a call put through to a person under that person's department, if they have one.
    - A new "By person" list beside it, built on the same ranked bars, counts calls put through to each person.
@@ -47,7 +47,7 @@ Callers often ask for someone by name ("Can I speak to John Smith?"). Today the 
 ### Data
 
 - `Tenant.staff_directory`: JSON, a list of `{"name": str, "extension": str, "department": str | None}`, default `[]`, `server_default "[]"`. Added to existing databases at start-up with `_ensure_column`.
-- `backend/schemas/common.py`: `StaffName`, stripped, with internal runs of spaces collapsed to one, using the letters rule above (the same rule as `_plain_name`, max 60).
+- `backend/schemas/common.py`: `StaffName`, stripped, with internal runs of spaces collapsed to one, using the letters rule above (the same rule as `_plain_name`, max 50).
 - `backend/schemas/tenant.py`:
   - `StaffMember`, strict input: `name: StaffName`, `extension: Extension`, `department: DepartmentKey | None`.
   - `TenantUpdate.staff_directory: list[StaffMember] | None` (max 200), and `TenantOut.staff_directory`.
@@ -55,7 +55,7 @@ Callers often ask for someone by name ("Can I speak to John Smith?"). Today the 
 - `backend/routers/tenants.py`:
   - A staff list that is sent is checked against the departments being saved in the same request, or the saved ones if the request doesn't change them. A person in a department that doesn't exist is refused.
   - When a save changes the departments but doesn't send the staff list, saved people whose department is gone are kept with `department: None`, the same way `department_options` drops options for removed departments.
-  - The change is audited like department changes: the field name and the number of people, never the names.
+  - The change is audited by field name only, as `ai_persona_prompt` is (`LONG_TEXT_FIELDS`), so the audit log never holds the names.
 - `backend/permissions.py`: `TENANT_FIELD_CAPS["staff_directory"] = Cap.SETTINGS_DEPARTMENTS`.
 
 ### Telephony configuration
@@ -86,7 +86,7 @@ Callers often ask for someone by name ("Can I speak to John Smith?"). Today the 
 
 ### The call record and counts
 
-- `TransferAttempt.person: str | None` (max 60). `department` becomes `str | None`, because a person may have none; old rows always have a department.
+- `TransferAttempt.person: str | None` (max 50). `department` becomes `str | None`, because a person may have none; old rows always have a department.
 - `send_department_notes_job` is given the attempt's person for the subject. Attempts with no department send no notes.
 - `call_tally._breakdown_keys`:
   - For a call with a put-through or accepted attempt, it uses that attempt: `("department", attempt.department)` when present and `("person", attempt.person)` when present.
