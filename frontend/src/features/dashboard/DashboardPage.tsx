@@ -32,6 +32,7 @@ import { RecentCalls } from "./RecentCalls";
 import { ServerStatusPanel } from "./ServerStatusPanel";
 import { StatusPill } from "./StatusPill";
 import { UpdatedAgo } from "./UpdatedAgo";
+import { UpdateNotice } from "./UpdateNotice";
 import { useLiveCalls } from "./use-live-calls";
 import { WhatCallersWanted } from "./WhatCallersWanted";
 
@@ -157,6 +158,7 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       {serverStatus && <AlertStrip panel={serverStatus} detailed={isSuper} />}
+      {isSuper && <UpdateNotice />}
       <PageHeader
         title={group ? "Group dashboard" : (row?.name ?? user.tenant_name ?? "Organisation")}
         aside={serverStatus && <StatusPill panel={serverStatus} />}

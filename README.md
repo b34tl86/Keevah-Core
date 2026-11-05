@@ -100,7 +100,7 @@ If something fails, it stops and says what went wrong. Fix that and run it again
 | See the services | `sudo systemctl status keevah-backend keevah-telephony asterisk` |
 | Follow the backend's log | `sudo journalctl -u keevah-backend -f` |
 | Follow the telephony log | `sudo tail -f /opt/keevah/logs/telephony.log` |
-| Get the latest version | `sudo -u keevah git -C /opt/keevah pull`, then run the installer again. The folder belongs to the `keevah` user, so a plain `sudo git pull` stops with "detected dubious ownership". |
+| Get the latest release | In the dashboard: **System health → Updates** (see [Updating](#updating)). By hand: `sudo -u keevah git -C /opt/keevah fetch --tags`, then `sudo -u keevah git -C /opt/keevah checkout v1.5.0` (the release you want), then run the installer again. The folder belongs to the `keevah` user, so a plain `sudo git` stops with "detected dubious ownership". |
 
 No audio, or audio one way only, usually means the PBX reaches the server through NAT: add `external_media_address`
 and `external_signaling_address` to `[transport-udp]` in `/etc/asterisk/pjsip.conf`. More in
@@ -251,6 +251,8 @@ Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is
 2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
 3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
+
+To find a setting without knowing where it lives, use **Search settings** at the top of the Settings menu, or press **Ctrl+K** (**⌘K** on a Mac) on any page. Type its name or what it's for ("ring", "opening hours", "SMTP", "2-step", "business hours"); picking a result opens the page with that field focused and highlighted for a moment. People only find what they can open: admins don't see super-admin settings, and viewers see only My account.
 
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
 
@@ -589,12 +591,29 @@ WantedBy=multi-user.target
 | Data retention | Runs inside the backend every hour. Deletions appear in the audit log as "Deleted old calls". |
 | Timed jobs (retention, outage checks, backups, test-call clean-up) | One scheduler inside the backend. See *The scheduler*. |
 | Backups | `BACKUP_DIR`, one `keevah-backup-<UTC time>.tar.gz.age` a night. See *Backups and restoring*. |
+| Updates | System health → Updates. The updater's status and log are in `UPDATE_DIR` (`/var/lib/keevah-update`). See *Updating*. |
 | AI notice recordings | `AI_NOTICE_DIR` (default `data/ai-notice`). Remade automatically; not backed up. |
 | Someone lost their authenticator app and recovery codes | An admin resets it from Settings → Users → edit → Reset two-step sign-in. If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
 
+### Updating
+
+On a server set up with the installer, super admins update Keevah from **System health → Updates**.
+
+- **What's offered:** the newest release (a `vX.Y.Z` tag on GitHub, never a pre-release) that's newer than the one installed, with the changelog of every release in between. Keevah checks once a day, and **Check now** checks at once. When one is out, super admins see a line on the dashboard.
+- **Update now, or schedule it** for a date and time in the next 30 days, in your browser's time zone. Either way you're asked for your password. Calls in progress when it starts get 20 seconds to finish, then go to the fallback extension, so schedule a quiet hour. A scheduled update that the server was off for isn't run late: it's recorded as missed.
+- **What happens:**
+  1. When backups are set up, one is taken first. If it fails, nothing is changed.
+  2. The backend writes `/var/lib/keevah-update/request/update.json`, and `keevah-update.path` starts `keevah-update.service`. That service runs root's copy of `scripts/update.sh` (`/usr/local/lib/keevah/keevah-update`).
+  3. The updater checks out the release as `keevah` and runs the installer. If the installer fails, it checks out the version that was running and runs the installer again.
+  4. The page follows each step and shows the log. The dashboard is unavailable for a minute or two while Keevah restarts.
+- **Afterwards** the checkout sits on the release's tag, not on a branch. The audit log records each update: scheduled, cancelled, started, finished, failed and missed.
+- **Refused:** a checkout with local changes to tracked files (`git -C /opt/keevah status` shows them). Downgrades aren't offered.
+- **Only on installer-set-up servers:** the dashboard says "updated by hand" in development and in the downloadable packages.
+- **The trade-off:** the installer runs as root from `/opt/keevah`, which belongs to `keevah`, and that's true of a manual update too. Someone who could run code as `keevah` could change the installer, and the next update would run it as root. The button means they no longer have to wait for an admin. The updater narrows this: it's root's own copy, it installs only release tags, it runs git with hooks off, and it refuses local changes. It doesn't close it.
+
 ### The scheduler
 
-The backend runs its timed jobs itself: data retention (hourly), the outage checks and their daily reminder, the nightly backup and its hourly watch, the AI notice recordings (at start-up, then hourly), and the clean-up of stuck test calls (every minute). A daily job remembers its last run, so after downtime it runs once on the next start and never twice. One job failing never stops another.
+The backend runs its timed jobs itself: data retention (hourly), the outage checks and their daily reminder, the nightly backup and its hourly watch, the AI notice recordings (at start-up, then hourly), and the clean-up of stuck test calls (every minute). On a server set up with the installer it also checks for a new release daily, and every 30 seconds it starts a scheduled update that's due. A daily job remembers its last run, so after downtime it runs once on the next start and never twice. One job failing never stops another.
 
 Only one process runs them. The first backend process locks `SCHEDULER_LOCK_FILE` (default `data/scheduler.lock`; a relative path is from the Keevah folder, so every process takes the same lock wherever it is started) and holds it for as long as it lives. Any other process, such as a second worker, logs `another process runs the jobs` and runs none. Run one backend worker, as the systemd unit below does. If the lock file can't be opened, the backend logs an error and no timed job runs, but calls and the dashboard carry on.
 

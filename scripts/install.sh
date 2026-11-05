@@ -42,6 +42,10 @@ AST_ETC=/etc/asterisk
 # Where the backend writes each organisation's trunk and route (backend/services/asterisk_config.py).
 AST_KEEVAH=$AST_ETC/keevah
 PRIVATE_NETWORKS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
+# Updating from System health: root's folder for the updater's status and log (its request/ folder is the service
+# user's), and root's own copy of scripts/update.sh, which keevah-update.service runs.
+UPDATE_DIR=/var/lib/keevah-update
+UPDATER=/usr/local/lib/keevah/keevah-update
 
 DRY_RUN=no
 LOGGING=no
@@ -215,6 +219,7 @@ show_plan() {
         row "Firewall" "left as it is"
     fi
     if [ -n "$BACKUP_KEY" ]; then row "Backups" "nightly, encrypted, into $BACKUP_FOLDER"; else row "Backups" "off (see --help)"; fi
+    row "Updates" "from the dashboard: System health → Updates"
     if [ "$CALLS" = yes ] && [ -f "$AST_ETC/extensions.conf" ] && ! asterisk_files_include_keevah; then
         note "Asterisk's manager.conf, pjsip.conf and extensions.conf will be replaced by Keevah's;"
         note "the current ones are kept as <name>.keevah-$STAMP."
@@ -368,6 +373,7 @@ print(c[:4] + "-" + c[4:8] + "-" + c[8:])')"
     else
         env_set TELEPHONY_ENABLED false
     fi
+    env_set UPDATE_DIR "$UPDATE_DIR"
     if [ -n "$BACKUP_KEY" ]; then
         env_set BACKUP_DIR "$BACKUP_FOLDER"
         env_set BACKUP_AGE_RECIPIENT "$BACKUP_KEY"
@@ -525,6 +531,55 @@ configure_backups() {
     else
         warn "Couldn't give $BACKUP_FOLDER to $SERVICE_USER with mode 700; backups need it writable by $SERVICE_USER."
     fi
+}
+
+update_unit() {
+    cat <<EOF
+# $MARK
+# Installs the release a super admin asked for in System health: keevah-update.path starts it when the backend
+# writes $UPDATE_DIR/request/update.json. It runs root's own copy of scripts/update.sh.
+[Unit]
+Description=Update Keevah to the release asked for in System health
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$UPDATER
+TimeoutStartSec=45min
+EOF
+}
+
+update_path() {
+    cat <<EOF
+# $MARK
+[Unit]
+Description=Watch for an update asked for in Keevah's System health
+
+[Path]
+PathExists=$UPDATE_DIR/request/update.json
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+configure_updates() {
+    step "Setting up updates from the dashboard"
+    local tmp
+    # The status and log are root's (the backend only reads them); only request/ is the service user's.
+    install -d -m 755 -o root -g root "$UPDATE_DIR" "$(dirname "$UPDATER")"
+    install -d -m 700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$UPDATE_DIR/request"
+    # Root's own copy, pointing at this checkout: the service user can change the checkout, never this file.
+    tmp=$(mktemp)
+    fill "$(cat "$APP_DIR/scripts/update.sh")" '${KEEVAH_APP_DIR:-/opt/keevah}' "\${KEEVAH_APP_DIR:-$APP_DIR}" >"$tmp"
+    install -m 755 -o root -g root "$tmp" "$UPDATER"
+    rm -f "$tmp"
+    update_unit | put /etc/systemd/system/keevah-update.service
+    update_path | put /etc/systemd/system/keevah-update.path
+    systemctl daemon-reload
+    systemctl enable --now keevah-update.path >/dev/null 2>&1
+    ok "Super admins can update Keevah from System health → Updates"
 }
 
 backend_unit() {
@@ -774,7 +829,8 @@ finish() {
     fi
 
     section "Good to know"
-    say "  After an update (sudo -u $SERVICE_USER git -C $APP_DIR pull), run this again:  sudo bash $APP_DIR/scripts/install.sh"
+    say "  Updates: System health → Updates in the dashboard. By hand: sudo -u $SERVICE_USER git -C $APP_DIR fetch --tags,"
+    say "  then sudo -u $SERVICE_USER git -C $APP_DIR checkout vX.Y.Z, then run this again: sudo bash $APP_DIR/scripts/install.sh"
     if [ "$CALLS" = yes ]; then
         say "  Service status:  sudo systemctl status keevah-backend keevah-telephony asterisk"
     else
@@ -850,6 +906,7 @@ main() {
     create_database
     configure_asterisk
     configure_backups
+    configure_updates  # before the services start: the backend looks for the update folder when it starts
     install_services
     configure_firewall
     configure_web

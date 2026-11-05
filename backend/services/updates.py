@@ -1,0 +1,367 @@
+"""Updating Keevah from System health: which releases are newer, what's in them, and asking the updater for one.
+
+The backend runs as `keevah` and can't install anything. It writes a request into `UPDATE_DIR/request/`, and a
+systemd path unit starts the root updater (scripts/update.sh, installed by scripts/install.sh). The updater writes
+`UPDATE_DIR/status.json` and `update.log`, which only root can write, and the backend reads them back.
+
+Only full release tags (vX.Y.Z) newer than pyproject.toml's version are offered. Before the request is written, a
+backup is taken when backups are set up, and a failed backup stops the update.
+"""
+import json
+import logging
+import os
+import re
+import subprocess
+import tempfile
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from backend.config import settings
+from backend.database import utcnow
+from backend.models import SystemSetting, User
+from backend.services import audit_service, system_status
+from backend.services.backup import runner as backups
+from backend.services.scheduler import Job
+
+log = logging.getLogger(__name__)
+
+STATE_KEY = "updates"
+TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+GIT_TIMEOUT_SECONDS = 20
+REQUEST_NAME = "update.json"
+MAX_REQUEST_BYTES = 4096
+LATE_AFTER = timedelta(minutes=10)  # a schedule this late (the server was off) is missed, never run late
+NOT_PICKED_UP_AFTER = timedelta(minutes=5)
+MIN_AHEAD = timedelta(minutes=1)
+MAX_AHEAD = timedelta(days=30)
+UNREACHABLE = "Couldn't reach GitHub. Check the server's internet connection, then try again."
+_SECTION = re.compile(r"^## \[(\d+\.\d+\.\d+)\](?: - (\S+))?\s*$", re.MULTILINE)
+
+
+class UpdateError(Exception):
+    """Something went wrong, in words a super admin can act on."""
+
+
+# ------------------------------------------------------------------ versions and notes
+
+
+def parse_version(text: str | None) -> tuple[int, int, int] | None:
+    match = TAG_RE.match(text or "")
+    return tuple(int(part) for part in match.groups()) if match else None  # type: ignore[return-value]
+
+
+def installed_version() -> str:
+    return system_status.app_version()
+
+
+def newer_releases(tags: list[str], installed: str) -> list[str]:
+    """Release tags (vX.Y.Z, never a pre-release) newer than `installed`, newest first."""
+    current = parse_version(installed) or (0, 0, 0)
+    found = {tag: parse_version(tag) for tag in tags if tag.startswith("v")}
+    newer = [tag for tag, version in found.items() if version and version > current]
+    return sorted(newer, key=lambda tag: found[tag], reverse=True)
+
+
+def release_notes(changelog: str, installed: str, latest: str) -> list[dict]:
+    """CHANGELOG.md's sections for the versions after `installed`, up to `latest`, newest first."""
+    low, high = parse_version(installed) or (0, 0, 0), parse_version(latest)
+    if high is None:
+        return []
+    matches = list(_SECTION.finditer(changelog))
+    notes = []
+    for i, match in enumerate(matches):
+        version = parse_version(match.group(1))
+        if version is None or not low < version <= high:
+            continue
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(changelog)
+        notes.append({"version": match.group(1), "date": match.group(2),
+                      "body": changelog[match.end():end].strip()})
+    return sorted(notes, key=lambda note: parse_version(note["version"]), reverse=True)
+
+
+# ------------------------------------------------------------------ git
+
+
+def run_git(*args: str, timeout: int = GIT_TIMEOUT_SECONDS) -> str:
+    """git in this checkout, as this process's user, never running the repository's hooks."""
+    try:
+        done = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=system_status.PROJECT_DIR,
+                              capture_output=True, text=True, timeout=timeout, check=True)
+    except subprocess.TimeoutExpired as exc:
+        raise UpdateError(UNREACHABLE) from exc
+    except subprocess.CalledProcessError as exc:
+        log.warning("Updates: git %s failed: %s", args[0], (exc.stderr or "").strip()[:500])
+        raise UpdateError(UNREACHABLE) from exc
+    except OSError as exc:  # no git on this machine
+        raise UpdateError("This installation can't check for updates: git isn't installed.") from exc
+    return done.stdout
+
+
+def list_tags() -> list[str]:
+    out = run_git("ls-remote", "--tags", "--refs", "origin")
+    return [line.split("refs/tags/", 1)[1] for line in out.splitlines() if "refs/tags/" in line]
+
+
+def changelog_at(tag: str) -> str:
+    """The release's own CHANGELOG.md. Fetching one tag never changes the code that's running."""
+    if parse_version(tag) is None:
+        raise UpdateError(f"{tag} isn't a release.")
+    run_git("fetch", "--no-tags", "origin", f"+refs/tags/{tag}:refs/tags/{tag}")
+    return run_git("show", f"{tag}:CHANGELOG.md")
+
+
+# ------------------------------------------------------------------ the folder shared with the updater
+
+
+def update_dir() -> Path | None:
+    return Path(settings.update_dir) if settings.update_dir else None
+
+
+def available() -> bool:
+    folder = update_dir()
+    return folder is not None and (folder / "request").is_dir()
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
+            return None
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def read_run() -> dict | None:
+    """The updater's last or current run: id, from, to, requested_by, step, outcome, detail, started/finished."""
+    folder = update_dir()
+    return _read_json(folder / "status.json") if folder else None
+
+
+def log_tail(lines: int = 40) -> list[str]:
+    folder = update_dir()
+    if folder is None:
+        return []
+    try:
+        text = (folder / "update.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return text.splitlines()[-lines:]
+
+
+def pending_request() -> dict | None:
+    folder = update_dir()
+    return _read_json(folder / "request" / REQUEST_NAME) if folder else None
+
+
+def write_request(tag: str, user_id: int | None, now: datetime) -> None:
+    """Whole or not at all: written beside it, then renamed into place, so the updater never reads half a file."""
+    folder = update_dir()
+    if folder is None:
+        raise UpdateError("Updates aren't set up on this installation.")
+    requests = folder / "request"
+    if requests.is_symlink() or not requests.is_dir():
+        raise UpdateError("The updater's request folder is missing. Run the installer again.")
+    body = json.dumps({"tag": tag, "requested_by": user_id, "at": now.isoformat()})
+    handle, temp = tempfile.mkstemp(dir=requests, prefix=".update-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(body)
+        os.replace(temp, requests / REQUEST_NAME)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+# ------------------------------------------------------------------ state
+
+
+def read_state(db: Session) -> dict:
+    row = db.get(SystemSetting, STATE_KEY)
+    value = dict(row.value) if row and isinstance(row.value, dict) else {}
+    return {"check": None, "scheduled": None, "preparing": None, "recorded_run": None, **value}
+
+
+def _save_state(db: Session, state: dict, user: User | None = None) -> None:
+    row = db.get(SystemSetting, STATE_KEY)
+    if row is None:
+        db.add(SystemSetting(key=STATE_KEY, value=state, updated_by=user.id if user else None))
+    else:
+        row.value = dict(state)  # a new dict, so the JSON column sees the change
+        row.updated_by = user.id if user else row.updated_by
+
+
+def _versions(tag: str) -> dict:
+    return {"from": installed_version(), "to": tag.removeprefix("v")}
+
+
+def check(db: Session, now: datetime | None = None) -> dict:
+    """Ask GitHub for the newest release, and read what's in the ones between. Stored for the page and the alert."""
+    now = now or utcnow()
+    state = read_state(db)
+    previous = state["check"] or {}
+    installed = installed_version()
+    try:
+        newer = newer_releases(list_tags(), installed)
+        latest = newer[0] if newer else None
+        notes = release_notes(changelog_at(latest), installed, latest) if latest else []
+        result = {"at": now.isoformat(), "ok": True, "error": None, "last_ok_at": now.isoformat(),
+                  "latest": latest.removeprefix("v") if latest else None, "notes": notes}
+    except UpdateError as exc:
+        result = {**previous, "at": now.isoformat(), "ok": False, "error": str(exc),
+                  "last_ok_at": previous.get("last_ok_at"), "latest": previous.get("latest"),
+                  "notes": previous.get("notes", [])}
+    state["check"] = result
+    _save_state(db, state)
+    db.commit()
+    return result
+
+
+def latest_offered(state: dict) -> str | None:
+    """The newest release from the last check, if it's still newer than what's installed (it isn't, after updating)."""
+    latest = (state.get("check") or {}).get("latest")
+    installed = parse_version(installed_version()) or (0, 0, 0)
+    version = parse_version(latest)
+    return latest if version and version > installed else None
+
+
+def busy(state: dict) -> bool:
+    """Preparing (backing up, or waiting for the updater) or the updater is running."""
+    preparing = state.get("preparing")
+    if preparing and not preparing.get("error"):
+        return True
+    run = read_run()
+    return bool(run and not run.get("outcome"))
+
+
+def start(db: Session, user: User | None, tag: str, *, now: datetime, trigger: str = "requested") -> None:
+    """Marks the update as preparing and audits it; `prepare` (a background task, or the scheduler) does the work."""
+    state = read_state(db)
+    state["preparing"] = {"tag": tag, "at": now.isoformat(), "by": user.id if user else None,
+                          "step": "backing_up" if backups.configured() else "requesting", "error": None}
+    state["scheduled"] = None
+    _save_state(db, state, user)
+    audit_service.record(db, "system.update_started", actor=user, tenant_id=None,
+                         details={**_versions(tag), "trigger": trigger})
+    db.commit()
+
+
+def prepare(session_factory: Callable[[], Session], tag: str, user_id: int | None, now: datetime) -> None:
+    """Back up when backups are set up, then hand the request to the updater. A failed backup changes nothing."""
+    error = None
+    if backups.configured():
+        result = backups.run_backup(session_factory, backups.folder_target(), now, trigger="update",
+                                    requested_by=user_id)
+        if result is None:
+            error = "A backup was already running. Try the update again in a few minutes."
+        elif not result.ok:
+            error = f"The backup failed, so nothing was changed: {result.detail}"
+    if error is None:
+        try:
+            write_request(tag, user_id, now)
+        except UpdateError as exc:
+            error = str(exc)
+    with session_factory() as db:
+        state = read_state(db)
+        preparing = state.get("preparing") or {"tag": tag, "at": now.isoformat(), "by": user_id}
+        state["preparing"] = {**preparing, "step": "waiting" if error is None else "stopped", "error": error,
+                              "requested_at": now.isoformat() if error is None else None}
+        _save_state(db, state)
+        if error:
+            actor = db.get(User, user_id) if user_id is not None else None
+            audit_service.record(db, "system.update_failed", actor=actor, tenant_id=None, outcome="failure",
+                                 details={**_versions(tag), "detail": error})
+        db.commit()
+
+
+def schedule(db: Session, user: User, tag: str, at: datetime, *, now: datetime) -> None:
+    state = read_state(db)
+    state["scheduled"] = {"tag": tag, "at": at.isoformat(), "by": user.id}
+    _save_state(db, state, user)
+    audit_service.record(db, "system.update_scheduled", actor=user, tenant_id=None,
+                         details={**_versions(tag), "at": at.isoformat()})
+    db.commit()
+
+
+def cancel(db: Session, user: User) -> bool:
+    state = read_state(db)
+    scheduled = state.get("scheduled")
+    if not scheduled:
+        return False
+    state["scheduled"] = None
+    _save_state(db, state, user)
+    audit_service.record(db, "system.update_cancelled", actor=user, tenant_id=None,
+                         details={**_versions(scheduled["tag"]), "at": scheduled["at"]})
+    db.commit()
+    return True
+
+
+_OUTCOME_ACTIONS = {"succeeded": "system.update_succeeded", "rolled_back": "system.update_rolled_back",
+                    "failed": "system.update_failed"}
+
+
+def tick(session_factory: Callable[[], Session], now: datetime) -> None:
+    """Every 30 seconds: start a schedule that's due (or call it missed), and audit each finished run once."""
+    due = None
+    with session_factory() as db:
+        state = read_state(db)
+        changed = False
+
+        scheduled = state.get("scheduled")
+        if scheduled:
+            at = datetime.fromisoformat(scheduled["at"])
+            if now - at > LATE_AFTER:
+                state["scheduled"] = None
+                changed = True
+                actor = db.get(User, scheduled["by"]) if scheduled.get("by") is not None else None
+                audit_service.record(db, "system.update_missed", actor=actor, tenant_id=None, outcome="failure",
+                                     details={**_versions(scheduled["tag"]), "at": scheduled["at"]})
+            elif now >= at:
+                due = scheduled
+
+        run = read_run()
+        if run and run.get("outcome") in _OUTCOME_ACTIONS and run.get("id") != state.get("recorded_run"):
+            state["recorded_run"] = run.get("id")
+            changed = True
+            actor = db.get(User, run["requested_by"]) if isinstance(run.get("requested_by"), int) else None
+            audit_service.record(db, _OUTCOME_ACTIONS[run["outcome"]], actor=actor, tenant_id=None,
+                                 outcome="success" if run["outcome"] == "succeeded" else "failure",
+                                 details={"from": run.get("from"), "to": run.get("to"), "detail": run.get("detail")})
+
+        preparing = state.get("preparing")
+        if preparing and not preparing.get("error"):
+            started = run and run.get("id") and (run.get("started_at") or "") >= (preparing.get("requested_at") or "~")
+            requested_at = preparing.get("requested_at")
+            if started:
+                state["preparing"] = None
+                changed = True
+            elif requested_at and now - datetime.fromisoformat(requested_at) > NOT_PICKED_UP_AFTER:
+                state["preparing"] = {**preparing, "step": "stopped",
+                                      "error": "The updater didn't start. On the server, check keevah-update.path "
+                                               "is running: systemctl status keevah-update.path"}
+                changed = True
+
+        if changed:
+            _save_state(db, state)
+            db.commit()
+        if due:
+            actor = db.get(User, due["by"]) if due.get("by") is not None else None
+            start(db, actor, due["tag"], now=now, trigger="scheduled")
+    if due:
+        prepare(session_factory, due["tag"], due.get("by"), now)
+
+
+def jobs(session_factory: Callable[[], Session]) -> list[Job]:
+    """Only where the installer set the updater up."""
+    if not available():
+        return []
+
+    def daily_check() -> None:
+        with session_factory() as db:
+            check(db)
+
+    return [Job("updates.tick", lambda: tick(session_factory, utcnow()), every=timedelta(seconds=30)),
+            Job("updates.check", daily_check, every=timedelta(hours=24))]

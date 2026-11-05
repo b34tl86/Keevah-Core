@@ -146,6 +146,15 @@ describe("SettingsPage: which organisation", () => {
     expect(gets).toEqual(["9"]);
   });
 
+  it("keeps a link's field when a super admin lands on the first organisation, and focuses it", async () => {
+    mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
+    const { router } = renderSettings({ me: makeMe("super_admin"), path: "/settings/reception#call-ring_seconds" });
+    await screen.findByRole("heading", { level: 1, name: "Globex" });
+    expect(router.state.location.search).toBe("?tenant_id=9");
+    expect(router.state.location.hash).toBe("#call-ring_seconds");
+    await waitFor(() => expect(screen.getByLabelText("Ring a person for")).toHaveFocus());
+  });
+
   it("lets a super admin switch organisation from the Settings menu", async () => {
     const globex = makeTenant({ id: 9, name: "Globex" });
     mockTenantApi();

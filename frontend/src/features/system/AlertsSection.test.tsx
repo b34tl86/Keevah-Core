@@ -204,7 +204,10 @@ describe("AlertsSection", () => {
   it('"Alerts can\'t be delivered" row shown when no email server', async () => {
     mockAlerts({ checks: [NO_EMAIL_SERVER] });
     const backups: BackupStatus = { configured: false, last: null, next_run_at: null, keep: 14, copies: 0 };
-    server.use(http.get("/api/system/backups", () => HttpResponse.json(backups)));
+    server.use(
+      http.get("/api/system/backups", () => HttpResponse.json(backups)),
+      http.get("/api/system/updates", () => new HttpResponse(null, { status: 404 })), // its own tests cover it
+    );
     renderPage(<SystemPage />, { path: "/system", me: superMe });
 
     // In the health checks, as any check...

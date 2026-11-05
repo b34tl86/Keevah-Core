@@ -58,6 +58,7 @@ read-only where useful).
 | Sign-in security | bcrypt cost, rate limits | Platform | Code constants |
 | Audit | Audit log of sign-ins and administration | Per organisation / platform | Added |
 | System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added (System health) |
+| System | Updates: the newest release and what's in it; update now or at a chosen time, with a backup first and the old version put back if it fails | Platform (super admin, System health → Updates, on installer-set-up servers) | Added |
 | Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
 | Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI | Deployment | Deployment (health shown in System health) |
@@ -89,7 +90,7 @@ Navigation since the 2026-10-24 redesign:
 - **Reception:** Group dashboard (super admins: every organisation, server status and a table by
   organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs.
   A super admin opens one organisation's dashboard at `/organisations/<id>`.
-- **Manage:** Settings, Audit log, System health (super admins; it also holds Backups and Outage alerts)
+- **Manage:** Settings, Audit log, System health (super admins; it also holds Updates, Backups and Outage alerts)
 - **User menu:** My account, Sign out
 
 **Settings** is one area with its own menu:
@@ -101,6 +102,15 @@ Navigation since the 2026-10-24 redesign:
   (documents, URL links, notes, Couldn't answer, Ask Keevah).
 - **Platform** (super admins): Organisations, Email server, AI models, Usage & AI cost, Sign-in security.
 - **You:** My account.
+
+**Search settings** sits at the top of the Settings menu (above the page menu on phones), and **Ctrl+K** (**⌘K** on a
+Mac) opens it from any page. It finds any setting, section or page by its name or by other words for it
+("timezone", "business hours", "smtp password"), best matches first, at most 12. Picking one opens that page,
+keeping the organisation a super admin has picked, and focuses the field with a two-second highlight (none with
+reduced motion). Admins never see super-admin settings (the Organisation section, phone system wiring, the Danger
+zone, the Platform pages), and viewers see only My account. It finds settings, not saved values such as a
+department's name. The list ships with the dashboard (`frontend/src/features/settings-search/index.ts`), and a test
+checks that every entry's field or section is on its page.
 
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → Settings → Users,
 `/settings?tenant_id=` → that organisation's reception settings.
@@ -165,6 +175,7 @@ Settings → Reception settings → Staff, under Departments. The people callers
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |
 | Audit log | all events | own org's events only | |
+| Update Keevah: now or scheduled, with their password (audited) | ✓ | | |
 | Platform settings (email server, AI models, sign-in security) and System health | ✓ | | |
 | Usage: calls and minutes per month | any org | own org | |
 | AI cost: rates, per-organisation cost table, CSV (audited) | ✓ | | |
