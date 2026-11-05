@@ -3,9 +3,10 @@
 //   - dist/index.html contains an inline <script> or style="" (the CSP allows only same-origin files).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-const DIST = new URL("../dist/", import.meta.url).pathname;
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
 const BUDGET_INITIAL_KB = 200;
 const BUDGET_LAZY_KB = 80;
 
