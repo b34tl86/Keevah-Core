@@ -102,6 +102,15 @@ Navigation since the 2026-10-24 redesign:
 - **Platform** (super admins): Organisations, Email server, AI models, Usage & AI cost, Sign-in security.
 - **You:** My account.
 
+**Search settings** sits at the top of the Settings menu (above the page menu on phones), and **Ctrl+K** (**⌘K** on a
+Mac) opens it from any page. It finds any setting, section or page by its name or by other words for it
+("timezone", "business hours", "smtp password"), best matches first, at most 12. Picking one opens that page,
+keeping the organisation a super admin has picked, and focuses the field with a two-second highlight (none with
+reduced motion). Admins never see super-admin settings (the Organisation section, phone system wiring, the Danger
+zone, the Platform pages), and viewers see only My account. It finds settings, not saved values such as a
+department's name. The list ships with the dashboard (`frontend/src/features/settings-search/index.ts`), and a test
+checks that every entry's field or section is on its page.
+
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → Settings → Users,
 `/settings?tenant_id=` → that organisation's reception settings.
 
