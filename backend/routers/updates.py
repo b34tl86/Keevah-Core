@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.database import utcnow
-from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
+from backend.dependencies import get_db, platform_operator
 from backend.middleware.rate_limit import limiter
 from backend.models import User
 from backend.services import account_service, updates
@@ -56,13 +56,13 @@ def _view(db: Session) -> dict:
 
 
 @router.get("")
-def read_updates(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_updates(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return _view(db)
 
 
 @router.post("/check")
 @limiter.limit(CHECK_LIMIT)
-def check_now(request: Request, db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def check_now(request: Request, db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     if not updates.available():
         raise HTTPException(409, NOT_AVAILABLE)
     updates.check(db)
@@ -72,7 +72,7 @@ def check_now(request: Request, db: Session = Depends(get_db), _user: User = Dep
 @router.post("", status_code=202)
 def update(
     body: UpdateRequest, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """Now, or at `at`. A new request replaces a pending schedule; one already under way can't be replaced."""
     if not updates.available():
@@ -105,7 +105,7 @@ def update(
 
 
 @router.delete("/scheduled", status_code=204)
-def cancel_scheduled(db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def cancel_scheduled(db: Session = Depends(get_db), user: User = Depends(platform_operator)):
     """Nothing scheduled is fine too: the outcome is the same."""
     updates.cancel(db, user)
     return Response(status_code=204)
