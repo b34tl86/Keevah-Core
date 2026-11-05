@@ -87,3 +87,15 @@ async def test_the_colleagues_leg_connects_with_the_key_from_the_dashboard(monke
                              settings={"tenant_name": "Acme", "gemini_api_key": "dashboard-key-0123456789"})
     service.consult_bridge_factory(consult)
     assert keys == ["dashboard-key-0123456789"]
+
+
+def test_nobody_is_offered_by_name_after_hours():
+    from telephony.hours import DAYS
+
+    staff = [{"name": "John Smith", "extension": "1023", "department": None}]
+    config = {**CONFIG, "staff_directory": staff, "time_zone": "UTC", "opening_hours": {d: [] for d in DAYS}}
+    bridge = build_service().bridge_factory(config)
+    assert all(d["name"] != "transfer_to_person" for d in bridge.tools[0]["function_declarations"])
+    assert "John Smith" not in bridge.system_instruction
+    open_bridge = build_service().bridge_factory({**CONFIG, "staff_directory": staff})
+    assert "John Smith" in open_bridge.system_instruction
