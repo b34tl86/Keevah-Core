@@ -55,6 +55,13 @@ export const tenantApi = {
   /** The notice spoken with this wording (null: the standard one), as WAV bytes. Nothing is saved. */
   previewNotice: (id: number, template: string | null) =>
     api.postForBytes(`/api/tenants/${id}/ai-notice/preview`, { template }, NOTICE_PREVIEW_TIMEOUT_MS),
+  /**
+   * Sets or changes a saved staff member's dial-out PIN (4 to 6 digits). The PIN goes in the body only, never in an
+   * address. 422 on "pin" (too short, too easy) or "name" (not on the saved staff list).
+   */
+  setStaffPin: (id: number, name: string, pin: string) => api.put<void>(`/api/tenants/${id}/staff-pins`, { name, pin }),
+  /** Removes their PIN, so they can't dial out. 204 even when there was none. */
+  removeStaffPin: (id: number, name: string) => api.delete(`/api/tenants/${id}/staff-pins/${encodeURIComponent(name)}`),
   /** Erases its calls, questions, usage figures and test calls for good; settings, users and knowledge stay. */
   clearHistory: (id: number, confirmName: string) =>
     request<HistoryCleared>(`/api/tenants/${id}/clear-history`, {

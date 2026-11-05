@@ -28,6 +28,7 @@ from backend.models import (
     CallLog,
     CallTally,
     CallTallyBreakdown,
+    Contact,
     Incident,
     KnowledgeChunk,
     KnowledgePage,
@@ -101,13 +102,14 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
             "memberships": _count(db, Membership, tenant_id),
             "knowledge_sources": _count(db, KnowledgeSource, tenant_id),
             "incidents": _count(db, Incident, tenant_id),
+            "contacts": _count(db, Contact, tenant_id),
         }
         erased["users"] = _remove_people(db, tenant_id)
         # No foreign key to tenants on these two (their source's cascade would take most of them anyway).
         _delete(db, KnowledgeChunk, tenant_id)
         _delete(db, KnowledgePage, tenant_id)
         # Everything else cascades from the tenant row: memberships, calls (and transcripts), usage, incidents,
-        # knowledge sources, questions and test calls.
+        # knowledge sources, questions, test calls, contacts and dial-out PINs.
         # Still off as it is deleted, whatever the copy in hand says: switched back on meanwhile, nothing goes.
         if db.execute(delete(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(False))).rowcount != 1:
             raise StillActive

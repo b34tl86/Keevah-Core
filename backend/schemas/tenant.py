@@ -10,6 +10,7 @@ from pydantic import (
     EmailStr,
     Field,
     StringConstraints,
+    AfterValidator,
     field_validator,
 )
 
@@ -105,6 +106,16 @@ RingSeconds = Annotated[int, Field(ge=10, le=120)]
 MaxCallMinutes = Annotated[int, Field(ge=2, le=120)]
 SilencePromptSeconds = Annotated[int, Field(ge=5, le=120)]
 SilenceHangupSeconds = Annotated[int, Field(ge=10, le=300)]
+
+
+def _outside_line_prefix(value: str) -> str:
+    if not (len(value) <= 4 and value.isascii() and (value == "" or value.isdigit())):
+        raise ValueError("Use up to 4 digits, or leave it empty.")
+    return value
+
+
+# Digits the PBX needs before an outside number ("9", say). They go into a dial string, so digits only.
+OutsideLinePrefix = Annotated[str, AfterValidator(_outside_line_prefix)]
 # A trunk (PJSIP endpoint) or route (dialplan context) name on Keevah's Asterisk. It goes into AMI headers and
 # dial strings, so letters, digits and _ . - only; blank clears it.
 WiringName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.\-]{1,64}$")]
@@ -237,6 +248,8 @@ class TenantUpdate(BaseModel):
     department_extensions: Departments | None = None
     department_options: DepartmentOptionsMap | None = None
     staff_directory: StaffDirectory | None = None
+    dial_out_enabled: bool | None = None
+    outside_line_prefix: OutsideLinePrefix | None = None
 
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
@@ -302,6 +315,10 @@ class TenantOut(BaseModel):
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)
     staff_directory: list[StaffEntry] = Field(default_factory=list)
+    dial_out_enabled: bool = False
+    outside_line_prefix: str = ""
+    # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.
+    staff_with_pin: list[str] = Field(default_factory=list)
     show_server_status: bool = False
 
     notification_email: str | None = None
