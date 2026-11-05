@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { tenantApi, tenantKeys } from "@/features/tenants/api";
 import { DangerZone } from "@/features/tenants/DangerZone";
-import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
@@ -53,8 +52,6 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   const savedNames = useMemo(() => new Set(Object.keys(tenant.department_extensions ?? {})), [tenant]);
 
   useUnsavedChangesGuard(isDirty);
-  // A link to one section ("#pbx", from the setup checklist) opens there.
-  useScrollToHash();
 
   const pbxTest = useMutation({
     mutationFn: (draft?: PbxTestDraft) => tenantApi.testPbx(tenant.id, draft),

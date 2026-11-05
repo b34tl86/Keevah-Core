@@ -1,6 +1,6 @@
 // Plain-language wording for audit events. Unknown actions fall back to a readable form of their
 // name, so events added later (for example organisation changes) still display sensibly.
-import { humanize } from "@/lib/format";
+import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 
@@ -73,6 +73,14 @@ const LABELS: Record<string, string> = {
   "ai_cost_rates.changed": "Changed the AI cost rates",
   "backup.run_requested": "Started a backup",
   "backup.failed": "A backup failed",
+  "system.update_started": "Started an update",
+  "system.update_scheduled": "Scheduled an update",
+  "system.update_cancelled": "Cancelled a scheduled update",
+  "system.update_succeeded": "Updated Keevah",
+  "system.update_rolled_back": "An update failed; the previous version was put back",
+  "system.update_failed": "An update failed",
+  "system.update_missed": "A scheduled update was missed",
+  "system.update_refused": "Update refused: wrong password",
   "alert.test_sent": "Sent a test alert",
 };
 
@@ -206,6 +214,12 @@ export function eventSummary(event: AuditEvent): string {
   }
   if (event.action.startsWith("test_call.") && typeof d.target === "string") return `To ${d.target}`;
   if (event.action === "backup.failed" && typeof d.detail === "string") return d.detail;
+  if (event.action.startsWith("system.update_") && typeof d.from === "string" && typeof d.to === "string") {
+    const versions = `${d.from} → ${d.to}`;
+    // A missed or scheduled one says when; a failed one says why.
+    if (typeof d.at === "string" && event.action !== "system.update_started") return `${versions} · for ${formatDateTimeWithZone(d.at)}`;
+    return typeof d.detail === "string" && event.action !== "system.update_succeeded" ? `${versions} · ${d.detail}` : versions;
+  }
   if (event.action === "tenant.removed" && typeof d.name === "string") return d.name;
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];

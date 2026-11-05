@@ -219,3 +219,18 @@ describe("the staff list", () => {
     expect(eventSummary(event("tenant.updated", { edited: ["staff_directory"] }))).toBe("Staff edited");
   });
 });
+
+describe("updates", () => {
+  it("say which versions, and why one failed", () => {
+    expect(eventLabel("system.update_rolled_back")).toBe("An update failed; the previous version was put back");
+    expect(eventSummary(event("system.update_succeeded", { from: "1.4.0", to: "1.5.0", detail: "Updated to 1.5.0." }))).toBe(
+      "1.4.0 → 1.5.0",
+    );
+    expect(eventSummary(event("system.update_failed", { from: "1.4.0", to: "1.5.0", detail: "Couldn't get the release from GitHub." }))).toBe(
+      "1.4.0 → 1.5.0 · Couldn't get the release from GitHub.",
+    );
+    expect(eventSummary(event("system.update_scheduled", { from: "1.4.0", to: "1.5.0", at: "2026-11-06T02:00:00" }))).toBe(
+      "1.4.0 → 1.5.0 · for 06 Nov 2026, 02:00 UTC",
+    );
+  });
+});

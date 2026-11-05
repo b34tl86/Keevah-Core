@@ -130,6 +130,10 @@ ROWS: list[Row] = [
     Row("POST", "/api/system/test-smtp", outsider(SUPER, DENY)),
     Row("GET", "/api/system/backups", outsider(SUPER, DENY)),
     Row("POST", "/api/system/backups/run", outsider(SUPER, DENY)),  # past the guard: 409, backups are off in tests
+    Row("GET", "/api/system/updates", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/updates/check", outsider(SUPER, DENY)),  # past the guard: 409, no updater in tests
+    Row("POST", "/api/system/updates", outsider(SUPER, DENY), body={"current_password": "x"}),  # past the guard: 409
+    Row("DELETE", "/api/system/updates/scheduled", outsider(SUPER, DENY)),
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),

@@ -146,3 +146,61 @@ export const systemApi = {
   /** Emails every active super admin, the way outage alerts go. */
   sendTestAlert: () => api.post<TestAlertResult>("/api/system/alerts/test"),
 };
+
+// ------------------------------------------------------------------ updates (System health → Updates)
+
+export interface ReleaseNote {
+  version: string;
+  date: string | null;
+  /** The release's CHANGELOG section, as Markdown. */
+  body: string;
+}
+
+export type UpdateStep = "fetching" | "installing" | "rolling_back" | "done";
+export type UpdateOutcome = "succeeded" | "rolled_back" | "failed";
+
+/** GET /api/system/updates. Times are UTC without a zone, as everywhere in the API. */
+export interface UpdatesView {
+  /** Only on a server set up with scripts/install.sh. */
+  available: boolean;
+  installed: string;
+  check: { at: string; ok: boolean; error: string | null; last_ok_at: string | null } | null;
+  /** The newest release, when it's newer than what's installed. */
+  latest: string | null;
+  notes: ReleaseNote[];
+  scheduled: { at: string; version: string; by: string | null } | null;
+  /** Backing up, then waiting for the updater to start; `error` when it stopped there. */
+  preparing: { version: string; step: "backing_up" | "requesting" | "waiting" | "stopped"; error: string | null; at: string } | null;
+  /** The updater's current or last run. */
+  run: {
+    id: string;
+    from: string | null;
+    to: string | null;
+    step: UpdateStep;
+    outcome: UpdateOutcome | null;
+    detail: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+  } | null;
+  log: string[];
+  live_calls: number;
+  /** A backup is taken before installing. */
+  backups: boolean;
+}
+
+export const updatesKey = ["system", "updates"] as const;
+
+export const updatesQuery = () =>
+  queryOptions({
+    queryKey: updatesKey,
+    queryFn: ({ signal }) => api.get<UpdatesView>("/api/system/updates", undefined, signal),
+    staleTime: 0,
+  });
+
+export const updatesApi = {
+  /** Asks GitHub now (10 a minute). */
+  check: () => api.post<UpdatesView>("/api/system/updates/check"),
+  /** Now, or at `at` (UTC ISO). 400 on current_password, 422 on at, 409 when up to date or one is under way. */
+  update: (body: { current_password: string; at?: string }) => api.post<UpdatesView>("/api/system/updates", body),
+  cancelScheduled: () => api.delete<void>("/api/system/updates/scheduled"),
+};
