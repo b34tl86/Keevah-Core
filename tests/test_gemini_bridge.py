@@ -856,3 +856,31 @@ async def test_a_first_turn_that_never_completes_doesnt_hold_the_caller_forever(
     await bridge.send_audio(b"\x00\x02" * 160)
     assert [blob.data for blob in session.sent_audio] == [b"\x00\x02" * 160]
     await bridge.close()
+
+
+STAFF = [{"name": "John Smith", "extension": "1023", "department": "customer_service"},
+         {"name": "Sam Lee", "extension": "1024", "department": None},
+         {"name": "محمد علي", "extension": "1025", "department": "billing"}]
+
+
+def test_the_ai_is_told_who_it_can_put_through_by_name():
+    text = build_system_instruction("Be kind.", "Acme", {"billing": "1001"}, staff=STAFF)
+    assert "People you can put callers through to by name: John Smith (customer service), Sam Lee, محمد علي (billing)." in text
+    assert "call `transfer_to_person` with the name exactly as listed" in text
+    assert "ask which one they mean, naming their departments" in text
+
+
+def test_the_person_tool_lists_the_names_exactly():
+    (tools,) = build_tools({}, staff=STAFF)
+    tool = next(d for d in tools["function_declarations"] if d["name"] == "transfer_to_person")
+    assert tool["parameters"]["properties"]["person"]["enum"] == sorted(p["name"] for p in STAFF)
+    assert tool["parameters"]["required"] == ["person"]
+
+
+def test_people_without_departments_can_still_be_put_through():
+    text = build_system_instruction("Be kind.", "Acme", {}, staff=STAFF)
+    assert "You cannot transfer calls" not in text and "request_warm_transfer" not in text
+
+
+def test_no_staff_no_person_tool():
+    assert all(d["name"] != "transfer_to_person" for d in build_tools({"billing": "1001"})[0]["function_declarations"])
