@@ -36,6 +36,7 @@ from backend.services import (
     memberships,
     org_erasure,
     setup_checklist,
+    staff_pins,
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
@@ -77,7 +78,8 @@ def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> Te
     have one, when the caller already looked them up."""
     has_owner = tenant.id in owned if owned is not None else memberships.active_owner_count(db, tenant.id) > 0
     return TenantOut.model_validate(tenant).model_copy(
-        update={"needs_owner": not has_owner, "has_sip_password": bool(tenant.sip_password_enc)})
+        update={"needs_owner": not has_owner, "has_sip_password": bool(tenant.sip_password_enc),
+                "staff_with_pin": staff_pins.names_with_pin(db, tenant.id)})
 
 
 @router.get("", response_model=list[TenantOut])
@@ -197,6 +199,10 @@ def update_tenant(
     if changes.get("ai_notice_template") and (problem := ai_notice.validate(tenant.ai_notice_template, tenant)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
 
+    # Someone renamed or removed takes their dial-out PIN with them: a PIN belongs to a person, not a name.
+    if "staff_directory" in changes:
+        for name in staff_pins.prune(db, tenant):
+            _audit(db, "staff.pin_removed", user, tenant, request, details={"person": name, "why": "left the staff list"})
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below
