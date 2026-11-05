@@ -105,6 +105,7 @@ class ConsultContext:
     summary: dict
     ask_notes: bool = field(kw_only=True)
     settings: dict = field(kw_only=True, repr=False)  # holds the Gemini API key: never in a repr or a log line
+    caller_channel: str = field(kw_only=True, default="")  # the caller's Asterisk channel, which Bridge() pulls in
     result: asyncio.Future = field(init=False, default_factory=lambda: asyncio.get_running_loop().create_future())
     started: asyncio.Event = field(init=False, default_factory=asyncio.Event)  # the colleague's leg reached /consult
     person_heard: bool = field(init=False, default=False)  # a person's words were heard on the colleague's leg

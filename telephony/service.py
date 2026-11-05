@@ -32,6 +32,7 @@ from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
 log = logging.getLogger(__name__)
 
 PENDING_TTL_SECONDS = 60  # AudioSocket follows the AGI step within milliseconds
+MARK_TIMEOUT_SECONDS = 3  # the longest a colleague's yes waits for the caller to be marked (end_after_bridge)
 UUID_FRAME_TIMEOUT = 5.0
 _TRUNK_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 SHUTDOWN_GRACE_SECONDS = 20.0   # let short calls finish naturally on restart
@@ -132,10 +133,12 @@ class TelephonyService:
 
     # ------------------------------------------------------------------ warm transfers: the colleague's leg
 
-    def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict) -> ConsultContext:
+    def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict,
+                     caller_channel: str = "") -> ConsultContext:
         """A warm transfer's question to a colleague, for the caller's CallSession. Its consult_id is single use."""
         self._prune()
-        consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings)
+        consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings,
+                                 caller_channel=caller_channel)
         self.consults[consult.consult_id] = consult
         return consult
 
@@ -167,6 +170,16 @@ class TelephonyService:
         if consult is not None:
             log.info("Call %s: the colleague's leg %s", consult.call_uuid,
                      "is putting the caller through" if answer == "accept" else "is hung up")
+        if answer == "accept" and consult.caller_channel and self.transferer is not None:
+            # Before the dialplan's Bridge(): when the colleague hangs up first, Asterisk puts the caller back in their
+            # dialplan, which must hang up rather than ring the fallback extension. A failure is logged and the caller
+            # is still put through.
+            try:
+                async with asyncio.timeout(MARK_TIMEOUT_SECONDS):
+                    await self.transferer.end_after_bridge(consult.caller_channel)
+            except TimeoutError:
+                log.warning("Call %s: Asterisk was slow to mark the caller to hang up after the transfer",
+                            consult.call_uuid)
         return {"KEEVAH_CONSULT_RESULT": answer}
 
     async def _run_consult(self, consult: ConsultContext, reader: asyncio.StreamReader,
