@@ -1,0 +1,40 @@
+// Helpers for System health → Updates, shared by its section and the dashboard's notice.
+import { parseUtc } from "@/lib/format";
+import type { UpdatesView } from "./api";
+
+
+/** Backing up, waiting for the updater, or the updater running. */
+export function underWay(view: UpdatesView | undefined): boolean {
+  if (!view) return false;
+  if (view.preparing && !view.preparing.error) return true;
+  return !!view.run && !view.run.outcome;
+}
+
+// Scheduled times are picked and shown in this browser's time zone (super admins otherwise see UTC).
+const localFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZoneName: "short",
+});
+export const formatLocal = (utc: string | null | undefined) => {
+  const date = parseUtc(utc);
+  return date ? localFormat.format(date) : "—";
+};
+
+/** A `datetime-local` value ("2026-11-06T02:00", this browser's time) as UTC ISO; null when it isn't a time. */
+export function localInputToUtc(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/** Tomorrow at 02:00 in this browser's time, as a `datetime-local` value: a quiet hour to start from. */
+export function tomorrowAtTwo(now = new Date()): string {
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 2, 0);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T02:00`;
+}

@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     # #include the files, and the installer's keevah-asterisk-reload.path unit reloads Asterisk when they change.
     # Empty: Keevah leaves Asterisk's configuration alone (set it up by hand from asterisk/*.example).
     asterisk_config_dir: str = ""
+    # Updating from System health (set by scripts/install.sh): root's folder for the updater's status and log, with
+    # a request/ folder the backend writes. Empty: this installation is updated by hand.
+    update_dir: str = ""
 
     fastagi_host: str = "127.0.0.1"
     telephony_enabled: bool = True  # false: the telephony service is off on purpose (the Mac and Windows packages)

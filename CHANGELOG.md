@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Update Keevah from the dashboard.** On a server set up with the installer, System health → **Updates** shows the newest release, with the changelog of every release since yours.
+  - **Now or later:** a super admin installs it now, or schedules it for a date and time in the next 30 days, confirming with their password. The confirm dialog says how many calls are in progress. A scheduled update the server was off for is recorded as missed, never run late.
+  - **Safe to try:** a backup is taken first when backups are set up, and a failed backup changes nothing. If the installer fails, the version that was running is put back.
+  - **On the dashboard:** super admins see one line when a release is out. Keevah checks daily.
+  - **Records:** each step is in the audit log.
+  - **Setting it up:** the installer sets up a root updater, `keevah-update.path` with `keevah-update.service`, which installs only release tags, as root. The server's checkout then sits on a release tag instead of `master`. Install the release that brings this the old way, once.
+
 ## [1.4.0] - 2026-11-05
 
 Callers can now ask for a person by name, not only a department. A Linux server installs with one command and
