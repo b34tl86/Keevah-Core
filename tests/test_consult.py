@@ -780,6 +780,13 @@ async def test_old_dialplan_originate_failure_is_no_answer(refuses):
     assert payload["transfer_attempts"] == attempt("no_answer")
 
 
+def test_a_person_is_asked_as_themselves():
+    text = build_consult_instruction("Acme", "Keeva", {**SUMMARY, "person": "John Smith"}, ask_notes=False)
+    assert "You have phoned John Smith because a caller wants to speak to them, and the caller is waiting on hold." in text
+    assert '"John speaking"' in text
+    assert "a colleague in billing" not in text
+
+
 def test_example_dialplan_bridges_only_on_accept():
     text = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
     lines = [line.split(";")[0].strip() for line in text.splitlines()]
