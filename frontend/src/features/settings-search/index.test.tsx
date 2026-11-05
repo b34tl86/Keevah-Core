@@ -1,6 +1,6 @@
 import { waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import type { ReactElement } from "react";
+import type { ComponentType } from "react";
 import { AccountPage } from "@/features/account/AccountPage";
 import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
@@ -88,21 +88,21 @@ function mockApi() {
 }
 
 // Each page as a super admin sees it, so every entry (theirs is the widest set) can be checked.
-const PAGES: Array<[path: string, element: ReactElement, address: string]> = [
-  ["/settings/setup", <SetupPage />, "/settings/setup?tenant_id=7"],
-  ["/settings/reception", <SettingsPage />, "/settings/reception?tenant_id=7"],
-  ["/settings/knowledge", <KnowledgePage />, "/settings/knowledge?tenant_id=7"],
-  ["/settings/email", <EmailServerPage />, "/settings/email"],
-  ["/settings/ai-models", <AiModelsPage />, "/settings/ai-models"],
-  ["/settings/platform-usage", <PlatformUsagePage />, "/settings/platform-usage"],
-  ["/settings/security", <SecurityPage />, "/settings/security"],
-  ["/account", <AccountPage />, "/account"],
+const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
+  ["/settings/setup", SetupPage, "/settings/setup?tenant_id=7"],
+  ["/settings/reception", SettingsPage, "/settings/reception?tenant_id=7"],
+  ["/settings/knowledge", KnowledgePage, "/settings/knowledge?tenant_id=7"],
+  ["/settings/email", EmailServerPage, "/settings/email"],
+  ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
+  ["/settings/platform-usage", PlatformUsagePage, "/settings/platform-usage"],
+  ["/settings/security", SecurityPage, "/settings/security"],
+  ["/account", AccountPage, "/account"],
 ];
 
 describe("the list of settings", () => {
-  it.each(PAGES)("every target on %s is on the page", async (path, element, address) => {
+  it.each(PAGES)("every target on %s is on the page", async (path, Page, address) => {
     mockApi();
-    renderPage(element, { path: address, me: superMe });
+    renderPage(<Page />, { path: address, me: superMe });
     const targets = SETTINGS.filter((s) => s.path === path && s.id);
     expect(targets.length).toBeGreaterThan(0);
     await waitFor(
