@@ -56,7 +56,7 @@ def _breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None,
             keys.append(("department", reached[-1]["department"]))
         if reached[-1].get("person"):
             keys.append(("person", reached[-1]["person"]))
-    elif extension:
+    elif extension and not any(a.get("dialled") for a in attempts or []):  # a dial-out isn't a department
         keys.append(("department", department_name(tenant, extension)))
     return keys
 
