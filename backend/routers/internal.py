@@ -83,6 +83,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
             name: {"transfer": option.get("transfer", "warm"), "send_notes": option.get("send_notes", "never")}
             for name, option in (tenant.department_options or {}).items()
             if name in (tenant.department_extensions or {})},
+        staff_directory=tenant.staff_directory or [],
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
