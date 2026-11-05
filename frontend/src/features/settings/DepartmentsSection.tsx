@@ -6,16 +6,21 @@ import { useConfirm } from "@/components/common/confirm";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { pluralize } from "@/lib/format";
 import type { DepartmentOptions } from "@/types/api";
 import {
+  clearDepartment,
   departmentRow,
   describedBy,
+  followDepartmentRename,
   isBlankRow,
+  isBlankStaffRow,
   MAX_DEPARTMENTS,
   normaliseDepartmentName,
   type DepartmentRow,
   type SettingsPath,
   type SettingsValues,
+  type StaffRow,
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
@@ -53,6 +58,18 @@ function revalidateOtherNames(form: UseFormReturn<SettingsValues>, except: numbe
   if (paths.length) void form.trigger(paths);
 }
 
+/** Apply `change` to the Staff list, a field at a time, so its rows aren't rebuilt. */
+function changeStaff(form: UseFormReturn<SettingsValues>, change: (rows: StaffRow[]) => StaffRow[]) {
+  const before = form.getValues("staff");
+  change(before).forEach((row, i) => {
+    if (row === before[i]) return;
+    const path = `staff.${i}.department` as const;
+    form.setValue(path, row.department, { shouldDirty: true });
+    // An error from the server about the old department no longer applies.
+    form.clearErrors(path);
+  });
+}
+
 export function DepartmentsSection({
   form,
   savedNames,
@@ -72,6 +89,10 @@ export function DepartmentsSection({
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const afterRemove = useRef<number | null>(null);
+  // Each row's name as Staff knows it, by row id, from when the row is first focused. People follow a rename once the
+  // new name is settled (on leaving the field, or on Enter), and never into a blank name or one another row has: from
+  // there, a second rename would take that row's people too.
+  const staffKnowsAs = useRef(new Map<string, string>());
   const atLimit = fields.length >= MAX_DEPARTMENTS;
   const listError = errors.departments?.message ?? errors.departments?.root?.message;
 
@@ -87,17 +108,45 @@ export function DepartmentsSection({
     target?.focus();
   }, [fields, form]);
 
+  const noteName = (id: string, value: string) => {
+    if (!staffKnowsAs.current.has(id)) staffKnowsAs.current.set(id, normaliseDepartmentName(value));
+  };
+
+  const settleName = (id: string, index: number, value: string) => {
+    const to = normaliseDepartmentName(value);
+    const from = staffKnowsAs.current.get(id);
+    if (!to || to === from) return;
+    const taken = getValues("departments").some(
+      (row, j) => j !== index && !isBlankRow(row) && normaliseDepartmentName(row.name) === to,
+    );
+    if (taken) return;
+    staffKnowsAs.current.set(id, to);
+    if (from) changeStaff(form, (staff) => followDepartmentRename(staff, from, to));
+  };
+
   const removeRow = async (index: number) => {
     const name = normaliseDepartmentName(getValues(`departments.${index}.name`) ?? "");
-    if (name && savedNames.has(name)) {
+    const id = fields[index]?.id ?? "";
+    const known = staffKnowsAs.current.get(id) ?? name;
+    const people = known
+      ? getValues("staff").filter((row) => !isBlankStaffRow(row) && row.department === known).length
+      : 0;
+    const saved = !!name && savedNames.has(name);
+    if (saved || people) {
+      const consequences = [
+        saved ? `Callers asking for ${name} will go to the fallback extension.` : "",
+        people ? `${pluralize(people, "person", "people")} in ${known} will have no department.` : "",
+      ];
       const ok = await confirm({
-        title: `Remove ${name}?`,
-        description: `Callers asking for ${name} will go to the fallback extension.`,
+        title: `Remove ${name || known}?`,
+        description: consequences.filter(Boolean).join(" "),
         confirmLabel: "Remove",
         destructive: true,
       });
       if (!ok) return;
     }
+    if (known) changeStaff(form, (staff) => clearDepartment(staff, known));
+    staffKnowsAs.current.delete(id);
     afterRemove.current = index;
     remove(index);
   };
@@ -138,6 +187,8 @@ export function DepartmentsSection({
                   index={index}
                   id={`dept-${field.id}`}
                   row={rows[index]}
+                  onNameFocus={(value) => noteName(field.id, value)}
+                  onNameSettle={(value) => settleName(field.id, index, value)}
                   onRemove={() => void removeRow(index)}
                 />
               ))}
@@ -176,6 +227,8 @@ function DepartmentItem({
   index,
   id,
   row,
+  onNameFocus,
+  onNameSettle,
   onRemove,
 }: {
   form: UseFormReturn<SettingsValues>;
@@ -183,6 +236,9 @@ function DepartmentItem({
   /** Stable for the row's life, so ids and radio names survive a removal above it. */
   id: string;
   row: DepartmentRow | undefined;
+  onNameFocus: (value: string) => void;
+  /** The name is done with (the field is left, or Enter saves the form): the department's people follow it. */
+  onNameSettle: (value: string) => void;
   onRemove: () => void;
 }) {
   const { control, register, setValue, getValues, clearErrors } = form;
@@ -220,10 +276,16 @@ function DepartmentItem({
           aria-invalid={!!nameError}
           aria-describedby={describedBy(nameError && `${id}-name-error`)}
           {...nameField}
+          onFocus={(event) => onNameFocus(event.target.value)}
+          // Enter saves the form without leaving the field, so the people follow here too, before the save.
+          onKeyDown={(event) => {
+            if (event.key === "Enter") onNameSettle(event.currentTarget.value);
+          }}
           onBlur={(event) => {
             const normalised = normaliseDepartmentName(event.target.value);
             if (normalised !== event.target.value) setValue(`${path}.name`, normalised, { shouldDirty: true });
             revalidateOtherNames(form, index, normalised);
+            onNameSettle(normalised);
             return nameField.onBlur(event);
           }}
         />
