@@ -27,6 +27,7 @@ class Cap(StrEnum):
     USAGE_VIEW = "usage.view"
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
+    DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "opening_hours": Cap.SETTINGS_HOURS,
     "ai_fallback_extension": Cap.SETTINGS_DEPARTMENTS, "department_extensions": Cap.SETTINGS_DEPARTMENTS,
     "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": Cap.SETTINGS_DEPARTMENTS,
+    "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

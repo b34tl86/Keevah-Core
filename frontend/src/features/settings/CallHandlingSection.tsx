@@ -1,4 +1,5 @@
-import type { UseFormReturn } from "react-hook-form";
+import { useWatch, type UseFormReturn } from "react-hook-form";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { describedBy, type SettingsValues } from "./settings-form";
@@ -66,6 +67,59 @@ export function CallHandlingSection({ form }: { form: UseFormReturn<SettingsValu
           );
         })}
       </div>
+      <DialOutFields form={form} />
     </SettingsSection>
+  );
+}
+
+/**
+ * Staff calling from their own extension can ask the receptionist to ring an outside number, once they key in their
+ * PIN (set under Staff). Off by default: it lets calls go out at the organisation's cost.
+ */
+function DialOutFields({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "dial_out_enabled" }) ?? false;
+  const error = form.formState.errors.outside_line_prefix?.message;
+  const prefixId = "call-outside_line_prefix";
+  return (
+    <div className="mt-6 grid gap-6 border-t pt-6">
+      <Field orientation="horizontal" className="items-start gap-3">
+        <Checkbox
+          id="dial-out-enabled"
+          className="mt-0.5"
+          checked={on}
+          aria-describedby="dial-out-enabled-description"
+          onCheckedChange={(checked) => form.setValue("dial_out_enabled", checked === true, { shouldDirty: true })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="dial-out-enabled" className="cursor-pointer">
+            Staff can dial outside numbers through Keevah
+          </FieldLabel>
+          <FieldDescription id="dial-out-enabled-description">
+            Someone on the staff list, calling from their own extension, can ask for a UAE mobile or landline and is put
+            through after keying in their dial-out PIN. Set PINs under Staff. Numbers they dial are saved to Contacts.
+          </FieldDescription>
+        </div>
+      </Field>
+      {on && (
+        <Field data-invalid={!!error} className="sm:max-w-xs">
+          <FieldLabel htmlFor={prefixId}>
+            Outside line prefix <span className="font-normal text-muted-foreground">(optional)</span>
+          </FieldLabel>
+          <Input
+            id={prefixId}
+            inputMode="numeric"
+            autoComplete="off"
+            className="w-24 font-mono tabular-nums"
+            aria-invalid={!!error}
+            aria-describedby={describedBy(`${prefixId}-help`, error && `${prefixId}-error`)}
+            {...form.register("outside_line_prefix")}
+          />
+          <FieldDescription id={`${prefixId}-help`}>
+            Digits your phone system needs before an outside number, such as 9. Leave it empty if it needs none.
+          </FieldDescription>
+          <FieldError id={`${prefixId}-error`}>{error}</FieldError>
+        </Field>
+      )}
+    </div>
   );
 }

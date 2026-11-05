@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-11-05
+
+Staff calling in from their own extension are greeted by name. When the organisation allows it, they can ask Keevah
+to dial an outside UAE number after keying in a PIN, and every number they dial is kept on a contact list admins
+manage.
+
+### Added
+
+- **Staff are greeted by name.** When the caller ID is a staff member's extension, the receptionist greets them by first name, at any hour; on a shared extension she asks which of them it is. The caller ID only decides the greeting, never what they may do.
+- **Staff can have Keevah dial an outside number** (Reception settings → Call handling, off by default). A recognised member of staff asks for a UAE mobile or landline, or a saved contact by name.
+  - **The PIN:** they key in their dial-out PIN and press #. The receptionist never hears it, and it never appears in transcripts or logs.
+  - **Which numbers:** only UAE mobiles and landlines. International, premium (900), free-phone, short and emergency numbers are refused.
+  - **Wrong PINs:** two end dialling out for the call, and five in an hour lock the person's PIN for an hour.
+  - **Records:** each number dialled is saved to the contact list. Every dial-out is on the call's record and in the audit log.
+  - **On the PBX:** the AI receptionist's extension needs an outbound route. Some PBXs also need a prefix for an outside line, which goes in the "Outside line prefix" setting. See README → Connecting a PBX.
+
+- **Settings → Contacts** (admins and super admins): the outside numbers staff can ask Keevah to dial by name. It lists each contact's name, UAE number, when it was last dialled and by whom, and how many times, with a search by name or number. Admins add, edit and delete contacts (Delete asks first); the server's reasons, such as a number already saved under another name, show under the field. Search settings finds it as "Contacts".
+- **Dial-out PIN for each saved person** in Reception settings → Staff. It shows "PIN set" or "No PIN" and opens a dialog to set, change or remove it, at once and apart from the page's Save. The PIN is typed into a masked number field and never shown again. Someone not saved yet shows "Save first", and renaming someone removes their PIN.
+- **Reception settings → Call handling: "Staff can dial outside numbers through Keevah"** (off by default), with an optional **Outside line prefix** of up to 4 digits once it's on.
+- **Call details say who dialled out:** "Dialled Ahmed at Emaar (050 123 4567) for John Smith". The audit log has plain labels for dial-outs, PIN changes, wrong and locked PINs (never the digits) and contact changes.
+
 ## [1.5.1] - 2026-11-05
 
 A fix for warm transfers: when the colleague hung up first, the caller was sent to the fallback extension.

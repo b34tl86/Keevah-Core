@@ -1,5 +1,5 @@
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { humanize } from "@/lib/format";
+import type { Tenant } from "@/types/api";
 import {
   departmentChoices,
   describedBy,
@@ -20,6 +21,7 @@ import {
   type StaffRow,
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
+import { StaffPinControl } from "./StaffPinDialog";
 
 // Name, extension, department and remove on one line from 640px. On a phone the name shares the first line with the
 // remove button, and the extension and department share the second.
@@ -40,8 +42,11 @@ function revalidateOtherNames(form: UseFormReturn<SettingsValues>, except: numbe
   if (paths.length) void form.trigger(paths);
 }
 
-export function StaffSection({ form }: { form: UseFormReturn<SettingsValues> }) {
+export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
   const { control } = form;
+  // A PIN belongs to a name on the saved list, so only a saved person can have one set.
+  const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
+  const withPin = useMemo(() => new Set(tenant.staff_with_pin ?? []), [tenant.staff_with_pin]);
   const { errors } = form.formState;
   const { fields, append, remove } = useFieldArray({ control, name: "staff" });
   const rows = useWatch({ control, name: "staff" }) ?? [];
@@ -86,6 +91,10 @@ export function StaffSection({ form }: { form: UseFormReturn<SettingsValues> }) 
               Each person is put through the way their department is set up. For someone with no department,{" "}
               {receptionist} asks them first and no notes are sent.
             </p>
+            <p className="max-w-prose text-sm text-muted-foreground">
+              Calling from their own extension, staff are greeted by name. A dial-out PIN lets them ask {receptionist}{" "}
+              to ring an outside number, when that's turned on under Call handling. Renaming someone removes their PIN.
+            </p>
             {/* Column labels from 640px; each field has its own label too, which a screen reader reads. */}
             <div aria-hidden="true" className={cn(ROW_GRID, "hidden pt-2 text-sm font-medium sm:grid")}>
               <span>Name</span>
@@ -102,6 +111,8 @@ export function StaffSection({ form }: { form: UseFormReturn<SettingsValues> }) 
                   row={rows[index]}
                   departments={departments}
                   onRemove={() => removeRow(index)}
+                  pin={pinState(rows[index], savedNames, withPin)}
+                  tenantId={tenant.id}
                 />
               ))}
             </ul>
@@ -133,7 +144,17 @@ export function StaffSection({ form }: { form: UseFormReturn<SettingsValues> }) 
   );
 }
 
-/** One person: their name, extension and department, and a remove button. */
+/** What a row can do about a PIN: nothing for a blank row, "save first" for a new or renamed person. */
+type PinState = { kind: "none" } | { kind: "unsaved" } | { kind: "saved"; name: string; hasPin: boolean };
+
+function pinState(row: StaffRow | undefined, savedNames: Set<string>, withPin: Set<string>): PinState {
+  if (!row || isBlankStaffRow(row)) return { kind: "none" };
+  const name = tidyName(row.name);
+  if (!savedNames.has(name)) return name ? { kind: "unsaved" } : { kind: "none" };
+  return { kind: "saved", name, hasPin: withPin.has(name) };
+}
+
+/** One person: their name, extension and department, a remove button, and their dial-out PIN. */
 function StaffItem({
   form,
   index,
@@ -141,6 +162,8 @@ function StaffItem({
   row,
   departments,
   onRemove,
+  pin,
+  tenantId,
 }: {
   form: UseFormReturn<SettingsValues>;
   index: number;
@@ -149,6 +172,8 @@ function StaffItem({
   row: StaffRow | undefined;
   departments: string[];
   onRemove: () => void;
+  pin: PinState;
+  tenantId: number;
 }) {
   const { control, register, setValue } = form;
   const rowErrors = form.formState.errors.staff?.[index];
@@ -248,6 +273,12 @@ function StaffItem({
       <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
+      {pin.kind === "saved" && <StaffPinControl tenantId={tenantId} name={pin.name} hasPin={pin.hasPin} id={id} />}
+      {pin.kind === "unsaved" && (
+        <p className="text-sm text-muted-foreground">
+          Dial-out PIN: <span className="font-medium">Save first</span>
+        </p>
+      )}
     </li>
   );
 }

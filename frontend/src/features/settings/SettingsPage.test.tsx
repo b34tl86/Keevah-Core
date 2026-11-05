@@ -261,6 +261,7 @@ describe("SettingsPage: saving", () => {
       max_call_minutes: 30,
       silence_prompt_seconds: 15,
       silence_hangup_seconds: 30,
+      dial_out_enabled: false,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -1809,5 +1810,200 @@ describe("SettingsPage: phone system wiring", () => {
     expect(await screen.findByText("Use letters, digits, full stops, hyphens and underscores only (up to 64).")).toBeInTheDocument();
     expect(trunk).toHaveFocus();
     expect(puts).toHaveLength(0);
+  });
+});
+
+describe("SettingsPage: staff dialling out", () => {
+  const dialOut = () => screen.findByRole("checkbox", { name: "Staff can dial outside numbers through Keevah" });
+
+  it("is off to start with, and shows the prefix only once it's on", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const box = await dialOut();
+    expect(box).not.toBeChecked();
+    expect(screen.queryByLabelText(/Outside line prefix/)).not.toBeInTheDocument();
+
+    await user.click(box);
+    const prefix = screen.getByLabelText(/Outside line prefix/);
+    expect(prefix).toHaveAttribute("inputmode", "numeric");
+    await user.type(prefix, "9");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ dial_out_enabled: true, outside_line_prefix: "9" });
+  });
+
+  it("refuses a prefix that isn't up to 4 digits, under the field", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ dial_out_enabled: true }) });
+    const { user } = renderSettings();
+
+    await dialOut();
+    const prefix = screen.getByLabelText(/Outside line prefix/);
+    await user.type(prefix, "99a");
+    await user.click(saveButton());
+
+    await waitFor(() => expect(prefix).toHaveAccessibleDescription(/Use up to 4 digits, or leave it empty\./));
+    expect(prefix).toHaveAttribute("aria-invalid", "true");
+    expect(puts).toHaveLength(0);
+  });
+
+  it("keeps the saved prefix when dial-out is turned off", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ dial_out_enabled: true, outside_line_prefix: "9" }) });
+    const { user } = renderSettings();
+
+    expect(await screen.findByLabelText(/Outside line prefix/)).toHaveValue("9");
+    await user.click(await dialOut());
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]?.dial_out_enabled).toBe(false);
+    expect(puts[0]).not.toHaveProperty("outside_line_prefix");
+  });
+
+  it("puts the server's word on the prefix under the field", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ dial_out_enabled: true }),
+      put: () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "outside_line_prefix"], msg: "Use up to 4 digits, or leave it empty.", type: "value_error" }] },
+          { status: 422 },
+        ),
+    });
+    const { user } = renderSettings();
+
+    await dialOut();
+    const prefix = screen.getByLabelText(/Outside line prefix/);
+    await user.type(prefix, "0");
+    await user.click(saveButton());
+    await waitFor(() => expect(prefix).toHaveAccessibleDescription(/Use up to 4 digits, or leave it empty\./));
+  });
+});
+
+describe("SettingsPage: dial-out PINs", () => {
+  const JOHN = { name: "John Smith", extension: "1023", department: null };
+  const SAM = { name: "Sam Lee", extension: "1024", department: null };
+
+  /** The staff-pins API; what was sent is recorded (the test reads it, the app never logs it). */
+  function mockPins({ put }: { put?: () => Response } = {}) {
+    const sent = { set: [] as Array<{ name: string; pin: string }>, removed: [] as string[] };
+    server.use(
+      http.put("/api/tenants/:id/staff-pins", async ({ request }) => {
+        sent.set.push((await request.json()) as { name: string; pin: string });
+        return put ? put() : new HttpResponse(null, { status: 204 });
+      }),
+      http.delete("/api/tenants/:id/staff-pins/:name", ({ params }) => {
+        sent.removed.push(String(params.name));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    return sent;
+  }
+
+  const rowOf = async (name: string) => {
+    const staff = await screen.findByRole("region", { name: "Staff" });
+    const input = await waitFor(() => {
+      const found = within(staff)
+        .getAllByRole("textbox", { name: "Name" })
+        .find((el) => (el as HTMLInputElement).value === name);
+      expect(found).toBeDefined();
+      return found!;
+    });
+    return input.closest("li")!;
+  };
+
+  it("says who has a PIN, and that renaming someone removes it", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM], staff_with_pin: ["John Smith"] }) });
+    renderSettings();
+
+    const john = await rowOf("John Smith");
+    expect(within(john).getByText("PIN set")).toBeInTheDocument();
+    expect(within(john).getByRole("button", { name: "Change or remove the dial-out PIN for John Smith" })).toHaveAccessibleDescription(
+      "PIN set",
+    );
+    const sam = await rowOf("Sam Lee");
+    expect(within(sam).getByText("No PIN")).toBeInTheDocument();
+    expect(within(sam).getByRole("button", { name: "Set the dial-out PIN for Sam Lee" })).toBeInTheDocument();
+    expect(screen.getByText(/Renaming someone removes their PIN\./)).toBeInTheDocument();
+  });
+
+  it("asks a new or renamed person to be saved first", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    const john = await rowOf("John Smith");
+    const name = within(john).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "John Smyth");
+    expect(within(john).getByText("Save first")).toBeInTheDocument();
+    expect(within(john).queryByRole("button", { name: /dial-out PIN/ })).not.toBeInTheDocument();
+  });
+
+  it("sets a PIN in a masked number field, then shows it's set", async () => {
+    const sent = mockPins();
+    let tenant = makeTenant({ staff_directory: [JOHN] });
+    const { puts, gets } = mockTenantApi({ get: () => HttpResponse.json(tenant) });
+    const { user } = renderSettings();
+
+    const john = await rowOf("John Smith");
+    await user.click(within(john).getByRole("button", { name: "Set the dial-out PIN for John Smith" }));
+    const dialog = await screen.findByRole("dialog", { name: "Dial-out PIN for John Smith" });
+    expect(within(dialog).getByText(/Renaming someone removes their PIN\./)).toBeInTheDocument();
+    const pin = within(dialog).getByLabelText("PIN");
+    expect(pin).toHaveAttribute("type", "password");
+    expect(pin).toHaveAttribute("inputmode", "numeric");
+    expect(pin).toHaveAttribute("autocomplete", "off");
+
+    await user.type(pin, "12");
+    await user.click(within(dialog).getByRole("button", { name: "Save PIN" }));
+    expect(await within(dialog).findByText("Use 4 to 6 digits.")).toBeInTheDocument();
+    expect(sent.set).toEqual([]);
+
+    tenant = { ...tenant, staff_with_pin: ["John Smith"] };
+    const before = gets.length;
+    await user.clear(pin);
+    await user.type(pin, "4821");
+    await user.click(within(dialog).getByRole("button", { name: "Save PIN" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent.set).toEqual([{ name: "John Smith", pin: "4821" }]);
+    expect(await screen.findByText("PIN set for John Smith.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("4821");
+    // The organisation is asked again, so the row says so; the settings form itself isn't saved.
+    await waitFor(() => expect(within(john).getByText("PIN set")).toBeInTheDocument());
+    expect(gets.length).toBeGreaterThan(before);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("shows the server's reason for a PIN that's too easy under the field", async () => {
+    mockPins({ put: () => HttpResponse.json({ detail: [{ loc: ["body", "pin"], msg: "Choose a PIN that's harder to guess.", type: "value_error" }] }, { status: 422 }) });
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings();
+
+    const john = await rowOf("John Smith");
+    await user.click(within(john).getByRole("button", { name: "Set the dial-out PIN for John Smith" }));
+    const dialog = await screen.findByRole("dialog", { name: "Dial-out PIN for John Smith" });
+    const pin = within(dialog).getByLabelText("PIN");
+    await user.type(pin, "1234");
+    await user.click(within(dialog).getByRole("button", { name: "Save PIN" }));
+
+    await waitFor(() => expect(pin).toHaveAccessibleDescription(/Choose a PIN that's harder to guess\./));
+    expect(pin).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("removes a PIN", async () => {
+    const sent = mockPins();
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN], staff_with_pin: ["John Smith"] }) });
+    const { user } = renderSettings();
+
+    const john = await rowOf("John Smith");
+    await user.click(within(john).getByRole("button", { name: "Change or remove the dial-out PIN for John Smith" }));
+    const dialog = await screen.findByRole("dialog", { name: "Dial-out PIN for John Smith" });
+    expect(within(dialog).getByLabelText("New PIN")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Remove PIN" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent.removed).toEqual(["John Smith"]);
+    expect(await screen.findByText(/PIN removed for John Smith\./)).toBeInTheDocument();
   });
 });

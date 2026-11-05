@@ -61,6 +61,14 @@ describe("searchSettings", () => {
     expect(labels(searchSettings(list, "hours", "admin"))).toEqual(["Hours", "Set opening hours", "Time zone", "Something else"]);
   });
 
+  it("puts the label that is exactly what was typed before longer ones that start with it", () => {
+    const list: Setting[] = [
+      { ...RECEPTION, label: "Staff can dial outside numbers" },
+      { ...RECEPTION, label: "Staff" },
+    ];
+    expect(labels(searchSettings(list, "staff", "admin"))).toEqual(["Staff", "Staff can dial outside numbers"]);
+  });
+
   it("keeps page order among equals", () => {
     const list: Setting[] = [
       { ...RECEPTION, label: "Voice model" },
