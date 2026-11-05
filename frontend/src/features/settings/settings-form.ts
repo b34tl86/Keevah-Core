@@ -613,31 +613,15 @@ export function resolveServerErrors(
     placed.push({ path, message, order: DEPT_ORDER + index * ROW_FIELDS.length + ROW_FIELDS.indexOf(field) });
   };
 
-  const placeStaff = (message: string) => {
-    const duplicate = DUPLICATE_PERSON.exec(message)?.[1];
-    const missing = NO_DEPARTMENT.exec(message)?.[1];
-    let index: number | null = null;
-    let field: StaffField | null = null;
-    if (duplicate) {
-      // The later of the rows with that name, as the API checks them in order.
-      const same = values.staff.flatMap((row, i) => (!isBlankStaffRow(row) && staffKey(row.name) === staffKey(duplicate) ? [i] : []));
-      index = same[1] ?? same[0] ?? null;
-      field = "name";
-    } else if (missing) {
-      const at = values.staff.findIndex((row) => !isBlankStaffRow(row) && row.department === missing);
-      index = at >= 0 ? at : null;
-      field = "department";
-    }
-    if (index !== null && field) {
-      placed.push({ path: `staff.${index}.${field}`, message, order: STAFF_ORDER + 1 + index * STAFF_FIELDS.length + STAFF_FIELDS.indexOf(field) });
-    } else {
-      placed.push({ path: "staff", message, order: STAFF_ORDER });
-    }
-  };
-
   for (const [key, message] of Object.entries(fieldErrors)) {
     if (key === STAFF_PREFIX || key.startsWith(`${STAFF_PREFIX}.`)) {
-      placeStaff(message);
+      const target = staffTarget(message, values);
+      if (target) {
+        const { index, field } = target;
+        placed.push({ path: `staff.${index}.${field}`, message, order: STAFF_ORDER + 1 + index * STAFF_FIELDS.length + STAFF_FIELDS.indexOf(field) });
+      } else {
+        placed.push({ path: "staff", message, order: STAFF_ORDER });
+      }
       continue;
     }
     if (key === "department_extensions" || key === "department_options") {
@@ -700,6 +684,29 @@ export function departmentProblemPath(message: string, values: SettingsValues): 
   }
   const name = NO_DEPARTMENT.exec(message)?.[1];
   return name ? at("name", (row) => normaliseDepartmentName(row.name) === name) : null;
+}
+
+/** The staff row and field a staff rule's message is about, or null for any other message or no such row. */
+function staffTarget(message: string, values: SettingsValues): { index: number; field: StaffField } | null {
+  const duplicate = DUPLICATE_PERSON.exec(message)?.[1];
+  if (duplicate) {
+    // The later of the rows with that name, as the API checks them in order.
+    const same = values.staff.flatMap((row, i) => (!isBlankStaffRow(row) && staffKey(row.name) === staffKey(duplicate) ? [i] : []));
+    const index = same[1] ?? same[0];
+    return index === undefined ? null : { index, field: "name" };
+  }
+  const missing = NO_DEPARTMENT.exec(message)?.[1];
+  if (missing) {
+    const index = values.staff.findIndex((row) => !isBlankStaffRow(row) && row.department === missing);
+    return index < 0 ? null : { index, field: "department" };
+  }
+  return null;
+}
+
+/** The field a staff rule's plain-message 422 is about (as departmentProblemPath); null for any other message. */
+export function staffProblemPath(message: string, values: SettingsValues): SettingsPath | null {
+  const target = staffTarget(message, values);
+  return target ? `staff.${target.index}.${target.field}` : null;
 }
 
 /** aria-describedby from optional ids; undefined when there are none. */

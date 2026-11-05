@@ -25,6 +25,7 @@ import { RetentionSection } from "./RetentionSection";
 import {
   buildPayload,
   departmentProblemPath,
+  staffProblemPath,
   isNoticeProblem,
   makeSchema,
   resolveServerErrors,
@@ -107,6 +108,12 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
     const department = error instanceof ApiError && error.status === 422 ? departmentProblemPath(error.message, values) : null;
     if (department) {
       form.setError(department, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
+      return;
+    }
+    // And the staff rules (a name twice, a department that isn't there).
+    const person = error instanceof ApiError && error.status === 422 ? staffProblemPath(error.message, values) : null;
+    if (person) {
+      form.setError(person, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
       return;
     }
     // A clash on the wiring or the PBX address goes under that field (admins can meet the PBX one too); any other
