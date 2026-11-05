@@ -35,8 +35,10 @@ NG_AUDIOSOCKET=127.0.0.1:9092
 ; KEEVAH_END=hangup only for calls the AI ended on purpose (goodbye, a silent caller, the time limit).
 ; No answer (service down or restarted, or it lost the call) = the caller goes to a person.
 ; Calls that ended in other ways never reach these lines: when the caller hangs up the dialplan
-; stops by itself, a warm transfer moves the caller into the agent's bridge, and fallback / press-0
-; redirects move the call to [ai-transfer].
+; stops by itself, and cold transfers, fallback and press-0 redirect the call to [ai-transfer].
+; A warm transfer's caller would come back here when the colleague hangs up first (Asterisk restarts
+; a bridged channel in its dialplan): Bridge()'s x option hangs them up instead, and the telephony
+; service also sets KEEVAH_END=hangup on their channel first, for dialplans written before x.
 ; -------------------------------------------------------------------------------------------
 [from-acme]
 exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
@@ -76,7 +78,7 @@ exten => s,1,NoOp(Warm transfer: asking before putting ${AI_CALLER_CHANNEL} thro
  same => n,AGI(agi://127.0.0.1:4573/consult-result,${KEEVAH_CONSULT_ID})
  same => n,GotoIf($["${KEEVAH_CONSULT_RESULT}" = "accept"]?accept)
  same => n,Hangup()
- same => n(accept),Bridge(${AI_CALLER_CHANNEL})
+ same => n(accept),Bridge(${AI_CALLER_CHANNEL},x)
  same => n,Hangup()
 
 ; -------------------------------------------------------------------------------------------

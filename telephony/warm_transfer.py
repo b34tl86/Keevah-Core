@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 FALLBACK_CONTEXT = "ai-transfer"
 CONSULT_CONTEXT = "keevah-consult"
 COLD_VARIABLE = "AI_TRANSFER_COLD"
+# On the caller's channel: the dialplan after AudioSocket() hangs up instead of ringing the fallback (see
+# end_after_bridge). The same variable /ended sets for calls the AI ended on purpose.
+END_VARIABLE = "KEEVAH_END"
 # Values travel in an AMI "Variable: a=b,c=d" header, so commas and spaces are refused too.
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_./@:+\-]{1,128}$")
 _EXTENSION = re.compile(r"^[0-9]{1,15}$")
@@ -131,6 +134,23 @@ class AsteriskTransferer:
             log.exception("AMI cold transfer of %s to %s failed", channel, extension)
             return False
         log.info("Cold transferred %s to %s,%s", channel, FALLBACK_CONTEXT, extension)
+        return True
+
+    async def end_after_bridge(self, channel: str) -> bool:
+        """A warm transfer is about to Bridge() the caller to the colleague. When the colleague hangs up first, Asterisk
+        doesn't hang the caller up: it puts them back in their dialplan, after the AI's AudioSocket(), which would ring
+        the fallback extension. KEEVAH_END=hangup on the caller's own channel makes it hang up there instead, however
+        long the conversation, and whatever happens to this service meanwhile. True = set."""
+        if not channel or not _SAFE_TOKEN.match(channel):
+            log.error("Cannot mark %r to hang up after its transfer", channel)
+            return False
+        try:
+            async with self._ami() as ami:
+                await ami.action("Setvar", Channel=channel, Variable=END_VARIABLE, Value="hangup")
+        except (AmiError, OSError, TimeoutError):
+            log.exception("Could not mark %s to hang up after its transfer; if the colleague hangs up first, the "
+                          "caller will hear the fallback extension ring", channel)
+            return False
         return True
 
     def _close_later(self, ami: AmiClient) -> None:

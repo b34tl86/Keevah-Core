@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Reception settings → Call handling: "Staff can dial outside numbers through Keevah"** (off by default), with an optional **Outside line prefix** of up to 4 digits once it's on.
 - **Call details say who dialled out:** "Dialled Ahmed at Emaar (050 123 4567) for John Smith". The audit log has plain labels for dial-outs, PIN changes, wrong and locked PINs (never the digits) and contact changes.
 
+### Fixed
+
+- **A caller rang the fallback extension when the colleague they'd been put through to hung up first.** On a warm transfer Asterisk pulls the caller into the colleague's call. When the colleague ended it, Asterisk didn't hang up the caller: it restarted them in their own dialplan, after the AI's step. There Keevah didn't recognise the call as finished, so the fallback extension rang. Now the caller's line is marked to hang up the moment the colleague says yes, and the example dialplan's `Bridge()` hangs them up too (its `x` option). The mark works with the dialplan servers already have: nothing on Asterisk needs changing.
+
 ## [1.5.0] - 2026-11-05
 
 Keevah can now be updated from the dashboard: System health shows each new release, and installs it now or at a

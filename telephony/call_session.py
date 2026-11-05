@@ -85,11 +85,16 @@ class Transferer(Protocol):
         """Put the caller straight through to a department, with no check that anyone answers."""
         ...
 
+    async def end_after_bridge(self, channel: str) -> bool:
+        """Before a warm transfer's Bridge(): the caller is hung up when it ends, not sent to the fallback."""
+        ...
+
 
 class Consults(Protocol):
     """The service's consult registry (telephony/service.py), as a call uses it for warm transfers."""
 
-    def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict) -> ConsultContext: ...
+    def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict,
+                     caller_channel: str = "") -> ConsultContext: ...
 
     def close_consult(self, consult_id: str) -> None: ...
 
@@ -762,7 +767,7 @@ class CallSession:
         # What the colleague's leg needs, and nothing else: no AI notice, no persona, no knowledge base.
         settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
         consult = self.consults.open_consult(self.ctx.call_uuid, summary, ask_notes=send_notes == "ask",
-                                             settings=settings)
+                                             settings=settings, caller_channel=self.ctx.channel)
 
         def on_bridge(result: ConsultResult) -> None:
             # The dialplan is about to Bridge() the caller to the colleague, which closes our socket: record it first.

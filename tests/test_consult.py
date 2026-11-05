@@ -468,6 +468,7 @@ class FakeAsterisk:
         self.ring, self.answer, self.line = ring, answer, line
         self.service = self.caller_reader = self.colleague_writer = None
         self.consult_calls, self.results, self.redirects = [], [], []
+        self.marked = []  # caller channels marked to hang up when their bridge ends
         self.legs: list[asyncio.Task] = []
         self.colleague_gone = False
 
@@ -514,6 +515,10 @@ class FakeAsterisk:
         return True
 
     async def cold_transfer(self, channel, extension):
+        return True
+
+    async def end_after_bridge(self, channel):
+        self.marked.append(channel)
         return True
 
 
@@ -799,7 +804,7 @@ def test_example_dialplan_bridges_only_on_accept():
         f"n,AGI(agi://127.0.0.1:4573{CONSULT_RESULT_PATH},${{KEEVAH_CONSULT_ID}})",
         'n,GotoIf($["${KEEVAH_CONSULT_RESULT}" = "accept"]?accept)',
         "n,Hangup()",
-        "n(accept),Bridge(${AI_CALLER_CHANNEL})",
+        "n(accept),Bridge(${AI_CALLER_CHANNEL},x)",
         "n,Hangup()",
     ]
 
@@ -846,3 +851,50 @@ async def test_a_colleague_who_says_yes_then_hangs_up_returns_the_caller_at_once
     payload = await rig.hang_up()
     assert payload["transfer_attempts"] == attempt("declined")
     assert payload["transferred_to_extension"] is None and rig.service.consults == {}
+
+
+class MarkingAsterisk:
+    """Only what consult_result needs: marking the caller's channel before Bridge()."""
+
+    def __init__(self, ok=True, slow=False):
+        self.marked, self.ok, self.slow = [], ok, slow
+
+    async def end_after_bridge(self, channel):
+        if self.slow:
+            await asyncio.sleep(10)
+        self.marked.append(channel)
+        return self.ok
+
+
+async def test_a_yes_marks_the_caller_to_hang_up_when_the_colleague_does():
+    """The bug: the colleague hung up first, Asterisk restarted the caller in [from-…], and the fallback rang.
+    KEEVAH_END=hangup on the caller's channel, set before Bridge(), ends the call there instead."""
+    asterisk = MarkingAsterisk()
+    service = TelephonyService(None, None, asterisk, None, timing=T)
+    consult = service.open_consult("call-1", SUMMARY, ask_notes=False, settings=SETTINGS, caller_channel=CHANNEL)
+    consult.on_bridge = lambda result: None
+    consult.settle(ConsultResult(ACCEPTED))
+    assert await service.consult_result({"agi_arg_1": consult.consult_id}) == {"KEEVAH_CONSULT_RESULT": "accept"}
+    assert asterisk.marked == [CHANNEL]
+
+    declined = service.open_consult("call-1", SUMMARY, ask_notes=False, settings=SETTINGS, caller_channel=CHANNEL)
+    declined.on_bridge = lambda result: None
+    declined.settle(ConsultResult(DECLINED))
+    assert await service.consult_result({"agi_arg_1": declined.consult_id}) == {"KEEVAH_CONSULT_RESULT": "decline"}
+    assert asterisk.marked == [CHANNEL]  # a no puts nobody through, so nothing to mark
+
+
+@pytest.mark.parametrize("asterisk", [MarkingAsterisk(ok=False), MarkingAsterisk(slow=True)])
+async def test_the_caller_is_still_put_through_if_marking_fails(asterisk, monkeypatch):
+    monkeypatch.setattr("telephony.service.MARK_TIMEOUT_SECONDS", 0.05)
+    service = TelephonyService(None, None, asterisk, None, timing=T)
+    consult = service.open_consult("call-1", SUMMARY, ask_notes=False, settings=SETTINGS, caller_channel=CHANNEL)
+    consult.on_bridge = lambda result: None
+    consult.settle(ConsultResult(ACCEPTED))
+    assert await service.consult_result({"agi_arg_1": consult.consult_id}) == {"KEEVAH_CONSULT_RESULT": "accept"}
+
+
+async def test_a_warm_transfer_tells_the_consult_which_channel_is_the_callers():
+    consults = __import__("tests.test_call_session", fromlist=["FakeConsults"]).FakeConsults()
+    opened = consults.open_consult("call-1", SUMMARY, ask_notes=False, settings=SETTINGS, caller_channel=CHANNEL)
+    assert opened.caller_channel == CHANNEL
