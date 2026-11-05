@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-05
+
+Keevah can now be updated from the dashboard: System health shows each new release, and installs it now or at a
+chosen time, with a backup first and the old version put back if the install fails. Every setting can also be
+found by name from a search box in Settings, or with Ctrl+K.
+
 ### Added
 
 - **Search settings.** A search box at the top of the Settings menu, and **Ctrl+K** (**⌘K** on a Mac) from any page, find any setting by its name or what it's for ("ring", "opening hours", "SMTP", "2-step", "business hours"), showing where it lives, such as "Ring a person for · Reception settings › Call handling". Picking one opens the page, keeps the organisation a super admin has picked, and focuses the field with a two-second highlight (left out with reduced motion). Arrow keys, Enter and Esc work, and screen readers hear how many settings were found. People only find what they can open: admins don't see super-admin settings and viewers see only My account. Links to a field (`/settings/reception#call-ring_seconds`) now work too, even for a super admin who hasn't picked an organisation yet.
