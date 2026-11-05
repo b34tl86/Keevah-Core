@@ -1,0 +1,173 @@
+import { waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { ReactElement } from "react";
+import { AccountPage } from "@/features/account/AccountPage";
+import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
+import { AiModelsPage } from "@/features/platform/AiModelsPage";
+import { EmailServerPage } from "@/features/platform/EmailServerPage";
+import { SecurityPage } from "@/features/platform/SecurityPage";
+import { SettingsPage } from "@/features/settings/SettingsPage";
+import { SetupPage } from "@/features/setup/SetupPage";
+import { PlatformUsagePage } from "@/features/usage/PlatformUsagePage";
+import { server } from "@/test/msw";
+import { makeMe, makeTenant, renderPage } from "@/test/render";
+import type { Role } from "@/types/api";
+import { SETTINGS } from "./index";
+import { searchSettings } from "./search";
+
+const superMe = makeMe("super_admin");
+const tenant = makeTenant();
+
+/** Everything the pages below ask for, answered as their own tests answer it. */
+function mockApi() {
+  server.use(
+    http.get("/api/tenants", () => HttpResponse.json([tenant])),
+    http.get("/api/tenants/:id", () => HttpResponse.json(tenant)),
+    http.get("/api/board", () => HttpResponse.json({ generated_at: "2026-10-26T10:00:00", organisations: [] })),
+    http.get("/api/tenants/:id/ai-notice", () =>
+      HttpResponse.json({ enabled: true, text: "Hello.", is_default: true, audio_ready: true, problem: null }),
+    ),
+    http.get("/api/system/backups", () =>
+      HttpResponse.json({ configured: true, last: null, next_run_at: null, keep: 14, copies: 3 }),
+    ),
+    http.get("/api/tenants/:id/setup", () =>
+      HttpResponse.json({
+        items: [{ key: "hours", label: "Opening hours set", done: false, required: false, link: "/settings/reception#hours", detail: null },
+          { key: "pbx", label: "PBX connection tested", done: false, required: true, link: "/settings/reception#pbx", detail: null }],
+        required_done: 0,
+        required_total: 1,
+      }),
+    ),
+    http.get("/api/tenants/:id/test-calls", () => HttpResponse.json([])),
+    http.get("/api/knowledge", () =>
+      HttpResponse.json({
+        summary: { documents: 0, pages: 0, links: 0, notes: 0, last_change_at: null },
+        sources: [],
+        notes: [],
+        questions: [],
+        has_knowledge: false,
+      }),
+    ),
+    http.get("/api/system/email-settings", () =>
+      HttpResponse.json({
+        smtp_host: "smtp.example.com",
+        smtp_port: 587,
+        smtp_username: "mailer",
+        smtp_from_email: "no-reply@example.com",
+        smtp_use_tls: true,
+        has_smtp_password: true,
+      }),
+    ),
+    http.get("/api/system/gemini-key", () => HttpResponse.json({ configured: true, source: "dashboard", last4: "abcd" })),
+    http.get("/api/system/ai-models", () =>
+      HttpResponse.json({ live_model: "gemini-3.8-live", summary_model: "gemini-3.5-flash", summary_fallback_model: null }),
+    ),
+    http.get("/api/system/usage", () =>
+      HttpResponse.json({ month: "2026-10", currency: "USD", rate: null, rows: [], totals: { calls: 0, minutes: 0, estimated_cost: null } }),
+    ),
+    http.get("/api/system/ai-cost-rates", () =>
+      HttpResponse.json({ currency: "USD", periods: [{ from_month: "2026-01", per_minute: 0.01, per_call: 0 }] }),
+    ),
+    http.get("/api/system/security-policy", () =>
+      HttpResponse.json({
+        lockout_threshold: 10,
+        lockout_minutes: 15,
+        password_min_length: 12,
+        password_require_mix: true,
+        access_minutes: 15,
+        session_days: 7,
+        require_two_step_for_admins: false,
+      }),
+    ),
+    http.get("/auth/sessions", () => HttpResponse.json([])),
+    http.get("/auth/two-step", () =>
+      HttpResponse.json({ enabled: false, enrolled_at: null, recovery_codes_remaining: 0, required: false }),
+    ),
+    http.get("/auth/activity", () => HttpResponse.json([])),
+  );
+}
+
+// Each page as a super admin sees it, so every entry (theirs is the widest set) can be checked.
+const PAGES: Array<[path: string, element: ReactElement, address: string]> = [
+  ["/settings/setup", <SetupPage />, "/settings/setup?tenant_id=7"],
+  ["/settings/reception", <SettingsPage />, "/settings/reception?tenant_id=7"],
+  ["/settings/knowledge", <KnowledgePage />, "/settings/knowledge?tenant_id=7"],
+  ["/settings/email", <EmailServerPage />, "/settings/email"],
+  ["/settings/ai-models", <AiModelsPage />, "/settings/ai-models"],
+  ["/settings/platform-usage", <PlatformUsagePage />, "/settings/platform-usage"],
+  ["/settings/security", <SecurityPage />, "/settings/security"],
+  ["/account", <AccountPage />, "/account"],
+];
+
+describe("the list of settings", () => {
+  it.each(PAGES)("every target on %s is on the page", async (path, element, address) => {
+    mockApi();
+    renderPage(element, { path: address, me: superMe });
+    const targets = SETTINGS.filter((s) => s.path === path && s.id);
+    expect(targets.length).toBeGreaterThan(0);
+    await waitFor(
+      () => expect(targets.filter((s) => !document.getElementById(s.id!)).map((s) => `${s.label} (#${s.id})`)).toEqual([]),
+      { timeout: 4000 },
+    );
+  });
+
+  it("only has targets on the pages above, or whole pages", () => {
+    const checked = new Set(PAGES.map(([path]) => path));
+    const unchecked = SETTINGS.filter((s) => s.id && !checked.has(s.path));
+    expect(unchecked).toEqual([]);
+  });
+
+  it("has every page of the Settings menu", () => {
+    const pages = new Set(SETTINGS.map((s) => s.path));
+    for (const path of [
+      "/settings/setup", "/settings/reception", "/settings/knowledge", "/settings/users", "/settings/usage",
+      "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/platform-usage",
+      "/settings/security", "/account",
+    ]) {
+      expect(pages).toContain(path);
+    }
+  });
+
+  it("has every Reception settings section", async () => {
+    const { SECTIONS } = await import("@/features/settings/settings-form");
+    const ids = new Set(SETTINGS.filter((s) => s.path === "/settings/reception").map((s) => s.id));
+    for (const section of SECTIONS) expect(ids).toContain(section.id);
+  });
+});
+
+describe("the words people use", () => {
+  const first = (query: string, role: Role) => searchSettings(SETTINGS, query, role)[0];
+
+  it.each([
+    ["voice", "admin", "Receptionist voice"],
+    ["ring", "admin", "Ring a person for"],
+    ["opening hours", "admin", "Opening hours"],
+    ["transcript", "admin", "Include the transcript in summary emails"],
+    ["SMTP", "super_admin", "SMTP host / server"],
+    ["2-step", "admin", "Two-step sign-in"],
+    ["password rules", "super_admin", "Passwords"],
+    ["fallback", "admin", "Fallback extension"],
+    ["staff", "admin", "Staff"],
+    ["retention", "admin", "Data retention"],
+    ["timezone", "admin", "Time zone"],
+    ["email server", "super_admin", "Email server"],
+    ["business hours", "admin", "Opening hours"],
+    ["transfer", "admin", "Warm or cold transfer"],
+    ["smtp password", "super_admin", "SMTP password"],
+  ] as const)("%s finds what it should for a %s", (query, role, label) => {
+    expect(first(query, role)?.label).toBe(label);
+  });
+
+  it.each(["subdomain", "trunk", "SIP", "SMTP", "AI models", "danger", "organisation name"])(
+    "an admin gets nothing for %s",
+    (query) => {
+      expect(searchSettings(SETTINGS, query, "admin")).toEqual([]);
+    },
+  );
+
+  it.each(["a", "s", "p", "e", "two"])("a viewer typing %s gets only My account", (query) => {
+    const results = searchSettings(SETTINGS, query, "viewer");
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.every((s) => s.path === "/account")).toBe(true);
+  });
+});

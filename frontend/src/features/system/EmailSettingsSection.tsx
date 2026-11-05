@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MailCheckIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -82,7 +82,8 @@ export function EmailSettingsSection() {
 }
 
 function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
-  const id = useId();
+  // Fixed ids (the form is on one page, once) so the settings search can open a field.
+  const id = "smtp";
   const me = useUser();
   const queryClient = useQueryClient();
   const [formError, setFormError] = useState<string | null>(null);
@@ -218,6 +219,7 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
             <Field className="sm:col-span-3">
               <label className="flex items-center gap-2 cursor-pointer select-none">
                 <Checkbox
+                  id={`${id}-tls`}
                   checked={useTls}
                   onCheckedChange={(checked) => form.setValue("smtp_use_tls", !!checked, { shouldDirty: true })}
                 />
