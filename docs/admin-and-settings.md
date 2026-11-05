@@ -191,6 +191,7 @@ Settings → **Contacts** (admins and super admins). The outside numbers staff c
 | Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
 | Departments: Transfer, Notes email, Send notes (audited) | any org | own org | |
 | Staff list (audited as edited, never the names) | any org | own org | |
+| Dialling out: the switch, outside-line prefix, staff dial-out PINs and Contacts (audited; PINs never shown) | any org | own org (Owners and Admins) | |
 | Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |
