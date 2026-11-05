@@ -55,7 +55,7 @@ Everything else below follows from those choices and from how Keevah already wor
 
   The README says the PBX must allow the AI receptionist's extension to call outside, through its outbound routes.
 - **Staff PINs** are kept apart from the staff list, in `staff_pins` (tenant_id, staff name, bcrypt hash, failure count, locked_until), so they are never sent to the telephony service.
-  - A person's PIN follows them when they're renamed in the form; removing the person removes it.
+  - Renaming or removing a person removes their PIN, so a renamed person sets a new one. The PIN dialog says so.
   - `TenantOut` reports, per person, only whether they have a PIN.
 - **`contacts` table:** id, tenant_id, name (1–80 characters, plain letters as for staff, plus digits and `& , ( )`), number (E.164 `+9715…`), created_at, created_by (the staff name or the admin), last_dialled_at, last_dialled_by, times_dialled. Names are unique per organisation, ignoring case; numbers are unique too.
 
@@ -96,7 +96,7 @@ Everything else below follows from those choices and from how Keevah already wor
 ## Edge cases
 
 - **A shared extension:** the receptionist asks which person it is. The PIN then decides; it's checked for the person they name.
-- **A staff member renamed or removed in Reception settings:** their PIN moves with the rename, or is deleted.
+- **A staff member renamed or removed in Reception settings:** their PIN is deleted; they set a new one.
 - **A contact that's deleted mid-call:** the number is still dialled, and re-added only if the PIN is right.
 - **An organisation with dial-out off:** staff are still greeted by name, but no `dial_out` tool is offered. Asked to dial out, the receptionist says it isn't switched on.
 - **A number that's already a contact, given with a new name:** the contact keeps its name. Renaming is for admins.
