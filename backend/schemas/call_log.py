@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer
 
 from backend.models import Disposition, Speaker
 from backend.schemas.common import STRICT_INPUT, Extension, JsonDatetime, ShortText
@@ -27,6 +27,18 @@ class TransferAttempt(BaseModel):
     style: Literal["cold", "warm"]
     outcome: Literal["put_through", "accepted", "declined", "no_answer"]
     notes_due: bool = False
+    # Staff dialling out: the outside number (E.164) and the contact it's saved as. Never "put through to staff".
+    dialled: Annotated[str, StringConstraints(pattern=r"^\+971[0-9]{8,9}$")] | None = None
+    contact: Annotated[str, StringConstraints(max_length=80)] | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_empty_dial_out(self, handler):
+        """A transfer to a department or person is stored as before: the dial-out keys only when there is one."""
+        data = handler(self)
+        for key in ("dialled", "contact"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class CallLogIngest(BaseModel):

@@ -62,8 +62,8 @@ def prune(db: Session, tenant: Tenant) -> list[str]:
 
 
 def verify(db: Session, tenant_id: int, name: str, pin: str, now: datetime) -> str:
-    """"ok", "no_pin", "locked" or "wrong_pin". A wrong PIN counts towards the lock; "locked" is returned for the
-    try that locks it too. The caller commits."""
+    """"ok", "no_pin", "wrong_pin", "locked" (already), or "locked_now" (this wrong try locked it, so it can be
+    audited once). The caller commits."""
     row = db.scalar(select(StaffPin).where(StaffPin.tenant_id == tenant_id, StaffPin.name == name))
     if row is None:
         return "no_pin"
@@ -78,5 +78,5 @@ def verify(db: Session, tenant_id: int, name: str, pin: str, now: datetime) -> s
     if row.failures >= FAILURES_TO_LOCK:
         row.locked_until = now + LOCKED_FOR
         row.failures, row.window_started_at = 0, None
-        return "locked"
+        return "locked_now"
     return "wrong_pin"

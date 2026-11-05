@@ -21,6 +21,12 @@ class StaffPerson(BaseModel):
     department: str | None = None
 
 
+class ContactEntry(BaseModel):
+    """One saved outside number staff may dial by name; sent only when the organisation allows dialling out."""
+    name: str
+    number: str  # E.164
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -34,6 +40,11 @@ class TelephonyConfig(BaseModel):
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentTransfer] = {}
     staff_directory: list[StaffPerson] = []
+    # Staff dialling out: the switch, the PBX's outside-line prefix, and the contacts they may ask for by name
+    # (sent only when dialling out is on).
+    dial_out_enabled: bool = False
+    outside_line_prefix: str = ""
+    contacts: list[ContactEntry] = []
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15
@@ -89,3 +100,26 @@ class TestCallClaimOut(BaseModel):
 
     ok: bool
     reason: str | None = None
+
+
+class DialOutRequest(BaseModel):
+    """A recognised member of staff asked Keevah to dial an outside number and keyed in their PIN."""
+    model_config = STRICT_INPUT
+
+    tenant_id: int
+    call_uuid: Annotated[str, StringConstraints(max_length=64)]
+    staff: Annotated[str, StringConstraints(min_length=1, max_length=50)]
+    pin: Annotated[str, StringConstraints(max_length=8)] = Field(repr=False)
+    number: Annotated[str, StringConstraints(max_length=40)]
+    # The name they gave a new number ("Ahmed at Emaar"); none for a saved contact or a number they didn't name.
+    name: Annotated[str, StringConstraints(max_length=80)] | None = None
+
+
+class DialOutResult(BaseModel):
+    ok: bool
+    # Why not: dialling out is off, the number isn't a UAE mobile or landline, no PIN is set for them, it's locked
+    # (five wrong in an hour), or this one was wrong.
+    reason: Literal["off", "bad_number", "no_pin", "locked", "wrong_pin"] | None = None
+    dial: str | None = None  # what the PBX dials: the outside-line prefix, then the national number
+    number: str | None = None  # E.164
+    contact: str | None = None  # the contact it's saved as

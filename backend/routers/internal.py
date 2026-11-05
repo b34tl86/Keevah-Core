@@ -21,12 +21,16 @@ from backend.middleware.rate_limit import limiter
 from backend.models import Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import (
+    DialOutRequest,
+    DialOutResult,
     LiveCallUpdate,
     TelephonyConfig,
     TestCallClaim,
     TestCallClaimOut,
 )
-from backend.services import ai_models, ai_notice, gemini_key, test_calls
+from backend.database import utcnow
+from backend.services import ai_models, ai_notice, audit_service, contacts, gemini_key, staff_pins, test_calls
+from backend.services.phone_numbers import dial_string, uae_number
 from backend.services.call_service import ingest_call
 from backend.services.email_service import (
     send_call_summary_job,
@@ -84,6 +88,9 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
             for name, option in (tenant.department_options or {}).items()
             if name in (tenant.department_extensions or {})},
         staff_directory=tenant.staff_directory or [],
+        dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
+        contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id)]
+        if tenant.dial_out_enabled else [],
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
@@ -168,3 +175,36 @@ def claim_test_call(body: TestCallClaim, request: Request, db: Session = Depends
         test_calls.unconfirmed(db, body.token, body.call_uuid)
         result = test_calls.ClaimResult(False, test_calls.UNCONFIRMED)
     return TestCallClaimOut(ok=result.ok, reason=result.reason)
+
+
+@router.post("/dial-out", response_model=DialOutResult)
+@limiter.exempt
+def dial_out(body: DialOutRequest, request: Request, db: Session = Depends(get_db)):
+    """A recognised member of staff keyed in their PIN to dial an outside number. Checked here, not by the telephony
+    service, which never holds a PIN's hash. On a right PIN the number is saved to the contact list (or counted on its
+    contact) and the dial-out audited; the telephony service then puts the caller through to `dial`."""
+    tenant = _active_tenant(db, body.tenant_id)
+    if not tenant.dial_out_enabled:
+        return DialOutResult(ok=False, reason="off")
+    number = uae_number(body.number)
+    if number is None:
+        return DialOutResult(ok=False, reason="bad_number")
+    if body.staff not in staff_pins.staff_names(tenant):
+        return DialOutResult(ok=False, reason="no_pin")
+    outcome = staff_pins.verify(db, tenant.id, body.staff, body.pin, utcnow())
+    if outcome != "ok":
+        if outcome in ("wrong_pin", "locked_now"):
+            audit_service.record(db, "staff.pin_failed", tenant_id=tenant.id, outcome="failure",
+                                 details={"person": body.staff, "call_uuid": body.call_uuid})
+        if outcome == "locked_now":
+            audit_service.record(db, "staff.pin_locked", tenant_id=tenant.id, outcome="failure",
+                                 details={"person": body.staff})
+        db.commit()
+        return DialOutResult(ok=False, reason="locked" if outcome == "locked_now" else outcome)
+    contact = contacts.record_dialled(db, tenant.id, number, body.name, body.staff, utcnow())
+    audit_service.record(db, "call.dialled_out", tenant_id=tenant.id,
+                         details={"person": body.staff, "number": number, "contact": contact,
+                                  "call_uuid": body.call_uuid})
+    db.commit()
+    return DialOutResult(ok=True, dial=dial_string(number, tenant.outside_line_prefix or ""), number=number,
+                         contact=contact)
