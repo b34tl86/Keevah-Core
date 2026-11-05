@@ -47,6 +47,7 @@ function makeStats(overrides: Partial<Stats> = {}): Stats {
     by_weekday_hour: [],
     intents: {},
     departments: {},
+    people: {},
     ...overrides,
   };
 }

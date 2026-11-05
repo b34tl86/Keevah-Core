@@ -67,6 +67,7 @@ function makeData(rows: BoardRow[] = [row()], overrides: Partial<DashboardData> 
       by_weekday_hour: [],
       intents: {},
       departments: {},
+      people: {},
     },
     board: rows,
     live_calls: 0,
