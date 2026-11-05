@@ -255,6 +255,7 @@ Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is
 
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
 2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
+   To let staff dial outside numbers through Keevah, turn it on under **Call handling** (with an outside line prefix if your phone system needs one), and give each person who may dial out a **Dial-out PIN** under **Staff**. The numbers they dial are kept in **Settings → Contacts**.
 3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
