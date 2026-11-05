@@ -29,14 +29,18 @@ const wordsOf = (text: string | undefined) => (text ? normalise(text).split(/[^\
 
 const everyStarts = (typed: string[], words: string[]) => typed.every((t) => words.some((w) => w.startsWith(t)));
 
-/** 0 = the label starts with it, 1 = words of the label, 2 = with the section or page, 3 = with a synonym. */
+/**
+ * 0 = the label is it, 1 = the label starts with it, 2 = words of the label, 3 = with the section or page, 4 = with a
+ * synonym. "Staff" is the Staff section before "Staff can dial outside numbers…", though that one comes first.
+ */
 function rank(setting: Setting, typed: string[]): number | null {
   const label = wordsOf(setting.label);
-  if (label.join(" ").startsWith(typed.join(" "))) return 0;
-  if (everyStarts(typed, label)) return 1;
+  if (label.join(" ") === typed.join(" ")) return 0;
+  if (label.join(" ").startsWith(typed.join(" "))) return 1;
+  if (everyStarts(typed, label)) return 2;
   const place = [...label, ...wordsOf(setting.section), ...wordsOf(setting.page)];
-  if (everyStarts(typed, place)) return 2;
-  if (everyStarts(typed, [...place, ...(setting.words ?? []).flatMap(wordsOf)])) return 3;
+  if (everyStarts(typed, place)) return 3;
+  if (everyStarts(typed, [...place, ...(setting.words ?? []).flatMap(wordsOf)])) return 4;
   return null;
 }
 
