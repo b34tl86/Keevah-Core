@@ -30,7 +30,7 @@ from backend.routers import (
     users,
     voices,
 )
-from backend.services import ai_notice, asterisk_config, call_tally, membership_backfill
+from backend.services import ai_notice, asterisk_config, call_tally, membership_backfill, updates
 from backend.services import alerts as alert_service
 from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import runner as backups
@@ -56,6 +56,8 @@ async def lifespan(_app: FastAPI):
     for job in backups.jobs(SessionLocal):
         scheduler.add(job)
     for job in test_call_jobs(SessionLocal):
+        scheduler.add(job)
+    for job in updates.jobs(SessionLocal):  # only where the installer set the updater up
         scheduler.add(job)
     for job in ai_notice.jobs(SessionLocal):  # every active organisation's notice recorded at start-up, then hourly
         scheduler.add(job)
