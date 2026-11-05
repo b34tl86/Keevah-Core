@@ -1,0 +1,229 @@
+import { act, screen, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { server } from "@/test/msw";
+import { makeMe, renderPage } from "@/test/render";
+import type { UpdatesView } from "./api";
+import { localInputToUtc } from "./updates";
+import { UpdatesSection } from "./UpdatesSection";
+
+const superMe = makeMe("super_admin", { tenant_id: null, tenant_name: null });
+
+const UP_TO_DATE: UpdatesView = {
+  available: true,
+  installed: "1.4.0",
+  check: { at: "2026-11-05T08:00:00", ok: true, error: null, last_ok_at: "2026-11-05T08:00:00" },
+  latest: null,
+  notes: [],
+  scheduled: null,
+  preparing: null,
+  run: null,
+  log: [],
+  live_calls: 0,
+  backups: true,
+};
+
+const AVAILABLE: UpdatesView = {
+  ...UP_TO_DATE,
+  latest: "1.5.0",
+  notes: [{ version: "1.5.0", date: "2026-11-20", body: "Updates from the dashboard.\n\n### Added\n\n- **An Updates section** on `System health`.\n  It checks daily." }],
+  live_calls: 2,
+  backups: false,
+};
+
+const RUNNING: UpdatesView = {
+  ...AVAILABLE,
+  run: { id: "r1", from: "1.4.0", to: "1.5.0", step: "installing", outcome: null, detail: null, started_at: "2026-11-05T12:00:00", finished_at: null },
+  log: ["12:00:01 Getting the releases from GitHub", "12:00:05 Installing v1.5.0"],
+};
+
+function mockUpdates(view: () => UpdatesView | Response, post?: (body: unknown) => Response) {
+  const posts: unknown[] = [];
+  const deletes: number[] = [];
+  server.use(
+    http.get("/api/system/updates", () => {
+      const answer = view();
+      return answer instanceof Response ? answer : HttpResponse.json(answer);
+    }),
+    http.post("/api/system/updates/check", () => HttpResponse.json(AVAILABLE)),
+    http.post("/api/system/updates", async ({ request }) => {
+      const body = await request.json();
+      posts.push(body);
+      return post ? post(body) : HttpResponse.json(RUNNING, { status: 202 });
+    }),
+    http.delete("/api/system/updates/scheduled", () => {
+      deletes.push(1);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return { posts, deletes };
+}
+
+const render = () => renderPage(<UpdatesSection />, { path: "/system", me: superMe });
+const section = () => screen.findByRole("region", { name: "Updates" });
+
+afterEach(() => vi.useRealTimers());
+
+describe("UpdatesSection", () => {
+  it("says an installation without the installer's updater is updated by hand", async () => {
+    mockUpdates(() => ({ ...UP_TO_DATE, available: false }));
+    render();
+    expect(await within(await section()).findByText(/This installation is updated by hand/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+  });
+
+  it("says when Keevah is up to date, and Check now finds a release", async () => {
+    mockUpdates(() => UP_TO_DATE);
+    const { user } = render();
+    const region = await section();
+    expect(await within(region).findByText("Keevah is up to date")).toBeInTheDocument();
+    expect(within(region).getByText(/^Last checked /)).toBeInTheDocument();
+
+    await user.click(within(region).getByRole("button", { name: "Check now" }));
+    expect(await within(region).findByRole("button", { name: "Update now" })).toBeInTheDocument();
+    expect(within(region).getByText("New")).toBeInTheDocument();
+  });
+
+  it("shows what's new in the release, from its changelog", async () => {
+    mockUpdates(() => AVAILABLE);
+    render();
+    const notes = await within(await section()).findByRole("article", { name: "Keevah 1.5.0" });
+    expect(notes).toHaveTextContent("2026-11-20");
+    expect(within(notes).getByText("An Updates section").tagName).toBe("STRONG");
+    expect(within(notes).getByText("System health").tagName).toBe("CODE");
+    expect(within(notes).getByRole("listitem")).toHaveTextContent("An Updates section on System health. It checks daily.");
+  });
+
+  it("Update now warns about live calls and backups, and needs the password", async () => {
+    let first = true;
+    const { posts } = mockUpdates(
+      () => AVAILABLE,
+      () => {
+        if (first) {
+          first = false;
+          return HttpResponse.json(
+            { detail: [{ loc: ["body", "current_password"], msg: "That password isn't right.", type: "value_error" }] },
+            { status: 400 },
+          );
+        }
+        return HttpResponse.json(RUNNING, { status: 202 });
+      },
+    );
+    const { user } = render();
+    await user.click(await within(await section()).findByRole("button", { name: "Update now" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Update to Keevah 1.5.0 now?" });
+    expect(dialog).toHaveTextContent("2 calls are in progress. They get 20 seconds to finish, then go to the fallback extension.");
+    expect(dialog).toHaveTextContent("Backups aren't set up, so no backup is taken first.");
+    expect(dialog).toHaveTextContent("If the install fails, the version you have now is put back.");
+
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    expect(await within(dialog).findByText("Enter your password.")).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+
+    const password = within(dialog).getByLabelText("Current password");
+    await user.type(password, "wrong");
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    expect(await within(dialog).findByText("That password isn't right.")).toBeInTheDocument();
+    expect(password).toHaveAttribute("aria-invalid", "true");
+
+    await user.clear(password);
+    await user.type(password, "right one");
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    expect(await screen.findByText(/Updating to Keevah 1.5.0. The dashboard is unavailable/)).toBeInTheDocument();
+    expect(posts).toEqual([{ current_password: "wrong" }, { current_password: "right one" }]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("schedules for a time in this browser's zone, sent as UTC, and cancels it", async () => {
+    let view: UpdatesView = AVAILABLE;
+    const { posts, deletes } = mockUpdates(
+      () => view,
+      (body) => {
+        const at = (body as { at: string }).at;
+        view = { ...AVAILABLE, scheduled: { at: at.replace("Z", "").replace(/\.\d+$/, ""), version: "1.5.0", by: "Sam Super" } };
+        return HttpResponse.json(view, { status: 202 });
+      },
+    );
+    const { user } = render();
+    await user.click(await within(await section()).findByRole("button", { name: "Schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "Schedule the update to Keevah 1.5.0" });
+    expect(dialog).toHaveTextContent("Calls in progress at that time get 20 seconds to finish");
+
+    const when = within(dialog).getByLabelText("When");
+    expect((when as HTMLInputElement).value).toMatch(/T02:00$/); // tomorrow at 02:00 to start with
+    await user.clear(when);
+    await user.type(when, "2026-11-07T03:30");
+    await user.type(within(dialog).getByLabelText("Current password"), "pw");
+    await user.click(within(dialog).getByRole("button", { name: "Schedule update" }));
+
+    const region = await section();
+    expect(await within(region).findByText(/will be installed on/)).toBeInTheDocument();
+    expect(region).toHaveTextContent("scheduled by Sam Super");
+    expect(posts).toEqual([{ current_password: "pw", at: new Date("2026-11-07T03:30").toISOString() }]);
+
+    view = AVAILABLE;
+    await user.click(within(region).getByRole("button", { name: "Cancel update" }));
+    expect(await within(region).findByRole("button", { name: "Update now" })).toBeInTheDocument();
+    expect(deletes).toHaveLength(1);
+  });
+
+  it("follows a running update through the restart to its result", async () => {
+    let answer: () => UpdatesView | Response = () => RUNNING;
+    mockUpdates(() => answer());
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render();
+    const region = await section();
+    expect(await within(region).findByRole("status")).toHaveTextContent("Updating to Keevah 1.5.0.");
+    const steps = within(region).getByRole("list", { name: "Update steps" });
+    expect(within(steps).getByText(/Installing and restarting/)).toHaveAttribute("aria-current", "step");
+    expect(within(steps).queryByText(/Backing up/)).not.toBeInTheDocument(); // backups aren't set up
+    expect(within(region).getByText("The update's log")).toBeInTheDocument();
+
+    answer = () => new HttpResponse(null, { status: 502 }); // Keevah is restarting
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(await within(region).findByText("Keevah is restarting. This page carries on once it's back.")).toBeInTheDocument();
+
+    answer = () => ({
+      ...RUNNING,
+      installed: "1.5.0",
+      latest: null,
+      run: { ...RUNNING.run!, step: "done", outcome: "succeeded", detail: "Updated to 1.5.0.", finished_at: "2026-11-05T12:03:00" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(await within(region).findByText(/Updated from Keevah 1.4.0 to 1.5.0 on/)).toBeInTheDocument();
+    expect(within(region).getByText("Keevah is up to date")).toBeInTheDocument();
+  });
+
+  it("says plainly when an update failed and the old version was put back", async () => {
+    mockUpdates(() => ({
+      ...AVAILABLE,
+      log: RUNNING.log,
+      run: { ...RUNNING.run!, step: "done", outcome: "rolled_back", detail: "The installer failed, so Keevah 1.4.0 was put back. See the log.", finished_at: "2026-11-05T12:05:00" },
+    }));
+    render();
+    const alert = await within(await section()).findByRole("alert");
+    expect(alert).toHaveTextContent("The update to Keevah 1.5.0 failed, so Keevah 1.4.0 was put back");
+    expect(within(alert).getByText("The update's log")).toBeInTheDocument();
+  });
+
+  it("says when the update stopped before it started, and why", async () => {
+    mockUpdates(() => ({ ...AVAILABLE, preparing: { version: "1.5.0", step: "stopped", error: "The backup failed, so nothing was changed: disk full", at: "2026-11-05T12:00:00" } }));
+    render();
+    const alert = await within(await section()).findByRole("alert");
+    expect(alert).toHaveTextContent("The update to Keevah 1.5.0 didn't start");
+    expect(alert).toHaveTextContent("The backup failed, so nothing was changed: disk full");
+  });
+});
+
+describe("localInputToUtc", () => {
+  it("reads a datetime-local value in this browser's zone", () => {
+    expect(localInputToUtc("2026-11-07T03:30")).toBe(new Date(2026, 10, 7, 3, 30).toISOString());
+    expect(localInputToUtc("")).toBeNull();
+    expect(localInputToUtc("tomorrow")).toBeNull();
+  });
+});
