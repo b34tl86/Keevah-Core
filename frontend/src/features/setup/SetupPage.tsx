@@ -3,7 +3,7 @@
 // organisation; a super admin picks one with ?tenant_id=. Viewers never reach this page (router + API).
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRightIcon } from "lucide-react";
-import { Link, Navigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { PageHeader, useDocumentTitle } from "@/components/common/PageHeader";
@@ -12,7 +12,6 @@ import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
-import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
@@ -25,6 +24,7 @@ const PAGE_TITLE = "Setup";
 export function SetupPage() {
   const user = useUser();
   const [params] = useSearchParams();
+  const { hash } = useLocation();
   const isSuper = isSuperRole(user.role);
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
   // A super admin who hasn't chosen yet starts on the first organisation, as Reception settings does.
@@ -35,14 +35,12 @@ export function SetupPage() {
   const tenant = useQuery({ ...tenantQuery(tenantId ?? 0), enabled: tenantId !== null, staleTime: 60_000 });
   const ready = Boolean(setup.data) && !tenant.isPending;
   useDocumentTitle(PAGE_TITLE);
-  // "/settings/setup#test-call" (the checklist's own link) opens at the card.
-  useScrollToHash(ready);
 
   if (isSuper && tenantId === null) {
     if (!choosing) return <Navigate to="/settings/organisations" replace />;
     if (tenants.data) {
       const first = tenants.data[0];
-      return <Navigate to={first ? `/settings/setup?tenant_id=${first.id}` : "/settings/organisations"} replace />;
+      return <Navigate to={first ? `/settings/setup?tenant_id=${first.id}${hash}` : "/settings/organisations"} replace />;
     }
     if (tenants.isError) {
       return <ErrorState error={tenants.error} title="Couldn't load organisations" onRetry={() => void tenants.refetch()} />;

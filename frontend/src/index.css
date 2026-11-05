@@ -283,6 +283,26 @@
   }
 }
 
+/* A setting opened from the search: a ring and a faint tint round its field for two seconds, so the eye finds it.
+   Never added under reduced motion (use-scroll-to-hash.ts). */
+@keyframes search-hit {
+  0%,
+  75% {
+    outline-color: var(--ring);
+    background-color: color-mix(in oklab, var(--wayfinding) 14%, transparent);
+  }
+  to {
+    outline-color: transparent;
+    background-color: transparent;
+  }
+}
+[data-search-hit] {
+  outline: 2px solid transparent;
+  outline-offset: 6px;
+  border-radius: 0.375rem;
+  animation: search-hit 2s ease-out forwards;
+}
+
 /* The board's one motion: a changed value rolls into place from above. Exponential ease-out, short. */
 @keyframes board-roll {
   from {

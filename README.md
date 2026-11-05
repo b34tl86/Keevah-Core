@@ -252,6 +252,8 @@ Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is
 3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
+To find a setting without knowing where it lives, use **Search settings** at the top of the Settings menu, or press **Ctrl+K** (**⌘K** on a Mac) on any page. Type its name or what it's for ("ring", "opening hours", "SMTP", "2-step", "business hours"); picking a result opens the page with that field focused and highlighted for a moment. People only find what they can open: admins don't see super-admin settings, and viewers see only My account.
+
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
 
 ### Working on the dashboard
