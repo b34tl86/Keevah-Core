@@ -64,10 +64,15 @@ def test_removing_a_department_leaves_its_people_without_one(admin_client, tenan
     assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == [{**JOHN, "department": None}]
 
 
-def test_201_people_are_refused(admin_client, tenant):
-    resp = save(admin_client, tenant, [{"name": f"Person {chr(65 + i % 26)}", "extension": "1", "department": None}
-                                       for i in range(201)])
-    assert resp.status_code == 422
+def _people(count):
+    """`count` different valid people (two-letter names), so the duplicate check can't be what refuses them."""
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    return [{"name": letters[i // 26] + letters[i % 26], "extension": "1", "department": None} for i in range(count)]
+
+
+def test_201_people_are_refused_but_200_are_saved(admin_client, tenant):
+    assert save(admin_client, tenant, _people(201)).status_code == 422
+    assert save(admin_client, tenant, _people(200)).status_code == 200
 
 
 def test_the_audit_never_names_anyone(admin_client, db, tenant):
@@ -80,8 +85,9 @@ def test_the_audit_never_names_anyone(admin_client, db, tenant):
 
 
 def test_staff_is_edited_by_those_who_edit_departments(manager_client, tenant):
-    # Managers' caps are not enforced per field in the router, so the staff list must behave as department_extensions.
+    # A Manager is refused outright (only organisation admins may update the organisation), departments and staff alike.
     departments = manager_client.put(f"/api/tenants/{tenant.id}", json={"department_extensions": {"billing": "1001"}},
                                      headers=H)
-    staff = save(manager_client, tenant, [JOHN])
-    assert staff.status_code == departments.status_code
+    people = save(manager_client, tenant, [JOHN])
+    assert departments.status_code == 403
+    assert people.status_code == 403
