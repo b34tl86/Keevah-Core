@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Contacts** (admins and super admins): the outside numbers staff can ask Keevah to dial by name. It lists each contact's name, UAE number, when it was last dialled and by whom, and how many times, with a search by name or number. Admins add, edit and delete contacts (Delete asks first); the server's reasons, such as a number already saved under another name, show under the field. Search settings finds it as "Contacts".
+- **Dial-out PIN for each saved person** in Reception settings → Staff. It shows "PIN set" or "No PIN" and opens a dialog to set, change or remove it, at once and apart from the page's Save. The PIN is typed into a masked number field and never shown again. Someone not saved yet shows "Save first", and renaming someone removes their PIN.
+- **Reception settings → Call handling: "Staff can dial outside numbers through Keevah"** (off by default), with an optional **Outside line prefix** of up to 4 digits once it's on.
+- **Call details say who dialled out:** "Dialled Ahmed at Emaar (050 123 4567) for John Smith". The audit log has plain labels for dial-outs, PIN changes, wrong and locked PINs (never the digits) and contact changes.
+
 ## [1.5.0] - 2026-11-05
 
 Keevah can now be updated from the dashboard: System health shows each new release, and installs it now or at a
