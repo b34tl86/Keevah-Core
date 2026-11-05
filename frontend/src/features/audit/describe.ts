@@ -1,6 +1,7 @@
 // Plain-language wording for audit events. Unknown actions fall back to a readable form of their
 // name, so events added later (for example organisation changes) still display sensibly.
 import { formatDateTimeWithZone, humanize } from "@/lib/format";
+import { formatUaeNational } from "@/lib/phone";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 
@@ -82,6 +83,14 @@ const LABELS: Record<string, string> = {
   "system.update_missed": "A scheduled update was missed",
   "system.update_refused": "Update refused: wrong password",
   "alert.test_sent": "Sent a test alert",
+  "call.dialled_out": "Dialled an outside number",
+  "staff.pin_set": "Set a dial-out PIN",
+  "staff.pin_removed": "Removed a dial-out PIN",
+  "staff.pin_failed": "Wrong dial-out PIN",
+  "staff.pin_locked": "Dial-out locked (too many wrong PINs)",
+  "contact.created": "Added a contact",
+  "contact.updated": "Changed a contact",
+  "contact.deleted": "Deleted a contact",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -111,6 +120,8 @@ const FIELD_LABELS: Record<string, string> = {
   is_active: "Active",
   asterisk_trunk: "Trunk",
   asterisk_context: "Route",
+  dial_out_enabled: "Staff dial-out",
+  outside_line_prefix: "Outside line prefix",
 };
 const fieldLabel = (field: string) => FIELD_LABELS[field] ?? humanize(field);
 
@@ -153,6 +164,8 @@ export function eventLabel(action: string): string {
 
 function showField(field: string, value: unknown): string {
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
+  if (field === "dial_out_enabled" && typeof value === "boolean") return value ? "on" : "off";
+  if (field === "outside_line_prefix" && value === "") return "none";
   return show(value);
 }
 
@@ -221,6 +234,20 @@ export function eventSummary(event: AuditEvent): string {
     return typeof d.detail === "string" && event.action !== "system.update_succeeded" ? `${versions} · ${d.detail}` : versions;
   }
   if (event.action === "tenant.removed" && typeof d.name === "string") return d.name;
+  // Dial-out: who and which number. A PIN event names the person only: its digits are never recorded, nor shown.
+  if (event.action === "call.dialled_out") {
+    const person = typeof d.person === "string" && d.person ? d.person : null;
+    const number = typeof d.number === "string" ? formatUaeNational(d.number) : "";
+    const what = typeof d.contact === "string" && d.contact ? `${d.contact} (${number})` : number;
+    return person ? `${person} dialled ${what}` : what;
+  }
+  if (event.action.startsWith("staff.pin_")) {
+    const person = typeof d.person === "string" ? d.person : "";
+    return event.action === "staff.pin_locked" && person ? `${person} can't dial out for an hour` : person;
+  }
+  if (event.action.startsWith("contact.") && typeof d.name === "string") {
+    return typeof d.number === "string" ? `${d.name} · ${formatUaeNational(d.number)}` : d.name;
+  }
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
   const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];

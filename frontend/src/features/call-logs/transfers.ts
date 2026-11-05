@@ -1,5 +1,6 @@
 // A call's transfer attempts in a few plain words, for the call's sheet and its row in the list.
 import { humanize } from "@/lib/format";
+import { formatUaeNational } from "@/lib/phone";
 import type { CallLog, TransferAttempt } from "@/types/api";
 
 /**
@@ -8,6 +9,7 @@ import type { CallLog, TransferAttempt } from "@/types/api";
  * the Transferred to column already says "(warm)".
  */
 export function describeAttempt(attempt: TransferAttempt, { style = true }: { style?: boolean } = {}): string {
+  if (attempt.dialled) return describeDialOut(attempt);
   const who = whoFor(attempt);
   // A style newer than this page is left out rather than printed raw.
   const known = attempt.style === "cold" || attempt.style === "warm";
@@ -28,6 +30,16 @@ export function describeAttempt(attempt: TransferAttempt, { style = true }: { st
       // An outcome newer than this page, in its own words.
       return `${who} ${humanize(String(attempt.outcome)).toLowerCase()}`;
   }
+}
+
+/**
+ * A member of staff had Keevah dial out: "Dialled Ahmed at Emaar (050 123 4567) for John Smith", "Dialled 050 123 4567
+ * for John Smith", or without " for …" when no one is named. The number as it's dialled in the UAE.
+ */
+function describeDialOut({ dialled, contact, person }: TransferAttempt): string {
+  const number = formatUaeNational(dialled);
+  const what = contact ? `${contact} (${number})` : number;
+  return person ? `Dialled ${what} for ${person}` : `Dialled ${what}`;
 }
 
 /** Who an attempt rang: the person as named, with their department, or the department alone. */
