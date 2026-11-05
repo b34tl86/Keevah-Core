@@ -76,7 +76,7 @@ def test_wrong_pins_lock_after_five_in_an_hour(db, with_john):
     assert staff_pins.verify(db, with_john.id, "Sam Lee", "2580", NOW) == "no_pin"
     for _ in range(4):
         assert staff_pins.verify(db, with_john.id, "John Smith", "0000", NOW) == "wrong_pin"
-    assert staff_pins.verify(db, with_john.id, "John Smith", "0000", NOW) == "locked"
+    assert staff_pins.verify(db, with_john.id, "John Smith", "0000", NOW) == "locked_now"
     assert staff_pins.verify(db, with_john.id, "John Smith", "2580", NOW + timedelta(minutes=30)) == "locked"
     assert staff_pins.verify(db, with_john.id, "John Smith", "2580", NOW + timedelta(minutes=61)) == "ok"
 
@@ -181,3 +181,84 @@ def test_a_dialled_number_is_saved_once_and_counted(db, tenant):
     assert contacts.record_dialled(db, tenant.id, "+97142345678", None, "John Smith", NOW) == "04 234 5678"
     assert contacts.record_dialled(db, tenant.id, "+971559876543", "ahmed at emaar", "John Smith", NOW) == \
         "ahmed at emaar (055 987 6543)"
+
+
+# ------------------------------------------------------------------ the telephony service's side
+
+
+from backend.config import settings  # noqa: E402
+
+SECRET = {"X-Internal-Secret": settings.internal_api_secret}
+
+
+@pytest.fixture
+def dialling(db, with_john):
+    with_john.dial_out_enabled, with_john.outside_line_prefix = True, "9"
+    staff_pins.set_pin(db, with_john, "John Smith", "2580")
+    db.add(Contact(tenant_id=with_john.id, name="Bayut", number="+97142345678"))
+    db.commit()
+    return with_john
+
+
+def _dial(client, tenant, **body):
+    payload = {"tenant_id": tenant.id, "call_uuid": "c-1", "staff": "John Smith", "pin": "2580",
+               "number": "050 123 4567", "name": "Ahmed at Emaar", **body}
+    return client.post("/internal/dial-out", json=payload, headers=SECRET).json()
+
+
+def test_the_config_carries_dial_out_only_when_on(client, db, dialling):
+    config = client.get(f"/internal/config/{dialling.id}", headers=SECRET).json()
+    assert config["dial_out_enabled"] is True and config["outside_line_prefix"] == "9"
+    assert config["contacts"] == [{"name": "Bayut", "number": "+97142345678"}]
+    assert "2580" not in json.dumps(config) and "pin" not in json.dumps(config).lower()
+    dialling.dial_out_enabled = False
+    db.commit()
+    assert client.get(f"/internal/config/{dialling.id}", headers=SECRET).json()["contacts"] == []
+
+
+def test_a_right_pin_dials_and_saves_the_number(client, db, dialling):
+    result = _dial(client, dialling)
+    assert result == {"ok": True, "reason": None, "dial": "90501234567", "number": "+971501234567",
+                      "contact": "Ahmed at Emaar"}
+    assert db.query(Contact).filter_by(number="+971501234567").one().last_dialled_by == "John Smith"
+    assert _audit(db, "call.dialled_out")[0][1]["number"] == "+971501234567"
+    # A saved contact, dialled by its number.
+    assert _dial(client, dialling, number="+97142345678", name=None)["contact"] == "Bayut"
+
+
+@pytest.mark.parametrize(("body", "reason"), [
+    ({"pin": "0000"}, "wrong_pin"),
+    ({"staff": "Sam Lee"}, "no_pin"),
+    ({"staff": "Not On The List"}, "no_pin"),
+    ({"number": "+44 20 7946 0958"}, "bad_number"),
+    ({"number": "0900 123 456"}, "bad_number"),
+])
+def test_nothing_is_dialled_without_a_right_pin_and_a_uae_number(client, db, dialling, body, reason):
+    result = _dial(client, dialling, **body)
+    assert result["ok"] is False and result["reason"] == reason and result["dial"] is None
+    assert db.query(Contact).filter_by(number="+971501234567").count() == 0
+    assert _audit(db, "call.dialled_out") == []
+
+
+def test_dial_out_off_refuses_everything(client, db, dialling):
+    dialling.dial_out_enabled = False
+    db.commit()
+    assert _dial(client, dialling)["reason"] == "off"
+
+
+def test_the_fifth_wrong_pin_locks_and_is_audited_once(client, db, dialling):
+    for _ in range(4):
+        assert _dial(client, dialling, pin="0000")["reason"] == "wrong_pin"
+    assert _dial(client, dialling, pin="0000")["reason"] == "locked"
+    assert _dial(client, dialling)["reason"] == "locked"  # even with the right PIN, for an hour
+    assert [a for a, _ in _audit(db, "staff.pin_locked")] == ["staff.pin_locked"]
+    assert len(_audit(db, "staff.pin_failed")) == 5
+    assert "0000" not in json.dumps(_audit(db, "staff."))
+
+
+def test_a_dial_out_on_a_call_record_isnt_counted_as_put_through(db, tenant):
+    from backend.services.call_tally import _breakdown_keys
+
+    attempts = [{"department": None, "person": "John Smith", "dialled": "+971501234567", "contact": "Ahmed",
+                 "style": "cold", "outcome": "put_through", "notes_due": False}]
+    assert _breakdown_keys(tenant, "other", None, attempts) == [("intent", "other")]

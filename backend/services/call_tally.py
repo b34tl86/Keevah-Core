@@ -49,7 +49,8 @@ def _breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None,
     """What a call counts under. The last attempt that reached someone decides the department and the person;
     without one, the extension it was transferred to names the department."""
     keys = [("intent", intent or "none")]
-    reached = [a for a in attempts or [] if a.get("outcome") in ("put_through", "accepted")]
+    # A staff member dialling out reached nobody on the staff list: never counted as put through.
+    reached = [a for a in attempts or [] if a.get("outcome") in ("put_through", "accepted") and not a.get("dialled")]
     if reached:
         if reached[-1].get("department"):
             keys.append(("department", reached[-1]["department"]))
