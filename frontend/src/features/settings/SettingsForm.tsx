@@ -22,9 +22,11 @@ import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
+import { StaffSection } from "./StaffSection";
 import {
   buildPayload,
   departmentProblemPath,
+  staffProblemPath,
   isNoticeProblem,
   makeSchema,
   resolveServerErrors,
@@ -109,6 +111,12 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
       form.setError(department, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
       return;
     }
+    // And the staff rules (a name twice, a department that isn't there).
+    const person = error instanceof ApiError && error.status === 422 ? staffProblemPath(error.message, values) : null;
+    if (person) {
+      form.setError(person, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
+      return;
+    }
     // A clash on the wiring or the PBX address goes under that field (admins can meet the PBX one too); any other
     // conflict a super admin meets is the subdomain.
     const clash = error instanceof ApiError && error.status === 409 ? wiringClashField(error.message) : null;
@@ -168,6 +176,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
           <CallHandlingSection form={form} />
           <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />
           <DepartmentsSection form={form} savedNames={savedNames} />
+          <StaffSection form={form} />
           <HoursSection form={form} />
           <RetentionSection form={form} />
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}

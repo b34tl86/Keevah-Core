@@ -206,7 +206,8 @@ class CallSession:
         self.callback_number: str | None = None
         self.transferred_to: str | None = None
         self.transfer_warm = False
-        self.transfer_attempts: list[dict] = []  # every try, in order: {department, style, outcome, notes_due}
+        # every try, in order: {department, style, outcome, notes_due}, and person for a person asked for by name
+        self.transfer_attempts: list[dict] = []
         self.unanswered: list[str] = []  # questions the knowledge base could not answer, for the admins' list
 
         self._end_reason: str | None = None
@@ -535,6 +536,7 @@ class CallSession:
         handlers = {
             "collect_caller_info": self._on_collect_info,
             "request_warm_transfer": self._on_transfer,
+            "transfer_to_person": self._on_transfer,
             "leave_voicemail_note": self._on_voicemail,
             "end_call": self._on_end_call,
             "search_knowledge": self._on_search_knowledge,
@@ -629,6 +631,8 @@ class CallSession:
             self._transferring = False
 
     async def _transfer(self, call: ToolCall) -> bool:
+        if call.name == "transfer_to_person":
+            return await self._person_transfer(call)
         departments: dict[str, str] = self.ctx.config.get("department_extensions") or {}
         department = _clean(call.args.get("department"), 50)
         extension = departments.get(department or "")
@@ -639,8 +643,7 @@ class CallSession:
             })
             return False
 
-        last = next((a for a in reversed(self.transfer_attempts) if a["department"] == department), None)
-        if last and last["outcome"] in ("declined", "no_answer"):  # one try per department
+        if self._tried(department=department):
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
                 "reason": f"{_said(department)} has already been tried on this call and could not take it. Do not "
@@ -648,6 +651,51 @@ class CallSession:
             })
             return False
 
+        return await self._put_through(call, department, extension)
+
+    async def _person_transfer(self, call: ToolCall) -> bool:
+        """Someone the caller asked for by name (the tool's list of names makes the spelling exact). They take the call
+        the way their department is set up, and are tried once; their try is their own, so the department can still be
+        offered after it."""
+        name = _clean(call.args.get("person"), 50)
+        person = next((p for p in self.ctx.config.get("staff_directory") or [] if p.get("name") == name), None)
+        if person is None:
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": "Unknown person. Offer a department that fits, or take a message.",
+            })
+            return False
+
+        department = person.get("department")
+        if self._tried(person=name):
+            untried = self._untried_department(department)
+            offer = f"put them through to {_said(untried)} instead, or to take a message for {name}" if untried \
+                else f"take a message for {name} instead"
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": f"{name} has already been tried on this call and could not take it. Do not ring them "
+                          f"again. Offer to {offer}.",
+            })
+            return False
+
+        return await self._put_through(call, department, person["extension"], name)
+
+    def _tried(self, *, department: str | None = None, person: str | None = None) -> bool:
+        """One try each per call: the last try for this person, or for the department itself, declined or went
+        unanswered. A person's tries are their own: they never use up their department's."""
+        tries = [a for a in self.transfer_attempts
+                 if a.get("person") == person and (person is not None or a["department"] == department)]
+        return bool(tries) and tries[-1]["outcome"] in ("declined", "no_answer")
+
+    def _untried_department(self, department: str | None) -> str | None:
+        """A person's department, to offer the caller when the person can't take the call (it's only ever offered,
+        never rung without the caller's yes): unless the department itself has been tried on this call."""
+        tried = any(a["department"] == department and "person" not in a for a in self.transfer_attempts)
+        return department if department and not tried else None
+
+    async def _put_through(self, call: ToolCall, department: str | None, extension: str,
+                           person: str | None = None) -> bool:
+        """Ring a department, or a person, the way the department is set up: a person without one is Warm, no notes."""
         if not self.ctx.trunk:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
@@ -655,17 +703,19 @@ class CallSession:
             })
             return False
 
-        option = (self.ctx.config.get("department_options") or {}).get(department) or {}
+        option = (self.ctx.config.get("department_options") or {}).get(department) or {}  # none for no department
         style = "cold" if option.get("transfer") == "cold" else "warm"
         notes_due = option.get("send_notes", "never") == "always"
         if style == "cold":
-            return await self._cold_transfer(call, department, extension, notes_due)
+            return await self._cold_transfer(call, department, extension, notes_due, person)
 
-        return await self._warm_transfer(call, department, extension, option.get("send_notes", "never"))
+        return await self._warm_transfer(call, department, extension, option.get("send_notes", "never"), person)
 
-    async def _warm_transfer(self, call: ToolCall, department: str, extension: str, send_notes: str) -> bool:
+    async def _warm_transfer(self, call: ToolCall, department: str | None, extension: str, send_notes: str,
+                             person: str | None = None) -> bool:
         """Keeva asks the colleague first (telephony/consult.py): the caller hears the hold tone meanwhile, and is put
-        through only on their yes. Otherwise Keeva comes back and offers to take a message."""
+        through only on their yes. Otherwise Keeva comes back and offers to take a message, or, for a person, to try
+        their department if it hasn't been tried yet."""
         if self.consults is None:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
@@ -677,13 +727,16 @@ class CallSession:
         summary = {"caller_name": self.info.get("caller_name"), "caller_company": self.info.get("caller_company"),
                    "reason": reason, "urgency": "urgent" if call.args.get("urgency") == "urgent" else "normal",
                    "department": department}
-        await self.bridge.send_tool_result(call, {
-            "transferring": True,
-            "instructions": "Tell the caller in one short sentence that you'll check whether someone in "
-                            f"{_said(department)} is free to take the call, then stop speaking. Don't promise that "
-                            "anyone will.",
-        })
-        await self._live(status="transferring", department=department)
+        if person:
+            summary["person"] = person
+            checking = (f"Tell the caller in one short sentence that you'll check whether {person} is free to take "
+                        "the call, then stop speaking. Don't promise that they will.")
+        else:
+            checking = ("Tell the caller in one short sentence that you'll check whether someone in "
+                        f"{_said(department)} is free to take the call, then stop speaking. Don't promise that "
+                        "anyone will.")
+        await self.bridge.send_tool_result(call, {"transferring": True, "instructions": checking})
+        await self._live(status="transferring", department=person or department)
         await self._drain(wait_for_speech=True)
         # What the colleague's leg needs, and nothing else: no AI notice, no persona, no knowledge base.
         settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
@@ -693,7 +746,8 @@ class CallSession:
         def on_bridge(result: ConsultResult) -> None:
             # The dialplan is about to Bridge() the caller to the colleague, which closes our socket: record it first.
             self.transferred_to, self.transfer_warm, self._end_reason = extension, True, "transferred"
-            self._record_attempt(department, "warm", ACCEPTED, always or (consult.ask_notes and result.wants_notes))
+            self._record_attempt(department, "warm", ACCEPTED, always or (consult.ask_notes and result.wants_notes),
+                                 person)
 
         consult.on_bridge = on_bridge
         previous = self._end_reason
@@ -716,19 +770,28 @@ class CallSession:
                     self._end_reason = previous
                 self.transfer_attempts.pop()
                 outcome = DECLINED
-            self._record_attempt(department, "warm", outcome, always)
+            self._record_attempt(department, "warm", outcome, always, person)
             recorded = True
             await self._live(status="in_progress")
+            if not person:
+                notice = (f"[System notice: nobody in {_said(department)} can take the call right now. Apologise "
+                          "briefly and offer to take a message for them.]")
+            elif untried := self._untried_department(department):
+                notice = (f"[System notice: {person} can't take the call right now. Apologise briefly, then offer to "
+                          f"put them through to {_said(untried)} instead, or to take a message for {person}.]")
+            else:
+                notice = (f"[System notice: {person} can't take the call right now. Apologise briefly and offer to "
+                          f"take a message for {person}.]")
             notified = time.monotonic()
-            await self._tell_ai(f"[System notice: nobody in {_said(department)} can take the call right now. "
-                                "Apologise briefly and offer to take a message for them.]")
+            await self._tell_ai(notice)
             await self._until_the_ai_speaks(notified)  # the tone carries on until Keeva is back
             return False
         except asyncio.CancelledError:
             # The caller hung up or pressed 0, or the call is ending: the colleague's leg is ended with it (closed
             # above, so /consult-result says decline) and the try is recorded, unless the caller was put through.
             if not recorded and not self.transferred_to:
-                self._record_attempt(department, "warm", DECLINED if consult.person_heard else NO_ANSWER, always)
+                self._record_attempt(department, "warm", DECLINED if consult.person_heard else NO_ANSWER, always,
+                                     person)
             raise
         finally:
             self._hold = False
@@ -785,20 +848,21 @@ class CallSession:
         while self._last_model_audio < since and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
 
-    async def _cold_transfer(self, call: ToolCall, department: str, extension: str, notes_due: bool) -> bool:
-        """Straight through, nothing said to the department and no check that anyone answers."""
+    async def _cold_transfer(self, call: ToolCall, department: str | None, extension: str, notes_due: bool,
+                             person: str | None = None) -> bool:
+        """Straight through, nothing said to the department (or person) and no check that anyone answers."""
         await self.bridge.send_tool_result(call, {
             "transferring": True,
             "instructions": "Tell the caller in one short sentence that you are putting them through now, then "
                             "stop speaking. Do not mention ringing or promise that anyone will answer.",
         })
-        await self._live(status="transferring", department=department)
+        await self._live(status="transferring", department=person or department)
         await self._drain(wait_for_speech=True)
         # Asterisk closes our socket the moment it takes the channel, often before the AMI reply, and the call is then
         # torn down mid-await: so the record, the attempt included, is ready first.
         previous = self._end_reason
         self.transferred_to, self.transfer_warm, self._end_reason = extension, False, "transferred"
-        self._record_attempt(department, "cold", "put_through", notes_due)
+        self._record_attempt(department, "cold", "put_through", notes_due, person)
         try:
             done = await self.transferer.cold_transfer(self.ctx.channel, extension)
         except Exception:
@@ -810,18 +874,22 @@ class CallSession:
         if self._end_reason == "transferred":  # unless the call's ending changed meanwhile (e.g. its time limit)
             self._end_reason = previous
         self.transfer_attempts.pop()
-        self._record_attempt(department, "cold", "no_answer", False)
+        self._record_attempt(department, "cold", "no_answer", False, person)
         await self._live(status="in_progress")
         await self.bridge.notify(
-            f"[System notice: the call could not be put through to {_said(department)}. Apologise briefly and "
-            f"offer to take a message.]"
+            f"[System notice: the call could not be put through to {person or _said(department)}. Apologise briefly "
+            f"and offer to take a message.]"
         )
         return False
 
-    def _record_attempt(self, department: str, style: str, outcome: str, notes_due: bool) -> None:
-        """notes_due: the department's notes go out after the call (always; or ask, and the colleague said yes)."""
-        self.transfer_attempts.append(
-            {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due})
+    def _record_attempt(self, department: str | None, style: str, outcome: str, notes_due: bool,
+                        person: str | None = None) -> None:
+        """notes_due: the department's notes go out after the call (always; or ask, and the colleague said yes).
+        person: someone the caller asked for by name; only their tries carry one."""
+        attempt = {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due}
+        if person:
+            attempt["person"] = person
+        self.transfer_attempts.append(attempt)
 
     def _caller_label(self) -> str:
         name = self.info.get("caller_name") or self._caller_id()

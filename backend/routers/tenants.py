@@ -26,6 +26,7 @@ from backend.schemas.tenant import (
     TenantOut,
     TenantUpdate,
     department_options_problem,
+    staff_directory_problem,
 )
 from backend.services import (
     ai_models,
@@ -50,7 +51,7 @@ WRONG_NAME = "Type the organisation's name exactly to confirm."
 STILL_ON = "Switch the organisation off first."
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
 CREDENTIAL_FIELDS = ("ami_password", "sip_password")
-LONG_TEXT_FIELDS = ("ai_persona_prompt",)
+LONG_TEXT_FIELDS = ("ai_persona_prompt", "staff_directory")  # staff_directory: names stay out of the audit
 # Phone wiring on Keevah's Asterisk: no two organisations may share a trunk or a route.
 WIRING_FIELDS = {"asterisk_trunk": "trunk", "asterisk_context": "route"}
 
@@ -157,6 +158,16 @@ def update_tenant(
         # Renamed or deleted departments take their options with them, so a name coming back starts fresh.
         kept = changes.get("department_options", tenant.department_options) or {}
         changes["department_options"] = {n: o for n, o in kept.items() if n in changes["department_extensions"]}
+    if changes.get("staff_directory") is not None:
+        changes["staff_directory"] = [dict(person) for person in changes["staff_directory"]]
+        if problem := staff_directory_problem(
+                changes["staff_directory"], changes.get("department_extensions", tenant.department_extensions) or {}):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    elif changes.get("department_extensions") is not None:
+        # A deleted department leaves its people without one.
+        changes["staff_directory"] = [
+            {**person, "department": person["department"] if person["department"] in changes["department_extensions"]
+             else None} for person in tenant.staff_directory or []]
     credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
     if "ami_password" in changes:

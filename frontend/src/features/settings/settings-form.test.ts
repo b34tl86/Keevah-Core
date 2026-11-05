@@ -1,6 +1,15 @@
 import { makeTenant } from "@/test/render";
 import {
   buildPayload,
+  clearDepartment,
+  departmentChoices,
+  followDepartmentRename,
+  isBlankStaffRow,
+  SECTIONS,
+  staffList,
+  staffProblemPath,
+  staffRow,
+  type StaffRow,
   DEFAULT_NOTICE_TEMPLATE,
   departmentProblemPath,
   type DepartmentRow,
@@ -101,6 +110,7 @@ describe("buildPayload", () => {
       email_include_transcript: false,
       department_extensions: { sales_team: "1003" },
       department_options: {},
+      staff_directory: [],
     });
   });
 
@@ -371,5 +381,129 @@ describe("departmentProblemPath", () => {
     expect(departmentProblemPath("pbx_port cannot be null", rows)).toBeNull();
     expect(departmentProblemPath("There's no department called ghost.", rows)).toBeNull();
     expect(departmentProblemPath("A cold transfer can't ask the colleague.", values())).toBeNull();
+  });
+});
+
+describe("staff", () => {
+  const staff = (...rows: StaffRow[]) => values({ staff: rows });
+  const schemaIssues = (input: SettingsValues) => {
+    const result = makeSchema(false).safeParse(input);
+    return result.success ? [] : result.error.issues.map((i) => [i.path.join("."), i.message]);
+  };
+
+  it("sits after departments in the section nav", () => {
+    const ids = SECTIONS.map((s) => s.id);
+    expect(ids.indexOf("staff")).toBe(ids.indexOf("departments") + 1);
+    expect(SECTIONS.find((s) => s.id === "staff")?.label).toBe("Staff");
+  });
+
+  it("maps no department to an empty choice and back to null", () => {
+    const tenant = makeTenant({
+      staff_directory: [
+        { name: "John Smith", extension: "2001", department: null },
+        { name: "Ann Lee", extension: "2002", department: "billing" },
+      ],
+    });
+    const form = valuesFrom(tenant);
+    expect(form.staff).toEqual([
+      { name: "John Smith", extension: "2001", department: "" },
+      { name: "Ann Lee", extension: "2002", department: "billing" },
+    ]);
+    expect(buildPayload(form, false, tenant).staff_directory).toEqual(tenant.staff_directory);
+  });
+
+  it("tolerates a tenant with no list", () => {
+    const tenant = { ...makeTenant(), staff_directory: undefined } as unknown as Parameters<typeof valuesFrom>[0];
+    expect(valuesFrom(tenant).staff).toEqual([]);
+  });
+
+  it("drops blank rows and tidies names when saving", () => {
+    const form = staff(staffRow("  John   Smith ", " 2001 ", ""), staffRow(), staffRow("", "  ", ""));
+    expect(isBlankStaffRow(staffRow("  ", " ", "billing"))).toBe(true);
+    expect(buildPayload(form, false, makeTenant()).staff_directory).toEqual([
+      { name: "John Smith", extension: "2001", department: null },
+    ]);
+    expect(staffList(form.staff)).toHaveLength(1);
+  });
+
+  it("puts name and extension messages on the row", () => {
+    expect(schemaIssues(staff(staffRow("", "2001")))).toEqual([["staff.0.name", "Enter the person's name."]]);
+    expect(schemaIssues(staff(staffRow("1234", "2001")))).toEqual([["staff.0.name", "Use letters for the name."]]);
+    expect(schemaIssues(staff(staffRow("A".repeat(51), "2001")))).toEqual([["staff.0.name", "Use up to 50 characters."]]);
+    expect(schemaIssues(staff(staffRow("A".repeat(50), "2001")))).toEqual([]);
+    expect(schemaIssues(staff(staffRow("Ann", "")))).toEqual([["staff.0.extension", "Enter an extension."]]);
+    expect(schemaIssues(staff(staffRow("Ann", "20x1")))).toEqual([["staff.0.extension", "Use digits only, up to 15."]]);
+    expect(schemaIssues(staff(staffRow("Zoë O'Neil-Smith Jr.", "2001")))).toEqual([]);
+  });
+
+  it("refuses a name twice, ignoring case and spaces, on the later row", () => {
+    expect(schemaIssues(staff(staffRow("John Smith", "1"), staffRow("john  smith", "2")))).toEqual([
+      ["staff.1.name", "There's already someone called john smith."],
+    ]);
+    expect(schemaIssues(staff(staffRow("Ann", "1"), staffRow("Ann Lee", "1")))).toEqual([]);
+  });
+
+  it("allows 200 people and no more", () => {
+    const letters = (i: number) => String.fromCharCode(97 + (i % 26)) + String.fromCharCode(97 + Math.floor(i / 26));
+    const many = (n: number) => staff(...Array.from({ length: n }, (_, i) => staffRow(`Person ${letters(i)}`, "1")));
+    expect(schemaIssues(many(200))).toEqual([]);
+    expect(schemaIssues(many(201))).toEqual([["staff", "Up to 200 people."]]);
+  });
+
+  const rows = [staffRow("Ann", "1", "billing"), staffRow("Bob", "2", "support"), staffRow("Cy", "3", "billing"), staffRow("Di", "4", "")];
+
+  it("follows a department rename on its own rows only", () => {
+    expect(followDepartmentRename(rows, "billing", "accounts").map((r) => r.department)).toEqual(["accounts", "support", "accounts", ""]);
+  });
+
+  it("clears a removed department from its rows only", () => {
+    expect(clearDepartment(rows, "billing").map((r) => r.department)).toEqual(["", "support", "", ""]);
+  });
+
+  describe("server errors", () => {
+    const form = staff(staffRow("John Smith", "1", "sales"), staffRow("Ann", "2", "billing"), staffRow("john smith", "3", "sales"));
+
+    it("puts a duplicate on the later row's name", () => {
+      const { fields } = resolveServerErrors({ staff_directory: "There's already someone called John Smith." }, form, false);
+      expect(fields).toEqual([{ path: "staff.2.name", message: "There's already someone called John Smith." }]);
+    });
+
+    it("puts an unknown department on the first row in it", () => {
+      const { fields } = resolveServerErrors({ staff_directory: "There's no department called sales." }, form, false);
+      expect(fields).toEqual([{ path: "staff.0.department", message: "There's no department called sales." }]);
+    });
+
+    it("puts anything else on the section", () => {
+      const { fields } = resolveServerErrors({ staff_directory: "Up to 200 people." }, form, false);
+      expect(fields).toEqual([{ path: "staff", message: "Up to 200 people." }]);
+      expect(resolveServerErrors({ "staff_directory.1.extension": "bad" }, form, false).fields[0]?.path).toBe("staff");
+    });
+  });
+});
+
+describe("staffProblemPath", () => {
+  const form = values({
+    staff: [staffRow("John Smith", "1", "sales"), staffRow("", "", "ghost"), staffRow("Ann", "2", "billing"), staffRow("john  smith", "3", "sales")],
+  });
+
+  it("finds the later row with that name", () => {
+    expect(staffProblemPath("There's already someone called John Smith.", form)).toBe("staff.3.name");
+  });
+
+  it("finds the first row in that department, blank rows aside", () => {
+    expect(staffProblemPath("There's no department called sales.", form)).toBe("staff.0.department");
+    expect(staffProblemPath("There's no department called ghost.", form)).toBeNull();
+  });
+
+  it("is null when no row matches or the message is about something else", () => {
+    expect(staffProblemPath("There's already someone called Zed.", form)).toBeNull();
+    expect(staffProblemPath("Up to 200 people.", form)).toBeNull();
+  });
+});
+
+describe("departmentChoices", () => {
+  it("offers each department as it will be saved, once, in list order, blank and invalid names aside", () => {
+    const rows = [dept("Sales Team", "1"), dept("", ""), dept("billing", "2"), dept("2nd floor", "3"), dept("sales_team", "4"), dept("", "5")];
+    expect(departmentChoices(rows)).toEqual(["sales_team", "billing"]);
   });
 });

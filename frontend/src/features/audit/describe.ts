@@ -93,6 +93,7 @@ const FIELD_LABELS: Record<string, string> = {
   pbx_port: "PBX port",
   department_extensions: "Departments",
   department_options: "Transfer and notes per department",
+  staff_directory: "Staff",
   smtp_host: "SMTP host",
   smtp_port: "SMTP port",
   smtp_username: "SMTP username",

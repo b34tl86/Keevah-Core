@@ -215,3 +215,14 @@ def test_after_hours_is_null_without_opening_hours(db):
     _tally(db, tenant, date(2026, 10, 20), 9, completed=3, after_hours=0)
     stats = build_stats(db, [tenant], Period(None, date(2026, 10, 20), date(2026, 10, 21)), UTC_ZONE)
     assert stats.organisations[0].after_hours is None
+
+
+def test_the_dashboard_counts_people(db):
+    tenant = _tenant(db, "Acme")
+    day = date(2026, 10, 20)
+    db.add_all([CallTallyBreakdown(tenant_id=tenant.id, local_date=day, kind="department", key="billing", calls=1),
+                CallTallyBreakdown(tenant_id=tenant.id, local_date=day, kind="person", key="John Smith", calls=1)])
+    db.commit()
+    stats = build_stats(db, [tenant], Period(None, day, day), UTC_ZONE)
+    assert stats.people == {"John Smith": 1}
+    assert stats.departments == {"billing": 1} and stats.intents == {}

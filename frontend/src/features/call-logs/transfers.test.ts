@@ -21,3 +21,19 @@ describe("describeAttempt", () => {
     expect(describeAttempt(attempt({ outcome: "declined" }))).toBe("Sales didn't take it");
   });
 });
+
+describe("describeAttempt for a person", () => {
+  it("names the person, with their department when they have one", () => {
+    expect(describeAttempt(attempt({ department: "billing", person: "John Smith" }))).toBe(
+      "Put through to John Smith (Billing) · warm · accepted",
+    );
+    expect(describeAttempt(attempt({ department: "billing", person: "John Smith", outcome: "declined" }))).toBe(
+      "John Smith (Billing) didn't take it",
+    );
+    expect(describeAttempt(attempt({ department: null, person: "Sam Lee", outcome: "no_answer" }))).toBe("Sam Lee no answer");
+  });
+
+  it("reads a department-only attempt as before", () => {
+    expect(describeAttempt(attempt({ person: null }))).toBe("Put through to Sales · warm · accepted");
+  });
+});

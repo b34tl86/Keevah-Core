@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from datetime import datetime
 from typing import Annotated
 
@@ -20,6 +21,22 @@ JsonDatetime = Annotated[datetime, Field(strict=False)]
 # Extensions end up in Asterisk dialplan targets; digits only rules out injection.
 Extension = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,15}$")]
 DepartmentKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
+STAFF_NAME_MAX = 50
+
+
+def _plain_staff_name(value: str) -> str:
+    """A person's name goes into the AI's instructions, so accept only a short plain name: it must start with a letter
+    and hold only letters (any script, with their marks) and space . ' -  Mirrors telephony's _plain_name."""
+    name = " ".join(value.split())
+    if len(name) > STAFF_NAME_MAX:
+        raise ValueError(f"Use up to {STAFF_NAME_MAX} characters.")
+    if not name or not name[0].isalpha() or not all(
+            ch.isalpha() or unicodedata.category(ch).startswith("M") or ch in " .'-" for ch in name):
+        raise ValueError("Use letters for the name.")
+    return name
+
+
+StaffName = Annotated[str, AfterValidator(_plain_staff_name)]
 Hostname = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.\-:]{0,253}[A-Za-z0-9])?$")]
 Subdomain = Annotated[str, StringConstraints(pattern=r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")]
 Port = Annotated[int, Field(ge=1, le=65535)]

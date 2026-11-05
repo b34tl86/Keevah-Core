@@ -4,10 +4,12 @@ import type { Path } from "react-hook-form";
 import { z } from "zod";
 import type { FieldErrors } from "@/lib/errors";
 import { possessive } from "@/lib/wording";
-import type { DepartmentOptions, Tenant, TenantUpdate } from "@/types/api";
+import type { DepartmentOptions, StaffMember, Tenant, TenantUpdate } from "@/types/api";
 
 export const PROMPT_MAX = 20_000;
 export const MAX_DEPARTMENTS = 50;
+export const MAX_STAFF = 200;
+export const STAFF_NAME_MAX = 50;
 // Same ids as backend/voice_catalog.py.
 export const SUPPORTED_VOICES = [
   "Aoede", "Kore", "Leda", "Sulafat", "Despina", "Charon", "Fenrir", "Puck", "Achird", "Algieba",
@@ -28,6 +30,7 @@ export const SECTIONS = [
   { id: "call-handling", label: "Call handling" },
   { id: "notifications", label: "Email notifications" },
   { id: "departments", label: "Departments" },
+  { id: "staff", label: "Staff" },
   { id: "hours", label: "Opening hours" },
   { id: "retention", label: "Data retention" },
 ] as const;
@@ -152,6 +155,9 @@ export const isPlainName = (value: string) =>
   !/[\n\r\t]/.test(value) &&
   (tidyName(value) === "" || (charCount(tidyName(value)) <= RECEPTIONIST_NAME_MAX && PLAIN_NAME.test(tidyName(value))));
 
+/** Mirrors backend staff names: a letter first, then letters (any script), marks, spaces and . ' - only. */
+export const isStaffName = (tidy: string) => PLAIN_NAME.test(tidy);
+
 /** "  Sales Team " -> "sales_team". */
 export function normaliseDepartmentName(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, "_");
@@ -178,6 +184,46 @@ export function departmentRow(name = "", extension = "", options?: DepartmentOpt
 }
 
 export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim() && !row.notes_email.trim();
+
+/** One person in the form (department "" for none). */
+export type StaffRow = { name: string; extension: string; department: string };
+type StaffField = keyof StaffRow;
+const STAFF_FIELDS = ["name", "extension", "department"] as const satisfies StaffField[];
+
+export const staffRow = (name = "", extension = "", department = ""): StaffRow => ({ name, extension, department });
+
+/** A row with no name and no extension is ignored on save, whatever department it has. */
+export const isBlankStaffRow = (row: StaffRow) => !row.name.trim() && !row.extension.trim();
+
+/** A name as the duplicate check compares it: tidied, in any case. */
+export const staffKey = (name: string) => tidyName(name).toLowerCase();
+
+const staffRows = z.array(z.object({ name: z.string(), extension: z.string(), department: z.string() })).superRefine((rows, ctx) => {
+  const seen = new Set<string>();
+  let filled = 0;
+  rows.forEach((row, i) => {
+    if (isBlankStaffRow(row)) return;
+    filled += 1;
+    const name = tidyName(row.name);
+    const extension = row.extension.trim();
+    if (!name) {
+      ctx.addIssue({ code: "custom", path: [i, "name"], message: "Enter the person's name." });
+    } else if (!isStaffName(name)) {
+      ctx.addIssue({ code: "custom", path: [i, "name"], message: "Use letters for the name." });
+    } else if (charCount(name) > STAFF_NAME_MAX) {
+      ctx.addIssue({ code: "custom", path: [i, "name"], message: `Use up to ${STAFF_NAME_MAX} characters.` });
+    } else if (seen.has(staffKey(name))) {
+      ctx.addIssue({ code: "custom", path: [i, "name"], message: `There's already someone called ${name}.` });
+    }
+    if (name) seen.add(staffKey(name));
+    if (!extension) {
+      ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Enter an extension." });
+    } else if (!EXTENSION_RE.test(extension)) {
+      ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Use digits only, up to 15." });
+    }
+  });
+  if (filled > MAX_STAFF) ctx.addIssue({ code: "custom", message: `Up to ${MAX_STAFF} people.` });
+});
 
 const isPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
 
@@ -323,6 +369,7 @@ export function makeSchema(isSuper: boolean) {
       .refine((v) => !v || z.string().email().safeParse(v).success, "Enter a valid email address."),
     email_trigger: z.enum(["all", "action_required"]),
     departments: departmentRows,
+    staff: staffRows,
   });
 }
 
@@ -368,6 +415,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) =>
       departmentRow(name, extension, tenant.department_options?.[name]),
     ),
+    staff: (tenant.staff_directory ?? []).map((p) => staffRow(p.name, p.extension, p.department ?? "")),
   };
 }
 
@@ -394,6 +442,27 @@ export function departmentOptionsDict(rows: DepartmentRow[]): Record<string, Dep
   }
   return out;
 }
+
+/** The people to save: blank rows dropped, names tidied, no department as null. */
+export function staffList(rows: StaffRow[]): StaffMember[] {
+  return rows
+    .filter((row) => !isBlankStaffRow(row))
+    .map((row) => ({ name: tidyName(row.name), extension: row.extension.trim(), department: row.department || null }));
+}
+
+/** The departments a person can be in: each one being edited, under the name it will save as, once, in list order. */
+export function departmentChoices(rows: DepartmentRow[]): string[] {
+  const names = rows.filter((row) => !isBlankRow(row)).map((row) => normaliseDepartmentName(row.name));
+  return [...new Set(names.filter((name) => DEPARTMENT_RE.test(name)))];
+}
+
+/** Staff in a renamed department go with it. */
+export const followDepartmentRename = (rows: StaffRow[], from: string, to: string): StaffRow[] =>
+  rows.map((row) => (row.department === from ? { ...row, department: to } : row));
+
+/** Staff in a removed department are left with none. */
+export const clearDepartment = (rows: StaffRow[], name: string): StaffRow[] =>
+  rows.map((row) => (row.department === name ? { ...row, department: "" } : row));
 
 /** A wording as the API stores it: null (the standard wording) for nothing, or only spaces. */
 const noticeOf = (template: string | null | undefined) => template?.trim() || null;
@@ -430,6 +499,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     department_extensions: departmentsDict(values.departments),
     // Sent with the departments, so a renamed one keeps its options and a removed one takes them with it.
     department_options: departmentOptionsDict(values.departments),
+    staff_directory: staffList(values.staff),
   };
   if (values.ami_password) body.ami_password = values.ami_password;
   const notice = noticeOf(values.ai_notice_template);
@@ -517,6 +587,9 @@ const DEPT_PREFIX = "department_extensions.";
 const OPTIONS_PREFIX = "department_options.";
 const KEY_SUFFIX = ".[key]"; // pydantic's loc for an invalid dict key
 const DEPT_ORDER = 100;
+const STAFF_ORDER = 10_000;
+const STAFF_PREFIX = "staff_directory";
+const DUPLICATE_PERSON = /^There's already someone called (.+).$/;
 
 export interface ServerFieldError {
   path: SettingsPath;
@@ -548,6 +621,16 @@ export function resolveServerErrors(
   };
 
   for (const [key, message] of Object.entries(fieldErrors)) {
+    if (key === STAFF_PREFIX || key.startsWith(`${STAFF_PREFIX}.`)) {
+      const target = staffTarget(message, values);
+      if (target) {
+        const { index, field } = target;
+        placed.push({ path: `staff.${index}.${field}`, message, order: STAFF_ORDER + 1 + index * STAFF_FIELDS.length + STAFF_FIELDS.indexOf(field) });
+      } else {
+        placed.push({ path: "staff", message, order: STAFF_ORDER });
+      }
+      continue;
+    }
     if (key === "department_extensions" || key === "department_options") {
       placed.push({ path: "departments", message, order: DEPT_ORDER - 1 });
       continue;
@@ -608,6 +691,29 @@ export function departmentProblemPath(message: string, values: SettingsValues): 
   }
   const name = NO_DEPARTMENT.exec(message)?.[1];
   return name ? at("name", (row) => normaliseDepartmentName(row.name) === name) : null;
+}
+
+/** The staff row and field a staff rule's message is about, or null for any other message or no such row. */
+function staffTarget(message: string, values: SettingsValues): { index: number; field: StaffField } | null {
+  const duplicate = DUPLICATE_PERSON.exec(message)?.[1];
+  if (duplicate) {
+    // The later of the rows with that name, as the API checks them in order.
+    const same = values.staff.flatMap((row, i) => (!isBlankStaffRow(row) && staffKey(row.name) === staffKey(duplicate) ? [i] : []));
+    const index = same[1] ?? same[0];
+    return index === undefined ? null : { index, field: "name" };
+  }
+  const missing = NO_DEPARTMENT.exec(message)?.[1];
+  if (missing) {
+    const index = values.staff.findIndex((row) => !isBlankStaffRow(row) && row.department === missing);
+    return index < 0 ? null : { index, field: "department" };
+  }
+  return null;
+}
+
+/** The field a staff rule's plain-message 422 is about (as departmentProblemPath); null for any other message. */
+export function staffProblemPath(message: string, values: SettingsValues): SettingsPath | null {
+  const target = staffTarget(message, values);
+  return target ? `staff.${target.index}.${target.field}` : null;
 }
 
 /** aria-describedby from optional ids; undefined when there are none. */

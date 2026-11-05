@@ -20,6 +20,7 @@ from backend.schemas.common import (
     Hostname,
     Name,
     Port,
+    StaffName,
     Subdomain,
 )
 from backend.voice_catalog import VoiceName
@@ -59,7 +60,39 @@ def department_options_problem(options: dict, departments: dict) -> str | None:
     return None
 
 
-EmailTrigger = Literal["all", "action_required"]
+class StaffMember(BaseModel):
+    """One person callers can ask for by name."""
+    model_config = STRICT_INPUT
+
+    name: StaffName
+    extension: Extension
+    department: DepartmentKey | None = None
+
+
+StaffDirectory = Annotated[list[StaffMember], Field(max_length=200)]
+
+
+class StaffEntry(BaseModel):
+    """One saved person, as the API shows them."""
+    name: str
+    extension: str
+    department: str | None = None
+
+
+def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> str | None:
+    """Why this staff list can't be saved with these departments, in plain words; None when it can."""
+    seen: set[str] = set()
+    for person in staff:
+        key = person["name"].casefold()
+        if key in seen:
+            return f"There's already someone called {person['name']}."
+        seen.add(key)
+        if person["department"] is not None and person["department"] not in departments:
+            return f"There's no department called {person['department']}."
+    return None
+
+
+EmailTrigger =Literal["all", "action_required"]
 RECEPTIONIST_NAME_MAX = 40
 WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
@@ -203,6 +236,7 @@ class TenantUpdate(BaseModel):
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
     department_options: DepartmentOptionsMap | None = None
+    staff_directory: StaffDirectory | None = None
 
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
@@ -267,6 +301,7 @@ class TenantOut(BaseModel):
     ai_fallback_extension: str
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)
+    staff_directory: list[StaffEntry] = Field(default_factory=list)
     show_server_status: bool = False
 
     notification_email: str | None = None

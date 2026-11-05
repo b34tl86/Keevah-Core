@@ -79,7 +79,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "ai_notice_template": Cap.SETTINGS_AI_NOTICE, "ai_notice_enabled": Cap.SETTINGS_AI_NOTICE,
     "opening_hours": Cap.SETTINGS_HOURS,
     "ai_fallback_extension": Cap.SETTINGS_DEPARTMENTS, "department_extensions": Cap.SETTINGS_DEPARTMENTS,
-    "department_options": Cap.SETTINGS_DEPARTMENTS,
+    "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": Cap.SETTINGS_DEPARTMENTS,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"
