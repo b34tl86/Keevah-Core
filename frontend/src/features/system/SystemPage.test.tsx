@@ -35,7 +35,10 @@ function mockSystem(
   const emailPuts: unknown[] = [];
   server.use(
     http.get("/api/system/status", () => HttpResponse.json(STATUS)),
-    // The page's Alerts and Backups sections (their own tests cover them).
+    // The page's Alerts, Backups and Updates sections (their own tests cover them).
+    http.get("/api/system/updates", () =>
+      HttpResponse.json({ available: false, installed: "1.4.0", check: null, latest: null, notes: [], scheduled: null, preparing: null, run: null, log: [], live_calls: 0, backups: false }),
+    ),
     http.get("/api/system/incidents", () => HttpResponse.json({ open: [], recent: [] })),
     http.get("/api/system/backups", () =>
       HttpResponse.json({ configured: false, last: null, next_run_at: null, keep: 14, copies: 0 }),

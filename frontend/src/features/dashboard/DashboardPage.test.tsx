@@ -104,9 +104,12 @@ function withApi({
   data = makeData(),
   status = statusPanel(null),
   items = [makeCallLog()],
-}: { data?: DashboardData; status?: StatusPanel; items?: CallLog[] } = {}) {
+  updates = { available: false, latest: null, scheduled: null, preparing: null, run: null },
+}: { data?: DashboardData; status?: StatusPanel; items?: CallLog[]; updates?: Record<string, unknown> } = {}) {
   const asked: URLSearchParams[] = [];
   server.use(
+    // Super admins see a line when a newer release is out (System health → Updates).
+    http.get("/api/system/updates", () => HttpResponse.json(updates)),
     http.get("/api/dashboard", ({ request }) => {
       asked.push(new URL(request.url).searchParams);
       return HttpResponse.json(data);
@@ -851,5 +854,37 @@ describe("DashboardPage: the setup banner", () => {
     expect(screen.queryByRole("link", { name: banner })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Hide for now" })).not.toBeInTheDocument();
     expect(asked).toEqual([]);
+  });
+});
+
+describe("DashboardPage: a new release", () => {
+  const RELEASE = { available: true, latest: "1.5.0", scheduled: null, preparing: null, run: null };
+
+  it("tells a super admin a newer release is out, with a way to System health", async () => {
+    withApi({ updates: RELEASE });
+    renderRoutes(routes, { path: "/", me: superMe });
+    expect(await screen.findByText("Keevah 1.5.0 is available.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See what's new" })).toHaveAttribute("href", "/system#updates");
+  });
+
+  it("says when one is scheduled", async () => {
+    withApi({ updates: { ...RELEASE, scheduled: { at: "2026-11-06T22:00:00", version: "1.5.0", by: "Sam" } } });
+    renderRoutes(routes, { path: "/", me: superMe });
+    expect(await screen.findByText(/^Keevah 1\.5\.0 will be installed on /)).toBeInTheDocument();
+  });
+
+  it("never asks for an organisation's own staff", async () => {
+    let asked = false;
+    withApi();
+    server.use(
+      http.get("/api/system/updates", () => {
+        asked = true;
+        return HttpResponse.json(RELEASE);
+      }),
+    );
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    await screen.findByRole("region", { name: "Headline numbers" });
+    expect(asked).toBe(false);
+    expect(screen.queryByText(/is available/)).not.toBeInTheDocument();
   });
 });
