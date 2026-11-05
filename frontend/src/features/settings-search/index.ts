@@ -18,8 +18,8 @@ const PLATFORM_USAGE: Page = { page: "Usage & AI cost", path: "/settings/platfor
 const SECURITY: Page = { page: "Sign-in security", path: "/settings/security", roles: SUPER_ADMIN_ONLY };
 const ACCOUNT: Page = { page: "My account", path: "/account", roles: ALL_ROLES };
 
-/** The page itself: found by its name, opened at the top. Its place is the Settings menu. */
-const whole = (page: Page, words: string[] = []): Setting => ({ ...page, label: page.page, page: "Settings", words });
+/** The page itself: found by its name, opened at the top. Its place is the Settings menu, or "You" for your own account. */
+const whole = (page: Page, words: string[] = [], place = "Settings"): Setting => ({ ...page, label: page.page, page: place, words });
 
 /** Super admins only, whatever the page allows. */
 const superOnly = (setting: Setting): Setting => ({ ...setting, roles: SUPER_ADMIN_ONLY });
@@ -348,7 +348,7 @@ export const SETTINGS: readonly Setting[] = [
   },
 
   // ---- You → My account (everyone)
-  whole(ACCOUNT, ["profile", "my details", "me"]),
+  whole(ACCOUNT, ["profile", "my details", "me"], "You"),
   { ...ACCOUNT, label: "Profile", id: "profile", words: ["my details"] },
   { ...ACCOUNT, label: "Name", section: "Profile", id: "profile-name", words: ["my name", "full name"] },
   { ...ACCOUNT, label: "Phone", section: "Profile", id: "profile-phone", words: ["mobile", "telephone", "number"] },
