@@ -50,6 +50,7 @@ def test_the_page_shows_the_newer_release_and_whats_in_it(super_admin_client, re
     assert body["available"] and body["installed"] == "1.4.0" and body["latest"] == "1.5.0"
     assert body["notes"] == [{"version": "1.5.0", "date": "2026-11-20", "body": "- **Updates.**"}]
     assert body["check"]["ok"] is True and body["run"] is None and body["live_calls"] == 0
+    assert body["backups"] is False
 
 
 def test_update_now_needs_the_password_and_writes_the_request(db, super_admin_client, release_out):

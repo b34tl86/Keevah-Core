@@ -13,6 +13,7 @@ import type { Tone } from "@/lib/status";
 import { AlertsSection } from "./AlertsSection";
 import { systemApi, systemStatusQuery, type CheckStatus, type ExternalCheck, type HealthCheck } from "./api";
 import { BackupsSection } from "./BackupsSection";
+import { UpdatesSection } from "./UpdatesSection";
 
 const STATUS: Record<CheckStatus, { label: string; tone: Tone; icon: LucideIcon; iconClass: string }> = {
   ok: { label: "OK", tone: "success", icon: CircleCheckIcon, iconClass: "text-tone-success-fg" },
@@ -29,6 +30,7 @@ export function SystemPage() {
         description="Is everything under the organisations working: the database, the telephony service, the AI, email. Platform settings are in Settings."
       />
       <HealthSection />
+      <UpdatesSection />
       <AlertsSection />
       <BackupsSection />
     </div>

@@ -50,6 +50,8 @@ def _view(db: Session) -> dict:
         "run": None if not run else {key: run.get(key) for key in _RUN_KEYS},
         "log": updates.log_tail() if run else [],
         "live_calls": len(registry.active(None)),
+        # Whether a backup is taken before installing (the confirm dialog says so when it isn't).
+        "backups": updates.backups.configured(),
     }
 
 
