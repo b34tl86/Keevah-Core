@@ -3,14 +3,15 @@ import { humanize } from "@/lib/format";
 import type { CallLog, TransferAttempt } from "@/types/api";
 
 /**
- * One attempt: "Put through to Support · warm · accepted", "Sales didn't take it", "Support no answer". Without the
- * style, for the list, where the Transferred to column already says "(warm)".
+ * One attempt: "Put through to Support · warm · accepted", "Sales didn't take it", "Support no answer". A person asked
+ * for by name reads "John Smith (Support)", or "John Smith" with no department. Without the style, for the list, where
+ * the Transferred to column already says "(warm)".
  */
 export function describeAttempt(attempt: TransferAttempt, { style = true }: { style?: boolean } = {}): string {
-  const department = humanize(attempt.department);
+  const who = whoFor(attempt);
   // A style newer than this page is left out rather than printed raw.
   const known = attempt.style === "cold" || attempt.style === "warm";
-  const through = style && known ? `Put through to ${department} · ${attempt.style}` : `Put through to ${department}`;
+  const through = style && known ? `Put through to ${who} · ${attempt.style}` : `Put through to ${who}`;
   switch (attempt.outcome) {
     case "put_through":
       return through;
@@ -18,15 +19,21 @@ export function describeAttempt(attempt: TransferAttempt, { style = true }: { st
       return `${through} · accepted`;
     // Also a caller who hung up while the colleague was being asked, so it says what happened, not who chose it.
     case "declined":
-      return `${department} didn't take it`;
+      return `${who} didn't take it`;
     case "no_answer":
-      return `${department} no answer`;
+      return `${who} no answer`;
     default:
       // No outcome at all: just who it was.
-      if (!attempt.outcome) return department;
+      if (!attempt.outcome) return who;
       // An outcome newer than this page, in its own words.
-      return `${department} ${humanize(String(attempt.outcome)).toLowerCase()}`;
+      return `${who} ${humanize(String(attempt.outcome)).toLowerCase()}`;
   }
+}
+
+/** Who an attempt rang: the person as named, with their department, or the department alone. */
+function whoFor({ person, department }: TransferAttempt): string {
+  if (!person) return humanize(department);
+  return department ? `${person} (${humanize(department)})` : person;
 }
 
 /** Every attempt in order, then "message taken" when the caller left one: null for a call with none recorded. */
