@@ -1,0 +1,115 @@
+"""System health → Updates: the API."""
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from backend.database import utcnow
+from backend.models import AuditEvent
+from backend.services import updates
+from tests.conftest import DEFAULT_PASSWORD
+
+H = {"X-CSRF-Token": "test-csrf-token"}
+URL = "/api/system/updates"
+
+
+@pytest.fixture
+def update_dir(tmp_path, monkeypatch):
+    (tmp_path / "request").mkdir()
+    monkeypatch.setattr(updates.settings, "update_dir", str(tmp_path))
+    monkeypatch.setattr(updates.backups, "configured", lambda: False)
+    return tmp_path
+
+
+@pytest.fixture
+def release_out(db, update_dir, monkeypatch):
+    """GitHub has 1.5.0 and this server runs 1.4.0."""
+    monkeypatch.setattr(updates, "installed_version", lambda: "1.4.0")
+    monkeypatch.setattr(updates, "list_tags", lambda: ["v1.4.0", "v1.5.0", "v1.6.0-rc.1"])
+    monkeypatch.setattr(updates, "changelog_at", lambda tag: "## [1.5.0] - 2026-11-20\n\n- **Updates.**\n")
+    updates.check(db)
+    return update_dir
+
+
+def _actions(db):
+    db.expire_all()
+    return [e.action for e in db.query(AuditEvent).order_by(AuditEvent.id) if e.action.startswith("system.update")]
+
+
+def test_not_available_without_the_installers_updater(super_admin_client, monkeypatch):
+    monkeypatch.setattr(updates.settings, "update_dir", "")
+    body = super_admin_client.get(URL).json()
+    assert body["available"] is False and body["latest"] is None
+    assert super_admin_client.post(f"{URL}/check", headers=H).status_code == 409
+    response = super_admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H)
+    assert response.status_code == 409 and "by hand" in response.json()["detail"]
+
+
+def test_the_page_shows_the_newer_release_and_whats_in_it(super_admin_client, release_out):
+    body = super_admin_client.get(URL).json()
+    assert body["available"] and body["installed"] == "1.4.0" and body["latest"] == "1.5.0"
+    assert body["notes"] == [{"version": "1.5.0", "date": "2026-11-20", "body": "- **Updates.**"}]
+    assert body["check"]["ok"] is True and body["run"] is None and body["live_calls"] == 0
+
+
+def test_update_now_needs_the_password_and_writes_the_request(db, super_admin_client, release_out):
+    wrong = super_admin_client.post(URL, json={"current_password": "not it"}, headers=H)
+    assert wrong.status_code == 400 and wrong.json()["detail"][0]["loc"] == ["body", "current_password"]
+    assert _actions(db) == ["system.update_refused"]
+
+    response = super_admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H)
+    assert response.status_code == 202
+    assert json.loads((release_out / "request" / "update.json").read_text())["tag"] == "v1.5.0"
+    assert _actions(db) == ["system.update_refused", "system.update_started"]
+
+    again = super_admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H)
+    assert again.status_code == 409 and again.json()["detail"] == "An update is already under way."
+
+
+def test_up_to_date_is_refused(super_admin_client, release_out, monkeypatch):
+    monkeypatch.setattr(updates, "installed_version", lambda: "1.5.0")
+    assert super_admin_client.get(URL).json()["latest"] is None
+    response = super_admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H)
+    assert response.status_code == 409 and response.json()["detail"] == "Keevah is up to date."
+
+
+def test_scheduling_cancelling_and_its_limits(db, super_admin_client, release_out):
+    def at(delta):
+        return {"current_password": DEFAULT_PASSWORD, "at": (utcnow() + delta).isoformat() + "Z"}
+
+    past = super_admin_client.post(URL, json=at(timedelta(seconds=-5)), headers=H)
+    assert past.status_code == 422 and past.json()["detail"][0]["msg"] == "Choose a time at least a minute from now."
+    far = super_admin_client.post(URL, json=at(timedelta(days=31)), headers=H)
+    assert far.status_code == 422 and far.json()["detail"][0]["msg"] == "Choose a time within the next 30 days."
+
+    response = super_admin_client.post(URL, json=at(timedelta(hours=3)), headers=H)
+    assert response.status_code == 202
+    scheduled = response.json()["scheduled"]
+    assert scheduled["version"] == "1.5.0" and scheduled["by"]
+    assert datetime.fromisoformat(scheduled["at"]) > utcnow() + timedelta(hours=2)
+    assert not (release_out / "request" / "update.json").exists()
+
+    # A new time replaces it.
+    assert super_admin_client.post(URL, json=at(timedelta(hours=5)), headers=H).status_code == 202
+
+    assert super_admin_client.delete(f"{URL}/scheduled", headers=H).status_code == 204
+    assert super_admin_client.get(URL).json()["scheduled"] is None
+    assert super_admin_client.delete(f"{URL}/scheduled", headers=H).status_code == 204  # nothing left: same outcome
+    assert _actions(db) == ["system.update_scheduled", "system.update_scheduled", "system.update_cancelled"]
+
+
+def test_a_running_update_shows_its_step_and_log(super_admin_client, release_out):
+    (release_out / "status.json").write_text(json.dumps(
+        {"id": "r1", "from": "1.4.0", "to": "1.5.0", "step": "installing", "outcome": None,
+         "started_at": "2026-11-05T12:00:00", "secret": "never shown"}))
+    (release_out / "update.log").write_text("==> Installing\n  ✓ done\n")
+    body = super_admin_client.get(URL).json()
+    assert body["run"]["step"] == "installing" and "secret" not in body["run"]
+    assert body["log"] == ["==> Installing", "  ✓ done"]
+    response = super_admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H)
+    assert response.status_code == 409
+
+
+def test_only_super_admins(admin_client, release_out):
+    assert admin_client.get(URL).status_code == 403
+    assert admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H).status_code == 403
