@@ -27,7 +27,6 @@ manage.
 - **Reception settings → Call handling: "Staff can dial outside numbers through Keevah"** (off by default), with an optional **Outside line prefix** of up to 4 digits once it's on.
 - **Call details say who dialled out:** "Dialled Ahmed at Emaar (050 123 4567) for John Smith". The audit log has plain labels for dial-outs, PIN changes, wrong and locked PINs (never the digits) and contact changes.
 
-
 ## [1.5.1] - 2026-11-05
 
 A fix for warm transfers: when the colleague hung up first, the caller was sent to the fallback extension.
