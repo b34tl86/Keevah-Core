@@ -6,6 +6,7 @@ import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
 import { EmailServerPage } from "@/features/platform/EmailServerPage";
 import { SecurityPage } from "@/features/platform/SecurityPage";
+import { FORM_PAGES } from "@/features/settings/pages";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { SetupPage } from "@/features/setup/SetupPage";
 import { PlatformUsagePage } from "@/features/usage/PlatformUsagePage";
@@ -90,7 +91,9 @@ function mockApi() {
 // Each page as a super admin sees it, so every entry (theirs is the widest set) can be checked.
 const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
   ["/settings/setup", SetupPage, "/settings/setup?tenant_id=7"],
-  ["/settings/reception", SettingsPage, "/settings/reception?tenant_id=7"],
+  ...Object.values(FORM_PAGES).map(
+    (p): [string, ComponentType, string] => [p.path, () => <SettingsPage page={p} />, `${p.path}?tenant_id=7`],
+  ),
   ["/settings/knowledge", KnowledgePage, "/settings/knowledge?tenant_id=7"],
   ["/settings/email", EmailServerPage, "/settings/email"],
   ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
@@ -120,18 +123,27 @@ describe("the list of settings", () => {
   it("has every page of the Settings menu", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
-      "/settings/setup", "/settings/reception", "/settings/knowledge", "/settings/contacts", "/settings/users", "/settings/usage",
-      "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/platform-usage",
-      "/settings/security", "/account",
+      "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
+      "/settings/users", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
+      "/settings/platform-usage", "/settings/security", "/account",
     ]) {
       expect(pages).toContain(path);
     }
+    // The old single page is only a redirect now.
+    expect(pages).not.toContain("/settings/reception");
   });
 
-  it("has every Reception settings section", async () => {
+  it("finds every card of the organisation's settings, on the page it's on", async () => {
     const { SECTIONS } = await import("@/features/settings/settings-form");
-    const ids = new Set(SETTINGS.filter((s) => s.path === "/settings/reception").map((s) => s.id));
-    for (const section of SECTIONS) expect(ids).toContain(section.id);
+    // A card with one field is found by that field.
+    const onlyField: Record<string, string> = { fallback: "ai-fallback" };
+    for (const section of SECTIONS) {
+      const onPage = SETTINGS.filter((s) => s.path === FORM_PAGES[section.page].path);
+      const alone = SECTIONS.filter((s) => s.page === section.page).length === 1;
+      // By its own id, or, alone on its page, as the page itself.
+      const found = onPage.some((s) => s.id === section.id || s.id === onlyField[section.id] || (alone && !s.id));
+      expect(found, section.id).toBe(true);
+    }
   });
 });
 
@@ -139,7 +151,7 @@ describe("the words people use", () => {
   const first = (query: string, role: Role) => searchSettings(SETTINGS, query, role)[0];
 
   it.each([
-    ["voice", "admin", "Receptionist voice"],
+    ["voice", "admin", "Voice and greeting"],
     ["ring", "admin", "Ring a person for"],
     ["opening hours", "admin", "Opening hours"],
     ["transcript", "admin", "Include the transcript in summary emails"],
@@ -157,7 +169,7 @@ describe("the words people use", () => {
     ["outside numbers", "admin", "Staff can dial outside numbers through Keevah"],
     ["dial out", "admin", "Dial-out PIN"],
     ["PIN", "admin", "Dial-out PIN"],
-    ["contacts", "admin", "Contacts"],
+    ["contacts", "admin", "Dial-out contacts"],
     ["outside line prefix", "admin", "Outside line prefix"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);

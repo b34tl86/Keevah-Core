@@ -1,4 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { useSettingsHref } from "./use-settings-href";
 import { PlayIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWatch, type UseFormReturn } from "react-hook-form";
@@ -102,7 +104,9 @@ export function NoticeField({ form, tenant }: { form: UseFormReturn<SettingsValu
       {needsName && (
         <p id={ids.hint} className="flex items-start gap-2 text-sm text-tone-warning-fg">
           <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-current" />
-          Set a receptionist name to use this wording.
+          <span>
+            Set a receptionist name in <NameLink /> to use this wording.
+          </span>
         </p>
       )}
       <FieldError id={ids.error}>{errors.ai_notice_template?.message}</FieldError>
@@ -352,4 +356,9 @@ function useNoticePlayer() {
 
   useEffect(() => stop, [stop]);
   return { playing, prepare, play, stop };
+}
+
+/** The receptionist's name is set on Voice and greeting. */
+function NameLink() {
+  return <Link to={`${useSettingsHref("/settings/receptionist")}#ai-receptionist-name`}>Voice and greeting</Link>;
 }

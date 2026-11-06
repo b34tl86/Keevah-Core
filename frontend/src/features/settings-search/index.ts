@@ -7,15 +7,25 @@ import type { Setting } from "./search";
 type Page = Pick<Setting, "page" | "path" | "roles" | "scoped">;
 
 const SETUP: Page = { page: "Setup", path: "/settings/setup", roles: ADMIN_ROLES, scoped: true };
-const RECEPTION: Page = { page: "Reception settings", path: "/settings/reception", roles: ADMIN_ROLES, scoped: true };
+const org = (page: string, path: string): Page => ({ page, path, roles: ADMIN_ROLES, scoped: true });
+const VOICE = org("Voice and greeting", "/settings/receptionist");
+const NOTICE = org("AI notice", "/settings/ai-notice");
+const HOURS = org("Opening hours", "/settings/hours");
+const TIMING = org("Call timing", "/settings/call-timing");
+const DEPARTMENTS = org("Departments", "/settings/departments");
+const STAFF = org("Staff directory", "/settings/staff");
+const DIAL_OUT = org("Dialling out", "/settings/dial-out");
+const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries");
+const RETENTION = org("Data retention", "/settings/retention");
+const PHONE_SYSTEM = org("Phone system", "/settings/phone-system");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", roles: ADMIN_ROLES, scoped: true };
-const CONTACTS: Page = { page: "Contacts", path: "/settings/contacts", roles: ADMIN_ROLES, scoped: true };
+const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", roles: ADMIN_ROLES, scoped: true };
 const USERS: Page ={ page: "Users", path: "/settings/users", roles: ADMIN_ROLES, scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", roles: ADMIN_ROLES, scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", roles: SUPER_ADMIN_ONLY };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", roles: SUPER_ADMIN_ONLY };
 const AI_MODELS: Page = { page: "AI models", path: "/settings/ai-models", roles: SUPER_ADMIN_ONLY };
-const PLATFORM_USAGE: Page = { page: "Usage & AI cost", path: "/settings/platform-usage", roles: SUPER_ADMIN_ONLY };
+const PLATFORM_USAGE: Page = { page: "AI cost", path: "/settings/platform-usage", roles: SUPER_ADMIN_ONLY };
 const SECURITY: Page = { page: "Sign-in security", path: "/settings/security", roles: SUPER_ADMIN_ONLY };
 const ACCOUNT: Page = { page: "My account", path: "/account", roles: ALL_ROLES };
 
@@ -32,234 +42,242 @@ export const SETTINGS: readonly Setting[] = [
   { ...SETUP, label: "Optional", id: "optional", words: ["checklist", "steps"] },
   { ...SETUP, label: "Test call", id: "test-call", words: ["try a call", "check the line", "ring the receptionist"] },
 
-  // ---- Organisation → Reception settings
-  whole(RECEPTION, ["receptionist", "calls", "configuration"]),
-  superOnly({ ...RECEPTION, label: "Organisation", id: "organisation", words: ["company", "tenant"] }),
-  superOnly({ ...RECEPTION, label: "Organisation name", section: "Organisation", id: "org-name", words: ["company name", "rename"] }),
-  superOnly({ ...RECEPTION, label: "Subdomain", section: "Organisation", id: "org-subdomain", words: ["address", "url", "slug"] }),
+  // ---- Organisation → each settings page
+  whole(VOICE, ["receptionist", "persona", "greeting", "voice"]),
+  whole(NOTICE, ["ai notice", "disclosure", "recording notice"]),
+  whole(HOURS, ["opening hours", "time zone", "schedule"]),
+  whole(TIMING, ["call handling", "timings", "timeouts", "ring time"]),
+  whole(DEPARTMENTS, ["routing", "transfer", "fallback"]),
+  whole(STAFF, ["people", "names", "extensions"]),
+  whole(DIAL_OUT, ["outside line", "call out", "pin"]),
+  whole(EMAIL_SUMMARIES, ["email notifications", "summaries", "alerts"]),
+  whole(RETENTION, ["privacy", "history", "delete"]),
+  whole(PHONE_SYSTEM, ["pbx", "ami", "asterisk", "wiring", "organisation"]),
+  superOnly({ ...PHONE_SYSTEM, label: "Organisation", id: "organisation", words: ["company", "tenant"] }),
+  superOnly({ ...PHONE_SYSTEM, label: "Organisation name", section: "Organisation", id: "org-name", words: ["company name", "rename"] }),
+  superOnly({ ...PHONE_SYSTEM, label: "Subdomain", section: "Organisation", id: "org-subdomain", words: ["address", "url", "slug"] }),
   superOnly({
-    ...RECEPTION,
+    ...PHONE_SYSTEM,
     label: "Organisation is active",
     section: "Organisation",
     id: "org-active",
     words: ["deactivate", "disable", "suspend", "enable"],
   }),
   superOnly({
-    ...RECEPTION,
+    ...PHONE_SYSTEM,
     label: "Show server status on this organisation's dashboard",
     section: "Organisation",
     id: "org-server-status",
     words: ["health", "system status"],
   }),
 
-  { ...RECEPTION, label: "PBX connection", id: "pbx", words: ["phone system", "asterisk", "grandstream", "yeastar", "ami"] },
-  { ...RECEPTION, label: "PBX host / IP", section: "PBX connection", id: "pbx-host", words: ["ip address", "server", "phone system"] },
-  { ...RECEPTION, label: "AMI port", section: "PBX connection", id: "pbx-port", words: ["pbx port"] },
-  { ...RECEPTION, label: "AMI username", section: "PBX connection", id: "ami-username", words: ["pbx login", "user name"] },
-  { ...RECEPTION, label: "AMI password", section: "PBX connection", id: "ami-password", words: ["pbx password", "secret"] },
-  { ...RECEPTION, label: "Test connection", section: "PBX connection", id: "pbx", words: ["test pbx", "check pbx", "ping"] },
+  { ...PHONE_SYSTEM, label: "PBX connection", id: "pbx", words: ["phone system", "asterisk", "grandstream", "yeastar", "ami"] },
+  { ...PHONE_SYSTEM, label: "PBX host / IP", section: "PBX connection", id: "pbx-host", words: ["ip address", "server", "phone system"] },
+  { ...PHONE_SYSTEM, label: "AMI port", section: "PBX connection", id: "pbx-port", words: ["pbx port"] },
+  { ...PHONE_SYSTEM, label: "AMI username", section: "PBX connection", id: "ami-username", words: ["pbx login", "user name"] },
+  { ...PHONE_SYSTEM, label: "AMI password", section: "PBX connection", id: "ami-password", words: ["pbx password", "secret"] },
+  { ...PHONE_SYSTEM, label: "Test connection", section: "PBX connection", id: "pbx", words: ["test pbx", "check pbx", "ping"] },
   superOnly({
-    ...RECEPTION,
+    ...PHONE_SYSTEM,
     label: "AI receptionist's extension",
     section: "PBX connection",
     id: "sip-extension",
     words: ["phone system wiring", "sip extension", "ai extension"],
   }),
   superOnly({
-    ...RECEPTION,
+    ...PHONE_SYSTEM,
     label: "SIP password",
     section: "PBX connection",
     id: "sip-password",
     words: ["phone system wiring", "extension password"],
   }),
   superOnly({
-    ...RECEPTION,
+    ...PHONE_SYSTEM,
     label: "Trunk name",
     section: "PBX connection",
     id: "asterisk-trunk",
     words: ["phone system wiring", "asterisk", "pjsip", "endpoint"],
   }),
   superOnly({
-    ...RECEPTION,
+    ...PHONE_SYSTEM,
     label: "Route name",
     section: "PBX connection",
     id: "asterisk-context",
     words: ["phone system wiring", "asterisk", "dialplan", "context"],
   }),
 
-  { ...RECEPTION, label: "AI receptionist", id: "receptionist", words: ["assistant", "bot", "agent"] },
+  { ...VOICE, label: "Voice and greeting", id: "receptionist", words: ["assistant", "bot", "agent"] },
   {
-    ...RECEPTION,
+    ...VOICE,
     label: "Persona & instructions",
-    section: "AI receptionist",
+    section: "Voice and greeting",
     id: "ai-persona",
     words: ["prompt", "greeting", "tone", "script", "faq", "personality"],
   },
-  { ...RECEPTION, label: "Receptionist name", section: "AI receptionist", id: "ai-receptionist-name", words: ["introduces"] },
+  { ...VOICE, label: "Receptionist name", section: "Voice and greeting", id: "ai-receptionist-name", words: ["introduces"] },
   {
-    ...RECEPTION,
+    ...NOTICE,
     label: "AI notice",
-    section: "AI receptionist",
     id: "ai-notice",
     words: ["disclosure", "recording notice", "announcement", "transcribed", "compliance", "legal"],
   },
   {
-    ...RECEPTION,
+    ...NOTICE,
     label: "Play this notice on calls",
-    section: "AI receptionist",
+    section: "AI notice",
     id: "ai-notice-enabled",
     words: ["ai notice", "disclosure", "recording notice", "turn off"],
   },
-  { ...RECEPTION, label: "Receptionist voice", section: "AI receptionist", id: "ai-voice", words: ["accent", "sound", "speaker"] },
+  { ...VOICE, label: "Receptionist voice", section: "Voice and greeting", id: "ai-voice", words: ["accent", "sound", "speaker"] },
   {
-    ...RECEPTION,
+    ...VOICE,
     label: "Reduce background noise on callers' audio",
-    section: "AI receptionist",
+    section: "Voice and greeting",
     id: "noise-reduction",
     words: ["noise reduction", "echo", "hiss", "audio quality"],
   },
   {
-    ...RECEPTION,
+    ...DEPARTMENTS,
     label: "Fallback extension",
-    section: "AI receptionist",
+    section: "Fallback extension",
     id: "ai-fallback",
     words: ["operator", "default extension", "transfer", "unavailable"],
   },
 
-  { ...RECEPTION, label: "Call handling", id: "call-handling", words: ["timings", "timeouts"] },
+  { ...TIMING, label: "Call timing", id: "call-handling", words: ["timings", "timeouts"] },
   {
-    ...RECEPTION,
+    ...TIMING,
     label: "Ring a person for",
-    section: "Call handling",
+    section: "Call timing",
     id: "call-ring_seconds",
     words: ["ring time", "transfer", "no answer", "timeout", "seconds"],
   },
   {
-    ...RECEPTION,
+    ...TIMING,
     label: "Longest call",
-    section: "Call handling",
+    section: "Call timing",
     id: "call-max_call_minutes",
     words: ["maximum call length", "call limit", "duration", "minutes"],
   },
   {
-    ...RECEPTION,
+    ...TIMING,
     label: "Check on a silent caller after",
-    section: "Call handling",
+    section: "Call timing",
     id: "call-silence_prompt_seconds",
     words: ["silence", "quiet", "dead air", "still there"],
   },
   {
-    ...RECEPTION,
+    ...TIMING,
     label: "Then hang up after",
-    section: "Call handling",
+    section: "Call timing",
     id: "call-silence_hangup_seconds",
     words: ["silence", "hang up", "disconnect", "end call"],
   },
   {
-    ...RECEPTION,
+    ...DIAL_OUT,
     label: "Staff can dial outside numbers through Keevah",
-    section: "Call handling",
+    section: "Dialling out",
     id: "dial-out-enabled",
     words: ["dial out", "outbound", "outside line", "call out", "external calls"],
   },
   // The prefix only shows while dial-out is on, so it opens at the switch above it.
   {
-    ...RECEPTION,
+    ...DIAL_OUT,
     label: "Outside line prefix",
-    section: "Call handling",
+    section: "Dialling out",
     id: "dial-out-enabled",
     words: ["dial out", "9 for an outside line", "outbound"],
   },
 
-  { ...RECEPTION, label: "Email notifications", id: "notifications", words: ["alerts", "summaries", "emails"] },
+  { ...EMAIL_SUMMARIES, label: "Email summaries", id: "notifications", words: ["alerts", "summaries", "emails"] },
   {
-    ...RECEPTION,
+    ...EMAIL_SUMMARIES,
     label: "Send call summaries to",
-    section: "Email notifications",
+    section: "Email summaries",
     id: "notification-email",
     words: ["email address", "recipient", "inbox", "notify"],
   },
   {
-    ...RECEPTION,
+    ...EMAIL_SUMMARIES,
     label: "Which calls",
-    section: "Email notifications",
+    section: "Email summaries",
     id: "email-trigger",
     words: ["follow-up", "only important", "action required", "filter"],
   },
   {
-    ...RECEPTION,
+    ...EMAIL_SUMMARIES,
     label: "Include the transcript in summary emails",
-    section: "Email notifications",
+    section: "Email summaries",
     id: "email-transcript",
     words: ["conversation"],
   },
-  { ...RECEPTION, label: "Send a test email", section: "Email notifications", id: "notifications", words: ["test email"] },
+  { ...EMAIL_SUMMARIES, label: "Send a test email", section: "Email summaries", id: "notifications", words: ["test email"] },
 
   {
-    ...RECEPTION,
+    ...DEPARTMENTS,
     label: "Departments",
     id: "departments",
     words: ["teams", "transfer", "extensions", "put through", "routing"],
   },
   {
-    ...RECEPTION,
+    ...DEPARTMENTS,
     label: "Warm or cold transfer",
     section: "Departments",
     id: "departments",
     words: ["transfer", "consult", "announce", "blind transfer"],
   },
   {
-    ...RECEPTION,
+    ...DEPARTMENTS,
     label: "Send notes",
     section: "Departments",
     id: "departments",
     words: ["notes email", "handover", "transfer notes"],
   },
   {
-    ...RECEPTION,
+    ...STAFF,
     label: "Staff",
     id: "staff",
     words: ["people", "person", "employees", "colleagues", "directory", "names", "transfer"],
   },
   {
-    ...RECEPTION,
+    ...STAFF,
     label: "Dial-out PIN",
-    section: "Staff",
+    section: "Staff directory",
     id: "staff",
     words: ["pin", "pin code", "dial out", "passcode", "outbound"],
   },
   {
-    ...RECEPTION,
+    ...HOURS,
     label: "Opening hours",
     id: "hours",
     words: ["business hours", "office hours", "schedule", "open", "closed", "after hours", "days", "weekend"],
   },
-  { ...RECEPTION, label: "Time zone", section: "Opening hours", id: "time-zone", words: ["timezone", "clock", "tz"] },
+  { ...HOURS, label: "Time zone", section: "Opening hours", id: "time-zone", words: ["timezone", "clock", "tz"] },
   {
-    ...RECEPTION,
+    ...HOURS,
     label: "Set opening hours",
     section: "Opening hours",
     id: "hours-enabled",
     words: ["business hours", "always open", "office hours"],
   },
-  { ...RECEPTION, label: "Data retention", id: "retention", words: ["privacy", "gdpr", "delete", "keep", "history"] },
+  { ...RETENTION, label: "Data retention", id: "retention", words: ["privacy", "gdpr", "delete", "keep", "history"] },
   {
-    ...RECEPTION,
+    ...RETENTION,
     label: "Keep call history for",
     section: "Data retention",
     id: "retention-days",
     words: ["retention", "delete old calls", "purge", "gdpr", "privacy"],
   },
-  superOnly({ ...RECEPTION, label: "Danger zone", id: "danger-zone", words: ["delete", "remove", "erase"] }),
+  superOnly({ ...RETENTION, label: "Danger zone", id: "danger-zone", words: ["delete", "remove", "erase"] }),
   superOnly({
-    ...RECEPTION,
+    ...RETENTION,
     label: "Clear history",
     section: "Danger zone",
     id: "danger-zone",
     words: ["erase calls", "wipe", "delete call logs"],
   }),
   superOnly({
-    ...RECEPTION,
+    ...RETENTION,
     label: "Remove organisation",
     section: "Danger zone",
     id: "danger-zone",

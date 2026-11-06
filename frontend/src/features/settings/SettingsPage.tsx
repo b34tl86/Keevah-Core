@@ -1,5 +1,5 @@
-// Reception settings: how the AI receptionist answers one organisation's calls.
-// Admins edit their own organisation; super admins pick one with ?tenant_id= (from Organisations).
+// One page of an organisation's settings (pages.ts). Admins edit their own organisation; super admins pick one with
+// ?tenant_id= (from Organisations). /settings/reception, the old single page, sends each link to the page it means.
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
@@ -12,12 +12,12 @@ import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
+import { SETTINGS } from "@/features/settings-search";
+import { FORM_PAGES, pageOfSection, type FormPage } from "./pages";
 import { SettingsForm } from "./SettingsForm";
 
-const PAGE_TITLE = "Reception settings";
-
 /** "7" -> 7. Anything else (missing, "0", "-1", "7a", "1e3") -> null. */
-export function SettingsPage() {
+export function SettingsPage({ page }: { page: FormPage }) {
   const user = useUser();
   const [params] = useSearchParams();
   const isSuper = isSuperRole(user.role);
@@ -25,46 +25,48 @@ export function SettingsPage() {
 
   if (isSuper && tenantId === null) {
     if (params.has("tenant_id")) return <Navigate to="/settings/organisations" replace />;
-    return <SuperAdminDefaultSettings />;
+    return <SuperAdminDefaultSettings page={page} />;
   }
-  if (tenantId === null) return <TenantUnavailable isSuper={false} />;
-  return <TenantSettings key={tenantId} tenantId={tenantId} isSuper={isSuper} />;
+  if (tenantId === null) return <TenantUnavailable isSuper={false} title={page.label} />;
+  return <TenantSettings key={tenantId} tenantId={tenantId} isSuper={isSuper} page={page} />;
 }
 
-function SuperAdminDefaultSettings() {
+function SuperAdminDefaultSettings({ page }: { page: FormPage }) {
   const tenants = useQuery(tenantsQuery());
   // Keeps a link's #field, so it opens once the organisation is picked.
   const { hash } = useLocation();
 
-  if (tenants.isPending) return <SettingsSkeleton />;
+  if (tenants.isPending) return <SettingsSkeleton title={page.label} />;
   if (tenants.isError) {
-    return <LoadError error={tenants.error} onRetry={() => void tenants.refetch()} />;
+    return <LoadError title={page.label} error={tenants.error} onRetry={() => void tenants.refetch()} />;
   }
   const first = tenants.data?.[0];
   if (!first) {
     return <Navigate to="/settings/organisations" replace />;
   }
-  return <Navigate to={`/settings/reception?tenant_id=${first.id}${hash}`} replace />;
+  return <Navigate to={`${page.path}?tenant_id=${first.id}${hash}`} replace />;
 }
 
-function TenantSettings({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
+function TenantSettings({ tenantId, isSuper, page }: { tenantId: number; isSuper: boolean; page: FormPage }) {
   const tenant = useQuery(tenantQuery(tenantId));
 
   // Keep showing the form if a background refetch fails; only a first load can error out.
-  if (tenant.data) return <SettingsForm key={tenant.data.id} tenant={tenant.data} isSuper={isSuper} />;
-  if (tenant.isPending) return <SettingsSkeleton />;
-  if (isStatus(tenant.error, 404) || isStatus(tenant.error, 403)) return <TenantUnavailable isSuper={isSuper} />;
-  return <LoadError error={tenant.error} onRetry={() => void tenant.refetch()} />;
+  if (tenant.data) return <SettingsForm key={tenant.data.id} tenant={tenant.data} isSuper={isSuper} page={page} />;
+  if (tenant.isPending) return <SettingsSkeleton title={page.label} />;
+  if (isStatus(tenant.error, 404) || isStatus(tenant.error, 403)) {
+    return <TenantUnavailable isSuper={isSuper} title={page.label} />;
+  }
+  return <LoadError title={page.label} error={tenant.error} onRetry={() => void tenant.refetch()} />;
 }
 
-function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  useDocumentTitle(PAGE_TITLE);
+function LoadError({ title, error, onRetry }: { title: string; error: unknown; onRetry: () => void }) {
+  useDocumentTitle(title);
   return <ErrorState error={error} title="Couldn't load these settings" onRetry={onRetry} className="min-h-[50vh]" />;
 }
 
 /** 404/403: the organisation is gone or out of scope. Offer the way back. */
-function TenantUnavailable({ isSuper }: { isSuper: boolean }) {
-  useDocumentTitle(PAGE_TITLE);
+function TenantUnavailable({ isSuper, title }: { isSuper: boolean; title: string }) {
+  useDocumentTitle(title);
   return (
     <div className="flex min-h-[50vh] flex-col items-center justify-center gap-2 pb-12">
       <ErrorState
@@ -79,8 +81,8 @@ function TenantUnavailable({ isSuper }: { isSuper: boolean }) {
   );
 }
 
-function SettingsSkeleton() {
-  useDocumentTitle(PAGE_TITLE);
+function SettingsSkeleton({ title }: { title: string }) {
+  useDocumentTitle(title);
   return (
     <div className="space-y-6" aria-busy="true">
       <span className="sr-only" role="status">
@@ -90,14 +92,9 @@ function SettingsSkeleton() {
         <Skeleton className="h-8 w-56 max-w-full" />
         <Skeleton className="h-4 w-80 max-w-full" />
       </div>
-      <div className="lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8" aria-hidden="true">
-        <div className="hidden space-y-2 lg:block">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-7 w-32" />
-          ))}
-        </div>
+      <div aria-hidden="true">
         <div className="max-w-3xl min-w-0 space-y-6">
-          {[3, 4, 2].map((rows, i) => (
+          {[3, 2].map((rows, i) => (
             <Card key={i}>
               <CardHeader className="border-b">
                 <Skeleton className="h-5 w-40" />
@@ -117,4 +114,18 @@ function SettingsSkeleton() {
       </div>
     </div>
   );
+}
+
+/**
+ * /settings/reception, the old single page: a link to one of its sections or fields ("#pbx" from the setup checklist,
+ * "#call-ring_seconds" from a bookmark) goes to the page that has it now. Anything else opens Voice and greeting.
+ */
+export function ReceptionRedirect() {
+  const { search, hash } = useLocation();
+  const id = decodeURIComponent(hash.slice(1));
+  const page =
+    pageOfSection(id) ??
+    Object.values(FORM_PAGES).find((p) => SETTINGS.some((s) => s.id === id && s.path === p.path)) ??
+    FORM_PAGES.receptionist;
+  return <Navigate to={`${page.path}${search}${hash}`} replace />;
 }

@@ -35,7 +35,7 @@ export function NotificationsSection({
   return (
     <SettingsSection
       id="notifications"
-      title="Email notifications"
+      title="Email summaries"
       description="When a call ends, email its summary, action items and any message taken. The email server itself is set up once, by a super admin, in Settings."
     >
       <FieldGroup>

@@ -206,7 +206,7 @@ export function TenantsPage() {
                       >
                         <TableCell className="pl-(--card-spacing)">
                           <Link
-                            to={`/settings/reception?tenant_id=${tenant.id}`}
+                            to={`/settings/receptionist?tenant_id=${tenant.id}`}
                             onClick={(e) => {
                               // On desktop split view, clicking sets active inspector without navigating away
                               if (window.innerWidth >= 1280) {
@@ -234,7 +234,7 @@ export function TenantsPage() {
                         </TableCell>
                         <TableCell className="pr-(--card-spacing) text-right">
                           <Button variant="outline" size="sm" asChild>
-                            <Link to={`/settings/reception?tenant_id=${tenant.id}`} aria-label={`Configure ${tenant.name}`}>
+                            <Link to={`/settings/receptionist?tenant_id=${tenant.id}`} aria-label={`Configure ${tenant.name}`}>
                               Configure
                             </Link>
                           </Button>

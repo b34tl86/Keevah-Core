@@ -56,7 +56,7 @@ export const setupApi = {
   startTestCall: (tenantId: number, target: string) => api.post<TestCall>(`/api/tenants/${tenantId}/test-calls`, { target }),
 };
 
-/** "/settings/reception#pbx" for a super admin's chosen organisation: "/settings/reception?tenant_id=9#pbx". */
+/** "/settings/phone-system#pbx" for a super admin's chosen organisation: "/settings/phone-system?tenant_id=9#pbx". */
 export function scopedLink(link: string, tenantId: number | null): string {
   if (tenantId === null) return link;
   const hashAt = link.indexOf("#");
