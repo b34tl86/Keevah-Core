@@ -58,7 +58,7 @@ export function CallDetailRoute() {
     <Sheet open onOpenChange={(open) => !open && close()}>
       <SheetContent
         side="right"
-        className="w-full gap-0 sm:max-w-2xl"
+        className="w-full gap-0 data-[side=right]:sm:max-w-2xl"
         // There's no trigger to return to; the row that opened this call is the natural place.
         onCloseAutoFocus={(e) => {
           e.preventDefault();
