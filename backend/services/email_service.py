@@ -27,6 +27,13 @@ NO_SERVER = "No email server is set up. A super admin can add one on the System 
 NO_RECIPIENT = ("This organisation has no address for call summaries. Add one in Reception settings → Email "
                 "notifications, under Send call summaries to.")
 NO_NOTES_ADDRESS = "Notes not sent: the department has no notes address"
+NO_TLS = ("The email server isn't set to use encryption, so the call wasn't sent. A super admin can turn on TLS on "
+          "the System page.")
+
+
+def is_encrypted(config: "SmtpConfig") -> bool:
+    """Port 465 is TLS from the start; any other port needs STARTTLS switched on."""
+    return config.port == 465 or config.use_tls
 
 
 @dataclass
@@ -123,8 +130,13 @@ async def send_email(
     )
 
 
-def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
-    """Generate (subject, plain_text, html) for a finished call."""
+def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, summary: bool = True,
+                      transcript: bool | None = None, sent_by: str | None = None) -> tuple[str, str, str]:
+    """Generate (subject, plain_text, html) for a finished call.
+
+    details: who called (name, company, number, callback number, reference). summary: the intent, AI summary, action
+    items and voicemail. transcript: None follows the organisation's setting. sent_by: a member sent it by hand.
+    The time, length and outcome of the call and the link to it are always there."""
     caller_disp = log.caller_name or "Unknown caller"
     if log.caller_company:
         caller_disp += f" ({log.caller_company})"
@@ -138,46 +150,56 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
     }
     disp_text = disposition_map.get(log.disposition, str(log.disposition))
 
-    subject = f"[{tenant.name}] Call from {caller_phone} ({caller_disp}) - {disp_text}"
-    if log.is_test:
-        subject = f"[Test call] {subject}"
     started = None
     if log.started_at:
         local = log.started_at.replace(tzinfo=UTC).astimezone(local_time.zone(tenant.time_zone or "UTC"))
         started = f"{local:%d %b %Y, %H:%M} {local.tzname()}"
+    if details:
+        subject = f"[{tenant.name}] Call from {caller_phone} ({caller_disp}) - {disp_text}"
+    else:
+        subject = f"[{tenant.name}] Call on {started or 'an unknown date'} - {disp_text}"
+    if log.is_test:
+        subject = f"[Test call] {subject}"
+    reference = log.reference_number if details else None
+    callback = log.callback_number if details else None
+    intent = log.intent_detected if summary else None
+    action_items = log.action_items if summary else None
+    voicemail = log.voicemail_message if summary else None
 
     # Plain text version
     lines = [
         "KEEVAH AI RECEPTIONIST CALL SUMMARY",
         f"Organisation: {tenant.name}",
-        f"Caller: {caller_disp} <{caller_phone}>",
+        *([f"Caller: {caller_disp} <{caller_phone}>"] if details else []),
         f"Started: {started or 'N/A'}",
         f"Duration: {log.duration_seconds}s",
         f"Disposition: {disp_text}",
     ]
-    if log.reference_number:
-        lines.append(f"Reference Number: {log.reference_number}")
-    if log.intent_detected:
-        lines.append(f"Detected Intent: {log.intent_detected}")
-    if log.callback_number:
-        lines.append(f"Callback Number: {log.callback_number}")
+    if reference:
+        lines.append(f"Reference Number: {reference}")
+    if intent:
+        lines.append(f"Detected Intent: {intent}")
+    if callback:
+        lines.append(f"Callback Number: {callback}")
 
-    lines.append("")
-    lines.append("--- AI SUMMARY ---")
-    lines.append(log.ai_summary or "No summary available.")
+    if summary:
+        lines.append("")
+        lines.append("--- AI SUMMARY ---")
+        lines.append(log.ai_summary or "No summary available.")
 
-    if log.action_items:
+    if action_items:
         lines.append("")
         lines.append("--- ACTION ITEMS ---")
-        for item in log.action_items:
+        for item in action_items:
             lines.append(f"• {item}")
 
-    if log.voicemail_message:
+    if voicemail:
         lines.append("")
         lines.append("--- VOICEMAIL MESSAGE ---")
-        lines.append(log.voicemail_message)
+        lines.append(voicemail)
 
-    include_transcript = bool(tenant.email_include_transcript) and bool(log.transcripts)
+    wanted = bool(tenant.email_include_transcript) if transcript is None else transcript
+    include_transcript = wanted and bool(log.transcripts)
     call_link = public_url(f"/call-logs/{log.id}") if log.id else None
     if call_link:
         lines.append("")
@@ -190,12 +212,17 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
             speaker_label = "AI" if str(t.speaker).endswith("ai") else "Caller"
             lines.append(f"[{speaker_label}] {t.text}")
 
+    footer = (f"Sent by {sent_by} from Keevah for {tenant.name}. Don't forward it outside {tenant.name}."
+              if sent_by else f"Sent automatically by Keevah AI Receptionist for {tenant.name}.")
+    if sent_by:
+        lines.append("")
+        lines.append(footer)
     plain_text = "\n".join(lines)
 
     # HTML version with elegant, email-client friendly styling
     action_items_html = ""
-    if log.action_items:
-        items_li = "".join(f"<li style='margin-bottom: 6px;'>{html.escape(str(item))}</li>" for item in log.action_items)
+    if action_items:
+        items_li = "".join(f"<li style='margin-bottom: 6px;'>{html.escape(str(item))}</li>" for item in action_items)
         action_items_html = f"""
         <div style="margin-top: 20px; padding: 14px 16px; background: #fefce8; border-left: 4px solid #eab308; border-radius: 6px;">
             <h3 style="margin: 0 0 8px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; color: #854d0e;">Action Items</h3>
@@ -204,11 +231,11 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
         """
 
     voicemail_html = ""
-    if log.voicemail_message:
+    if voicemail:
         voicemail_html = f"""
         <div style="margin-top: 20px; padding: 14px 16px; background: #eff6ff; border-left: 4px solid #3b82f6; border-radius: 6px;">
             <h3 style="margin: 0 0 8px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; color: #1e40af;">Voicemail Message</h3>
-            <p style="margin: 0; color: #1e3a8a; font-size: 14px; line-height: 1.5; font-style: italic;">&ldquo;{html.escape(log.voicemail_message)}&rdquo;</p>
+            <p style="margin: 0; color: #1e3a8a; font-size: 14px; line-height: 1.5; font-style: italic;">&ldquo;{html.escape(voicemail)}&rdquo;</p>
         </div>
         """
 
@@ -239,6 +266,15 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
         </div>
         """
 
+    caller_row_html = "" if not details else f"""<tr>
+                            <td style="padding: 6px 0; color: #6b7280; width: 140px;">Caller:</td>
+                            <td style="padding: 6px 0; font-weight: 600; color: #111827;">{html.escape(caller_disp)} <span style="font-weight: normal; color: #6b7280;">({html.escape(caller_phone)})</span></td>
+                        </tr>"""
+    summary_html = "" if not summary else f"""<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px;">
+                        <h3 style="margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #475569;">Summary</h3>
+                        <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #1e293b;">{html.escape(log.ai_summary or "No summary available.")}</p>
+                    </div>"""
+
     html_content = f"""
     <!DOCTYPE html>
     <html>
@@ -254,27 +290,21 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
             <tr>
                 <td style="padding: 24px;">
                     <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom: 20px; font-size: 14px; border-collapse: collapse;">
+                        {caller_row_html}
                         <tr>
-                            <td style="padding: 6px 0; color: #6b7280; width: 140px;">Caller:</td>
-                            <td style="padding: 6px 0; font-weight: 600; color: #111827;">{html.escape(caller_disp)} <span style="font-weight: normal; color: #6b7280;">({html.escape(caller_phone)})</span></td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 6px 0; color: #6b7280;">Disposition:</td>
+                            <td style="padding: 6px 0; color: #6b7280; width: 140px;">Disposition:</td>
                             <td style="padding: 6px 0; font-weight: 600; color: #111827;">{html.escape(disp_text)}</td>
                         </tr>
                         <tr>
                             <td style="padding: 6px 0; color: #6b7280;">Time:</td>
                             <td style="padding: 6px 0; color: #374151;">{html.escape(started or 'N/A')} ({log.duration_seconds}s)</td>
                         </tr>
-                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Reference #:</td><td style='padding: 6px 0; font-family: monospace; color: #111827;'>{html.escape(log.reference_number)}</td></tr>" if log.reference_number else ""}
-                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Intent:</td><td style='padding: 6px 0; color: #374151;'>{html.escape(log.intent_detected)}</td></tr>" if log.intent_detected else ""}
-                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Callback:</td><td style='padding: 6px 0; font-weight: 600; color: #111827;'>{html.escape(log.callback_number)}</td></tr>" if log.callback_number else ""}
+                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Reference #:</td><td style='padding: 6px 0; font-family: monospace; color: #111827;'>{html.escape(reference)}</td></tr>" if reference else ""}
+                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Intent:</td><td style='padding: 6px 0; color: #374151;'>{html.escape(intent)}</td></tr>" if intent else ""}
+                        {f"<tr><td style='padding: 6px 0; color: #6b7280;'>Callback:</td><td style='padding: 6px 0; font-weight: 600; color: #111827;'>{html.escape(callback)}</td></tr>" if callback else ""}
                     </table>
 
-                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px;">
-                        <h3 style="margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #475569;">Summary</h3>
-                        <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #1e293b;">{html.escape(log.ai_summary or "No summary available.")}</p>
-                    </div>
+                    {summary_html}
 
                     {action_items_html}
                     {voicemail_html}
@@ -284,7 +314,7 @@ def format_call_email(tenant: Tenant, log: CallLog) -> tuple[str, str, str]:
             </tr>
             <tr>
                 <td style="padding: 16px 24px; background: #f8fafc; border-top: 1px solid #e5e7eb; font-size: 12px; color: #94a3b8; text-align: center;">
-                    Sent automatically by Keevah AI Receptionist for {html.escape(tenant.name)}.
+                    {html.escape(footer)}
                 </td>
             </tr>
         </table>
@@ -339,6 +369,20 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tupl
     ok, msg = _sync_send_email(config, to, subject, plain_text, html_content)
     if ok:
         log.info("Sent call summary email for call %s to %s", call_log.id, to)
+        return True, ""
+    _record_failure(db, tenant, call_log.id, msg, to=to)
+    return False, msg
+
+
+def send_call_to_member(db: Session, tenant: Tenant, call_log: CallLog, config: SmtpConfig, to: str, sent_by: str, *,
+                        details: bool, summary: bool, transcript: bool) -> tuple[bool, str]:
+    """Emails the chosen parts of a call to one member, over an encrypted connection only (the caller checks with
+    is_encrypted first). A failure goes in the audit log. Returns (sent, why not)."""
+    subject, plain_text, html_content = format_call_email(
+        tenant, call_log, details=details, summary=summary, transcript=transcript, sent_by=sent_by)
+    ok, msg = _sync_send_email(config, to, subject, plain_text, html_content)
+    if ok:
+        log.info("Emailed call %s to a member, %s", call_log.id, to)
         return True, ""
     _record_failure(db, tenant, call_log.id, msg, to=to)
     return False, msg
