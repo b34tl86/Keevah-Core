@@ -40,7 +40,8 @@ export function TestBadge() {
 }
 
 export function RoleBadge({ role }: { role: Role }) {
-  const r = ROLES[role];
+  // An account whose roles live on its memberships comes back as "member": an unknown role is shown, never a crash.
+  const r = ROLES[role] ?? { label: role.charAt(0).toUpperCase() + role.slice(1).replaceAll("_", " "), tone: "neutral" as const };
   return <ToneBadge tone={r.tone}>{r.label}</ToneBadge>;
 }
 

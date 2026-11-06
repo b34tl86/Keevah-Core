@@ -281,6 +281,11 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  /* A spinner is the only sign that something is still working: it keeps turning, slower. */
+  .animate-spin {
+    animation-duration: 1.5s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 /* A setting opened from the search: a ring and a faint tint round its field for two seconds, so the eye finds it.
