@@ -66,6 +66,7 @@ ROWS: list[Row] = [
     Row("GET", "/api/call-logs/{call_id}", outsider(EVERYONE, HIDDEN)),
     Row("POST", "/api/call-logs/{call_id}/returned", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the billing call is not a message
     Row("DELETE", "/api/call-logs/{call_id}/returned", outsider(ADMINS, HIDDEN)),  # past the guard: 409, as above
+    Row("POST", "/api/call-logs/{call_id}/email", outsider(ADMINS, HIDDEN)),  # past the guard: 409, no recipient
     # --- dashboard
     Row("GET", "/api/dashboard", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/dashboard/status", outsider(EVERYONE, HIDDEN)),

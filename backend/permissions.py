@@ -15,6 +15,7 @@ class Cap(StrEnum):
     CALLS_TRANSCRIPTS = "calls.transcripts"
     CALLS_EXPORT = "calls.export"
     CALLS_MARK_RETURNED = "calls.mark_returned"
+    CALLS_RESEND_EMAIL = "calls.resend_email"  # owners and admins: email a call's summary to the recipient again
     SETTINGS_VIEW = "settings.view"
     SETTINGS_RECEPTION = "settings.reception"
     SETTINGS_DEPARTMENTS = "settings.departments"

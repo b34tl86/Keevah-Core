@@ -24,6 +24,8 @@ from backend.services.public_links import public_url
 log = logging.getLogger(__name__)
 
 NO_SERVER = "No email server is set up. A super admin can add one on the System page."
+NO_RECIPIENT = ("This organisation has no address for call summaries. Add one in Reception settings → Email "
+                "notifications, under Send call summaries to.")
 NO_NOTES_ADDRESS = "Notes not sent: the department has no notes address"
 
 
@@ -320,16 +322,26 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             log.info("Call %s skipped email notification (trigger=%s)", call_log_id, tenant.email_trigger)
             return
 
-        config = resolve_smtp_config(db, tenant)
-        if not config:
-            _record_failure(db, tenant, call_log_id, NO_SERVER, to=tenant.notification_email)
-            return
-        subject, plain_text, html_content = format_call_email(tenant, call_log)
-        ok, msg = _sync_send_email(config, tenant.notification_email, subject, plain_text, html_content)
-        if ok:
-            log.info("Sent call summary email for call %s to %s", call_log_id, tenant.notification_email)
-        else:
-            _record_failure(db, tenant, call_log_id, msg, to=tenant.notification_email)
+        deliver_call_summary(db, tenant, call_log)
+
+
+def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tuple[bool, str]:
+    """Emails the call's summary to the organisation's recipient now, whatever the email trigger says. A failure goes
+    in the audit log, as after a call. Returns (sent, why not)."""
+    to = tenant.notification_email
+    if not to:
+        return False, NO_RECIPIENT
+    config = resolve_smtp_config(db, tenant)
+    if not config:
+        _record_failure(db, tenant, call_log.id, NO_SERVER, to=to)
+        return False, NO_SERVER
+    subject, plain_text, html_content = format_call_email(tenant, call_log)
+    ok, msg = _sync_send_email(config, to, subject, plain_text, html_content)
+    if ok:
+        log.info("Sent call summary email for call %s to %s", call_log.id, to)
+        return True, ""
+    _record_failure(db, tenant, call_log.id, msg, to=to)
+    return False, msg
 
 
 def send_department_notes_job(tenant_id: int, call_log_id: int, department: str, db_engine: Any = None,

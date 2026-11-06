@@ -29,4 +29,7 @@ export const markReturned = (id: number, returned: boolean): Promise<void> =>
   returned ? api.post<void>(`/api/call-logs/${id}/returned`) : api.delete(`/api/call-logs/${id}/returned`);
 
 /** CSV download link for the current filters. Admin+ only (the endpoint enforces it). */
+/** Emails the call's summary to the organisation's recipient again (admins). 409 or 502 say why it wasn't sent. */
+export const resendSummary = (id: number) => api.post<{ to: string }>(`/api/call-logs/${id}/email`);
+
 export const exportUrl = (filters: CallLogFilters) => `/api/call-logs/export${toQueryString({ ...filters })}`;
