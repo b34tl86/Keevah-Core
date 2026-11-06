@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A roadmap** (`ROADMAP.md`): what Keevah does today, the technology gaps before selling it to more clients,
+  and the order we plan to close them.
+
 ## [1.10.0] - 2026-11-06
 
 Settings is a page per job, grouped by what you came to do, instead of one long Reception settings page.

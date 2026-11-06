@@ -181,6 +181,7 @@ packaging/        the keevah launcher, the PyInstaller spec and the package smok
 .github/          CI checks, the release workflow, pull request and issue templates, CODEOWNERS
 tests/            pytest suite (backend + telephony); frontend tests live next to the code in frontend/src
 docs/             admin-and-settings.md (what administrators can configure); superpowers/ (design spec and plan)
+ROADMAP.md        what ships today, the technology gaps, and the plan to close them
 ```
 
 ## Prerequisites
