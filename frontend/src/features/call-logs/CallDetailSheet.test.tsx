@@ -406,6 +406,82 @@ describe("CallDetailRoute", () => {
     expect(screen.queryByRole("button", { name: "Resend summary email" })).not.toBeInTheDocument();
   });
 
+  const MEMBERS = [
+    { user_id: 1, name: "Ann Admin", email: "ann@acme.example.com", can_read_transcripts: true },
+    { user_id: 2, name: "Zoe Staff", email: "zoe@acme.example.com", can_read_transcripts: false },
+  ];
+
+  it("an admin emails the call to members they pick, with the parts they pick", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const bodies: unknown[] = [];
+    server.use(
+      http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
+      http.post("/api/call-logs/:id/share", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ sent: ["ann@acme.example.com"], failed: [] });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Ann Admin/ }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Caller details" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Transcript" }));
+    await user.click(within(dialog).getByRole("button", { name: "Send email" }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Sent to ann@acme.example.com"),
+    );
+    expect(bodies).toEqual([{ user_ids: [1], details: false, summary: true, transcript: true }]);
+    expect(screen.queryByRole("dialog", { name: "Email this call to a member" })).not.toBeInTheDocument();
+    expect(within(sheet).getAllByRole("status").map((s) => s.textContent)).toContain("Sent to ann@acme.example.com");
+  });
+
+  it("can't include the transcript for a member who may not read one", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    server.use(http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)));
+    const { user } = renderCallLogs("/call-logs/101");
+    const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Transcript" }));
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Zoe Staff/ }));
+    const transcript = within(dialog).getByRole("checkbox", { name: "Transcript" });
+    expect(transcript).toBeDisabled();
+    expect(transcript).not.toBeChecked();
+    expect(transcript).toHaveAccessibleDescription("Zoe Staff can't read transcripts, so it can't be included.");
+  });
+
+  it("says why the call wasn't emailed", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    server.use(
+      http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
+      http.post("/api/call-logs/:id/share", () =>
+        HttpResponse.json({ detail: "The email server isn't set to use encryption, so the call wasn't sent." }, { status: 409 }),
+      ),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
+    await user.click(within(dialog).getByRole("button", { name: "Send email" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Choose at least one person.");
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Ann Admin/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Send email" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("isn't set to use encryption");
+  });
+
+  it("viewers can't email a call to anyone", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", makeMe("viewer"));
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(screen.queryByRole("button", { name: "Email to a member" })).not.toBeInTheDocument();
+  });
+
   it("reports a clipboard failure", async () => {
     mockCallLogList();
     mockCallLogDetail();

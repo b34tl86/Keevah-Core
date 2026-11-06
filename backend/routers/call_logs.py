@@ -2,6 +2,8 @@ import dataclasses
 from datetime import date
 from typing import Annotated
 
+from pydantic import BaseModel, Field, model_validator
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
@@ -10,8 +12,8 @@ from sqlalchemy.orm import Session, selectinload
 from backend.database import utcnow
 from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, org_scope, require_role
 from backend.middleware.rate_limit import limiter
-from backend.models import CallLog, Disposition, Tenant, User, UserRole
-from backend.permissions import Cap
+from backend.models import CallLog, Disposition, Membership, Tenant, User, UserRole
+from backend.permissions import FULL_ACCESS_ROLES, Cap
 from backend.schemas.call_log import (
     CallLogDetail,
     CallLogOut,
@@ -34,6 +36,8 @@ router = APIRouter(prefix="/api/call-logs", tags=["call-logs"])
 
 EXPORT_ROW_LIMIT = 50_000
 RESEND_LIMIT = "10/minute"
+SHARE_LIMIT = "10/minute"
+NOT_A_MEMBER = "Someone you picked isn't a member of this organisation. Only its members can receive a call."
 CSV_COLUMNS = [
     "started_at", "caller_id", "caller_name", "caller_company", "reference_number", "intent_detected",
     "disposition", "duration_seconds", "transferred_to_extension", "transfer_warm", "callback_number",
@@ -167,3 +171,94 @@ def resend_summary_email(
                          target_type="call_log", target_id=call.id, details={"to": tenant.notification_email})
     db.commit()
     return {"to": tenant.notification_email}
+
+
+def _call_in_scope(db: Session, scope: OrgScope, call_id: int) -> CallLog:
+    call = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_id))
+    if call is None or (scope.tenant_id is not None and call.tenant_id != scope.tenant_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")  # out of scope looks exactly like missing
+    return call
+
+
+def _members(db: Session, tenant_id: int) -> list[tuple[Membership, User]]:
+    """The organisation's members who can sign in now: active, invite accepted, account on."""
+    return list(db.execute(
+        select(Membership, User).join(User, Membership.user_id == User.id)
+        .where(Membership.tenant_id == tenant_id, Membership.is_active.is_(True),
+               Membership.accepted_at.is_not(None), User.is_active.is_(True))
+        .order_by(User.full_name, User.email)).all())
+
+
+def _reads_transcripts(membership: Membership) -> bool:
+    return membership.role in FULL_ACCESS_ROLES or bool(membership.can_read_transcripts)
+
+
+class ShareCall(BaseModel):
+    user_ids: list[int] = Field(min_length=1, max_length=10)
+    details: bool = True
+    summary: bool = True
+    transcript: bool = False
+
+    @model_validator(mode="after")
+    def _something_to_send(self):
+        if not (self.details or self.summary or self.transcript):
+            raise ValueError("Choose at least one part of the call to send")
+        return self
+
+
+@router.get("/{call_id}/recipients")
+def share_recipients(
+    call_id: int, db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_RESEND_EMAIL, allow_platform=True)),
+):
+    """Who a call can be emailed to: the members of the call's own organisation, nobody else."""
+    call = _call_in_scope(db, scope, call_id)
+    return [{"user_id": u.id, "name": u.full_name, "email": u.email, "can_read_transcripts": _reads_transcripts(m)}
+            for m, u in _members(db, call.tenant_id)]
+
+
+@router.post("/{call_id}/share")
+@limiter.limit(SHARE_LIMIT)
+def share_call(
+    call_id: int, body: ShareCall, request: Request, db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_RESEND_EMAIL, allow_platform=True)),
+):
+    """Emails the chosen parts of a call to members of its organisation. The addresses come from their accounts,
+    never from the request, so nothing can go to an outside address; and only over an encrypted connection."""
+    call = _call_in_scope(db, scope, call_id)
+    members = {u.id: (m, u) for m, u in _members(db, call.tenant_id)}
+    picked = list(dict.fromkeys(body.user_ids))
+    if any(uid not in members for uid in picked):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NOT_A_MEMBER)
+    if body.transcript:
+        if not scope.can(Cap.CALLS_TRANSCRIPTS):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't read transcripts, so you can't send one")
+        blocked = [members[uid][1] for uid in picked if not _reads_transcripts(members[uid][0])]
+        if blocked:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                f"{blocked[0].full_name} can't read transcripts. Untick Transcript, or leave them out.")
+    tenant = db.get(Tenant, call.tenant_id)
+    config = email_service.resolve_smtp_config(db, tenant)
+    if not config:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"The call wasn't sent. {email_service.NO_SERVER}")
+    if not email_service.is_encrypted(config):
+        raise HTTPException(status.HTTP_409_CONFLICT, email_service.NO_TLS)
+
+    sender = scope.user.full_name or scope.user.email
+    sent: list[str] = []
+    failed: list[dict[str, str]] = []
+    for uid in picked:  # one email each: nobody sees who else got it
+        to = members[uid][1].email
+        ok, why = email_service.send_call_to_member(db, tenant, call, config, to, sender, details=body.details,
+                                                    summary=body.summary, transcript=body.transcript)
+        if ok:
+            sent.append(to)
+        else:
+            failed.append({"email": to, "reason": why})
+    if not sent:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"The call wasn't sent. {failed[0]['reason']}")
+    parts = [p for p in ("details", "summary", "transcript") if getattr(body, p)]
+    audit_service.record(db, "call_logs.shared", actor=scope.user, request=request, tenant_id=call.tenant_id,
+                         target_type="call_log", target_id=call.id, details={"to": sent, "parts": parts})
+    db.commit()
+    return {"sent": sent, "failed": failed}

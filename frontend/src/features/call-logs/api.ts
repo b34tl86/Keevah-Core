@@ -32,4 +32,27 @@ export const markReturned = (id: number, returned: boolean): Promise<void> =>
 /** Emails the call's summary to the organisation's recipient again (admins). 409 or 502 say why it wasn't sent. */
 export const resendSummary = (id: number) => api.post<{ to: string }>(`/api/call-logs/${id}/email`);
 
-export const exportUrl = (filters: CallLogFilters) => `/api/call-logs/export${toQueryString({ ...filters })}`;
+export type SharePart = "details" | "summary" | "transcript";
+export interface ShareRecipient {
+  user_id: number;
+  name: string;
+  email: string;
+  can_read_transcripts: boolean;
+}
+export interface ShareResult {
+  sent: string[];
+  failed: { email: string; reason: string }[];
+}
+
+/** The members of the call's organisation it can be emailed to (admins). */
+export const shareRecipientsQuery = (id: number) =>
+  queryOptions({
+    queryKey: [...callLogKeys.detail(id), "recipients"] as const,
+    queryFn: ({ signal }) => api.get<ShareRecipient[]>(`/api/call-logs/${id}/recipients`, undefined, signal),
+  });
+
+/** Emails the chosen parts of a call to members of its organisation; only members, only over encryption. */
+export const shareCall = (id: number, body: { user_ids: number[] } & Record<SharePart, boolean>) =>
+  api.post<ShareResult>(`/api/call-logs/${id}/share`, body);
+
+export const exportUrl =(filters: CallLogFilters) => `/api/call-logs/export${toQueryString({ ...filters })}`;

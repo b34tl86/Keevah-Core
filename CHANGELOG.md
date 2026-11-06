@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Email a call to a member.** A call's page in Call logs has an **Email to a member** button for admins and super
+  admins. Pick people from the organisation's members (there is no box to type an address, so nothing goes outside it)
+  and what to include: caller details, summary, transcript. The transcript only goes to members who may read
+  transcripts. Keevah sends it only when the email server uses encryption (TLS), sends each person their own email,
+  and records who got what in the audit log ("Emailed a call to members").
+
 ## [1.8.0] - 2026-11-06
 
 Admins can resend a call’s summary email from its page in Call logs.
