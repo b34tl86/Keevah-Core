@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-11-06
+
+Updating from the dashboard now works while the repository is private: a super admin saves a GitHub token once,
+and checking and installing releases use it.
+
 ### Added
 
 - **Updates from a private repository.** System health → Updates has a **GitHub access** setting for a GitHub
