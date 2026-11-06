@@ -40,6 +40,7 @@ const LABELS: Record<string, string> = {
   "call_logs.exported": "Exported call logs",
   "call_logs.purged": "Deleted old calls (data retention)",
   "call_logs.email_failed": "Couldn't email a call summary",
+  "call_logs.email_resent": "Sent a call summary again",
   "call_logs.message_returned": "Marked a message as returned",
   "call_logs.message_unreturned": "Marked a message as waiting again",
   "settings.email_settings_updated": "Changed the email server",
@@ -192,6 +193,7 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action === "call_logs.email_failed" && typeof d.reason === "string") {
     return typeof d.to === "string" ? `To ${d.to}: ${d.reason}` : d.reason;
   }
+  if (event.action === "call_logs.email_resent" && typeof d.to === "string") return `To ${d.to}`;
   if (event.action === "call_logs.purged" && typeof d.deleted === "number") {
     return `${d.deleted.toLocaleString()} ${d.deleted === 1 ? "call" : "calls"} older than ${d.retention_days} days`;
   }

@@ -5,11 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.database import utcnow
-from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, require_role
+from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, org_scope, require_role
+from backend.middleware.rate_limit import limiter
 from backend.models import CallLog, Disposition, Tenant, User, UserRole
+from backend.permissions import Cap
 from backend.schemas.call_log import (
     CallLogDetail,
     CallLogOut,
@@ -18,7 +20,7 @@ from backend.schemas.call_log import (
     MessagePage,
 )
 from backend.schemas.common import Blankable
-from backend.services import audit_service
+from backend.services import audit_service, email_service
 from backend.services.call_service import (
     CallLogFilters,
     get_call_log,
@@ -26,10 +28,12 @@ from backend.services.call_service import (
     scoped_query,
 )
 from backend.services.csv_export import csv_lines, csv_safe
+from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/call-logs", tags=["call-logs"])
 
 EXPORT_ROW_LIMIT = 50_000
+RESEND_LIMIT = "10/minute"
 CSV_COLUMNS = [
     "started_at", "caller_id", "caller_name", "caller_company", "reference_number", "intent_detected",
     "disposition", "duration_seconds", "transferred_to_extension", "transfer_warm", "callback_number",
@@ -140,3 +144,26 @@ def call_log_detail(call_id: int, db: Session = Depends(get_db), user: User = De
     tenant = db.get(Tenant, log.tenant_id)
     detail.receptionist_name = tenant.receptionist_name if tenant else None
     return detail
+
+
+@router.post("/{call_id}/email")
+@limiter.limit(RESEND_LIMIT)
+def resend_summary_email(
+    call_id: int, request: Request, db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_RESEND_EMAIL, allow_platform=True)),
+):
+    """Emails the call's summary to the organisation's recipient again, now, whatever its email trigger says. Says
+    why when it can't; a failed send is in the audit log, as after a call."""
+    call = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_id))
+    # Out of scope looks exactly like missing.
+    if call is None or (scope.tenant_id is not None and call.tenant_id != scope.tenant_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
+    tenant = db.get(Tenant, call.tenant_id)
+    sent, why = email_service.deliver_call_summary(db, tenant, call)
+    if not sent:
+        raise HTTPException(status.HTTP_409_CONFLICT if why in (email_service.NO_RECIPIENT, email_service.NO_SERVER)
+                            else status.HTTP_502_BAD_GATEWAY, f"The summary wasn't sent. {why}")
+    audit_service.record(db, "call_logs.email_resent", actor=scope.user, request=request, tenant_id=call.tenant_id,
+                         target_type="call_log", target_id=call.id, details={"to": tenant.notification_email})
+    db.commit()
+    return {"to": tenant.notification_email}

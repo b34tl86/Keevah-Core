@@ -39,6 +39,7 @@ read-only where useful).
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
+| Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
 | Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
