@@ -1,15 +1,16 @@
 """System health → Updates (super admins only): see newer releases, and install the newest now or at a chosen time."""
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.database import utcnow
 from backend.dependencies import get_db, platform_operator
 from backend.middleware.rate_limit import limiter
 from backend.models import User
-from backend.services import account_service, updates
+from backend.services import account_service, audit_service, updates
 from backend.services.errors import field_error
 from backend.services.live_calls import registry
 
@@ -17,6 +18,11 @@ router = APIRouter(prefix="/api/system/updates", tags=["updates"])
 CHECK_LIMIT = "10/minute"
 NOT_AVAILABLE = "Updates aren't set up on this installation. Update it by hand: see the README."
 _RUN_KEYS = ("id", "from", "to", "step", "outcome", "detail", "started_at", "finished_at")
+
+
+class TokenUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: Annotated[str, StringConstraints(strip_whitespace=True, pattern=updates.TOKEN_RE.pattern)]
 
 
 class UpdateRequest(BaseModel):
@@ -52,6 +58,8 @@ def _view(db: Session) -> dict:
         "live_calls": len(registry.active(None)),
         # Whether a backup is taken before installing (the confirm dialog says so when it isn't).
         "backups": updates.backups.configured(),
+        # For a private repository: whether a GitHub token is saved, and its last four characters.
+        "github_token": updates.token_state(db),
     }
 
 
@@ -109,3 +117,36 @@ def cancel_scheduled(db: Session = Depends(get_db), user: User = Depends(platfor
     """Nothing scheduled is fine too: the outcome is the same."""
     updates.cancel(db, user)
     return Response(status_code=204)
+
+
+@router.put("/github-token")
+@limiter.limit(CHECK_LIMIT)
+def save_github_token(
+    body: TokenUpdate, request: Request, db: Session = Depends(get_db), user: User = Depends(platform_operator),
+):
+    """Tried with GitHub first: a token GitHub turns away isn't saved. When GitHub can't be reached it is saved as
+    entered. Then the releases are checked with it, where the updater is set up."""
+    try:
+        updates.list_tags(body.token)
+        checked = True
+    except updates.UpdateError as exc:
+        if str(exc) == updates.TOKEN_REFUSED:
+            raise field_error("token", "GitHub didn't accept this token, or it can't read the repository. Give it "
+                                       "access to Keevah-Core, with Contents: Read-only.", 422) from exc
+        checked = False
+    updates.save_token(db, body.token, user)
+    audit_service.record(db, "system.github_token_updated", actor=user, request=request, tenant_id=None,
+                         details={"last4": body.token[-4:], "checked_with_github": checked})
+    db.commit()
+    if updates.available():
+        updates.check(db)
+    return _view(db)
+
+
+@router.delete("/github-token")
+def remove_github_token(request: Request, db: Session = Depends(get_db), user: User = Depends(platform_operator)):
+    """Back to checking without one, which works only while the repository is public."""
+    if updates.remove_token(db):
+        audit_service.record(db, "system.github_token_removed", actor=user, request=request, tenant_id=None)
+        db.commit()
+    return _view(db)

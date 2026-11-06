@@ -25,8 +25,8 @@ def update_dir(tmp_path, monkeypatch):
 def release_out(db, update_dir, monkeypatch):
     """GitHub has 1.5.0 and this server runs 1.4.0."""
     monkeypatch.setattr(updates, "installed_version", lambda: "1.4.0")
-    monkeypatch.setattr(updates, "list_tags", lambda: ["v1.4.0", "v1.5.0", "v1.6.0-rc.1"])
-    monkeypatch.setattr(updates, "changelog_at", lambda tag: "## [1.5.0] - 2026-11-20\n\n- **Updates.**\n")
+    monkeypatch.setattr(updates, "list_tags", lambda token="": ["v1.4.0", "v1.5.0", "v1.6.0-rc.1"])
+    monkeypatch.setattr(updates, "changelog_at", lambda tag, token="": "## [1.5.0] - 2026-11-20\n\n- **Updates.**\n")
     updates.check(db)
     return update_dir
 
@@ -114,3 +114,57 @@ def test_a_running_update_shows_its_step_and_log(super_admin_client, release_out
 def test_only_super_admins(admin_client, release_out):
     assert admin_client.get(URL).status_code == 403
     assert admin_client.post(URL, json={"current_password": DEFAULT_PASSWORD}, headers=H).status_code == 403
+
+
+TOKEN = "github_pat_" + "Ab3" * 20 + "WXYZ"
+
+
+def test_a_github_token_is_tried_saved_and_used_for_the_check(db, super_admin_client, release_out, monkeypatch):
+    seen = []
+    monkeypatch.setattr(updates, "list_tags", lambda token="": seen.append(token) or ["v1.4.0", "v1.5.0"])
+    response = super_admin_client.put(f"{URL}/github-token", json={"token": f"  {TOKEN}  "}, headers=H)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["github_token"] == {"configured": True, "last4": "WXYZ"} and TOKEN not in response.text
+    assert seen == [TOKEN, TOKEN]  # tried first, then the check with it
+    assert body["latest"] == "1.5.0" and body["check"]["ok"]
+    assert super_admin_client.get(URL).json()["github_token"]["last4"] == "WXYZ"
+    event = db.query(AuditEvent).filter_by(action="system.github_token_updated").one()
+    assert event.details == {"last4": "WXYZ", "checked_with_github": True}
+
+    response = super_admin_client.delete(f"{URL}/github-token", headers=H)
+    assert response.status_code == 200 and response.json()["github_token"] == {"configured": False, "last4": None}
+    assert db.query(AuditEvent).filter_by(action="system.github_token_removed").count() == 1
+    assert super_admin_client.delete(f"{URL}/github-token", headers=H).status_code == 200  # nothing to remove: fine
+    assert db.query(AuditEvent).filter_by(action="system.github_token_removed").count() == 1
+
+
+def test_a_token_github_refuses_is_not_saved(db, super_admin_client, release_out, monkeypatch):
+    def refused(token=""):
+        raise updates.UpdateError(updates.TOKEN_REFUSED)
+
+    monkeypatch.setattr(updates, "list_tags", refused)
+    response = super_admin_client.put(f"{URL}/github-token", json={"token": TOKEN}, headers=H)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "token"]
+    assert updates.stored_token(db) == ""
+
+
+def test_a_token_is_saved_when_github_cant_be_reached(db, super_admin_client, release_out, monkeypatch):
+    def unreachable(token=""):
+        raise updates.UpdateError(updates.UNREACHABLE)
+
+    monkeypatch.setattr(updates, "list_tags", unreachable)
+    response = super_admin_client.put(f"{URL}/github-token", json={"token": TOKEN}, headers=H)
+    assert response.status_code == 200 and response.json()["github_token"]["configured"]
+    assert db.query(AuditEvent).filter_by(action="system.github_token_updated").one().details["checked_with_github"] is False
+
+
+@pytest.mark.parametrize("token", ["short", "ghp_" + "a" * 30 + "\nX", "ghp_" + "a" * 30 + " b", "ghp_" + "a" * 30 + '"'])
+def test_only_something_shaped_like_a_token_is_accepted(super_admin_client, release_out, token):
+    assert super_admin_client.put(f"{URL}/github-token", json={"token": token}, headers=H).status_code == 422
+
+
+def test_only_super_admins_handle_the_token(admin_client, release_out):
+    assert admin_client.put(f"{URL}/github-token", json={"token": TOKEN}, headers=H).status_code == 403
+    assert admin_client.delete(f"{URL}/github-token", headers=H).status_code == 403

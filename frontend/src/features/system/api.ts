@@ -186,6 +186,8 @@ export interface UpdatesView {
   live_calls: number;
   /** A backup is taken before installing. */
   backups: boolean;
+  /** For a private repository: a saved GitHub token (never sent back), shown by its last four characters. */
+  github_token: { configured: boolean; last4: string | null };
 }
 
 export const updatesKey = ["system", "updates"] as const;
@@ -203,4 +205,7 @@ export const updatesApi = {
   /** Now, or at `at` (UTC ISO). 400 on current_password, 422 on at, 409 when up to date or one is under way. */
   update: (body: { current_password: string; at?: string }) => api.post<UpdatesView>("/api/system/updates", body),
   cancelScheduled: () => api.delete<void>("/api/system/updates/scheduled"),
+  /** Tried with GitHub first (422 on token when GitHub turns it away), then the releases are checked with it. */
+  saveToken: (token: string) => api.put<UpdatesView>("/api/system/updates/github-token", { token }),
+  removeToken: () => api.delete<UpdatesView>("/api/system/updates/github-token"),
 };

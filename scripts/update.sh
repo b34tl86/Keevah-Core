@@ -11,7 +11,8 @@
 #   UPDATE_DIR/update.log            everything it and the installer printed            this script (root)
 #
 # Only a full release tag (vX.Y.Z) newer than the installed version is installed. git runs as keevah, with the
-# repository's hooks off. The request is never read through a link.
+# repository's hooks off. The request is never read through a link. A private repository's GitHub token stays with
+# the backend: the release's tag is already in the checkout when the dashboard offers it.
 #
 # Everything is inside main(), so the installer can replace this file while it runs.
 set -Eeuo pipefail
@@ -101,7 +102,7 @@ main() {
             (cd "$app_dir" && "$@")
         fi
     }
-    git_app() { as_app git -c core.hooksPath=/dev/null "$@"; }
+    git_app() { as_app env GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null "$@"; }
     newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 
     trap 'status done failed "The updater stopped unexpectedly. See the log." || true' ERR
@@ -111,10 +112,13 @@ main() {
     [ "$tag" != - ] || fail "That isn't a release Keevah can install."
     newer "$to" "$from" || fail "Keevah $from is installed, and $tag isn't newer."
 
+    # The dashboard fetched the release's tag when it checked, with its GitHub token for a private repository, so a
+    # fetch that fails here (no token here, or GitHub down) is fine while the tag is already in the checkout.
     say "Getting the releases from GitHub"
-    git_app fetch --tags --force origin || fail "Couldn't get the release from GitHub."
+    git_app fetch --tags --force origin ||
+        say "Couldn't reach GitHub from the updater (normal for a private repository). Using the release the dashboard downloaded."
     git_app rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null ||
-        fail "There's no release $tag on GitHub."
+        fail "Couldn't get the release $tag from GitHub. Check for updates on System health, then try again."
     if [ -n "$(git_app status --porcelain --untracked-files=no)" ]; then
         fail "The code on the server has local changes, so it wasn't updated. Run: git -C $app_dir status"
     fi
