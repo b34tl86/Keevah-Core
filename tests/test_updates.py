@@ -85,11 +85,91 @@ def test_git_that_hangs_or_fails_is_said_plainly(monkeypatch):
         updates.list_tags()
 
     def failed(*_a, **_kw):
-        raise subprocess.CalledProcessError(128, "git", stderr="fatal: could not read Username")
+        raise subprocess.CalledProcessError(128, "git", stderr="fatal: unable to access: Could not resolve host")
 
     monkeypatch.setattr(subprocess, "run", failed)
     with pytest.raises(updates.UpdateError, match="Couldn't reach GitHub"):
         updates.list_tags()
+
+
+@pytest.mark.parametrize("stderr", [
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    "remote: Repository not found.\nfatal: repository 'https://github.com/b34tl86/Keevah-Core/' not found",
+    "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/...'",
+    "fatal: unable to access '...': The requested URL returned error: 403",
+])
+def test_github_turning_the_server_away_points_at_the_token(monkeypatch, stderr):
+    def refused(*_a, **_kw):
+        raise subprocess.CalledProcessError(128, "git", stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", refused)
+    with pytest.raises(updates.UpdateError) as without:
+        updates.list_tags()
+    assert str(without.value) == updates.NO_ACCESS and "private" in updates.NO_ACCESS
+    with pytest.raises(updates.UpdateError) as with_token:
+        updates.list_tags("ghp_" + "a" * 36)
+    assert str(with_token.value) == updates.TOKEN_REFUSED
+
+
+def test_the_token_reaches_git_only_through_its_environment(monkeypatch):
+    token = "github_pat_" + "A1b2" * 10
+    calls = []
+    monkeypatch.setenv(updates.TOKEN_ENV, "inherited-never-used")
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append((args, kw["env"]))
+                        or subprocess.CompletedProcess(args, 0, "", ""))
+    updates.run_git("ls-remote", "origin", token=token)
+    args, env = calls[0]
+    assert token not in " ".join(args)
+    assert env[updates.TOKEN_ENV] == token and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert "credential.helper=" in args  # the server's own helpers are dropped first
+
+    updates.run_git("status")
+    args, env = calls[1]
+    assert updates.TOKEN_ENV not in env and not any("credential" in a for a in args)
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+
+@pytest.mark.skipif(not __import__("shutil").which("git"), reason="needs git")
+def test_the_credential_helper_hands_git_the_token(tmp_path):
+    """Real git: what it would send GitHub, and nothing for another host."""
+    token = "ghp_" + "Z9" * 18
+    env = {"PATH": __import__("os").environ["PATH"], "HOME": str(tmp_path), updates.TOKEN_ENV: token,
+           "GIT_TERMINAL_PROMPT": "0"}
+    helper = ["-c", "credential.helper=", "-c", f"credential.https://github.com.helper={updates._HELPER}"]
+
+    def fill(host):
+        return subprocess.run(["git", *helper, "credential", "fill"], input=f"protocol=https\nhost={host}\n\n",
+                              env=env, cwd=tmp_path, capture_output=True, text=True, timeout=10)
+
+    github = fill("github.com")
+    assert github.returncode == 0
+    assert "username=x-access-token" in github.stdout and f"password={token}" in github.stdout
+    assert token not in fill("example.com").stdout
+
+
+def test_the_token_is_kept_encrypted_and_shown_only_by_its_last_four(db, super_admin):
+    token = "ghp_" + "k" * 32 + "WXYZ"
+    assert updates.token_state(db) == {"configured": False, "last4": None}
+    updates.save_token(db, token, super_admin)
+    db.commit()
+    assert token not in json.dumps(db.get(SystemSetting, updates.TOKEN_SETTING).value)
+    assert updates.stored_token(db) == token
+    assert updates.token_state(db) == {"configured": True, "last4": "WXYZ"}
+    assert updates.remove_token(db) is True
+    db.commit()
+    assert updates.stored_token(db) == "" and updates.remove_token(db) is False
+
+
+def test_the_check_uses_the_saved_token(db, super_admin, monkeypatch, update_dir):
+    token = "ghp_" + "t" * 36
+    updates.save_token(db, token, super_admin)
+    db.commit()
+    seen = []
+    monkeypatch.setattr(updates, "installed_version", lambda: "1.4.0")
+    monkeypatch.setattr(updates, "list_tags", lambda token="": seen.append(("tags", token)) or ["v1.5.0"])
+    monkeypatch.setattr(updates, "changelog_at", lambda tag, token="": seen.append((tag, token)) or CHANGELOG)
+    assert updates.check(db, now=NOW)["latest"] == "1.5.0"
+    assert seen == [("tags", token), ("v1.5.0", token)]
 
 
 def test_git_never_runs_hooks(monkeypatch):
@@ -252,14 +332,14 @@ def test_a_request_the_updater_never_picks_up_is_reported(db, factory, super_adm
 
 def test_the_check_is_stored_with_the_notes(db, monkeypatch, update_dir):
     monkeypatch.setattr(updates, "installed_version", lambda: "1.3.0")
-    monkeypatch.setattr(updates, "list_tags", lambda: ["v1.3.0", "v1.4.0", "v1.5.0"])
-    monkeypatch.setattr(updates, "changelog_at", lambda tag: CHANGELOG)
+    monkeypatch.setattr(updates, "list_tags", lambda token="": ["v1.3.0", "v1.4.0", "v1.5.0"])
+    monkeypatch.setattr(updates, "changelog_at", lambda tag, token="": CHANGELOG)
     result = updates.check(db, now=NOW)
     assert result["ok"] and result["latest"] == "1.5.0"
     assert [n["version"] for n in result["notes"]] == ["1.5.0", "1.4.0"]
     assert db.get(SystemSetting, updates.STATE_KEY).value["check"]["latest"] == "1.5.0"
 
-    def unreachable():
+    def unreachable(token=""):
         raise updates.UpdateError("Couldn't reach GitHub.")
 
     monkeypatch.setattr(updates, "list_tags", unreachable)

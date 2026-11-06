@@ -134,6 +134,8 @@ ROWS: list[Row] = [
     Row("POST", "/api/system/updates/check", outsider(SUPER, DENY)),  # past the guard: 409, no updater in tests
     Row("POST", "/api/system/updates", outsider(SUPER, DENY), body={"current_password": "x"}),  # past the guard: 409
     Row("DELETE", "/api/system/updates/scheduled", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/updates/github-token", outsider(SUPER, DENY), body={"token": "x"}),  # past the guard: 422
+    Row("DELETE", "/api/system/updates/github-token", outsider(SUPER, DENY)),
     # --- contacts and dial-out PINs
     Row("GET", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN), body={"name": "Sara", "number": "050 765 4321"}),
