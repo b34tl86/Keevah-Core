@@ -3,7 +3,25 @@
 Where Keevah is today, the technology gaps between that and a product we can sell to many clients, and the order
 we plan to close them. It is a plan, not a promise: dates move when the trial or a client teaches us something.
 
-Last reviewed: 2026-11-06, at v1.10.0.
+Last reviewed: 2026-11-07, at v1.10.0.
+
+![Keevah roadmap: shipped in v1.10, then the live trial, Q1 to Q4 2027](docs/roadmap.svg)
+
+## In short
+
+**Keevah today** answers a business's calls on its existing Grandstream or Yeastar phone system, puts callers
+through to the right person or takes a message, and keeps an encrypted transcript and summary of every call, all run
+from one dashboard for many client organisations.
+
+**Coming next**, in order:
+
+| When | Theme | What it adds |
+|---|---|---|
+| Now – Dec 2026 | **Live trial** | Two weeks beside the current receptionist; tune answers from real calls; call timing in Settings. |
+| Q1 2027 | **Ready to sell** | Visitor sign-in with Emirates ID scanning, an Arabic-speaking receptionist, webhooks, PostgreSQL and monitoring. |
+| Q2 2027 | **Keevah Cloud** | Keevah Edge on each client's site, managed from one cloud app; licence keys; Keevah calls a visitor's host. |
+| Q3 2027 | **Grow** | Billing, calendar booking, call recordings, a ready-made Edge VM image. |
+| Q4 2027 | **Scale** | A second AI provider, 3CX and FreePBX, simulated test calls on every release, a multi-server cloud app. |
 
 ---
 
@@ -84,39 +102,51 @@ Each gap names what's missing, why it matters for selling Keevah, and what we'd 
   then connectors for a CRM or helpdesk; then calendar availability and booking (Google Calendar, Microsoft 365);
   SMS or WhatsApp follow-up to the caller.
 
-**7. Move remaining fixed values into Settings**
+**7. Visitor management with Emirates ID scanning**
+- *Today:* Keevah handles callers only; visitors at the front desk are logged on paper or not at all.
+- *Why it matters:* the same front desk Keevah supports also signs visitors in, and in the UAE that means taking
+  Emirates ID details. One product for calls and visitors is a stronger offer.
+- *Build (design agreed, spec to follow):*
+  - **v1:** a Visitors page. The receptionist scans the back of the Emirates ID with a webcam, phone camera or
+    upload; Keevah reads the machine-readable zone on the server (RapidOCR) and checks its check digits, with an
+    optional Gemini fallback an admin switches on. Name, nationality, ID expiry, host and reason are logged. The ID
+    number and images are encrypted, the number shown masked, reveals audited, and everything deleted with the
+    organisation's retention period. The host is told by email or on the dashboard.
+  - **v2:** Keevah rings the host's extension and announces the visitor, and repeat visitors are recognised.
+
+**8. Move remaining fixed values into Settings**
 - *Today:* agent ring time (25 s), maximum call length (30 min), silent-caller timings, password rules and session
   lengths are fixed in code or `.env` (see PRODUCT.md).
 - *Build:* per-organisation call timing and platform security settings, with safe limits, following the
   "operator never needs a terminal" principle.
 
-**8. Call recordings**
+**9. Call recordings**
 - *Today:* encrypted transcripts, not audio.
 - *Build:* optional, encrypted per-call audio, off by default, with consent notice wording, retention and role
   access to match transcripts.
 
 ### P2: reach and resilience
 
-**9. AI provider abstraction**
+**10. AI provider abstraction**
 - *Today:* Gemini Live only, so an outage or price change at Google affects every call.
 - *Build:* a provider interface in `telephony/` for the live voice model and for summaries; a second provider
   (such as OpenAI Realtime) as fallback; the System page chooses per organisation.
 
-**10. More phone systems**
+**11. More phone systems**
 - *Today:* Grandstream UCM and Yeastar S-Series.
 - *Build:* 3CX and FreePBX/Issabel guides and AMI or API wiring; a SIP-trunk mode for clients with no PBX.
 
-**11. Containers and the Edge appliance**
+**12. Containers and the Edge appliance**
 - *Today:* the Ubuntu installer and PyInstaller packages.
 - *Build:* Docker images for backend and telephony, a Compose file for Edge, and a ready-made VM image (Hyper-V,
   VMware, Proxmox) so a client's IT can stand up Edge without SSH.
 
-**12. Scaling beyond one process**
+**13. Scaling beyond one process**
 - *Today:* rate limits, live-call state and the scheduler live in one process's memory.
 - *Build:* Redis (or PostgreSQL) for rate limits, live calls and SSE fan-out; a single scheduler leader. Needed
   for the cloud app, not for a single Edge.
 
-**13. Call quality testing**
+**14. Call quality testing**
 - *Today:* unit tests and manual test calls.
 - *Build:* scripted caller simulations (recorded audio in, expected transfer or message out) run against each
   release; load tests for concurrent calls per Edge; a scorecard of answer quality from real calls the client flags.
@@ -127,11 +157,11 @@ Each gap names what's missing, why it matters for selling Keevah, and what we'd 
 
 | When | Milestone | Gaps |
 |---|---|---|
-| **Now – Dec 2026** | Internal trial: two weeks beside the current receptionist. Collect what callers ask and what Keevah couldn't answer. | Fix what the trial finds; 7 |
-| **Q1 2027** | Foundations for selling: Alembic + PostgreSQL, observability, webhooks, Arabic receptionist. | 1, 4, 5, 6 (webhooks) |
-| **Q2 2027** | Keevah Cloud v1: Edge enrolment, heartbeat, settings sync, fleet view, licence keys. | 2, 3 |
-| **Q3 2027** | Billing live, calendar booking, recordings, Docker and the Edge VM image. | 3, 6, 8, 11 |
-| **Q4 2027** | Second AI provider, 3CX and FreePBX, call simulations in CI, scaling the cloud app. | 9, 10, 12, 13 |
+| **Now – Dec 2026** | Internal trial: two weeks beside the current receptionist. Collect what callers ask and what Keevah couldn't answer. | Fix what the trial finds; 8 |
+| **Q1 2027** | Ready to sell: Alembic + PostgreSQL, observability, webhooks, Arabic receptionist, visitor sign-in v1. | 1, 4, 5, 6 (webhooks), 7 (v1) |
+| **Q2 2027** | Keevah Cloud v1: Edge enrolment, heartbeat, settings sync, fleet view, licence keys; Keevah calls the host. | 2, 3, 7 (v2) |
+| **Q3 2027** | Billing live, calendar booking, recordings, Docker and the Edge VM image. | 3, 6, 9, 12 |
+| **Q4 2027** | Second AI provider, 3CX and FreePBX, call simulations in CI, scaling the cloud app. | 10, 11, 13, 14 |
 
 ## How to change this page
 
