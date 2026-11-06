@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LinkIcon, SearchXIcon } from "lucide-react";
+import { LinkIcon, MailIcon, SearchXIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { toast } from "sonner";
@@ -12,14 +12,15 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { dashboardKeys } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
 import { callReasonLabel } from "@/lib/callReasons";
-import { isStatus } from "@/lib/errors";
+import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
 import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLogDetail, TranscriptEntry } from "@/types/api";
-import { callLogKeys, callLogQuery, markReturned } from "./api";
+import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { transferLine } from "./transfers";
 
@@ -205,6 +206,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
           <CopyLinkButton />
+          <ResendSummaryButton callId={call.id} />
           {call.disposition === "voicemail" && <ReturnedControl call={call} />}
         </div>
       </SheetHeader>
@@ -368,6 +370,52 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
     >
       Mark as returned
     </Button>
+  );
+}
+
+/**
+ * Emails this call's summary to the organisation's recipient again, whatever its email trigger says. Admins and
+ * super admins. The outcome is announced here too, because toasts sit outside the modal.
+ */
+function ResendSummaryButton({ callId }: { callId: number }) {
+  const user = useUser();
+  const [announcement, setAnnouncement] = useState("");
+  const resend = useMutation({
+    mutationFn: () => resendSummary(callId),
+    meta: { handlesErrors: true },
+    onSuccess: ({ to }) => {
+      toast.success(`Summary sent to ${to}`);
+      setAnnouncement(`Summary sent to ${to}`);
+    },
+    onError: (error) => {
+      const message = errorMessage(error);
+      toast.error(message);
+      setAnnouncement(message);
+    },
+  });
+  if (!isAdmin(user.role)) return null;
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={resend.isPending}
+        onClick={() => {
+          setAnnouncement("");
+          resend.mutate();
+        }}
+      >
+        {resend.isPending ? (
+          <Spinner data-icon="inline-start" aria-hidden="true" />
+        ) : (
+          <MailIcon data-icon="inline-start" aria-hidden="true" />
+        )}
+        Resend summary email
+      </Button>
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+    </>
   );
 }
 

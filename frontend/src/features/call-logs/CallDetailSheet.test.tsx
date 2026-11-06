@@ -359,7 +359,51 @@ describe("CallDetailRoute", () => {
     await user.click(within(dialog).getByRole("button", { name: "Copy link" }));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/call-logs/101?q=alice`);
     await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Link copied"));
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Link copied");
+    expect(within(dialog).getAllByRole("status").map((s) => s.textContent)).toContain("Link copied");
+  });
+
+  it("an admin sends the summary email again, and hears where it went", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const sent: number[] = [];
+    server.use(
+      http.post("/api/call-logs/:id/email", ({ params }) => {
+        sent.push(Number(params.id));
+        return HttpResponse.json({ to: "front-desk@acme.example.com" });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(dialog).getByRole("button", { name: "Resend summary email" }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Summary sent to front-desk@acme.example.com"),
+    );
+    expect(sent).toEqual([101]);
+    expect(within(dialog).getAllByRole("status").map((s) => s.textContent)).toContain("Summary sent to front-desk@acme.example.com");
+  });
+
+  it("says why the summary email wasn't sent", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    server.use(
+      http.post("/api/call-logs/:id/email", () =>
+        HttpResponse.json({ detail: "The summary wasn't sent. This organisation has no address for call summaries." }, { status: 409 }),
+      ),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(dialog).getByRole("button", { name: "Resend summary email" }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("no address for call summaries"),
+    );
+  });
+
+  it("viewers have no resend button", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", makeMe("viewer"));
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(screen.queryByRole("button", { name: "Resend summary email" })).not.toBeInTheDocument();
   });
 
   it("reports a clipboard failure", async () => {

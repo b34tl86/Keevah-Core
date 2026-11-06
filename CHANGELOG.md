@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Resend summary email** on a call's page in Call logs. Admins and super admins send the call's summary to the
+  organisation's recipient again, whatever the email trigger says: after fixing the email server, say, or for a call
+  the trigger skipped. It says why when it can't (no recipient, no email server, the server refused it), and each
+  send is in the audit log.
+
 ## [1.7.0] - 2026-11-06
 
 Updating from the dashboard now works while the repository is private: a super admin saves a GitHub token once,
