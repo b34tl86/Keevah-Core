@@ -9,7 +9,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { StateWord } from "@/components/common/badges";
-import { CurrentPasswordField } from "@/components/common/PasswordInput";
+import { CurrentPasswordField, PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -97,6 +97,7 @@ export function UpdatesSection() {
                 onCancel={() => cancel.mutate()}
                 cancelling={cancel.isPending}
               />
+              <GitHubAccess view={view} />
             </>
           )}
         </div>
@@ -199,6 +200,106 @@ function Available({
         </>
       )}
     </div>
+  );
+}
+
+const tokenSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_]{20,255}$/, "That doesn't look like a GitHub token: letters, digits and _, with no spaces."),
+});
+type TokenValues = z.infer<typeof tokenSchema>;
+
+/** For a private repository. The token is never shown again, only its last four characters. */
+function GitHubAccess({ view }: { view: UpdatesView }) {
+  const id = useId();
+  const queryClient = useQueryClient();
+  const [formError, setFormError] = useState<string | null>(null);
+  const form = useForm<TokenValues>({ resolver: zodResolver(tokenSchema), defaultValues: { token: "" } });
+  const { errors, isDirty } = form.formState;
+  const saved = view.github_token;
+
+  const save = useMutation({
+    mutationFn: (values: TokenValues) => updatesApi.saveToken(values.token),
+    meta: { handlesErrors: true },
+    onSuccess: (next) => {
+      queryClient.setQueryData(updatesKey, next);
+      form.reset({ token: "" });
+      toast.success("GitHub token saved. Releases are checked with it.");
+    },
+    onError: (error) => {
+      setFormError(isStatus(error, 422) ? applyFieldErrors(form, (error as ApiError).fieldErrors, ["token"]) : errorMessage(error));
+    },
+  });
+  const remove = useMutation({
+    mutationFn: updatesApi.removeToken,
+    meta: { handlesErrors: true },
+    onSuccess: (next) => {
+      queryClient.setQueryData(updatesKey, next);
+      toast.success("GitHub token removed.");
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  return (
+    <form
+      id="github-access"
+      noValidate
+      aria-labelledby={`${id}-title`}
+      className="space-y-3 border-t pt-4"
+      onSubmit={form.handleSubmit((values) => {
+        setFormError(null);
+        save.mutate(values);
+      })}
+    >
+      <div className="space-y-1">
+        <h3 id={`${id}-title`} className="text-sm font-semibold">
+          GitHub access
+        </h3>
+        <p className="text-sm text-muted-foreground">
+          Needed while the repository is private. Make a token on GitHub under Settings → Developer settings → Personal
+          access tokens → Fine-grained tokens, with access to only Keevah-Core and Contents: Read-only.
+        </p>
+      </div>
+      <p className="text-sm" role="status">
+        {saved.configured ? (
+          <>
+            In use: the token ending <span className="font-mono">{saved.last4}</span>, saved encrypted.
+          </>
+        ) : (
+          "No token. Releases are checked without one, which works only while the repository is public."
+        )}
+      </p>
+      <FormError message={formError} />
+      <Field data-invalid={!!errors.token}>
+        <FieldLabel htmlFor={`${id}-token`}>{saved.configured ? "New token" : "Token"}</FieldLabel>
+        <div className="max-w-md">
+          <PasswordInput
+            id={`${id}-token`}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+            aria-invalid={!!errors.token}
+            aria-describedby={`${id}-token-hint${errors.token ? ` ${id}-token-error` : ""}`}
+            {...form.register("token")}
+          />
+        </div>
+        <FieldDescription id={`${id}-token-hint`}>Tried with GitHub first: a token GitHub turns away isn&apos;t saved.</FieldDescription>
+        <FieldError id={`${id}-token-error`}>{errors.token?.message}</FieldError>
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={!isDirty || save.isPending}>
+          {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+          {save.isPending ? "Checking with GitHub…" : "Save token"}
+        </Button>
+        {saved.configured && (
+          <Button type="button" variant="outline" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            Remove token
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }
 

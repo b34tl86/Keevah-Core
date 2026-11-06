@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Updates from a private repository.** System health → Updates has a **GitHub access** setting for a GitHub
+  token (fine-grained, Contents: Read-only). Keevah tries it with GitHub before saving it, keeps it encrypted, and
+  shows only its last four characters. When GitHub turns the server away, the check now says the repository is
+  private and points at the setting, instead of asking you to check the internet connection.
+
+### Changed
+
+- **The updater installs a release the dashboard already downloaded** when it can't reach GitHub itself. Only the
+  backend holds the GitHub token.
+
 ## [1.6.0] - 2026-11-05
 
 Staff calling in from their own extension are greeted by name. When the organisation allows it, they can ask Keevah

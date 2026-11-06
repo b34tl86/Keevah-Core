@@ -6,6 +6,11 @@ systemd path unit starts the root updater (scripts/update.sh, installed by scrip
 
 Only full release tags (vX.Y.Z) newer than pyproject.toml's version are offered. Before the request is written, a
 backup is taken when backups are set up, and a failed backup stops the update.
+
+A private repository needs a GitHub token (System health → Updates → GitHub access), kept encrypted as SystemSetting
+"github_token". Only the backend uses it: checking fetches the release's tag into the checkout, so the updater
+installs it from there and never needs the token. git gets the token from its environment through a credential
+helper, so it is never on a command line or in a file.
 """
 import json
 import logging
@@ -17,6 +22,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -24,6 +30,7 @@ from backend.database import utcnow
 from backend.models import SystemSetting, User
 from backend.services import audit_service, system_status
 from backend.services.backup import runner as backups
+from backend.services.crypto import decrypt_value, encrypt_value
 from backend.services.scheduler import Job
 
 log = logging.getLogger(__name__)
@@ -38,6 +45,21 @@ NOT_PICKED_UP_AFTER = timedelta(minutes=5)
 MIN_AHEAD = timedelta(minutes=1)
 MAX_AHEAD = timedelta(days=30)
 UNREACHABLE = "Couldn't reach GitHub. Check the server's internet connection, then try again."
+NO_ACCESS = ("GitHub didn't let this server in: the repository is private. Add a GitHub token under GitHub access "
+             "below, then check again.")
+TOKEN_REFUSED = ("GitHub didn't accept the GitHub token: it may have expired, or can't read the repository. Add a new "
+                 "one under GitHub access below.")
+TOKEN_SETTING = "github_token"
+# Classic (ghp_...) and fine-grained (github_pat_...) tokens are letters, digits and "_". This only keeps out what
+# can't be one, and anything that could break out of the credential helper's output.
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_]{20,255}$")
+TOKEN_ENV = "KEEVAH_GITHUB_TOKEN"
+# git runs this for github.com over HTTPS. It answers only "get", with the token from the environment.
+_HELPER = f'!f() {{ test "$1" = get || exit 0; echo username=x-access-token; echo "password=${TOKEN_ENV}"; }}; f'
+# What git (or GitHub) says when it was turned away rather than unable to connect.
+_REFUSED = re.compile(r"authentication failed|could not read (username|password)|terminal prompts disabled|"
+                      r"repository not found|returned error: 40[134]|permission denied|invalid username or password",
+                      re.IGNORECASE)
 _SECTION = re.compile(r"^## \[(\d+\.\d+\.\d+)\](?: - (\S+))?\s*$", re.MULTILINE)
 
 
@@ -85,32 +107,83 @@ def release_notes(changelog: str, installed: str, latest: str) -> list[dict]:
 # ------------------------------------------------------------------ git
 
 
-def run_git(*args: str, timeout: int = GIT_TIMEOUT_SECONDS) -> str:
-    """git in this checkout, as this process's user, never running the repository's hooks."""
+def run_git(*args: str, token: str = "", timeout: int = GIT_TIMEOUT_SECONDS) -> str:
+    """git in this checkout, as this process's user, never running the repository's hooks or asking for a password.
+    With `token`, GitHub gets it (see the module docstring)."""
+    config = ["-c", "core.hooksPath=/dev/null"]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env.pop(TOKEN_ENV, None)
+    if token:
+        # The empty helper first drops any the server has set up, so only this token is tried.
+        config += ["-c", "credential.helper=", "-c", f"credential.https://github.com.helper={_HELPER}"]
+        env[TOKEN_ENV] = token
     try:
-        done = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=system_status.PROJECT_DIR,
+        done = subprocess.run(["git", *config, *args], cwd=system_status.PROJECT_DIR, env=env,
                               capture_output=True, text=True, timeout=timeout, check=True)
     except subprocess.TimeoutExpired as exc:
         raise UpdateError(UNREACHABLE) from exc
     except subprocess.CalledProcessError as exc:
-        log.warning("Updates: git %s failed: %s", args[0], (exc.stderr or "").strip()[:500])
+        stderr = (exc.stderr or "").strip()
+        log.warning("Updates: git %s failed: %s", args[0], stderr[:500])
+        if _REFUSED.search(stderr):
+            raise UpdateError(TOKEN_REFUSED if token else NO_ACCESS) from exc
         raise UpdateError(UNREACHABLE) from exc
     except OSError as exc:  # no git on this machine
         raise UpdateError("This installation can't check for updates: git isn't installed.") from exc
     return done.stdout
 
 
-def list_tags() -> list[str]:
-    out = run_git("ls-remote", "--tags", "--refs", "origin")
+def list_tags(token: str = "") -> list[str]:
+    out = run_git("ls-remote", "--tags", "--refs", "origin", token=token)
     return [line.split("refs/tags/", 1)[1] for line in out.splitlines() if "refs/tags/" in line]
 
 
-def changelog_at(tag: str) -> str:
-    """The release's own CHANGELOG.md. Fetching one tag never changes the code that's running."""
+def changelog_at(tag: str, token: str = "") -> str:
+    """The release's own CHANGELOG.md. Fetching one tag never changes the code that's running, and leaves the release
+    in the checkout for the updater."""
     if parse_version(tag) is None:
         raise UpdateError(f"{tag} isn't a release.")
-    run_git("fetch", "--no-tags", "origin", f"+refs/tags/{tag}:refs/tags/{tag}")
+    run_git("fetch", "--no-tags", "origin", f"+refs/tags/{tag}:refs/tags/{tag}", token=token)
     return run_git("show", f"{tag}:CHANGELOG.md")
+
+
+# ------------------------------------------------------------------ the GitHub token
+
+
+def stored_token(db: Session) -> str:
+    row = db.get(SystemSetting, TOKEN_SETTING)
+    if row is None or not isinstance(row.value, dict) or not row.value.get("token_enc"):
+        return ""
+    try:
+        return decrypt_value(row.value["token_enc"])
+    except InvalidToken:
+        log.warning("Updates: the stored GitHub token can't be decrypted (DB_ENCRYPT_KEY changed?); checking without")
+        return ""
+
+
+def token_state(db: Session) -> dict:
+    """Whether there is one, and its last four characters; never the token."""
+    token = stored_token(db)
+    return {"configured": bool(token), "last4": token[-4:] if token else None}
+
+
+def save_token(db: Session, token: str, user: User) -> None:
+    """Stores it encrypted; the caller checks it with GitHub first, audits and commits."""
+    value = {"token_enc": encrypt_value(token)}
+    row = db.get(SystemSetting, TOKEN_SETTING)
+    if row is None:
+        db.add(SystemSetting(key=TOKEN_SETTING, value=value, updated_by=user.id))
+    else:
+        row.value = value
+        row.updated_by = user.id
+
+
+def remove_token(db: Session) -> bool:
+    row = db.get(SystemSetting, TOKEN_SETTING)
+    if row is None:
+        return False
+    db.delete(row)
+    return True
 
 
 # ------------------------------------------------------------------ the folder shared with the updater
@@ -204,10 +277,11 @@ def check(db: Session, now: datetime | None = None) -> dict:
     state = read_state(db)
     previous = state["check"] or {}
     installed = installed_version()
+    token = stored_token(db)
     try:
-        newer = newer_releases(list_tags(), installed)
+        newer = newer_releases(list_tags(token), installed)
         latest = newer[0] if newer else None
-        notes = release_notes(changelog_at(latest), installed, latest) if latest else []
+        notes = release_notes(changelog_at(latest, token), installed, latest) if latest else []
         result = {"at": now.isoformat(), "ok": True, "error": None, "last_ok_at": now.isoformat(),
                   "latest": latest.removeprefix("v") if latest else None, "notes": notes}
     except UpdateError as exc:

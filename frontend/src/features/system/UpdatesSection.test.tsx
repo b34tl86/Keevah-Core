@@ -21,6 +21,7 @@ const UP_TO_DATE: UpdatesView = {
   log: [],
   live_calls: 0,
   backups: true,
+  github_token: { configured: false, last4: null },
 };
 
 const AVAILABLE: UpdatesView = {
@@ -217,6 +218,73 @@ describe("UpdatesSection", () => {
     const alert = await within(await section()).findByRole("alert");
     expect(alert).toHaveTextContent("The update to Keevah 1.5.0 didn't start");
     expect(alert).toHaveTextContent("The backup failed, so nothing was changed: disk full");
+  });
+});
+
+describe("GitHub access", () => {
+  const NO_ACCESS: UpdatesView = {
+    ...UP_TO_DATE,
+    check: { at: "2026-11-06T08:00:00", ok: false, error: "GitHub didn't let this server in: the repository is private. Add a GitHub token under GitHub access below, then check again.", last_ok_at: null },
+  };
+  const TOKEN = "github_pat_" + "Ab3".repeat(20) + "WXYZ";
+
+  it("saves a token, which checks the releases with it, and removes it", async () => {
+    mockUpdates(() => NO_ACCESS);
+    const puts: unknown[] = [];
+    let deleted = 0;
+    server.use(
+      http.put("/api/system/updates/github-token", async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json({ ...AVAILABLE, github_token: { configured: true, last4: "WXYZ" } });
+      }),
+      http.delete("/api/system/updates/github-token", () => {
+        deleted += 1;
+        return HttpResponse.json({ ...AVAILABLE, github_token: { configured: false, last4: null } });
+      }),
+    );
+    const { user } = render();
+    const region = await section();
+    expect(await within(region).findByRole("alert")).toHaveTextContent("Add a GitHub token under GitHub access below");
+    const access = within(region).getByRole("form", { name: "GitHub access" });
+    expect(within(access).getByText(/No token./)).toBeInTheDocument();
+    expect(within(access).getByRole("button", { name: "Save token" })).toBeDisabled();
+
+    await user.type(within(access).getByLabelText("Token"), `  ${TOKEN} `);
+    await user.click(within(access).getByRole("button", { name: "Save token" }));
+    expect(await within(region).findByRole("button", { name: "Update now" })).toBeInTheDocument();
+    expect(puts).toEqual([{ token: TOKEN }]);
+    expect(within(access).getByText("WXYZ")).toBeInTheDocument();
+    expect(within(access).getByLabelText("New token")).toHaveValue("");
+
+    await user.click(within(access).getByRole("button", { name: "Remove token" }));
+    expect(await within(access).findByText(/No token./)).toBeInTheDocument();
+    expect(deleted).toBe(1);
+  });
+
+  it("puts GitHub's refusal under the field, and checks the shape first", async () => {
+    mockUpdates(() => NO_ACCESS);
+    let calls = 0;
+    server.use(
+      http.put("/api/system/updates/github-token", () => {
+        calls += 1;
+        return HttpResponse.json(
+          { detail: [{ loc: ["body", "token"], msg: "GitHub didn't accept this token, or it can't read the repository.", type: "value_error" }] },
+          { status: 422 },
+        );
+      }),
+    );
+    const { user } = render();
+    const access = await within(await section()).findByRole("form", { name: "GitHub access" });
+    await user.type(within(access).getByLabelText("Token"), "not a token");
+    await user.click(within(access).getByRole("button", { name: "Save token" }));
+    expect(await within(access).findByText(/doesn't look like a GitHub token/)).toBeInTheDocument();
+    expect(calls).toBe(0);
+
+    await user.clear(within(access).getByLabelText("Token"));
+    await user.type(within(access).getByLabelText("Token"), TOKEN);
+    await user.click(within(access).getByRole("button", { name: "Save token" }));
+    expect(await within(access).findByText("GitHub didn't accept this token, or it can't read the repository.")).toBeInTheDocument();
+    expect(within(access).getByLabelText("Token")).toHaveAttribute("aria-invalid", "true");
   });
 });
 
