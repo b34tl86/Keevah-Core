@@ -1,4 +1,6 @@
 .env
+.env.discord
+.env*.local
 *.db
 *.db-wal
 *.db-shm
