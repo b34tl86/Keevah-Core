@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-11-06
+
+The Users page no longer crashes, call details open at full width, and motion is calmer.
+
 ### Fixed
 
 - **The Users page no longer crashes** when it lists an account with a role the dashboard doesn’t know (a "member"
