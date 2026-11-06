@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-11-06
+
+Settings is a page per job, grouped by what you came to do, instead of one long Reception settings page.
+
 ### Changed
 
 - **Settings, a page per job.** The long Reception settings page is now ten short pages, grouped in the Settings
