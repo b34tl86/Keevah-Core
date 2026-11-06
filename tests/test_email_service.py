@@ -18,7 +18,7 @@ from backend.services.email_settings import (
     SystemEmailSettingsUpdate,
     save_email_settings,
 )
-from tests.conftest import make_call_log
+from tests.conftest import make_call_log, make_tenant
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 SERVER = {"smtp_host": "smtp.example.com", "smtp_port": 587, "smtp_username": "mailer",
@@ -300,3 +300,57 @@ def test_the_organisation_test_email_goes_to_its_saved_recipient(admin_client, s
 def test_the_organisation_test_email_explains_a_missing_server(tenant, db):
     tenant.notification_email = RECIPIENT
     assert asyncio.run(email_service.test_smtp_connection(tenant, db)) == (False, NO_SERVER)
+
+
+# ---------------------------------------------------------------- resending a summary from the call's page
+
+H = {"X-CSRF-Token": "test-csrf-token"}
+
+
+def test_a_summary_can_be_sent_again_whatever_the_trigger(db, tenant, super_admin, admin_client, outbox):
+    tenant.notification_email = RECIPIENT
+    tenant.email_trigger = "action_required"  # a plain completed call wasn't emailed after it ended
+    save_server(db, super_admin)
+    call = make_call_log(db, tenant, disposition=Disposition.completed, action_items=[])
+    response = admin_client.post(f"/api/call-logs/{call.id}/email", headers=H)
+    assert response.status_code == 200 and response.json() == {"to": RECIPIENT}
+    assert [m["to"] for m in outbox] == [RECIPIENT]
+    db.expire_all()
+    (event,) = db.query(AuditEvent).filter_by(action="call_logs.email_resent").all()
+    assert (event.tenant_id, event.target_id, event.details) == (tenant.id, str(call.id), {"to": RECIPIENT})
+
+
+def test_resending_says_why_it_couldnt(db, tenant, super_admin, admin_client, outbox, monkeypatch):
+    call = make_call_log(db, tenant)
+    response = admin_client.post(f"/api/call-logs/{call.id}/email", headers=H)
+    assert response.status_code == 409 and "no address for call summaries" in response.json()["detail"]
+
+    tenant.notification_email = RECIPIENT
+    db.commit()
+    response = admin_client.post(f"/api/call-logs/{call.id}/email", headers=H)
+    assert response.status_code == 409 and NO_SERVER in response.json()["detail"]
+
+    save_server(db, super_admin)
+    monkeypatch.setattr(email_service, "_sync_send_email", lambda *a, **k: (False, "Authentication failed: 535"))
+    response = admin_client.post(f"/api/call-logs/{call.id}/email", headers=H)
+    assert response.status_code == 502 and "Authentication failed: 535" in response.json()["detail"]
+    assert len(failures(db)) == 2  # no server, then the refused sign-in; no recipient isn't a failure to report
+    assert db.query(AuditEvent).filter_by(action="call_logs.email_resent").count() == 0
+
+
+def test_resending_stays_inside_the_organisation(db, tenant, super_admin, admin_client, super_admin_client, outbox):
+    other = make_tenant(db, "Other", "other")
+    other.notification_email = "other@example.com"
+    save_server(db, super_admin)
+    foreign = make_call_log(db, other)
+    assert admin_client.post(f"/api/call-logs/{foreign.id}/email", headers=H).status_code == 404
+    assert admin_client.post("/api/call-logs/999999/email", headers=H).status_code == 404
+    assert outbox == []
+    assert super_admin_client.post(f"/api/call-logs/{foreign.id}/email", headers=H).status_code == 200
+    assert [m["to"] for m in outbox] == ["other@example.com"]
+
+
+def test_viewers_and_managers_cant_resend(db, tenant, viewer_client, manager_client, outbox):
+    call = make_call_log(db, tenant)
+    assert viewer_client.post(f"/api/call-logs/{call.id}/email", headers=H).status_code == 403
+    assert manager_client.post(f"/api/call-logs/{call.id}/email", headers=H).status_code == 403
