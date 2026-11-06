@@ -32,7 +32,7 @@ export function LinkPages({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="w-full gap-0 sm:max-w-lg"
+        className="w-full gap-0 data-[side=right]:sm:max-w-lg"
         onCloseAutoFocus={(event) => {
           const target = returnFocusTo();
           if (!target?.isConnected) return; // the link was removed meanwhile: let Radix decide

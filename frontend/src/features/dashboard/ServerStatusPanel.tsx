@@ -51,7 +51,7 @@ export function ServerStatusPanel({ panel, board, detailed }: { panel: StatusPan
         {panel.items.map((item) => {
           const state = STATES[item.status];
           return (
-            <li key={item.name} className="border-b px-4 py-2.5 text-sm sm:border-r">
+            <li key={item.name} className="border-b px-4 py-2.5 text-sm sm:border-r sm:even:border-r-0 lg:even:border-r lg:[&:nth-child(4n)]:border-r-0">
               <p className="font-medium">{item.label}</p>
               <p className="flex items-center gap-2 text-muted-foreground">
                 <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", state.dot)} />
