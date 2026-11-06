@@ -416,6 +416,7 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | AI cost: rates, per-organisation cost table, CSV | ✓ | | |
 | AI notice: on/off switch, wording, listen, reset | ✓ (any) | ✓ (own) | |
 | Include the transcript in summary emails | ✓ (any) | ✓ (own) | |
+| Email a call to members of its organisation (Call logs → the call → Email to a member) | ✓ (any) | ✓ (own) | |
 | Setup checklist and its dashboard banner | ✓ (any) | ✓ (own) | |
 | Placing a test call | ✓ (any organisation, any number) | ✓ (own; extensions and UAE numbers only, see *Test calls*) | |
 | Phone system wiring (trunk and route names) | ✓ | | |

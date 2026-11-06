@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LinkIcon, MailIcon, SearchXIcon } from "lucide-react";
+import { LinkIcon, MailIcon, SearchXIcon, UsersIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ import { isAdmin, isSuper } from "@/lib/roles";
 import type { CallLogDetail, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import type { CallLogsOutletContext } from "./CallLogsPage";
+import { ShareCallDialog } from "./ShareCallDialog";
 import { transferLine } from "./transfers";
 
 const isCallId = (value: string) => /^\d{1,12}$/.test(value);
@@ -207,6 +208,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
           <CopyLinkButton />
           <ResendSummaryButton callId={call.id} />
+          <ShareCallButton callId={call.id} />
           {call.disposition === "voicemail" && <ReturnedControl call={call} />}
         </div>
       </SheetHeader>
@@ -412,6 +414,33 @@ function ResendSummaryButton({ callId }: { callId: number }) {
         )}
         Resend summary email
       </Button>
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+    </>
+  );
+}
+
+/** Opens the dialog that emails this call to members of its organisation. Admins and super admins. */
+function ShareCallButton({ callId }: { callId: number }) {
+  const user = useUser();
+  const [open, setOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  if (!isAdmin(user.role)) return null;
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setAnnouncement("");
+          setOpen(true);
+        }}
+      >
+        <UsersIcon data-icon="inline-start" aria-hidden="true" />
+        Email to a member
+      </Button>
+      {open && <ShareCallDialog callId={callId} open={open} onOpenChange={setOpen} onSent={setAnnouncement} />}
       <span role="status" className="sr-only">
         {announcement}
       </span>
