@@ -247,7 +247,7 @@ A collapsible sidebar rail (collapses to icons, Ctrl/⌘ B) beside a 56px sticky
 The dashboard is one page for the group and for each organisation. While the telephony service is down, an alert strip runs across the top of the content, above the page header.
 - **The group**, top to bottom:
   - the page header: the title with its status pill, "N organisations · dates · updated N s ago", and the dates (quick choices and a calendar) and New organisation on the right;
-  - one row of five headline tiles (five across from 1280px, three from 768px, two on phones);
+  - one row of five headline tiles (five across from 1280px, three from 768px, two on phones with the fifth across the width);
   - the calls chart beside Live calls;
   - the By organisation table;
   - Busiest times beside What callers wanted;
@@ -416,6 +416,9 @@ A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, f
 
 ### Rolling Value
 The board's one motion. When a value on the board changes (a clock minute, a status word, a count), it rolls in from above: 240ms, `cubic-bezier(0.16, 1, 0.3, 1)`, translate from -60% with opacity 0. The first render does not roll; reduced motion removes it.
+
+### Overlays
+Sheets, dialogs and menus are the only other motion. A sheet slides in 200ms on the same exponential ease-out and leaves in 150ms; dialogs and menus fade in 100ms. Their scrim is a flat 20% black, never a backdrop blur. Under reduced motion they appear at once, and a spinner keeps turning, slower, since it is the only sign that something is still working.
 
 ### Named Rules
 **The Fixed Row Rule.** Rows and columns never move or reorder on update; only the changed value rolls in place, so the eye finds the change without the list reshuffling.

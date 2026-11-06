@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Users page no longer crashes** when it lists an account with a role the dashboard doesn’t know (a "member"
+  account): the role shows as a plain word.
+- **A call’s details panel opens at its full width** (and so does a link’s pages panel in Knowledge). They were
+  held to 384px, so the actions wrapped and long organisation names broke over three lines.
+- **Server status cells no longer draw a double line** at the right edge of the panel.
+
+### Changed
+
+- **Calmer motion.** Side panels slide in on an ease-out and leave faster, the sidebar collapses with the same
+  ease, and the dimmed page behind a dialog or panel is no longer blurred. With reduced motion switched on, a loading
+  spinner keeps turning (slower) instead of freezing.
+- **On phones the fifth headline tile spans the width** instead of sitting alone in half of it.
+
 ## [1.9.0] - 2026-11-06
 
 Admins can email a call to members of its organisation, choosing what to include.

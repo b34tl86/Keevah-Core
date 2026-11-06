@@ -168,7 +168,7 @@ function VoicePicker({ form }: { form: UseFormReturn<SettingsValues> }) {
               }
             }}
             className={cn(
-              "group relative flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 select-none",
+              "group relative flex flex-col justify-between rounded-xl border p-3.5 text-left transition-[border-color,background-color,box-shadow] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 select-none",
               isSelected
                 ? "border-primary bg-primary/[0.04] shadow-xs ring-1 ring-primary/40"
                 : "border-border bg-card hover:border-muted-foreground/30 hover:bg-muted/40",

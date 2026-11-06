@@ -85,7 +85,7 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
   const trend = trends(bucketsSoFar(stats, zones, now));
   const by = stats.granularity === "hour" ? "by hour" : "by day";
   return (
-    <section aria-label="Headline numbers" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+    <section aria-label="Headline numbers" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 [&>:last-child]:col-span-2 md:[&>:last-child]:col-span-1">
       <Tile
         label="Calls received"
         value={count(totals.calls)}
