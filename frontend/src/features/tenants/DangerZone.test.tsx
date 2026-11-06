@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { SettingsLayout } from "@/features/settings/SettingsLayout";
-import { SettingsPage } from "@/features/settings/SettingsPage";
+import { formPageRoutes } from "@/features/settings/page-routes";
 import { routes as appRoutes } from "@/router";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
@@ -13,14 +13,14 @@ import { systemKeys } from "@/features/system/api";
 import type { AiNotice, BackupStatus, Me, Tenant } from "@/types/api";
 import { TenantsPage } from "./TenantsPage";
 
-// As in the app: an organisation's edit view is its reception settings, inside the one Settings area with its
-// organisation picker; Organisations is the list.
+// As in the app: an organisation's settings pages, inside the one Settings area with its organisation picker; the
+// Danger zone is at the foot of Data retention. Organisations is the list.
 const routes: RouteObject[] = [
   {
     path: "/settings",
     element: <SettingsLayout />,
     children: [
-      { path: "reception", element: <SettingsPage /> },
+      ...formPageRoutes(),
       { path: "organisations", element: <TenantsPage /> },
     ],
   },
@@ -61,7 +61,7 @@ function mockOrganisations(list: Tenant[], backups: () => Response = () => HttpR
   return asked;
 }
 
-function renderEditView({ me = makeMe("super_admin"), path = "/settings/reception?tenant_id=7" }: { me?: Me; path?: string } = {}) {
+function renderEditView({ me = makeMe("super_admin"), path = "/settings/retention?tenant_id=7" }: { me?: Me; path?: string } = {}) {
   return renderRoutes(routes, { me, path });
 }
 
@@ -100,11 +100,18 @@ function mockRemovable(answer: () => Response = () => new HttpResponse(null, { s
 describe("Danger zone: who sees it", () => {
   it("is at the foot of a super admin's edit view, and never on an admin's own settings", async () => {
     mockOrganisations([makeTenant()]);
-    renderEditView({ me: makeMe("admin"), path: "/settings/reception" });
-    expect(await screen.findByRole("heading", { level: 1, name: "Acme Corp" })).toBeInTheDocument();
+    renderEditView({ me: makeMe("admin"), path: "/settings/retention" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Data retention" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Danger zone" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Clear history/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove organisation/ })).not.toBeInTheDocument();
+  });
+
+  it("is only on Data retention for a super admin, not on the organisation's other pages", async () => {
+    mockOrganisations([makeTenant()]);
+    renderEditView({ path: "/settings/phone-system?tenant_id=7" });
+    expect(await screen.findByLabelText("Organisation name")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Danger zone" })).not.toBeInTheDocument();
   });
 
   it("shows a super admin both actions with what each erases", async () => {
@@ -125,7 +132,7 @@ describe("Danger zone: who sees it", () => {
     ).toBeInTheDocument();
     expect(within(zone).getByRole("button", { name: "Clear history…" })).toBeEnabled();
     // Last on the page: after the settings form, outside it, so nothing in it is saved with the form.
-    const form = screen.getByRole("form", { name: "Reception settings" });
+    const form = screen.getByRole("form", { name: "Data retention" });
     expect(form.contains(zone)).toBe(false);
     expect(form.compareDocumentPosition(zone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -176,7 +183,7 @@ describe("Danger zone: Remove organisation", () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { user, router, queryClient } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    const { user, router, queryClient } = renderEditView({ path: "/settings/retention?tenant_id=8" });
     // The group dashboard's By organisation table, and Globex's own dashboard, from earlier visits.
     const group = ["dashboard", "data", { range: "today" }, "all"];
     const own = ["dashboard", "data", { range: "today" }, 8];
@@ -198,7 +205,7 @@ describe("Danger zone: Remove organisation", () => {
     }
     const zone = await dangerZone();
     // An unsaved change doesn't hold it up: there's nothing left to save it to.
-    await user.type(screen.getByLabelText("Receptionist name"), "Sarah");
+    await user.selectOptions(screen.getByLabelText("Keep call history for"), "90 days");
     asked.length = 0;
 
     await user.click(within(zone).getByRole("button", { name: "Remove organisation…" }));
@@ -250,22 +257,22 @@ describe("Danger zone: Remove organisation", () => {
 
   it("asks again about unsaved changes when Back returns to the list it landed on", async () => {
     mockRemovable();
-    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    const { user, router } = renderEditView({ path: "/settings/retention?tenant_id=8" });
     await confirmByName(user, await dangerZone(), REMOVE);
     await screen.findByRole("table", { name: "Organisations" });
 
     // Another organisation's settings, edited, then the browser's Back to the list.
-    await act(() => router.navigate("/settings/reception?tenant_id=7"));
+    await act(() => router.navigate("/settings/receptionist?tenant_id=7"));
     await user.type(await screen.findByLabelText("Receptionist name"), "Sarah");
     await act(() => router.navigate(-1));
 
     expect(await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/settings/reception");
+    expect(router.state.location.pathname).toBe("/settings/receptionist");
   });
 
   it("takes a 404 as done: the server finished after the page had stopped waiting", async () => {
     mockRemovable(() => HttpResponse.json({ detail: "Tenant not found" }, { status: 404 }));
-    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    const { user, router } = renderEditView({ path: "/settings/retention?tenant_id=8" });
     await confirmByName(user, await dangerZone(), REMOVE);
 
     const table = await screen.findByRole("table", { name: "Organisations" });
@@ -282,14 +289,14 @@ describe("Danger zone: Remove organisation", () => {
     let failure = () => HttpResponse.json({ detail: "Rate limit exceeded. Try again later." }, { status: 429 });
     mockRemovable();
     server.use(http.post(`/api/tenants/:id/${route}`, () => failure()));
-    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    const { user, router } = renderEditView({ path: "/settings/retention?tenant_id=8" });
 
     const dialog = await confirmByName(user, await dangerZone(), action);
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Rate limit exceeded. Try again later.");
     const field = within(dialog).getByLabelText("Type the organisation's name to confirm");
     expect(field).toHaveAttribute("aria-invalid", "false"); // not about the name
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/settings/reception");
+    expect(router.state.location.pathname).toBe("/settings/retention");
 
     failure = () => HttpResponse.error();
     await user.click(within(dialog).getByRole("button", { name: action.confirm }));
@@ -311,7 +318,7 @@ describe("Danger zone: Remove organisation", () => {
         return HttpResponse.json({ detail: "Switch the organisation off first." }, { status: 409 });
       }),
     );
-    const { user, router } = renderEditView({ path: "/settings/reception?tenant_id=8" });
+    const { user, router } = renderEditView({ path: "/settings/retention?tenant_id=8" });
     const zone = await dangerZone();
 
     await user.click(within(zone).getByRole("button", { name: "Remove organisation…" }));
@@ -321,7 +328,7 @@ describe("Danger zone: Remove organisation", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Switch the organisation off first.");
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/settings/reception");
+    expect(router.state.location.pathname).toBe("/settings/retention");
 
     // The page catches up: once the dialog closes, Remove is off again and says why, where focus lands.
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));

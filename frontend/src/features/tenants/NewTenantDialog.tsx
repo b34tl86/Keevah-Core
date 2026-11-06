@@ -85,10 +85,10 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
     mutationFn: (values: TenantFormValues) => tenantApi.create(toCreateBody(values)),
     meta: { handlesErrors: true },
     onSuccess: (tenant) => {
-      toast.success("Organisation created. Add its departments next.");
+      toast.success("Organisation created. Connect its phone system next.");
       void queryClient.invalidateQueries({ queryKey: tenantKeys.all });
       onDone();
-      navigate(`/settings/reception?tenant_id=${tenant.id}`);
+      navigate(`/settings/phone-system?tenant_id=${tenant.id}`);
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {

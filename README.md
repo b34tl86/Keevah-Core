@@ -73,7 +73,7 @@ With a self-signed certificate the browser warns once; continue to the site. The
 3. **The first organisation.** Its name, the PBX's address and AMI login, and the fallback extension. Its setup
    checklist then takes you through the rest.
 
-Then, in **Settings → Reception settings → PBX → Phone system wiring**, enter the AI receptionist's extension and its
+Then, in **Settings → Phone system → Phone system wiring**, enter the AI receptionist's extension and its
 SIP password. Saving writes the organisation's trunk and route into Asterisk and reloads it: nothing is typed on the
 server. On the PBX, send the inbound route to that extension. To check that Asterisk has signed in to the PBX:
 `sudo asterisk -rx "pjsip show registrations"` should say `Registered`, and the System page shows *Asterisk wiring*.
@@ -83,7 +83,7 @@ After that:
 - Copy `DB_ENCRYPT_KEY` from `/opt/keevah/.env` into a password manager (`sudo grep DB_ENCRYPT_KEY /opt/keevah/.env`).
   It encrypts transcripts and passwords; without it they can't be recovered.
 - Set up **Settings → Email server** (invites, password resets and outage alerts need it), add each organisation's
-  admin under **Settings → Users**, and set opening hours and transfers in **Reception settings**.
+  admin under **Settings → Users**, and set opening hours and transfers under **Settings → Opening hours** and **Departments**.
 - Make a test call from the organisation's **Setup** page, then call the main number. The receptionist answers, and
   the call appears on the dashboard.
 
@@ -134,7 +134,7 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
 3. `AudioSocket(${CALL_UUID},127.0.0.1:9092)` streams the caller's audio to the telephony service, which bridges it to a Gemini Live session and plays Gemini's voice back. Audio is resampled 8 kHz → 16 kHz going up and 24 kHz → 8 kHz coming back, paced in 20 ms frames. Steady background noise on the caller's side is turned down before Gemini hears it (a per-organisation switch). When the caller talks over the AI, queued speech is dropped.
 4. Gemini calls tools as the conversation goes:
    - `collect_caller_info` updates the dashboard's live view.
-   - `request_warm_transfer(department)` puts the caller through to a department, as that department is set to **Cold** or **Warm** in Reception settings (the tool keeps its name). A department is tried once per call: if it didn't take the call or didn't answer, the receptionist offers a message instead of ringing it again.
+   - `request_warm_transfer(department)` puts the caller through to a department, as that department is set to **Cold** or **Warm** in Settings → Departments (the tool keeps its name). A department is tried once per call: if it didn't take the call or didn't answer, the receptionist offers a message instead of ringing it again.
      - **Cold:** the receptionist says she's putting the caller through, and the caller is redirected to the extension with no time limit.
      - **Warm:** the receptionist tells the caller she's checking, and plays a soft hold tone. She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. If the colleague doesn't take the call (a no, or about 15 seconds of silence after she asks), the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
    - `transfer_to_person(person)` puts the caller through to someone on the organisation's staff list, by their name exactly as listed. When two people match the name a caller gives, the receptionist asks which one they mean, naming their departments; for someone who isn't listed, she says she can't find them and offers a department or a message.
@@ -255,7 +255,7 @@ first super admin (opened from this computer it needs no setup code), then asks 
 Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is the group dashboard: every organisation's calls, minutes and live calls for the dates you choose, each organisation's local time and whether it's open, server status, and what needs fixing. Everything you can change is under **Settings**:
 
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
-2. **Settings → Reception settings** (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
+2. **Settings**, a page per job (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
    To let staff dial outside numbers through Keevah, turn it on under **Call handling** (with an outside line prefix if your phone system needs one), and give each person who may dial out a **Dial-out PIN** under **Staff**. The numbers they dial are kept in **Settings → Contacts**.
 3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
@@ -338,7 +338,7 @@ Menu names vary by firmware version. These are the usual locations.
 2. *Settings → PBX → Call Control → Inbound Routes*: set the destination to extension `8000`.
 3. Enable the AMI interface (under *Settings → System* / *API* on most firmware). Add a user allowed from the AI server's IP. The default port is **5038**.
 
-**For staff dialling out through Keevah** (Reception settings → Call handling, off by default):
+**For staff dialling out through Keevah** (Settings → Dialling out, off by default):
 - **Let extension `8000` use an outbound route.** On the UCM, add it to the outbound route's allowed extensions, or give it a permission level that allows national calls. On Yeastar, add it to the outbound route's extensions. Without this the PBX refuses the call and the receptionist says it couldn't be placed.
 - **The outside-line prefix:** if your PBX needs a digit before outside numbers (often 9), enter it there. Keevah dials the prefix, then the number as dialled within the UAE (050 123 4567 as `0501234567`).
 - **Calls are charged to the organisation.** Only staff calling from their own extension, with a dial-out PIN set for them, can dial out, and only to UAE mobiles and landlines.
@@ -374,7 +374,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `SETUP_CODE` | The one-time code the dashboard's Welcome page asks for before it creates the first super admin. The installer makes one and prints it with the link. Empty: only a browser on the server itself (127.0.0.1) may create that account. Worth nothing once a super admin exists. |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_NAME` | Optional: read once by `scripts/seed_db.py` to make the first super admin from the server instead; remove the password from `.env` after the first sign-in |
 | `ASTERISK_AMI_HOST` / `_PORT` / `_USERNAME` / `_SECRET` | AMI on the **local** Asterisk, used for transfers and warm-transfer calls |
-| `ASTERISK_CONFIG_DIR` | A folder in Asterisk's configuration (the installer uses `/etc/asterisk/keevah`) where Keevah writes each organisation's trunk and route from **Reception settings → PBX → Phone system wiring**. Asterisk's `pjsip.conf` and `extensions.conf` `#include` its two files, and the `keevah-asterisk-reload.path` unit reloads Asterisk when Keevah writes `reload` there. Empty (the default): Keevah leaves Asterisk alone; wire it by hand from the examples. |
+| `ASTERISK_CONFIG_DIR` | A folder in Asterisk's configuration (the installer uses `/etc/asterisk/keevah`) where Keevah writes each organisation's trunk and route from **Settings → Phone system → Phone system wiring**. Asterisk's `pjsip.conf` and `extensions.conf` `#include` its two files, and the `keevah-asterisk-reload.path` unit reloads Asterisk when Keevah writes `reload` there. Empty (the default): Keevah leaves Asterisk alone; wire it by hand from the examples. |
 | `TELEPHONY_ENABLED` | `true` (the default) or `false`. `false` means the telephony service is off on purpose, as in the Mac and Windows packages: the System page and the dashboard say live calls are off on this computer, the telephony service isn't checked, and no outage alert is sent. The packaged launcher sets it for each run from `--telephony` / `--no-telephony` (on by default on Linux only), whatever `keevah.env` says. |
 | `FASTAGI_HOST` / `FASTAGI_PORT` | FastAGI listener (default `127.0.0.1:4573`) |
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
@@ -404,7 +404,7 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 | Show server status on an organisation's dashboard | ✓ | | |
 | Messages to return: mark as returned, or undo it | ✓ (any) | ✓ (own) | (sees the list) |
 | Manage users in an organisation | ✓ (any) | ✓ (own) | |
-| Reception settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, staff, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
+| Organisation settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, staff, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
 | View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
 | Export call logs to CSV | ✓ | ✓ | |
 | Audit log | ✓ (all) | ✓ (own) | |
@@ -480,7 +480,7 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 - **Passwords:** bcrypt with cost 12. By default at least 12 characters with mixed case, a digit and a symbol; super admins can change the length (8 to 64) and drop the mix rule for passphrases in Settings → Sign-in security. New passwords are checked against the current rules wherever they're set. Login responses don't reveal whether an email exists.
 - **Input validation:** Pydantic v2 strict models that reject unknown fields. Extensions are digits only, because they become Asterisk dial targets. The AGI and AMI layers refuse line breaks or quote characters in values.
 - **Data at rest:** transcripts, AI summaries, action items, voicemail messages and PBX passwords are Fernet-encrypted in SQLite. Foreign keys are enforced and WAL mode is on.
-- **Data retention:** each organisation can have call history deleted after 30 days to 7 years (Reception settings → Data retention; the default keeps everything; the API accepts any period from 7 to 3650 days). An hourly job in the backend deletes older calls with their transcripts and summaries, and records each deletion in the audit log. The audit log itself is kept.
+- **Data retention:** each organisation can have call history deleted after 30 days to 7 years (Settings → Data retention; the default keeps everything; the API accepts any period from 7 to 3650 days). An hourly job in the backend deletes older calls with their transcripts and summaries, and records each deletion in the audit log. The audit log itself is kept.
 - **Audit log:** sign-ins (including failed and blocked ones), user and organisation changes, exports and retention deletions are recorded with who, when and from where. Entries can't be edited or deleted, and secrets never appear in them. After 10 wrong passwords in 15 minutes an account is locked for a while; super admins can change both numbers in Settings → Sign-in security.
 - **Tenant isolation:** every query is scoped by tenant. Other tenants' records return `404`, so their IDs can't be probed. The live SSE stream is filtered by tenant.
 - **Browser hardening:** a strict Content-Security-Policy: scripts only from the dashboard's own origin (no CDN, no inline scripts), `object-src 'none'`, `X-Frame-Options: DENY` and `nosniff`. Styles allow `'unsafe-inline'` only because the dialog and toast components inject `<style>` elements at runtime; that can't execute code. Caller-supplied text is rendered by React as text, never as HTML. CSV exports neutralise cells that start like spreadsheet formulas (`=`, `+`, `-`, `@`, their full-width forms `＝＋－＠`, or a tab), leading spaces or not.
@@ -711,7 +711,7 @@ Setup → **Ring this number** makes Keevah's Asterisk ring a number or extensio
 
 Set it up once per organisation:
 1. In `pjsip.conf` the trunk is a PJSIP endpoint (for example `acme-pbx`), and in `extensions.conf` the route is that endpoint's `context` (for example `from-acme`).
-2. A super admin enters both names under Settings → Reception settings → PBX connection → Phone system wiring. Empty fields show the subdomain's names as suggestions (`<subdomain>-pbx` and `from-<subdomain>`), and **Use suggested names** fills both in, as unsaved changes until saved. Nothing is filled in by itself, so saving another setting never enters a guessed name (once both names are set, the line is watched). Admins can't change them. No two organisations can share a trunk name or a route name.
+2. A super admin enters both names under Settings → Phone system → Phone system wiring. Empty fields show the subdomain's names as suggestions (`<subdomain>-pbx` and `from-<subdomain>`), and **Use suggested names** fills both in, as unsaved changes until saved. Nothing is filled in by itself, so saving another setting never enters a guessed name (once both names are set, the line is watched). Admins can't change them. No two organisations can share a trunk name or a route name.
 3. The route must match **extension `0`**: the test calls the route with extension 0. The example's `exten => _X!` does; a route that only matches certain numbers doesn't.
 4. `manager.conf` must give Keevah's manager user `read = call,system` (and `write = call,originate`, as before), and `asterisk -rx "manager reload"`.
 5. The AI extension (8000) must be allowed to dial out on the PBX if the test should reach a mobile or landline. Without an outbound route, only internal extensions can be tested.
@@ -726,7 +726,7 @@ Rules: one test at a time per organisation, at most 5 an hour, the ring time is 
 
 ### The AI notice
 
-Every call opens with a short recorded notice: "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed." (without the name when no receptionist name is set). It can't be switched off. Admins can reword it in Reception settings → AI receptionist (one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, it must say AI and say the call is transcribed or recorded), listen to it, and reset it.
+Every call opens with a short recorded notice: "Hello, you're through to Sarah, the AI assistant at Acme. This call is transcribed." (without the name when no receptionist name is set). It can't be switched off. Admins can reword it in Settings → AI notice (one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, it must say AI and say the call is transcribed or recorded), listen to it, and reset it.
 
 The backend records it in the organisation's voice into `AI_NOTICE_DIR` (default `data/ai-notice`; a relative path is from the Keevah folder, so the backend and the telephony service see the same folder wherever each is started). The telephony service plays it as the first audio of each call while the live model connects, and the caller talking can't cut it short. Both processes need the folder: the backend writes it, the telephony service reads it.
 
@@ -736,7 +736,7 @@ If the recording is missing or unreadable, that call still opens with the notice
 
 Settings → Organisation → **Usage** shows an organisation's calls and call minutes month by month, from the month the organisation joined (or its first calls, if earlier), up to 12 months. A call counts in the month of the organisation's own calendar, and its minutes are rounded up to the whole minute. The figures come from the hourly tally, so they don't shrink when data retention deletes old calls, and test calls are never counted.
 
-Super admins also have Settings → Platform → **Usage & AI cost**: pick a month for one row per organisation (calls, minutes, estimated cost), totals, and a CSV download (audited). The cost is minutes times the rate per minute plus calls times the rate per call, using the rates in force that month; rates and currency are entered on that page, apply from the month they are saved, and never rewrite earlier months. "The month they are saved" is the month in the latest time zone (UTC+14), which is also the month the page opens on: a rate saved at 21:00 UTC on 31 October starts in November, because October has already ended for organisations east of UTC. It is an estimate, not a bill, and admins never see cost.
+Super admins also have Settings → Platform → **AI cost**: pick a month for one row per organisation (calls, minutes, estimated cost), totals, and a CSV download (audited). The cost is minutes times the rate per minute plus calls times the rate per call, using the rates in force that month; rates and currency are entered on that page, apply from the month they are saved, and never rewrite earlier months. "The month they are saved" is the month in the latest time zone (UTC+14), which is also the month the page opens on: a rate saved at 21:00 UTC on 31 October starts in November, because October has already ended for organisations east of UTC. It is an estimate, not a bill, and admins never see cost.
 
 ### Inviting people
 
@@ -744,7 +744,7 @@ Settings → Users → Add user offers **Invite by email** (the default) when an
 
 ### Clear history and Remove organisation
 
-Both are in the **Danger zone** at the foot of an organisation's Reception settings, for super admins only (the API refuses anyone else). Each asks for the organisation's name to be typed exactly, can't be undone, and leaves one line in the audit log (`tenant.history_cleared`, `tenant.removed`).
+Both are in the **Danger zone** at the foot of an organisation's Data retention page, for super admins only (the API refuses anyone else). Each asks for the organisation's name to be typed exactly, can't be undone, and leaves one line in the audit log (`tenant.history_cleared`, `tenant.removed`).
 
 | | Clear history | Remove organisation |
 |---|---|---|
@@ -776,7 +776,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Caller hears ringing, then the fallback extension | Is the telephony service running? Look for `FastAGI registration failed` or `No telephony config` in `logs/telephony.log`. Does `TENANT_ID` in the dialplan match an active organisation? |
 | Call connects but there's silence | `GEMINI_LIVE_MODEL` must be a Live model your key can use. Look for `could not start the Gemini session` in the log. |
 | Every warm transfer counts as no answer, and the AI offers a message | Is `[keevah-consult]` in `extensions.conf`, and was `dialplan reload` run? Without it no warm transfer can be put through. Then the local AMI credentials (`ASTERISK_AMI_*`) and `manager.conf` `write = call,originate`. Check that the AGI line passes `${TENANT_TRUNK}` and that the department's extension exists on the PBX. |
-| The AI takes a message instead of transferring | Check the organisation's opening hours and time zone in Reception settings: outside opening hours the receptionist doesn't transfer. |
+| The AI takes a message instead of transferring | Check the organisation's opening hours and time zone in Settings → Opening hours: outside opening hours the receptionist doesn't transfer. |
 | Cold transfers hang up after 30 seconds of ringing | `[ai-transfer]` in `extensions.conf` is the old one. Copy the new `[ai-transfer]` from the example (it dials with no limit when `AI_TRANSFER_COLD=1`). |
 | A colleague is asked, says yes, and the caller is back with the receptionist | The bridge didn't happen within 10 seconds: check `[keevah-consult]` against the example. |
 | Pressing 0 does nothing | The trunk must send DTMF as RFC 4733 (RTP events), not SIP INFO or in-band audio, so AudioSocket receives it. |
@@ -785,7 +785,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | "Forgot password?" isn't on the sign-in page | It needs an email server: set one in Settings → Email server. |
 | Codes from the authenticator app are refused | The server's clock must be right (codes change every 30 seconds): keep NTP running. The phone's clock matters too. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
-| A test call says "Asterisk has no trunk called …" or "The phone system sends this trunk's calls to …, not …" | The organisation's trunk and route names (Reception settings → PBX connection, super admins) must match Keevah's own Asterisk: the trunk is its PJSIP endpoint in `pjsip.conf`, and that endpoint's `context` must be the route. See *Test calls*. |
+| A test call says "Asterisk has no trunk called …" or "The phone system sends this trunk's calls to …, not …" | The organisation's trunk and route names (Settings → Phone system, super admins) must match Keevah's own Asterisk: the trunk is its PJSIP endpoint in `pjsip.conf`, and that endpoint's `context` must be the route. See *Test calls*. |
 | A test call says "wouldn't show the trunk's settings" | The local manager user needs `read = call,system` in `manager.conf`; then `asterisk -rx "manager reload"`. |
 | A test call rings, then "The call didn't go through" or never reaches the receptionist | The route must match extension `0` (`exten => _X!,1,…`, as the example does). To reach a mobile or landline, the AI extension needs an outbound route on the PBX; without one only internal extensions can be tested. |
 | A test call ends "This line is set up for another organisation." | The route sent the call to a different organisation's receptionist: fix the route's `TENANT_ID`, or the wiring names. |

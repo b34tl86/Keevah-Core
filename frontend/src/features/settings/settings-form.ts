@@ -23,18 +23,67 @@ const EXTENSION_RE = /^[0-9]{1,15}$/;
 const DEPARTMENT_RE = /^[a-z][a-z0-9_]{0,49}$/;
 
 /** In-page sections, in page order: the cards' ids and the section nav. */
+/** Every card of the organisation's settings, and the page it is on (pages.ts). */
 export const SECTIONS = [
-  { id: "organisation", label: "Organisation" },
-  { id: "pbx", label: "PBX connection" },
-  { id: "receptionist", label: "AI receptionist" },
-  { id: "call-handling", label: "Call handling" },
-  { id: "notifications", label: "Email notifications" },
-  { id: "departments", label: "Departments" },
-  { id: "staff", label: "Staff" },
-  { id: "hours", label: "Opening hours" },
-  { id: "retention", label: "Data retention" },
+  { id: "receptionist", label: "Voice and greeting", page: "receptionist" },
+  { id: "notice", label: "AI notice", page: "ai-notice" },
+  { id: "hours", label: "Opening hours", page: "hours" },
+  { id: "call-handling", label: "Call timing", page: "call-timing" },
+  { id: "departments", label: "Departments", page: "departments" },
+  { id: "fallback", label: "Fallback extension", page: "departments" },
+  { id: "staff", label: "Staff directory", page: "staff" },
+  { id: "dial-out", label: "Dialling out", page: "dial-out" },
+  { id: "notifications", label: "Email summaries", page: "email" },
+  { id: "retention", label: "Data retention", page: "retention" },
+  { id: "organisation", label: "Organisation", page: "phone-system" },
+  { id: "pbx", label: "PBX connection", page: "phone-system" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
+export type FormPageId = (typeof SECTIONS)[number]["page"];
+
+/** The section each form field is in, so an error on a field that's on another page can say where it is. */
+export const FIELD_SECTIONS: Record<string, SectionId> = {
+  name: "organisation",
+  subdomain: "organisation",
+  is_active: "organisation",
+  show_server_status: "organisation",
+  pbx_host: "pbx",
+  pbx_port: "pbx",
+  ami_username: "pbx",
+  ami_password: "pbx",
+  sip_extension: "pbx",
+  sip_password: "pbx",
+  asterisk_trunk: "pbx",
+  asterisk_context: "pbx",
+  ai_persona_prompt: "receptionist",
+  receptionist_name: "receptionist",
+  ai_voice: "receptionist",
+  noise_reduction: "receptionist",
+  ai_notice_template: "notice",
+  ai_notice_enabled: "notice",
+  ai_fallback_extension: "fallback",
+  ring_seconds: "call-handling",
+  max_call_minutes: "call-handling",
+  silence_prompt_seconds: "call-handling",
+  silence_hangup_seconds: "call-handling",
+  dial_out_enabled: "dial-out",
+  outside_line_prefix: "dial-out",
+  notification_email: "notifications",
+  email_trigger: "notifications",
+  email_include_transcript: "notifications",
+  departments: "departments",
+  staff: "staff",
+  time_zone: "hours",
+  hours: "hours",
+  hours_enabled: "hours",
+  retention_days: "retention",
+};
+
+/** "departments.2.extension" -> the page that field is on, or null when it isn't a known field. */
+export function pageOfField(path: string): FormPageId | null {
+  const section = FIELD_SECTIONS[path.split(".")[0] ?? ""];
+  return section ? (SECTIONS.find((s) => s.id === section)?.page ?? null) : null;
+}
 
 /** The fields "Test saved connection" depends on. */
 export const PBX_FIELDS = ["pbx_host", "pbx_port", "ami_username", "ami_password"] as const;

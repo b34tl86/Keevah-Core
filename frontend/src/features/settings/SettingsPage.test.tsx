@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { toast } from "sonner";
@@ -7,7 +8,7 @@ import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
 import type { AiNotice, DepartmentOptions, Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
 import { SettingsHome, SettingsLayout } from "./SettingsLayout";
-import { SettingsPage } from "./SettingsPage";
+import { formPageRoutes } from "./page-routes";
 
 // As in the app: the page lives inside the one Settings area, with its menu.
 const routes: RouteObject[] = [
@@ -16,7 +17,7 @@ const routes: RouteObject[] = [
     element: <SettingsLayout />,
     children: [
       { index: true, element: <SettingsHome /> },
-      { path: "reception", element: <SettingsPage /> },
+      ...formPageRoutes(),
       { path: "organisations", element: <p>Organisations page</p> },
       { path: "users", element: <p>Users page</p> },
     ],
@@ -88,19 +89,27 @@ function mockTenantApi({
   return { puts, gets };
 }
 
-function renderSettings({ me = makeMe("admin"), path }: { me?: Me; path?: string } = {}) {
-  const defaultPath = me.role === "super_admin" ? "/settings/reception?tenant_id=7" : "/settings/reception";
+/** Opens one settings page (pages.ts: "/settings/<page>"), on organisation 7 for a super admin. */
+function renderSettings({ me = makeMe("admin"), path, page = "receptionist" }: { me?: Me; path?: string; page?: string } = {}) {
+  const defaultPath = me.role === "super_admin" ? `/settings/${page}?tenant_id=7` : `/settings/${page}`;
   return renderRoutes(routes, { me, path: path ?? defaultPath });
 }
 
-const saveButton = () => screen.getByRole("button", { name: "Save changes" });
+/** Goes to another settings page from the menu, as someone would. */
+const openPage = async (user: UserEvent, label: string) => {
+  const nav = screen.getByRole("navigation", { name: "Settings" });
+  await user.click(within(nav).getByRole("link", { name: label }));
+  return screen.findByRole("heading", { level: 1, name: label });
+};
 
+const saveButton = () => screen.getByRole("button", { name: "Save changes" });
 describe("SettingsPage: which organisation", () => {
   it("shows an admin their organisation read-only, with no active checkbox", async () => {
     const { gets } = mockTenantApi();
-    renderSettings();
+    renderSettings({ page: "phone-system" });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Acme Corp" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Phone system" })).toBeInTheDocument();
+    expect(screen.getByText("How Keevah connects to Acme Corp's PBX.")).toBeInTheDocument();
     expect(gets).toEqual(["7"]);
     const org = screen.getByRole("region", { name: "Organisation" });
     expect(within(org).getByText("Acme Corp")).toBeInTheDocument();
@@ -114,14 +123,15 @@ describe("SettingsPage: which organisation", () => {
 
   it("gives a super admin editable fields, the active checkbox and a way back", async () => {
     const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
-    renderSettings({ me: makeMe("super_admin"), path: "/settings/reception?tenant_id=9" });
+    renderSettings({ me: makeMe("super_admin"), path: "/settings/phone-system?tenant_id=9" });
 
     expect(await screen.findByLabelText("Organisation name")).toHaveValue("Globex");
     expect(gets).toEqual(["9"]);
     expect(screen.getByLabelText("Subdomain")).toHaveValue("acme");
     expect(screen.getByRole("checkbox", { name: "Organisation is active" })).toBeChecked();
     expect(screen.getByRole("link", { name: "Organisations" })).toHaveAttribute("href", "/settings/organisations");
-    expect(screen.getByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Phone system" })).toBeInTheDocument();
+    expect(screen.getByText("How Keevah connects to Globex's PBX.")).toBeInTheDocument();
   });
 
   it.each(["/settings?tenant_id=abc", "/settings?tenant_id=0", "/settings?tenant_id=-3"])(
@@ -139,29 +149,40 @@ describe("SettingsPage: which organisation", () => {
     expect(await screen.findByText("Organisations page")).toBeInTheDocument();
   });
 
-  it("opens the first organisation's reception settings when none is chosen yet", async () => {
+  it("starts an admin at /settings on Voice and greeting", async () => {
+    mockTenantApi();
+    const { router } = renderSettings({ path: "/settings" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Voice and greeting" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/receptionist");
+  });
+
+  it("opens the first organisation's Voice and greeting when none is chosen yet", async () => {
     const { gets } = mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
-    renderSettings({ me: makeMe("super_admin"), path: "/settings/reception" });
-    expect(await screen.findByRole("heading", { level: 1, name: "Globex" })).toBeInTheDocument();
+    const { router } = renderSettings({ me: makeMe("super_admin"), path: "/settings/reception" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Voice and greeting" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/receptionist");
+    expect(router.state.location.search).toBe("?tenant_id=9");
     expect(gets).toEqual(["9"]);
   });
 
   it("keeps a link's field when a super admin lands on the first organisation, and focuses it", async () => {
     mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
     const { router } = renderSettings({ me: makeMe("super_admin"), path: "/settings/reception#call-ring_seconds" });
-    await screen.findByRole("heading", { level: 1, name: "Globex" });
+    await screen.findByRole("heading", { level: 1, name: "Call timing" });
+    expect(router.state.location.pathname).toBe("/settings/call-timing");
     expect(router.state.location.search).toBe("?tenant_id=9");
     expect(router.state.location.hash).toBe("#call-ring_seconds");
     await waitFor(() => expect(screen.getByLabelText("Ring a person for")).toHaveFocus());
   });
 
-  it("lets a super admin switch organisation from the Settings menu", async () => {
+  it("lets a super admin switch organisation from the Settings menu, staying on the page", async () => {
     const globex = makeTenant({ id: 9, name: "Globex" });
     mockTenantApi();
     server.use(http.get("/api/tenants", () => HttpResponse.json([makeTenant(), globex])));
-    const { user, router } = renderSettings({ me: makeMe("super_admin") });
-    await screen.findByRole("heading", { level: 1, name: "Acme Corp" });
+    const { user, router } = renderSettings({ me: makeMe("super_admin"), page: "hours" });
+    await screen.findByLabelText("Time zone");
     await user.selectOptions(screen.getAllByLabelText("Organisation")[0]!, "Globex");
+    expect(router.state.location.pathname).toBe("/settings/hours");
     expect(router.state.location.search).toBe("?tenant_id=9");
   });
 
@@ -200,35 +221,84 @@ describe("SettingsPage: which organisation", () => {
     expect(await screen.findByRole("link", { name: "Back to overview" })).toHaveAttribute("href", "/");
   });
 
-  it("opens at the section the address names, as the setup checklist links", async () => {
+  it.each([
+    ["#departments", "/settings/departments", "Departments", "departments"],
+    ["#pbx", "/settings/phone-system", "Phone system", "pbx"],
+    ["#notifications", "/settings/email-summaries", "Email summaries", "notifications"],
+    ["#hours", "/settings/hours", "Opening hours", "hours"],
+    ["#receptionist", "/settings/receptionist", "Voice and greeting", "receptionist"],
+  ])("opens the old address's section %s on the page that has it, as the setup checklist links", async (hash, pathname, title, id) => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     mockTenantApi();
-    renderSettings({ path: "/settings/reception#departments" });
+    const { router } = renderSettings({ path: `/settings/reception${hash}` });
 
-    await screen.findByRole("heading", { level: 1, name: "Acme Corp" });
-    await waitFor(() => expect(scroll.mock.contexts.map((el) => (el as Element).id)).toContain("departments"));
+    await screen.findByRole("heading", { level: 1, name: title });
+    expect(router.state.location.pathname).toBe(pathname);
+    expect(router.state.location.hash).toBe(hash);
+    await waitFor(() => expect(scroll.mock.contexts.map((el) => (el as Element).id)).toContain(id));
   });
 
-  it("lists every section in the in-page nav", async () => {
-    mockTenantApi();
-    renderSettings();
+  it("sends the old address with no section to Voice and greeting, keeping the organisation", async () => {
+    mockTenantApi({ tenant: makeTenant({ id: 9, name: "Globex" }) });
+    const { router } = renderSettings({ me: makeMe("super_admin"), path: "/settings/reception?tenant_id=9" });
 
-    await screen.findByRole("heading", { level: 1, name: "Acme Corp" }); // the menu is there before the form
-    const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    const links = within(nav).getAllByRole("link");
-    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["Organisation", "#organisation"],
-      ["PBX connection", "#pbx"],
-      ["AI receptionist", "#receptionist"],
-      ["Call handling", "#call-handling"],
-      ["Email notifications", "#notifications"],
-      ["Departments", "#departments"],
-      ["Staff", "#staff"],
-      ["Opening hours", "#hours"],
-      ["Data retention", "#retention"],
+    await screen.findByRole("heading", { level: 1, name: "Voice and greeting" });
+    expect(router.state.location.pathname).toBe("/settings/receptionist");
+    expect(router.state.location.search).toBe("?tenant_id=9");
+  });
+
+  it("groups the menu by job, and puts every card on one page", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+
+    await screen.findByRole("heading", { level: 1, name: "Voice and greeting" });
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).not.toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "You"]) {
+      expect(within(nav).getByText(group, { selector: "p" })).toBeInTheDocument();
+    }
+    expect(within(nav).queryByText("Platform")).not.toBeInTheDocument();
+    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/settings/setup",
+      "/settings/receptionist",
+      "/settings/ai-notice",
+      "/settings/knowledge",
+      "/settings/hours",
+      "/settings/call-timing",
+      "/settings/departments",
+      "/settings/staff",
+      "/settings/dial-out",
+      "/settings/contacts",
+      "/settings/email-summaries",
+      "/settings/retention",
+      "/settings/usage",
+      "/settings/users",
+      "/settings/phone-system",
+      "/account",
     ]);
-    for (const link of links) {
-      expect(document.getElementById(link.getAttribute("href")!.slice(1))).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Voice and greeting" })).toHaveAttribute("aria-current", "page");
+
+    // Each card is on exactly one page, and every page of the form has its cards.
+    const cards: Record<string, string[]> = {
+      "Voice and greeting": ["receptionist"],
+      "AI notice": ["notice"],
+      "Opening hours": ["hours"],
+      "Call timing": ["call-handling"],
+      Departments: ["departments", "fallback"],
+      "Staff directory": ["staff"],
+      "Dialling out": ["dial-out"],
+      "Email summaries": ["notifications"],
+      "Data retention": ["retention"],
+      "Phone system": ["organisation", "pbx"],
+    };
+    const all = Object.values(cards).flat();
+    for (const [label, ids] of Object.entries(cards)) {
+      if (label !== "Voice and greeting") await openPage(user, label);
+      expect(screen.getByRole("form", { name: label })).toBeInTheDocument();
+      for (const id of all) {
+        if (ids.includes(id)) expect(document.getElementById(id)).toBeInTheDocument();
+        else expect(document.getElementById(id)).not.toBeInTheDocument();
+      }
     }
   });
 });
@@ -236,7 +306,7 @@ describe("SettingsPage: which organisation", () => {
 describe("SettingsPage: saving", () => {
   it("never sends an admin's name, subdomain or status, nor a blank password", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const host = await screen.findByLabelText("PBX host / IP");
     await user.clear(host);
@@ -297,7 +367,7 @@ describe("SettingsPage: saving", () => {
 
   it("sets a time zone and weekly opening hours", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "hours" });
 
     await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
     expect(screen.getByText(/Always open/)).toBeInTheDocument();
@@ -327,7 +397,7 @@ describe("SettingsPage: saving", () => {
         return HttpResponse.json(makeMe("admin", { time_zone: "Asia/Dubai" }));
       }),
     );
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "hours" });
 
     await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
     await user.click(saveButton());
@@ -338,7 +408,7 @@ describe("SettingsPage: saving", () => {
 
   it("keeps call history forever until an admin picks a period, and warns before old calls are deleted", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "retention" });
 
     const period = await screen.findByLabelText("Keep call history for");
     expect(period).toHaveValue("");
@@ -353,7 +423,7 @@ describe("SettingsPage: saving", () => {
 
   it("only warns when the new period is shorter, and sends no period for forever", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ retention_days: 45 }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "retention" });
 
     const period = await screen.findByLabelText("Keep call history for");
     expect(period).toHaveValue("45"); // set through the API, so it's offered alongside the presets
@@ -371,7 +441,7 @@ describe("SettingsPage: saving", () => {
 
   it("sends call summaries to the organisation's own address, for the calls it chooses", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "email-summaries" });
 
     await user.type(await screen.findByLabelText("Send call summaries to"), "front-desk@acme.example.com");
     await user.selectOptions(screen.getByLabelText("Which calls"), "Only calls that need a follow-up");
@@ -387,7 +457,7 @@ describe("SettingsPage: saving", () => {
       tenant: makeTenant({ notification_email: "front-desk@acme.example.com" }),
       testSmtp: () => HttpResponse.json<SmtpTestResult>({ ok: false, detail: "No email server is set up." }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "email-summaries" });
 
     const send = await screen.findByRole("button", { name: "Send a test email" });
     expect(send).toHaveAccessibleDescription("Goes to front-desk@acme.example.com.");
@@ -397,7 +467,7 @@ describe("SettingsPage: saving", () => {
 
   it("changes call handling and refuses timings callers couldn't live with", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "call-timing" });
 
     const ring = await screen.findByLabelText("Ring a person for");
     expect(ring).toHaveValue("25");
@@ -418,7 +488,7 @@ describe("SettingsPage: saving", () => {
 
   it("refuses a day that closes before it opens", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "hours" });
 
     await user.click(await screen.findByRole("checkbox", { name: "Set opening hours" }));
     fireEvent.change(screen.getByLabelText("Monday closes"), { target: { value: "08:00" } });
@@ -432,7 +502,7 @@ describe("SettingsPage: saving", () => {
     mockTenantApi({
       tenant: makeTenant({ time_zone: "Asia/Dubai", opening_hours: { sun: [["08:30", "17:30"]], fri: [] } }),
     });
-    renderSettings();
+    renderSettings({ page: "hours" });
 
     expect(await screen.findByLabelText("Time zone")).toHaveValue("Asia/Dubai");
     expect(screen.getByRole("checkbox", { name: "Set opening hours" })).toBeChecked();
@@ -456,7 +526,7 @@ describe("SettingsPage: saving", () => {
 
   it("sends a typed password, then clears the field after saving", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const password = await screen.findByLabelText("AMI password");
     expect(password).toHaveAttribute("placeholder", "Leave blank to keep the current password");
@@ -471,7 +541,7 @@ describe("SettingsPage: saving", () => {
 
   it("sends a super admin's organisation fields, lowercasing the subdomain as it's typed", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ page: "phone-system", me: makeMe("super_admin") });
 
     const subdomain = await screen.findByLabelText("Subdomain");
     await user.clear(subdomain);
@@ -485,24 +555,24 @@ describe("SettingsPage: saving", () => {
 
   it("shows the save bar only while there are changes, and Discard restores the saved values", async () => {
     mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    const prompt = await screen.findByLabelText("Persona & instructions");
+    const fallback = await screen.findByRole("textbox", { name: "Fallback extension" });
     expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
 
-    await user.type(prompt, " Be brief.");
+    await user.type(fallback, "9");
     await user.click(screen.getByRole("button", { name: "Remove billing" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
     expect(screen.getByText("You have unsaved changes")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    expect(prompt).toHaveValue("You are the receptionist for Acme Corp.");
+    expect(fallback).toHaveValue("100");
     expect(screen.getAllByRole("textbox", { name: "Department name" }).map((i) => (i as HTMLInputElement).value)).toEqual([
       "billing",
       "support",
     ]);
     expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
-    expect(screen.getByRole("form", { name: "Reception settings" })).toHaveFocus();
+    expect(screen.getByRole("form", { name: "Departments" })).toHaveFocus();
   });
 
   it("shows a 422 for pbx_port under the port field and focuses it", async () => {
@@ -513,7 +583,7 @@ describe("SettingsPage: saving", () => {
           { status: 422 },
         ),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const port = await screen.findByLabelText("AMI port");
     await user.clear(port);
@@ -535,9 +605,9 @@ describe("SettingsPage: saving", () => {
           { status: 422 },
         ),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "1");
     await user.click(saveButton());
 
     const extension = screen.getAllByRole("textbox", { name: "Extension" })[1]!;
@@ -547,7 +617,7 @@ describe("SettingsPage: saving", () => {
 
   it("shows a subdomain conflict (409) on the subdomain field", async () => {
     mockTenantApi({ put: () => HttpResponse.json({ detail: "Subdomain already in use" }, { status: 409 }) });
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ page: "phone-system", me: makeMe("super_admin") });
 
     const subdomain = await screen.findByLabelText("Subdomain");
     await user.clear(subdomain);
@@ -561,36 +631,79 @@ describe("SettingsPage: saving", () => {
 
   it("shows any other failure at the top of the form and keeps the edits", async () => {
     mockTenantApi({ put: () => HttpResponse.json({}, { status: 500 }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "1");
     await user.click(saveButton());
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Your changes weren't saved");
     expect(alert).toHaveTextContent("The server hit a problem. Try again in a moment.");
-    expect(screen.getByLabelText("Fallback extension")).toHaveValue("1001");
+    expect(screen.getByRole("textbox", { name: "Fallback extension" })).toHaveValue("1001");
     expect(screen.getByText("You have unsaved changes")).toBeInTheDocument();
   });
 
   it("blocks the save on client-side errors and focuses the first one", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const host = await screen.findByLabelText("PBX host / IP");
+    const port = screen.getByLabelText("AMI port");
     await user.clear(host);
-    await user.type(screen.getByLabelText("Fallback extension"), "x");
+    await user.clear(port);
+    await user.type(port, "0");
     await user.click(saveButton());
 
     expect(await screen.findByText("Enter the PBX host name or IP address.")).toBeInTheDocument();
-    expect(screen.getByText("Use digits only, up to 15.")).toBeInTheDocument();
+    expect(port).toHaveAttribute("aria-invalid", "true");
     expect(host).toHaveFocus();
     expect(puts).toHaveLength(0);
+    // Everything on this page: no word about other pages.
+    expect(screen.queryByText(/on another page/)).not.toBeInTheDocument();
+  });
+
+  it("names the other page, with a link, when a setting there blocks the save", async () => {
+    // Saved before the rules were tightened: the fallback extension (on Departments) no longer passes.
+    const { puts } = mockTenantApi({ tenant: makeTenant({ ai_fallback_extension: "x" }) });
+    const { user } = renderSettings({ page: "phone-system" });
+
+    const host = await screen.findByLabelText("PBX host / IP");
+    await user.type(host, "1");
+    await user.click(saveButton());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your changes weren't saved");
+    expect(alert).toHaveTextContent("A setting on another page needs fixing first: Departments.");
+    expect(within(alert).getByRole("link", { name: "Departments" })).toHaveAttribute("href", "/settings/departments");
+    expect(puts).toHaveLength(0);
+    expect(host).toHaveValue("10.0.0.51");
+  });
+
+  it("names the other page when the server refuses a setting that's there", async () => {
+    mockTenantApi({
+      put: () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "ring_seconds"], msg: "Input should be less than or equal to 120", type: "x" }] },
+          { status: 422 },
+        ),
+    });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "hours" });
+
+    await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
+    await user.click(saveButton());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("A setting on another page needs fixing first: Call timing.");
+    expect(within(alert).getByRole("link", { name: "Call timing" })).toHaveAttribute(
+      "href",
+      "/settings/call-timing?tenant_id=7",
+    );
+    expect(screen.getByText("You have unsaved changes")).toBeInTheDocument();
   });
 
   it("asks before leaving with unsaved changes", async () => {
     mockTenantApi();
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ page: "phone-system", me: makeMe("super_admin") });
 
     await user.type(await screen.findByLabelText("AMI username"), "2");
     await user.click(screen.getByRole("link", { name: "Organisations" }));
@@ -605,7 +718,7 @@ describe("SettingsPage: saving", () => {
 describe("SettingsPage: organisation status", () => {
   it("asks before deactivating; Cancel keeps it active", async () => {
     mockTenantApi();
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const active = await screen.findByRole("checkbox", { name: "Organisation is active" });
     expect(active).toHaveAccessibleDescription("Inactive organisations can't sign in or take calls.");
@@ -621,7 +734,7 @@ describe("SettingsPage: organisation status", () => {
 
   it("unticks and saves is_active: false once confirmed", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const active = await screen.findByRole("checkbox", { name: "Organisation is active" });
     await user.click(active);
@@ -637,7 +750,7 @@ describe("SettingsPage: organisation status", () => {
 describe("SettingsPage: server status on the dashboard", () => {
   it("the super admin can show server status on an organisation's dashboard", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const show = await screen.findByRole("checkbox", { name: "Show server status on this organisation's dashboard" });
     expect(show).not.toBeChecked();
@@ -654,7 +767,7 @@ describe("SettingsPage: server status on the dashboard", () => {
 
   it("shows the switch ticked when it is already on", async () => {
     mockTenantApi({ tenant: makeTenant({ show_server_status: true }) });
-    renderSettings({ me: makeMe("super_admin") });
+    renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
     expect(await screen.findByRole("checkbox", { name: /Show server status/ })).toBeChecked();
   });
 });
@@ -668,7 +781,7 @@ describe("SettingsPage: PBX connection test", () => {
         return HttpResponse.json({ ok: true, detail: "Pong" });
       },
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const test = await screen.findByRole("button", { name: "Test connection" });
     expect(test).toBeEnabled();
@@ -701,7 +814,7 @@ describe("SettingsPage: PBX connection test", () => {
         return HttpResponse.json({ ok: true, detail: "Pong" });
       },
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const hostInput = await screen.findByLabelText("PBX host / IP");
     await user.clear(hostInput);
@@ -715,7 +828,7 @@ describe("SettingsPage: PBX connection test", () => {
   it("announces success and failure results", async () => {
     let result: PbxTestResult = { ok: true, detail: "Pong" };
     mockTenantApi({ testPbx: () => HttpResponse.json(result) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     const test = await screen.findByRole("button", { name: "Test connection" });
     await user.click(test);
@@ -731,7 +844,7 @@ describe("SettingsPage: PBX connection test", () => {
 
   it("explains the rate limit on a 429", async () => {
     mockTenantApi({ testPbx: () => HttpResponse.json({ detail: "Rate limit exceeded" }, { status: 429 }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "phone-system" });
 
     await user.click(await screen.findByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("Too many tests. Wait a minute and try again.")).toBeInTheDocument();
@@ -741,7 +854,7 @@ describe("SettingsPage: PBX connection test", () => {
 describe("SettingsPage: departments", () => {
   it("normalises a new department name on blur and focuses the new row", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     await user.click(await screen.findByRole("button", { name: "Add department" }));
     const name = screen.getAllByRole("textbox", { name: "Department name" })[2]!;
@@ -761,7 +874,7 @@ describe("SettingsPage: departments", () => {
 
   it("blocks saving a duplicate name with an error on the duplicate row", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     await user.click(await screen.findByRole("button", { name: "Add department" }));
     const name = screen.getAllByRole("textbox", { name: "Department name" })[2]!;
@@ -779,7 +892,7 @@ describe("SettingsPage: departments", () => {
 
   it("ignores fully blank rows when saving", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     await user.click(await screen.findByRole("button", { name: "Add department" }));
     await user.click(saveButton());
@@ -791,7 +904,7 @@ describe("SettingsPage: departments", () => {
 
   it("asks before removing a saved department but not a new blank row", async () => {
     mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     await user.click(await screen.findByRole("button", { name: "Add department" }));
     await user.click(screen.getByRole("button", { name: "Remove department 3" }));
@@ -807,7 +920,7 @@ describe("SettingsPage: departments", () => {
 
   it("shows the empty state when there are no departments", async () => {
     mockTenantApi({ tenant: makeTenant({ department_extensions: {} }) });
-    renderSettings();
+    renderSettings({ page: "departments" });
 
     expect(
       await screen.findByText("No departments yet. Callers who ask for a team go to the fallback extension."),
@@ -817,7 +930,7 @@ describe("SettingsPage: departments", () => {
   it("disables Add department at 50 rows", async () => {
     const fifty = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`team_${i}`, String(1000 + i)]));
     mockTenantApi({ tenant: makeTenant({ department_extensions: fifty }) });
-    renderSettings();
+    renderSettings({ page: "departments" });
 
     const add = await screen.findByRole("button", { name: "Add department" });
     expect(add).toBeDisabled();
@@ -828,7 +941,7 @@ describe("SettingsPage: departments", () => {
 describe("SettingsPage: staff", () => {
   const JOHN = { name: "John Smith", extension: "1023", department: "billing" };
   const SAM = { name: "Sam Lee", extension: "1024", department: "support" };
-  const staffSection = () => screen.findByRole("region", { name: "Staff" });
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
   /** The Department select on the staff row whose name field holds `name`. */
   const departmentOf = async (name: string) => {
     const staff = await staffSection();
@@ -850,9 +963,21 @@ describe("SettingsPage: staff", () => {
       .find((el) => (el as HTMLInputElement).value === name)!;
   };
 
+  it("has the Staff directory page to itself, its description first", async () => {
+    mockTenantApi();
+    renderSettings({ page: "staff" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Staff directory" })).toBeInTheDocument();
+    const staff = await staffSection();
+    // One card on the page: the page's title names it, so the card has no heading of its own.
+    expect(within(staff).queryByRole("heading")).not.toBeInTheDocument();
+    expect(staff.querySelector("p")).toHaveTextContent(/\S/);
+    expect(screen.queryByRole("region", { name: "Departments" })).not.toBeInTheDocument();
+  });
+
   it("adds a person and saves them, tidying the name", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const staff = await staffSection();
     expect(within(staff).getByText(/^No staff yet\./)).toBeInTheDocument();
@@ -874,7 +999,7 @@ describe("SettingsPage: staff", () => {
 
   it("removes a person without asking, and moves focus to Add person", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     await departmentOf("John Smith");
     await user.click(screen.getByRole("button", { name: "Remove John Smith" }));
@@ -886,43 +1011,47 @@ describe("SettingsPage: staff", () => {
     expect(puts[0]?.staff_directory).toEqual([]);
   });
 
-  it("offers the departments being edited, and None", async () => {
+  it("offers the organisation's departments, and None, and a department once it is saved", async () => {
     mockTenantApi({ tenant: makeTenant({ staff_directory: [{ ...JOHN, department: null }] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const select = await departmentOf("John Smith");
     expect(select).toHaveDisplayValue("None");
     expect(optionsOf(select)).toEqual(["None", "Billing", "Support"]);
 
-    await user.click(screen.getByRole("button", { name: "Add department" }));
+    await openPage(user, "Departments");
+    await user.click(await screen.findByRole("button", { name: "Add department" }));
     await user.type(screen.getAllByRole("textbox", { name: "Department name" })[2]!, "Sales Team");
-    expect(optionsOf(select)).toEqual(["None", "Billing", "Support", "Sales team"]);
+    await user.type(screen.getAllByRole("textbox", { name: "Extension" })[2]!, "1003");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+
+    await openPage(user, "Staff directory");
+    expect(optionsOf(await departmentOf("John Smith"))).toEqual(["None", "Billing", "Support", "Sales team"]);
   });
 
   it("moves people with a renamed department", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    const select = await departmentOf("John Smith");
     const billing = await departmentName("billing");
     await user.clear(billing);
     await user.type(billing, "Accounts");
-    // Half typed, nobody moves yet, and the person still shows where they are.
-    expect(select).toHaveDisplayValue("Billing");
     await user.tab();
-    expect(select).toHaveDisplayValue("Accounts");
 
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_extensions).toEqual({ accounts: "1001", support: "1002" });
     expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: "accounts" }]);
+
+    await openPage(user, "Staff directory");
+    expect(await departmentOf("John Smith")).toHaveDisplayValue("Accounts");
   });
 
   it("moves them when the rename is saved with Enter", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    await departmentOf("John Smith");
     const billing = await departmentName("billing");
     await user.clear(billing);
     await user.type(billing, "accounts{Enter}");
@@ -933,63 +1062,57 @@ describe("SettingsPage: staff", () => {
 
   it("keeps people where they are while a renamed department clashes with another", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    const john = await departmentOf("John Smith");
-    const sam = await departmentOf("Sam Lee");
     const billing = await departmentName("billing");
     await user.clear(billing);
     await user.type(billing, "support");
     await user.tab();
-    expect(john).toHaveDisplayValue("Billing");
-    expect(sam).toHaveDisplayValue("Support");
-
     await user.clear(billing);
     await user.type(billing, "accounts");
     await user.tab();
-    expect(john).toHaveDisplayValue("Accounts");
-    expect(sam).toHaveDisplayValue("Support");
 
     await user.click(saveButton());
     await screen.findByText(SAVED);
+    // John followed billing to accounts; Sam was never moved to the clashing name and back.
     expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: "accounts" }, SAM]);
   });
 
   it("asks before removing a department people are in, and leaves them without one", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    const select = await departmentOf("John Smith");
+    await departmentName("billing");
     await user.click(screen.getByRole("button", { name: "Remove billing" }));
     let dialog = await screen.findByRole("alertdialog", { name: "Remove billing?" });
     expect(dialog).toHaveTextContent("Callers asking for billing will go to the fallback extension.");
     expect(dialog).toHaveTextContent("1 person in billing will have no department.");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getAllByRole("textbox", { name: "Department name" })).toHaveLength(2);
-    expect(select).toHaveDisplayValue("Billing");
 
     await user.click(screen.getByRole("button", { name: "Remove billing" }));
     dialog = await screen.findByRole("alertdialog", { name: "Remove billing?" });
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
-    expect(select).toHaveDisplayValue("None");
 
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_extensions).toEqual({ support: "1002" });
     expect(puts[0]?.staff_directory).toEqual([{ ...JOHN, department: null }]);
+
+    await openPage(user, "Staff directory");
+    expect(await departmentOf("John Smith")).toHaveDisplayValue("None");
   });
 
-  it("asks before removing a new department people were put in", async () => {
-    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM] }) });
-    const { user } = renderSettings();
+  it("asks before removing a new department people are in", async () => {
+    // People already in "sales", which isn't one of the saved departments yet.
+    mockTenantApi({
+      tenant: makeTenant({ staff_directory: [{ ...JOHN, department: "sales" }, { ...SAM, department: "sales" }] }),
+    });
+    const { user } = renderSettings({ page: "departments" });
 
-    const john = await departmentOf("John Smith");
-    const sam = await departmentOf("Sam Lee");
-    await user.click(screen.getByRole("button", { name: "Add department" }));
+    await user.click(await screen.findByRole("button", { name: "Add department" }));
     await user.type(screen.getAllByRole("textbox", { name: "Department name" })[2]!, "sales");
     await user.type(screen.getAllByRole("textbox", { name: "Extension" })[2]!, "1003");
-    await user.selectOptions(john, "Sales");
-    await user.selectOptions(sam, "Sales");
 
     await user.click(screen.getByRole("button", { name: "Remove sales" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove sales?" });
@@ -999,7 +1122,7 @@ describe("SettingsPage: staff", () => {
 
   it("marks a duplicate name on the later row", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const staff = await staffSection();
     await departmentOf("John Smith");
@@ -1023,11 +1146,12 @@ describe("SettingsPage: staff", () => {
       tenant: makeTenant({ staff_directory: [{ ...JOHN, department: "sales" }] }),
       put: () => HttpResponse.json({ detail: message }, { status: 422 }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const select = await departmentOf("John Smith");
     expect(select).toHaveDisplayValue("Sales");
-    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("textbox", { name: "Extension" }), "1");
     await user.click(saveButton());
 
     await waitFor(() => expect(select).toHaveAccessibleDescription(message));
@@ -1041,7 +1165,7 @@ describe("SettingsPage: staff", () => {
     const letters = (i: number) => String.fromCharCode(65 + Math.floor(i / 26), 97 + (i % 26));
     const people = Array.from({ length: 200 }, (_, i) => ({ name: `Person ${letters(i)}`, extension: String(2000 + i), department: null }));
     mockTenantApi({ tenant: makeTenant({ staff_directory: people }) });
-    renderSettings();
+    renderSettings({ page: "staff" });
 
     const add = await screen.findByRole("button", { name: "Add person" });
     expect(add).toBeDisabled();
@@ -1084,7 +1208,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
         department_options: { support: { transfer: "warm", notes_email: "support@acme.test", send_notes: "always" } },
       }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     // A department saved before transfers had options: Warm, no email, no notes. Nobody had to open Settings.
     const billing = await findRow("billing");
@@ -1109,7 +1233,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
 
   it("names each row's Transfer, Notes email and Send notes after its department", async () => {
     mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     for (const name of ["billing", "support"]) {
       const row = await findRow(name);
@@ -1131,7 +1255,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
         department_options: { billing: { transfer: "warm", notes_email: "billing@acme.test", send_notes: "always" } },
       }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const billing = await findRow("billing");
     expect(chosen(billing, "Send notes")).toEqual(["Always"]);
@@ -1163,7 +1287,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
         department_options: { support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always" } },
       }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const support = await findRow("support");
     expect(chosen(support, "Transfer")).toEqual(["Cold"]);
@@ -1187,7 +1311,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
 
   it("Send notes is Never and disabled without an email, and becomes Ask the colleague when an email is typed on a warm row", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const billing = await findRow("billing");
     expect(chosen(billing, "Send notes")).toEqual(["Never"]);
@@ -1220,7 +1344,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
 
   it("refuses a notes email that isn't an address", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const billing = await findRow("billing");
     await user.type(notesEmail(billing), "billing at acme");
@@ -1242,7 +1366,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
         },
       }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const billing = await findRow("billing");
     const name = within(billing).getByRole("textbox", { name: "Department name" });
@@ -1268,9 +1392,9 @@ describe("SettingsPage: how each department takes a transfer", () => {
 
   it("sends no options for departments left as they were", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
-    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "1");
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_options).toEqual({});
@@ -1306,10 +1430,10 @@ describe("SettingsPage: how each department takes a transfer", () => {
       tenant: makeTenant({ department_options: options }),
       put: () => HttpResponse.json({ detail: message }, { status: 422 }),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const target = await findRow(row);
-    await user.type(await screen.findByLabelText("Fallback extension"), "1");
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "1");
     await user.click(saveButton());
 
     await waitFor(() => expect(field(target)).toHaveAccessibleDescription(message));
@@ -1331,7 +1455,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
           { status: 422 },
         ),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "departments" });
 
     const support = await findRow("support");
     await user.type(notesEmail(support), "s@acme.test");
@@ -1343,7 +1467,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
 
   it("explains Cold and Warm in the help line", async () => {
     mockTenantApi();
-    renderSettings();
+    renderSettings({ page: "departments" });
 
     const section = await screen.findByRole("region", { name: "Departments" });
     expect(within(section).getByText(HELP)).toBeInTheDocument();
@@ -1351,21 +1475,34 @@ describe("SettingsPage: how each department takes a transfer", () => {
     expect(group(billing, "Transfer")).toHaveAccessibleDescription(HELP);
   });
 
-  it("names the organisation's receptionist in the help line, as typed, or says the receptionist", async () => {
-    mockTenantApi({ tenant: makeTenant({ receptionist_name: "Noor" }) });
-    renderSettings();
-    const section = await screen.findByRole("region", { name: "Departments" });
-    expect(within(section).getByText(helpFor("Noor"))).toBeInTheDocument();
-    const name = screen.getByLabelText("Receptionist name");
-    fireEvent.change(name, { target: { value: "Layla" } });
-    expect(within(section).getByText(helpFor("Layla"))).toBeInTheDocument();
-    fireEvent.change(name, { target: { value: "" } });
-    expect(within(section).getByText(helpFor("the receptionist"))).toBeInTheDocument();
+  it("names the organisation's receptionist in the help line, as saved, or says the receptionist", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ receptionist_name: "Noor" }) });
+    const { user } = renderSettings({ page: "departments" });
+    expect(within(await screen.findByRole("region", { name: "Departments" })).getByText(helpFor("Noor"))).toBeInTheDocument();
+
+    // The name is set on Voice and greeting; once saved, Departments uses it.
+    await openPage(user, "Voice and greeting");
+    const name = await screen.findByLabelText("Receptionist name");
+    await user.clear(name);
+    await user.type(name, "Layla");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    await openPage(user, "Departments");
+    expect(within(await screen.findByRole("region", { name: "Departments" })).getByText(helpFor("Layla"))).toBeInTheDocument();
+
+    await openPage(user, "Voice and greeting");
+    await user.clear(await screen.findByLabelText("Receptionist name"));
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(2));
+    await openPage(user, "Departments");
+    expect(
+      within(await screen.findByRole("region", { name: "Departments" })).getByText(helpFor("the receptionist")),
+    ).toBeInTheDocument();
   });
 
   it("says the receptionist in the help line when the organisation has no name for it", async () => {
     mockTenantApi({ tenant: makeTenant({ receptionist_name: null }) });
-    renderSettings();
+    renderSettings({ page: "departments" });
     const section = await screen.findByRole("region", { name: "Departments" });
     expect(within(section).getByText(helpFor("the receptionist"))).toBeInTheDocument();
   });
@@ -1500,9 +1637,9 @@ describe("SettingsPage: AI notice", () => {
 
   it("notice field shows the default when empty and saves a custom wording", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     expect(notice).toHaveValue("");
     expect(notice).toHaveAttribute("placeholder", DEFAULT_TEMPLATE);
     expect(await screen.findByText(`“${DEFAULT_HEARD}”`)).toBeInTheDocument();
@@ -1521,9 +1658,9 @@ describe("SettingsPage: AI notice", () => {
   it("notice validation message appears under the field", async () => {
     const message = "The notice must say the caller is speaking with an AI.";
     const { puts } = mockTenantApi({ put: () => HttpResponse.json({ detail: message }, { status: 422 }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     await user.click(notice);
     await user.paste("Hello, this call is recorded.");
     await user.click(saveButton());
@@ -1546,9 +1683,9 @@ describe("SettingsPage: AI notice", () => {
         return wav();
       },
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     const listen = screen.getByRole("button", { name: "Listen" });
     await user.click(listen);
     await waitFor(() => expect(listen).toHaveAccessibleName("Stop"));
@@ -1577,9 +1714,9 @@ describe("SettingsPage: AI notice", () => {
     const message = "Only {receptionist_name} and {organisation} can be filled in.";
     let answer = () => HttpResponse.json({ detail: message }, { status: 422 });
     mockTenantApi({ preview: () => answer() });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     await user.click(notice);
     await user.paste("Hi from {company}, an AI line. Calls are recorded.");
     await user.click(screen.getByRole("button", { name: "Listen" }));
@@ -1599,9 +1736,9 @@ describe("SettingsPage: AI notice", () => {
       tenant: makeTenant({ ai_notice_template: custom }),
       notice: { enabled: true, text: custom, is_default: false, audio_ready: true, problem: null },
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     expect(notice).toHaveValue(custom);
     expect(await screen.findByText("Your wording")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
@@ -1616,9 +1753,9 @@ describe("SettingsPage: AI notice", () => {
 
   it("a checkbox turns the notice off, on by default, with a warning while it's off", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     const toggle = await screen.findByRole("checkbox", { name: "Play this notice on calls" });
     expect(toggle).toBeChecked();
     expect(notice).toBeEnabled();
@@ -1636,9 +1773,9 @@ describe("SettingsPage: AI notice", () => {
 
   it("counts the notice as it's spoken, with a receptionist name at its longest", async () => {
     mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    const notice = await screen.findByLabelText("AI notice");
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
     await user.click(notice);
     // 40 for any name + ", " + "Acme Corp" + "'s AI. Recorded." = 40 + 2 + 9 + 16
     await user.paste("{receptionist_name}, {organisation}'s AI. Recorded.");
@@ -1654,11 +1791,19 @@ describe("SettingsPage: AI notice", () => {
       tenant: makeTenant({ ai_notice_template: wording, receptionist_name: null }),
       notice: { enabled: true, text: DEFAULT_HEARD, is_default: false, audio_ready: true, problem: null },
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "ai-notice" });
 
-    expect(await screen.findByText("Set a receptionist name to use this wording.")).toBeInTheDocument();
-    await user.type(screen.getByLabelText("Receptionist name"), "Sarah");
-    expect(screen.queryByText("Set a receptionist name to use this wording.")).not.toBeInTheDocument();
+    expect(await screen.findByText(/Set a receptionist name in/)).toBeInTheDocument();
+    const hint = screen.getByText(/Set a receptionist name in/).closest("p")!;
+    expect(within(hint).getByRole("link", { name: "Voice and greeting" })).toHaveAttribute("href", "/settings/receptionist#ai-receptionist-name");
+    // The name is on Voice and greeting.
+    await openPage(user, "Voice and greeting");
+    await user.type(await screen.findByLabelText("Receptionist name"), "Sarah");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    await openPage(user, "AI notice");
+    await screen.findByRole("textbox", { name: "AI notice" });
+    expect(screen.queryByText(/Set a receptionist name in/)).not.toBeInTheDocument();
   });
 
   it("says why a saved wording isn't used, and when the recording isn't ready", async () => {
@@ -1667,7 +1812,7 @@ describe("SettingsPage: AI notice", () => {
       notice: { enabled: true, text: DEFAULT_HEARD, is_default: false, audio_ready: false,
                problem: "The notice can be up to 240 characters." },
     });
-    renderSettings();
+    renderSettings({ page: "ai-notice" });
 
     expect(await screen.findByText(/^Your wording isn't in use/)).toHaveTextContent(
       "Your wording isn't in use: The notice can be up to 240 characters. Callers hear the standard wording until you change it.",
@@ -1679,9 +1824,9 @@ describe("SettingsPage: AI notice", () => {
 describe("SettingsPage: transcript in summary emails", () => {
   it("transcript checkbox off by default and saves", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "email-summaries" });
 
-    const section = await screen.findByRole("region", { name: "Email notifications" });
+    const section = await screen.findByRole("region", { name: "Email summaries" });
     expect(within(section).getByText(/^When a call ends/)).not.toHaveTextContent(/transcript/i);
     const include = within(section).getByRole("checkbox", { name: "Include the transcript in summary emails" });
     expect(include).not.toBeChecked();
@@ -1696,14 +1841,14 @@ describe("SettingsPage: transcript in summary emails", () => {
 describe("SettingsPage: phone system wiring", () => {
   it("wiring fields shown to super admin only", async () => {
     mockTenantApi();
-    const { unmount } = renderSettings();
+    const { unmount } = renderSettings({ page: "phone-system" });
     await screen.findByLabelText("PBX host / IP");
     expect(screen.queryByLabelText("Trunk name")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Route name")).not.toBeInTheDocument();
     unmount();
 
     mockTenantApi();
-    renderSettings({ me: makeMe("super_admin") });
+    renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
     expect(await screen.findByLabelText("Trunk name")).toHaveValue("acme-pbx");
     expect(screen.getByLabelText("Route name")).toHaveValue("from-acme");
     expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
@@ -1715,7 +1860,7 @@ describe("SettingsPage: phone system wiring", () => {
 
   it("saving another setting on an unwired organisation sends no wiring", async () => {
     const { puts } = mockTenantApi({ tenant: unwired() });
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     // Empty, with the subdomain's names only as suggestions: a guessed name would start line monitoring.
     const trunk = await screen.findByLabelText("Trunk name");
@@ -1726,18 +1871,18 @@ describe("SettingsPage: phone system wiring", () => {
     expect(route).toHaveAttribute("placeholder", "from-acme");
     expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Receptionist name"), "Sarah");
+    await user.type(screen.getByLabelText("AMI username"), "2");
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts).toHaveLength(1);
-    expect(puts[0]).toMatchObject({ receptionist_name: "Sarah" });
+    expect(puts[0]).toMatchObject({ ami_username: "aiuser2" });
     expect(puts[0]).not.toHaveProperty("asterisk_trunk");
     expect(puts[0]).not.toHaveProperty("asterisk_context");
   });
 
   it("the suggestion button fills both fields, as unsaved changes", async () => {
     const { puts } = mockTenantApi({ tenant: unwired() });
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const trunk = await screen.findByLabelText("Trunk name");
     const route = screen.getByLabelText("Route name");
@@ -1763,7 +1908,7 @@ describe("SettingsPage: phone system wiring", () => {
 
   it("Discard clears the suggested names", async () => {
     const { puts } = mockTenantApi({ tenant: unwired() });
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const trunk = await screen.findByLabelText("Trunk name");
     const route = screen.getByLabelText("Route name");
@@ -1783,7 +1928,7 @@ describe("SettingsPage: phone system wiring", () => {
     ["Route name", "Another organisation already uses this route.", "from-globex"],
   ])("409 wiring clash shown under the field (%s)", async (label, message, value) => {
     mockTenantApi({ put: () => HttpResponse.json({ detail: message }, { status: 409 }) });
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const field = await screen.findByLabelText(label);
     await user.clear(field);
@@ -1800,7 +1945,7 @@ describe("SettingsPage: phone system wiring", () => {
 
   it("refuses a wiring name Asterisk couldn't use", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings({ me: makeMe("super_admin") });
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
 
     const trunk = await screen.findByLabelText("Trunk name");
     await user.clear(trunk);
@@ -1818,7 +1963,7 @@ describe("SettingsPage: staff dialling out", () => {
 
   it("is off to start with, and shows the prefix only once it's on", async () => {
     const { puts } = mockTenantApi();
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "dial-out" });
 
     const box = await dialOut();
     expect(box).not.toBeChecked();
@@ -1836,7 +1981,7 @@ describe("SettingsPage: staff dialling out", () => {
 
   it("refuses a prefix that isn't up to 4 digits, under the field", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ dial_out_enabled: true }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "dial-out" });
 
     await dialOut();
     const prefix = screen.getByLabelText(/Outside line prefix/);
@@ -1850,7 +1995,7 @@ describe("SettingsPage: staff dialling out", () => {
 
   it("keeps the saved prefix when dial-out is turned off", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ dial_out_enabled: true, outside_line_prefix: "9" }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "dial-out" });
 
     expect(await screen.findByLabelText(/Outside line prefix/)).toHaveValue("9");
     await user.click(await dialOut());
@@ -1870,7 +2015,7 @@ describe("SettingsPage: staff dialling out", () => {
           { status: 422 },
         ),
     });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "dial-out" });
 
     await dialOut();
     const prefix = screen.getByLabelText(/Outside line prefix/);
@@ -1901,7 +2046,7 @@ describe("SettingsPage: dial-out PINs", () => {
   }
 
   const rowOf = async (name: string) => {
-    const staff = await screen.findByRole("region", { name: "Staff" });
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
     const input = await waitFor(() => {
       const found = within(staff)
         .getAllByRole("textbox", { name: "Name" })
@@ -1914,7 +2059,7 @@ describe("SettingsPage: dial-out PINs", () => {
 
   it("says who has a PIN, and that renaming someone removes it", async () => {
     mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM], staff_with_pin: ["John Smith"] }) });
-    renderSettings();
+    renderSettings({ page: "staff" });
 
     const john = await rowOf("John Smith");
     expect(within(john).getByText("PIN set")).toBeInTheDocument();
@@ -1929,7 +2074,7 @@ describe("SettingsPage: dial-out PINs", () => {
 
   it("asks a new or renamed person to be saved first", async () => {
     mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const john = await rowOf("John Smith");
     const name = within(john).getByRole("textbox", { name: "Name" });
@@ -1943,7 +2088,7 @@ describe("SettingsPage: dial-out PINs", () => {
     const sent = mockPins();
     let tenant = makeTenant({ staff_directory: [JOHN] });
     const { puts, gets } = mockTenantApi({ get: () => HttpResponse.json(tenant) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const john = await rowOf("John Smith");
     await user.click(within(john).getByRole("button", { name: "Set the dial-out PIN for John Smith" }));
@@ -1978,7 +2123,7 @@ describe("SettingsPage: dial-out PINs", () => {
   it("shows the server's reason for a PIN that's too easy under the field", async () => {
     mockPins({ put: () => HttpResponse.json({ detail: [{ loc: ["body", "pin"], msg: "Choose a PIN that's harder to guess.", type: "value_error" }] }, { status: 422 }) });
     mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const john = await rowOf("John Smith");
     await user.click(within(john).getByRole("button", { name: "Set the dial-out PIN for John Smith" }));
@@ -1994,7 +2139,7 @@ describe("SettingsPage: dial-out PINs", () => {
   it("removes a PIN", async () => {
     const sent = mockPins();
     mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN], staff_with_pin: ["John Smith"] }) });
-    const { user } = renderSettings();
+    const { user } = renderSettings({ page: "staff" });
 
     const john = await rowOf("John Smith");
     await user.click(within(john).getByRole("button", { name: "Change or remove the dial-out PIN for John Smith" }));

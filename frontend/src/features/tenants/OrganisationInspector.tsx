@@ -102,7 +102,7 @@ export function OrganisationInspector({ tenantId, initialTenant }: OrganisationI
               </Link>
             </Button>
             <Button size="sm" asChild>
-              <Link to={`/settings/reception?tenant_id=${tenant.id}`} className="gap-1.5">
+              <Link to={`/settings/receptionist?tenant_id=${tenant.id}`} className="gap-1.5">
                 <ExternalLinkIcon className="h-3.5 w-3.5" />
                 Configure Settings
               </Link>
@@ -292,7 +292,7 @@ export function OrganisationInspector({ tenantId, initialTenant }: OrganisationI
 
           <div className="pt-2">
             <Button variant="secondary" size="sm" asChild>
-              <Link to={`/settings/reception?tenant_id=${tenant.id}#pbx`} className="gap-1">
+              <Link to={`/settings/phone-system?tenant_id=${tenant.id}#pbx`} className="gap-1">
                 Edit PBX credentials & connection details →
               </Link>
             </Button>
@@ -334,7 +334,7 @@ export function OrganisationInspector({ tenantId, initialTenant }: OrganisationI
 
           <div className="pt-2">
             <Button variant="secondary" size="sm" asChild>
-              <Link to={`/settings/reception?tenant_id=${tenant.id}#receptionist`} className="gap-1">
+              <Link to={`/settings/receptionist?tenant_id=${tenant.id}`} className="gap-1">
                 Customize voice & prompt in full settings →
               </Link>
             </Button>
@@ -353,7 +353,7 @@ export function OrganisationInspector({ tenantId, initialTenant }: OrganisationI
               </p>
             </div>
             <Button variant="secondary" size="sm" asChild>
-              <Link to={`/settings/reception?tenant_id=${tenant.id}#departments`}>
+              <Link to={`/settings/departments?tenant_id=${tenant.id}`}>
                 Edit Routing
               </Link>
             </Button>

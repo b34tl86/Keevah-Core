@@ -116,7 +116,7 @@ export function DashboardPage() {
     () => (group ? new Map(organisations.map((o) => [o.id, o.name])) : undefined),
     [group, organisations],
   );
-  const settingsLink = isSuper ? `/settings/reception?tenant_id=${tenantId}` : "/settings/reception";
+  const settingsLink = isSuper ? `/settings/receptionist?tenant_id=${tenantId}` : "/settings/receptionist";
   const noOrganisations = group && data?.board.length === 0;
   // Admins, and the super admin on one organisation's dashboard, are reminded until its required setup is done.
   const setupTenantId = !group && isAdmin(user.role) ? tenantId : null;
@@ -284,7 +284,7 @@ export function DashboardPage() {
                     )}
                     {/* After How calls ended in the page (phones reach it before the long list); left of it on wide screens. */}
                     <div className="min-w-0 xl:order-first">
-                      <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={settingsLink} />
+                      <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={isSuper ? `/settings/phone-system?tenant_id=${tenantId}#pbx` : "/settings/phone-system#pbx"} />
                     </div>
                   </div>
                   {data && (

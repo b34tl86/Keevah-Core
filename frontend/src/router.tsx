@@ -5,6 +5,20 @@ import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
 import { NotFoundPage } from "@/features/errors/ErrorPages";
 import { ADMIN_ROLES, SUPER_ADMIN_ONLY } from "@/lib/roles";
 
+/** The organisation settings pages under /settings/, as in features/settings/pages.ts (a test keeps them in step). */
+export const SETTINGS_PAGE_SLUGS = [
+  "receptionist",
+  "ai-notice",
+  "hours",
+  "call-timing",
+  "departments",
+  "staff",
+  "dial-out",
+  "email-summaries",
+  "retention",
+  "phone-system",
+] as const;
+
 // Old addresses redirect so bookmarks keep working. Every page, login included, is lazy-loaded so the
 // form libraries stay out of the first download; the shell and auth are eager.
 export const routes: RouteObject[] = [
@@ -58,10 +72,24 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsHome }) },
               { path: "setup", lazy: async () => ({ Component: (await import("@/features/setup/SetupPage")).SetupPage }) },
+              // The old single page: its links go to the page that has that setting now.
               {
                 path: "reception",
-                lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).SettingsPage }),
+                lazy: async () => ({ Component: (await import("@/features/settings/SettingsPage")).ReceptionRedirect }),
               },
+              // The organisation's settings, a page per job (features/settings/pages.ts). Listed here so the router
+              // doesn't load the settings form up front.
+              ...SETTINGS_PAGE_SLUGS.map((slug) => ({
+                path: slug,
+                lazy: async () => {
+                  const [{ SettingsPage }, { FORM_PAGES }] = await Promise.all([
+                    import("@/features/settings/SettingsPage"),
+                    import("@/features/settings/pages"),
+                  ]);
+                  const page = Object.values(FORM_PAGES).find((p) => p.path === `/settings/${slug}`)!;
+                  return { Component: () => <SettingsPage page={page} /> };
+                },
+              })),
               {
                 path: "knowledge",
                 lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }),

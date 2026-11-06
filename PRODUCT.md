@@ -48,7 +48,7 @@ data-retention period.
 
 - Roles: super admin (every organisation), admin (own organisation), viewer (own organisation, read-only).
   Enforced by the API; the dashboard only hides what a role can't use.
-- Pages today: Overview, Call logs (with call details), Users, Reception settings / Organisations, Audit log,
+- Pages today: Overview, Call logs (with call details), Users, Settings (a page per job) / Organisations, Audit log,
   System, My account, Sign-in. Light, dark and system themes.
 - Stack: React 19, Vite, TypeScript, Tailwind CSS v4, shadcn/ui, TanStack Query; FastAPI backend serves the
   built dashboard on the same origin.

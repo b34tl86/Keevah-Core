@@ -79,12 +79,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("Usage & AI cost", () => {
+describe("AI cost", () => {
   it("platform usage month picker, rows, totals and estimated cost", async () => {
     const { months } = mockPlatform();
     const { user, router } = renderPlatform();
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Usage & AI cost" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "AI cost" })).toBeInTheDocument();
     const picker = screen.getByRole("combobox", { name: "Month" });
     expect(picker).toHaveValue("2026-09");
     expect(within(picker).getAllByRole("option")[0]).toHaveTextContent("October 2026");

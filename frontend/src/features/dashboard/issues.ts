@@ -43,7 +43,7 @@ export function issuesFrom(rows: BoardRow[], checks: CheckLike[] = []): Issue[] 
       issues.push({
         key: `email-${r.id}`, severity: "danger", title: r.name,
         detail: `${pluralize(r.failed_emails_24h, "call summary", "call summaries")} couldn't be emailed in the last 24 hours`,
-        to: `/settings/reception?tenant_id=${r.id}#notifications`, action: "Check email notifications",
+        to: `/settings/email-summaries?tenant_id=${r.id}#notifications`, action: "Check email notifications",
       });
     }
     if (r.ai_problems_24h) {

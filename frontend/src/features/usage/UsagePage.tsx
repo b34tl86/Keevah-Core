@@ -1,7 +1,7 @@
 // Settings → Organisation → Usage: an organisation's calls and call minutes, month by month, from the month the
 // organisation joined (or its first calls), at most 12 months.
 // Admins see their own; a super admin picks one with ?tenant_id=. Never a cost: what the AI costs is the operator's
-// business, on Usage & AI cost. Viewers never reach this page (router + API).
+// business, on AI cost. Viewers never reach this page (router + API).
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
@@ -68,7 +68,7 @@ export function UsagePage() {
       />
       {isSuper && (
         <p className="text-sm text-muted-foreground">
-          The AI cost of every organisation's calls is on <Link to="/settings/platform-usage">Usage &amp; AI cost</Link>.
+          The AI cost of every organisation's calls is on <Link to="/settings/platform-usage">AI cost</Link>.
         </p>
       )}
       {usage.isError && !months ? (

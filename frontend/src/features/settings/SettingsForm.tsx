@@ -1,11 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { useForm } from "react-hook-form";
+import { Fragment, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useForm, type FieldErrors } from "react-hook-form";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { ME_KEY } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { FormError } from "@/components/common/states";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { tenantApi, tenantKeys } from "@/features/tenants/api";
@@ -13,30 +15,35 @@ import { DangerZone } from "@/features/tenants/DangerZone";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
-import { CallHandlingSection } from "./CallHandlingSection";
+import { CallHandlingSection, DialOutSection } from "./CallHandlingSection";
 import { DepartmentsSection } from "./DepartmentsSection";
 import { HoursSection } from "./HoursSection";
 import { OrganisationSection } from "./OrganisationSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
-import { ReceptionistSection } from "./ReceptionistSection";
+import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
 import { StaffSection } from "./StaffSection";
+import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
+import { SoleSection } from "./sole-section";
+import { useSettingsHref } from "./use-settings-href";
 import {
   buildPayload,
   departmentProblemPath,
   staffProblemPath,
   isNoticeProblem,
   makeSchema,
+  pageOfField,
   resolveServerErrors,
   valuesFrom,
   wiringClashField,
+  type SectionId,
   type SettingsValues,
 } from "./settings-form";
 
 const SAVED_MESSAGE = "Settings saved. New calls use them immediately.";
 
-export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boolean }) {
+export function SettingsForm({ tenant, isSuper, page }: { tenant: Tenant; isSuper: boolean; page: FormPage }) {
   const queryClient = useQueryClient();
   const schema = useMemo(() => makeSchema(isSuper), [isSuper]);
   const form = useForm<SettingsValues>({
@@ -46,6 +53,9 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   });
   const { isDirty } = form.formState;
   const [formError, setFormError] = useState<string | null>(null);
+  // A field that needs fixing on another settings page: say which, with a link, since it isn't on screen.
+  const [elsewhere, setElsewhere] = useState<FormPage[]>([]);
+  const sections = sectionsOf(page.id);
   const formRef = useRef<HTMLFormElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const saveBarRef = useRef<HTMLDivElement>(null);
@@ -77,8 +87,14 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
   });
 
   useEffect(() => {
-    if (formError) formErrorRef.current?.scrollIntoView({ block: "start" });
-  }, [formError]);
+    if (formError || elsewhere.length) formErrorRef.current?.scrollIntoView({ block: "start" });
+  }, [formError, elsewhere]);
+
+  /** The other pages these fields are on. */
+  const otherPages = (paths: string[]) => {
+    const ids = new Set(paths.map(pageOfField).filter((id) => id !== null && id !== page.id));
+    return [...ids].map((id) => FORM_PAGES[id!]);
+  };
 
   /** The save bar unmounts once the form is clean; don't leave keyboard focus on nothing. */
   const keepFocusOutOfSaveBar = () => {
@@ -94,6 +110,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
       fields.forEach(({ path, message }, i) =>
         form.setError(path, { type: "server", message }, { shouldFocus: i === 0 }),
       );
+      setElsewhere(otherPages(fields.map((f) => f.path)));
       if (other.length) setFormError(other.join(" "));
       return;
     }
@@ -130,6 +147,7 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
 
   const submit = async (values: SettingsValues) => {
     setFormError(null);
+    setElsewhere([]);
     try {
       const updated = await save.mutateAsync(buildPayload(values, isSuper, tenant));
       keepFocusOutOfSaveBar();
@@ -146,40 +164,75 @@ export function SettingsForm({ tenant, isSuper }: { tenant: Tenant; isSuper: boo
     keepFocusOutOfSaveBar();
     form.reset();
     setFormError(null);
+    setElsewhere([]);
+  };
+
+  /** Invalid on the client: a field on this page is focused as usual; one on another page is named, with a link. */
+  const invalid = (errors: FieldErrors<SettingsValues>) => {
+    setFormError(null);
+    setElsewhere(otherPages(Object.keys(errors)));
+  };
+
+  // A function, not a component: a component declared here would remount every card on each render.
+  const renderSection = (id: SectionId) => {
+    switch (id) {
+      case "organisation":
+        return <OrganisationSection form={form} tenant={tenant} isSuper={isSuper} />;
+      case "pbx":
+        return <PbxSection form={form} tenant={tenant} isSuper={isSuper} pbxTest={pbxTest} saving={save.isPending} />;
+      case "receptionist":
+        return <ReceptionistSection form={form} />;
+      case "notice":
+        return <NoticeSection form={form} tenant={tenant} />;
+      case "call-handling":
+        return <CallHandlingSection form={form} />;
+      case "dial-out":
+        return <DialOutSection form={form} />;
+      case "notifications":
+        return <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />;
+      case "departments":
+        return <DepartmentsSection form={form} savedNames={savedNames} />;
+      case "fallback":
+        return <FallbackSection form={form} />;
+      case "staff":
+        return <StaffSection form={form} tenant={tenant} />;
+      case "hours":
+        return <HoursSection form={form} />;
+      case "retention":
+        return <RetentionSection form={form} />;
+    }
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={tenant.name}
-        description={`How the AI receptionist answers calls for ${tenant.name}.`}
+        title={page.label}
+        // A page with one card lets the card say what it's for (it's more specific, and may link on).
+        description={sections.length > 1 ? page.describe(tenant.name) : undefined}
       />
       <div className="space-y-6">
         <form
           ref={formRef}
-          onSubmit={(event) => void form.handleSubmit(submit)(event)}
+          onSubmit={(event) => void form.handleSubmit(submit, invalid)(event)}
           noValidate
           tabIndex={-1}
-          aria-label="Reception settings"
+          aria-label={page.label}
           // Fields scrolled into view on focus clear the sticky header and the save bar (WCAG 2.4.11).
           className="max-w-3xl min-w-0 space-y-6 focus-visible:outline-none [&_button]:scroll-my-24 [&_input]:scroll-my-24 [&_textarea]:scroll-my-24"
         >
           <div ref={formErrorRef} className="scroll-mt-20 empty:hidden">
             <FormError title="Your changes weren't saved" message={formError} />
+            {elsewhere.length > 0 && <ElsewhereError pages={elsewhere} />}
           </div>
-          <OrganisationSection form={form} tenant={tenant} isSuper={isSuper} />
-          <PbxSection form={form} tenant={tenant} isSuper={isSuper} pbxTest={pbxTest} saving={save.isPending} />
-          <ReceptionistSection form={form} tenant={tenant} />
-          <CallHandlingSection form={form} />
-          <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />
-          <DepartmentsSection form={form} savedNames={savedNames} />
-          <StaffSection form={form} tenant={tenant} />
-          <HoursSection form={form} />
-          <RetentionSection form={form} />
+          <SoleSection value={sections.length === 1}>
+            {sections.map((id) => (
+              <Fragment key={id}>{renderSection(id)}</Fragment>
+            ))}
+          </SoleSection>
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
         </form>
         {/* Outside the form: these act at once, on the saved organisation, and are never part of a save. */}
-        {isSuper && <DangerZone tenant={tenant} />}
+        {isSuper && page.id === "retention" && <DangerZone tenant={tenant} />}
       </div>
     </div>
   );
@@ -213,3 +266,28 @@ function SaveBar({
   );
 }
 
+
+/** Something to fix on another page: the save sends every page's settings, so that page needs fixing first. */
+function ElsewhereError({ pages }: { pages: FormPage[] }) {
+  return (
+    <Alert variant="destructive" role="alert">
+      <AlertTitle>Your changes weren't saved</AlertTitle>
+      <AlertDescription>
+        <p>
+          {pages.length === 1 ? "A setting on another page needs fixing first: " : "Settings on other pages need fixing first: "}
+          {pages.map((p, i) => (
+            <span key={p.id}>
+              {i > 0 && ", "}
+              <PageLink page={p} />
+            </span>
+          ))}
+          .
+        </p>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function PageLink({ page }: { page: FormPage }) {
+  return <Link to={useSettingsHref(page.path)}>{page.label}</Link>;
+}

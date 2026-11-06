@@ -51,19 +51,19 @@ def build(db: Session, tenant: Tenant) -> Setup:
     pbx_detail = {"failure": "The last connection test failed.", None: "Not tested yet."}.get(pbx)
     rows = [
         ("wiring", "Phone system wiring entered", _wiring_done(tenant), True,
-         "/settings/reception#pbx", None),
-        ("pbx", "PBX connection tested", pbx == "success", True, "/settings/reception#pbx", pbx_detail),
+         "/settings/phone-system#pbx", None),
+        ("pbx", "PBX connection tested", pbx == "success", True, "/settings/phone-system#pbx", pbx_detail),
         ("receptionist", "Receptionist named, with a voice",
          bool((tenant.receptionist_name or "").strip() and (tenant.ai_voice or "").strip()), True,
-         "/settings/reception#receptionist", None),
+         "/settings/receptionist#receptionist", None),
         ("departments", "At least one department added", bool(tenant.department_extensions), True,
-         "/settings/reception#departments", None),
+         "/settings/departments#departments", None),
         ("email", "Call summaries can be emailed",
          bool((tenant.notification_email or "").strip() and resolve_smtp_config(db, tenant)), True,
-         "/settings/reception#notifications", None),
+         "/settings/email-summaries#notifications", None),
         ("test_call", "Test call completed", _has_finished_test_call(db, tenant), True,
          "/settings/setup#test-call", None),
-        ("hours", "Opening hours set", bool(tenant.opening_hours), False, "/settings/reception#hours", None),
+        ("hours", "Opening hours set", bool(tenant.opening_hours), False, "/settings/hours#hours", None),
         ("knowledge", "Knowledge added", has_knowledge(db, tenant.id), False, "/settings/knowledge", None),
     ]
     items = [Item(key=k, label=label, done=done, required=req, link=link, detail=None if done else detail)
