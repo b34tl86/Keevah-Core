@@ -39,7 +39,8 @@ sudo bash /opt/keevah/scripts/install.sh
 While the repository is private, `git clone` asks for a username and password. Enter your GitHub username, and as the
 password a personal access token, not your GitHub password. To make one, go to GitHub → *Settings → Developer
 settings → Personal access tokens → Fine-grained tokens*, with access to only this repository and *Contents:
-Read-only*. Git doesn't save it on the server.
+Read-only*. Git doesn't save it on the server. To update from the dashboard, enter the same token in **System health
+→ Updates → GitHub access** (see [Updating](#updating)).
 
 Installing usually takes under 10 minutes. It needs no answers, so it also runs unattended (from cloud-init, say).
 Add options to the last line when you need them:
@@ -100,7 +101,7 @@ If something fails, it stops and says what went wrong. Fix that and run it again
 | See the services | `sudo systemctl status keevah-backend keevah-telephony asterisk` |
 | Follow the backend's log | `sudo journalctl -u keevah-backend -f` |
 | Follow the telephony log | `sudo tail -f /opt/keevah/logs/telephony.log` |
-| Get the latest release | In the dashboard: **System health → Updates** (see [Updating](#updating)). By hand: `sudo -u keevah git -C /opt/keevah fetch --tags`, then `sudo -u keevah git -C /opt/keevah checkout v1.5.0` (the release you want), then run the installer again. The folder belongs to the `keevah` user, so a plain `sudo git` stops with "detected dubious ownership". |
+| Get the latest release | In the dashboard: **System health → Updates** (see [Updating](#updating)). By hand: `sudo -u keevah git -C /opt/keevah fetch --tags` (while the repository is private it asks for your GitHub username and, as the password, the token), then `sudo -u keevah git -C /opt/keevah checkout v1.5.0` (the release you want), then run the installer again. The folder belongs to the `keevah` user, so a plain `sudo git` stops with "detected dubious ownership". |
 
 No audio, or audio one way only, usually means the PBX reaches the server through NAT: add `external_media_address`
 and `external_signaling_address` to `[transport-udp]` in `/etc/asterisk/pjsip.conf`. More in
@@ -611,14 +612,15 @@ WantedBy=multi-user.target
 
 On a server set up with the installer, super admins update Keevah from **System health → Updates**.
 
+- **A private repository** needs a GitHub token: a fine-grained one with access to only this repository and *Contents: Read-only*. Enter it in **GitHub access**, at the bottom of the Updates section. Keevah tries it with GitHub first and doesn't save a token GitHub turns away. It is kept encrypted, shown only by its last four characters, and passed to git through its environment, never on a command line or in a file. Without one, a check of a private repository says "GitHub didn't let this server in". Only the backend uses the token: checking downloads the release's tag, so the updater installs from what's already on the server.
 - **What's offered:** the newest release (a `vX.Y.Z` tag on GitHub, never a pre-release) that's newer than the one installed, with the changelog of every release in between. Keevah checks once a day, and **Check now** checks at once. When one is out, super admins see a line on the dashboard.
 - **Update now, or schedule it** for a date and time in the next 30 days, in your browser's time zone. Either way you're asked for your password. Calls in progress when it starts get 20 seconds to finish, then go to the fallback extension, so schedule a quiet hour. A scheduled update that the server was off for isn't run late: it's recorded as missed.
 - **What happens:**
   1. When backups are set up, one is taken first. If it fails, nothing is changed.
   2. The backend writes `/var/lib/keevah-update/request/update.json`, and `keevah-update.path` starts `keevah-update.service`. That service runs root's copy of `scripts/update.sh` (`/usr/local/lib/keevah/keevah-update`).
-  3. The updater checks out the release as `keevah` and runs the installer. If the installer fails, it checks out the version that was running and runs the installer again.
+  3. The updater fetches from GitHub if it can (it carries on without when it can't, since the tag is already there), checks out the release as `keevah` and runs the installer. If the installer fails, it checks out the version that was running and runs the installer again.
   4. The page follows each step and shows the log. The dashboard is unavailable for a minute or two while Keevah restarts.
-- **Afterwards** the checkout sits on the release's tag, not on a branch. The audit log records each update: scheduled, cancelled, started, finished, failed and missed.
+- **Afterwards** the checkout sits on the release's tag, not on a branch. The audit log records each update (scheduled, cancelled, started, finished, failed and missed), and each GitHub token saved or removed.
 - **Refused:** a checkout with local changes to tracked files (`git -C /opt/keevah status` shows them). Downgrades aren't offered.
 - **Only on installer-set-up servers:** the dashboard says "updated by hand" in development and in the downloadable packages.
 - **The trade-off:** the installer runs as root from `/opt/keevah`, which belongs to `keevah`, and that's true of a manual update too. Someone who could run code as `keevah` could change the installer, and the next update would run it as root. The button means they no longer have to wait for an admin. The updater narrows this: it's root's own copy, it installs only release tags, it runs git with hooks off, and it refuses local changes. It doesn't close it.

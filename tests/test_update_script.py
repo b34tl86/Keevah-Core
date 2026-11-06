@@ -89,6 +89,15 @@ def test_it_updates_to_a_newer_release(world):
     assert "installer ran" in log and "Updated to 1.1.0." in log
 
 
+def test_a_release_the_dashboard_already_fetched_installs_without_github(world):
+    """A private repository: only the backend has the token, and it fetched the tag when it checked."""
+    git("remote", "set-url", "origin", str(world["tmp"] / "unreachable.git"), cwd=world["app"])
+    request(world, "v1.1.0")
+    assert run(world).returncode == 0
+    assert head_tag(world) == "v1.1.0" and status(world)["outcome"] == "succeeded"
+    assert "Using the release the dashboard downloaded" in (world["updates"] / "update.log").read_text()
+
+
 def test_a_failed_install_puts_the_old_version_back(world):
     request(world, "v1.2.0")
     run(world)
@@ -98,7 +107,7 @@ def test_a_failed_install_puts_the_old_version_back(world):
 
 
 @pytest.mark.parametrize(("tag", "why"), [("v1.0.0", "isn't newer"), ("v0.9.0", "isn't newer"),
-                                          ("v9.9.9", "There's no release v9.9.9"),
+                                          ("v9.9.9", "Couldn't get the release v9.9.9"),
                                           ("master", "isn't a release"), ("v1.1.0; rm -rf /", "isn't a release")])
 def test_only_a_newer_release_is_installed(world, tag, why):
     request(world, tag)
