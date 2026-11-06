@@ -1,7 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { SettingsLayout } from "@/features/settings/SettingsLayout";
+import { setupKeys } from "@/features/setup/api";
 import { routes as appRoutes } from "@/router";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
@@ -79,7 +80,7 @@ describe("Usage (one organisation)", () => {
     expect(asked.map((q) => q.get("tenant_id"))).toEqual(["9"]);
     expect(screen.getByText(/months follow Globex's time zone/)).toBeInTheDocument();
     const note = screen.getByText(/The AI cost of every organisation's calls is on/);
-    expect(within(note).getByRole("link", { name: "Usage & AI cost" })).toHaveAttribute("href", "/settings/platform-usage");
+    expect(within(note).getByRole("link", { name: "AI cost" })).toHaveAttribute("href", "/settings/platform-usage");
   });
 
   it("a name ending in s takes only an apostrophe", async () => {
@@ -102,25 +103,37 @@ describe("Usage (one organisation)", () => {
 });
 
 describe("Settings menu", () => {
-  it("puts Setup first and Usage last for the organisation, and Usage & AI cost after AI models", async () => {
+  it("groups the organisation's pages by job, Platform after them, AI cost after AI models", async () => {
     mockUsage();
     renderUsage(makeMe("super_admin"), "/settings/usage?tenant_id=7");
 
     const nav = await screen.findByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Setup", "/settings/setup?tenant_id=7"],
-      ["Reception settings", "/settings/reception?tenant_id=7"],
+      ["Voice and greeting", "/settings/receptionist?tenant_id=7"],
+      ["AI notice", "/settings/ai-notice?tenant_id=7"],
       ["Knowledge", "/settings/knowledge?tenant_id=7"],
-      ["Contacts", "/settings/contacts?tenant_id=7"],
-      ["Users", "/settings/users?tenant_id=7"],
+      ["Opening hours", "/settings/hours?tenant_id=7"],
+      ["Call timing", "/settings/call-timing?tenant_id=7"],
+      ["Departments", "/settings/departments?tenant_id=7"],
+      ["Staff directory", "/settings/staff?tenant_id=7"],
+      ["Dialling out", "/settings/dial-out?tenant_id=7"],
+      ["Dial-out contacts", "/settings/contacts?tenant_id=7"],
+      ["Email summaries", "/settings/email-summaries?tenant_id=7"],
+      ["Data retention", "/settings/retention?tenant_id=7"],
       ["Usage", "/settings/usage?tenant_id=7"],
+      ["Users", "/settings/users?tenant_id=7"],
+      ["Phone system", "/settings/phone-system?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
       ["Email server", "/settings/email"],
       ["AI models", "/settings/ai-models"],
-      ["Usage & AI cost", "/settings/platform-usage"],
+      ["AI cost", "/settings/platform-usage"],
       ["Sign-in security", "/settings/security"],
       ["My account", "/account"],
     ]);
+    for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]) {
+      expect(within(nav).getByText(group, { selector: "p" })).toBeInTheDocument();
+    }
   });
 
   it("an admin has Setup and Usage, and no Platform group", async () => {
@@ -130,13 +143,44 @@ describe("Settings menu", () => {
     const nav = await screen.findByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
       "Setup",
-      "Reception settings",
+      "Voice and greeting",
+      "AI notice",
       "Knowledge",
-      "Contacts",
-      "Users",
+      "Opening hours",
+      "Call timing",
+      "Departments",
+      "Staff directory",
+      "Dialling out",
+      "Dial-out contacts",
+      "Email summaries",
+      "Data retention",
       "Usage",
+      "Users",
+      "Phone system",
       "My account",
     ]);
+    expect(within(nav).queryByText("Platform")).not.toBeInTheDocument();
+  });
+
+  it("says beside Setup how many required steps are done, until they all are", async () => {
+    mockUsage();
+    let done = 2;
+    server.use(
+      http.get("/api/tenants/:id/setup", () => HttpResponse.json({ items: [], required_done: done, required_total: 6 })),
+    );
+    const { unmount } = renderUsage();
+
+    const nav = await screen.findByRole("navigation", { name: "Settings" });
+    const setup = within(nav).getByRole("link", { name: /^Setup/ });
+    await waitFor(() => expect(setup).toHaveTextContent(/^Setup\s*2 of 6 required steps done$/));
+    unmount();
+
+    done = 6;
+    mockUsage();
+    const { queryClient } = renderUsage();
+    const again = within(await screen.findByRole("navigation", { name: "Settings" })).getByRole("link", { name: /^Setup/ });
+    await waitFor(() => expect(queryClient.getQueryData(setupKeys.checklist(7))).toBeDefined());
+    expect(again).toHaveTextContent(/^Setup$/);
   });
 
   it("switching organisation keeps a super admin on Usage", async () => {

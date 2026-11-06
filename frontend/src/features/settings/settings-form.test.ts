@@ -6,6 +6,7 @@ import {
   followDepartmentRename,
   isBlankStaffRow,
   SECTIONS,
+  pageOfField,
   staffList,
   staffProblemPath,
   staffRow,
@@ -392,10 +393,11 @@ describe("staff", () => {
     return result.success ? [] : result.error.issues.map((i) => [i.path.join("."), i.message]);
   };
 
-  it("sits after departments in the section nav", () => {
+  it("is the Staff directory page, after the departments it picks from", () => {
     const ids = SECTIONS.map((s) => s.id);
-    expect(ids.indexOf("staff")).toBe(ids.indexOf("departments") + 1);
-    expect(SECTIONS.find((s) => s.id === "staff")?.label).toBe("Staff");
+    expect(ids.indexOf("staff")).toBeGreaterThan(ids.indexOf("departments"));
+    expect(SECTIONS.find((s) => s.id === "staff")).toMatchObject({ label: "Staff directory", page: "staff" });
+    expect(pageOfField("staff.3.department")).toBe("staff");
   });
 
   it("maps no department to an empty choice and back to null", () => {

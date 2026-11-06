@@ -18,7 +18,7 @@ const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce
 
 /**
  * Opens the page at the element the address's #hash names, once the page has drawn it, as links from the setup
- * checklist ("/settings/reception#pbx") and the settings search ("…#call-ring_seconds") expect. A section is scrolled
+ * checklist ("/settings/phone-system#pbx") and the settings search ("…#call-ring_seconds") expect. A section is scrolled
  * to its top. A field is brought to the middle of the screen, focused without a second scroll (which jumps on
  * phones) and its group ringed for a moment, so the eye finds it. In-app navigation does none of this by itself,
  * and the shell scrolls each new page to the top, so this waits until after that.

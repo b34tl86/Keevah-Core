@@ -501,7 +501,7 @@ export interface SetupItem {
   label: string;
   done: boolean;
   required: boolean;
-  /** Where it's done, e.g. "/settings/reception#pbx". */
+  /** Where it's done, e.g. "/settings/phone-system#pbx". */
   link: string;
   /** Why it isn't done, when there's more to say ("The last connection test failed."). */
   detail: string | null;

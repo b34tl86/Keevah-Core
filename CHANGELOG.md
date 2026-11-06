@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings, a page per job.** The long Reception settings page is now ten short pages, grouped in the Settings
+  menu by what you came to do:
+  - **Receptionist:** Voice and greeting, AI notice, Knowledge, Opening hours, Call timing.
+  - **Routing:** Departments (now with the fallback extension), Staff directory, Dialling out (the switch and the
+    outside line prefix, moved out of call handling), Dial-out contacts.
+  - **Alerts and records:** Email summaries, Data retention (with the Danger zone), Usage.
+  - **Access:** Users, Phone system (the organisation's name and subdomain, the PBX connection and its wiring).
+
+  Each page has its own save bar, and leaving with unsaved changes asks first. A save that's stopped by a setting
+  on another page says which page, with a link. Setup shows "2 of 6" beside it until the required steps are done.
+  Old links and bookmarks to Reception settings open the page that has that setting now, and the settings search
+  points at the new pages. "Usage & AI cost" is now "AI cost", and Contacts is "Dial-out contacts".
+
 ## [1.9.1] - 2026-11-06
 
 The Users page no longer crashes, call details open at full width, and motion is calmer.

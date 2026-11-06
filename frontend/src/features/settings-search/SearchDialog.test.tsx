@@ -26,7 +26,7 @@ describe("SearchDialog", () => {
     const { user } = renderDialog();
     await user.type(input(), "ring");
     const option = screen.getByRole("option", { name: /Ring a person for/ });
-    expect(within(option).getByText("Reception settings › Call handling")).toBeInTheDocument();
+    expect(within(option).getByText("Call timing")).toBeInTheDocument();
     expect(input()).toHaveAttribute("aria-expanded", "true");
     expect(input()).toHaveAttribute("aria-controls", screen.getByRole("listbox").id);
   });
@@ -67,7 +67,7 @@ describe("SearchDialog", () => {
     const { user, router } = renderDialog({ me: makeMe("super_admin"), path: "/settings/knowledge?tenant_id=9" });
     await user.type(input(), "ring a person");
     await user.keyboard("{Enter}");
-    expect(address(router)).toBe("/settings/reception?tenant_id=9#call-ring_seconds");
+    expect(address(router)).toBe("/settings/call-timing?tenant_id=9#call-ring_seconds");
   });
 
   it("opens a result that is clicked", async () => {

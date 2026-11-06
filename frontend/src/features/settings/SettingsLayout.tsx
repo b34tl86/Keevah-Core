@@ -1,6 +1,6 @@
-// One place for every setting: the organisation's (setup, reception, call handling, email, hours, retention, knowledge,
-// contacts, users, usage), the platform's (organisations, email server, AI models, usage and AI cost, sign-in security) and your
-// own account.
+// One place for every setting, grouped by the question someone opens Settings with: how calls are answered
+// (Receptionist), where they go (Routing), what's sent and kept (Alerts and records), who and what connects (Access), the
+// platform's (super admins) and your own account.
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -10,12 +10,12 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { boardQuery } from "@/features/board/api";
 import { IdentityPlate } from "@/features/board/parts";
 import { SettingsSearchBox } from "@/features/settings-search/SettingsSearch";
+import { setupQuery } from "@/features/setup/api";
 import { tenantsQuery } from "@/features/tenants/api";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { parseTenantId } from "@/lib/params";
 import { ADMIN_ROLES, isSuper as isSuperRole } from "@/lib/roles";
 import type { Role } from "@/types/api";
-import { SECTIONS } from "./settings-form";
 
 interface Item {
   path: string;
@@ -26,29 +26,53 @@ interface Item {
   roles?: readonly Role[];
 }
 
-/** The Organisation pages that are about one organisation, so switching organisation keeps you on them. */
-const SCOPED_PATHS = [
-  "/settings/setup",
-  "/settings/reception",
-  "/settings/knowledge",
-  "/settings/contacts",
-  "/settings/users",
-  "/settings/usage",
+/** The first organisation page, where switching organisation lands from a page that isn't about one. */
+const FIRST_ORGANISATION_PAGE = "/settings/receptionist";
+
+const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
+  { label: "Organisation", items: [{ path: "/settings/setup", label: "Setup", scoped: true, roles: ADMIN_ROLES }] },
+  {
+    label: "Receptionist",
+    items: [
+      { path: "/settings/receptionist", label: "Voice and greeting", scoped: true },
+      { path: "/settings/ai-notice", label: "AI notice", scoped: true },
+      { path: "/settings/knowledge", label: "Knowledge", scoped: true },
+      { path: "/settings/hours", label: "Opening hours", scoped: true },
+      { path: "/settings/call-timing", label: "Call timing", scoped: true },
+    ],
+  },
+  {
+    label: "Routing",
+    items: [
+      { path: "/settings/departments", label: "Departments", scoped: true },
+      { path: "/settings/staff", label: "Staff directory", scoped: true },
+      { path: "/settings/dial-out", label: "Dialling out", scoped: true },
+      { path: "/settings/contacts", label: "Dial-out contacts", scoped: true, roles: ADMIN_ROLES },
+    ],
+  },
+  {
+    label: "Alerts and records",
+    items: [
+      { path: "/settings/email-summaries", label: "Email summaries", scoped: true },
+      { path: "/settings/retention", label: "Data retention", scoped: true },
+      { path: "/settings/usage", label: "Usage", scoped: true, roles: ADMIN_ROLES },
+    ],
+  },
+  {
+    label: "Access",
+    items: [
+      { path: "/settings/users", label: "Users", scoped: true },
+      { path: "/settings/phone-system", label: "Phone system", scoped: true },
+    ],
+  },
 ];
+
+/** The pages that are about one organisation, so switching organisation keeps you on them. */
+const SCOPED_PATHS = ORGANISATION_GROUPS.flatMap((g) => g.items.map((i) => i.path));
 
 function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: Item[] }> {
   const groups = [
-    {
-      label: "Organisation",
-      items: [
-        { path: "/settings/setup", label: "Setup", scoped: true, roles: ADMIN_ROLES },
-        { path: "/settings/reception", label: "Reception settings", scoped: true },
-        { path: "/settings/knowledge", label: "Knowledge", scoped: true },
-        { path: "/settings/contacts", label: "Contacts", scoped: true, roles: ADMIN_ROLES },
-        { path: "/settings/users", label: "Users", scoped: true },
-        { path: "/settings/usage", label: "Usage", scoped: true, roles: ADMIN_ROLES },
-      ],
-    },
+    ...ORGANISATION_GROUPS,
     ...(isSuper
       ? [
           {
@@ -57,7 +81,7 @@ function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: 
               { path: "/settings/organisations", label: "Organisations" },
               { path: "/settings/email", label: "Email server" },
               { path: "/settings/ai-models", label: "AI models" },
-              { path: "/settings/platform-usage", label: "Usage & AI cost" },
+              { path: "/settings/platform-usage", label: "AI cost" },
               { path: "/settings/security", label: "Sign-in security" },
             ],
           },
@@ -84,7 +108,8 @@ export function SettingsLayout() {
   return (
     <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-10">
       <aside className="mb-6 lg:mb-0">
-        <div className="space-y-5 lg:sticky lg:top-20">
+        {/* Taller than a short screen: it scrolls on its own, so the last groups stay reachable. */}
+        <div className="space-y-5 lg:sticky lg:top-20 lg:-mr-2 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-2 lg:pb-4">
           <SettingsSearchBox />
           {/* Phones: the same destinations as one menu. */}
           <div className="space-y-2 lg:hidden">
@@ -128,15 +153,15 @@ export function SettingsLayout() {
                           to={href(item)}
                           aria-current={active ? "page" : undefined}
                           className={cn(
-                            "block rounded-md px-3 py-1.5 text-sm no-underline transition-colors hover:bg-muted",
+                            "flex items-baseline justify-between gap-2 rounded-md px-3 py-1.5 text-sm no-underline transition-colors hover:bg-muted",
                             active
                               ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--wayfinding)]"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
                           {item.label}
+                          {item.path === "/settings/setup" && <SetupProgress tenantId={tenantId} />}
                         </NavLink>
-                        {active && item.path === "/settings/reception" && <SectionLinks />}
                       </li>
                     );
                   })}
@@ -153,23 +178,16 @@ export function SettingsLayout() {
   );
 }
 
-/** The reception form's sections, under its menu item, so a long form is one click from any part. */
-function SectionLinks() {
+/** "2 of 6" beside Setup until the required steps are done; nothing once they are. */
+function SetupProgress({ tenantId }: { tenantId: number | null }) {
+  const setup = useQuery({ ...setupQuery(tenantId ?? 0), enabled: tenantId !== null, staleTime: 30_000 });
+  const data = setup.data;
+  if (!data || data.required_done >= data.required_total) return null;
   return (
-    <nav aria-label="Settings sections">
-      <ul className="my-1 ml-3 space-y-0.5 border-l pl-2">
-        {SECTIONS.map((section) => (
-          <li key={section.id}>
-            <a
-              href={`#${section.id}`}
-              className="block rounded px-2 py-1 text-[0.8125rem] text-muted-foreground no-underline hover:bg-muted hover:text-foreground"
-            >
-              {section.label}
-            </a>
-          </li>
-        ))}
-      </ul>
-    </nav>
+    <span className="text-xs font-normal text-muted-foreground tabular-nums">
+      {data.required_done} of {data.required_total}
+      <span className="sr-only"> required steps done</span>
+    </span>
   );
 }
 
@@ -183,7 +201,7 @@ function OrganisationPicker({ tenantId, className }: { tenantId: number | null; 
   const { pathname } = useLocation();
   const list = tenants.data ?? [];
   // Switching organisation keeps you on the page you're on when it is one organisation's.
-  const scopedPath = SCOPED_PATHS.includes(pathname) ? pathname : "/settings/reception";
+  const scopedPath = SCOPED_PATHS.includes(pathname) ? pathname : FIRST_ORGANISATION_PAGE;
   // Once the plate names the organisation, the menu only offers the others, so the name isn't said twice.
   const options = chosen ? list.filter((t) => t.id !== chosen.id) : list;
   return (
@@ -232,6 +250,6 @@ export function SettingsHome() {
   const user = useUser();
   const [params] = useSearchParams();
   const tenantId = params.get("tenant_id");
-  if (tenantId) return <Navigate to={`/settings/reception?tenant_id=${tenantId}`} replace />;
-  return <Navigate to={isSuperRole(user.role) ? "/settings/organisations" : "/settings/reception"} replace />;
+  if (tenantId) return <Navigate to={`${FIRST_ORGANISATION_PAGE}?tenant_id=${tenantId}`} replace />;
+  return <Navigate to={isSuperRole(user.role) ? "/settings/organisations" : FIRST_ORGANISATION_PAGE} replace />;
 }

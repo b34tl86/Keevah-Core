@@ -269,7 +269,7 @@ From 1280px a wide section and a narrow one split 1.6 : 1, and lists side by sid
 
 From 768px By organisation is a board table (Organisation, Status, Local time, Today 00–24 when the chosen date is today, Calls, Handled, Hung up, Minutes, Avg call, After hours, Messages, Live, Last call). Every number sorts, and the table scrolls inside its own box rather than widening the page. Below 768px each organisation becomes a stacked list item in the same order, so nothing scrolls sideways at 390px.
 
-Settings is one area with a 13.5rem left rail and a 40px gap from 1024px, grouped as Organisation, Platform and You; the rail is sticky. Below 1024px the rail becomes a single native select with option groups.
+Settings is one area with a 13.5rem left rail and a 40px gap from 1024px. The rail groups pages by the question someone opens Settings with: Organisation (the identity plate and Setup), Receptionist, Routing, Alerts and records, Access, Platform (super admins) and You. It is sticky, and scrolls on its own when it is taller than the screen. Each organisation page is short, one or two cards with one save bar; a page with one card leaves out the card's title, since the page title names it. Below 1024px the rail becomes a single native select with option groups.
 
 Table cells pad 12px; board rows pad 14px vertically. List items pad 16px by 12px.
 
@@ -324,7 +324,7 @@ Restrained and compact.
 
 ### Navigation
 - **Sidebar:** the charcoal sign panel. Group labels in the Label style in Sign-Panel Muted. Items are 14px text with a 16px icon, 8px padding, 4.8px radius; hover fills Sign-Panel Active. The active item fills Sign-Panel Active, goes semibold white and carries the 3px yellow location bar on its left edge. Collapses to icons; on phones it opens as a sheet.
-- **Settings rail:** the same grammar on the ground: grouped items in Quiet Ink, the active item on a white fill, semibold, with the same yellow location bar. The long reception form adds its section links under the active item, indented behind a hairline.
+- **Settings rail:** the same grammar on the ground: grouped items in Quiet Ink, the active item on a white fill, semibold, with the same yellow location bar. Setup carries its progress ("2 of 6") in Caption on the right until the required steps are done.
 
 ### Board Table
 Every table in the app shares the board header: a near-black strip 40px tall with Label-style column labels in Board Head Grey. Rows are white, divided by Board Rule hairlines, hover to Quiet Fill, and a whole row is one link (the name's link stretches across it). Figures are tabular; the calls-today count is right-aligned at Headline size with "last 23:04" beneath.
@@ -402,7 +402,7 @@ Settings → Organisation → Knowledge. Plain sections on hairline cards, with 
 - **Errors** sit inline under the control that caused them, with a live region. The page raises no toast for them. Focus returns to a sensible control after a remove or a closed sheet.
 
 ### Danger zone
-The pattern for actions that erase for good. Today it is the foot of an organisation's Reception settings (super admins only): Clear history and Remove organisation.
+The pattern for actions that erase for good. Today it is the foot of an organisation's Data retention page (super admins only): Clear history and Remove organisation.
 
 - **The card:** a hairline card like the settings sections, titled "Danger zone", with a 30% Destructive Red hairline instead of the usual one. Nothing else on it is red except the buttons.
 - **A row per action,** divided by hairlines: the action's name in semibold, one plain sentence in Quiet Ink saying what goes and what stays, and a Destructive button on the right ("Clear history…", "Remove organisation…"; stacked beneath on phones). The ellipsis says a question follows.

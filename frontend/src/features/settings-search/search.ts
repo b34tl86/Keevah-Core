@@ -57,9 +57,10 @@ export function searchSettings(settings: readonly Setting[], query: string, role
     .map((hit) => hit.setting);
 }
 
-/** "Reception settings › Call handling". */
+/** "Departments › Fallback extension", or just "Call timing" for a page with one card. */
 export function whereItLives(setting: Setting): string {
-  return setting.section ? `${setting.page} › ${setting.section}` : setting.page;
+  // A page with one card shares its name ("Call timing"): say it once.
+  return setting.section && setting.section !== setting.page ? `${setting.page} › ${setting.section}` : setting.page;
 }
 
 export function settingHref(setting: Setting, tenantId: number | null): string {

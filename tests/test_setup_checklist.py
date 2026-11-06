@@ -8,10 +8,10 @@ from tests.conftest import make_call_log, make_tenant
 KEYS = ["wiring", "pbx", "receptionist", "departments", "email", "test_call", "hours", "knowledge"]
 REQUIRED = KEYS[:6]
 LINKS = {
-    "wiring": "/settings/reception#pbx", "pbx": "/settings/reception#pbx",
-    "receptionist": "/settings/reception#receptionist", "departments": "/settings/reception#departments",
-    "email": "/settings/reception#notifications", "test_call": "/settings/setup#test-call",
-    "hours": "/settings/reception#hours", "knowledge": "/settings/knowledge",
+    "wiring": "/settings/phone-system#pbx", "pbx": "/settings/phone-system#pbx",
+    "receptionist": "/settings/receptionist#receptionist", "departments": "/settings/departments#departments",
+    "email": "/settings/email-summaries#notifications", "test_call": "/settings/setup#test-call",
+    "hours": "/settings/hours#hours", "knowledge": "/settings/knowledge",
 }
 
 
