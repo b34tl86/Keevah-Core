@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-06
+
+Admins can resend a call’s summary email from its page in Call logs.
+
 ### Added
 
 - **Resend summary email** on a call's page in Call logs. Admins and super admins send the call's summary to the
