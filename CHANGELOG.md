@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-11-06
+
+Admins can email a call to members of its organisation, choosing what to include.
+
 ### Added
 
 - **Email a call to a member.** A call's page in Call logs has an **Email to a member** button for admins and super
