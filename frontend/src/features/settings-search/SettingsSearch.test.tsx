@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { AppShell } from "@/components/layout/AppShell";
 import { SettingsLayout } from "@/features/settings/SettingsLayout";
-import { SettingsPage } from "@/features/settings/SettingsPage";
+import { formPageRoutes } from "@/features/settings/page-routes";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
@@ -32,7 +32,7 @@ const routes: RouteObject[] = [
       {
         path: "settings",
         element: <SettingsLayout />,
-        children: [{ path: "reception", element: <SettingsPage /> }],
+        children: formPageRoutes(),
       },
     ],
   },
@@ -46,20 +46,22 @@ const renderApp = (path: string, me: Me = makeMe("admin")) => {
 const searchBox = () => screen.findByRole("combobox", { name: "Search settings" });
 
 describe("the Settings menu's search box", () => {
-  it("opens the setting picked, with its field focused", async () => {
-    const { user, router } = renderApp("/settings/reception");
-    await screen.findByRole("heading", { level: 1, name: "Acme Corp" });
+  it("opens the setting picked on the page it is on, with its field focused", async () => {
+    const { user, router } = renderApp("/settings/receptionist");
+    await screen.findByRole("heading", { level: 1, name: "Voice and greeting" });
     await user.click(screen.getByRole("button", { name: "Search settings" }));
     await user.type(await searchBox(), "ring");
     await user.click(screen.getByRole("option", { name: /Ring a person for/ }));
 
+    expect(router.state.location.pathname).toBe("/settings/call-timing");
     expect(router.state.location.hash).toBe("#call-ring_seconds");
+    await screen.findByRole("heading", { level: 1, name: "Call timing" });
     await waitFor(() => expect(screen.getByLabelText("Ring a person for")).toHaveFocus());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("starts the search with a key typed on it", async () => {
-    const { user } = renderApp("/settings/reception");
+    const { user } = renderApp("/settings/receptionist");
     const box = await screen.findByRole("button", { name: "Search settings" });
     expect(box).toHaveAttribute("aria-keyshortcuts", "Control+K Meta+K");
     box.focus();

@@ -79,7 +79,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const addRow = () => append(staffRow(), { shouldFocus: true, focusName: `staff.${fields.length}.name` });
 
   return (
-    <SettingsSection id="staff" title="Staff" description="People callers can ask for by name.">
+    <SettingsSection id="staff" title="Staff directory" description="People callers can ask for by name.">
       <div className="space-y-4">
         {fields.length === 0 ? (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">

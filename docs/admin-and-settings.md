@@ -30,7 +30,7 @@ read-only where useful).
 | Area | Setting | Scope | Status |
 |---|---|---|---|
 | Organisation | Name, subdomain, active | Per organisation (super admin) | Working |
-| Organisation | Show server status on its dashboard: its staff see plain states (calls answered, their own AI and email problems), never addresses, ports, model names or other organisations | Per organisation (super admin, Settings → Reception settings → Organisation) | Added |
+| Organisation | Show server status on its dashboard: its staff see plain states (calls answered, their own AI and email problems), never addresses, ports, model names or other organisations | Per organisation (super admin, Settings → Phone system → Organisation) | Added |
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
 | AI receptionist | Departments: Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
@@ -45,7 +45,7 @@ read-only where useful).
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
 | Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
 | Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
-| Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Reception settings → Call handling) |
+| Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Call timing) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
 | My account | Own name, phone and email (email needs the password, plus a code to the new address when an email server is set up) | Per user | Added |
 | My account | Change own password; signed-in devices by name and address; sign out one or all others | Per user | Added |
@@ -76,11 +76,11 @@ read-only where useful).
 | Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
 | AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. On by default; the organisation can switch it off (its own compliance decision). | Per organisation | Added |
-| Notifications | Include the transcript in summary emails (off for every organisation) | Per organisation (Reception settings → Email notifications) | Added |
-| Phone system | Trunk name and route name on Keevah's Asterisk, unique across organisations | Per organisation (super admin; Reception settings → PBX connection) | Added |
+| Notifications | Include the transcript in summary emails (off for every organisation) | Per organisation (Settings → Email summaries) | Added |
+| Phone system | Trunk name and route name on Keevah's Asterisk, unique across organisations | Per organisation (super admin; Settings → Phone system) | Added |
 | Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour; admins ring extensions and UAE numbers only) | Per organisation (Settings → Organisation → Setup) | Added |
 | Users | Invite by email (link works once, 72 hours), resend, pending status; switching someone off cancels their link | Per organisation (when an email server and `PUBLIC_BASE_URL` are set) | Added |
-| Data | Clear history and Remove organisation (Danger zone), each with the name typed; Remove blanks the details of the organisation's earlier audit lines | Per organisation (super admin; Reception settings) | Added |
+| Data | Clear history and Remove organisation (Danger zone), each with the name typed; Remove blanks the details of the organisation's earlier audit lines | Per organisation (super admin; Settings → Data retention) | Added |
 | System | Backups: last run, size, next run, Back up now | Platform (super admin; System page) | Added |
 | System | Outage alerts: open incidents, the last 30 days, Send test alert | Platform (super admin; System page) | Added |
 | Backups | `BACKUP_DIR` (relative: from the Keevah folder), `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP` (14 archives, a count; older ones are deleted after each successful run), `BACKUP_TIME` (02:30) | Deployment | Deployment (never editable from the web) |
@@ -99,12 +99,20 @@ Navigation since the 2026-10-24 redesign:
 **Settings** is one area with its own menu:
 
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
-  checklist and test calls); Reception settings, one page with sections Organisation · PBX connection ·
-  AI receptionist · Call handling · Email notifications · Departments · Staff · Opening hours · Data retention,
-  and, for super admins, a Danger zone at its foot; Knowledge (documents, URL links, notes, Couldn't answer, Ask
-  Keevah); Contacts (admins and super admins: the numbers staff can dial out to); Users; and Usage (admins and super
-  admins).
-- **Platform** (super admins): Organisations, Email server, AI models, Usage & AI cost, Sign-in security.
+  checklist and test calls, with "2 of 6" beside it until the required steps are done).
+- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction), AI notice,
+  Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone) and Call
+  timing.
+- **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
+  Dialling out, and Dial-out contacts (admins and super admins: the numbers staff can dial out to).
+- **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
+  Usage (admins and super admins).
+- **Access:** Users, and Phone system (the organisation's name and subdomain, the PBX connection and its wiring).
+- **Platform** (super admins): Organisations, Email server, AI models, AI cost, Sign-in security.
+
+Each organisation page is short and has its own save bar; leaving it with unsaved changes asks first. A save sends
+the whole organisation, so a problem on another page stops it, and the message links to that page. Old links to
+`/settings/reception#…` open the page that has that setting.
 - **You:** My account.
 
 **Search settings** sits at the top of the Settings menu (above the page menu on phones), and **Ctrl+K** (**⌘K** on a
@@ -121,7 +129,7 @@ Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → 
 
 ### Departments and transfers
 
-Settings → Reception settings → Departments. Each department has a name, an extension and three choices:
+Settings → Departments. Each department has a name, an extension and three choices:
 
 | Field | Choices | Rule |
 |---|---|---|
@@ -130,7 +138,7 @@ Settings → Reception settings → Departments. Each department has a name, an 
 | Send notes | Always · Ask the colleague · Never | "Ask the colleague" is offered on Warm only. Always and Ask need a notes email (the API refuses with "Choose a notes email before sending notes."; Cold with Ask is refused with "A cold transfer can't ask the colleague."). Without an email the choice is Never and disabled. |
 
 - **Existing departments are Warm with no notes**, so nothing changes for notes until someone edits them.
-- **Who can edit:** admins (their organisation) and super admins. Viewers can't open Reception settings. Changes appear in the audit log with the before and after.
+- **Who can edit:** admins (their organisation) and super admins. Viewers can't open Settings. Changes appear in the audit log with the before and after.
 - **One try per department per call.** A department that didn't take the call, or didn't answer, isn't rung again in that call; the receptionist offers a message.
 - **What the caller hears on a warm transfer:** the receptionist says she's checking and a soft hold tone plays. If the colleague takes the call, the caller is put through. If not, the receptionist comes back and offers to take a message.
 - **What the colleague hears:** the receptionist waits for a person to speak, says who's calling and why, and asks whether they'll take the call (and, on "Ask the colleague", whether they want the notes by email). Only a yes puts the caller through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. About 8 seconds of silence after she asks counts as a no. The colleague's words aren't recorded.
@@ -140,7 +148,7 @@ Settings → Reception settings → Departments. Each department has a name, an 
 
 ### Staff
 
-Settings → Reception settings → Staff, under Departments. The people callers can ask for by name.
+Settings → Staff directory. The people callers can ask for by name.
 
 | Field | Rule |
 |---|---|
@@ -153,7 +161,7 @@ Settings → Reception settings → Staff, under Departments. The people callers
 - **Asking for someone:** during opening hours the receptionist knows who she can put through by name, with their departments. If more than one person matches the name a caller gives ("John", with two Johns), she asks which one, naming their departments. If the caller asks for someone who isn't listed, she says she can't find them and offers a department that fits, or a message. After hours nobody is offered by name.
 - **On a warm transfer** the receptionist asks the person by name whether they'll take the call.
 - **When the person can't take it**, the receptionist offers their department instead, or a message for them. The department is only offered, never rung unless the caller agrees. Each person is tried once per call, and their try doesn't use up their department's one try; once the department itself has been tried, only a message is offered.
-- **Renaming a department** in Reception settings moves its people with it. **Removing a department** asks first and says how many people are in it ("1 person in billing will have no department."); they're left with no department. An API save that renames or removes a department without sending the staff list also leaves its people with no department.
+- **Renaming a department** in Settings → Departments moves its people with it. **Removing a department** asks first and says how many people are in it ("1 person in billing will have no department."); they're left with no department. An API save that renames or removes a department without sending the staff list also leaves its people with no department.
 - **Who can edit:** the same people as departments: admins (their organisation) and super admins. The audit log says the staff list was edited ("Staff edited"), never who is on it.
 - **Call logs** name the person: "Put through to John Smith (Billing) · warm · accepted", or "Sam Lee no answer" for someone with no department.
 - **Notes emails** for a person go to their department's notes address, with the subject "Call notes: {caller} for John Smith". People with no department get no notes.
@@ -195,7 +203,7 @@ Settings → **Contacts** (admins and super admins). The outside numbers staff c
 | Departments: Transfer, Notes email, Send notes (audited) | any org | own org | |
 | Staff list (audited as edited, never the names) | any org | own org | |
 | Dialling out: the switch, outside-line prefix, staff dial-out PINs and Contacts (audited; PINs never shown) | any org | own org (Owners and Admins) | |
-| Reception settings, including call handling | any org | own org (not name/subdomain/active/server status switch) | |
+| Organisation settings (every page from Voice and greeting to Phone system) | any org | own org (not name/subdomain/active/server status switch) | |
 | Organisations: create, deactivate, show server status to their staff | ✓ | | |
 | Knowledge: add and remove documents, URL links and notes; edit a note; update a link; dismiss a question (audited); Ask Keevah (not audited) | any org | own org | |
 | Audit log | all events | own org's events only | |
@@ -411,7 +419,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
 3. ~~Times are UTC only~~. Done: organisation time zone everywhere. A per-user time zone and date format are still missing.
 4. ~~No two-step sign-in and no password reset by email~~. Done: authenticator-app two-step sign-in (optional, or required for admins), recovery codes, admin reset and a server command, and password reset by emailed code.
-5. ~~Call handling timings are hard-coded~~. Done: per organisation, in Settings → Reception settings → Call handling.
+5. ~~Call handling timings are hard-coded~~. Done: per organisation, in Settings → Call timing.
 6. ~~Other code constants~~. Password rules and session lengths are now runtime settings (Settings → Sign-in security), and the Gemini models too (Settings → AI models). Rate limits and the bcrypt cost remain code constants.
 7. **Fixed roles, not custom roles.** The three roles match how the app is used. Granular per-module permissions would add complexity without a current need, so revisit if more modules arrive.
 8. ~~Signed-in devices have no names~~. Done: each sign-in records its browser and address; sessions from before this change show "Unknown device".

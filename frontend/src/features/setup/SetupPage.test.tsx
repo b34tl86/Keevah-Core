@@ -14,7 +14,8 @@ const routes: RouteObject[] = [
     element: <SettingsLayout />,
     children: [
       { path: "setup", element: <SetupPage /> },
-      { path: "reception", element: <p>Reception page</p> },
+      { path: "receptionist", element: <p>Voice and greeting page</p> },
+      { path: "phone-system", element: <p>Phone system page</p> },
       { path: "knowledge", element: <p>Knowledge page</p> },
       { path: "organisations", element: <p>Organisations page</p> },
     ],
@@ -29,13 +30,13 @@ const item = (key: string, label: string, done: boolean, link: string, extra: Pa
 /** As the API builds it: six required steps, four done, then the two optional ones. */
 const CHECKLIST: Setup = {
   items: [
-    item("wiring", "Phone system wiring entered", true, "/settings/reception#pbx"),
-    item("pbx", "PBX connection tested", false, "/settings/reception#pbx", { detail: "The last connection test failed." }),
-    item("receptionist", "Receptionist named, with a voice", true, "/settings/reception#receptionist"),
-    item("departments", "At least one department added", true, "/settings/reception#departments"),
-    item("email", "Call summaries can be emailed", true, "/settings/reception#notifications"),
+    item("wiring", "Phone system wiring entered", true, "/settings/phone-system#pbx"),
+    item("pbx", "PBX connection tested", false, "/settings/phone-system#pbx", { detail: "The last connection test failed." }),
+    item("receptionist", "Receptionist named, with a voice", true, "/settings/receptionist#receptionist"),
+    item("departments", "At least one department added", true, "/settings/departments#departments"),
+    item("email", "Call summaries can be emailed", true, "/settings/email-summaries#notifications"),
     item("test_call", "Test call completed", false, "/settings/setup#test-call"),
-    item("hours", "Opening hours set", false, "/settings/reception#hours", { required: false }),
+    item("hours", "Opening hours set", false, "/settings/hours#hours", { required: false }),
     item("knowledge", "Knowledge added", true, "/settings/knowledge", { required: false }),
   ],
   required_done: 4,
@@ -147,7 +148,10 @@ describe("Setup: the checklist", () => {
       ["To do", "Opening hours set"],
       ["Done", "Knowledge added"],
     ]);
-    expect(screen.getByRole("link", { name: "Setup" })).toHaveAttribute("aria-current", "page");
+    // The menu says how far along it is, beside Setup.
+    const setup = within(screen.getByRole("navigation", { name: "Settings" })).getByRole("link", { name: /^Setup/ });
+    expect(setup).toHaveAttribute("aria-current", "page");
+    expect(setup).toHaveTextContent(/4 of 6 required steps done$/);
   });
 
   it("asks again when you come back, so a step just done elsewhere shows Done", async () => {
@@ -163,9 +167,9 @@ describe("Setup: the checklist", () => {
       within(await screen.findByRole("region", { name: "Required" })).getByRole("link", { name: "PBX connection tested" }).closest("li");
     expect(await pbx()).toHaveTextContent("To do");
 
-    // Test the PBX connection in Reception settings, and come straight back.
-    await act(() => router.navigate("/settings/reception#pbx"));
-    await screen.findByText("Reception page");
+    // Test the PBX connection on Phone system, and come straight back.
+    await act(() => router.navigate("/settings/phone-system#pbx"));
+    await screen.findByText("Phone system page");
     await act(() => router.navigate("/settings/setup"));
     await waitFor(async () => expect(await pbx()).toHaveTextContent("Done"));
     expect(asked.setup).toBe(2);
@@ -187,13 +191,13 @@ describe("Setup: the checklist", () => {
     const required = await screen.findByRole("region", { name: "Required" });
     const links = [...within(required).getAllByRole("link"), ...within(screen.getByRole("region", { name: "Optional" })).getAllByRole("link")];
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["Phone system wiring entered", "/settings/reception?tenant_id=9#pbx"],
-      ["PBX connection tested", "/settings/reception?tenant_id=9#pbx"],
-      ["Receptionist named, with a voice", "/settings/reception?tenant_id=9#receptionist"],
-      ["At least one department added", "/settings/reception?tenant_id=9#departments"],
-      ["Call summaries can be emailed", "/settings/reception?tenant_id=9#notifications"],
+      ["Phone system wiring entered", "/settings/phone-system?tenant_id=9#pbx"],
+      ["PBX connection tested", "/settings/phone-system?tenant_id=9#pbx"],
+      ["Receptionist named, with a voice", "/settings/receptionist?tenant_id=9#receptionist"],
+      ["At least one department added", "/settings/departments?tenant_id=9#departments"],
+      ["Call summaries can be emailed", "/settings/email-summaries?tenant_id=9#notifications"],
       ["Test call completed", "/settings/setup?tenant_id=9#test-call"],
-      ["Opening hours set", "/settings/reception?tenant_id=9#hours"],
+      ["Opening hours set", "/settings/hours?tenant_id=9#hours"],
       ["Knowledge added", "/settings/knowledge?tenant_id=9"],
     ]);
     // The test call link lands on the card on this page.
@@ -210,7 +214,7 @@ describe("Setup: the checklist", () => {
     const required = await screen.findByRole("region", { name: "Required" });
     expect(within(required).queryByRole("link", { name: "Phone system wiring entered" })).not.toBeInTheDocument();
     expect(within(required).getByText("The operator enters this for you.")).toBeInTheDocument();
-    expect(within(required).getByRole("link", { name: "PBX connection tested" })).toHaveAttribute("href", "/settings/reception#pbx");
+    expect(within(required).getByRole("link", { name: "PBX connection tested" })).toHaveAttribute("href", "/settings/phone-system#pbx");
     expect(within(required).getByRole("link", { name: "Test call completed" })).toHaveAttribute("href", "/settings/setup#test-call");
   });
 
@@ -313,8 +317,8 @@ describe("Setup: the test call", () => {
     await user.click(ringButton());
     await waitFor(() => expect(within(card()).getByRole("status")).toHaveTextContent("Ringing"));
 
-    await act(() => router.navigate("/settings/reception"));
-    await screen.findByText("Reception page");
+    await act(() => router.navigate("/settings/receptionist"));
+    await screen.findByText("Voice and greeting page");
     const polls = asked.polls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(asked.polls).toHaveLength(polls);

@@ -21,15 +21,15 @@ import {
 import { SettingsSection } from "./SettingsSection";
 import { VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
 
-export function ReceptionistSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
+export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValues> }) {
   const { register } = form;
   const { errors } = form.formState;
 
   return (
     <SettingsSection
       id="receptionist"
-      title="AI receptionist"
-      description="How the receptionist greets callers, and where it sends calls it can't place."
+      title="Voice and greeting"
+      description="Who the receptionist is, what it knows, and how it sounds."
     >
       <FieldGroup>
         <Field data-invalid={!!errors.ai_persona_prompt}>
@@ -76,8 +76,6 @@ export function ReceptionistSection({ form, tenant }: { form: UseFormReturn<Sett
           <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
         </Field>
 
-        <NoticeField form={form} tenant={tenant} />
-
         <Field data-invalid={!!errors.ai_voice}>
           <FieldLabel id="ai-voice-label">Receptionist voice</FieldLabel>
           <FieldDescription id="ai-voice-description">
@@ -88,25 +86,51 @@ export function ReceptionistSection({ form, tenant }: { form: UseFormReturn<Sett
         </Field>
 
         <NoiseReductionField form={form} />
-
-        <Field data-invalid={!!errors.ai_fallback_extension} className="max-w-xs">
-          <FieldLabel htmlFor="ai-fallback">Fallback extension</FieldLabel>
-          <Input
-            id="ai-fallback"
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="100"
-            className="font-mono"
-            aria-invalid={!!errors.ai_fallback_extension}
-            aria-describedby={describedBy("ai-fallback-description", errors.ai_fallback_extension && "ai-fallback-error")}
-            {...register("ai_fallback_extension")}
-          />
-          <FieldDescription id="ai-fallback-description">
-            Used when the AI is unavailable or a department has no extension.
-          </FieldDescription>
-          <FieldError id="ai-fallback-error">{errors.ai_fallback_extension?.message}</FieldError>
-        </Field>
       </FieldGroup>
+    </SettingsSection>
+  );
+}
+
+/** Where a call goes when the receptionist can't place it. With the departments, since it's about routing. */
+export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const { register } = form;
+  const { errors } = form.formState;
+  return (
+    <SettingsSection
+      id="fallback"
+      title="Fallback extension"
+      description="Where a call goes when no department can take it."
+    >
+      <Field data-invalid={!!errors.ai_fallback_extension} className="max-w-xs">
+        <FieldLabel htmlFor="ai-fallback">Fallback extension</FieldLabel>
+        <Input
+          id="ai-fallback"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="100"
+          className="font-mono"
+          aria-invalid={!!errors.ai_fallback_extension}
+          aria-describedby={describedBy("ai-fallback-description", errors.ai_fallback_extension && "ai-fallback-error")}
+          {...register("ai_fallback_extension")}
+        />
+        <FieldDescription id="ai-fallback-description">
+          Used when the AI is unavailable or a department has no extension.
+        </FieldDescription>
+        <FieldError id="ai-fallback-error">{errors.ai_fallback_extension?.message}</FieldError>
+      </Field>
+    </SettingsSection>
+  );
+}
+
+/** The words every call opens with. */
+export function NoticeSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
+  return (
+    <SettingsSection
+      id="notice"
+      title="AI notice"
+      description="Every call opens with this recorded notice, before the receptionist speaks."
+    >
+      <NoticeField form={form} tenant={tenant} />
     </SettingsSection>
   );
 }

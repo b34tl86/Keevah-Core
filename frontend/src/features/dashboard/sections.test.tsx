@@ -717,7 +717,7 @@ describe("ServerStatusPanel", () => {
     expect(screen.getByRole("link", { name: /System health/ })).toHaveAttribute("href", "/system");
     expect(screen.getByRole("link", { name: "Check email notifications" })).toHaveAttribute(
       "href",
-      "/settings/reception?tenant_id=8#notifications",
+      "/settings/email-summaries?tenant_id=8#notifications",
     );
   });
 });

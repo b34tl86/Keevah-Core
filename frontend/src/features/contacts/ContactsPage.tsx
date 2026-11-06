@@ -149,7 +149,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Contacts"
+        title="Dial-out contacts"
         description={`Outside numbers staff at ${organisation} can ask Keevah to dial by name. Every number staff dial is saved here with the name they gave.`}
         actions={
           <Button ref={addButton} onClick={(event) => openDialog(null, event.currentTarget)}>
@@ -159,8 +159,8 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
       />
       <p className="max-w-prose text-sm text-muted-foreground">
         Staff dial out only when it&apos;s turned on in{" "}
-        <Link to={isSuper ? `/settings/reception?tenant_id=${tenantId}#call-handling` : "/settings/reception#call-handling"}>
-          Reception settings
+        <Link to={isSuper ? `/settings/dial-out?tenant_id=${tenantId}` : "/settings/dial-out"}>
+          Dialling out
         </Link>
         , and only with their own PIN.
       </p>

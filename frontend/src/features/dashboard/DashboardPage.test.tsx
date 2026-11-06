@@ -477,7 +477,7 @@ describe("DashboardPage: one organisation", () => {
     withApi({ items: [] });
     renderRoutes(routes, { path: "/", me: makeMe("admin") });
     expect(await screen.findByText("No calls yet")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Check the PBX connection" })).toHaveAttribute("href", "/settings/reception");
+    expect(screen.getByRole("link", { name: "Check the PBX connection" })).toHaveAttribute("href", "/settings/phone-system#pbx");
     expect(screen.getByText("No calls in progress.")).toBeInTheDocument();
   });
 

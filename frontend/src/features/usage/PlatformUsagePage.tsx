@@ -1,4 +1,4 @@
-// Settings → Platform → Usage & AI cost (super admin): every organisation's calls and minutes for a chosen month,
+// Settings → Platform → AI cost (super admin): every organisation's calls and minutes for a chosen month,
 // with an estimate of what the AI cost from the rates set here, a CSV of the same table, and the rates form.
 // The estimate is never a bill; rates apply from the month they're saved and never rewrite earlier months.
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -47,7 +47,7 @@ export function PlatformUsagePage() {
   return (
     <div className="max-w-4xl space-y-6">
       <PageHeader
-        title="Usage & AI cost"
+        title="AI cost"
         description="Every organisation's calls and call minutes for a month, with an estimate of what the AI cost. The estimate comes from the rates below; it isn't a bill. Test calls aren't counted."
         actions={
           <Button variant="outline" asChild>

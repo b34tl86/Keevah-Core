@@ -92,7 +92,7 @@ describe("ContactsPage: the list", () => {
     mockContacts();
     await renderContacts();
 
-    expect(screen.getByRole("heading", { level: 1, name: "Contacts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Dial-out contacts" })).toBeInTheDocument();
     const ahmed = screen.getByRole("row", { name: /Ahmed at Emaar/ });
     expect(within(ahmed).getByText("050 123 4567")).toBeInTheDocument();
     expect(within(ahmed).getByText("by John Smith")).toBeInTheDocument();

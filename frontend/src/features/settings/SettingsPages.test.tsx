@@ -1,0 +1,111 @@
+// The organisation's settings as a page per job: the menu's groups, old links, Setup's progress, and a save stopped by
+// a setting on another page.
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { RouteObject } from "react-router";
+import { server } from "@/test/msw";
+import { makeMe, makeTenant, renderRoutes } from "@/test/render";
+import type { Setup, Tenant, TenantUpdate } from "@/types/api";
+import { formPageRoutes } from "./page-routes";
+import { SettingsLayout } from "./SettingsLayout";
+
+const routes: RouteObject[] = [
+  {
+    path: "/settings",
+    element: <SettingsLayout />,
+    children: [...formPageRoutes(), { path: "setup", element: <p>Setup page</p> }],
+  },
+];
+
+function mockApi({ tenant = makeTenant(), setup }: { tenant?: Tenant; setup?: Setup } = {}) {
+  const puts: TenantUpdate[] = [];
+  server.use(
+    http.get("/api/tenants", () => HttpResponse.json([tenant])),
+    http.get("/api/tenants/:id", () => HttpResponse.json(tenant)),
+    http.put("/api/tenants/:id", async ({ request }) => {
+      const body = (await request.json()) as TenantUpdate;
+      puts.push(body);
+      return HttpResponse.json({ ...tenant, ...body });
+    }),
+    http.get("/api/tenants/:id/ai-notice", () =>
+      HttpResponse.json({ enabled: true, text: "Hello.", is_default: true, audio_ready: true, problem: null }),
+    ),
+    http.get("/api/tenants/:id/setup", () =>
+      HttpResponse.json(setup ?? { items: [], required_done: 2, required_total: 6 }),
+    ),
+  );
+  return { puts };
+}
+
+describe("Settings: a page per job", () => {
+  it("groups the pages by what someone came to do", async () => {
+    mockApi();
+    renderRoutes(routes, { me: makeMe("super_admin"), path: "/settings/hours?tenant_id=7" });
+
+    const nav = await screen.findByRole("navigation", { name: "Settings" });
+    // The group labels: the paragraphs above each list of links.
+    const groups = [...nav.querySelectorAll(":scope > div > p:first-child")].map((el) => el.textContent);
+    expect(groups).toEqual(["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]);
+    expect(within(nav).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Departments" })).toHaveAttribute(
+      "href",
+      "/settings/departments?tenant_id=7",
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Opening hours" })).toBeInTheDocument();
+  });
+
+  it("shows Setup's progress until the required steps are done", async () => {
+    mockApi();
+    const { unmount } = renderRoutes(routes, { path: "/settings/hours" });
+    await screen.findByRole("heading", { level: 1, name: "Opening hours" });
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    const setupLink = within(nav).getByRole("link", { name: /^Setup/ });
+    await waitFor(() => expect(setupLink).toHaveTextContent("Setup2 of 6 required steps done"));
+    unmount();
+
+    mockApi({ setup: { items: [], required_done: 6, required_total: 6 } });
+    renderRoutes(routes, { path: "/settings/hours" });
+    const done = await screen.findByRole("navigation", { name: "Settings" });
+    await screen.findByRole("heading", { level: 1, name: "Opening hours" });
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the checklist has answered
+    expect(within(done).getByRole("link", { name: /^Setup/ })).toHaveTextContent(/^Setup$/);
+  });
+
+  it("opens an old Reception settings link on the page that has the setting now", async () => {
+    mockApi();
+    const { router } = renderRoutes(routes, { path: "/settings/reception#call-ring_seconds" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Call timing" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/call-timing");
+    expect(router.state.location.hash).toBe("#call-ring_seconds");
+  });
+
+  it("opens Voice and greeting for an old link that names no setting, keeping the organisation", async () => {
+    mockApi();
+    const { router } = renderRoutes(routes, { me: makeMe("super_admin"), path: "/settings/reception?tenant_id=7" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Voice and greeting" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/receptionist");
+    expect(router.state.location.search).toBe("?tenant_id=7");
+  });
+
+  it("says which page needs fixing when a setting there stops the save", async () => {
+    // Saved before the rule: a fallback extension that isn't digits, which the Departments page shows.
+    const { puts } = mockApi({ tenant: makeTenant({ ai_fallback_extension: "front desk" }) });
+    const { user } = renderRoutes(routes, { path: "/settings/call-timing" });
+
+    const ring = await screen.findByLabelText("Ring a person for");
+    await user.clear(ring);
+    await user.type(ring, "30");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your changes weren't saved");
+    expect(alert).toHaveTextContent("A setting on another page needs fixing first: Departments.");
+    expect(within(alert).getByRole("link", { name: "Departments" })).toHaveAttribute("href", "/settings/departments");
+    expect(puts).toEqual([]);
+
+    // It's fixed there; the edit here is still waiting.
+    await waitFor(() => expect(screen.getByLabelText("Ring a person for")).toHaveValue("30"));
+  });
+});

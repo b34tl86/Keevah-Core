@@ -1,9 +1,11 @@
 import { useWatch, type UseFormReturn } from "react-hook-form";
+import { Link } from "react-router";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { describedBy, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
+import { useSettingsHref } from "./use-settings-href";
 
 type TimingField = "ring_seconds" | "max_call_minutes" | "silence_prompt_seconds" | "silence_hangup_seconds";
 
@@ -40,7 +42,7 @@ export function CallHandlingSection({ form }: { form: UseFormReturn<SettingsValu
   return (
     <SettingsSection
       id="call-handling"
-      title="Call handling"
+      title="Call timing"
       description="How long things take on a call. Changes apply from the next call."
     >
       <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
@@ -67,21 +69,33 @@ export function CallHandlingSection({ form }: { form: UseFormReturn<SettingsValu
           );
         })}
       </div>
-      <DialOutFields form={form} />
     </SettingsSection>
   );
 }
 
 /**
  * Staff calling from their own extension can ask the receptionist to ring an outside number, once they key in their
- * PIN (set under Staff). Off by default: it lets calls go out at the organisation's cost.
+ * PIN (set in the Staff directory). Off by default: it lets calls go out at the organisation's cost.
  */
-function DialOutFields({ form }: { form: UseFormReturn<SettingsValues> }) {
+export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }) {
   const on = useWatch({ control: form.control, name: "dial_out_enabled" }) ?? false;
   const error = form.formState.errors.outside_line_prefix?.message;
   const prefixId = "call-outside_line_prefix";
+  const staff = useSettingsHref("/settings/staff");
+  const contacts = useSettingsHref("/settings/contacts");
   return (
-    <div className="mt-6 grid gap-6 border-t pt-6">
+    <SettingsSection
+      id="dial-out"
+      title="Dialling out"
+      description={
+        <>
+          Calls go out at the organisation&apos;s cost, so this is off until you turn it on. Each person needs a PIN,
+          set in the <Link to={staff}>Staff directory</Link>. Numbers they dial are saved to{" "}
+          <Link to={contacts}>Dial-out contacts</Link>.
+        </>
+      }
+    >
+    <div className="grid gap-6">
       <Field orientation="horizontal" className="items-start gap-3">
         <Checkbox
           id="dial-out-enabled"
@@ -96,7 +110,7 @@ function DialOutFields({ form }: { form: UseFormReturn<SettingsValues> }) {
           </FieldLabel>
           <FieldDescription id="dial-out-enabled-description">
             Someone on the staff list, calling from their own extension, can ask for a UAE mobile or landline and is put
-            through after keying in their dial-out PIN. Set PINs under Staff. Numbers they dial are saved to Contacts.
+            through after keying in their dial-out PIN.
           </FieldDescription>
         </div>
       </Field>
@@ -121,5 +135,6 @@ function DialOutFields({ form }: { form: UseFormReturn<SettingsValues> }) {
         </Field>
       )}
     </div>
+    </SettingsSection>
   );
 }
