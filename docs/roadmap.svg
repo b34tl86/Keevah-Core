@@ -49,6 +49,9 @@
 <circle cx="262.3" cy="364" r="2.5" fill="#f2b705"/>
 <text x="272.3" y="368" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">Call timing in</text>
 <text x="272.3" y="386" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">Settings</text>
+<circle cx="262.3" cy="412" r="2.5" fill="#f2b705"/>
+<text x="272.3" y="416" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">Backup schedule in</text>
+<text x="272.3" y="434" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">Settings</text>
 <circle cx="538.8" cy="176" r="9" fill="#ffffff" stroke="#858b84" stroke-width="2.5"/>
 <text x="538.8" y="154" text-anchor="middle" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="0.8" fill="#565d66">Q1 2027</text>
 <rect x="444.7" y="204" width="188.3" height="400" rx="8" fill="#ffffff" stroke="#dcdfd8"/>
@@ -66,6 +69,9 @@
 <circle cx="464.7" cy="412" r="2.5" fill="#f2b705"/>
 <text x="474.7" y="416" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">PostgreSQL and</text>
 <text x="474.7" y="434" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">monitoring</text>
+<circle cx="464.7" cy="460" r="2.5" fill="#f2b705"/>
+<text x="474.7" y="464" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">Restore from the</text>
+<text x="474.7" y="482" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#16191d">dashboard</text>
 <circle cx="741.2" cy="176" r="9" fill="#ffffff" stroke="#858b84" stroke-width="2.5"/>
 <text x="741.2" y="154" text-anchor="middle" font-family="'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="0.8" fill="#565d66">Q2 2027</text>
 <rect x="647.0" y="204" width="188.3" height="400" rx="8" fill="#ffffff" stroke="#dcdfd8"/>
