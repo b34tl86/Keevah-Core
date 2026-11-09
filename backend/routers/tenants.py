@@ -12,14 +12,17 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.dependencies import ADMIN_ROLES, SUPER_ADMIN_ONLY, get_db, require_role
+from backend.dependencies import get_db, org_scope, platform_operator
 from backend.middleware.rate_limit import limiter
-from backend.models import Tenant, User, UserRole
+from backend.models import MemberRole, Tenant, User
+from backend.permissions import TENANT_FIELD_CAPS, Cap
+from backend.schemas.member import MemberInvite
 from backend.schemas.tenant import (
-    SUPER_ADMIN_TENANT_FIELDS,
+
     AiNoticeOut,
     AiNoticePreview,
     ConfirmName,
+    DepartmentOptions,
     HistoryCleared,
     PbxTestRequest,
     TenantCreate,
@@ -40,6 +43,7 @@ from backend.services import (
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
+from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
 
 PBX_TEST_LIMIT = "10/minute"
@@ -57,20 +61,88 @@ LONG_TEXT_FIELDS = ("ai_persona_prompt", "staff_directory")  # staff_directory: 
 WIRING_FIELDS = {"asterisk_trunk": "trunk", "asterisk_context": "route"}
 
 
-def _audit(db: Session, action: str, user: User, tenant: Tenant, request: Request, *, outcome: str = "success",
-           details: dict | None = None) -> None:
-    audit_service.record(db, action, actor=user, request=request, tenant_id=tenant.id, outcome=outcome,
-                         target_type="tenant", target_id=tenant.id, details=details)
+OPERATOR_ONLY_FIELDS = "Only a super-admin can change name, subdomain, status, server status or phone wiring"
+
+
+def _audit(db: Session, action: str, who: OrgScope | User, tenant: Tenant, request: Request, *,
+           outcome: str = "success", details: dict | None = None) -> None:
+    """A line in the organisation's log. `who` is the scope of an organisation route, or the operator on a
+    platform route."""
+    actor, role = (who.user, who.actor_role) if isinstance(who, OrgScope) else (who, "super_admin")
+    audit_service.record(db, action, tenant_id=tenant.id, actor=actor, actor_role=role, request=request,
+                         outcome=outcome, target_type="tenant", target_id=tenant.id, details=details)
 
 router = APIRouter(prefix="/api/tenants", tags=["tenants"])
 
 
-def get_tenant_in_scope(db: Session, user: User, tenant_id: int) -> Tenant:
+def _platform_tenant(db: Session, tenant_id: int) -> Tenant:
     tenant = db.get(Tenant, tenant_id)
-    # 404 (not 403) for other tenants so IDs can't be probed.
-    if tenant is None or (user.role != UserRole.super_admin and tenant.id != user.tenant_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tenant not found")
+    if tenant is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, ORG_NOT_FOUND)
     return tenant
+
+
+def _text(value: object) -> object:
+    """Text compared as saved: trimmed, and blank the same as none."""
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+def _hours(value: dict | None) -> dict:
+    """Opening hours in one spelling: days in any order, each day's periods sorted, a closed day the same as one
+    left out, and none the same as no days."""
+    return {day: sorted(list(p) for p in periods) for day, periods in (value or {}).items() if periods}
+
+
+def _options(value: dict | None) -> dict:
+    """Department options with their defaults filled in, as the schema fills them for what's sent."""
+    out = {}
+    for name, option in (value or {}).items():
+        try:
+            out[name] = DepartmentOptions.model_validate(dict(option)).model_dump()
+        except ValueError:
+            out[name] = dict(option)  # stored before a rule tightened: compared as it is
+    return out
+
+
+def _people(value: list | None) -> list:
+    return [{k: _text(v) for k, v in dict(person).items()} for person in value or []]
+
+
+_NORMALISE = {"opening_hours": _hours, "department_options": _options, "staff_directory": _people,
+              "ai_notice_template": ai_notice.normalise}
+
+
+def changed_fields(tenant: Tenant, changes: dict) -> set[str]:
+    """The fields this request would actually change. The form sends every field, and some come back spelt
+    differently from how they were saved (blank or null, untrimmed text, opening-hours days in another order,
+    department options without their defaults): those aren't changes, so they need no capability. A password
+    counts whenever one is given."""
+    changed = set()
+    for field, value in changes.items():
+        if field in CREDENTIAL_FIELDS:
+            if value:
+                changed.add(field)
+            continue
+        normalise = _NORMALISE.get(field, _text)
+        if normalise(value) != normalise(getattr(tenant, field, None)):
+            changed.add(field)
+    return changed
+
+
+def _check_fields(scope: OrgScope, tenant: Tenant, changes: dict) -> None:
+    """Each changed field needs its capability (TENANT_FIELD_CAPS). Operators-only fields say so; a field missing
+    from the map is refused (fail closed)."""
+    for field in sorted(changed_fields(tenant, changes)):
+        if field not in TENANT_FIELD_CAPS:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permissions")
+        cap = TENANT_FIELD_CAPS[field]
+        if cap is None:
+            if not scope.is_operator:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, OPERATOR_ONLY_FIELDS)
+        else:
+            scope.require(cap)
 
 
 def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> TenantOut:
@@ -83,7 +155,7 @@ def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> Te
 
 
 @router.get("", response_model=list[TenantOut])
-def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def list_tenants(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     owned = memberships.tenants_with_an_active_owner(db)
     return [tenant_out(db, t, owned) for t in db.scalars(select(Tenant).order_by(Tenant.name))]
 
@@ -91,17 +163,28 @@ def list_tenants(db: Session = Depends(get_db), _user: User = Depends(require_ro
 @router.post("", response_model=TenantOut, status_code=status.HTTP_201_CREATED)
 def create_tenant(
     body: TenantCreate, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
-    tenant = Tenant(**body.model_dump(exclude={"ami_password"}), ami_password_enc=encrypt_value(body.ami_password),
+    """A new organisation, with its first Owner invited (or added) when `owner` is given: one transaction, so an
+    owner that can't be added leaves no organisation behind."""
+    tenant = Tenant(**body.model_dump(exclude={"ami_password", "owner"}),
+                    ami_password_enc=encrypt_value(body.ami_password),
                     id=org_erasure.next_tenant_id(db))  # never a removed organisation's id
     db.add(tenant)
     try:
-        db.commit()
+        db.flush()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
     _audit(db, "tenant.created", user, tenant, request, details={"name": tenant.name, "subdomain": tenant.subdomain})
+    if body.owner is not None:
+        first = MemberInvite(email=body.owner.email, full_name=body.owner.full_name, role=MemberRole.owner,
+                             invite=body.owner.invite, password=body.owner.password)
+        try:
+            memberships.add_member(db, resolve_scope(db, user, tenant.id), background, first, request)  # commits
+        except HTTPException:
+            db.rollback()
+            raise
     db.commit()
     db.refresh(tenant)
     _record_notice(db, tenant, background)
@@ -109,8 +192,8 @@ def create_tenant(
 
 
 @router.get("/{tenant_id}", response_model=TenantOut)
-def get_tenant(tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES))):
-    return tenant_out(db, get_tenant_in_scope(db, user, tenant_id))
+def get_tenant(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_VIEW))):
+    return tenant_out(db, scope.tenant)
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
@@ -139,16 +222,18 @@ def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
 
 @router.put("/{tenant_id}", response_model=TenantOut)
 def update_tenant(
-    tenant_id: int, body: TenantUpdate, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+    body: TenantUpdate, request: Request, background: BackgroundTasks,
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_VIEW)),
 ):
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    """Saves what changed. Each changed field needs its capability (a Manager may save the whole form with only
+    departments or hours changed); values sent as they already are change nothing and need none."""
+    tenant = scope.tenant
     changes = body.model_dump(exclude_unset=True)
     if "ai_notice_template" in changes:
         changes["ai_notice_template"] = ai_notice.normalise(changes["ai_notice_template"])  # empty: the default
-    if user.role != UserRole.super_admin and SUPER_ADMIN_TENANT_FIELDS & changes.keys():
-        raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Only a super-admin can change name, subdomain, status, server status or phone wiring")
+    _check_fields(scope, tenant, changes)
+    changed_now = changed_fields(tenant, changes)
+    changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
     if changes.get("department_options") is not None:
@@ -202,7 +287,7 @@ def update_tenant(
     # Someone renamed or removed takes their dial-out PIN with them: a PIN belongs to a person, not a name.
     if "staff_directory" in changes:
         for name in staff_pins.prune(db, tenant):
-            _audit(db, "staff.pin_removed", user, tenant, request, details={"person": name, "why": "left the staff list"})
+            _audit(db, "staff.pin_removed", scope, tenant, request, details={"person": name, "why": "left the staff list"})
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below
@@ -217,15 +302,15 @@ def update_tenant(
     if credentials_updated:
         details["credentials_updated"] = credentials_updated
     if transcript_changed:
-        _audit(db, "tenant.email_transcript_changed", user, tenant, request,
+        _audit(db, "tenant.email_transcript_changed", scope, tenant, request,
                details={"include": tenant.email_include_transcript})
     if wiring:
-        _audit(db, "tenant.wiring_changed", user, tenant, request, details={"changes": wiring})
+        _audit(db, "tenant.wiring_changed", scope, tenant, request, details={"changes": wiring})
     if notice_changed:
-        _audit(db, "tenant.ai_notice_changed", user, tenant, request,
+        _audit(db, "tenant.ai_notice_changed", scope, tenant, request,
                details={"before": notice_before, "after": tenant.ai_notice_template})
     if details:
-        _audit(db, "tenant.updated", user, tenant, request, details=details)
+        _audit(db, "tenant.updated", scope, tenant, request, details=details)
     try:
         db.commit()
     except IntegrityError:
@@ -239,31 +324,28 @@ def update_tenant(
 
 
 @router.get("/{tenant_id}/ai-notice", response_model=AiNoticeOut)
-def get_ai_notice(tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES))):
+def get_ai_notice(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_VIEW))):
     """Whether the notice is on, what callers hear first, whether it is the default wording, and whether its
     recording is ready."""
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = scope.tenant
     notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
     return AiNoticeOut(enabled=tenant.ai_notice_enabled, text=notice.text,
                        is_default=ai_notice.normalise(tenant.ai_notice_template) is None,
                        audio_ready=ai_notice.audio_ready(notice.key), problem=ai_notice.problem(tenant))
 
 
-def _per_person(request: Request, user: User = Depends(require_role(ADMIN_ROLES))) -> User:
-    request.state.user_id = user.id  # the preview's rate limit is per person, not per address
-    return user
 
 
 @router.post("/{tenant_id}/ai-notice/preview")
 @limiter.limit(NOTICE_PREVIEW_LIMIT, key_func=lambda request: f"user:{getattr(request.state, 'user_id', 'anonymous')}")
 async def preview_ai_notice(
-    tenant_id: int, request: Request, body: AiNoticePreview | None = None,
-    db: Session = Depends(get_db), user: User = Depends(_per_person),
+    request: Request, body: AiNoticePreview | None = None,
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_AI_NOTICE)),
 ):
     """The notice spoken as callers would hear it with this wording (null or "": the default). Nothing is saved;
     the wording is checked first, with the same plain messages as saving it. Only the saved wording's or the
     default's recording is kept for calls; a draft is spoken for this request alone."""
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = scope.tenant
     template = ai_notice.normalise(body.template if body else None)
     if template is not None and (problem := ai_notice.validate(template, tenant)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
@@ -282,19 +364,19 @@ async def preview_ai_notice(
 
 @router.get("/{tenant_id}/setup", response_model=setup_checklist.Setup)
 def get_setup(
-    tenant_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETUP_RUN)),
 ):
-    return setup_checklist.build(db, get_tenant_in_scope(db, user, tenant_id))
+    return setup_checklist.build(db, scope.tenant)
 
 
 @router.post("/{tenant_id}/test-pbx")
 @limiter.limit(PBX_TEST_LIMIT)
 async def test_pbx_connection(
-    tenant_id: int, request: Request,
+    request: Request,
     body: PbxTestRequest | None = None,
-    db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_RECEPTION)),
 ):
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = scope.tenant
 
     host = body.pbx_host.strip() if (body and body.pbx_host and body.pbx_host.strip()) else tenant.pbx_host
     port = body.pbx_port if (body and body.pbx_port is not None) else tenant.pbx_port
@@ -310,7 +392,7 @@ async def test_pbx_connection(
 
     ok, detail = await check_ami(host, port, username, secret)
     _audit(
-        db, "tenant.pbx_tested", user, tenant, request, outcome="success" if ok else "failure",
+        db, "tenant.pbx_tested", scope, tenant, request, outcome="success" if ok else "failure",
         details={"detail": detail},
     )
     db.commit()
@@ -320,13 +402,13 @@ async def test_pbx_connection(
 @router.post("/{tenant_id}/test-smtp")
 @limiter.limit(PBX_TEST_LIMIT)
 async def test_smtp_endpoint(
-    tenant_id: int, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+    request: Request,
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_RECEPTION)),
 ):
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = scope.tenant
     from backend.services.email_service import test_smtp_connection
     ok, detail = await test_smtp_connection(tenant, db)
-    _audit(db, "tenant.smtp_tested", user, tenant, request, outcome="success" if ok else "failure",
+    _audit(db, "tenant.smtp_tested", scope, tenant, request, outcome="success" if ok else "failure",
            details={"detail": detail})
     db.commit()
     return {"ok": ok, "detail": detail}
@@ -335,9 +417,9 @@ async def test_smtp_endpoint(
 @router.delete("/{tenant_id}", status_code=status.HTTP_204_NO_CONTENT)
 def deactivate_tenant(
     tenant_id: int, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = _platform_tenant(db, tenant_id)
     if tenant.is_active:
         tenant.is_active = False
         _audit(db, "tenant.deactivated", user, tenant, request)
@@ -356,11 +438,11 @@ def _confirmed(body: ConfirmName, tenant: Tenant) -> None:
 @limiter.limit(ERASE_LIMIT)
 def clear_history(
     tenant_id: int, body: ConfirmName, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """Erase the organisation's calls, transcripts, messages, Couldn't answer questions, usage and test calls, for
     good. Its settings, users, knowledge and incidents stay. On or off."""
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = _platform_tenant(db, tenant_id)
     _confirmed(body, tenant)
     return HistoryCleared(erased=org_erasure.clear_history(db, tenant, user, request=request))
 
@@ -369,11 +451,11 @@ def clear_history(
 @limiter.limit(ERASE_LIMIT)
 def remove_tenant(
     tenant_id: int, body: ConfirmName, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """Erase the organisation and everything about it, for good; only once it is switched off. (DELETE on the
     organisation still means "switch off".)"""
-    tenant = get_tenant_in_scope(db, user, tenant_id)
+    tenant = _platform_tenant(db, tenant_id)
     if tenant.is_active:
         raise HTTPException(status.HTTP_409_CONFLICT, STILL_ON)
     _confirmed(body, tenant)

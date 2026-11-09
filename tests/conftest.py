@@ -413,6 +413,50 @@ def outsider_client(app, outsider):
     return authenticate(TestClient(app), outsider)
 
 
+@pytest.fixture
+def clients(super_admin_client, owner_client, admin_client, manager_client, staff_client) -> dict:
+    """The clients of `tenant`'s people by role, and an operator's."""
+    return {"super_admin": super_admin_client, "owner": owner_client, "admin": admin_client,
+            "manager": manager_client, "staff": staff_client}
+
+
+@pytest.fixture
+def other_admin(db, tenant):
+    """A second Admin of `tenant`."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "other.admin@test.com", MemberRole.admin)
+
+
+@pytest.fixture
+def shared_staff(db, tenant, bluebay):
+    """Staff of `tenant` and of Bluebay: an account that belongs to more than one organisation."""
+    from backend.models import MemberRole
+
+    person = make_member(db, tenant, "shared@test.com", MemberRole.staff)
+    add_membership(db, person, bluebay, MemberRole.staff)
+    return person
+
+
+@pytest.fixture
+def pending(db, tenant):
+    """Staff of `tenant`, invited and not yet joined: a new account, still without a password."""
+    from backend.models import MemberRole
+
+    person = make_member(db, tenant, "pending@test.com", MemberRole.staff, accepted=False)
+    person.needs_password = True
+    db.commit()
+    return person
+
+
+@pytest.fixture
+def switched_off(db, tenant):
+    """Staff of `tenant` whose membership is switched off."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "off@test.com", MemberRole.staff, is_active=False)
+
+
 # ------------------------------------------------------------------ account security helpers
 
 def enrol_two_step(db, user) -> str:
@@ -458,6 +502,18 @@ def no_mail_server(monkeypatch):
     from backend.config import settings
 
     monkeypatch.setattr(settings, "smtp_host", None)
+
+
+PUBLIC_BASE = "https://app.keevah.test"
+
+
+@pytest.fixture
+def invites_on(mail_server, monkeypatch):
+    """An email server and a public address: invites are available. Returns the outbox."""
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "public_base_url", PUBLIC_BASE)
+    return mail_server
 
 
 def code_in(mail: dict) -> str:

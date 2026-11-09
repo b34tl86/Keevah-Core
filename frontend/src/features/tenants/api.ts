@@ -84,7 +84,7 @@ export const tenantApi = {
  */
 export function useTenantNames(): Map<number, string> {
   const { user } = useAuth();
-  const isSuper = user?.role === "super_admin";
+  const isSuper = Boolean(user?.is_super_admin);
   const { data } = useQuery({ ...tenantsQuery(), enabled: isSuper, staleTime: 5 * 60_000 });
   return new Map((data ?? []).map((t) => [t.id, t.name]));
 }

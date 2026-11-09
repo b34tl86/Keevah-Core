@@ -1,29 +1,42 @@
-"""Memberships: the last-Owner guard, and keeping the old one-organisation accounts in step with their membership.
+"""Memberships: people in organisations. The last-Owner guard, invites, and the members API's rules.
 
 Every organisation keeps at least one active Owner. No change takes it from one to none (owner_guard). An
 organisation that never had one (new, or one the migration found no Owner for) may stay without.
 
-Until the members API arrives, people are still added and changed through the old /api/users routes, invites and
-password resets, which write the account (role, invite). Each of those writes also writes the person's one
-membership, in the same transaction (mirror_legacy_user), because the membership is what sign-in and access read.
-Switching someone on or off is the membership's alone: the old routes write it there and never on the account, so
-whatever switched them off, the Members page can switch them on again.
+The invite is the pending membership: it carries the role and switches chosen when it was sent, and its link names
+the organisation, so a person can hold one live link per organisation. What a role may do is permissions.py's; who may
+give or change which role is the grant table there (can_grant, can_manage), and these functions apply it.
 """
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.models import MemberRole, Membership, Tenant, User, UserRole
+from backend.permissions import (
+    DEFAULT_ACCESS,
+    Access,
+    Cap,
+    can_grant,
+    can_manage,
+    normalise_access,
+)
+from backend.schemas.member import MemberInvite, MemberOut, MemberUpdate
+from backend.services import audit_service, session_service, verification_codes
+from backend.services.auth_service import hash_password
+from backend.services.errors import field_error
+from backend.services.security_policy import require_strong_password
+from backend.services.verification_codes import INVITE, CodeError, Cooldown
+
+if TYPE_CHECKING:
+    from backend.services.scope import OrgScope
 
 LAST_OWNER = "Every organisation needs an owner. Make someone else an owner first."
 
-# Owners and Admins always have every switch on; Staff start with transcripts and without export.
-_FULL_ACCESS = {"can_read_transcripts": True, "can_export": True, "departments": None}
-_STAFF_ACCESS = {"can_read_transcripts": True, "can_export": False, "departments": None}
 
 
 def active_owner_count(db: Session, tenant_id: int) -> int:
@@ -57,75 +70,6 @@ def owner_guard(db: Session, tenant_id: int) -> Iterator[None]:
         raise HTTPException(status.HTTP_409_CONFLICT, LAST_OWNER)
 
 
-def legacy_member_role(db: Session, tenant_id: int, role: UserRole) -> MemberRole:
-    """The membership role an old-style role maps to: a viewer is Staff; an admin is Admin, or the Owner where the
-    organisation has no active Owner."""
-    if role == UserRole.viewer:
-        return MemberRole.staff
-    if role == UserRole.admin:
-        return MemberRole.owner if active_owner_count(db, tenant_id) == 0 else MemberRole.admin
-    raise ValueError(f"{role.value} has no membership role")
-
-
-def legacy_membership(user: User) -> Membership | None:
-    """The membership in the organisation an old-style account names (user.tenant_id); None for operators. Through
-    the relationship, which holds one made earlier in this transaction and not yet flushed. For Tasks 2 to 6b only."""
-    if user.tenant_id is None:
-        return None
-    return next((m for m in user.memberships if m.tenant_id == user.tenant_id), None)
-
-
-def mirror_legacy_user(db: Session, user: User) -> Membership | None:
-    """Copy an old-style account (role admin or viewer, one organisation in user.tenant_id) onto its membership there,
-    creating the membership if it's missing. Call it after the account's change, before the commit (inside
-    owner_guard where the change could remove an Owner). Returns None, writing nothing, for operators and for
-    member accounts, whose memberships aren't described by the account. For Tasks 2 to 6b only.
-
-    - role: a viewer is Staff, with transcripts on, export off and every department. An admin keeps an existing
-      Owner membership, or else takes legacy_member_role (so an admin made or edited where the organisation has no
-      active Owner becomes its Owner). Owners and Admins always have every switch on.
-    - is_active: never copied. A membership made here starts as the account is; after that, on or off is the
-      membership's own, written by whoever switches it.
-    - the invite: invite_sent_at and invite_failed copied; accepted once the account is no longer invited.
-    """
-    if user.role not in (UserRole.admin, UserRole.viewer) or user.tenant_id is None:
-        return None
-    # Never a flush here: the caller decides when its change meets the database (and handles what that raises).
-    membership = legacy_membership(user)
-    if user.role == UserRole.viewer:
-        role, access = MemberRole.staff, _STAFF_ACCESS
-    elif membership is not None and membership.role == MemberRole.owner:
-        role, access = MemberRole.owner, _FULL_ACCESS
-    else:
-        role, access = legacy_member_role(db, user.tenant_id, UserRole.admin), _FULL_ACCESS
-    changes = {"role": role, **access, "invite_sent_at": user.invite_sent_at, "invite_failed": user.invite_failed}
-    if user.invite_status is None and (membership is None or membership.accepted_at is None):
-        changes["accepted_at"] = utcnow()
-    if membership is None:
-        membership = Membership(tenant_id=user.tenant_id, is_active=user.is_active, **changes)
-        user.memberships.append(membership)
-        return membership
-    changed = {field: value for field, value in changes.items() if getattr(membership, field) != value}
-    for field, value in changed.items():
-        setattr(membership, field, value)
-    if changed:
-        membership.updated_at = utcnow()
-    return membership
-
-
-@contextmanager
-def legacy_write(db: Session, user: User) -> Iterator[None]:
-    """Change an old-style account inside the block: the change and its mirror onto the membership run under the
-    last-Owner guard of the account's organisation, ready for the caller's commit. Enter it before writing anything.
-    An operator has no organisation, so nothing is guarded or mirrored. For Tasks 2 to 6b only."""
-    if user.tenant_id is None:
-        yield
-        return
-    with owner_guard(db, user.tenant_id):
-        yield
-        mirror_legacy_user(db, user)
-
-
 def pending_memberships(db: Session, user: User) -> list[Membership]:
     """Invites not yet accepted that could still be: the membership, its organisation and the account are all on.
     Operators have none."""
@@ -145,3 +89,317 @@ def pending_membership(db: Session, user: User, target: str | None) -> Membershi
         return None
     tenant_id = int(target)
     return next((m for m in pending_memberships(db, user) if m.tenant_id == tenant_id), None)
+
+
+# ------------------------------------------------------------------ invites
+
+PASSWORD_NOT_NEEDED = "You already have a password. Leave this blank to join."
+
+
+def withdraw_invites(db: Session, user: User) -> None:
+    """Every invite link the person holds stops working, and their pending memberships show the invite as failed,
+    ready to be sent again: their address changed (the links went to the old one), or their login was switched off
+    (switched on again within the links' 72 hours, an old one mustn't come back). The caller commits."""
+    verification_codes.discard(db, user, INVITE)
+    now = utcnow()
+    for m in db.scalars(select(Membership).where(Membership.user_id == user.id, Membership.accepted_at.is_(None))):
+        if m.invite_sent_at is not None or m.invite_failed:
+            m.invite_failed, m.updated_at = True, now
+
+
+def accept_invite(db: Session, token: str, password: str | None, request: Request) -> Membership | None:
+    """Join the organisation an invite link names (design: Invites, Accept). Never reads the request's session: an
+    invite opened where someone else is signed in joins the invited account only.
+
+    - A dead link, a membership that isn't waiting, or an account, membership or organisation that's off: 400.
+    - A new account (needs_password) needs a strong password: 422 on `password`. It is set, needs_password is
+      cleared and every session revoked, as a password reset does.
+    - An account that already has a password must leave it out: 422 PASSWORD_NOT_NEEDED, and the link stays live.
+    - The link is spent first, in one statement, so of two accepts at the same moment one wins. Then the membership
+      is accepted, its invite fields cleared, and user.invite_accepted audited in its organisation.
+
+    Returns the membership; None for an operator's link from before memberships (it names no organisation)."""
+    from backend.routers.invites import LINK_DEAD
+
+    try:
+        user, row = verification_codes.verify_link(db, token, INVITE)
+    except CodeError:
+        db.commit()  # an expired link's row is deleted for good
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD) from None
+    operator = user.is_super_admin and row.target is None
+    membership = None if operator else pending_membership(db, user, row.target)
+    if (membership is None and not operator) or not user.is_active:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
+    hashed = None
+    if user.needs_password or operator:
+        if not password:
+            raise field_error("password", "Choose a password to join.", status.HTTP_422_UNPROCESSABLE_CONTENT)
+        require_strong_password(db, password, "password")
+        hashed = hash_password(password)  # slow: done before the spend, which takes the database's write lock
+    elif password is not None:
+        raise field_error("password", PASSWORD_NOT_NEEDED, status.HTTP_422_UNPROCESSABLE_CONTENT)
+    # Spent first, in one statement: of two requests that found the link live at the same moment, one wins.
+    if not verification_codes.spend(db, row):
+        db.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, LINK_DEAD)
+    if hashed is not None:
+        user.hashed_password, user.needs_password = hashed, False
+        session_service.revoke_all_sessions(db, user)
+    if membership is not None:
+        now = utcnow()
+        membership.accepted_at, membership.invite_sent_at, membership.invite_failed = now, None, False
+        membership.updated_at = now
+    audit_service.record(db, "user.invite_accepted", tenant_id=membership.tenant_id if membership else None,
+                         actor=user, actor_role=membership.role.value if membership else "super_admin",
+                         request=request, target_type="user", target_id=user.id, details={"email": user.email})
+    db.commit()
+    return membership
+
+
+# ------------------------------------------------------------------ the members API (routers/members.py)
+
+CANNOT_GRANT = "You can't give someone a role above your own."
+CANNOT_MANAGE = "You can't change people with this role."
+SELF_CHANGE = "You can't change your own role, access or status."
+EXISTING_ACCOUNT = "This person already has a Keevah account. Send an invite instead."
+ALREADY_MEMBER = "This person is already a member."
+ALREADY_INVITED = "Already invited; resend instead"
+ALREADY_JOINED = "This person has already joined."
+OPERATOR_EMAIL = "This address belongs to a Keevah operator."
+UNKNOWN_DEPARTMENT = "There's no department called {name}."
+STEWARDS_ONLY = "This person also uses Keevah elsewhere, so only they can change their sign-in details."
+MEMBER_NOT_FOUND = "Member not found"
+PASSWORD_OR_INVITE = "Enter a password, or send an invite instead"
+
+
+def find_member(db: Session, tenant_id: int, user_id: int) -> Membership:
+    """This person's membership of this organisation, in any state. 404 otherwise."""
+    membership = db.scalar(select(Membership).where(Membership.tenant_id == tenant_id, Membership.user_id == user_id))
+    if membership is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND)
+    return membership
+
+
+def _shared(db: Session, user_id: int, tenant_id: int) -> bool:
+    """Whether the account has a membership, in any state, of another organisation."""
+    return bool(db.scalar(select(func.count(Membership.id)).where(
+        Membership.user_id == user_id, Membership.tenant_id != tenant_id)))
+
+
+def _may_manage(scope: "OrgScope", membership: Membership) -> bool:
+    """The grant table: someone else, with a role the actor could grant (operators: anyone)."""
+    if membership.user_id == scope.user.id:
+        return False
+    return scope.is_operator or (scope.can(Cap.MEMBERS_MANAGE) and can_manage(scope.role, membership.role))
+
+
+def account_steward(db: Session, scope: "OrgScope", target: User) -> bool:
+    """Who may change someone's sign-in details (email, password, two-step) from an organisation: an operator, or
+    someone with members.manage who could manage the person's role, about someone else who is no operator and
+    belongs to no other organisation, in any state. Otherwise only the person, from My account."""
+    if scope.is_operator:
+        return True
+    if target.id == scope.user.id or target.is_super_admin or not scope.can(Cap.MEMBERS_MANAGE):
+        return False
+    membership = db.scalar(select(Membership).where(Membership.tenant_id == scope.tenant_id,
+                                                    Membership.user_id == target.id))
+    if membership is None or not can_manage(scope.role, membership.role):
+        return False
+    return not _shared(db, target.id, scope.tenant_id)
+
+
+def member_out(db: Session, scope: "OrgScope", membership: Membership) -> MemberOut:
+    user = membership.user
+    return MemberOut(
+        user_id=user.id, tenant_id=membership.tenant_id, email=user.email, full_name=user.full_name, phone=user.phone,
+        role=membership.role, can_read_transcripts=membership.can_read_transcripts, can_export=membership.can_export,
+        departments=membership.departments, is_active=membership.is_active, account_active=user.is_active,
+        two_step_enabled=user.two_step_enabled, invite_status=membership.invite_status,
+        shared_account=_shared(db, user.id, membership.tenant_id), created_at=membership.created_at,
+        last_login_at=user.last_login_at, can_manage=_may_manage(scope, membership),
+        can_edit_account=account_steward(db, scope, user))
+
+
+def _check_departments(tenant: Tenant, departments: list[str] | None) -> None:
+    """Names sent must be the organisation's departments. Checked only when sent, so a name a department has since
+    lost never blocks saving anything else."""
+    for name in departments or []:
+        if name not in (tenant.department_extensions or {}):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
+
+
+def _normalised(role: MemberRole, access: Access) -> Access:
+    try:
+        return normalise_access(role, access)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+
+
+def _set_access(membership: Membership, access: Access) -> None:
+    membership.can_read_transcripts, membership.can_export = access.can_read_transcripts, access.can_export
+    membership.departments = None if access.departments is None else sorted(access.departments)
+
+
+def _invites():
+    from backend.routers import (
+        invites,  # the router module: send, available and their messages
+    )
+
+    return invites
+
+
+def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec: MemberInvite,
+               request: Request | None = None) -> Membership:
+    """Invite someone, or (an operator, or a new account with a password) add them at once.
+
+    A new email makes the account too. An existing account gets a pending membership and an email saying they've
+    been added; its password is never set or changed here. An operator may add an existing account directly."""
+    invites = _invites()
+    if not can_grant(scope.role, spec.role):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_GRANT)
+    tenant = scope.tenant
+    if spec.departments is not None:
+        _check_departments(tenant, spec.departments)
+    default = DEFAULT_ACCESS[spec.role]
+    access = _normalised(spec.role, Access(
+        default.can_read_transcripts if spec.can_read_transcripts is None else spec.can_read_transcripts,
+        default.can_export if spec.can_export is None else spec.can_export,
+        None if spec.departments is None else frozenset(spec.departments)))
+    user = db.scalar(select(User).where(func.lower(User.email) == spec.email))
+    if user is None:
+        if spec.invite:
+            if not invites.available(db):
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
+            hashed = invites.unusable_password()
+        else:
+            if spec.password is None:
+                raise field_error("password", PASSWORD_OR_INVITE, status.HTTP_422_UNPROCESSABLE_CONTENT)
+            require_strong_password(db, spec.password)
+            hashed = hash_password(spec.password)
+        user = User(email=spec.email, hashed_password=hashed, full_name=spec.full_name, phone=spec.phone,
+                    role=UserRole.member, needs_password=spec.invite)
+        db.add(user)
+    else:
+        if user.is_super_admin:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, OPERATOR_EMAIL)
+        existing = db.scalar(select(Membership).where(Membership.tenant_id == tenant.id,
+                                                      Membership.user_id == user.id))
+        if existing is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                ALREADY_INVITED if existing.accepted_at is None else ALREADY_MEMBER)
+        if spec.password is not None or (not spec.invite and not scope.is_operator):
+            raise HTTPException(status.HTTP_409_CONFLICT, EXISTING_ACCOUNT)
+        if spec.invite and not invites.available(db):
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
+    now = utcnow()
+    membership = Membership(tenant_id=tenant.id, role=spec.role, is_active=True, created_by_id=scope.user.id,
+                            created_at=now, accepted_at=None if spec.invite else now)
+    _set_access(membership, access)
+    user.memberships.append(membership)
+    db.flush()
+    details = {"email": user.email, "role": spec.role.value,
+               "access": {"can_read_transcripts": access.can_read_transcripts, "can_export": access.can_export,
+                          "departments": membership.departments}}
+    target = {"target_type": "user", "target_id": user.id}
+    if spec.invite:
+        try:
+            invites.send(db, background, membership)
+        except Cooldown:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, invites.WAIT) from None
+        audit_service.record_in(db, scope, "user.invited", request=request, details=details, **target)
+    else:
+        audit_service.record_in(db, scope, "user.created", request=request, details=details, **target)
+    db.commit()
+    db.refresh(membership)
+    return membership
+
+
+def _refuse_self_or_unmanageable(scope: "OrgScope", membership: Membership) -> None:
+    if membership.user_id == scope.user.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, SELF_CHANGE)
+    if not scope.is_operator and not can_manage(scope.role, membership.role):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_MANAGE)
+
+
+def update_member(db: Session, scope: "OrgScope", membership: Membership, changes: MemberUpdate,
+                  request: Request | None = None) -> Membership:
+    """Role, switches, departments, on or off: what's sent. A role change needs both managing the old role and
+    granting the new one. The switches are normalised for the role (Owners and Admins: always full). Departments
+    are checked only when sent. Refused (409) if it would leave the organisation without an active Owner."""
+    _refuse_self_or_unmanageable(scope, membership)
+    data = changes.model_dump(exclude_unset=True)
+    role = data.get("role") or membership.role
+    if role != membership.role and not can_grant(scope.role, role):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_GRANT)
+    if data.get("departments") is not None:
+        _check_departments(membership.tenant, data["departments"])
+    before = membership.access
+    departments = data.get("departments", membership.departments)
+    access = _normalised(role, Access(
+        before.can_read_transcripts if data.get("can_read_transcripts") is None else data["can_read_transcripts"],
+        before.can_export if data.get("can_export") is None else data["can_export"],
+        None if departments is None else frozenset(departments)))
+    email, events = membership.user.email, []
+    old = {"can_read_transcripts": before.can_read_transcripts, "can_export": before.can_export,
+           "departments": None if before.departments is None else sorted(before.departments)}
+    with owner_guard(db, membership.tenant_id):
+        if role != membership.role:
+            events.append(("user.role_changed", {"email": email, "from": membership.role.value, "to": role.value}))
+            membership.role = role
+        _set_access(membership, access)
+        new = {"can_read_transcripts": membership.can_read_transcripts, "can_export": membership.can_export,
+               "departments": membership.departments}
+        if moved := {k: [old[k], new[k]] for k in old if old[k] != new[k]}:
+            events.append(("user.access_changed", {"email": email, "changes": moved}))
+        if data.get("is_active") is not None and data["is_active"] != membership.is_active:
+            membership.is_active = data["is_active"]
+            if not membership.is_active and membership.accepted_at is None:
+                # Switched on again later, an old link mustn't come back: it shows as failed, to be sent again.
+                verification_codes.discard_link(db, membership.user, INVITE, str(membership.tenant_id))
+                membership.invite_failed = membership.invite_sent_at is not None or membership.invite_failed
+            events.append(("user.reactivated" if membership.is_active else "user.deactivated", {"email": email}))
+        membership.updated_at = utcnow()
+    for action, details in events:
+        audit_service.record_in(db, scope, action, request=request, target_type="user",
+                                target_id=membership.user_id, details=details)
+    db.commit()
+    db.refresh(membership)
+    return membership
+
+
+def remove_member(db: Session, scope: "OrgScope", membership: Membership, request: Request | None = None) -> None:
+    """The membership goes. A pending one cancels the invite, and takes the account too when the invite made it and
+    it belongs nowhere else. Refused (409) for the last active Owner."""
+    _refuse_self_or_unmanageable(scope, membership)
+    user, tenant_id, pending = membership.user, membership.tenant_id, membership.accepted_at is None
+    with owner_guard(db, tenant_id):
+        db.delete(membership)
+    verification_codes.discard_link(db, user, INVITE, str(tenant_id))
+    audit_service.record_in(db, scope, "user.invite_cancelled" if pending else "user.removed", request=request,
+                            target_type="user", target_id=user.id, details={"email": user.email})
+    if pending and user.needs_password and not user.is_super_admin and not _shared(db, user.id, tenant_id):
+        db.delete(user)
+    db.commit()
+
+
+def resend_invite(db: Session, scope: "OrgScope", membership: Membership, background: BackgroundTasks,
+                  request: Request | None = None) -> Membership:
+    """A new link for a pending membership; the earlier one stops working. One a minute, per person and
+    organisation."""
+    invites = _invites()
+    _refuse_self_or_unmanageable(scope, membership)
+    if membership.accepted_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_JOINED)
+    if not membership.is_active or not membership.user.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, invites.SWITCHED_OFF)
+    if not invites.available(db):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
+    try:
+        invites.send(db, background, membership)
+    except Cooldown:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, invites.WAIT) from None
+    audit_service.record_in(db, scope, "user.invite_resent", request=request, target_type="user",
+                            target_id=membership.user_id, details={"email": membership.user.email})
+    db.commit()
+    db.refresh(membership)
+    return membership

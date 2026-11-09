@@ -1,0 +1,342 @@
+// Settings → Members: the people in one organisation, with their role, what they can see, and whether they're in.
+// Members manage their own organisation; an operator picks one with ?tenant_id= (the Settings menu's picker).
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { EllipsisIcon, MailIcon, PencilIcon, PlusIcon, Trash2Icon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Navigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
+import { useUser } from "@/auth/auth";
+import { RoleBadge, StateWord, type StateTone } from "@/components/common/badges";
+import { useConfirm } from "@/components/common/confirm";
+import { PageHeader, useDocumentTitle } from "@/components/common/PageHeader";
+import { EmptyState, ErrorState } from "@/components/common/states";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { signInOptionsQuery } from "@/features/login/api";
+import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
+import { SkeletonRows } from "@/features/users/table-parts";
+import { can } from "@/lib/capabilities";
+import { errorMessage } from "@/lib/errors";
+import { refocusSoon } from "@/lib/focus";
+import { formatDateTime } from "@/lib/format";
+import { parseTenantId } from "@/lib/params";
+import type { Member } from "@/types/api";
+import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, MEMBER_ROLE_ORDER } from "./api";
+import { MemberDialog } from "./MemberDialog";
+
+const PAGE_TITLE = "Members";
+
+const STATUS_TONE: Record<ReturnType<typeof memberStatus>, StateTone> = {
+  Active: "success",
+  Invited: "progress",
+  "Invite failed": "danger",
+  "Switched off": "neutral",
+};
+
+export function MembersPage() {
+  const me = useUser();
+  const [params] = useSearchParams();
+  const isSuper = me.is_super_admin;
+  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : (me.active?.tenant_id ?? null);
+  // An operator who hasn't chosen yet starts on the first organisation, as the other organisation pages do.
+  const choosing = isSuper && tenantId === null && !params.has("tenant_id");
+  const tenants = useQuery({ ...tenantsQuery(), enabled: choosing });
+  useDocumentTitle(PAGE_TITLE);
+
+  if (isSuper && tenantId === null) {
+    if (!choosing) return <Navigate to="/settings/organisations" replace />;
+    if (tenants.data) {
+      const first = tenants.data[0];
+      return <Navigate to={first ? `/settings/members?tenant_id=${first.id}` : "/settings/organisations"} replace />;
+    }
+    if (tenants.isError) {
+      return <ErrorState error={tenants.error} title="Couldn't load organisations" onRetry={() => void tenants.refetch()} />;
+    }
+    return null;
+  }
+  if (tenantId === null) {
+    return <ErrorState title="Organisation not found" error={new Error("You aren't part of an organisation.")} className="min-h-[50vh]" />;
+  }
+  return <Members key={tenantId} tenantId={tenantId} />;
+}
+
+function Members({ tenantId }: { tenantId: number }) {
+  const me = useUser();
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const members = useQuery(membersQuery(tenantId));
+  // The organisation's departments, for the access fields (and its name for operators).
+  const tenant = useQuery({ ...tenantQuery(tenantId), enabled: can(me, "settings.view"), staleTime: 60_000 });
+  // Asked now so Invite knows straight away whether invites can be sent.
+  useQuery(signInOptionsQuery());
+  const organisation = (me.is_super_admin ? tenant.data?.name : me.active?.tenant_name) ?? "this organisation";
+  const departments = useMemo(() => Object.keys(tenant.data?.department_extensions ?? {}), [tenant.data]);
+  const canInvite = can(me, "members.manage");
+
+  const rows = useMemo(
+    () =>
+      [...(members.data ?? [])].sort(
+        (a, b) =>
+          MEMBER_ROLE_ORDER.indexOf(a.role) - MEMBER_ROLE_ORDER.indexOf(b.role) || a.full_name.localeCompare(b.full_name),
+      ),
+    [members.data],
+  );
+
+  const [dialog, setDialog] = useState<{ open: boolean; member: Member | null }>({ open: false, member: null });
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const inviteButton = useRef<HTMLButtonElement>(null);
+  const open = (member: Member | null, trigger: HTMLElement | null) => {
+    returnFocus.current = trigger;
+    setDialog({ open: true, member });
+  };
+  const onDialogCloseAutoFocus = (event: Event) => {
+    const target = returnFocus.current?.isConnected ? returnFocus.current : inviteButton.current;
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  };
+
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey: memberKeys.all(tenantId) });
+  // The server says why a change can't happen ("Every organisation needs an owner…"): keep it on screen.
+  const failed = (error: unknown) => {
+    toast.error(errorMessage(error), { duration: Infinity });
+    invalidate();
+  };
+  const setActive = useMutation({
+    mutationFn: ({ member, on }: { member: Member; on: boolean }) => membersApi.update(tenantId, member.user_id, { is_active: on }),
+    meta: { handlesErrors: true },
+    onSuccess: (_d, { member, on }) => {
+      toast.success(on ? `${member.full_name} switched back on` : `${member.full_name} switched off`);
+      invalidate();
+    },
+    onError: failed,
+  });
+  const remove = useMutation({
+    mutationFn: (member: Member) => membersApi.remove(tenantId, member.user_id),
+    meta: { handlesErrors: true },
+    onSuccess: (_d, member) => {
+      toast.success(`${member.full_name} removed from ${organisation}`);
+      invalidate();
+    },
+    onError: failed,
+  });
+  const resend = useMutation({
+    mutationFn: (member: Member) => membersApi.resend(tenantId, member.user_id),
+    meta: { handlesErrors: true },
+    onSuccess: (_d, member) => {
+      toast.success(`Invite sent again to ${member.email}.`);
+      invalidate();
+    },
+    onError: (error) => {
+      toast.error(errorMessage(error));
+      invalidate();
+    },
+  });
+
+  const onSwitchOff = async (member: Member, trigger: HTMLElement | null) => {
+    const ok = await confirm({
+      title: `Switch off ${member.full_name}?`,
+      description: `They can't use ${organisation} until they're switched back on. Anything else they use Keevah for stays as it is.`,
+      confirmLabel: "Switch off",
+      destructive: true,
+    });
+    refocusSoon(trigger);
+    if (ok) setActive.mutate({ member, on: false });
+  };
+  const onRemove = async (member: Member, trigger: HTMLElement | null) => {
+    const ok = await confirm({
+      title: `Remove ${member.full_name}?`,
+      description: member.invite_status
+        ? "Their invite stops working."
+        : `They lose access to ${organisation} straight away. To have them back, invite them again.`,
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    refocusSoon(trigger);
+    if (ok) remove.mutate(member);
+  };
+
+  const inviteAction = canInvite && (
+    <Button ref={inviteButton} onClick={(e) => open(null, e.currentTarget)}>
+      <PlusIcon data-icon="inline-start" aria-hidden="true" />
+      Invite someone
+    </Button>
+  );
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={PAGE_TITLE}
+        description={`The people who use Keevah for ${organisation}, their role and what they can see.`}
+        actions={inviteAction || undefined}
+      />
+
+      <Card className="gap-0 py-0">
+        {members.isError ? (
+          <ErrorState error={members.error} title="Couldn't load members" onRetry={() => void members.refetch()} />
+        ) : members.isPending ? (
+          <>
+            <p role="status" className="sr-only">
+              Loading members…
+            </p>
+            <SkeletonRows />
+          </>
+        ) : rows.length === 0 ? (
+          <EmptyState icon={UsersIcon} title="Nobody here yet" description="Invite the people who answer calls or run the receptionist." />
+        ) : (
+          <Table aria-label="Members">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead scope="col" className="pl-(--card-spacing)">
+                  Name
+                </TableHead>
+                <TableHead scope="col">Role</TableHead>
+                <TableHead scope="col" className="hidden md:table-cell">
+                  Access
+                </TableHead>
+                <TableHead scope="col">Status</TableHead>
+                <TableHead scope="col" className="hidden lg:table-cell">
+                  Last sign-in
+                </TableHead>
+                <TableHead scope="col" className="pr-(--card-spacing)">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((member) => {
+                const status = memberStatus(member);
+                const isMe = member.user_id === me.id;
+                return (
+                  <TableRow key={member.user_id}>
+                    <TableCell className="pl-(--card-spacing)">
+                      <div className="font-medium break-words">
+                        {member.full_name}
+                        {isMe && <span className="ml-1.5 font-normal text-muted-foreground">(you)</span>}
+                      </div>
+                      <div className="text-xs break-all text-muted-foreground">{member.email}</div>
+                      {/* Phones: the access summary goes under the name. */}
+                      <div className="mt-1 text-xs text-muted-foreground md:hidden">{accessSummary(member)}</div>
+                    </TableCell>
+                    <TableCell>
+                      <RoleBadge role={member.role} />
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground md:table-cell">{accessSummary(member)}</TableCell>
+                    <TableCell>
+                      <StateWord tone={STATUS_TONE[status]} className="font-medium">
+                        {status}
+                      </StateWord>
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground tabular-nums lg:table-cell">
+                      {member.last_login_at ? formatDateTime(member.last_login_at) : "Never"}
+                    </TableCell>
+                    <TableCell className="pr-(--card-spacing) text-right">
+                      {member.can_manage && (
+                        <RowActions
+                          member={member}
+                          onEdit={(trigger) => open(member, trigger)}
+                          onResend={() => resend.mutate(member)}
+                          onSwitchOff={(trigger) => void onSwitchOff(member, trigger)}
+                          onSwitchOn={() => setActive.mutate({ member, on: true })}
+                          onRemove={(trigger) => void onRemove(member, trigger)}
+                        />
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+
+      <MemberDialog
+        open={dialog.open}
+        onOpenChange={(isOpen) => setDialog((d) => ({ ...d, open: isOpen }))}
+        tenantId={tenantId}
+        member={dialog.member}
+        organisationDepartments={departments}
+        onCloseAutoFocus={onDialogCloseAutoFocus}
+      />
+    </div>
+  );
+}
+
+function RowActions({
+  member,
+  onEdit,
+  onResend,
+  onSwitchOff,
+  onSwitchOn,
+  onRemove,
+}: {
+  member: Member;
+  onEdit: (trigger: HTMLElement | null) => void;
+  onResend: () => void;
+  onSwitchOff: (trigger: HTMLElement | null) => void;
+  onSwitchOn: () => void;
+  onRemove: (trigger: HTMLElement | null) => void;
+}) {
+  const edit = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  // When an item opens a dialog, that dialog owns focus; don't let the menu pull it back.
+  const handOff = useRef(false);
+  return (
+    <div className="flex items-center justify-end gap-1">
+      <Button ref={edit} variant="ghost" size="sm" onClick={() => onEdit(edit.current)} aria-label={`Edit ${member.full_name}`}>
+        <PencilIcon data-icon="inline-start" aria-hidden="true" />
+        <span className="hidden sm:inline">Edit</span>
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button ref={more} variant="ghost" size="icon-sm" aria-label={`More actions for ${member.full_name}`}>
+            <EllipsisIcon aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (!handOff.current) return;
+            handOff.current = false;
+            event.preventDefault();
+          }}
+        >
+          {member.invite_status && member.is_active && (
+            <DropdownMenuItem onSelect={onResend}>
+              <MailIcon aria-hidden="true" />
+              Resend invite
+            </DropdownMenuItem>
+          )}
+          {member.is_active ? (
+            <DropdownMenuItem
+              onSelect={() => {
+                handOff.current = true;
+                onSwitchOff(more.current);
+              }}
+            >
+              <UserXIcon aria-hidden="true" />
+              Switch off
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={onSwitchOn}>
+              <UserCheckIcon aria-hidden="true" />
+              Switch on
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => {
+              handOff.current = true;
+              onRemove(more.current);
+            }}
+          >
+            <Trash2Icon aria-hidden="true" />
+            Remove
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}

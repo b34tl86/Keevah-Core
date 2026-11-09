@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import func, select, update
@@ -34,11 +35,14 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.database import utcnow
-from backend.models import CallLog, Tenant, TestCall, User, UserRole
+from backend.models import CallLog, Tenant, TestCall
 from backend.models.test_call import ACTIVE_STATUSES
 from backend.services import audit_service
 from backend.services.ami_service import AmiAuthError, AmiClient, AmiError
 from backend.services.scheduler import Job
+
+if TYPE_CHECKING:
+    from backend.services.scope import OrgScope
 
 log = logging.getLogger(__name__)
 
@@ -144,16 +148,17 @@ def _requested_since(db: Session, tenant_id: int, since: datetime) -> int:
         TestCall.tenant_id == tenant_id, TestCall.created_at >= since)) or 0
 
 
-def start(db: Session, tenant: Tenant, user: User, target: str, *, request: Request | None = None) -> TestCall:
+def start(db: Session, scope: "OrgScope", target: str, *, request: Request | None = None) -> TestCall:
     """A new test for `tenant`, in "checking"; the caller then schedules run(). Raises HTTPException: 422 for a
     number that isn't one, an emergency number (for everyone) or an organisation without wiring, 403 for an admin
     ringing a number that isn't an extension or a local UAE one, 409 while a test is in progress, 429 after five in
     an hour."""
+    tenant = scope.tenant
     if not isinstance(target, str) or not TARGET.fullmatch(target):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_TARGET)
     if emergency_number(target):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, EMERGENCY)
-    if user.role != UserRole.super_admin and not local_target(target):
+    if not scope.is_operator and not local_target(target):
         raise HTTPException(status.HTTP_403_FORBIDDEN, OPERATOR_ONLY)
     if not tenant.is_active:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, INACTIVE)
@@ -166,7 +171,7 @@ def start(db: Session, tenant: Tenant, user: User, target: str, *, request: Requ
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY)
 
     now = utcnow()
-    test = TestCall(tenant_id=tenant.id, requested_by_user_id=user.id, target=target, status="checking",
+    test = TestCall(tenant_id=tenant.id, requested_by_user_id=scope.user.id, target=target, status="checking",
                     created_at=now, updated_at=now)
     db.add(test)
     try:
@@ -179,7 +184,7 @@ def start(db: Session, tenant: Tenant, user: User, target: str, *, request: Requ
     if _requested_since(db, tenant.id, since) > HOURLY_LIMIT:
         db.rollback()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY)
-    audit_service.record(db, "test_call.requested", actor=user, request=request, tenant_id=tenant.id,
+    audit_service.record_in(db, scope, "test_call.requested", request=request,
                          target_type="test_call", target_id=test.id, details={"target": target})
     db.commit()
     db.refresh(test)

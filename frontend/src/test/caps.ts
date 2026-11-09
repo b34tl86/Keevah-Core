@@ -1,0 +1,20 @@
+// Test helpers: what each built-in role may do, from the same table as the backend.
+import type { Capability } from "@/lib/capabilities";
+import roleCaps from "@/lib/role-caps.json";
+import type { Me, MemberRole } from "@/types/api";
+
+/** What each built-in role may do, as backend/permissions.py ROLE_CAPS (tests/test_frontend_role_caps.py checks). */
+export const ROLE_CAPS = roleCaps as Record<MemberRole, Capability[]>;
+
+/** A role's capabilities with the default switches: Staff don't export; everyone else has every switch on. */
+export function capsFor(role: MemberRole): Capability[] {
+  const caps = ROLE_CAPS[role];
+  return role === "staff" ? caps.filter((c) => c !== "calls.export") : [...caps];
+}
+
+/** makeMe for a member with one capability more or fewer than their role gives. */
+export function withCaps(me: Me, { add = [], remove = [] }: { add?: Capability[]; remove?: Capability[] }): Me {
+  if (!me.active) return me;
+  const caps = [...new Set([...me.active.capabilities.filter((c) => !remove.includes(c)), ...add])].sort();
+  return { ...me, active: { ...me.active, capabilities: caps } };
+}

@@ -84,10 +84,10 @@ def test_the_audit_never_names_anyone(admin_client, db, tenant):
     assert "John Smith" not in json.dumps(event.details)
 
 
-def test_staff_is_edited_by_those_who_edit_departments(manager_client, tenant):
-    # A Manager is refused outright (only organisation admins may update the organisation), departments and staff alike.
+def test_staff_is_edited_by_those_who_edit_departments(manager_client, staff_client, tenant):
+    # settings.departments covers the staff list too: a Manager edits both, Staff neither.
     departments = manager_client.put(f"/api/tenants/{tenant.id}", json={"department_extensions": {"billing": "1001"}},
                                      headers=H)
     people = save(manager_client, tenant, [JOHN])
-    assert departments.status_code == 403
-    assert people.status_code == 403
+    assert departments.status_code == 200 and people.status_code == 200
+    assert save(staff_client, tenant, [JOHN]).status_code == 403

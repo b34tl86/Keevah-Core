@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from backend.config import settings
-from backend.dependencies import SUPER_ADMIN_ONLY, get_db, platform_operator, require_role
+from backend.dependencies import get_db, platform_operator
 from backend.middleware.rate_limit import limiter
 from backend.models import User
 from backend.services import (
@@ -38,7 +38,7 @@ EXTERNAL_CHECK_LIMIT = "10/minute"  # they call outside services and use quota
 
 
 @router.get("/status")
-async def status(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+async def status(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     checks = await system_status.local_checks(db)
     models = ai_models.get_models(db)
     return {
@@ -58,7 +58,7 @@ async def status(db: Session = Depends(get_db), _user: User = Depends(require_ro
 @limiter.limit(EXTERNAL_CHECK_LIMIT)
 async def run_external_check(
     request: Request, target: Literal["gemini", "asterisk"],
-    db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), _user: User = Depends(platform_operator),
 ):
     checks = await (system_status.check_gemini(ai_models.get_models(db), gemini_key.current(db)) if target == "gemini"
                     else system_status.check_asterisk())
@@ -85,7 +85,8 @@ async def update_gemini_key(
                                    "msg": "Google refused this key. Check it was copied whole, from "
                                           "aistudio.google.com/apikey."}])
     gemini_key.save(db, body.api_key, user)
-    audit_service.record(db, "settings.gemini_key_updated", actor=user, request=request,
+    audit_service.record(db, "settings.gemini_key_updated", tenant_id=None, actor_role="super_admin", actor=user,
+                         request=request,
                          details={"last4": body.api_key[-4:], "checked_with_google": verdict == "ok"})
     db.commit()
     # The AI notices couldn't be recorded without a key (or were, with the old one): record them now.
@@ -94,18 +95,19 @@ async def update_gemini_key(
 
 
 @router.get("/ai-models", response_model=ai_models.AiModels)
-def read_ai_models(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_ai_models(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return ai_models.get_models(db)
 
 
 @router.put("/ai-models", response_model=ai_models.AiModels)
 def update_ai_models(
     body: ai_models.AiModelsUpdate, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """The models every call uses from the next call on. Check them with "Check Gemini" afterwards."""
     previous = ai_models.save_models(db, body, user)
-    audit_service.record(db, "settings.ai_models_updated", actor=user, request=request,
+    audit_service.record(db, "settings.ai_models_updated", tenant_id=None, actor_role="super_admin", actor=user,
+                         request=request,
                          details={"before": previous.model_dump(), "after": body.model_dump()})
     db.commit()
     if previous.live_model != body.live_model:  # every organisation's AI notice is recorded with the live model
@@ -114,38 +116,39 @@ def update_ai_models(
 
 
 @router.get("/security-policy", response_model=SecurityPolicy)
-def read_security_policy(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_security_policy(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return get_policy(db)
 
 
 @router.put("/security-policy", response_model=SecurityPolicy)
 def update_security_policy(
     body: SecurityPolicyUpdate, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     if body.require_two_step_for_admins and not two_step.is_enrolled(db, user):
         # Otherwise saving would lock out the person saving it: they'd be signed out at their next refresh.
         raise HTTPException(409, "Turn on two-step sign-in for your own account (My account) before requiring it.")
     previous = save_policy(db, body, user)
-    audit_service.record(db, "settings.security_policy_updated", actor=user, request=request,
+    audit_service.record(db, "settings.security_policy_updated", tenant_id=None, actor_role="super_admin", actor=user,
+                         request=request,
                          details={"before": previous.model_dump(), "after": body.model_dump()})
     db.commit()
     return get_policy(db)
 
 
 @router.get("/email-settings", response_model=SystemEmailSettings)
-def read_email_settings(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_email_settings(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return get_email_settings(db)
 
 
 @router.put("/email-settings", response_model=SystemEmailSettings)
 def update_email_settings(
     body: SystemEmailSettingsUpdate, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     previous = save_email_settings(db, body, user)
     audit_service.record(
-        db, "settings.email_settings_updated", actor=user, request=request,
+        db, "settings.email_settings_updated", tenant_id=None, actor_role="super_admin", actor=user, request=request,
         details={"before": previous.model_dump(), "after": body.model_dump(exclude={"smtp_password"})},
     )
     db.commit()
@@ -157,11 +160,12 @@ def update_email_settings(
 async def test_smtp(
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    user: User = Depends(platform_operator),
 ):
     """Send a test email through the platform server to the super admin who pressed the button."""
     ok, detail = await test_system_smtp(db, user.email)
-    audit_service.record(db, "settings.smtp_tested", actor=user, request=request,
+    audit_service.record(db, "settings.smtp_tested", tenant_id=None, actor_role="super_admin", actor=user,
+                         request=request,
                          outcome="success" if ok else "failure", details={"detail": detail})
     db.commit()
     return {"ok": ok, "detail": detail}

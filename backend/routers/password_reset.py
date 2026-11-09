@@ -56,8 +56,7 @@ def request_reset(request: Request, body: ResetRequest, background: BackgroundTa
         code = verification_codes.issue(db, user, PASSWORD_RESET)
     except Cooldown:  # asked again within a minute: the earlier code still works
         return {"message": SENT}
-    audit_service.record(db, "auth.password_reset_requested", request=request, subject=user.email,
-                         tenant_id=user.tenant_id)
+    audit_service.record(db, "auth.password_reset_requested", tenant_id=None, request=request, subject=user.email)
     db.commit()
     background.add_task(security_mail.send_code, config, user.email, PASSWORD_RESET, code)
     return {"message": SENT}
@@ -73,8 +72,8 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
             raise CodeError("invalid")
         row = verification_codes.verify(db, user, PASSWORD_RESET, body.code)
     except CodeError as problem:
-        audit_service.record(db, "auth.password_reset_failed", request=request, outcome="failure",
-                             subject=body.email, tenant_id=user.tenant_id if user else None,
+        audit_service.record(db, "auth.password_reset_failed", tenant_id=None, request=request, outcome="failure",
+                             subject=body.email,
                              details={"reason": problem.reason})
         db.commit()  # keeps the used-up attempt
         raise field_error("code", BAD_CODE) from None
@@ -87,8 +86,10 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
         raise field_error("code", BAD_CODE)
     user.hashed_password = hashed
     session_service.revoke_all_sessions(db, user)  # every device, and any sign-in waiting for a code
-    verification_codes.cancel_invite(db, user)  # they've chosen a password: an invite link must not change it
-    audit_service.record(db, "auth.password_reset_completed", actor=user, request=request, subject=user.email)
+    # They have a password now: a pending invite link just joins (it no longer asks for one), and stays live.
+    user.needs_password = False
+    audit_service.record(db, "auth.password_reset_completed", tenant_id=None, actor=user, request=request,
+                         subject=user.email)
     db.commit()
     security_mail.notify(db, background, user.email, security_mail.PASSWORD_RESET_BY_EMAIL)
     return {"message": "Password changed. Sign in with your new password."}

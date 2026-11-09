@@ -921,3 +921,10 @@ def test_a_note_left_reading_by_a_crash_is_failed_with_a_way_forward(db, engine,
     db.expire_all()
     assert (note.status, note.status_detail) == ("failed", "Edit the note to try again.")
     assert ready.status == "ready"
+
+
+def test_managers_read_and_edit_knowledge_and_staff_cannot(manager_client, staff_client):
+    assert manager_client.get("/api/knowledge").status_code == 200
+    assert manager_client.post("/api/knowledge/notes", json={"text": "Parking is free after 6 pm."},
+                               headers=H).status_code == 201
+    assert staff_client.get("/api/knowledge").status_code == 403

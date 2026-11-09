@@ -1,10 +1,10 @@
 """Short codes emailed to prove someone controls an address: a password reset, or a new email address. And
-links emailed for the same reason: an invite to choose your own password.
+links emailed for the same reason: an invite to join an organisation (and choose a password, for a new account).
 
 Codes: six digits, 15 minutes, five tries. Links: a long random token, a set lifetime, no try limit (it can't
 be guessed, and a limit would let anyone who knows a user id spoil someone's link). Either way one live code
-per user and purpose, a minute between requests, and only a keyed digest is stored, so a leaked database
-doesn't reveal live codes or links.
+per user and purpose (an invite: per organisation), a minute between requests, and only a keyed digest is stored,
+so a leaked database doesn't reveal live codes or links.
 """
 import secrets
 from datetime import datetime, timedelta
@@ -43,13 +43,16 @@ def _link_digest(user_id: int, purpose: str, secret: str) -> str:
     return keyed_digest("link", purpose, user_id, secret)
 
 
-def _make_room(db: Session, user: User, purpose: str) -> datetime:
-    """Clear the way for a new code or link: drops this one's predecessor (and any expired rows). Raises
-    Cooldown when the predecessor is less than a minute old. Returns now."""
+def _make_room(db: Session, user: User, purpose: str, target: str | None = None) -> datetime:
+    """Clear the way for a new code or link: drops this one's predecessor (and any expired rows). With a target
+    (an invite's organisation) the predecessor is that target's only, so a person holds one live invite per
+    organisation. Raises Cooldown when the predecessor is less than a minute old. Returns now."""
     now = utcnow()
     db.execute(delete(VerificationCode).where(VerificationCode.expires_at < now))
-    previous = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user.id,
-                                                        VerificationCode.purpose == purpose))
+    same = [VerificationCode.user_id == user.id, VerificationCode.purpose == purpose]
+    if target is not None:
+        same.append(VerificationCode.target == target)
+    previous = db.scalar(select(VerificationCode).where(*same).order_by(VerificationCode.id.desc()).limit(1))
     if previous is not None:
         if previous.created_at > now - COOLDOWN:
             raise Cooldown
@@ -70,8 +73,8 @@ def issue(db: Session, user: User, purpose: str, *, target: str | None = None) -
 def issue_link(db: Session, user: User, purpose: str, ttl: timedelta, *, target: str | None = None) -> str:
     """A token for an emailed link, "<user id>.<secret>", replacing any earlier one. Raises Cooldown when asked
     again within a minute. The token is returned once, to be emailed; only its keyed digest is kept. `target`: what
-    the link is for, e.g. the organisation (its id) an invite joins."""
-    now = _make_room(db, user, purpose)
+    the link is for, e.g. the organisation (its id) an invite joins; it replaces only that target's earlier link."""
+    now = _make_room(db, user, purpose, target)
     secret = secrets.token_urlsafe(32)
     db.add(VerificationCode(user_id=user.id, purpose=purpose, code_hash=_link_digest(user.id, purpose, secret),
                             target=target, created_at=now, expires_at=now + ttl))
@@ -87,13 +90,15 @@ def verify_link(db: Session, token: str, purpose: str) -> tuple[User, Verificati
     well_formed = (user_part.isascii() and user_part.isdigit() and len(user_part) <= 18 and bool(secret)
                    and (user_part == "0" or not user_part.startswith("0")))
     user_id = int(user_part) if well_formed else 0
-    row = None
-    if well_formed:
-        row = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user_id,
-                                                       VerificationCode.purpose == purpose))
+    rows = []
+    if well_formed:  # one live link per organisation: every one is compared, each in constant time
+        rows = list(db.scalars(select(VerificationCode).where(VerificationCode.user_id == user_id,
+                                                              VerificationCode.purpose == purpose)))
     offered = _link_digest(user_id, purpose, secret)  # always computed, so a missing row takes as long
-    if row is None or not secrets.compare_digest(row.code_hash, offered):
+    matches = [r for r in rows if secrets.compare_digest(r.code_hash, offered)]
+    if not matches:
         raise CodeError("invalid")
+    row = matches[0]
     if row.expires_at < utcnow():
         db.delete(row)
         raise CodeError("expired")
@@ -146,31 +151,9 @@ def discard(db: Session, user: User, purpose: str) -> None:
     db.execute(delete(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.purpose == purpose))
 
 
-def _drop_invite(db: Session, user: User) -> None:
-    discard(db, user, INVITE)
-    user.invite_sent_at = None
-    user.invite_failed = False
 
 
-def cancel_invite(db: Session, user: User) -> None:
-    """Their password was set another way (by an admin, or a reset): an invite link already emailed must stop
-    working, they no longer show as invited, and they no longer need a password. Their membership follows
-    (accepted), in the caller's commit."""
-    from backend.services.memberships import mirror_legacy_user
-
-    _drop_invite(db, user)
-    user.needs_password = False
-    mirror_legacy_user(db, user)
-
-
-def withdraw_invite(db: Session, user: User) -> None:
-    """An invite link already emailed stops working (cancel_invite), though they still need one: their address
-    changed (it went to the old one), or they were switched off (switching them on again within its 72 hours mustn't
-    bring it back). Someone still invited then shows as "failed", ready for a new one to be sent. Their membership
-    follows (still pending, and failed), in the caller's commit."""
-    from backend.services.memberships import mirror_legacy_user
-
-    invited = user.invite_status is not None
-    _drop_invite(db, user)
-    user.invite_failed = invited
-    mirror_legacy_user(db, user)
+def discard_link(db: Session, user: User, purpose: str, target: str) -> None:
+    """Drop one live link: the one for this organisation, say, leaving the person's other invites as they are."""
+    db.execute(delete(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.purpose == purpose,
+                                              VerificationCode.target == target))

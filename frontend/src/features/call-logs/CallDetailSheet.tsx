@@ -18,9 +18,10 @@ import { useTenantNames } from "@/features/tenants/api";
 import { callReasonLabel } from "@/lib/callReasons";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
-import { isAdmin, isSuper } from "@/lib/roles";
+import { can } from "@/lib/capabilities";
 import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
+import { TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { ShareCallDialog } from "./ShareCallDialog";
 import { transferLine } from "./transfers";
@@ -173,7 +174,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   const meta: Array<{ label: string; value: ReactNode; mono?: boolean; wide?: boolean }> = [
     { label: "Started", value: formatDateTimeWithZone(call.started_at), mono: true },
     { label: "Duration", value: formatDuration(call.duration_seconds), mono: true },
-    ...(isSuper(user.role) ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
+    ...(user.is_super_admin ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
     { label: "Reference", value: call.reference_number || "—", mono: Boolean(call.reference_number) },
     { label: "Reason", value: callReasonLabel(call.intent_detected) },
     {
@@ -272,7 +273,9 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         )}
 
         <DetailSection title="Transcript">
-          {call.transcripts.length ? (
+          {call.transcripts_hidden ? (
+            <p className="text-muted-foreground">{TRANSCRIPT_HIDDEN}</p>
+          ) : call.transcripts.length ? (
             <ol className="space-y-3">
               {call.transcripts.map((turn, i) => (
                 <TranscriptTurn key={i} turn={turn} receptionist={call.receptionist_name} />
@@ -330,8 +333,8 @@ function TranscriptTurn({ turn, receptionist }: { turn: TranscriptEntry; recepti
 }
 
 /**
- * Whether someone has rung the caller back about their message. Admins and super admins mark it, or undo it
- * (it is reversible, so there is no confirmation); viewers see the state only. Focus stays on the control.
+ * Whether someone has rung the caller back about their message. People with calls.mark_returned mark it, or undo it
+ * (it is reversible, so there is no confirmation); everyone else sees the state only. Focus stays on the control.
  */
 function ReturnedControl({ call }: { call: CallLogDetail }) {
   const user = useUser();
@@ -341,7 +344,7 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
   const control = useRef<HTMLButtonElement>(null);
   const keepFocus = useRef(false);
   const toggle = useMutation({
-    mutationFn: (next: boolean) => markReturned(call.id, next),
+    mutationFn: (next: boolean) => markReturned(call.id, next, call.tenant_id),
     onSuccess: async () => {
       keepFocus.current = true;
       void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
@@ -356,7 +359,7 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
     control.current?.focus();
   }, [returned]);
 
-  const canChange = isAdmin(user.role);
+  const canChange = can(user, "calls.mark_returned");
   if (returned) {
     return (
       <span className="inline-flex items-center gap-1.5 text-sm">
@@ -400,8 +403,7 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
 }
 
 /**
- * Emails this call's summary to the organisation's recipient again, whatever its email trigger says. Admins and
- * super admins. The outcome is announced here too, because toasts sit outside the modal.
+ * Emails this call's summary to the organisation's recipient again, whatever its email trigger says: calls.resend_email. The outcome is announced here too, because toasts sit outside the modal.
  */
 function ResendSummaryButton({ callId }: { callId: number }) {
   const user = useUser();
@@ -419,7 +421,7 @@ function ResendSummaryButton({ callId }: { callId: number }) {
       setAnnouncement(message);
     },
   });
-  if (!isAdmin(user.role)) return null;
+  if (!can(user, "calls.resend_email")) return null;
   return (
     <>
       <Button
@@ -445,12 +447,12 @@ function ResendSummaryButton({ callId }: { callId: number }) {
   );
 }
 
-/** Opens the dialog that emails this call to members of its organisation. Admins and super admins. */
+/** Opens the dialog that emails this call to members of its organisation: calls.resend_email, as the API asks. */
 function ShareCallButton({ callId }: { callId: number }) {
   const user = useUser();
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  if (!isAdmin(user.role)) return null;
+  if (!can(user, "calls.resend_email")) return null;
   return (
     <>
       <Button

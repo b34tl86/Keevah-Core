@@ -1,4 +1,4 @@
-import { ADMIN_ROLES, ALL_ROLES, SUPER_ADMIN_ONLY } from "@/lib/roles";
+import { makeMe } from "@/test/render";
 import {
   MAX_RESULTS,
   normalise,
@@ -9,17 +9,17 @@ import {
   type Setting,
 } from "./search";
 
-const RECEPTION = { page: "Reception settings", path: "/settings/reception", roles: ADMIN_ROLES, scoped: true };
+const RECEPTION = { page: "Reception settings", path: "/settings/reception", who: ["settings.view", "settings.reception"] as const, scoped: true };
 
 const LIST: Setting[] = [
-  { ...RECEPTION, label: "Subdomain", section: "Organisation", id: "org-subdomain", roles: SUPER_ADMIN_ONLY },
+  { ...RECEPTION, label: "Subdomain", section: "Organisation", id: "org-subdomain", who: "operators" as const },
   { ...RECEPTION, label: "Ring a person for", section: "Call handling", id: "call-ring_seconds", words: ["transfer"] },
   { ...RECEPTION, label: "Time zone", section: "Opening hours", id: "time-zone", words: ["timezone"] },
   { ...RECEPTION, label: "Opening hours", id: "hours", words: ["business hours"] },
-  { label: "SMTP username", page: "Email server", path: "/settings/email", id: "smtp-user", roles: SUPER_ADMIN_ONLY },
-  { label: "SMTP password", page: "Email server", path: "/settings/email", id: "smtp-pwd", roles: SUPER_ADMIN_ONLY },
-  { label: "Telephone", page: "My account", section: "Profile", path: "/account", id: "profile-phone", roles: ALL_ROLES },
-  { label: "Securite", page: "My account", path: "/account", id: "x", roles: ALL_ROLES },
+  { label: "SMTP username", page: "Email server", path: "/settings/email", id: "smtp-user", who: "operators" as const },
+  { label: "SMTP password", page: "Email server", path: "/settings/email", id: "smtp-pwd", who: "operators" as const },
+  { label: "Telephone", page: "My account", section: "Profile", path: "/account", id: "profile-phone", who: "everyone" as const },
+  { label: "Securite", page: "My account", path: "/account", id: "x", who: "everyone" as const },
 ];
 
 const labels = (results: Setting[]) => results.map((s) => s.label);
@@ -32,23 +32,23 @@ describe("normalise", () => {
 
 describe("searchSettings", () => {
   it("matches the start of words, not the middle", () => {
-    expect(labels(searchSettings(LIST, "ring", "admin"))).toEqual(["Ring a person for"]);
-    expect(searchSettings(LIST, "erson", "admin")).toEqual([]);
+    expect(labels(searchSettings(LIST, "ring", makeMe("admin")))).toEqual(["Ring a person for"]);
+    expect(searchSettings(LIST, "erson", makeMe("admin"))).toEqual([]);
   });
 
   it("ignores case and accents on both sides", () => {
-    expect(labels(searchSettings(LIST, "SÉCURITÉ", "viewer"))).toEqual(["Securite"]);
-    expect(labels(searchSettings(LIST, "Téléphone", "viewer"))).toEqual(["Telephone"]);
+    expect(labels(searchSettings(LIST, "SÉCURITÉ", makeMe("viewer")))).toEqual(["Securite"]);
+    expect(labels(searchSettings(LIST, "Téléphone", makeMe("viewer")))).toEqual(["Telephone"]);
   });
 
   it("needs every word typed, in any order", () => {
-    expect(labels(searchSettings(LIST, "smtp pass", "super_admin"))).toEqual(["SMTP password"]);
-    expect(labels(searchSettings(LIST, "password smtp", "super_admin"))).toEqual(["SMTP password"]);
+    expect(labels(searchSettings(LIST, "smtp pass", makeMe("super_admin")))).toEqual(["SMTP password"]);
+    expect(labels(searchSettings(LIST, "password smtp", makeMe("super_admin")))).toEqual(["SMTP password"]);
   });
 
   it("finds a setting by its other words", () => {
-    expect(labels(searchSettings(LIST, "business hours", "admin"))).toEqual(["Opening hours"]);
-    expect(labels(searchSettings(LIST, "timezone", "admin"))).toEqual(["Time zone"]);
+    expect(labels(searchSettings(LIST, "business hours", makeMe("admin")))).toEqual(["Opening hours"]);
+    expect(labels(searchSettings(LIST, "timezone", makeMe("admin")))).toEqual(["Time zone"]);
   });
 
   it("ranks the label's start, then a label word, then the section or page, then a synonym", () => {
@@ -58,7 +58,7 @@ describe("searchSettings", () => {
       { ...RECEPTION, label: "Set opening hours" },
       { ...RECEPTION, label: "Hours", section: "Opening hours" },
     ];
-    expect(labels(searchSettings(list, "hours", "admin"))).toEqual(["Hours", "Set opening hours", "Time zone", "Something else"]);
+    expect(labels(searchSettings(list, "hours", makeMe("admin")))).toEqual(["Hours", "Set opening hours", "Time zone", "Something else"]);
   });
 
   it("puts the label that is exactly what was typed before longer ones that start with it", () => {
@@ -66,7 +66,7 @@ describe("searchSettings", () => {
       { ...RECEPTION, label: "Staff can dial outside numbers" },
       { ...RECEPTION, label: "Staff" },
     ];
-    expect(labels(searchSettings(list, "staff", "admin"))).toEqual(["Staff", "Staff can dial outside numbers"]);
+    expect(labels(searchSettings(list, "staff", makeMe("admin")))).toEqual(["Staff", "Staff can dial outside numbers"]);
   });
 
   it("keeps page order among equals", () => {
@@ -75,26 +75,26 @@ describe("searchSettings", () => {
       { ...RECEPTION, label: "Receptionist voice" },
       { ...RECEPTION, label: "Another voice" },
     ];
-    expect(labels(searchSettings(list, "voice", "admin"))).toEqual(["Voice model", "Receptionist voice", "Another voice"]);
+    expect(labels(searchSettings(list, "voice", makeMe("admin")))).toEqual(["Voice model", "Receptionist voice", "Another voice"]);
   });
 
   it("returns at most twelve", () => {
     const many: Setting[] = Array.from({ length: 20 }, (_, i) => ({ ...RECEPTION, label: `Field ${i}` }));
-    expect(searchSettings(many, "field", "admin")).toHaveLength(MAX_RESULTS);
+    expect(searchSettings(many, "field", makeMe("admin"))).toHaveLength(MAX_RESULTS);
     expect(MAX_RESULTS).toBe(12);
   });
 
   it("only offers what the role can open", () => {
-    expect(searchSettings(LIST, "subdomain", "admin")).toEqual([]);
-    expect(labels(searchSettings(LIST, "subdomain", "super_admin"))).toEqual(["Subdomain"]);
-    expect(searchSettings(LIST, "ring", "viewer")).toEqual([]);
-    expect(searchSettings(LIST, "s", "viewer").every((s) => s.path === "/account")).toBe(true);
+    expect(searchSettings(LIST, "subdomain", makeMe("admin"))).toEqual([]);
+    expect(labels(searchSettings(LIST, "subdomain", makeMe("super_admin")))).toEqual(["Subdomain"]);
+    expect(searchSettings(LIST, "ring", makeMe("viewer"))).toEqual([]);
+    expect(searchSettings(LIST, "s", makeMe("viewer")).every((s) => s.path === "/account")).toBe(true);
   });
 
   it("gives nothing for nothing typed", () => {
-    expect(searchSettings(LIST, "", "super_admin")).toEqual([]);
-    expect(searchSettings(LIST, "   ", "super_admin")).toEqual([]);
-    expect(searchSettings(LIST, " - ", "super_admin")).toEqual([]);
+    expect(searchSettings(LIST, "", makeMe("super_admin"))).toEqual([]);
+    expect(searchSettings(LIST, "   ", makeMe("super_admin"))).toEqual([]);
+    expect(searchSettings(LIST, " - ", makeMe("super_admin"))).toEqual([]);
   });
 });
 

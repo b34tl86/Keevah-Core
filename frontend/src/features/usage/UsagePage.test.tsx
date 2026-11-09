@@ -68,7 +68,7 @@ describe("Usage (one organisation)", () => {
     expect(screen.getByText("This month so far: 1,234 calls and 2,345 minutes.")).toBeInTheDocument();
     // What an organisation pays the AI is the operator's business: no cost, rate or currency anywhere.
     expect(screen.queryByText(/cost|estimate|USD|rate/i)).not.toBeInTheDocument();
-    expect(asked.map((q) => q.get("tenant_id"))).toEqual([null]);
+    expect(asked.map((q) => q.get("tenant_id"))).toEqual(["7"]);
     expect(screen.getByRole("link", { name: "Usage" })).toHaveAttribute("aria-current", "page");
   });
 
@@ -123,9 +123,10 @@ describe("Settings menu", () => {
       ["Email summaries", "/settings/email-summaries?tenant_id=7"],
       ["Data retention", "/settings/retention?tenant_id=7"],
       ["Usage", "/settings/usage?tenant_id=7"],
-      ["Users", "/settings/users?tenant_id=7"],
+      ["Members", "/settings/members?tenant_id=7"],
       ["Phone system", "/settings/phone-system?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
+      ["Accounts", "/settings/accounts"],
       ["Email server", "/settings/email"],
       ["AI models", "/settings/ai-models"],
       ["AI cost", "/settings/platform-usage"],
@@ -157,7 +158,7 @@ describe("Settings menu", () => {
       "Email summaries",
       "Data retention",
       "Usage",
-      "Users",
+      "Members",
       "Phone system",
       "My account",
     ]);

@@ -280,7 +280,7 @@ describe("SettingsPage: which organisation", () => {
       "/settings/email-summaries",
       "/settings/retention",
       "/settings/usage",
-      "/settings/users",
+      "/settings/members",
       "/settings/phone-system",
       "/account",
     ]);
@@ -2174,5 +2174,56 @@ describe("SettingsPage: dial-out PINs", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(sent.removed).toEqual(["John Smith"]);
     expect(await screen.findByText(/PIN removed for John Smith\./)).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: what each person can change", () => {
+  it("shows a Manager the Departments and Opening hours pages only", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("manager"), page: "departments" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Departments" })).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    const pages = within(nav)
+      .getAllByRole("link", { hidden: true })
+      .map((l) => l.textContent);
+    expect(pages).toEqual(["Knowledge", "Opening hours", "Departments", "Staff directory", "My account"]);
+    expect(screen.queryByRole("heading", { name: "PBX connection" })).toBeNull();
+
+    await openPage(user, "Opening hours");
+    expect(screen.getByLabelText("Time zone")).toBeDisabled();
+  });
+
+  it("sends a Manager's save with only what they may change", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("manager"), page: "departments" });
+    const fallback = await screen.findByRole("textbox", { name: "Fallback extension" });
+    await user.clear(fallback);
+    await user.type(fallback, "200");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(Object.keys(puts[0]!).sort()).toEqual([
+      "ai_fallback_extension",
+      "allow_live_transfer",
+      "department_extensions",
+      "department_options",
+      "opening_hours",
+      "staff_directory",
+    ]);
+  });
+
+  it("refuses a page with nothing the person can change", async () => {
+    mockTenantApi();
+    renderSettings({ me: makeMe("manager"), page: "phone-system" });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  });
+
+  it("starts a Manager at /settings on the first page they can use", async () => {
+    mockTenantApi();
+    const withKnowledge: RouteObject[] = [
+      { path: "/settings", element: <SettingsLayout />, children: [{ index: true, element: <SettingsHome /> }, { path: "knowledge", element: <p>Knowledge page</p> }] },
+    ];
+    const { router } = renderRoutes(withKnowledge, { me: makeMe("manager"), path: "/settings" });
+    expect(await screen.findByText("Knowledge page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/knowledge");
   });
 });

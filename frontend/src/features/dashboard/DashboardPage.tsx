@@ -12,7 +12,8 @@ import { cityOf } from "@/features/board/parts";
 import { callLogKeys } from "@/features/call-logs/api";
 import { SetupBanner } from "@/features/setup/SetupBanner";
 import { pluralize } from "@/lib/format";
-import { isAdmin, isSuper as isSuperRole } from "@/lib/roles";
+import { SETTINGS_CAPS } from "@/components/layout/nav";
+import { can, canAny } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
 import { AlertStrip } from "./AlertStrip";
 import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery, type Stats } from "./api";
@@ -50,8 +51,8 @@ export function DashboardPage() {
   const user = useUser();
   const params = useParams();
   const { search } = useLocation();
-  const isSuper = isSuperRole(user.role);
-  const tenantId = isSuper ? Number(params.tenantId) || null : user.tenant_id;
+  const isSuper = user.is_super_admin;
+  const tenantId = isSuper ? Number(params.tenantId) || null : (user.active?.tenant_id ?? null);
   const group = isSuper && tenantId === null;
   const [period, setPeriod] = usePeriod();
   const queryClient = useQueryClient();
@@ -82,7 +83,7 @@ export function DashboardPage() {
     [queryClient],
   );
 
-  const live = useLiveCalls({ onCallEnded });
+  const live = useLiveCalls({ onCallEnded, organisation: user.active?.tenant_id ?? null });
   // A super admin's stream carries every organisation's calls; everyone else's is already their own.
   const calls = useMemo(
     () => (isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls),
@@ -116,10 +117,11 @@ export function DashboardPage() {
     () => (group ? new Map(organisations.map((o) => [o.id, o.name])) : undefined),
     [group, organisations],
   );
-  const settingsLink = isSuper ? `/settings/receptionist?tenant_id=${tenantId}` : "/settings/receptionist";
+  // A member opens Settings at the first page they can use.
+  const settingsLink = isSuper ? `/settings/receptionist?tenant_id=${tenantId}` : "/settings";
   const noOrganisations = group && data?.board.length === 0;
   // Admins, and the super admin on one organisation's dashboard, are reminded until its required setup is done.
-  const setupTenantId = !group && isAdmin(user.role) ? tenantId : null;
+  const setupTenantId = !group && can(user, "setup.run") ? tenantId : null;
 
   // Automatically retire summarizing calls once their completed record appears in recent logs
   useEffect(() => {
@@ -160,7 +162,7 @@ export function DashboardPage() {
       {serverStatus && <AlertStrip panel={serverStatus} detailed={isSuper} />}
       {isSuper && <UpdateNotice />}
       <PageHeader
-        title={group ? "Group dashboard" : (row?.name ?? user.tenant_name ?? "Organisation")}
+        title={group ? "Group dashboard" : (row?.name ?? user.active?.tenant_name ?? "Organisation")}
         aside={serverStatus && <StatusPill panel={serverStatus} />}
         description={
           <>
@@ -186,7 +188,7 @@ export function DashboardPage() {
                 </Link>
               </Button>
             ) : (
-              user.role !== "viewer" && (
+              canAny(user, SETTINGS_CAPS) && (
                 <Button variant="outline" asChild className={HEADER_CONTROL}>
                   <Link to={settingsLink}>
                     <SlidersHorizontalIcon data-icon="inline-start" aria-hidden="true" />
@@ -271,7 +273,7 @@ export function DashboardPage() {
             : (
                 <>
                   <div className={ROW}>
-                    <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={isAdmin(user.role)} />
+                    <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={can(user, "calls.mark_returned")} />
                     {data && <WhatCallersWanted intents={data.stats.intents} />}
                   </div>
                   <div className={ROW}>
@@ -284,7 +286,17 @@ export function DashboardPage() {
                     )}
                     {/* After How calls ended in the page (phones reach it before the long list); left of it on wide screens. */}
                     <div className="min-w-0 xl:order-first">
-                      <RecentCalls scope={scope} zone={row?.time_zone} settingsLink={isSuper ? `/settings/phone-system?tenant_id=${tenantId}#pbx` : "/settings/phone-system#pbx"} />
+                      <RecentCalls
+                        scope={scope}
+                        zone={row?.time_zone}
+                        settingsLink={
+                          can(user, "settings.reception")
+                            ? isSuper
+                              ? `/settings/phone-system?tenant_id=${tenantId}#pbx`
+                              : "/settings/phone-system#pbx"
+                            : null
+                        }
+                      />
                     </div>
                   </div>
                   {data && (

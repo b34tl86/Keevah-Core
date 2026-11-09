@@ -81,7 +81,7 @@ export function WelcomePage() {
     );
   }
   if (status === "authenticated") {
-    if (user?.role !== "super_admin") return <Navigate to="/" replace />;
+    if (!user?.is_super_admin) return <Navigate to="/" replace />;
     return <FinishSetup />;
   }
   // Set up already: sign in, then come back for any step still to do (a super admin's Gemini key or first

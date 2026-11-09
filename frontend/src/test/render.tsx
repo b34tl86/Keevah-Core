@@ -8,18 +8,63 @@ import { AuthProvider, ME_KEY } from "@/auth/auth";
 import { ConfirmProvider } from "@/components/common/confirm";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { CallLog, CallLogDetail, Me, Role, Tenant, User } from "@/types/api";
+import type { Account, CallLog, CallLogDetail, Me, MemberRole, Tenant } from "@/types/api";
+import { capsFor } from "./caps";
 
-export function makeMe(role: Role = "admin", overrides: Partial<Me> = {}): Me {
-  return {
+const NAMES: Record<string, string> = {
+  super_admin: "Sam Super",
+  owner: "Olive Owner",
+  admin: "Ada Admin",
+  manager: "Mo Manager",
+  staff: "Vic Viewer",
+  viewer: "Vic Viewer",
+};
+
+/**
+ * The signed-in person. A member gets one membership, in organisation 7 ("Acme Corp"), with their role's default
+ * capabilities; "viewer" means Staff (the old name, until the legacy role goes). Pass `memberships` and `active`
+ * as overrides for anything else.
+ */
+export function makeMe(role: MemberRole | "super_admin" | "viewer" = "admin", overrides: Partial<Me> = {}): Me {
+  const base = {
     id: 1,
     email: `${role}@example.com`,
-    full_name: role === "super_admin" ? "Sam Super" : role === "admin" ? "Ada Admin" : "Vic Viewer",
-    role,
-    tenant_id: role === "super_admin" ? null : 7,
-    tenant_name: role === "super_admin" ? null : "Acme Corp",
+    full_name: NAMES[role] ?? "Pat Person",
     time_zone: "UTC",
     phone: null,
+  };
+  if (role === "super_admin") {
+    return {
+      ...base,
+      is_super_admin: true,
+      memberships: [],
+      active: null,
+      role: "super_admin",
+      tenant_id: null,
+      tenant_name: null,
+      ...overrides,
+    };
+  }
+  const memberRole: MemberRole = role === "viewer" ? "staff" : role;
+  // An older test naming the organisation through the legacy fields names it everywhere.
+  const tenantId = overrides.tenant_id ?? 7;
+  const tenantName = overrides.tenant_name ?? "Acme Corp";
+  const zone = overrides.time_zone ?? "UTC";
+  return {
+    ...base,
+    is_super_admin: false,
+    memberships: [{ tenant_id: tenantId, tenant_name: tenantName, role: memberRole, time_zone: zone }],
+    active: {
+      tenant_id: tenantId,
+      tenant_name: tenantName,
+      role: memberRole,
+      time_zone: zone,
+      capabilities: capsFor(memberRole),
+      departments: null,
+    },
+    role: memberRole === "owner" || memberRole === "admin" ? "admin" : "viewer",
+    tenant_id: tenantId,
+    tenant_name: tenantName,
     ...overrides,
   };
 }
@@ -64,19 +109,18 @@ export function makeCallLogDetail(overrides: Partial<CallLogDetail> = {}): CallL
   };
 }
 
-export function makeUser(overrides: Partial<User> = {}): User {
+export function makeAccount(overrides: Partial<Account> = {}): Account {
   return {
-    id: 2,
-    tenant_id: 7,
-    email: "vic@example.com",
-    full_name: "Vic Viewer",
+    id: 5,
+    email: "ana@harbourline.test",
+    full_name: "Ana Kaya",
     phone: null,
-    role: "viewer",
+    is_super_admin: false,
     is_active: true,
     two_step_enabled: false,
     created_at: "2026-10-01T09:00:00",
     last_login_at: "2026-10-22T08:30:00",
-    invite_status: null,
+    organisations: 2,
     ...overrides,
   };
 }

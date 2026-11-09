@@ -10,7 +10,7 @@ from pydantic import BaseModel, StringConstraints, model_validator
 from sqlalchemy.orm import Session
 
 from backend.database import SessionLocal, utcnow
-from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
+from backend.dependencies import get_db, platform_operator
 from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
 from backend.models import User
 from backend.schemas.common import STRICT_INPUT
@@ -21,7 +21,7 @@ from backend.services.backup.targets import describe
 from backend.services.errors import field_error
 
 router = APIRouter(prefix="/api/system/backups", tags=["backups"])
-SUPER = require_role(SUPER_ADMIN_ONLY)
+SUPER = platform_operator
 EXTERNAL_CHECK_LIMIT = "10/minute"  # reaches a share or a bucket
 BACKUP_RUN_LIMIT = "1/10 minutes"  # for everyone together: each run copies the whole database
 _BACKUP_RUN = parse(BACKUP_RUN_LIMIT)
@@ -96,7 +96,8 @@ def run_backup_now(
     if limiter.enabled and not limiter.limiter.hit(_BACKUP_RUN, "backup-run"):
         reset_at, _ = limiter.limiter.get_window_stats(_BACKUP_RUN, "backup-run")
         raise HTTPException(429, LIMIT_EXCEEDED, headers={"Retry-After": str(max(1, int(reset_at - time.time()) + 1))})
-    audit_service.record(db, "backup.run_requested", actor=user, request=request, tenant_id=None)
+    audit_service.record(db, "backup.run_requested", tenant_id=None, actor=user, actor_role="super_admin",
+                         request=request)
     db.commit()
     background.add_task(backups.requested_backup, user.id)
     return {"started": True}
@@ -133,7 +134,8 @@ def update_settings(
             raise field_error("location", f"Test connection failed: {result['detail']}")
     previous = options.save(db, body, location, user)
     after = options.raw(db)
-    audit_service.record(db, "backup.settings_changed", actor=user, request=request, tenant_id=None,
+    audit_service.record(db, "backup.settings_changed", tenant_id=None, actor=user, actor_role="super_admin",
+                         request=request,
                          details={"before": options.audit_view(previous), "after": options.audit_view(after)})
     db.commit()
     backups.apply_schedule(db)
@@ -157,7 +159,8 @@ def test_location(
     out uses the saved one."""
     location = options.stored_location(body.location, options.raw(db).get("location"))
     result = _test(location)
-    audit_service.record(db, "backup.location_tested", actor=user, request=request, tenant_id=None,
+    audit_service.record(db, "backup.location_tested", tenant_id=None, actor=user, actor_role="super_admin",
+                         request=request,
                          outcome="success" if result["ok"] else "failure",
                          details={"location": options.public_location(location), "detail": result["detail"]})
     db.commit()
@@ -174,7 +177,8 @@ def copy_to_new_location(
         raise HTTPException(409, "There's no earlier location to copy from.")
     if backups.is_copying():
         raise HTTPException(409, "Backups are being copied now.")
-    audit_service.record(db, "backup.copy_requested", actor=user, request=request, tenant_id=None)
+    audit_service.record(db, "backup.copy_requested", tenant_id=None, actor=user, actor_role="super_admin",
+                         request=request)
     db.commit()
     background.add_task(backups.copy_previous, SessionLocal, user.id)
     return {"started": True}
@@ -252,11 +256,13 @@ def check_backup(request: Request, body: RestoreCheck, db: Session = Depends(get
     try:
         found = restore.verify(db, upload_id=body.upload_id, backup_name=body.backup, key_text=body.key)
     except BackupError as exc:
-        audit_service.record(db, "backup.restore_checked", actor=user, request=request, tenant_id=None,
+        audit_service.record(db, "backup.restore_checked", tenant_id=None, actor=user, actor_role="super_admin",
+                             request=request,
                              outcome="failure", details={"detail": str(exc), "backup": body.backup})
         db.commit()
         raise field_error("key", str(exc)) from None
-    audit_service.record(db, "backup.restore_checked", actor=user, request=request, tenant_id=None,
+    audit_service.record(db, "backup.restore_checked", tenant_id=None, actor=user, actor_role="super_admin",
+                         request=request,
                          details={"backup": body.backup or "uploaded", "created_at": found["created_at"],
                                   "same_server": found["same_server"]})
     db.commit()
@@ -275,7 +281,8 @@ def request_restore(
     summary = restore.staged_summary()
     if summary is None:
         raise HTTPException(409, "Check a backup first.")
-    audit_service.record(db, "backup.restore_requested", actor=user, request=request, tenant_id=None,
+    audit_service.record(db, "backup.restore_requested", tenant_id=None, actor=user, actor_role="super_admin",
+                         request=request,
                          details={"created_at": summary["created_at"], "same_server": summary["same_server"]})
     db.commit()
     try:

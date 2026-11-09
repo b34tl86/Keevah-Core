@@ -12,6 +12,7 @@ class AuditEventOut(BaseModel):
     outcome: str
     actor_id: int | None
     actor_email: str | None
+    actor_role: str | None = None
     tenant_id: int | None
     subject: str | None
     target_type: str | None

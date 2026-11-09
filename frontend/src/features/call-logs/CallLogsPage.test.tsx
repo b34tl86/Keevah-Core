@@ -17,14 +17,16 @@ const firstRow = () => screen.findByRole("link", { name: "Alice Wong" });
 describe("CallLogsPage", () => {
   it("sends the URL's filters with the list request, dropping blank and invalid ones", async () => {
     const requests = mockCallLogList();
-    renderCallLogs("/call-logs?disposition=voicemail&q=acme&caller_name=&date_from=2026-13-40&tenant_id=7&page=x");
+    renderCallLogs("/call-logs?disposition=voicemail&q=acme&caller_name=&date_from=2026-13-40&tenant_id=3&page=x");
     await firstRow();
-    // tenant_id is dropped too: only super admins may filter by organisation.
+    // The URL's tenant_id is dropped too: only super admins filter by organisation. A member's requests name the
+    // organisation they're using.
     expect(Object.fromEntries(requests.at(-1)!)).toEqual({
       q: "acme",
       disposition: "voicemail",
       page: "1",
       page_size: "25",
+      tenant_id: "7",
     });
     expect(screen.getByRole("searchbox", { name: "Search calls" })).toHaveValue("acme");
     expect(screen.getByRole("combobox", { name: "Outcome" })).toHaveTextContent("Message taken");
@@ -311,18 +313,28 @@ describe("CallLogsPage", () => {
     expect(screen.queryByText("No calls match these filters")).not.toBeInTheDocument();
   });
 
-  it("hides Export CSV from viewers", async () => {
+  it("hides Export CSV without calls.export", async () => {
     mockCallLogList();
-    renderCallLogs("/call-logs", makeMe("viewer"));
+    renderCallLogs("/call-logs", makeMe("staff"));
     await firstRow();
     expect(screen.queryByRole("link", { name: /export/i })).not.toBeInTheDocument();
+  });
+
+  it("names a department-limited person's departments", async () => {
+    mockCallLogList();
+    const me = makeMe("staff");
+    renderCallLogs("/call-logs", { ...me, active: { ...me.active!, departments: ["billing", "support"] } });
+    await firstRow();
+    expect(
+      screen.getByText("You see calls for Billing and Support only. Calls with no department aren't shown."),
+    ).toBeInTheDocument();
   });
 
   it("links admins to a CSV export of the active filters, without the page", async () => {
     mockCallLogList([makeCallLog()], 60);
     renderCallLogs("/call-logs?disposition=voicemail&q=acme&page=2");
     const link = await screen.findByRole("link", { name: "Export CSV" });
-    expect(link).toHaveAttribute("href", "/api/call-logs/export?q=acme&disposition=voicemail");
+    expect(link).toHaveAttribute("href", "/api/call-logs/export?q=acme&disposition=voicemail&tenant_id=7");
     expect(link).toHaveAttribute("download");
   });
 

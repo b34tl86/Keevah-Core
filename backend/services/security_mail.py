@@ -38,9 +38,18 @@ def send_code(config: SmtpConfig, to: str, purpose: str, code: str) -> bool:
 INVITE_SUBJECT = "You're invited to Keevah"
 
 
-def send_invite(config: SmtpConfig, to: str, link: str, organisation: str | None) -> bool:
-    """The link to choose a password. Its token sits after "#", so opening it never puts it in a server's logs."""
+def send_invite(config: SmtpConfig, to: str, link: str, organisation: str | None, *, joining: bool = False) -> bool:
+    """The link to join an organisation (and choose a password, for a new account). Its token sits after "#", so
+    opening it never puts it in a server's logs. `joining`: they already have a Keevah account, so there's no
+    password to choose."""
     where = f"{organisation} on Keevah" if organisation else "Keevah"
+    if joining:
+        return _send(config, to, f"You've been added to {organisation or 'an organisation'} on Keevah", [
+            f"You've been added to {where}. Open this link to join, with the account you already have:",
+            link,
+            "The link works once, for 72 hours. If it has expired, ask your administrator to send a new one.",
+            "If you weren't expecting this, you can ignore this email.",
+        ], link=link)
     return _send(config, to, INVITE_SUBJECT, [
         f"You've been invited to join {where}. Choose a password to set up your account:",
         link,

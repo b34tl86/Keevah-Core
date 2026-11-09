@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type Ref } from "react"
 import { useForm, type FieldErrors } from "react-hook-form";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { ME_KEY } from "@/auth/auth";
+import { ME_KEY, useUser } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -29,6 +29,8 @@ import { SoleSection } from "./sole-section";
 import { useSettingsHref } from "./use-settings-href";
 import {
   buildPayload,
+  canEditField,
+  canUseSection,
   departmentProblemPath,
   staffProblemPath,
   isNoticeProblem,
@@ -43,7 +45,9 @@ import {
 
 const SAVED_MESSAGE = "Settings saved. New calls use them immediately.";
 
-export function SettingsForm({ tenant, isSuper, page }: { tenant: Tenant; isSuper: boolean; page: FormPage }) {
+export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage }) {
+  const me = useUser();
+  const isSuper = me.is_super_admin;
   const queryClient = useQueryClient();
   const schema = useMemo(() => makeSchema(isSuper), [isSuper]);
   const form = useForm<SettingsValues>({
@@ -55,7 +59,8 @@ export function SettingsForm({ tenant, isSuper, page }: { tenant: Tenant; isSupe
   const [formError, setFormError] = useState<string | null>(null);
   // A field that needs fixing on another settings page: say which, with a link, since it isn't on screen.
   const [elsewhere, setElsewhere] = useState<FormPage[]>([]);
-  const sections = sectionsOf(page.id);
+  // Only the cards this person can change: the rest of the organisation's settings stay as they are.
+  const sections = sectionsOf(page.id).filter((id) => canUseSection(me, id));
   const formRef = useRef<HTMLFormElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const saveBarRef = useRef<HTMLDivElement>(null);
@@ -82,7 +87,10 @@ export function SettingsForm({ tenant, isSuper, page }: { tenant: Tenant; isSupe
       // The words callers hear depend on the wording, the names and the voice.
       void queryClient.invalidateQueries({ queryKey: tenantKeys.notice(tenant.id) });
       // The dashboard shows times in the organisation's zone, which /auth/me reports.
-      if (updated.time_zone !== tenant.time_zone) void queryClient.invalidateQueries({ queryKey: ME_KEY });
+      // It also lists the organisations a member can use, which switching one off changes.
+      if (updated.time_zone !== tenant.time_zone || updated.is_active !== tenant.is_active || updated.name !== tenant.name) {
+        void queryClient.invalidateQueries({ queryKey: ME_KEY });
+      }
     },
   });
 
@@ -149,7 +157,7 @@ export function SettingsForm({ tenant, isSuper, page }: { tenant: Tenant; isSupe
     setFormError(null);
     setElsewhere([]);
     try {
-      const updated = await save.mutateAsync(buildPayload(values, isSuper, tenant));
+      const updated = await save.mutateAsync(buildPayload(values, me, tenant));
       keepFocusOutOfSaveBar();
       form.reset(valuesFrom(updated)); // also clears the password field
       pbxTest.reset(); // an earlier result described the old settings
@@ -197,7 +205,7 @@ export function SettingsForm({ tenant, isSuper, page }: { tenant: Tenant; isSupe
       case "staff":
         return <StaffSection form={form} tenant={tenant} />;
       case "hours":
-        return <HoursSection form={form} />;
+        return <HoursSection form={form} canChangeZone={canEditField(me, "time_zone")} />;
       case "retention":
         return <RetentionSection form={form} />;
     }

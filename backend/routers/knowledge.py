@@ -1,17 +1,14 @@
 import asyncio
 import contextlib
 import logging
-from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Annotated
 
 from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
     HTTPException,
-    Query,
     Request,
     Response,
     UploadFile,
@@ -21,16 +18,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.dependencies import ADMIN_ROLES, get_db, require_role
+from backend.dependencies import get_db, org_scope
 from backend.middleware.rate_limit import limiter
 from backend.models import (
     KnowledgeChunk,
     KnowledgePage,
     KnowledgeQuestion,
     KnowledgeSource,
-    Tenant,
     User,
-    UserRole,
 )
 from backend.schemas.knowledge import (
     AskIn,
@@ -46,6 +41,7 @@ from backend.schemas.knowledge import (
     SourceOut,
     SummaryOut,
 )
+from backend.permissions import Cap
 from backend.services import ai_models, audit_service
 from backend.services.knowledge import ask, providers, questions, storage
 from backend.services.knowledge.crawl import normalise
@@ -57,6 +53,7 @@ from backend.services.knowledge.extract import (
 from backend.services.knowledge.index import TIMEOUTS, has_knowledge, index_source
 from backend.services.knowledge.index import _fail as index_fail
 from backend.services.knowledge.jobs import index_document_job, read_link_job
+from backend.services.scope import OrgScope
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
@@ -70,32 +67,13 @@ STALE_AFTER = timedelta(minutes=10)  # a read that has shown no progress for thi
 NOT_FOUND = "Not found."
 
 
-@dataclass
-class Scope:
-    """Whose knowledge a request is about: an admin's own organisation, or the one a super admin chose."""
-    db: Session
-    user: User
-    tenant_id: int
+# Reading knowledge (and asking Keevah) and changing it are separate capabilities: a Manager has both, Staff neither.
+VIEW = org_scope(Cap.KNOWLEDGE_VIEW)
+EDIT = org_scope(Cap.KNOWLEDGE_EDIT)
 
 
-def get_scope(
-    request: Request,
-    tenant_id: Annotated[int | None, Query()] = None,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_role(ADMIN_ROLES)),
-) -> Scope:
-    request.state.user_id = user.id  # the rate limit on Ask is per person
-    if user.role != UserRole.super_admin:
-        return Scope(db, user, user.tenant_id)
-    if tenant_id is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose an organisation with tenant_id.")
-    if db.get(Tenant, tenant_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organisation not found.")
-    return Scope(db, user, tenant_id)
-
-
-def _source(scope: Scope, source_id: int, *kinds: str) -> KnowledgeSource:
-    source = scope.db.get(KnowledgeSource, source_id)
+def _source(db: Session, scope: OrgScope, source_id: int, *kinds: str) -> KnowledgeSource:
+    source = db.get(KnowledgeSource, source_id)
     if source is None or source.tenant_id != scope.tenant_id or (kinds and source.kind not in kinds):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     return source
@@ -106,8 +84,8 @@ def _guard_not_reading(source: KnowledgeSource) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This link is still being read")
 
 
-def _guard_count(scope: Scope, kind: str, plural: str) -> None:
-    count = scope.db.scalar(select(func.count()).select_from(KnowledgeSource).where(
+def _guard_count(db: Session, scope: OrgScope, kind: str, plural: str) -> None:
+    count = db.scalar(select(func.count()).select_from(KnowledgeSource).where(
         KnowledgeSource.tenant_id == scope.tenant_id, KnowledgeSource.kind == kind))
     if count >= LIMITS[kind]:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This organisation already has {LIMITS[kind]} {plural}")
@@ -120,10 +98,10 @@ def _same_link(url: str) -> str:
         return url
 
 
-def _guard_new_link(scope: Scope, url: str) -> None:
+def _guard_new_link(db: Session, scope: OrgScope, url: str) -> None:
     """One organisation can't add the same URL link twice (compared as the crawler would read it)."""
     wanted = _same_link(url)
-    existing = scope.db.scalars(select(KnowledgeSource.url).where(
+    existing = db.scalars(select(KnowledgeSource.url).where(
         KnowledgeSource.tenant_id == scope.tenant_id, KnowledgeSource.kind == "link"))
     if any(_same_link(u or "") == wanted for u in existing):
         raise HTTPException(status.HTTP_409_CONFLICT, "That URL link is already in the list.")
@@ -148,8 +126,9 @@ def _note_out(note: KnowledgeSource, names: dict[int, str]) -> NoteOut:
                    updated_at=note.updated_at)
 
 
-def _audit(scope: Scope, action: str, request: Request, target_type: str, target_id: int, details: dict | None = None):
-    audit_service.record(scope.db, action, actor=scope.user, request=request, tenant_id=scope.tenant_id,
+def _audit(db: Session, scope: OrgScope, action: str, request: Request, target_type: str, target_id: int,
+           details: dict | None = None):
+    audit_service.record_in(db, scope, action, request=request,
                          target_type=target_type, target_id=target_id, details=details)
 
 
@@ -161,8 +140,7 @@ def _remove_files(source: KnowledgeSource) -> None:
             path.parent.rmdir()
 
 
-def _delete_source(scope: Scope, source: KnowledgeSource) -> None:
-    db = scope.db
+def _delete_source(db: Session, scope: OrgScope, source: KnowledgeSource) -> None:
     db.query(KnowledgeChunk).filter_by(source_id=source.id).delete()
     db.query(KnowledgePage).filter_by(source_id=source.id).delete()
     db.query(KnowledgeQuestion).filter_by(answered_by_source_id=source.id).update({"answered_by_source_id": None})
@@ -171,8 +149,7 @@ def _delete_source(scope: Scope, source: KnowledgeSource) -> None:
 
 
 @router.get("", response_model=KnowledgeOut)
-def overview(scope: Scope = Depends(get_scope)):
-    db = scope.db
+def overview(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
     rows = list(db.scalars(select(KnowledgeSource).where(KnowledgeSource.tenant_id == scope.tenant_id)
                            .order_by(KnowledgeSource.created_at.desc(), KnowledgeSource.id.desc())))
     names = _names(db, rows)
@@ -194,7 +171,7 @@ def overview(scope: Scope = Depends(get_scope)):
 
 @router.post("/documents", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
 async def upload_document(request: Request, file: UploadFile, background_tasks: BackgroundTasks,
-                          scope: Scope = Depends(get_scope)):
+                          db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
     name = Path((file.filename or "").replace("\\", "/")).name
     if Path(name).suffix.lower() not in (".pdf", ".docx"):
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Upload a PDF or Word (.docx) file.")
@@ -209,55 +186,57 @@ async def upload_document(request: Request, file: UploadFile, background_tasks: 
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "This document is too large to read.") from None
     except UnreadableFile:  # not what its name says: an executable called .pdf, a zip that isn't Word
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Upload a PDF or Word (.docx) file.") from None
-    _guard_count(scope, "document", "documents")
+    _guard_count(db, scope, "document", "documents")
     source = KnowledgeSource(tenant_id=scope.tenant_id, kind="document", title=name, file_name=name,
                              bytes=len(data), status="reading", is_reading=True, added_by_user_id=scope.user.id)
-    scope.db.add(source)
-    scope.db.flush()
+    db.add(source)
+    db.flush()
     storage.save(scope.tenant_id, source.id, source.file_name, data)
-    _audit(scope, "knowledge.document_added", request, "knowledge_source", source.id, {"title": source.title})
-    scope.db.commit()
-    background_tasks.add_task(index_document_job, source.id, scope.db.get_bind())
+    _audit(db, scope, "knowledge.document_added", request, "knowledge_source", source.id, {"title": source.title})
+    db.commit()
+    background_tasks.add_task(index_document_job, source.id, db.get_bind())
     return _source_out(source, {scope.user.id: scope.user.full_name})
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_source(source_id: int, request: Request, scope: Scope = Depends(get_scope)):
-    source = _source(scope, source_id, "document", "link")
+def delete_source(source_id: int, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    source = _source(db, scope, source_id, "document", "link")
     if source.kind == "link":
         _guard_not_reading(source)
     action = "knowledge.document_removed" if source.kind == "document" else "knowledge.link_removed"
     details = {"title": source.title} if source.kind == "document" else {"url": source.url}
-    _audit(scope, action, request, "knowledge_source", source.id, details)
-    _delete_source(scope, source)
-    scope.db.commit()
+    _audit(db, scope, action, request, "knowledge_source", source.id, details)
+    _delete_source(db, scope, source)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/sources/{source_id}/pages", response_model=list[PageOut])
-def source_pages(source_id: int, scope: Scope = Depends(get_scope)):
-    source = _source(scope, source_id, "document", "link")
-    return scope.db.scalars(select(KnowledgePage).where(KnowledgePage.source_id == source.id).order_by(KnowledgePage.id)).all()
+def source_pages(source_id: int, db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
+    source = _source(db, scope, source_id, "document", "link")
+    return db.scalars(select(KnowledgePage).where(KnowledgePage.source_id == source.id).order_by(KnowledgePage.id)).all()
 
 
 @router.post("/links", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
-def add_link(payload: LinkIn, request: Request, background_tasks: BackgroundTasks, scope: Scope = Depends(get_scope)):
-    _guard_new_link(scope, payload.url)
-    _guard_count(scope, "link", "links")
+def add_link(payload: LinkIn, request: Request, background_tasks: BackgroundTasks,
+             db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    _guard_new_link(db, scope, payload.url)
+    _guard_count(db, scope, "link", "links")
     shown = payload.url.split("://", 1)[1]
     source = KnowledgeSource(tenant_id=scope.tenant_id, kind="link", title=shown[:255], url=payload.url,
                              status="reading", is_reading=True, added_by_user_id=scope.user.id)
-    scope.db.add(source)
-    scope.db.flush()
-    _audit(scope, "knowledge.link_added", request, "knowledge_source", source.id, {"url": source.url})
-    scope.db.commit()
-    background_tasks.add_task(read_link_job, source.id, scope.db.get_bind())
+    db.add(source)
+    db.flush()
+    _audit(db, scope, "knowledge.link_added", request, "knowledge_source", source.id, {"url": source.url})
+    db.commit()
+    background_tasks.add_task(read_link_job, source.id, db.get_bind())
     return _source_out(source, {scope.user.id: scope.user.full_name})
 
 
 @router.post("/links/{source_id}/update", status_code=status.HTTP_202_ACCEPTED)
-def update_link(source_id: int, request: Request, background_tasks: BackgroundTasks, scope: Scope = Depends(get_scope)):
-    source = _source(scope, source_id, "link")
+def update_link(source_id: int, request: Request, background_tasks: BackgroundTasks,
+                db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    source = _source(db, scope, source_id, "link")
     _guard_not_reading(source)
     # A link with content keeps its status (and stays searchable) while it is re-read.
     if source.status not in ("ready", "partial"):
@@ -265,13 +244,13 @@ def update_link(source_id: int, request: Request, background_tasks: BackgroundTa
     else:
         source.status_detail = "Updating…"
     source.is_reading = True
-    _audit(scope, "knowledge.link_updated", request, "knowledge_source", source.id, {"url": source.url})
-    scope.db.commit()
-    background_tasks.add_task(read_link_job, source.id, scope.db.get_bind())
+    _audit(db, scope, "knowledge.link_updated", request, "knowledge_source", source.id, {"url": source.url})
+    db.commit()
+    background_tasks.add_task(read_link_job, source.id, db.get_bind())
     return {"status": "reading"}
 
 
-async def _save_note(scope: Scope, note: KnowledgeSource, text: str,
+async def _save_note(db: Session, scope: OrgScope, note: KnowledgeSource, text: str,
                      question: KnowledgeQuestion | None = None) -> None:
     """Index a new or edited note. A new note that can't be indexed is kept as failed. An edit that can't is
     undone (old text and chunk stay) and answered with a 503, so the admin knows to try again."""
@@ -279,78 +258,79 @@ async def _save_note(scope: Scope, note: KnowledgeSource, text: str,
     note.note_text = text
     if not editing:
         note.status, note.status_detail = "reading", None
-        scope.db.commit()
+        db.commit()
     try:
         ok = await asyncio.wait_for(
-            index_source(scope.db, note.id, providers.document_embedder(), keep_on_failure=editing),
+            index_source(db, note.id, providers.document_embedder(), keep_on_failure=editing),
             NOTE_DEADLINE_SECONDS)
     except TimeoutError:  # Gemini isn't answering: give up now rather than hold the request open
         log.warning("Saving a note timed out")
-        scope.db.rollback()
+        db.rollback()
         ok = False
         if not editing:
-            index_fail(scope.db, note.id, "Couldn't save in time: edit the note to try again")
+            index_fail(db, note.id, "Couldn't save in time: edit the note to try again")
     if not ok and editing:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't save the change: try again.")
-    scope.db.refresh(note)
+    db.refresh(note)
     if question is not None and note.status in ("ready", "partial"):
         question.answered_by_source_id = note.id
-        scope.db.commit()
+        db.commit()
 
 
 @router.post("/notes", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
-async def add_note(payload: NoteIn, request: Request, scope: Scope = Depends(get_scope)):
-    _guard_count(scope, "note", "notes")
+async def add_note(payload: NoteIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    _guard_count(db, scope, "note", "notes")
     question = None
     if payload.question_id is not None:
-        question = scope.db.get(KnowledgeQuestion, payload.question_id)
+        question = db.get(KnowledgeQuestion, payload.question_id)
         if question is None or question.tenant_id != scope.tenant_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     # The title is fixed: the text is encrypted at rest and must not leak into a plain column.
     note = KnowledgeSource(tenant_id=scope.tenant_id, kind="note", title="Note",
                            note_text=payload.text, status="reading", added_by_user_id=scope.user.id)
-    scope.db.add(note)
-    scope.db.flush()
-    _audit(scope, "knowledge.note_added", request, "knowledge_source", note.id)
-    await _save_note(scope, note, payload.text, question)
+    db.add(note)
+    db.flush()
+    _audit(db, scope, "knowledge.note_added", request, "knowledge_source", note.id)
+    await _save_note(db, scope, note, payload.text, question)
     return _note_out(note, {scope.user.id: scope.user.full_name})
 
 
 @router.put("/notes/{source_id}", response_model=NoteOut)
-async def edit_note(source_id: int, payload: NoteUpdate, request: Request, scope: Scope = Depends(get_scope)):
-    note = _source(scope, source_id, "note")
-    _audit(scope, "knowledge.note_edited", request, "knowledge_source", note.id)
-    await _save_note(scope, note, payload.text)
-    return _note_out(note, _names(scope.db, [note]))
+async def edit_note(source_id: int, payload: NoteUpdate, request: Request,
+                    db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    note = _source(db, scope, source_id, "note")
+    _audit(db, scope, "knowledge.note_edited", request, "knowledge_source", note.id)
+    await _save_note(db, scope, note, payload.text)
+    return _note_out(note, _names(db, [note]))
 
 
 @router.delete("/notes/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_note(source_id: int, request: Request, scope: Scope = Depends(get_scope)):
-    note = _source(scope, source_id, "note")
-    _audit(scope, "knowledge.note_removed", request, "knowledge_source", note.id)
-    _delete_source(scope, note)
-    scope.db.commit()
+def delete_note(source_id: int, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    note = _source(db, scope, source_id, "note")
+    _audit(db, scope, "knowledge.note_removed", request, "knowledge_source", note.id)
+    _delete_source(db, scope, note)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/questions/{question_id}/dismiss", status_code=status.HTTP_204_NO_CONTENT)
-def dismiss_question(question_id: int, request: Request, scope: Scope = Depends(get_scope)):
-    question = scope.db.get(KnowledgeQuestion, question_id)
+def dismiss_question(question_id: int, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    question = db.get(KnowledgeQuestion, question_id)
     if question is None or question.tenant_id != scope.tenant_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     question.dismissed_at = utcnow()
-    _audit(scope, "knowledge.question_dismissed", request, "knowledge_question", question.id)
-    scope.db.commit()
+    _audit(db, scope, "knowledge.question_dismissed", request, "knowledge_question", question.id)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/ask", response_model=AskOut)
 @limiter.limit(ASK_LIMIT, key_func=lambda request: f"user:{getattr(request.state, 'user_id', 'anonymous')}")
-async def ask_keevah(request: Request, payload: AskIn, scope: Scope = Depends(get_scope)):
+async def ask_keevah(request: Request, payload: AskIn, db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
     try:
         result = await asyncio.wait_for(ask.answer(
-            scope.db, scope.tenant_id, payload.question, providers.question_embedder(),
-            providers.answerer(ai_models.get_models(scope.db).summary_model)), ASK_DEADLINE_SECONDS)
+            db, scope.tenant_id, payload.question, providers.question_embedder(),
+            providers.answerer(ai_models.get_models(db).summary_model)), ASK_DEADLINE_SECONDS)
     except TIMEOUTS:  # the deadline, or the embed's or the answer's own timeout
         log.warning("Ask Keevah timed out")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Couldn't get an answer: try again.") from None

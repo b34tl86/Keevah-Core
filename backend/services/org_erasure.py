@@ -68,7 +68,8 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
             "dead_letters": len(dead_letters),
         }
         _delete(db, CallTallyBreakdown, tenant_id)  # usage too: the counts by intent and department
-        audit_service.record(db, "tenant.history_cleared", actor=actor, request=request, tenant_id=tenant_id,
+        audit_service.record(db, "tenant.history_cleared", actor=actor, actor_role="super_admin", request=request,
+                             tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id, details={"erased": erased})
         db.commit()
     except BaseException:
@@ -114,7 +115,8 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
         if db.execute(delete(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(False))).rowcount != 1:
             raise StillActive
         _blank_audit_details(db, tenant_id)
-        audit_service.record(db, "tenant.removed", actor=actor, request=request, tenant_id=tenant_id,
+        audit_service.record(db, "tenant.removed", actor=actor, actor_role="super_admin", request=request,
+                             tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id,
                              details={"name": name, "id": tenant_id, "erased": erased})
         db.commit()

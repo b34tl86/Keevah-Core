@@ -126,12 +126,13 @@ def test_changes_are_audited(admin_client, db, admin):
 def test_an_admin_can_reset_someone_in_their_organisation(admin_client, app, db, viewer):
     enrol_two_step(db, viewer)
     theirs = authenticate(TestClient(app), viewer)
-    assert admin_client.post(f"/api/users/{viewer.id}/two-step/reset", headers=H).status_code == 204
+    assert admin_client.post(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/two-step/reset",
+                             headers=H).status_code == 204
     assert theirs.get("/auth/me").status_code == 401  # signed out everywhere
     db.expire_all()
     assert db.query(UserFactor).filter_by(user_id=viewer.id).count() == 0
     assert db.query(AuditEvent).filter_by(action="user.two_step_reset", target_id=str(viewer.id)).count() == 1
-    listed = {u["id"]: u for u in admin_client.get("/api/users").json()}
+    listed = {u["user_id"]: u for u in admin_client.get(f"/api/tenants/{viewer.tenant_id}/members").json()}
     assert listed[viewer.id]["two_step_enabled"] is False
 
 
@@ -139,15 +140,17 @@ def test_admins_cannot_reset_their_own_or_another_organisations(admin_client, db
     from backend.models import UserRole
     from tests.conftest import make_tenant, make_user
 
-    assert admin_client.post(f"/api/users/{admin.id}/two-step/reset", headers=H).status_code == 400
+    assert admin_client.post(f"/api/tenants/{admin.tenant_id}/members/{admin.id}/two-step/reset",
+                             headers=H).status_code == 400
     other = make_user(db, "x@other.com", UserRole.viewer, make_tenant(db, "Other", "other"))
     enrol_two_step(db, other)
-    assert admin_client.post(f"/api/users/{other.id}/two-step/reset", headers=H).status_code == 404
+    assert admin_client.post(f"/api/tenants/{admin.tenant_id}/members/{other.id}/two-step/reset",
+                             headers=H).status_code == 404
 
 
 def test_the_user_list_shows_who_uses_two_step(admin_client, db, viewer):
     enrol_two_step(db, viewer)
-    listed = {u["id"]: u for u in admin_client.get("/api/users").json()}
+    listed = {u["user_id"]: u for u in admin_client.get(f"/api/tenants/{viewer.tenant_id}/members").json()}
     assert listed[viewer.id]["two_step_enabled"] is True
 
 

@@ -20,7 +20,8 @@ export interface BoardRow {
   last_call_at: string | null;
   live_calls: number;
   ai_problems_24h: number;
-  failed_emails_24h: number;
+  /** null: hidden from this person (they see only some departments). */
+  failed_emails_24h: number | null;
 }
 
 export interface Board {

@@ -1,23 +1,54 @@
 // Shapes returned by the FastAPI backend (backend/schemas/*). Hand-written: the API is small.
 // Timestamps are naive-UTC ISO strings; parse them with lib/format.ts parseUtc().
+import type { Capability } from "@/lib/capabilities";
 
 export type Role = "super_admin" | "admin" | "viewer";
 export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned";
 export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
-/** GET /auth/me */
+/** A role in one organisation. Built-in roles today; treat any other string as a role name to show. */
+export type MemberRole = "owner" | "admin" | "manager" | "staff";
+
+/** One organisation the person can use (switched on, accepted, organisation on). */
+export interface MembershipSummary {
+  tenant_id: number;
+  tenant_name: string;
+  role: MemberRole;
+  time_zone: string;
+}
+
+/** The organisation this tab is using, and what the person may do there. */
+export interface ActiveOrganisation extends Omit<MembershipSummary, "role"> {
+  /** null: an operator who named an organisation. */
+  role: MemberRole | null;
+  /** Sorted capability names (backend/permissions.py Cap). */
+  capabilities: Capability[];
+  /** Sorted; null: every department. */
+  departments: string[] | null;
+}
+
+/** GET /auth/me?tenant_id= */
 export interface Me {
   id: number;
   email: string;
   full_name: string;
-  role: Role;
-  tenant_id: number | null;
-  tenant_name: string | null;
-  /** Show dates and times in this zone: the organisation's, or UTC for super admins. */
-  time_zone: string;
   /** International format, e.g. "+971501234567". */
   phone: string | null;
+  /** A platform operator: every capability in every organisation, and never a member of one. */
+  is_super_admin: boolean;
+  /** Usable memberships, by organisation name; [] for operators. */
+  memberships: MembershipSummary[];
+  /** The requested organisation if usable, else the first; null for operators who named none. */
+  active: ActiveOrganisation | null;
+  /** Show dates and times in this zone: the active organisation's, or UTC. */
+  time_zone: string;
+  /** @deprecated until Task 8a: "super_admin", or "admin"/"viewer" for the active role. Use is_super_admin and active. */
+  role: Role;
+  /** @deprecated: use active.tenant_id. */
+  tenant_id: number | null;
+  /** @deprecated: use active.tenant_name. */
+  tenant_name: string | null;
 }
 
 /** GET /api/metrics */
@@ -148,6 +179,8 @@ export interface CallLogDetail extends CallLog {
   /** The organisation's receptionist name now (calls don't record it); null when it has none. */
   receptionist_name: string | null;
   transcripts: TranscriptEntry[];
+  /** True: transcripts is empty because this person may not read transcripts. */
+  transcripts_hidden?: boolean;
 }
 
 export interface CallLogPage {
@@ -171,42 +204,38 @@ export interface CallLogFilters {
   tenant_id?: number;
 }
 
-/** UserOut */
-export interface User {
+/** AccountOut (GET /api/users, operators only): one login across the platform. */
+export interface Account {
   id: number;
-  tenant_id: number | null;
   email: string;
   full_name: string;
   phone: string | null;
-  role: Role;
+  is_super_admin: boolean;
+  /** Off: switched off everywhere by an operator. */
   is_active: boolean;
   two_step_enabled: boolean;
   created_at: string;
   last_login_at: string | null;
-  /** An emailed invite they haven't used yet; "failed": it couldn't be sent (or their address changed). */
-  invite_status: "pending" | "failed" | null;
+  /** How many organisations they belong to (0 for operators). */
+  organisations: number;
 }
 
-/** A password set now, or `invite`: they're emailed a link to choose their own (then no password). */
-export interface UserCreate {
+/** POST /api/users: a new operator (super admin). People in organisations are invited from Members. */
+export interface OperatorCreate {
   email: string;
-  password?: string;
-  invite?: boolean;
   full_name: string;
-  role: Role;
-  tenant_id?: number | null;
+  password: string;
   phone?: string | null;
 }
 
-export interface UserUpdate {
+export interface AccountUpdate {
   full_name?: string;
   /** Changing it signs them out everywhere: it's how they sign in. */
   email?: string;
   /** null clears it. */
   phone?: string | null;
-  role?: Role;
-  is_active?: boolean;
   password?: string;
+  is_active?: boolean;
 }
 
 /**
@@ -276,9 +305,21 @@ export interface Tenant {
   /** Its admins and viewers see server status on their dashboard; only super admins change it. */
   show_server_status: boolean;
   created_at: string;
+  /** No active Owner: an operator needs to invite or promote one (operators' list). */
+  needs_owner?: boolean;
+}
+
+/** TenantCreate.owner: the organisation's first Owner, invited by email (or, with invite false, given a password). */
+export interface FirstOwner {
+  email: string;
+  full_name: string;
+  invite: boolean;
+  password?: string;
 }
 
 export interface TenantCreate {
+  /** Optional: an organisation can start with no Owner and get one later from Members. */
+  owner?: FirstOwner;
   name: string;
   subdomain: string;
   pbx_host: string;
@@ -302,7 +343,7 @@ export interface TenantCreate {
   email_trigger?: "all" | "action_required";
 }
 
-export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
+export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">> & {
   ami_password?: string;
   /** Super admins: the AI's SIP extension ("" or null removes it) and its password (leave out to keep it). */
   sip_extension?: string | null;
@@ -608,4 +649,63 @@ export interface Incidents {
 /** POST /api/system/alerts/test: how many alerts went out (one per super admin it reached). */
 export interface TestAlertResult {
   sent: number;
+}
+
+/** MemberOut (GET /api/tenants/{id}/members): one person in one organisation. Never names their other ones. */
+export interface Member {
+  user_id: number;
+  tenant_id: number;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  role: MemberRole;
+  can_read_transcripts: boolean;
+  can_export: boolean;
+  /** null: every department. A name the organisation no longer has stays until someone changes it. */
+  departments: string[] | null;
+  /** Switched on in this organisation. */
+  is_active: boolean;
+  /** Their account is on (an operator can switch it off everywhere). */
+  account_active: boolean;
+  two_step_enabled: boolean;
+  invite_status: "pending" | "failed" | null;
+  /** They also belong to another organisation (which isn't named), so only they change their sign-in details. */
+  shared_account: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  /** The signed-in person may change this member's role, access and status. */
+  can_manage: boolean;
+  /** ...and their name, email, phone and password. */
+  can_edit_account: boolean;
+}
+
+/** POST /api/tenants/{id}/members. Switches left out take the role's defaults. */
+export interface MemberInvite {
+  email: string;
+  full_name: string;
+  role: MemberRole;
+  can_read_transcripts?: boolean;
+  can_export?: boolean;
+  departments?: string[] | null;
+  phone?: string | null;
+  /** Email them a link; false adds them now with `password` (or, for an operator, an existing account as it is). */
+  invite: boolean;
+  password?: string;
+}
+
+/** PUT /api/tenants/{id}/members/{user_id}: only what changed. departments null = every department. */
+export interface MemberUpdate {
+  role?: MemberRole;
+  can_read_transcripts?: boolean;
+  can_export?: boolean;
+  departments?: string[] | null;
+  is_active?: boolean;
+}
+
+/** PUT /api/tenants/{id}/members/{user_id}/account: account stewards only. */
+export interface MemberAccountUpdate {
+  full_name?: string;
+  email?: string;
+  phone?: string | null;
+  password?: string;
 }

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Building2Icon, PlusIcon, SearchXIcon } from "lucide-react";
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ActiveBadge } from "@/components/common/badges";
+import { ActiveBadge, ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -227,7 +227,11 @@ export function TenantsPage() {
                           {Object.keys(tenant.department_extensions ?? {}).length}
                         </TableCell>
                         <TableCell>
-                          <ActiveBadge active={tenant.is_active} />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <ActiveBadge active={tenant.is_active} />
+                            {/* No active Owner yet: invite or promote one (Members). */}
+                            {tenant.needs_owner && <ToneBadge tone="warning">Needs an owner</ToneBadge>}
+                          </div>
                         </TableCell>
                         <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
                           {formatDate(tenant.created_at)}
