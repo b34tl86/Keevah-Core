@@ -8,7 +8,7 @@ export type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;
 
 export interface RequestOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** Sent as JSON, except FormData, which goes as multipart with the browser's own boundary. */
   body?: unknown;
   query?: Query;
@@ -121,6 +121,7 @@ export const api = {
   post: <T>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "POST", body, query }),
   put: <T>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "PUT", body, query }),
   delete: <T = void>(path: string, query?: Query) => request<T>(path, { method: "DELETE", query }),
+  patch: <T>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "PATCH", body, query }),
   /** POSTs JSON and returns the response's bytes (a recording). Same CSRF header, refresh-and-retry and errors. */
   postForBytes: (path: string, body?: unknown, timeoutMs?: number) =>
     request<ArrayBuffer>(path, { method: "POST", body, timeoutMs, responseType: "bytes" }),

@@ -4,7 +4,6 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { PhoneForwardedIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useUser } from "@/auth/auth";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,11 +16,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { tenantQuery } from "@/features/tenants/api";
 import { request } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { can } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
+import { liveCallOptionsQuery } from "./api";
 
 /** The ring time plus Keeva's handover line and the bridge: the backend answers once it knows. */
 const TAKE_OVER_TIMEOUT_MS = 180_000;
@@ -38,11 +36,10 @@ const sendToFallback = (call: LiveCall) =>
     timeoutMs: TAKE_OVER_TIMEOUT_MS,
   });
 
-/** Shown when the organisation allows it, it has a fallback extension, and this person may (calls.take_over). */
+/** Shown when the organisation allows it, it has a fallback extension, and this person may (calls.take_over): the
+ * options the API gives for the call's organisation. */
 export function SendToFallback({ call }: { call: LiveCall }) {
-  const user = useUser();
-  const allowed = can(user, "calls.take_over");
-  const tenant = useQuery({ ...tenantQuery(call.tenant_id), enabled: allowed, staleTime: 60_000 });
+  const options = useQuery(liveCallOptionsQuery(call.tenant_id));
   const [confirming, setConfirming] = useState(false);
   const send = useMutation({
     mutationFn: () => sendToFallback(call),
@@ -54,8 +51,8 @@ export function SendToFallback({ call }: { call: LiveCall }) {
     onError: (error) => toast.error(errorMessage(error)),
   });
 
-  const extension = tenant.data?.ai_fallback_extension?.trim();
-  if (!allowed || !tenant.data?.allow_live_transfer || !extension) return null;
+  const extension = options.data?.fallback_extension;
+  if (!options.data?.can_send_to_fallback || !extension) return null;
   const someoneElse = call.taken_by && !send.isPending;
 
   return (

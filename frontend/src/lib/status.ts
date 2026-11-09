@@ -33,7 +33,8 @@ export const MEMBER_ROLES: Record<MemberRole | "operator", { label: string; tone
   owner: { label: "Owner", tone: "violet", description: "Everything, including other owners" },
   admin: { label: "Admin", tone: "indigo", description: "Everything except managing owners" },
   manager: { label: "Manager", tone: "info", description: "Calls, departments, opening hours and knowledge" },
-  staff: { label: "Staff", tone: "neutral", description: "Calls and messages" },
+  receptionist: { label: "Receptionist", tone: "success", description: "Live calls, call logs and messages; takes calls to their own phone" },
+  staff: { label: "Staff", tone: "neutral", description: "Calls and messages, read only" },
   operator: { label: "Operator", tone: "violet", description: "Runs Keevah for every organisation" },
 };
 

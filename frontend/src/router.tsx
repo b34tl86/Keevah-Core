@@ -107,6 +107,7 @@ export const routes: RouteObject[] = [
               { element: <RequireCap cap="knowledge.view" />, children: [{ path: "knowledge", lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }) }] },
               { element: <RequireCap cap="dial_out.manage" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
               { element: <RequireCap cap="members.view" />, children: [{ path: "members", lazy: async () => ({ Component: (await import("@/features/members/MembersPage")).MembersPage }) }] },
+              { element: <RequireCap cap="roles.manage" />, children: [{ path: "roles", lazy: async () => ({ Component: (await import("@/features/roles/RolesPage")).RolesPage }) }] },
               // The old Users page: an organisation's people are its Members now.
               { path: "users", element: <LegacyRedirect to="/settings/members" /> },
               { element: <RequireCap cap="usage.view" />, children: [{ path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) }] },

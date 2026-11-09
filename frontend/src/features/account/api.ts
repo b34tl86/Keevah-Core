@@ -77,6 +77,9 @@ export const activityQuery = () =>
 export const accountApi = {
   /** Name and phone. Returns the updated Me: put it in the ["me"] cache. */
   updateProfile: (body: { full_name?: string; phone?: string | null }) => api.put<Me>("/auth/profile", body),
+  /** Your own extension in one organisation, which Take call rings; null clears it. Returns the updated Me. */
+  updateExtension: (tenantId: number, extension: string | null) =>
+    api.put<Me>(`/auth/organisations/${tenantId}/extension`, { extension }),
   /** "code_sent": confirm with the code emailed to the new address. "changed": done (no email server is set up). */
   requestEmailChange: (body: { new_email: string; current_password: string }) =>
     api.post<{ status: "code_sent" | "changed" }>("/auth/email/request", body),

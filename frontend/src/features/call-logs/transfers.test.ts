@@ -62,3 +62,25 @@ describe("describeAttempt for a dial-out", () => {
     expect(describeAttempt(dialOut({ dialled: "+97142345678", person: "John Smith" }))).toBe("Dialled 04 234 5678 for John Smith");
   });
 });
+
+describe("a takeover from the dashboard", () => {
+  const takeover = (overrides: Partial<TransferAttempt>): TransferAttempt => ({
+    department: null,
+    style: "takeover",
+    outcome: "put_through",
+    notes_due: false,
+    by: "Sam Lee (Receptionist)",
+    reason: "taken",
+    ...overrides,
+  });
+
+  it("says who took it, with their role and when", () => {
+    expect(describeAttempt(takeover({ at: "2026-11-09T10:42:00+00:00" }))).toMatch(/^Taken by Sam Lee \(Receptionist\) at \d{1,2}:42/);
+    expect(describeAttempt(takeover({}))).toBe("Taken by Sam Lee (Receptionist)");
+    expect(describeAttempt(takeover({ outcome: "no_answer" }))).toBe("Sam Lee (Receptionist) tried to take it · no answer");
+  });
+
+  it("says who sent it to the fallback", () => {
+    expect(describeAttempt(takeover({ by: "Sam Lee", reason: "fallback" }))).toBe("Sent to the fallback by Sam Lee");
+  });
+});

@@ -17,7 +17,18 @@ import { StateLine } from "./StateLine";
  * Web addresses read with the pages beneath them. Each has its own Update (read it again now) and Remove, and
  * "See the pages" lists what was read and why anything wasn't. Several per organisation, up to 10.
  */
-export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links: KnowledgeSource[]; name: string }) {
+export function UrlLinks({
+  scope,
+  links,
+  name,
+  canEdit = true,
+}: {
+  scope: KnowledgeScope;
+  links: KnowledgeSource[];
+  name: string;
+  /** knowledge.edit: add, update and remove. Without it the list is read only. */
+  canEdit?: boolean;
+}) {
   const id = useId();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -98,6 +109,7 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
       flush
       description="A web page and the pages beneath it, read now and whenever you press Update. Up to 10 links and 200 pages each."
     >
+      {canEdit && (
       <form onSubmit={onAdd} noValidate className="grid gap-x-2 gap-y-1.5 border-b border-board-rule px-(--card-spacing) py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
         <Label htmlFor={`${id}-url`} className="sm:col-span-2">
           Web address
@@ -124,6 +136,7 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
           </p>
         )}
       </form>
+      )}
       <p role="status" className="sr-only">
         {announcement}
       </p>
@@ -174,6 +187,7 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
                     </p>
                   )}
                 </div>
+                {canEdit && (
                 <div className="flex shrink-0 gap-2">
                   <Button
                     variant="outline"
@@ -194,6 +208,7 @@ export function UrlLinks({ scope, links, name }: { scope: KnowledgeScope; links:
                     Remove
                   </Button>
                 </div>
+                )}
                 {error && (
                   <p role="alert" className="basis-full text-sm text-destructive">
                     {error}

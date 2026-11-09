@@ -32,11 +32,14 @@ export function Notes({
   draft,
   onAdd,
   onClose,
+  canEdit = true,
 }: {
   scope: KnowledgeScope;
   notes: KnowledgeNote[];
   name: string;
   draft: NoteDraft | null;
+  /** knowledge.edit: add, edit and remove. Without it the notes are read only. */
+  canEdit?: boolean;
   onAdd: () => void;
   onClose: () => void;
 }) {
@@ -128,6 +131,7 @@ export function Notes({
       flush
       description="Short facts in your own words, up to 1,000 characters each and 100 in all. A note wins over documents and URL links when they disagree."
     >
+      {canEdit && (
       <div ref={formArea} className="border-b border-board-rule px-(--card-spacing) py-3">
         {draft ? (
           <NoteForm
@@ -147,6 +151,7 @@ export function Notes({
           </Button>
         )}
       </div>
+      )}
       <p role="status" className="sr-only">
         {announcement}
       </p>
@@ -183,6 +188,7 @@ export function Notes({
                           {[note.added_by_name, formatDate(note.created_at)].filter(Boolean).join(" · ")}
                         </p>
                       </div>
+                      {canEdit && (
                       <div className="flex shrink-0 gap-2">
                         <Button
                           variant="outline"
@@ -207,6 +213,7 @@ export function Notes({
                           Remove
                         </Button>
                       </div>
+                      )}
                       {error && (
                         <p role="alert" className="basis-full text-sm text-destructive">
                           {error}

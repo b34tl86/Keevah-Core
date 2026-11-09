@@ -7,8 +7,8 @@ import { makeMe, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { OrganisationSwitcher } from "./OrganisationSwitcher";
 
-const harbourline = { tenant_id: 7, tenant_name: "Harbourline Logistics", role: "owner" as const, time_zone: "Asia/Dubai" };
-const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as const, time_zone: "Europe/London" };
+const harbourline = { tenant_id: 7, tenant_name: "Harbourline Logistics", role: "owner" as const, role_name: "Owner", time_zone: "Asia/Dubai", extension: null };
+const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as const, role_name: "Staff", time_zone: "Europe/London", extension: null };
 
 function meIn(memberships: Me["memberships"], activeId = 7): Me {
   const me = makeMe("owner");

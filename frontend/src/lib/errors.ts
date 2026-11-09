@@ -5,12 +5,15 @@ export type FieldErrors = Record<string, string>;
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: FieldErrors;
+  /** A machine-readable reason the server gave with its message ({"code": "no_extension", "message": "…"}). */
+  readonly code: string | null;
 
-  constructor(status: number, message: string, fieldErrors: FieldErrors = {}) {
+  constructor(status: number, message: string, fieldErrors: FieldErrors = {}, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.code = code;
   }
 }
 
@@ -50,6 +53,12 @@ export async function apiErrorFrom(resp: Response): Promise<ApiError> {
     /* empty or non-JSON body (e.g. a proxy error page) */
   }
   if (typeof detail === "string") return new ApiError(resp.status, detail);
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const { code, message } = detail as { code?: unknown; message?: unknown };
+    if (typeof code === "string") {
+      return new ApiError(resp.status, typeof message === "string" ? message : defaultMessage(resp.status), {}, code);
+    }
+  }
   const fields = parseFieldErrors(detail);
   if (Object.keys(fields).length) return new ApiError(resp.status, "Please fix the highlighted fields.", fields);
   return new ApiError(resp.status, defaultMessage(resp.status));
