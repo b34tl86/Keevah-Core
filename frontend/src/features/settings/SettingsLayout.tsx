@@ -2,7 +2,8 @@
 // (Receptionist), where they go (Routing), what's sent and kept (Alerts and records), who and what connects (Access), the
 // platform's (super admins) and your own account.
 import { useQuery } from "@tanstack/react-query";
-import { useId } from "react";
+import { ChevronDownIcon } from "lucide-react";
+import { useId, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
@@ -100,6 +101,12 @@ export function SettingsLayout() {
   const navigate = useNavigate();
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
   const groups = useGroups(isSuper, user.role);
+  const navId = useId();
+  // One group open at a time, so the menu fits the screen: the one you opened on this page, otherwise the current
+  // page's group. Going to another page opens that page's group.
+  const [opened, setOpened] = useState<{ path: string; label: string | null }>({ path: "", label: null });
+  const openGroup =
+    opened.path === pathname ? opened.label : groups.find((g) => g.items.some((i) => i.path === pathname))?.label;
   const href = (item: Item) => (item.scoped && isSuper && tenantId ? `${item.path}?tenant_id=${tenantId}` : item.path);
   // A link to a section or a field ("#pbx" from the setup checklist, "#call-ring_seconds" from the search) opens there,
   // on whichever settings page it is.
@@ -108,7 +115,7 @@ export function SettingsLayout() {
   return (
     <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-10">
       <aside className="mb-6 lg:mb-0">
-        {/* Taller than a short screen: it scrolls on its own, so the last groups stay reachable. */}
+        {/* The folded groups keep it within the screen; on a very short one it still scrolls on its own. */}
         <div className="space-y-5 lg:sticky lg:top-20 lg:-mr-2 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-2 lg:pb-4">
           <SettingsSearchBox />
           {/* Phones: the same destinations as one menu. */}
@@ -133,41 +140,103 @@ export function SettingsLayout() {
             </NativeSelect>
           </div>
           <nav aria-label="Settings" className="hidden lg:block">
-            {groups.map((group) => (
-              <div key={group.label} className="mb-5">
-                <p className="px-3 pb-1.5 text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-                  {group.label}
-                </p>
-                {group.label === "Organisation" &&
-                  (isSuper ? (
-                    <OrganisationPicker tenantId={tenantId} className="mb-2 px-1" />
+            {groups.map((group, index) => {
+              // The group of the page you're on: its title carries the yellow marker too.
+              const current = group.items.some((item) => item.path === pathname);
+              // Organisation (the plate, the picker and Setup) always shows; every other group folds away.
+              const fixed = group.label === "Organisation";
+              const open = fixed || openGroup === group.label;
+              const titleId = `${navId}-group-${index}`;
+              const panelId = `${navId}-panel-${index}`;
+              const marker = current && <span aria-hidden="true" className="size-1.5 rounded-full bg-wayfinding" />;
+              return (
+                // A labelled group, so a screen reader names the group as you move into its links.
+                <div
+                  key={group.label}
+                  role="group"
+                  aria-labelledby={titleId}
+                  className="border-t border-border py-1.5 first:border-t-0 first:pt-0"
+                >
+                  {fixed ? (
+                    <p
+                      id={titleId}
+                      className="flex items-center gap-2 px-3 pb-2 text-xs font-semibold tracking-[0.06em] text-foreground uppercase"
+                    >
+                      {group.label}
+                      {marker}
+                    </p>
                   ) : (
-                    <p className="px-3 pb-2 text-sm font-semibold">{user.tenant_name}</p>
-                  ))}
-                <ul className="space-y-0.5">
-                  {group.items.map((item) => {
-                    const active = pathname === item.path;
-                    return (
-                      <li key={item.path}>
-                        <NavLink
-                          to={href(item)}
-                          aria-current={active ? "page" : undefined}
-                          className={cn(
-                            "flex items-baseline justify-between gap-2 rounded-md px-3 py-1.5 text-sm no-underline transition-colors hover:bg-muted",
-                            active
-                              ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--wayfinding)]"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {item.label}
-                          {item.path === "/settings/setup" && <SetupProgress tenantId={tenantId} />}
-                        </NavLink>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
+                    <button
+                      type="button"
+                      id={titleId}
+                      aria-expanded={open}
+                      aria-controls={panelId}
+                      onClick={() => setOpened({ path: pathname, label: open ? null : group.label })}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold tracking-[0.06em] text-foreground uppercase transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    >
+                      {group.label}
+                      {marker}
+                      <ChevronDownIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "ml-auto size-4 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none",
+                          open && "rotate-180",
+                        )}
+                      />
+                    </button>
+                  )}
+                  {fixed &&
+                    (isSuper ? (
+                      <OrganisationPicker tenantId={tenantId} className="mb-2 px-1" />
+                    ) : (
+                      <p className="px-3 pb-2 text-sm font-semibold">{user.tenant_name}</p>
+                    ))}
+                  {/* Folds by animating the row's height from 0fr to 1fr; a closed group is out of the tab order and
+                      hidden from screen readers. */}
+                  <div
+                    id={panelId}
+                    inert={!open}
+                    aria-hidden={!open || undefined}
+                    className={cn(
+                      "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+                      open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                    )}
+                  >
+                    <div className="overflow-hidden">
+                      {/* Indented under the title on a hairline, so the pages read as the group's own. */}
+                      <ul
+                        className={cn(
+                          "mb-1 ml-3 space-y-0.5 border-l",
+                          !fixed && "mt-0.5",
+                          current ? "border-foreground/25" : "border-border",
+                        )}
+                      >
+                        {group.items.map((item) => {
+                          const active = pathname === item.path;
+                          return (
+                            <li key={item.path}>
+                              <NavLink
+                                to={href(item)}
+                                aria-current={active ? "page" : undefined}
+                                className={cn(
+                                  "-ml-px flex items-baseline justify-between gap-2 rounded-r-md px-3 py-1.5 text-sm font-normal no-underline transition-colors hover:bg-muted",
+                                  active
+                                    ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--wayfinding)]"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {item.label}
+                                {item.path === "/settings/setup" && <SetupProgress tenantId={tenantId} />}
+                              </NavLink>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </nav>
         </div>
       </aside>
