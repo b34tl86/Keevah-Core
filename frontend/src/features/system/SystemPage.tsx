@@ -1,5 +1,8 @@
+// System health, in two columns from 1280px: on the left whether everything is working (the checks, then the outage
+// history), on the right this server itself (what it runs, its updates, its backups). Problems come first.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleCheckIcon, CircleDashedIcon, CircleXIcon, RefreshCwIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "cn";
 import { ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -9,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
-import type { Tone } from "@/lib/status";
+import { formatTime, pluralize } from "@/lib/format";
+import { TONE_CLASSES, type Tone } from "@/lib/status";
 import { AlertsSection } from "./AlertsSection";
 import { systemApi, systemStatusQuery, type CheckStatus, type ExternalCheck, type HealthCheck } from "./api";
 import { BackupsSection } from "./BackupsSection";
@@ -23,121 +27,227 @@ const STATUS: Record<CheckStatus, { label: string; tone: Tone; icon: LucideIcon;
 };
 
 export function SystemPage() {
+  const status = useQuery(systemStatusQuery());
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="System health"
-        description="Is everything under the organisations working: the database, the telephony service, the AI, email. Platform settings are in Settings."
+        aside={status.isSuccess && <HealthPill checks={status.data.checks} />}
+        description="Whether everything under the organisations is working: the database, the telephony service, the AI and email. Platform settings are in Settings."
       />
-      <HealthSection />
-      <UpdatesSection />
-      <AlertsSection />
-      <BackupsSection />
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:items-start">
+        <div className="min-w-0 space-y-6">
+          <HealthSection />
+          <AlertsSection />
+        </div>
+        {/* Narrow on wide screens: the sections lay out by the column's width, not the window's. */}
+        <div className="@container min-w-0 space-y-6">
+          <AboutSection />
+          <UpdatesSection />
+          <BackupsSection />
+        </div>
+      </div>
     </div>
   );
 }
 
+/** The checks in plain words beside the title: what's wrong, or that nothing is. Leads to the checks. */
+function HealthPill({ checks }: { checks: HealthCheck[] }) {
+  const problems = checks.filter((c) => c.status === "error").length;
+  const warnings = checks.filter((c) => c.status === "warning").length;
+  const [tone, words]: [Tone, string] = problems
+    ? ["danger", pluralize(problems, "problem") + (warnings ? `, ${warnings} to look at` : "")]
+    : warnings
+      ? ["warning", pluralize(warnings, "thing to look at", "things to look at")]
+      : ["success", "Everything is working"];
+  return (
+    <a
+      href="#health"
+      className={cn(
+        "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap hover:underline",
+        "relative before:absolute before:inset-x-0 before:-inset-y-2.5",
+        TONE_CLASSES[tone],
+      )}
+    >
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+      {words}
+    </a>
+  );
+}
+
+/** A check that needs someone: its state in words, and what's wrong. */
 function CheckRow({ check }: { check: HealthCheck }) {
   const info = STATUS[check.status] ?? STATUS.not_configured;
   const Icon = info.icon;
   return (
     <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
       <Icon aria-hidden="true" className={cn("mt-0.5 size-5 shrink-0", info.iconClass)} />
+      {/* The state sits beside the name, so the detail keeps the row's full width on a phone. */}
       <div className="min-w-0 flex-1 text-sm">
-        <div className="font-medium">{check.label}</div>
-        <div className="break-words text-muted-foreground">{check.detail}</div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium">{check.label}</span>
+          <ToneBadge tone={info.tone}>{info.label}</ToneBadge>
+        </div>
+        <div className="mt-0.5 break-words text-muted-foreground">{check.detail}</div>
       </div>
-      <ToneBadge tone={info.tone}>{info.label}</ToneBadge>
     </li>
   );
 }
 
+/** A check that's fine (or not set up): the group's heading says so, so it's just the icon, the name and the detail. */
+function CompactCheck({ check }: { check: HealthCheck }) {
+  const info = STATUS[check.status] ?? STATUS.not_configured;
+  const Icon = info.icon;
+  return (
+    <li className="flex items-start gap-2.5 text-sm">
+      <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", info.iconClass)} />
+      <div className="min-w-0">
+        <div className="font-medium">
+          {check.label}
+          <span className="sr-only">: {info.label}</span>
+        </div>
+        <div className="break-words text-muted-foreground">{check.detail}</div>
+      </div>
+    </li>
+  );
+}
+
+function CheckGroup({ id, title, count, children }: { id: string; title: string; count?: number; children: ReactNode }) {
+  return (
+    <section aria-labelledby={id} className="border-t pt-4 first:border-t-0 first:pt-0">
+      <h3 id={id} className="mb-3 text-sm font-semibold">
+        {title}
+        {count !== undefined && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{count}</span>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+const RANK: Record<CheckStatus, number> = { error: 0, warning: 1, ok: 2, not_configured: 3 };
+
 function HealthSection() {
   const status = useQuery(systemStatusQuery());
-  return (
-    <>
-      <Section
-        id="about"
-        title="About"
-        description="Set in the server's .env file; changing these needs a restart."
-      >
-        {status.isSuccess ? (
-          <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-muted-foreground">Version</dt>
-              <dd className="font-medium tabular-nums">{status.data.version}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Environment</dt>
-              <dd className="pt-0.5">
-                <ToneBadge tone={status.data.environment === "production" ? "success" : "warning"}>
-                  {status.data.environment === "production" ? "Production" : "Development"}
-                </ToneBadge>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Voice model</dt>
-              <dd className="font-mono text-xs break-all">{status.data.live_model}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Summary model</dt>
-              <dd className="font-mono text-xs break-all">{status.data.summary_model}</dd>
-            </div>
-          </dl>
-        ) : status.isError ? null : (
-          <Skeleton className="h-16" aria-hidden="true" />
-        )}
-      </Section>
+  const checks = status.data?.checks ?? [];
+  const trouble = checks.filter((c) => c.status === "error" || c.status === "warning");
+  trouble.sort((a, b) => RANK[a.status] - RANK[b.status]);
+  const working = checks.filter((c) => c.status === "ok");
+  const notSetUp = checks.filter((c) => !(c.status in RANK) || c.status === "not_configured");
+  // In the app's display time zone, like every other time.
+  const checkedAt = status.dataUpdatedAt ? formatTime(new Date(status.dataUpdatedAt).toISOString()) : null;
 
-      <Section
-        id="health"
-        title="Health checks"
-        description="Checked live each time this page loads."
-        action={
-          <Button variant="outline" size="sm" disabled={status.isFetching} onClick={() => void status.refetch()}>
-            {status.isFetching ? (
-              <Spinner data-icon="inline-start" aria-hidden="true" />
-            ) : (
-              <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-            )}
-            Check again
-          </Button>
-        }
-      >
-        {status.isError ? (
-          <ErrorState error={status.error} title="Couldn't run the health checks" onRetry={() => void status.refetch()} />
-        ) : status.isPending ? (
-          <div className="space-y-3" aria-hidden="true">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-10" />
-            ))}
-          </div>
-        ) : (
-          <ul aria-label="Health checks" className="divide-y">
-            {status.data.checks.map((check) => (
-              <CheckRow key={check.name} check={check} />
-            ))}
-          </ul>
-        )}
-        <div className="mt-6 border-t pt-4">
-          <h3 className="text-sm font-medium">Outside services</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            These call Gemini or Asterisk and take a few seconds, so they only run when you ask.
-          </p>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2">
-            <ExternalCheckPanel target="gemini" label="Check Gemini models" />
-            <ExternalCheckPanel target="asterisk" label="Check Asterisk manager" />
-          </div>
+  return (
+    <Section
+      id="health"
+      title="Health checks"
+      description={checkedAt ? `Checked live at ${checkedAt}, each time this page loads.` : "Checked live each time this page loads."}
+      action={
+        <Button variant="outline" size="sm" disabled={status.isFetching} onClick={() => void status.refetch()}>
+          {status.isFetching ? (
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+          ) : (
+            <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+          )}
+          Check again
+        </Button>
+      }
+    >
+      {status.isError ? (
+        <ErrorState error={status.error} title="Couldn't run the health checks" onRetry={() => void status.refetch()} />
+      ) : status.isPending ? (
+        <div className="space-y-3" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-10" />
+          ))}
         </div>
-      </Section>
-    </>
+      ) : (
+        <div className="@container space-y-4">
+          {trouble.length > 0 && (
+            <CheckGroup id="health-trouble" title="Needs a look" count={trouble.length}>
+              <ul aria-label="Checks that need a look" className="divide-y">
+                {trouble.map((check) => (
+                  <CheckRow key={check.name} check={check} />
+                ))}
+              </ul>
+            </CheckGroup>
+          )}
+          {working.length > 0 && (
+            <CheckGroup id="health-working" title="Working" count={working.length}>
+              <ul aria-label="Checks that are working" className="grid gap-x-6 gap-y-3 @lg:grid-cols-2">
+                {working.map((check) => (
+                  <CompactCheck key={check.name} check={check} />
+                ))}
+              </ul>
+            </CheckGroup>
+          )}
+          {notSetUp.length > 0 && (
+            <CheckGroup id="health-not-set-up" title="Not set up" count={notSetUp.length}>
+              <ul aria-label="Checks that aren't set up" className="grid gap-x-6 gap-y-3 @lg:grid-cols-2">
+                {notSetUp.map((check) => (
+                  <CompactCheck key={check.name} check={check} />
+                ))}
+              </ul>
+            </CheckGroup>
+          )}
+          <CheckGroup id="health-outside" title="Outside services">
+            <p className="-mt-2 mb-3 text-sm text-muted-foreground">
+              These call Gemini or Asterisk and take a few seconds, so they only run when you ask.
+            </p>
+            <div className="grid gap-4 @lg:grid-cols-2">
+              <ExternalCheckPanel target="gemini" label="Check Gemini models" />
+              <ExternalCheckPanel target="asterisk" label="Check Asterisk manager" />
+            </div>
+          </CheckGroup>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** What this server runs: set in its .env file. */
+function AboutSection() {
+  const status = useQuery(systemStatusQuery());
+  return (
+    <Section id="about" title="This server" description="Set in the server's .env file; changing these needs a restart.">
+      {status.isSuccess ? (
+        <dl className="divide-y text-sm">
+          <AboutRow term="Version">
+            <span className="font-medium tabular-nums">{status.data.version}</span>
+          </AboutRow>
+          <AboutRow term="Environment">
+            <ToneBadge tone={status.data.environment === "production" ? "success" : "warning"}>
+              {status.data.environment === "production" ? "Production" : "Development"}
+            </ToneBadge>
+          </AboutRow>
+          <AboutRow term="Voice model">
+            <span className="font-mono text-xs break-all">{status.data.live_model}</span>
+          </AboutRow>
+          <AboutRow term="Summary model">
+            <span className="font-mono text-xs break-all">{status.data.summary_model}</span>
+          </AboutRow>
+        </dl>
+      ) : status.isError ? (
+        <p className="text-sm text-muted-foreground">Couldn't load these; see Health checks.</p>
+      ) : (
+        <Skeleton className="h-24" aria-hidden="true" />
+      )}
+    </Section>
+  );
+}
+
+function AboutRow({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
+      <dt className="text-muted-foreground">{term}</dt>
+      <dd className="min-w-0 text-right">{children}</dd>
+    </div>
   );
 }
 
 function ExternalCheckPanel({ target, label }: { target: ExternalCheck; label: string }) {
   const run = useMutation({ mutationFn: () => systemApi.runCheck(target), meta: { handlesErrors: true } });
   return (
-    <div className="rounded-lg border p-3">
+    <div className="rounded-md border p-3">
       <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => run.mutate()}>
         {run.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
         {run.isPending ? "Checking…" : label}
@@ -158,5 +268,3 @@ function ExternalCheckPanel({ target, label }: { target: ExternalCheck; label: s
     </div>
   );
 }
-
-// Number inputs hold text; validate it as text (like the PBX port in Reception settings), then convert.
