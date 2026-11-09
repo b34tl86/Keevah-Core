@@ -52,9 +52,15 @@ WRITE_STATUS_PY='
 import json, os, sys, tempfile
 from datetime import datetime, timezone
 folder, run_id, by, step, outcome, detail, tool_status = sys.argv[1:8]
-try:
-    with open(tool_status) as f:
-        found = json.load(f).get("detail") or ""
+found = ""
+try:  # written by the keevah user: never followed through a link, and only a small plain file
+    fd = os.open(tool_status, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        import stat
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            found = str(json.loads(os.read(fd, 65536)).get("detail") or "")[:2000]
+    finally:
+        os.close(fd)
 except (OSError, ValueError, AttributeError):
     found = ""
 status = {"id": run_id, "requested_by": int(by) if by.isdigit() else None, "step": step,
