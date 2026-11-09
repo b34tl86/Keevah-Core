@@ -3,6 +3,8 @@
 Jobs run in this process only: a lock file means that when several workers start, one of them runs the jobs and
 the rest run none. A job raising is logged and shown in `status()`; it never stops the others. Daily times are
 server local time. A daily job that was missed (the server was off at its time) runs once on the next start.
+A job with a `plan` (weekly, monthly, in a time zone: the backups) works like a daily one, its next time coming from
+the plan; `reschedule` swaps the plan in while running, so a saved schedule applies without a restart.
 """
 import asyncio
 import inspect
@@ -44,6 +46,11 @@ class Job:
     run: Callable[[], Any]
     every: timedelta | None = None
     daily_at: time | None = None
+    # The first run strictly after a time (naive server local time): for schedules daily_at can't express.
+    plan: Callable[[datetime], datetime] | None = None
+
+    def next_after(self, after: datetime) -> datetime:
+        return self.plan(after) if self.plan is not None else _next_daily(after, self.daily_at)
 
 
 @dataclass
@@ -86,14 +93,26 @@ class Scheduler:
 
     def add(self, job: Job) -> None:
         """Register a job. Registering a name again replaces the job (an app started twice in one process)."""
-        if (job.every is None) == (job.daily_at is None):
-            raise ValueError(f"Job {job.name!r} needs exactly one of every or daily_at")
+        if sum(x is not None for x in (job.every, job.daily_at, job.plan)) != 1:
+            raise ValueError(f"Job {job.name!r} needs exactly one of every, daily_at or plan")
         for i, existing in enumerate(self._jobs):
             if existing.name == job.name:
                 self._jobs[i] = job
                 return
         self._jobs.append(job)
         self._state[job.name] = _State()
+
+    def reschedule(self, name: str, plan: Callable[[datetime], datetime]) -> bool:
+        """Give a timed job a new plan; once started, its next run moves at once (never a catch-up run). False when
+        there's no such job."""
+        for i, job in enumerate(self._jobs):
+            if job.name == name and job.every is None:
+                self._jobs[i] = Job(job.name, job.run, plan=plan)
+                state = self._state[name]
+                if state.next_run_at is not None:
+                    state.next_run_at = plan(self._now())
+                return True
+        return False
 
     def status(self) -> list[JobStatus]:
         note = None if self._lock_file is not None else (self._lock_note or "Not started")
@@ -157,7 +176,7 @@ class Scheduler:
                 last = self._load_last_run(job.name)
                 state.last_run_at = last
                 # Never run before: wait for the next daily time. Missed while off: catch up once, now.
-                state.next_run_at = _next_daily(last or now, job.daily_at)
+                state.next_run_at = job.next_after(last or now)
         self._task = asyncio.create_task(self._loop())
         return True
 
@@ -191,11 +210,11 @@ class Scheduler:
             if job.every is not None:
                 state.next_run_at = due + job.every if due + job.every > now else now + job.every
             else:
-                state.next_run_at = _next_daily(now, job.daily_at)
+                state.next_run_at = job.next_after(now)
             if state.task is not None and not state.task.done():
                 log.warning("Scheduler: %s is still running; skipping this round", job.name)
                 continue
-            if job.daily_at is not None:
+            if job.every is None:
                 self._store_last_run(job.name, now)
             state.task = asyncio.create_task(self._run(job, state, now))
 

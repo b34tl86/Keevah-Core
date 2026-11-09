@@ -106,9 +106,10 @@ describe("BackupsSection", () => {
     renderPage(<BackupsSection />, { path: "/system", me: superMe });
     const section = await backupsSection();
     expect(await within(section).findByText("Not set up")).toBeInTheDocument();
-    expect(within(section).getByText("BACKUP_DIR")).toBeInTheDocument();
-    expect(within(section).getByText("BACKUP_AGE_RECIPIENT")).toBeInTheDocument();
-    expect(section).toHaveTextContent(/restart Keevah/);
+    expect(within(section).getAllByRole("link", { name: /Settings → Backups|Backup settings/ })[0]).toHaveAttribute(
+      "href",
+      "/settings/backups",
+    );
     // Nothing to press until it's set up: the API would only refuse.
     expect(within(section).queryByRole("button", { name: "Back up now" })).not.toBeInTheDocument();
   });

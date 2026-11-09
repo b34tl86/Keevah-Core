@@ -11,6 +11,9 @@ const STATUS: SystemStatus = {
   environment: "development",
   live_model: "gemini-3.8-live",
   summary_model: "gemini-3.5-flash",
+  server_id: "srv_0123456789abcdef01234567",
+  edition: "Self-hosted",
+  reenter: [],
   checks: [
     { name: "database", label: "Database", status: "ok", detail: "Responding; 1.2 MB on disk" },
     { name: "telephony", label: "Telephony service", status: "error", detail: "Not reachable on 127.0.0.1:4573" },
@@ -84,6 +87,22 @@ describe("SystemPage", () => {
     ]);
     const working = screen.getByRole("list", { name: "Checks that are working" });
     expect(within(working).getByText("Database").closest("li")).toHaveTextContent("Database: OK");
+  });
+
+  it("names this server and its edition, and lists secrets to re-enter after a move", async () => {
+    mockSystem();
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ ...STATUS, reenter: [{ label: "Gemini API key", where: "/settings/ai-models", count: 1 }] }),
+      ),
+    );
+    renderPage(<SystemPage />, { path: "/system", me: superMe });
+    const about = await screen.findByRole("region", { name: "This server" });
+    expect(await within(about).findByText("srv_0123456789abcdef01234567")).toBeInTheDocument();
+    expect(within(about).getByText("Self-hosted")).toBeInTheDocument();
+    const reenter = screen.getByRole("region", { name: "Re-enter after moving servers" });
+    expect(within(reenter).getByText("Gemini API key")).toBeInTheDocument();
+    expect(within(reenter).getByRole("link", { name: "Enter it again" })).toHaveAttribute("href", "/settings/ai-models");
   });
 
   it("says beside the title what needs a look, and leads to the checks", async () => {

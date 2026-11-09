@@ -113,6 +113,16 @@ def _data_folders_of_its_own(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(system_status, "FAILED_INGEST_DIR", tmp_path_factory.mktemp("failed-ingest"))
 
 
+@pytest.fixture(autouse=True)
+def _data_home_of_its_own(tmp_path_factory, monkeypatch):
+    """This server's id, and restores from the dashboard, live in a data folder of the test's own."""
+    from backend.services import identity
+
+    home = tmp_path_factory.mktemp("data-home")
+    monkeypatch.setattr(identity, "data_home", lambda: home)
+    monkeypatch.setattr(identity, "_cached", None)
+
+
 @pytest.fixture
 def engine():
     eng = get_engine("sqlite://")

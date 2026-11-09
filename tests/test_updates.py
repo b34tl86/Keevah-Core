@@ -238,7 +238,7 @@ def factory(engine):
 
 @pytest.fixture
 def no_backups(monkeypatch):
-    monkeypatch.setattr(updates.backups, "configured", lambda: False)
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
 
 
 def _audits(db, prefix="system.update"):
@@ -248,11 +248,10 @@ def _audits(db, prefix="system.update"):
 
 def test_starting_writes_the_request_once_the_backup_is_done(db, factory, super_admin, update_dir, monkeypatch):
     order = []
-    monkeypatch.setattr(updates.backups, "configured", lambda: True)
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: True)
     monkeypatch.setattr(updates.backups, "run_backup",
                         lambda *a, **kw: order.append("backup") or updates.backups.BackupResult(
                             ok=True, at=NOW, size_bytes=1, name="b", detail="ok"))
-    monkeypatch.setattr(updates.backups, "folder_target", lambda: None)
     real_write = updates.write_request
     monkeypatch.setattr(updates, "write_request", lambda *a: order.append("request") or real_write(*a))
 
@@ -266,8 +265,7 @@ def test_starting_writes_the_request_once_the_backup_is_done(db, factory, super_
 
 
 def test_a_failed_backup_stops_the_update(db, factory, super_admin, update_dir, monkeypatch):
-    monkeypatch.setattr(updates.backups, "configured", lambda: True)
-    monkeypatch.setattr(updates.backups, "folder_target", lambda: None)
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: True)
     monkeypatch.setattr(updates.backups, "run_backup", lambda *a, **kw: updates.backups.BackupResult(
         ok=False, at=NOW, size_bytes=None, name=None, detail="The backup folder is full."))
 

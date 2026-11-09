@@ -559,17 +559,29 @@ export interface BackupRun {
   detail: string;
 }
 
-/** GET /api/system/backups (super admin). Where backups go and the key they're encrypted to are .env settings. */
+/** GET /api/system/backups (super admin). Where backups go, when and how many are kept: Settings → Backups. */
 export interface BackupStatus {
-  /** BACKUP_DIR and BACKUP_AGE_RECIPIENT are both set. */
+  /** A location and the age key are set (in Settings → Backups, or .env). */
   configured: boolean;
   last: BackupRun | null;
-  /** The next nightly run (naive UTC); null when backups aren't set up. */
+  /** The next scheduled run (naive UTC); null when backups aren't set up. */
   next_run_at: string | null;
-  /** BACKUP_KEEP: how many copies are kept. */
-  keep: number;
-  /** How many copies are in the backup folder now. */
+  /** How many copies are kept; null when they're kept by age (keep_days). */
+  keep: number | null;
+  keep_days?: number | null;
+  /** How many copies are in the location now. */
   copies: number;
+  /** Where backups go, in words ("the backup folder /srv/backups"). */
+  location?: string | null;
+  /** Copying the backups from the previous location to the new one. */
+  copy?: BackupCopy | null;
+}
+
+export interface BackupCopy {
+  state: "copying" | "done" | "failed";
+  copied: number;
+  total: number;
+  detail: string | null;
 }
 
 /** IncidentOut: an outage the platform noticed, opened after two failed checks in a row, closed after two good ones. */

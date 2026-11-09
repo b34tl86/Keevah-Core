@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 import { AccountPage } from "@/features/account/AccountPage";
 import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
+import { BackupsPage } from "@/features/platform/BackupsPage";
 import { EmailServerPage } from "@/features/platform/EmailServerPage";
 import { SecurityPage } from "@/features/platform/SecurityPage";
 import { FORM_PAGES } from "@/features/settings/pages";
@@ -40,6 +41,21 @@ function mockApi() {
       }),
     ),
     http.get("/api/tenants/:id/test-calls", () => HttpResponse.json([])),
+    http.get("/api/system/backups/settings", () =>
+      HttpResponse.json({
+        location: { kind: "folder", path: "/srv/backups" },
+        age_recipient: "age1example",
+        schedule: { every: "day", at: "02:30", weekday: 0, monthday: 1, time_zone: "" },
+        keep: { by: "count", count: 14, days: 30 },
+        notify: { to: [], failures_only: true },
+        source: "dashboard",
+        configured: true,
+      }),
+    ),
+    http.get("/api/system/backups/list", () => HttpResponse.json({ location: "the backup folder /srv/backups", items: [], error: null })),
+    http.get("/api/system/backups/restore", () =>
+      HttpResponse.json({ helper: "linux", staged: null, pending: false, last: null, max_upload_bytes: 1e10, chunk_bytes: 8e6 }),
+    ),
     http.get("/api/knowledge", () =>
       HttpResponse.json({
         summary: { documents: 0, pages: 0, links: 0, notes: 0, last_change_at: null },
@@ -99,6 +115,7 @@ const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
   ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
   ["/settings/platform-usage", PlatformUsagePage, "/settings/platform-usage"],
   ["/settings/security", SecurityPage, "/settings/security"],
+  ["/settings/backups", BackupsPage, "/settings/backups"],
   ["/account", AccountPage, "/account"],
 ];
 
@@ -125,7 +142,7 @@ describe("the list of settings", () => {
     for (const path of [
       "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
       "/settings/users", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
-      "/settings/platform-usage", "/settings/security", "/account",
+      "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
     }

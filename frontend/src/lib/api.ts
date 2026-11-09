@@ -63,6 +63,9 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
   let body: BodyInit | undefined;
   if (opts.body instanceof FormData) {
     body = opts.body; // no Content-Type: fetch sets multipart/form-data with the boundary
+  } else if (opts.body instanceof Blob) {
+    headers["Content-Type"] = "application/octet-stream"; // raw bytes (a chunk of an upload)
+    body = opts.body;
   } else if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.body);

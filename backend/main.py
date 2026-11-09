@@ -10,6 +10,7 @@ from backend.database import Base, SessionLocal, engine, run_migrations
 from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
+from backend.routers import backups as backups_router
 from backend.routers import (
     account,
     agent_office,
@@ -33,10 +34,11 @@ from backend.routers import (
     users,
     voices,
 )
-from backend.services import ai_notice, asterisk_config, call_tally, membership_backfill
+from backend.services import ai_notice, asterisk_config, call_tally, identity, membership_backfill
 from backend.services import alerts as alert_service
 from backend.services import updates as update_service
 from backend.services.alerts import AlertEngine, monitors
+from backend.services.backup import restore as backup_restore
 from backend.services.backup import runner as backups
 from backend.services.knowledge import jobs as knowledge_jobs
 from backend.services.retention import purge_once
@@ -53,6 +55,8 @@ async def lifespan(_app: FastAPI):
         call_tally.backfill(db)
         membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
         asterisk_config.sync(db)  # Asterisk's trunks and routes match the organisations, even after a restore
+        backup_restore.report_outcome(db)  # a restore the helper finished: audited in the restored database
+    identity.server_id()  # made on first start, kept in the identity folder (never backed up)
     scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
     alert_engine = AlertEngine(SessionLocal)
     for job in monitors.jobs(alert_engine, SessionLocal):
@@ -105,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(live_calls.router)
     app.include_router(audit.router)
     app.include_router(system.router)
+    app.include_router(backups_router.router)
     app.include_router(updates.router)
     app.include_router(contacts.router)
     app.include_router(knowledge.router)
