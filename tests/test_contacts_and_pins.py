@@ -257,8 +257,8 @@ def test_the_fifth_wrong_pin_locks_and_is_audited_once(client, db, dialling):
 
 
 def test_a_dial_out_on_a_call_record_isnt_counted_as_put_through(db, tenant):
-    from backend.services.call_tally import _breakdown_keys
+    from backend.services.call_tally import breakdown_keys
 
     attempts = [{"department": None, "person": "John Smith", "dialled": "+971501234567", "contact": "Ahmed",
                  "style": "cold", "outcome": "put_through", "notes_due": False}]
-    assert _breakdown_keys(tenant, "other", None, attempts) == [("intent", "other")]
+    assert breakdown_keys(tenant, "other", None, attempts) == [("intent", "other")]

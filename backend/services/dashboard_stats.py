@@ -12,8 +12,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.models import CallTally, CallTallyBreakdown, Tenant
-from backend.services import local_time
+from backend.models import CallLog, CallTally, CallTallyBreakdown, Tenant
+from backend.services import call_tally, local_time
+from backend.services.call_service import department_clause
 
 PRESETS = ("today", "yesterday", "7d", "30d")
 MAX_DAYS = 366
@@ -166,7 +167,93 @@ def _change(now: Totals, before: Totals) -> dict[str, float | None]:
     return out
 
 
-def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone: ZoneInfo) -> Stats:
+@dataclass
+class _Row:
+    """One organisation's local hour, shaped like a row of the tally query."""
+    tenant_id: int
+    local_date: date
+    hour: int
+    calls: int = 0
+    completed: int = 0
+    transferred: int = 0
+    voicemail: int = 0
+    abandoned: int = 0
+    seconds: int = 0
+    after_hours: int = 0
+
+
+@dataclass(frozen=True)
+class _Crumb:
+    """One organisation's day under one intent, department or person, shaped like a row of the breakdown query."""
+    tenant_id: int
+    local_date: date
+    kind: str
+    key: str
+    calls: int
+
+
+def _tally_rows(db: Session, windows: dict[int, _Window]) -> list:
+    if not windows:
+        return []
+    return db.execute(
+        select(CallTally.tenant_id, CallTally.local_date, CallTally.hour,
+               func.sum(CallTally.calls).label("calls"), func.sum(CallTally.completed).label("completed"),
+               func.sum(CallTally.transferred).label("transferred"),
+               func.sum(CallTally.voicemail).label("voicemail"), func.sum(CallTally.abandoned).label("abandoned"),
+               func.sum(CallTally.seconds).label("seconds"),
+               func.sum(CallTally.after_hours).label("after_hours"))
+        .where(CallTally.tenant_id.in_(windows),
+               CallTally.local_date.between(min(w.prev_first for w in windows.values()),
+                                            max(w.last for w in windows.values())))
+        .group_by(CallTally.tenant_id, CallTally.local_date, CallTally.hour)
+    ).all()
+
+
+def _tally_crumbs(db: Session, windows: dict[int, _Window]) -> list:
+    if not windows:
+        return []
+    return db.execute(
+        select(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
+               CallTallyBreakdown.key, func.sum(CallTallyBreakdown.calls).label("calls"))
+        .where(CallTallyBreakdown.tenant_id.in_(windows),
+               CallTallyBreakdown.local_date.between(min(w.first for w in windows.values()),
+                                                     max(w.last for w in windows.values())))
+        .group_by(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
+                  CallTallyBreakdown.key)
+    ).all()
+
+
+def _call_rows(db: Session, tenants: list[Tenant], windows: dict[int, _Window],
+               departments: frozenset[str]) -> tuple[list[_Row], list[_Crumb]]:
+    """The tally's rows and breakdowns, worked out from the departments' calls (test calls left out), each in its
+    local hour and counted as call_tally counts it, so the rest of build_stats reads them unchanged."""
+    rows: dict[tuple[int, date, int], _Row] = {}
+    crumbs: dict[tuple[int, date, str, str], int] = {}
+    for tenant in tenants:
+        w, tz = windows[tenant.id], local_time.zone(tenant.time_zone)
+        calls = db.scalars(select(CallLog).where(
+            CallLog.tenant_id == tenant.id, CallLog.is_test.is_(False),
+            CallLog.started_at >= local_time.start_of_day(w.prev_first, tz),
+            CallLog.started_at < local_time.start_of_day(w.last + timedelta(days=1), tz),
+            department_clause(tenant, departments)))
+        for call in calls:
+            day, hour = call_tally.local_slot(call.started_at, tz)
+            row = rows.setdefault((tenant.id, day, hour), _Row(tenant.id, day, hour))
+            row.calls += 1
+            row.seconds += call.duration_seconds
+            setattr(row, call.disposition.value, getattr(row, call.disposition.value) + 1)
+            row.after_hours += 1 if call_tally.is_after_hours(tenant, call.started_at) else 0
+            if w.first <= day <= w.last:
+                for kind, key in call_tally.breakdown_keys(tenant, call.intent_detected,
+                                                           call.transferred_to_extension, call.transfer_attempts):
+                    crumbs[(tenant.id, day, kind, key)] = crumbs.get((tenant.id, day, kind, key), 0) + 1
+    return list(rows.values()), [_Crumb(*k, calls=n) for k, n in crumbs.items()]
+
+
+def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone: ZoneInfo, *,
+                departments: frozenset[str] | None = None) -> Stats:
+    """With departments (a department-limited person, one organisation): the numbers come from those departments'
+    calls in the call logs, not from the tally, so their history stops at the organisation's data retention."""
     windows = {t.id: _window(t, period) for t in tenants}
     first_day, last_day = org_days(period, local_time.today(viewer_zone))
     days = (last_day - first_day).days + 1
@@ -176,20 +263,10 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
     bucket_sums = [_Sums() for _ in range(size)]
     grid = [] if hourly else [[0] * 24 for _ in range(7)]
 
-    rows = []
-    if windows:
-        rows = db.execute(
-            select(CallTally.tenant_id, CallTally.local_date, CallTally.hour,
-                   func.sum(CallTally.calls).label("calls"), func.sum(CallTally.completed).label("completed"),
-                   func.sum(CallTally.transferred).label("transferred"),
-                   func.sum(CallTally.voicemail).label("voicemail"), func.sum(CallTally.abandoned).label("abandoned"),
-                   func.sum(CallTally.seconds).label("seconds"),
-                   func.sum(CallTally.after_hours).label("after_hours"))
-            .where(CallTally.tenant_id.in_(windows),
-                   CallTally.local_date.between(min(w.prev_first for w in windows.values()),
-                                                max(w.last for w in windows.values())))
-            .group_by(CallTally.tenant_id, CallTally.local_date, CallTally.hour)
-        ).all()
+    if departments is None:
+        rows, crumbs = _tally_rows(db, windows), _tally_crumbs(db, windows)
+    else:
+        rows, crumbs = _call_rows(db, tenants, windows, departments)
 
     for row in rows:
         w = windows[row.tenant_id]
@@ -206,24 +283,14 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
             w.previous.add(row)
 
     intents: dict[str, int] = {}
-    departments: dict[str, int] = {}
+    by_department: dict[str, int] = {}
     people: dict[str, int] = {}
-    if windows:
-        crumbs = db.execute(
-            select(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
-                   CallTallyBreakdown.key, func.sum(CallTallyBreakdown.calls).label("calls"))
-            .where(CallTallyBreakdown.tenant_id.in_(windows),
-                   CallTallyBreakdown.local_date.between(min(w.first for w in windows.values()),
-                                                         max(w.last for w in windows.values())))
-            .group_by(CallTallyBreakdown.tenant_id, CallTallyBreakdown.local_date, CallTallyBreakdown.kind,
-                      CallTallyBreakdown.key)
-        ).all()
-        for crumb in crumbs:
-            w = windows[crumb.tenant_id]
-            if w.first <= crumb.local_date <= w.last:
-                target = {"intent": intents, "department": departments, "person": people}.get(crumb.kind)
-                if target is not None:
-                    target[crumb.key] = target.get(crumb.key, 0) + crumb.calls
+    for crumb in crumbs:
+        w = windows[crumb.tenant_id]
+        if w.first <= crumb.local_date <= w.last:
+            target = {"intent": intents, "department": by_department, "person": people}.get(crumb.kind)
+            if target is not None:
+                target[crumb.key] = target.get(crumb.key, 0) + crumb.calls
 
     group, previous = _Sums(), _Sums()
     for w in windows.values():
@@ -247,6 +314,6 @@ def build_stats(db: Session, tenants: list[Tenant], period: Period, viewer_zone:
                         handled=bucket_sums[i].completed + bucket_sums[i].transferred + bucket_sums[i].voicemail,
                         abandoned=bucket_sums[i].abandoned, seconds=bucket_sums[i].seconds)
                  for i, counts in enumerate(buckets)],
-        organisations=organisations, by_weekday_hour=grid, intents=intents, departments=departments,
+        organisations=organisations, by_weekday_hour=grid, intents=intents, departments=by_department,
         people=people,
     )

@@ -44,10 +44,11 @@ def test_another_organisations_message_is_not_found(admin_client, db):
         ["call_logs.message_returned", "call_logs.message_unreturned"]))) is None
 
 
-def test_viewers_can_list_but_not_mark(viewer_client, db, tenant):
+def test_staff_can_list_and_mark(viewer_client, db, tenant):
+    """Viewers became Staff, who ring callers back: they mark messages returned (the one deliberate widening)."""
     log = make_call_log(db, tenant, disposition=Disposition.voicemail)
     assert viewer_client.get("/api/call-logs/messages").status_code == 200
-    assert viewer_client.post(f"/api/call-logs/{log.id}/returned", headers=H).status_code == 403
+    assert viewer_client.post(f"/api/call-logs/{log.id}/returned", headers=H).status_code == 204
 
 
 def test_a_call_without_a_message_cannot_be_returned(admin_client, db, tenant):

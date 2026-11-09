@@ -145,6 +145,7 @@ class CallLogDetail(CallLogOut):
     security_flags: list[SecurityFlag] | None = None
     transcripts: list[TranscriptOut]
     receptionist_name: str | None = None  # the organisation's current receptionist name, not as of the call
+    transcripts_hidden: bool = False  # True: transcripts == [] because the person can't read transcripts
 
 
 class CallLogPage(BaseModel):

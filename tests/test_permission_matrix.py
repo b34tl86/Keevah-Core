@@ -37,6 +37,7 @@ ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY,
           "staff_limited": DENY}  # ADMIN_ROLES: Owners and Admins
 SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "staff": DENY,
          "staff_limited": DENY}  # SUPER_ADMIN_ONLY
+RETURNERS = {**EVERYONE, "staff_limited": HIDDEN}  # calls.mark_returned on A's billing call
 
 
 def outsider(base: dict[str, str], answer: str) -> dict[str, str]:
@@ -61,23 +62,25 @@ CONFIRM = {"confirm_name": "not the name"}  # wrong on purpose: past the guard i
 ROWS: list[Row] = [
     # --- call logs
     Row("GET", "/api/call-logs", outsider(EVERYONE, HIDDEN)),
-    Row("GET", "/api/call-logs/export", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/call-logs/export", outsider({**ADMINS, "manager": ALLOW}, HIDDEN)),  # calls.export: staff's switch is off
     Row("GET", "/api/call-logs/messages", outsider(EVERYONE, HIDDEN)),
-    Row("GET", "/api/call-logs/{call_id}", outsider(EVERYONE, HIDDEN)),
-    Row("POST", "/api/call-logs/{call_id}/returned", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the billing call is not a message
-    Row("DELETE", "/api/call-logs/{call_id}/returned", outsider(ADMINS, HIDDEN)),  # past the guard: 409, as above
+    Row("GET", "/api/call-logs/{call_id}", outsider({**EVERYONE, "staff_limited": HIDDEN}, HIDDEN)),  # a billing call
+    # calls.mark_returned, Staff included. Past the guard: 409, the billing call is not a message; staff_limited
+    # (support only) doesn't see the billing call at all.
+    Row("POST", "/api/call-logs/{call_id}/returned", outsider(RETURNERS, HIDDEN)),
+    Row("DELETE", "/api/call-logs/{call_id}/returned", outsider(RETURNERS, HIDDEN)),  # as above
     Row("POST", "/api/call-logs/{call_id}/email", outsider(ADMINS, HIDDEN)),  # past the guard: 409, no recipient
     Row("GET", "/api/call-logs/{call_id}/recipients", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/call-logs/{call_id}/share", outsider(ADMINS, HIDDEN), body={"user_ids": [999999]}),  # past the guard: 422, not a member
     # --- dashboard
     Row("GET", "/api/dashboard", outsider(EVERYONE, HIDDEN)),
-    Row("GET", "/api/dashboard/status", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/dashboard/status", outsider({**EVERYONE, "staff_limited": DENY}, HIDDEN)),  # never for limited people
     Row("GET", "/api/metrics", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/board", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/live-calls", outsider(EVERYONE, HIDDEN)),
     # Owners, admins and managers send a live call to the fallback; staff can't (issue #16).
     Row("POST", "/api/live-calls/{call_uuid}/transfer-fallback", outsider({**ADMINS, "manager": ALLOW}, HIDDEN)),
-    Row("GET", "/api/events/calls", outsider(EVERYONE, ALLOW)),  # until Task 4b: the stream ignores tenant_id (own organisation)
+    Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),
     # --- audit, usage, voices
     Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/usage", outsider(ADMINS, HIDDEN)),

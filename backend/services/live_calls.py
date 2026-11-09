@@ -5,7 +5,7 @@ State lives in the uvicorn worker's memory: run the backend with a single worker
 import asyncio
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 STALE_AFTER_SECONDS = 2 * 60 * 60
 SUBSCRIBER_QUEUE_SIZE = 100
@@ -16,6 +16,8 @@ class Subscription:
     queue: asyncio.Queue
     loop: asyncio.AbstractEventLoop
     tenant_id: int | None  # None = every tenant (super-admin)
+    departments: frozenset[str] | None = None  # None = every department
+    seen: set[str] = field(default_factory=set)  # calls sent to a department-limited subscriber
 
 
 def _offer(queue: asyncio.Queue, event: dict) -> None:
@@ -75,17 +77,21 @@ class LiveCallRegistry:
         if call is not None:
             self._publish({"type": "call_ended", "call_uuid": call_uuid}, call["tenant_id"])
 
-    def active(self, tenant_id: int | None) -> list[dict]:
+    def active(self, tenant_id: int | None, departments: frozenset[str] | None = None) -> list[dict]:
+        """Calls in progress: one organisation's (every one's for None), and with departments only the calls being
+        offered to one of them right now."""
         cutoff = time.monotonic() - STALE_AFTER_SECONDS
         with self._lock:
             for uuid in [u for u, t in self._touched.items() if t < cutoff]:
                 self._calls.pop(uuid, None)
                 self._touched.pop(uuid, None)
             calls = [dict(c) for c in self._calls.values()]
-        return [c for c in calls if tenant_id is None or c["tenant_id"] == tenant_id]
+        return [c for c in calls if (tenant_id is None or c["tenant_id"] == tenant_id)
+                and (departments is None or c.get("department") in departments)]
 
-    def subscribe(self, tenant_id: int | None) -> Subscription:
-        sub = Subscription(asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE), asyncio.get_running_loop(), tenant_id)
+    def subscribe(self, tenant_id: int | None, departments: frozenset[str] | None = None) -> Subscription:
+        sub = Subscription(asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE), asyncio.get_running_loop(), tenant_id,
+                           departments)
         with self._lock:
             self._subs.add(sub)
         return sub
@@ -99,13 +105,35 @@ class LiveCallRegistry:
             self._calls.clear()
             self._touched.clear()
 
+    @staticmethod
+    def _for(sub: Subscription, event: dict) -> dict | None:
+        """What a subscriber gets of an event: everything when it sees every department. A department-limited one
+        gets a call's updates only while the call is with one of its departments, and call_ended for a call it was
+        sent, when the call ends or moves to another department. Called under the lock."""
+        if sub.departments is None:
+            return event
+        if event["type"] == "call_ended":
+            if event["call_uuid"] in sub.seen:
+                sub.seen.discard(event["call_uuid"])
+                return event
+            return None
+        call = event["call"]
+        if call.get("department") in sub.departments:
+            sub.seen.add(call["call_uuid"])
+            return event
+        if call["call_uuid"] in sub.seen:
+            sub.seen.discard(call["call_uuid"])
+            return {"type": "call_ended", "call_uuid": call["call_uuid"]}
+        return None
+
     def _publish(self, event: dict, tenant_id: int) -> None:
         with self._lock:
-            targets = [s for s in self._subs if s.tenant_id is None or s.tenant_id == tenant_id]
-        for sub in targets:
+            targets = [(s, e) for s in self._subs if s.tenant_id is None or s.tenant_id == tenant_id
+                       if (e := self._for(s, event)) is not None]
+        for sub, sent in targets:
             # Endpoints may run in a worker thread; hand the event to the subscriber's loop.
             try:
-                sub.loop.call_soon_threadsafe(_offer, sub.queue, event)
+                sub.loop.call_soon_threadsafe(_offer, sub.queue, sent)
             except RuntimeError:
                 self.unsubscribe(sub)  # its event loop is gone
 
