@@ -35,12 +35,13 @@ from backend.config import settings
 from backend.routers import invites
 from backend.schemas.account import CodeOnly, SecondStep, TwoStepSetupOut
 from backend.schemas.common import Blankable
-from backend.permissions import LEGACY_ROLE
+from backend.permissions import legacy_role as legacy
 from backend.schemas.auth import ActiveOrganisation, LoginRequest, MembershipSummary, MeResponse
 from backend.services import (
     audit_service,
     login_challenge,
     recovery_codes,
+    roles,
     security_mail,
     session_service,
     sign_in,
@@ -233,23 +234,33 @@ def sign_in_options(db: Session = Depends(get_db)):
             "first_run": first_run, "setup_code_required": first_run and bool(settings.setup_code.strip())}
 
 
+def _summary(db: Session, m) -> MembershipSummary:
+    role = roles.role_of(db, m)
+    return MembershipSummary(tenant_id=m.tenant_id, tenant_name=m.tenant.name, role=roles.public_key(role),
+                             role_name=role.name, time_zone=m.tenant.time_zone or "UTC", extension=m.extension)
+
+
 def me_response(db: Session, user: User, scope: OrgScope | None) -> MeResponse:
     """Who the person is, the organisations they can use, and the one in use (`scope`, from me_scope) with what
     they may do there. Names come from here, not /api/tenants, which Staff can't read."""
     tenant = scope.tenant if scope is not None else None
+    usable = usable_memberships(db, user)
+    here = next((m for m in usable if scope is not None and m.id == scope.membership_id), None)
+    here_role = roles.role_of(db, here) if here is not None else None
     active = None if tenant is None else ActiveOrganisation(
-        tenant_id=tenant.id, tenant_name=tenant.name, role=scope.role, time_zone=tenant.time_zone or "UTC",
+        tenant_id=tenant.id, tenant_name=tenant.name, time_zone=tenant.time_zone or "UTC",
+        role=roles.public_key(here_role) if here_role else None, role_name=here_role.name if here_role else None,
+        extension=here.extension if here is not None else None,
         capabilities=sorted(c.value for c in scope.caps),
         departments=None if scope.departments is None else sorted(scope.departments))
     if user.is_super_admin:
         legacy_role = UserRole.super_admin.value
     else:
-        legacy_role = LEGACY_ROLE[scope.role] if scope is not None and scope.role is not None else user.role.value
+        legacy_role = legacy(scope.role) if scope is not None and scope.role is not None else user.role.value
     return MeResponse(
         id=user.id, email=user.email, full_name=user.full_name, phone=user.phone,
         is_super_admin=user.is_super_admin,
-        memberships=[MembershipSummary(tenant_id=m.tenant_id, tenant_name=m.tenant.name, role=m.role,
-                                       time_zone=m.tenant.time_zone or "UTC") for m in usable_memberships(db, user)],
+        memberships=[_summary(db, m) for m in usable],
         active=active,
         time_zone=active.time_zone if active is not None else "UTC",
         role=legacy_role,

@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
-from backend.models import MemberRole, Membership, SystemSetting, User
+from backend.models import Membership, Role, SystemSetting, User
+from backend.permissions import FULL_ACCESS_KEYS
 from backend.services.auth_service import validate_password_strength
 from backend.services.errors import field_error
 
@@ -89,9 +90,12 @@ def requires_two_step(db: Session, policy: SecurityPolicy, user: User) -> bool:
         return False
     if user.is_super_admin:
         return True
+    from backend.services import roles
+
     return bool(db.scalar(select(exists().where(
         Membership.user_id == user.id, Membership.is_active.is_(True),
-        Membership.role.in_((MemberRole.owner, MemberRole.admin))))))
+        Membership.id.in_(select(Membership.id).outerjoin(Role, Role.id == Membership.role_id)
+                          .where(roles.key_is(*FULL_ACCESS_KEYS)))))))
 
 
 def require_strong_password(db: Session, password: str, field: str = "password") -> None:

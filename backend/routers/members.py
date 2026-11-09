@@ -44,7 +44,9 @@ from backend.services.session_service import revoke_all_sessions
 router = APIRouter(prefix="/api/tenants/{tenant_id}/members", tags=["members"])
 
 VIEW = org_scope(Cap.MEMBERS_VIEW)
-MANAGE = org_scope(Cap.MEMBERS_MANAGE)
+INVITE = org_scope(Cap.MEMBERS_INVITE)
+CHANGE = org_scope(Cap.MEMBERS_CHANGE_ROLE)
+ANY_MANAGE = org_scope()  # removing: members.change_role, or members.invite for an invite not yet accepted
 EMAIL_TAKEN = "A user with this email already exists"
 OWN_DETAILS = "Change your own sign-in details from My account"
 
@@ -61,7 +63,7 @@ def list_members(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW))
 
 @router.post("", response_model=MemberOut, status_code=status.HTTP_201_CREATED)
 def add_member(body: MemberInvite, request: Request, background: BackgroundTasks,
-               db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+               db: Session = Depends(get_db), scope: OrgScope = Depends(INVITE)):
     return member_out(db, scope, memberships.add_member(db, scope, background, body, request))
 
 
@@ -72,21 +74,28 @@ def get_member(user_id: int, db: Session = Depends(get_db), scope: OrgScope = De
 
 @router.put("/{user_id}", response_model=MemberOut)
 def update_member(user_id: int, body: MemberUpdate, request: Request,
-                  db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+                  db: Session = Depends(get_db), scope: OrgScope = Depends(CHANGE)):
     """Partial: send only what changes."""
     membership = find_member(db, scope.tenant_id, user_id)
     return member_out(db, scope, memberships.update_member(db, scope, membership, body, request))
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_member(user_id: int, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
-    memberships.remove_member(db, scope, find_member(db, scope.tenant_id, user_id), request)
+def remove_member(user_id: int, request: Request, db: Session = Depends(get_db),
+                  scope: OrgScope = Depends(ANY_MANAGE)):
+    """An invite not yet accepted is cancelled with members.invite or members.change_role; anyone who joined is
+    removed with members.change_role."""
+    membership = find_member(db, scope.tenant_id, user_id)
+    cancelling = membership.accepted_at is None and scope.can(Cap.MEMBERS_INVITE)
+    if not (scope.can(Cap.MEMBERS_CHANGE_ROLE) or cancelling):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permissions")
+    memberships.remove_member(db, scope, membership, request)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{user_id}/invite", response_model=MemberOut, status_code=status.HTTP_202_ACCEPTED)
 def resend_invite(user_id: int, request: Request, background: BackgroundTasks,
-                  db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+                  db: Session = Depends(get_db), scope: OrgScope = Depends(INVITE)):
     membership = find_member(db, scope.tenant_id, user_id)
     return member_out(db, scope, memberships.resend_invite(db, scope, membership, background, request))
 
@@ -107,7 +116,7 @@ def _audit(db: Session, scope: OrgScope, action: str, target: User, request: Req
 
 @router.put("/{user_id}/account", response_model=MemberOut)
 def update_account(user_id: int, body: MemberAccountUpdate, request: Request, background: BackgroundTasks,
-                   db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+                   db: Session = Depends(get_db), scope: OrgScope = Depends(CHANGE)):
     """Name, email, phone and password of someone who belongs to this organisation alone (an account steward's).
     A new email or password signs them out everywhere and is emailed to them, as on the old Users page."""
     target = _steward_target(db, scope, user_id)
@@ -154,7 +163,7 @@ def update_account(user_id: int, body: MemberAccountUpdate, request: Request, ba
 
 @router.post("/{user_id}/two-step/reset", status_code=status.HTTP_204_NO_CONTENT)
 def reset_two_step(user_id: int, request: Request, background: BackgroundTasks,
-                   db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+                   db: Session = Depends(get_db), scope: OrgScope = Depends(CHANGE)):
     """For someone who lost their authenticator app and recovery codes: two-step off, signed out everywhere. If the
     policy requires it, they set it up again at their next sign-in."""
     target = _steward_target(db, scope, user_id)

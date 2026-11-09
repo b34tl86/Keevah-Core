@@ -114,8 +114,8 @@ def test_member_naming_an_organisation_they_cannot_use_gets_404(db, state, harbo
 
 def test_member_scope_carries_role_caps_departments_and_zone(db, limited_staff, harbourline):
     s = resolve_scope(db, limited_staff, harbourline.id)
-    assert (s.role, s.departments, Cap.CALLS_EXPORT in s.caps, s.zone.key) == (
-        MemberRole.staff, frozenset({"support"}), False, "Asia/Dubai")
+    assert (s.role.key, s.actor_role, s.departments, Cap.CALLS_EXPORT in s.caps, s.zone.key) == (
+        MemberRole.staff.value, "staff", frozenset({"support"}), False, "Asia/Dubai")
 
 
 def test_member_naming_none_with_one_usable_membership_gets_it(db, ana, harbourline):

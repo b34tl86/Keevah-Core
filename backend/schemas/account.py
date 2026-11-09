@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from backend.schemas.common import STRICT_INPUT, LowerEmail, Name, Phone
+from backend.schemas.common import STRICT_INPUT, Extension, LowerEmail, Name, Phone
 
 CurrentPassword = Field(min_length=1, max_length=256)
 Method = Literal["totp", "recovery_code"]
@@ -17,6 +17,13 @@ class ProfileUpdate(BaseModel):
 
     full_name: Name | None = None
     phone: Phone = None
+
+
+class ExtensionUpdate(BaseModel):
+    """Your own extension in one organisation, for Take call. null clears it."""
+    model_config = STRICT_INPUT
+
+    extension: Extension | None
 
 
 class EmailChangeRequest(BaseModel):

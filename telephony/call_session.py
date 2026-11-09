@@ -1046,6 +1046,7 @@ class CallSession:
         if by:
             attempt["by"] = by[:80]
             attempt["reason"] = reason
+            attempt["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")  # "Taken by … at 10:42"
         if person:
             attempt["person"] = person
         if dialled:

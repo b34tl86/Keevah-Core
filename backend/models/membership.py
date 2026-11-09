@@ -7,10 +7,11 @@ import enum
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import JSON, Enum, ForeignKey, UniqueConstraint
+from sqlalchemy import JSON, Enum, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database import Base, utcnow
+from backend.models.role import Role
 from backend.models.tenant import Tenant
 
 if TYPE_CHECKING:
@@ -32,7 +33,11 @@ class Membership(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    # What they may do here is their role row's (role_id). role is the old built-in name, kept in step for older
+    # readers while the switch to role rows settles: Receptionist and custom roles read "staff" there.
     role: Mapped[MemberRole] = mapped_column(Enum(MemberRole, native_enum=False, length=20))
+    role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id"), index=True)
+    extension: Mapped[str | None] = mapped_column(String(15))  # their own phone here, for Take call
     # The switches (Manager and Staff; Owner and Admin are always full access).
     can_read_transcripts: Mapped[bool] = mapped_column(default=True)
     can_export: Mapped[bool] = mapped_column(default=False)
@@ -48,6 +53,7 @@ class Membership(Base):
 
     user: Mapped["User"] = relationship(foreign_keys=[user_id], back_populates="memberships")
     tenant: Mapped[Tenant] = relationship()
+    role_ref: Mapped[Role | None] = relationship(lazy="joined")
 
     @property
     def access(self) -> "Access":

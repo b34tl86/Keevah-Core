@@ -4,6 +4,7 @@ otherwise Keeva comes back and offers to take a message."""
 import asyncio
 import json
 import uuid
+from datetime import datetime
 
 import pytest
 
@@ -126,8 +127,10 @@ async def test_answered_the_caller_is_put_through_and_recorded():
     assert transferer.consult_calls[0][2] == "100" and transferer.leg_results == ["accept"]
     assert payload["disposition"] == "transferred" and payload["transferred_to_extension"] == "100"
     assert payload["end_reason"] == "taken_over"
-    assert payload["transfer_attempts"] == [{"department": None, "style": "takeover", "outcome": "put_through",
-                                             "notes_due": False, "by": "Sam Lee", "reason": "fallback"}]
+    attempt = dict(payload["transfer_attempts"][0])
+    assert datetime.fromisoformat(attempt.pop("at")).tzinfo is not None  # for "… at 10:42" in the call log
+    assert attempt == {"department": None, "style": "takeover", "outcome": "put_through", "notes_due": False,
+                       "by": "Sam Lee", "reason": "fallback"}
     assert any(u.get("status") == "transferring" for u in backend.live)
     assert_valid_ingest(payload)
 

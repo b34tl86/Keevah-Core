@@ -33,6 +33,7 @@ from backend.models import (
     MemberRole,
     Membership,
     RecoveryCode,
+    Role,
     Speaker,
     StaffPin,
     SystemSetting,
@@ -51,6 +52,7 @@ from backend.services import (
     ai_notice,
     audit_service,
     org_erasure,
+    roles,
     system_status,
 )
 from backend.services.crypto import encrypt_value
@@ -139,6 +141,11 @@ def populate(db, tenant, tag: str) -> dict:
         AuditEvent(action="tenant.created", tenant_id=tenant.id, target_type="tenant", target_id=str(tenant.id),
                    details={"name": tenant.name}),
     ])
+    # The organisation's own role, which someone has: it goes with the organisation, its people first.
+    desk = Role(tenant_id=tenant.id, name=f"Front desk {tag}", caps=["calls.view"], is_builtin=False)
+    db.add(desk)
+    db.flush()
+    roles.assign(staff.memberships[0], desk)
     source = KnowledgeSource(tenant_id=tenant.id, kind="document", title="Price list", file_name="prices.pdf",
                              status="ready")
     db.add(source)
