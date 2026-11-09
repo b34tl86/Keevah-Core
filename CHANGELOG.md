@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- System health is laid out for a glance. The title says what needs a look ("1 problem, 3 to look at"), and problems and warnings come first. Working checks follow in a compact list, then the ones not set up. On wide screens it's two columns: the checks and outage alerts on the left, and the server's version, updates and backups on the right.
+
 ## [1.10.1] - 2026-11-09
 
 The Settings menu is easier to scan: clearer group titles, and groups that fold away.

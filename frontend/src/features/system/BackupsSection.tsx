@@ -137,7 +137,7 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 function Facts({ status }: { status: BackupStatus }) {
   const { last } = status;
   return (
-    <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+    <dl className="grid gap-x-6 gap-y-4 text-sm @md:grid-cols-2 @3xl:grid-cols-3">
       <Fact term="Last backup">{last ? <time dateTime={last.at}>{formatDateTimeWithZone(last.at)}</time> : "None yet"}</Fact>
       {last && (
         <Fact term="Result">
