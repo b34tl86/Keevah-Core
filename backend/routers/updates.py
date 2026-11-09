@@ -135,7 +135,8 @@ def save_github_token(
                                        "access to Keevah-Core, with Contents: Read-only.", 422) from exc
         checked = False
     updates.save_token(db, body.token, user)
-    audit_service.record(db, "system.github_token_updated", actor=user, request=request, tenant_id=None,
+    audit_service.record(db, "system.github_token_updated", actor=user, actor_role="super_admin", request=request,
+                         tenant_id=None,
                          details={"last4": body.token[-4:], "checked_with_github": checked})
     db.commit()
     if updates.available():
@@ -147,6 +148,7 @@ def save_github_token(
 def remove_github_token(request: Request, db: Session = Depends(get_db), user: User = Depends(platform_operator)):
     """Back to checking without one, which works only while the repository is public."""
     if updates.remove_token(db):
-        audit_service.record(db, "system.github_token_removed", actor=user, request=request, tenant_id=None)
+        audit_service.record(db, "system.github_token_removed", actor=user, actor_role="super_admin", request=request,
+                             tenant_id=None)
         db.commit()
     return _view(db)

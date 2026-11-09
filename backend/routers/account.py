@@ -94,7 +94,7 @@ def change_password(request: Request, body: ChangePasswordRequest, response: Res
     user.needs_password = False  # chosen now, even by someone whose invite is still out
     verification_codes.discard(db, user, verification_codes.PASSWORD_RESET)  # a code already emailed is moot now
     sign_in.renew_this_device(db, request, response, user)
-    audit_service.record(db, "auth.password_changed", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.password_changed", tenant_id=None, actor=user, request=request, target_type="user",
                          target_id=user.id)
     db.commit()
     security_mail.notify(db, background, user.email, security_mail.PASSWORD_CHANGED)
@@ -120,7 +120,7 @@ def _status(db: Session, user: User) -> TwoStepStatusOut:
 def _wrong_code(db: Session, request: Request, user: User, method: str,
                 message: str = two_step.WRONG_CODE) -> HTTPException:
     """Counts toward the account lockout, like a wrong code at sign-in. Committed before the caller raises."""
-    audit_service.record(db, "auth.two_step_failed", actor=user, request=request, outcome="failure",
+    audit_service.record(db, "auth.two_step_failed", tenant_id=None, actor=user, request=request, outcome="failure",
                          subject=user.email, details={"method": method})
     db.commit()
     return field_error("code", message)
@@ -162,7 +162,7 @@ def enable_two_step(request: Request, body: CodeOnly, response: Response, backgr
     codes = two_step.confirm_enrolment(db, user, body.code)
     if codes is None:
         raise _wrong_code(db, request, user, two_step.TOTP, f"{two_step.WRONG_CODE} Check the app and try again.")
-    audit_service.record(db, "auth.two_step_enabled", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.two_step_enabled", tenant_id=None, actor=user, request=request, target_type="user",
                          target_id=user.id)
     sign_in.renew_this_device(db, request, response, user)
     db.commit()
@@ -181,7 +181,7 @@ def disable_two_step(request: Request, body: ConfirmedChange, response: Response
         return _status(db, user)
     _check_second_step(db, request, user, body)
     two_step.disable(db, user)
-    audit_service.record(db, "auth.two_step_disabled", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.two_step_disabled", tenant_id=None, actor=user, request=request, target_type="user",
                          target_id=user.id)
     sign_in.renew_this_device(db, request, response, user)
     db.commit()
@@ -197,7 +197,8 @@ def new_recovery_codes(request: Request, body: ConfirmedChange, response: Respon
         raise HTTPException(status.HTTP_409_CONFLICT, "Turn on two-step sign-in first.")
     _check_second_step(db, request, user, body)
     codes = recovery_codes.generate(db, user)
-    audit_service.record(db, "auth.recovery_codes_regenerated", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.recovery_codes_regenerated", tenant_id=None, actor=user, request=request,
+                         target_type="user",
                          target_id=user.id)
     db.commit()
     security_mail.notify(db, background, user.email, security_mail.NEW_RECOVERY_CODES)
@@ -227,7 +228,8 @@ def sign_out_device(session_id: str, request: Request,
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That device isn't signed in.")
     if match.id == this.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "That's this browser. Use Sign out instead.")
-    audit_service.record(db, "auth.session_revoked", actor=user, request=request, details={"device": match.device_label})
+    audit_service.record(db, "auth.session_revoked", tenant_id=None, actor=user, request=request,
+                         details={"device": match.device_label})
     db.delete(match)
     db.commit()
     return {"ended": 1}
@@ -238,7 +240,8 @@ def revoke_other_sessions(request: Request, current: tuple[User, UserSession] = 
                           db: Session = Depends(get_db)):
     user, this = current
     ended = db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != this.id)).rowcount
-    audit_service.record(db, "auth.sessions_revoked", actor=user, request=request, details={"ended": ended})
+    audit_service.record(db, "auth.sessions_revoked", tenant_id=None, actor=user, request=request,
+                         details={"ended": ended})
     db.commit()
     return {"ended": ended}
 

@@ -58,7 +58,7 @@ def send_test_alert(request: Request, response: Response, db: Session = Depends(
                     severity="info", link=public_url("/system"))
     results = notify_operators(db, notice)
     sent = sum(1 for _, ok, _ in results if ok)
-    audit_service.record(db, "alert.test_sent", actor=user, request=request,
+    audit_service.record(db, "alert.test_sent", tenant_id=None, actor_role="super_admin", actor=user, request=request,
                          outcome="success" if sent else "failure",
                          details={"sent": sent, "recipients": len(results)})
     db.commit()

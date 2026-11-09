@@ -501,7 +501,7 @@ def test_unknown_organisation_is_404(super_admin_client):
 def test_audit_line_survives_removal(super_admin_client, db, two_orgs):
     org, made, *_ = two_orgs
     org_id = org.id
-    audit_service.record(db, "auth.login", actor=made["staff"])  # a line by one of its own people
+    audit_service.record(db, "auth.login", tenant_id=org_id, actor=made["staff"])  # a line by one of its own people
     db.commit()
     _clear(super_admin_client, org_id)
     _switch_off(db, org)
@@ -616,7 +616,8 @@ def test_a_new_organisation_never_gets_a_removed_organisations_id(super_admin_cl
 
 def test_a_new_user_given_a_removed_users_id_sees_none_of_their_activity(super_admin_client, db, tenant, super_admin):
     staff = make_user(db, "staff@test.com", UserRole.admin, tenant)  # the highest user id
-    audit_service.record(db, "user.password_reset", actor=super_admin, target_type="user", target_id=staff.id)
+    audit_service.record(db, "user.password_reset", tenant_id=tenant.id, actor=super_admin, target_type="user",
+                         target_id=staff.id)
     db.commit()
     old_id = staff.id
     _switch_off(db, tenant)
