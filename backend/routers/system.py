@@ -7,7 +7,7 @@ from limits import parse
 from sqlalchemy.orm import Session
 
 from backend.config import settings
-from backend.dependencies import SUPER_ADMIN_ONLY, get_db, platform_operator, require_role
+from backend.dependencies import get_db, platform_operator
 from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
 from backend.models import User
 from backend.services import (
@@ -40,7 +40,7 @@ _BACKUP_RUN = parse(BACKUP_RUN_LIMIT)
 
 
 @router.get("/status")
-async def status(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+async def status(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     checks = await system_status.local_checks(db)
     models = ai_models.get_models(db)
     return {
@@ -56,7 +56,7 @@ async def status(db: Session = Depends(get_db), _user: User = Depends(require_ro
 @limiter.limit(EXTERNAL_CHECK_LIMIT)
 async def run_external_check(
     request: Request, target: Literal["gemini", "asterisk"],
-    db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), _user: User = Depends(platform_operator),
 ):
     checks = await (system_status.check_gemini(ai_models.get_models(db), gemini_key.current(db)) if target == "gemini"
                     else system_status.check_asterisk())
@@ -93,14 +93,14 @@ async def update_gemini_key(
 
 
 @router.get("/ai-models", response_model=ai_models.AiModels)
-def read_ai_models(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_ai_models(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return ai_models.get_models(db)
 
 
 @router.put("/ai-models", response_model=ai_models.AiModels)
 def update_ai_models(
     body: ai_models.AiModelsUpdate, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """The models every call uses from the next call on. Check them with "Check Gemini" afterwards."""
     previous = ai_models.save_models(db, body, user)
@@ -114,14 +114,14 @@ def update_ai_models(
 
 
 @router.get("/security-policy", response_model=SecurityPolicy)
-def read_security_policy(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_security_policy(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return get_policy(db)
 
 
 @router.put("/security-policy", response_model=SecurityPolicy)
 def update_security_policy(
     body: SecurityPolicyUpdate, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     if body.require_two_step_for_admins and not two_step.is_enrolled(db, user):
         # Otherwise saving would lock out the person saving it: they'd be signed out at their next refresh.
@@ -135,14 +135,14 @@ def update_security_policy(
 
 
 @router.get("/email-settings", response_model=SystemEmailSettings)
-def read_email_settings(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_email_settings(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return get_email_settings(db)
 
 
 @router.put("/email-settings", response_model=SystemEmailSettings)
 def update_email_settings(
     body: SystemEmailSettingsUpdate, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     previous = save_email_settings(db, body, user)
     audit_service.record(
@@ -158,7 +158,7 @@ def update_email_settings(
 async def test_smtp(
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    user: User = Depends(platform_operator),
 ):
     """Send a test email through the platform server to the super admin who pressed the button."""
     ok, detail = await test_system_smtp(db, user.email)
@@ -170,7 +170,7 @@ async def test_smtp(
 
 
 @router.get("/backups")
-def read_backups(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_backups(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     """System page → Backups. Where archives go and the key they're encrypted to are .env settings only."""
     configured = backups.configured()
     last = backups.read_status(db)
@@ -193,7 +193,7 @@ def read_backups(db: Session = Depends(get_db), _user: User = Depends(require_ro
 @router.post("/backups/run", status_code=202)
 def run_backup_now(
     request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """"Back up now": starts a backup once this request is answered; GET /backups shows how it went."""
     if not backups.configured():
