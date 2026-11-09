@@ -21,10 +21,12 @@ from the database (the dashboard only hides what you can't use):
 | Super admin (operator) | Every organisation and the platform: creates organisations and other super admins; System page; Settings → Platform → Accounts. Never a member of an organisation. |
 | Owner | Everything in their organisation, including its other Owners. Every organisation keeps at least one active Owner. |
 | Admin | Everything in their organisation except managing Owners. |
-| Manager | Dashboard and calls (with export), departments, opening hours and knowledge; reads the reception settings. Can't manage people, see usage, run Setup or read the audit log. |
+| Manager | Dashboard and calls (with export), departments, opening hours and knowledge; reads the reception settings; takes live calls. Can't manage people, see usage, run Setup or read the audit log. |
+| Receptionist | Dashboard, live calls, call logs and transcripts, marking messages returned; takes a live call to their own extension or sends it to the fallback. No settings, people, knowledge or usage, and no export. |
 | Staff | Dashboard and calls, and marking messages returned. Export is off by default. |
+| The organisation's own roles | Whatever their Owners and Admins tick under Settings → Roles & permissions (section 3, "Roles and permissions"). |
 
-Managers and Staff also have three switches in each organisation: can read transcripts, can export call
+Everyone but Owners and Admins also has three switches in each organisation: can read transcripts, can export call
 logs, and which departments' calls they see (all, or a chosen list). Someone limited to departments sees only
 those departments' calls, counts and live calls; calls with no department are shown only to people who see
 every department. The capability names (`calls.export`, `settings.hours`, …) are in `backend/permissions.py`, and
@@ -165,12 +167,63 @@ Settings → Departments. Each department has a name, an extension and three cho
 
 Settings → Departments → Fallback extension → "Let staff send live calls to the fallback". Off by default, for each organisation; it needs a fallback extension.
 
-- **Who:** owners, admins, managers and super admins (the `calls.take_over` capability). Staff can't. The dashboard shows the button to owners, admins and super admins.
+- **Who:** owners, admins, managers, receptionists and super admins (the `calls.take_over` capability), and any role with it. Staff can't.
 - **Where:** open a call in progress from Live calls on the dashboard → "Send to fallback (ext 100)" → confirm.
 - **What the caller hears:** Keeva says she's putting them through, then the hold tone while the fallback rings. The caller is connected only once someone answers. If nobody answers within the organisation's ring time, Keeva comes back and offers to take a message. It uses the warm-transfer wiring (`[keevah-consult]`) with no question asked, so nothing new is needed in `extensions.conf`.
 - **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
 - **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
 - **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
+
+### Taking a live call to your own phone (issue #17)
+
+The same switch as sending to the fallback ("Let staff send live calls to the fallback", Settings → Departments)
+turns this on: with it off, both buttons are hidden and the API refuses both.
+
+- **Who:** anyone whose role has "Take a call to their own phone" (`calls.take`): owners, admins, managers,
+  receptionists and the organisation's own roles that include it. Staff can't. Super admins aren't members, so they
+  have no extension and can't take calls.
+- **Your extension:** each person has one per organisation, since an extension belongs to that organisation's phone
+  system. An Owner or Admin sets it on the person's Members entry (it suggests the Staff directory's extension when
+  the names match), or the person sets it on My account → Your extension ("My extension in Harbourline"). Digits
+  only, up to 15.
+- **Where:** open a call in progress from Live calls → "Take call (ext 204)". Someone without an extension is asked
+  for one there; it's saved and the call is taken. The button says "Ringing your phone (ext 204)…" while it rings.
+- **What the caller hears:** as for the fallback: Keeva says she's putting them through, the hold tone plays while
+  the extension rings, and the caller is connected once it's answered. Unanswered, Keeva comes back and offers to
+  take a message.
+- **One person at a time,** shared with Send to fallback: whoever presses second gets "Already taken by Sam Lee".
+- **Records:** the call log says "Taken by Sam Lee (Receptionist) at 10:42" (or "… tried to take it · no answer"),
+  and the audit log records `live_call.taken` with the extension, whether it was answered and the person's role.
+- **API:** `POST /api/live-calls/{call_uuid}/take` (409 `{"code": "no_extension"}` with no extension;
+  409 when it's switched off or someone else has the call); `GET /api/live-calls/options` says what the person may
+  do with a call in an organisation; `PUT /auth/organisations/{id}/extension` sets your own extension.
+
+### Roles and permissions (issue #17)
+
+Settings → Access → Roles & permissions (needs "Manage roles and permissions", `roles.manage`: Owners and Admins).
+
+- **Built-in roles** (Owner, Admin, Manager, Receptionist, Staff) are the same everywhere and can't be changed or
+  deleted. Duplicate one to make a variant.
+- **New role:** start from any role or from empty, give it a name and description, and tick its permissions. They're
+  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Reception, People and Reports, each with a line
+  saying what it allows (`GET /api/permissions`, from `CAP_INFO` in `backend/permissions.py`). Platform work
+  (organisations, AI models, the email server, backups, AI cost, System health) stays with super admins and isn't in
+  the list.
+- **Nobody gives what they don't have.** Permissions you don't hold are shown but can't be ticked; the API refuses
+  making, changing, deleting, duplicating with, or giving a role with any permission you don't hold, and only Owners
+  (and super admins) give the Owner role.
+- **A role in use can't be deleted:** "Move its 3 people to another role first".
+- **Changes apply at once** to everyone with the role, without signing out: every request reads the role from the
+  database.
+- **Assigning:** pick the role when inviting someone, or on their Members entry, which shows "What they can do",
+  group by group.
+- **Audit:** `role.created`, `role.updated` and `role.deleted` with the permissions before and after;
+  `user.role_changed` with the old and new role and their permissions. An audit line by someone with a custom role
+  shows that role's name.
+- **Roles as data:** the `roles` table holds the built-ins (no organisation, a key, seeded and kept in step at
+  start-up from `BUILTIN_ROLES`) and each organisation's own. `memberships.role_id` points at the role; the older
+  `memberships.role` is kept in step for older readers (Receptionist and custom roles read "staff" there), but every
+  decision comes from the role row.
 
 ### Staff
 
@@ -220,37 +273,45 @@ an operator (`platform_operator`). The roles' capabilities are `ROLE_CAPS` in `b
 `tests/test_permission_matrix.py` pins every route for every kind of person. Naming an organisation you can't use
 answers 404 "Organisation not found"; a missing capability answers 403.
 
-| Capability (what it covers) | Owner | Admin | Manager | Staff |
-|---|:-:|:-:|:-:|:-:|
-| `dashboard.view`: overview, metrics, board, live calls and the live stream, server status (when shown, not for department-limited people) | ✓ | ✓ | ✓ | ✓ |
-| `calls.view`: call list, call detail, messages | ✓ | ✓ | ✓ | ✓ |
-| `calls.transcripts`: transcripts in the call detail | ✓ | ✓ | switch (on) | switch (on) |
-| `calls.export`: CSV export (follows the department limit) | ✓ | ✓ | switch (on) | switch (off) |
-| `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ |
-| `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | |
-| `calls.take_over`: send a live call to the fallback extension | ✓ | ✓ | ✓ | |
-| `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | |
-| `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | |
-| `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | |
-| `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | |
-| `settings.ai_notice`: notice wording, on/off, Listen | ✓ | ✓ | | |
-| `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, contacts | ✓ | ✓ | | |
-| `knowledge.view` / `knowledge.edit`: knowledge, Couldn't answer, Ask Keevah | ✓ | ✓ | ✓ | |
-| `members.view` / `members.manage`: the Members page (subject to the grant table) | ✓ | ✓ | | |
-| `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | |
+| Capability (what it covers) | Owner | Admin | Manager | Receptionist | Staff |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `dashboard.view`: overview, metrics, board, live calls and the live stream, server status (when shown, not for department-limited people) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `calls.view`: call list, call detail, messages | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `calls.transcripts`: transcripts in the call detail | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
+| `calls.export`: CSV export (follows the department limit) | ✓ | ✓ | switch (on) | | switch (off) |
+| `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
+| `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
+| `calls.take_over`: send a live call to the fallback extension | ✓ | ✓ | ✓ | ✓ | |
+| `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | | |
+| `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | | |
+| `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | | |
+| `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | | |
+| `settings.ai_notice`: notice wording, on/off, Listen | ✓ | ✓ | | | |
+| `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, contacts | ✓ | ✓ | | | |
+| `knowledge.view`: knowledge, Couldn't answer, Ask Keevah (read only without `knowledge.edit`) | ✓ | ✓ | ✓ | | |
+| `knowledge.edit`: upload, add, change and remove knowledge; answer or dismiss questions | ✓ | ✓ | ✓ | | |
+| `members.view`: the Members page and the roles list | ✓ | ✓ | | | |
+| `members.invite`: invite or add people, resend and cancel invites | ✓ | ✓ | | | |
+| `members.change_role`: change people's role, switches and extension, switch them off, remove them, and (for people only here) their sign-in details | ✓ | ✓ | | | |
+| `roles.manage`: Settings → Roles & permissions | ✓ | ✓ | | | |
+| `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | | |
 
-`PUT /api/tenants/{id}` checks only the fields whose value actually changes, each against its capability
-(`TENANT_FIELD_CAPS`); name, subdomain, status, server status and phone wiring are operators' only. Super admins
-have every capability in every organisation.
+An organisation's own roles hold whichever of these they're given. `PUT /api/tenants/{id}` checks only the fields
+whose value actually changes, each against its capability (`TENANT_FIELD_CAPS`); name, subdomain, status, server
+status and phone wiring are operators' only. Super admins have every capability in every organisation.
 
-Who can give and change which role (a role change needs both managing the old role and giving the new one; nobody
-changes their own role, switches or status; the last active Owner can't be demoted, switched off or removed):
+Who can give and change which role: someone with `members.invite` (to invite) or `members.change_role` (to change)
+may give a role only when it holds no capability they don't hold themselves, after their own switches, and only
+Owners give the Owner role. They may change someone only when they could give that person's current role, and a role
+change needs giving the new one too. Nobody changes their own role, switches or status, and the last active Owner
+can't be demoted, switched off or removed. For the built-ins that works out as:
 
-| The actor | Owner | Admin | Manager | Staff |
-|---|:-:|:-:|:-:|:-:|
-| Owner, super admin | ✓ | ✓ | ✓ | ✓ |
-| Admin | | ✓ | ✓ | ✓ |
-| Manager, Staff | | | | |
+| The actor | Owner | Admin | Manager | Receptionist | Staff |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Owner, super admin | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Admin | | ✓ | ✓ | ✓ | ✓ |
+| Manager, Receptionist, Staff | | | | | |
 
 An organisation's admins change a person's sign-in details (email, password, two-step) only when that person
 belongs to no other organisation. Otherwise only the person (My account) or a super admin can.
@@ -464,6 +525,16 @@ Spec: `docs/superpowers/specs/2026-10-27-people-and-permissions-design.md`; plan
   Owner.
 - Staff can mark messages returned: the one permission that widened.
 
+### Roles, the Receptionist and Take call (issue #17)
+
+- Roles are rows (`roles`, `memberships.role_id`); `effective_caps` reads the role row and then the switches. The
+  built-ins are seeded at start-up and every membership points at its row; nothing needs doing by hand.
+- New capabilities: `calls.take`, `roles.manage`, and `members.manage` split into `members.invite` and
+  `members.change_role`. Managers gain `calls.take`.
+- Giving roles is a subset rule (section 4). Settings → Roles & permissions makes the organisation's own roles.
+- Each person has an extension per organisation, and Take call rings it (section 3).
+- Knowledge is read only for a role with `knowledge.view` but not `knowledge.edit`.
+
 ## 6. Verification
 
 Run on 2026-10-23:
@@ -517,7 +588,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 4. ~~No two-step sign-in and no password reset by email~~. Done: authenticator-app two-step sign-in (optional, or required for admins), recovery codes, admin reset and a server command, and password reset by emailed code.
 5. ~~Call handling timings are hard-coded~~. Done: per organisation, in Settings → Call timing.
 6. ~~Other code constants~~. Password rules and session lengths are now runtime settings (Settings → Sign-in security), and the Gemini models too (Settings → AI models). Rate limits and the bcrypt cost remain code constants.
-7. **Fixed roles, not custom roles.** The three roles match how the app is used. Granular per-module permissions would add complexity without a current need, so revisit if more modules arrive.
+7. ~~Fixed roles, not custom roles~~. Done (issue #17): five built-in roles, Receptionist among them, and each organisation's own under Settings → Roles & permissions.
 8. ~~Signed-in devices have no names~~. Done: each sign-in records its browser and address; sessions from before this change show "Unknown device".
 9. **No schema migration tool.** Columns are added by hand-written `ALTER TABLE` checks in `backend/database.py`.
 10. **Rate limits and lockout counts are per backend process.** Fine with the required single worker.
