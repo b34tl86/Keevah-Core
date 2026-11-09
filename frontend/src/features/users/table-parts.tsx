@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableHead } from "@/components/ui/table";
-import type { User } from "@/types/api";
 
 export function SearchInput({
   label,
@@ -132,45 +131,5 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
         </div>
       ))}
     </div>
-  );
-}
-
-/**
- * A user still to accept an emailed invite: "Invited · Resend", or "Invite not sent · Resend" when it couldn't be
- * emailed (or their address changed). A dot and a word, never colour alone; red only for the failure.
- */
-export function InviteStatus({
-  user,
-  sending,
-  onResend,
-}: {
-  user: User;
-  sending: boolean;
-  onResend: () => void;
-}) {
-  const failed = user.invite_status === "failed";
-  return (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-sm">
-      <span
-        aria-hidden="true"
-        className={cn("size-2 rounded-full", failed ? "bg-tone-danger-fg" : "border border-muted-foreground")}
-      />
-      <span className={cn(failed && "text-tone-danger-fg")}>{failed ? "Invite not sent" : "Invited"}</span>{" "}
-      <span aria-hidden="true" className="text-muted-foreground">
-        ·
-      </span>{" "}
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        className="h-auto px-0 aria-disabled:opacity-50"
-        aria-label={`Resend invite to ${user.full_name}`}
-        // Not `disabled`, which would drop keyboard focus while it sends.
-        aria-disabled={sending}
-        onClick={() => !sending && onResend()}
-      >
-        Resend
-      </Button>
-    </span>
   );
 }

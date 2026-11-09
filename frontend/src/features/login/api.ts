@@ -24,6 +24,14 @@ export interface FirstAdmin {
   password: string;
 }
 
+/** POST /auth/invite/preview: who an invite is for, and whether they still need a password. Never spends the link. */
+export interface InvitePreview {
+  organisation: string;
+  email: string;
+  /** A new account: they choose a password. An existing one just joins. */
+  needs_password: boolean;
+}
+
 export const signInOptionsQuery = () =>
   queryOptions({
     queryKey: ["auth", "options"] as const,
@@ -45,10 +53,12 @@ export const signInApi = {
   requestPasswordReset: (email: string) => api.post<{ message: string }>("/auth/password-reset/request", { email }),
   confirmPasswordReset: (body: { email: string; code: string; new_password: string }) =>
     api.post<{ message: string }>("/auth/password-reset/confirm", body),
+  /** 400: the link has expired or was used (every unusable link gets that answer). */
+  previewInvite: (token: string) => api.post<InvitePreview>("/auth/invite/preview", { token }),
   /**
-   * The Set your password page. 204: done, sign in. 400: the link has expired or was used (every unusable link
-   * gets that answer). 422: the password doesn't meet the rules, and the link still works.
+   * Joins the invited account to the organisation. 204: done. 400: the link can't be used. 422: a new account's
+   * password doesn't meet the rules, or an existing account sent one; the link still works.
    */
-  acceptInvite: (body: { token: string; password: string }) => api.post<void>("/auth/invite/accept", body),
+  acceptInvite: (body: { token: string; password?: string }) => api.post<void>("/auth/invite/accept", body),
   createFirstAdmin: (body: FirstAdmin) => api.post<{ email: string }>("/auth/first-run", body),
 };

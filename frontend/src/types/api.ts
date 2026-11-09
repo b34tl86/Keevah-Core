@@ -204,42 +204,38 @@ export interface CallLogFilters {
   tenant_id?: number;
 }
 
-/** UserOut */
-export interface User {
+/** AccountOut (GET /api/users, operators only): one login across the platform. */
+export interface Account {
   id: number;
-  tenant_id: number | null;
   email: string;
   full_name: string;
   phone: string | null;
-  role: Role;
+  is_super_admin: boolean;
+  /** Off: switched off everywhere by an operator. */
   is_active: boolean;
   two_step_enabled: boolean;
   created_at: string;
   last_login_at: string | null;
-  /** An emailed invite they haven't used yet; "failed": it couldn't be sent (or their address changed). */
-  invite_status: "pending" | "failed" | null;
+  /** How many organisations they belong to (0 for operators). */
+  organisations: number;
 }
 
-/** A password set now, or `invite`: they're emailed a link to choose their own (then no password). */
-export interface UserCreate {
+/** POST /api/users: a new operator (super admin). People in organisations are invited from Members. */
+export interface OperatorCreate {
   email: string;
-  password?: string;
-  invite?: boolean;
   full_name: string;
-  role: Role;
-  tenant_id?: number | null;
+  password: string;
   phone?: string | null;
 }
 
-export interface UserUpdate {
+export interface AccountUpdate {
   full_name?: string;
   /** Changing it signs them out everywhere: it's how they sign in. */
   email?: string;
   /** null clears it. */
   phone?: string | null;
-  role?: Role;
-  is_active?: boolean;
   password?: string;
+  is_active?: boolean;
 }
 
 /**
@@ -313,7 +309,17 @@ export interface Tenant {
   needs_owner?: boolean;
 }
 
+/** TenantCreate.owner: the organisation's first Owner, invited by email (or, with invite false, given a password). */
+export interface FirstOwner {
+  email: string;
+  full_name: string;
+  invite: boolean;
+  password?: string;
+}
+
 export interface TenantCreate {
+  /** Optional: an organisation can start with no Owner and get one later from Members. */
+  owner?: FirstOwner;
   name: string;
   subdomain: string;
   pbx_host: string;
@@ -337,7 +343,7 @@ export interface TenantCreate {
   email_trigger?: "all" | "action_required";
 }
 
-export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
+export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">> & {
   ami_password?: string;
   /** Super admins: the AI's SIP extension ("" or null removes it) and its password (leave out to keep it). */
   sip_extension?: string | null;
