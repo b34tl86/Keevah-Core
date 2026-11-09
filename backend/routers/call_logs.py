@@ -13,7 +13,7 @@ from backend.database import utcnow
 from backend.dependencies import get_db, org_scope
 from backend.middleware.rate_limit import limiter
 from backend.models import CallLog, Disposition, Membership, Tenant, User
-from backend.permissions import Cap, effective_caps
+from backend.permissions import Cap
 from backend.schemas.call_log import (
     CallLogDetail,
     CallLogOut,
@@ -22,7 +22,7 @@ from backend.schemas.call_log import (
     MessagePage,
 )
 from backend.schemas.common import Blankable
-from backend.services import audit_service, email_service
+from backend.services import audit_service, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
     get_call_log,
@@ -186,8 +186,8 @@ def _members(db: Session, tenant_id: int) -> list[tuple[Membership, User]]:
         .order_by(User.full_name, User.email)).all())
 
 
-def _reads_transcripts(membership: Membership) -> bool:
-    return Cap.CALLS_TRANSCRIPTS in effective_caps(membership.role, membership.access)
+def _reads_transcripts(db: Session, membership: Membership) -> bool:
+    return Cap.CALLS_TRANSCRIPTS in roles.member_caps(db, membership)
 
 
 class ShareCall(BaseModel):
@@ -210,7 +210,7 @@ def share_recipients(
 ):
     """Who a call can be emailed to: the members of the call's own organisation, nobody else."""
     call = _call_in_scope(db, scope, call_id)
-    return [{"user_id": u.id, "name": u.full_name, "email": u.email, "can_read_transcripts": _reads_transcripts(m)}
+    return [{"user_id": u.id, "name": u.full_name, "email": u.email, "can_read_transcripts": _reads_transcripts(db, m)}
             for m, u in _members(db, call.tenant_id)]
 
 
@@ -230,7 +230,7 @@ def share_call(
     if body.transcript:
         if not scope.can(Cap.CALLS_TRANSCRIPTS):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't read transcripts, so you can't send one")
-        blocked = [members[uid][1] for uid in picked if not _reads_transcripts(members[uid][0])]
+        blocked = [members[uid][1] for uid in picked if not _reads_transcripts(db, members[uid][0])]
         if blocked:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"{blocked[0].full_name} can't read transcripts. Untick Transcript, or leave them out.")

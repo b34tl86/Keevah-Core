@@ -27,6 +27,7 @@ from backend.routers import (
     live_calls,
     members,
     password_reset,
+    roles,
     system,
     tenants,
     test_calls,
@@ -36,6 +37,7 @@ from backend.routers import (
     voices,
 )
 from backend.services import ai_notice, asterisk_config, call_tally, identity, membership_backfill
+from backend.services import roles as role_service
 from backend.services import alerts as alert_service
 from backend.services import updates as update_service
 from backend.services.alerts import AlertEngine, monitors
@@ -55,6 +57,7 @@ async def lifespan(_app: FastAPI):
     with SessionLocal() as db:
         call_tally.backfill(db)
         membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
+        role_service.backfill(db)  # the built-in roles, and every membership pointing at its role row
         asterisk_config.sync(db)  # Asterisk's trunks and routes match the organisations, even after a restore
         backup_restore.report_outcome(db)  # a restore the helper finished: audited in the restored database
     identity.server_id()  # made on first start, kept in the identity folder (never backed up)
@@ -104,6 +107,7 @@ def create_app() -> FastAPI:
     app.include_router(test_calls.router)
     app.include_router(users.router)
     app.include_router(members.router)
+    app.include_router(roles.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
     app.include_router(internal.router)

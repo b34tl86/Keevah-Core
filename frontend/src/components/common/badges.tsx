@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { DISPOSITIONS, MEMBER_ROLES, ROLES, roleLabel, TONE_CLASSES, type Tone } from "@/lib/status";
-import type { Disposition, MemberRole, Role } from "@/types/api";
+import type { Disposition, Role, RoleKey } from "@/types/api";
 
 export function ToneBadge({
   tone,
@@ -46,9 +46,9 @@ export function FlaggedBadge() {
 
 /** A member role ("Owner"), "Operator", or a legacy account role until those go. An unknown role (a custom one, or an
  * account whose roles live on its memberships) shows its own name, never a crash. */
-export function RoleBadge({ role }: { role: Role | MemberRole | "operator" | (string & {}) }) {
+export function RoleBadge({ role, label }: { role: Role | RoleKey | "operator" | (string & {}); label?: string }) {
   const known = (MEMBER_ROLES as Record<string, { tone: Tone }>)[role] ?? (ROLES as Record<string, { tone: Tone }>)[role];
-  return <ToneBadge tone={known?.tone ?? "neutral"}>{roleLabel(role)}</ToneBadge>;
+  return <ToneBadge tone={known?.tone ?? "neutral"}>{label ?? roleLabel(role)}</ToneBadge>;
 }
 
 export type StateTone = "success" | "warning" | "danger" | "progress" | "neutral";

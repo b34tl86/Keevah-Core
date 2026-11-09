@@ -2,14 +2,16 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
-from backend.models.membership import MemberRole
 from backend.schemas.common import STRICT_INPUT, LowerEmail, Name, Phone
 from backend.schemas.user import Password
 
 DepartmentNames = list[str] | None  # None: every department
-Role = Annotated[MemberRole, Field(strict=False)]  # JSON carries the role as a string
+# A built-in role by its key (owner, admin, manager, receptionist, staff). role_id names any role, custom ones too.
+RoleKey = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,20}$")]
+# Someone's own phone in one organisation, for Take call: digits only, as the phone system dials it.
+Extension = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,15}$")]
 
 
 class InvitePreviewOut(BaseModel):
@@ -21,12 +23,15 @@ class InvitePreviewOut(BaseModel):
 
 class MemberInvite(BaseModel):
     """Invite someone (by email) or, for an operator, add them directly. The switches left out take the role's
-    defaults. Either an emailed invite, or a password set now for a new account."""
+    defaults. Either an emailed invite, or a password set now for a new account. The role by role_id, or a built-in by
+    its key (role)."""
     model_config = STRICT_INPUT
 
     email: LowerEmail
     full_name: Name
-    role: Role
+    role: RoleKey | None = None
+    role_id: int | None = None
+    extension: Extension | None = None
     can_read_transcripts: bool | None = None
     can_export: bool | None = None
     departments: DepartmentNames = Field(default=None, max_length=50)
@@ -41,15 +46,23 @@ class MemberInvite(BaseModel):
             raise ValueError("Leave the password out when sending an invite")
         return password
 
+    @model_validator(mode="after")
+    def _a_role(self):
+        if self.role is None and self.role_id is None:
+            raise ValueError("Choose a role")
+        return self
+
 
 class MemberUpdate(BaseModel):
     """A partial change to someone's membership: send only what changes. departments null: every department."""
     model_config = STRICT_INPUT
 
-    role: Role | None = None
+    role: RoleKey | None = None
+    role_id: int | None = None
     can_read_transcripts: bool | None = None
     can_export: bool | None = None
     departments: DepartmentNames = Field(default=None, max_length=50)
+    extension: Extension | None = None  # null clears it
     is_active: bool | None = None
 
 
@@ -71,10 +84,15 @@ class MemberOut(BaseModel):
     email: str
     full_name: str
     phone: str | None
-    role: Role
+    role: str  # a built-in's key, or "custom"
+    role_id: int
+    role_name: str
+    full_access: bool  # Owners and Admins: every capability, and the switches don't apply
+    capabilities: list[str]  # what they can do here now: their role's, less what their switches take away
     can_read_transcripts: bool
     can_export: bool
     departments: list[str] | None
+    extension: str | None
     is_active: bool  # switched on in this organisation
     account_active: bool  # the login itself (an operator's switch)
     two_step_enabled: bool
@@ -83,6 +101,7 @@ class MemberOut(BaseModel):
     created_at: datetime
     last_login_at: datetime | None
     can_manage: bool  # the person asking may change this member (the grant table)
+    can_resend: bool  # and send their invite again
     can_edit_account: bool  # and their sign-in details (account stewards)
 
 

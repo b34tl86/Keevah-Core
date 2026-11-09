@@ -221,8 +221,9 @@ def test_member_out_never_names_other_organisations(owner_client, tenant, shared
 def test_changes_are_audited_with_organisation_and_actor_role(owner_client, db, tenant, staff):
     owner_client.put(f"{members(tenant)}/{staff.id}", json={"role": "manager"}, headers=H)
     e = last_audit(db, "user.role_changed")
-    assert (e.tenant_id, e.actor_role, e.details) == (tenant.id, "owner",
-                                                      {"email": staff.email, "from": "staff", "to": "manager"})
+    assert (e.tenant_id, e.actor_role, e.details["email"], e.details["from"], e.details["to"]) == (
+        tenant.id, "owner", staff.email, "Staff", "Manager")
+    assert "settings.view" in e.details["caps"]["after"] and "settings.view" not in e.details["caps"]["before"]
 
 
 def test_access_changes_are_audited_with_before_and_after(owner_client, db, tenant, staff):

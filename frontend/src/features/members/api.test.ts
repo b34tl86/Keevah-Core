@@ -1,47 +1,43 @@
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
-import { makeMe } from "@/test/render";
-import type { Member } from "@/types/api";
-import { accessSummary, grantableRoles, membersApi, memberStatus } from "./api";
-
-const member = (overrides: Partial<Member> = {}): Member => ({
-  user_id: 5,
-  tenant_id: 7,
-  email: "ana.kaya@harbourline.test",
-  full_name: "Ana Kaya",
-  phone: null,
-  role: "staff",
-  can_read_transcripts: true,
-  can_export: false,
-  departments: null,
-  is_active: true,
-  account_active: true,
-  two_step_enabled: false,
-  invite_status: null,
-  shared_account: false,
-  created_at: "2026-10-01T09:00:00",
-  last_login_at: null,
-  can_manage: true,
-  can_edit_account: true,
-  ...overrides,
-});
+import { makeMember as member } from "@/test/roles";
+import { accessSummary, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
 
 describe("members api", () => {
   it("summarises access", () => {
-    expect(accessSummary({ role: "staff", can_read_transcripts: true, can_export: true, departments: ["sales", "support"] })).toBe(
+    expect(accessSummary({ full_access: false, can_read_transcripts: true, can_export: true, departments: ["sales", "support"] })).toBe(
       "Transcripts · Export · Sales, Support",
     );
-    expect(accessSummary({ role: "staff", can_read_transcripts: true, can_export: false, departments: null })).toBe(
+    expect(accessSummary({ full_access: false, can_read_transcripts: true, can_export: false, departments: null })).toBe(
       "Transcripts · All departments",
     );
-    expect(accessSummary({ role: "owner", can_read_transcripts: true, can_export: true, departments: null })).toBe("Full access");
+    expect(accessSummary({ full_access: true, can_read_transcripts: true, can_export: true, departments: null })).toBe("Full access");
   });
 
-  it("offers only the roles the actor may grant", () => {
-    expect(grantableRoles(makeMe("admin"))).toEqual(["admin", "manager", "staff"]);
-    expect(grantableRoles(makeMe("owner"))).toEqual(["owner", "admin", "manager", "staff"]);
-    expect(grantableRoles(makeMe("super_admin"))).toEqual(["owner", "admin", "manager", "staff"]);
-    expect(grantableRoles(makeMe("manager"))).toEqual([]);
+  it("has switches only for roles without full access", () => {
+    expect(hasSwitches({ full_access: false })).toBe(true);
+    expect(hasSwitches({ full_access: true })).toBe(false);
+    expect(hasSwitches(undefined)).toBe(false);
+  });
+
+  it("talks to the organisation's roles routes", async () => {
+    const seen: string[] = [];
+    const record = ({ request }: { request: Request }) => {
+      const url = new URL(request.url);
+      seen.push(`${request.method} ${url.pathname}?${url.searchParams.get("tenant_id")}`);
+      return request.method === "DELETE" ? new HttpResponse(null, { status: 204 }) : HttpResponse.json({});
+    };
+    server.use(
+      http.post("/api/roles", record),
+      http.patch("/api/roles/20", record),
+      http.post("/api/roles/20/duplicate", record),
+      http.delete("/api/roles/20", record),
+    );
+    await rolesApi.create(7, { name: "Desk", description: "", caps: ["calls.view"] });
+    await rolesApi.update(7, 20, { caps: [] });
+    await rolesApi.duplicate(7, 20);
+    await rolesApi.remove(7, 20);
+    expect(seen).toEqual(["POST /api/roles?7", "PATCH /api/roles/20?7", "POST /api/roles/20/duplicate?7", "DELETE /api/roles/20?7"]);
   });
 
   it("says each member's status", () => {

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope, platform_operator
 from backend.middleware.rate_limit import limiter
-from backend.models import MemberRole, Tenant, User
+from backend.models import Tenant, User
 from backend.permissions import TENANT_FIELD_CAPS, Cap
 from backend.schemas.member import MemberInvite
 from backend.schemas.tenant import (
@@ -178,7 +178,7 @@ def create_tenant(
         raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
     _audit(db, "tenant.created", user, tenant, request, details={"name": tenant.name, "subdomain": tenant.subdomain})
     if body.owner is not None:
-        first = MemberInvite(email=body.owner.email, full_name=body.owner.full_name, role=MemberRole.owner,
+        first = MemberInvite(email=body.owner.email, full_name=body.owner.full_name, role="owner",
                              invite=body.owner.invite, password=body.owner.password)
         try:
             memberships.add_member(db, resolve_scope(db, user, tenant.id), background, first, request)  # commits

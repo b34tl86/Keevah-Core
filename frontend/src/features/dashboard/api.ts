@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import type { BoardRow } from "@/features/board/api";
 import { callLogKeys, callLogsQuery } from "@/features/call-logs/api";
 import { api } from "@/lib/api";
+import type { LiveCallOptions } from "@/types/api";
 import { isPreset, type PeriodParams } from "./period";
 
 /** How many calls "Recent calls" lists. */
@@ -148,4 +149,14 @@ export const messagesQuery = (scope: { tenant_id?: number }, limit: number) =>
   queryOptions({
     queryKey: [...callLogKeys.all, "messages", scope, limit],
     queryFn: ({ signal }) => api.get<MessagePage>("/api/call-logs/messages", { ...scope, limit }, signal),
+  });
+
+// ---------------------------------------------------------------- acting on a call in progress (#16, #17)
+
+/** What the signed-in person may do with a call in progress in this organisation, and their own extension there. */
+export const liveCallOptionsQuery = (tenantId: number) =>
+  queryOptions({
+    queryKey: ["live-call-options", tenantId] as const,
+    queryFn: ({ signal }) => api.get<LiveCallOptions>("/api/live-calls/options", { tenant_id: tenantId }, signal),
+    staleTime: 60_000,
   });

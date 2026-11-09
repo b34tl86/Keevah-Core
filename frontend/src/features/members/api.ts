@@ -1,12 +1,27 @@
-// The people in one organisation (backend/routers/members.py) and the words the page uses about them.
+// The people in one organisation (backend/routers/members.py), its roles (backend/routers/roles.py), and the words
+// the pages use about them. Which roles someone may give, and a role's defaults, come from the API.
 import { queryOptions } from "@tanstack/react-query";
-import { can } from "@/lib/capabilities";
-import { humanize } from "@/lib/format";
 import { api } from "@/lib/api";
-import type { Me, Member, MemberAccountUpdate, MemberInvite, MemberRole, MemberUpdate } from "@/types/api";
+import type { Capability } from "@/lib/capabilities";
+import { humanize } from "@/lib/format";
+import type {
+  Member,
+  MemberAccountUpdate,
+  MemberInvite,
+  MemberUpdate,
+  PermissionGroup,
+  RoleDef,
+  RoleInput,
+  RoleKey,
+} from "@/types/api";
 
 export const memberKeys = {
   all: (tenantId: number) => ["members", tenantId] as const,
+};
+
+export const roleKeys = {
+  all: (tenantId: number) => ["roles", tenantId] as const,
+  permissions: ["permissions"] as const,
 };
 
 const base = (tenantId: number) => `/api/tenants/${tenantId}/members`;
@@ -16,6 +31,21 @@ export const membersQuery = (tenantId: number) =>
   queryOptions({
     queryKey: memberKeys.all(tenantId),
     queryFn: ({ signal }) => api.get<Member[]>(base(tenantId), undefined, signal),
+  });
+
+/** The roles the organisation can use: built-ins highest first, then its own by name. */
+export const rolesQuery = (tenantId: number) =>
+  queryOptions({
+    queryKey: roleKeys.all(tenantId),
+    queryFn: ({ signal }) => api.get<RoleDef[]>("/api/roles", { tenant_id: tenantId }, signal),
+  });
+
+/** Every capability a role can hold, grouped, each with what it allows. The same for everyone. */
+export const permissionsQuery = () =>
+  queryOptions({
+    queryKey: roleKeys.permissions,
+    queryFn: ({ signal }) => api.get<PermissionGroup[]>("/api/permissions", undefined, signal),
+    staleTime: Infinity,
   });
 
 export const membersApi = {
@@ -29,35 +59,25 @@ export const membersApi = {
   resetTwoStep: (tenantId: number, userId: number) => api.post<void>(`${base(tenantId)}/${userId}/two-step/reset`),
 };
 
-/** Highest first: the order roles are offered in. */
-export const MEMBER_ROLE_ORDER: readonly MemberRole[] = ["owner", "admin", "manager", "staff"];
-const RANK: Record<MemberRole, number> = { owner: 4, admin: 3, manager: 2, staff: 1 };
+const scoped = (tenantId: number) => ({ tenant_id: tenantId });
 
-/** Roles whose switches (transcripts, export, departments) mean something; Owners and Admins always have them all. */
-export const hasSwitches = (role: MemberRole) => role === "manager" || role === "staff";
-
-/** What a new member of this role starts with (backend/permissions.py DEFAULT_ACCESS). */
-export const DEFAULT_SWITCHES: Record<MemberRole, { can_read_transcripts: boolean; can_export: boolean }> = {
-  owner: { can_read_transcripts: true, can_export: true },
-  admin: { can_read_transcripts: true, can_export: true },
-  manager: { can_read_transcripts: true, can_export: true },
-  staff: { can_read_transcripts: true, can_export: false },
+export const rolesApi = {
+  create: (tenantId: number, body: RoleInput) => api.post<RoleDef>(`/api/roles`, body, scoped(tenantId)),
+  update: (tenantId: number, roleId: number, body: Partial<RoleInput>) =>
+    api.patch<RoleDef>(`/api/roles/${roleId}`, body, scoped(tenantId)),
+  remove: (tenantId: number, roleId: number) => api.delete(`/api/roles/${roleId}`, scoped(tenantId)),
+  duplicate: (tenantId: number, roleId: number) => api.post<RoleDef>(`/api/roles/${roleId}/duplicate`, undefined, scoped(tenantId)),
 };
 
-/**
- * The roles this person may give (backend/permissions.py can_grant): operators and Owners any, others with
- * members.manage their own role or lower. The one place the dashboard reasons about roles; the API decides.
- */
-export function grantableRoles(me: Me): MemberRole[] {
-  if (me.is_super_admin) return [...MEMBER_ROLE_ORDER];
-  const role = me.active?.role;
-  if (!role || !can(me, "members.manage") || !(role in RANK)) return [];
-  return MEMBER_ROLE_ORDER.filter((r) => RANK[r] <= RANK[role]);
-}
+/** Highest first: the order people are listed in. Custom roles come last. */
+export const ROLE_ORDER: readonly RoleKey[] = ["owner", "admin", "manager", "receptionist", "staff", "custom"];
+
+/** Roles whose switches (transcripts, export, departments) mean something; Owners and Admins always have them all. */
+export const hasSwitches = (role: Pick<RoleDef, "full_access"> | undefined) => role !== undefined && !role.full_access;
 
 /** "Transcripts · Export · Sales, Support", "Transcripts · All departments", or "Full access" for Owners and Admins. */
-export function accessSummary(m: Pick<Member, "role" | "can_read_transcripts" | "can_export" | "departments">): string {
-  if (!hasSwitches(m.role)) return "Full access";
+export function accessSummary(m: Pick<Member, "full_access" | "can_read_transcripts" | "can_export" | "departments">): string {
+  if (m.full_access) return "Full access";
   const parts: string[] = [];
   if (m.can_read_transcripts) parts.push("Transcripts");
   if (m.can_export) parts.push("Export");
@@ -75,3 +95,22 @@ export function memberStatus(m: Member): "Active" | "Invited" | "Invite failed" 
 /** The backend's words for why a shared account's sign-in details are locked (memberships.STEWARDS_ONLY). */
 export const STEWARDS_ONLY = "This person also uses Keevah elsewhere, so only they can change their sign-in details.";
 export const NO_DEPARTMENTS = "Choose at least one department, or All departments";
+/** An extension as the phone system dials it (backend schemas Extension). */
+export const EXTENSION_RE = /^[0-9]{1,15}$/;
+
+/** The capabilities a role gives once the switches apply (backend/permissions.py effective_caps). */
+export function effectiveCaps(
+  caps: readonly Capability[],
+  fullAccess: boolean,
+  access: { can_read_transcripts: boolean; can_export: boolean; departments: string[] | null },
+): Set<Capability> {
+  const out = new Set(caps);
+  if (fullAccess) return out;
+  if (!access.can_read_transcripts) out.delete("calls.transcripts");
+  if (!access.can_export) out.delete("calls.export");
+  if (access.departments !== null) {
+    out.delete("settings.departments");
+    out.delete("settings.hours");
+  }
+  return out;
+}

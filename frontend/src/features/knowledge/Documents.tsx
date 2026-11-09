@@ -23,9 +23,12 @@ export function Documents({
   scope,
   documents,
   name,
+  canEdit = true,
 }: {
   scope: KnowledgeScope;
   documents: KnowledgeSource[];
+  /** knowledge.edit: upload and remove. Without it the list is read only. */
+  canEdit?: boolean;
   /** The receptionist's name, or "the receptionist". */
   name: string;
 }) {
@@ -97,6 +100,7 @@ export function Documents({
         </span>
       }
     >
+      {canEdit && (
       <div className="border-b border-board-rule px-(--card-spacing) py-3">
         <input
           ref={input}
@@ -134,6 +138,7 @@ export function Documents({
           </p>
         )}
       </div>
+      )}
 
       {documents.length === 0 ? (
         <p className="px-(--card-spacing) py-8 text-center text-sm text-muted-foreground">No documents yet.</p>
@@ -177,15 +182,17 @@ export function Documents({
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">{added}</TableCell>
                   <TableCell className="pr-(--card-spacing) text-right">
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={remove.isPending && remove.variables?.id === doc.id}
-                      aria-label={`Remove ${doc.title}`}
-                      onClick={(e) => void onRemove(doc, e.currentTarget)}
-                    >
-                      Remove
-                    </Button>
+                    {canEdit && (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        disabled={remove.isPending && remove.variables?.id === doc.id}
+                        aria-label={`Remove ${doc.title}`}
+                        onClick={(e) => void onRemove(doc, e.currentTarget)}
+                      >
+                        Remove
+                      </Button>
+                    )}
                     {error && (
                       <p role="alert" className="mt-1 max-w-56 text-left text-xs whitespace-normal text-destructive">
                         {error}

@@ -9,8 +9,8 @@ import type { Me } from "@/types/api";
 import { getActiveOrgId, setActiveOrgId } from "./active-org";
 import { AuthProvider, useAuth } from "./auth";
 
-const harbourline = { tenant_id: 9, tenant_name: "Harbourline Logistics", role: "owner" as const, time_zone: "Asia/Dubai" };
-const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as const, time_zone: "Europe/London" };
+const harbourline = { tenant_id: 9, tenant_name: "Harbourline Logistics", role: "owner" as const, role_name: "Owner", time_zone: "Asia/Dubai", extension: null };
+const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as const, role_name: "Staff", time_zone: "Europe/London", extension: null };
 
 function twoOrgMe(): Me {
   const me = makeMe("owner");

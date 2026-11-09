@@ -10,9 +10,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from backend.models import MemberRole, Membership, Tenant, User
-from backend.permissions import Cap, effective_caps
-from backend.services import local_time
+from backend.models import Membership, Tenant, User
+from backend.permissions import Cap, RoleSpec, effective_caps
+from backend.services import local_time, roles
 
 ORG_NOT_FOUND = "Organisation not found"
 CHOOSE_ORGANISATION = "Choose an organisation"
@@ -23,7 +23,7 @@ NO_ORGANISATION = "You aren't part of an organisation"
 class OrgScope:
     user: User
     tenant: Tenant | None  # None: an operator's view across every organisation
-    role: MemberRole | None  # None for operators
+    role: RoleSpec | None  # None for operators
     caps: frozenset[Cap]
     departments: frozenset[str] | None  # None: every department
     membership_id: int | None
@@ -38,7 +38,7 @@ class OrgScope:
 
     @property
     def actor_role(self) -> str:
-        return "super_admin" if self.role is None else self.role.value
+        return "super_admin" if self.role is None else self.role.label[:80]
 
     @property
     def zone(self) -> ZoneInfo:
@@ -80,12 +80,12 @@ def _operator_scope(user: User, tenant: Tenant | None) -> OrgScope:
     return OrgScope(user=user, tenant=tenant, role=None, caps=frozenset(Cap), departments=None, membership_id=None)
 
 
-def _member_scope(user: User, membership: Membership) -> OrgScope:
-    access = membership.access
+def _member_scope(db: Session, user: User, membership: Membership) -> OrgScope:
+    """What they may do is their role row's, read now: a change to the role applies on their next request."""
+    access, role = membership.access, roles.spec_of(db, membership)
     return OrgScope(
-        user=user, tenant=membership.tenant, role=membership.role, caps=effective_caps(membership.role, access),
-        departments=None if membership.role in (MemberRole.owner, MemberRole.admin) else access.departments,
-        membership_id=membership.id)
+        user=user, tenant=membership.tenant, role=role, caps=effective_caps(role, access),
+        departments=None if role.full_access else access.departments, membership_id=membership.id)
 
 
 def resolve_scope(db: Session, user: User, requested_tenant_id: int | None, *, allow_platform: bool = False) -> OrgScope:
@@ -111,7 +111,7 @@ def resolve_scope(db: Session, user: User, requested_tenant_id: int | None, *, a
     else:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NO_ORGANISATION)
     _org_gate(db, chosen)
-    return _member_scope(user, chosen)
+    return _member_scope(db, user, chosen)
 
 
 def me_scope(db: Session, user: User, requested_tenant_id: int | None) -> OrgScope | None:
@@ -124,4 +124,4 @@ def me_scope(db: Session, user: User, requested_tenant_id: int | None) -> OrgSco
     if not usable:
         return None
     chosen = next((m for m in usable if m.tenant_id == requested_tenant_id), usable[0])
-    return _member_scope(user, chosen)
+    return _member_scope(db, user, chosen)
