@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import stat
@@ -26,6 +27,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.config import settings
 from backend.models import AuditEvent, Incident, SystemSetting
 from backend.services import alerts
+from backend.services import identity as server_identity
 from backend.services.alerts.engine import AlertEngine
 from backend.services.backup import BackupError, archive, runner
 from backend.services.backup.targets import FolderTarget
@@ -153,15 +155,32 @@ def alert_engine(factory, clock, outbox):
     alerts.install(None)
 
 
-def build(sources, tmp_path, name="staging"):
+def build(sources, tmp_path, name="staging", recipient=None):
     staging = tmp_path / name
     staging.mkdir(mode=0o700)
-    return archive.build(staging, sources=sources)
+    return archive.build(staging, sources=sources, recipient_text=recipient)
 
 
-def restored_root(tmp_path, name="restored"):
-    """An installation to restore into, with older files of its own in every place a restore writes."""
+def same_server(root, tmp_path):
+    """`root` is the server the backups in tmp_path/live came from: it has that installation's id."""
+    source = tmp_path / "live" / "data" / "identity"
+    if source.is_dir():
+        shutil.copytree(source, root / "data" / "identity", dirs_exist_ok=True)
+    return root
+
+
+def env_values(path) -> dict:
+    from dotenv import dotenv_values
+
+    return dict(dotenv_values(path))
+
+
+def restored_root(tmp_path, name="restored", same=True):
+    """An installation to restore into, with older files of its own in every place a restore writes. By default
+    it's the server the backup came from (it has that server's id)."""
     root = tmp_path / name
+    if same:
+        same_server(root, tmp_path)
     (root / "data" / "knowledge").mkdir(parents=True)
     (root / "data" / "knowledge" / "old.txt").write_text("an older knowledge file")
     (root / "logs" / "failed_ingest").mkdir(parents=True)
@@ -231,42 +250,51 @@ def test_backup_consistent_while_writing(tmp_path, live):
     assert 200 + during <= rows_in(out / "database.db") <= 200 + written[0]
 
 
-def test_backup_includes_knowledge_env_and_failed_ingest(tmp_path, live):
-    path = build(live, tmp_path)
+def test_backup_includes_knowledge_env_and_failed_ingest(tmp_path, live, recipient, identity):
+    path = build(live, tmp_path, recipient=recipient)
     with tarfile.open(path, "r:gz") as tar:
         names = set(tar.getnames())
         manifest = json.loads(tar.extractfile("manifest.json").read())
         inside = {name: hashlib.sha256(tar.extractfile(name).read()).hexdigest() for name in manifest["files"]}
 
     expected = {
-        ".env": live.env_file,
         "knowledge/1/2/original.pdf.enc": live.knowledge / "1" / "2" / "original.pdf.enc",
         "failed_ingest/call-1.json.enc": live.failed_ingest / "call-1.json.enc",
     }
-    assert names == {"manifest.json", "database.db", *expected}
-    assert manifest["version"] == archive.MANIFEST_VERSION == 1
+    assert names == {"manifest.json", "database.db", ".env", "keys.age", *expected}
+    assert manifest["version"] == archive.MANIFEST_VERSION == 2
+    assert manifest["server_id"] == server_identity.read_id(live.root / "data" / "identity")
+    assert manifest["edition"] == "self-hosted"
+    assert manifest["secrets"] == ["DB_ENCRYPT_KEY", "GEMINI_API_KEY"]  # names only
+    with tarfile.open(path, "r:gz") as tar:
+        plain_env = tar.extractfile(".env").read()
+        keys = pyrage.decrypt(tar.extractfile("keys.age").read(), [identity])
+    assert b"fake-gemini-key-for-tests" not in plain_env and b"DB_ENCRYPT_KEY" not in plain_env
+    assert b"BACKEND_URL" in plain_env
+    assert b"fake-gemini-key-for-tests" in keys and b"DB_ENCRYPT_KEY" in keys
     assert manifest["db_key_fingerprint"] == hashlib.sha256(settings.db_encrypt_key.encode()).hexdigest()[:16]
     assert manifest["paths"] == {"database": "keevah.db", "env": ".env", "knowledge": "data/knowledge",
                                  "failed_ingest": "logs/failed_ingest"}
-    assert set(manifest["files"]) == {"database.db", *expected}
+    assert set(manifest["files"]) == {"database.db", ".env", "keys.age", *expected}
     for name, original in expected.items():
         assert manifest["files"][name] == inside[name] == digest(original), name
     assert manifest["files"]["database.db"] == inside["database.db"]
 
 
 def test_backup_encrypted_to_recipient_and_restorable_with_identity(tmp_path, live, identity, recipient, capsys):
-    sealed = archive.encrypt(build(live, tmp_path), recipient)
+    sealed = archive.encrypt(build(live, tmp_path, recipient=recipient), recipient)
     data = sealed.read_bytes()
     assert data.startswith(b"age-encryption.org/v1\n")
     assert [m for m in PLAIN_MARKERS if m in data] == []
     with pytest.raises(pyrage.DecryptError):
         pyrage.decrypt(data, [x25519.Identity.generate()])  # only the matching private key opens it
 
-    root = tmp_path / "restored"
-    root.mkdir()
+    root = same_server(tmp_path / "restored", tmp_path)
+    root.mkdir(exist_ok=True)
     assert restore_backup.main([str(sealed), "--root", str(root)], stdin=io.StringIO(key_file(identity))) == 0
     staged = root / "restore-staging"
-    assert digest(staged / ".env") == digest(live.env_file)
+    assert env_values(staged / ".env") == env_values(live.env_file)  # the secrets came back from the keys part
+    assert not (staged / "keys.age").exists()
     assert digest(staged / "knowledge" / "1" / "2" / "original.pdf.enc") == digest(
         live.knowledge / "1" / "2" / "original.pdf.enc")
     assert digest(staged / "failed_ingest" / "call-1.json.enc") == digest(live.failed_ingest / "call-1.json.enc")
@@ -290,7 +318,8 @@ def test_restore_from_decrypted_archive(tmp_path, live):
     code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
 
     assert code == 0
-    assert digest(root / ".env") == digest(live.env_file)
+    # Without the key the keys part stays shut: the backup's settings come back with this server's secrets (none).
+    assert env_values(root / ".env") == {"BACKEND_URL": env_values(live.env_file)["BACKEND_URL"]}
     assert rows_in(root / "keevah.db") == 200
     assert not (root / "keevah.db-wal").exists()  # the old log was moved aside with the old database
     assert sorted(p.name for p in (root / "data" / "knowledge").rglob("*") if p.is_file()) == ["original.pdf.enc"]
@@ -348,7 +377,7 @@ def test_restore_refuses_entries_a_backup_never_holds(tmp_path, live, entry, cap
 
 
 def test_restore_never_writes_identity(tmp_path, live, identity, recipient, capsys):
-    sealed = archive.encrypt(build(live, tmp_path), recipient)
+    sealed = archive.encrypt(build(live, tmp_path, recipient=recipient), recipient)
     root = restored_root(tmp_path)
     secret = str(identity)
     needles = [secret.encode(), secret.lower().encode()]
@@ -453,8 +482,8 @@ def test_restore_puts_back_the_database_under_its_configured_name(tmp_path, name
     (tmp_path / "live").mkdir()
     sources = odd_named_install(tmp_path / "live", name)
     plain = build(sources, tmp_path)
-    root = tmp_path / "fresh"
-    root.mkdir()  # a new machine: no database yet (a .env, so the restore never probes the default port)
+    root = same_server(tmp_path / "fresh", tmp_path)
+    root.mkdir(exist_ok=True)  # reinstalled: no database yet (a .env, so the restore never probes the default port)
     (root / ".env").write_text(f"BACKEND_URL=http://127.0.0.1:{closed_port()}\n")
 
     code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(root)], stdin=NoStdin())
@@ -711,7 +740,7 @@ def test_no_success_in_26_hours_opens_incident_and_a_good_run_closes_it(live, fa
     [incident] = db.scalars(select(Incident)).all()
     assert incident.title == "No backup in 26 hours" and incident.closed_at is None
 
-    assert runner.run_backup(factory, runner.folder_target(), NOW + timedelta(hours=1), sources=live).ok is True
+    assert runner.run_backup(factory, None, NOW + timedelta(hours=1), sources=live).ok is True
     runner.check_health(factory, NOW + timedelta(hours=2))
     db.expire_all()
     assert db.get(Incident, incident.id).closed_at is not None
@@ -745,7 +774,7 @@ def test_startup_backup_when_last_success_old(live, factory, configured):
 
     clock = [NOW]
     jobs = {j.name: j for j in runner.jobs(factory, sources=live, now=lambda: clock[0])}
-    assert jobs["backup_nightly"].daily_at == settings.backup_time
+    assert jobs["backup_nightly"].next_after(datetime(2026, 10, 26)) == datetime(2026, 10, 26, 2, 30)  # BACKUP_TIME
     assert jobs["backup_watch"].every == timedelta(hours=1)
     jobs["backup_watch"].run()  # its first run, at start-up: the last success is 27 hours old
     assert target.list() == ["keevah-backup-20261026T023000Z.tar.gz.age"]
@@ -781,7 +810,7 @@ def test_lifespan_registers_backup_jobs(engine, tmp_path, monkeypatch):
     with TestClient(main.create_app()):
         pass
     jobs = {j.name: j for j in sched.jobs}
-    assert jobs["backup_nightly"].daily_at == settings.backup_time
+    assert jobs["backup_nightly"].next_after(datetime(2026, 10, 26)) == datetime(2026, 10, 26, 2, 30)
     assert jobs["backup_watch"].every == timedelta(hours=1)
 
 
@@ -801,7 +830,9 @@ def test_backup_route_super_admin_only_and_rate_limited(configured, super_admin,
 
     body = super_admin_client.get("/api/system/backups").json()
     next_run = datetime.fromisoformat(body.pop("next_run_at"))
-    assert body == {"configured": True, "last": None, "keep": 14, "copies": 0}
+    assert body == {"configured": True, "last": None, "keep": 14, "keep_days": None, "copies": 0,
+                    "location": f"the backup folder {configured}", "source": "server", "copy": None,
+                    "schedule": {"every": "day", "at": "02:30", "weekday": 0, "monthday": 1, "time_zone": ""}}
     now = datetime.now(UTC).replace(tzinfo=None)
     assert now < next_run <= now + timedelta(days=1)
 
@@ -834,7 +865,7 @@ def test_a_refused_back_up_now_does_not_use_up_the_slot(configured, super_admin_
 
 
 def test_backups_status_shows_the_last_run_and_copies(live, factory, configured, super_admin_client):
-    result = runner.run_backup(factory, runner.folder_target(), NOW, sources=live)
+    result = runner.run_backup(factory, None, NOW, sources=live)
 
     body = super_admin_client.get("/api/system/backups").json()
 

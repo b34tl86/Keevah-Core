@@ -57,7 +57,7 @@ def _view(db: Session) -> dict:
         "log": updates.log_tail() if run else [],
         "live_calls": len(registry.active(None)),
         # Whether a backup is taken before installing (the confirm dialog says so when it isn't).
-        "backups": updates.backups.configured(),
+        "backups": updates.backups.configured(db),
         # For a private repository: whether a GitHub token is saved, and its last four characters.
         "github_token": updates.token_state(db),
     }

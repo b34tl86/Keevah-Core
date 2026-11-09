@@ -437,3 +437,66 @@ def test_closing_the_terminal_stops_keevah_unless_started_with_nohup(_signals_re
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # nohup keevah: keep running when the terminal goes
     launcher._stop_on_signals()
     assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+
+
+# ------------------------------------------------------------------ restores asked for in the dashboard
+
+
+def restore_request(data_dir: Path, body: str) -> None:
+    (data_dir / "restore").mkdir(parents=True, exist_ok=True)
+    (data_dir / "restore" / "request.json").write_text(body)
+
+
+def test_a_restore_request_is_read_once_and_only_when_it_is_ours(tmp_path):
+    assert launcher.read_restore_request(tmp_path) is None
+    restore_request(tmp_path, '{"id": "0123456789abcdef", "requested_by": 7, "staged": "/elsewhere"}')
+    assert launcher.read_restore_request(tmp_path) == {"id": "0123456789abcdef", "requested_by": 7}
+    assert launcher.read_restore_request(tmp_path) is None  # removed as it was read
+    restore_request(tmp_path, '{"id": "../../etc"}')
+    assert launcher.read_restore_request(tmp_path) is None
+    assert not (tmp_path / "restore" / "request.json").exists()
+
+
+class FakeTool:
+    def __init__(self, code: int):
+        self.code, self.argv, self.rolled_back = code, None, False
+
+    def main(self, argv):
+        self.argv = argv
+        status = Path(argv[argv.index("--status") + 1])
+        status.write_text('{"id": "0123456789abcdef", "step": "restored", "detail": "Restored."}')
+        return self.code
+
+    def rollback(self, journal):
+        self.rolled_back = True
+
+
+@pytest.mark.parametrize(("code", "answers", "outcome", "events"), [
+    (0, True, "succeeded", ["stop", "start", "answering"]),
+    (1, True, "failed", ["stop", "start"]),
+    (0, False, "rolled_back", ["stop", "start", "answering", "stop", "start"]),
+])
+def test_the_launcher_restores_around_stopping_and_starting(tmp_path, monkeypatch, code, answers, outcome, events):
+    import json
+
+    tool = FakeTool(code)
+    monkeypatch.setitem(sys.modules, "scripts.restore_backup", tool)
+    import scripts
+
+    monkeypatch.setattr(scripts, "restore_backup", tool, raising=False)
+    (tmp_path / "restore").mkdir()
+    seen = []
+    result = launcher.restore_from_request(
+        tmp_path, {"id": "0123456789abcdef", "requested_by": 7},
+        stop=lambda: seen.append("stop"), start=lambda: seen.append("start"),
+        answering=lambda: seen.append("answering") or answers)
+    assert result == outcome and seen == events
+    assert tool.argv[:2] == ["--staged", str(tmp_path / "restore" / "staged")] and "--by" in tool.argv
+    assert tool.rolled_back is (outcome == "rolled_back")
+    status = json.loads((tmp_path / "restore" / "status.json").read_text())
+    assert status["outcome"] == outcome and status["step"] == "done"
+
+
+def test_the_services_know_the_launcher_can_restore(tmp_path):
+    env = launcher.service_environment(tmp_path, 8000, telephony=False)
+    assert env["KEEVAH_LAUNCHER"] == "1"

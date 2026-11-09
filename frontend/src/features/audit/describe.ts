@@ -77,6 +77,14 @@ const LABELS: Record<string, string> = {
   "ai_cost_rates.changed": "Changed the AI cost rates",
   "backup.run_requested": "Started a backup",
   "backup.failed": "A backup failed",
+  "backup.settings_changed": "Changed the backup settings",
+  "backup.location_tested": "Tested the backup location",
+  "backup.copy_requested": "Copied backups to the new location",
+  "backup.restore_checked": "Checked a backup to restore",
+  "backup.restore_refused": "Restore refused: wrong password",
+  "backup.restore_requested": "Asked for a restore",
+  "backup.restore_completed": "Restored a backup",
+  "backup.restore_failed": "A restore failed",
   "system.update_started": "Started an update",
   "system.update_scheduled": "Scheduled an update",
   "system.update_cancelled": "Cancelled a scheduled update",
@@ -242,7 +250,11 @@ export function eventSummary(event: AuditEvent): string {
     return [`To ${d.target}`, outcome, reason].filter(Boolean).join(" · ");
   }
   if (event.action.startsWith("test_call.") && typeof d.target === "string") return `To ${d.target}`;
-  if (event.action === "backup.failed" && typeof d.detail === "string") return d.detail;
+  if ((event.action === "backup.failed" || event.action === "backup.restore_failed" || event.action === "backup.location_tested") &&
+      typeof d.detail === "string") return d.detail;
+  if ((event.action === "backup.restore_requested" || event.action === "backup.restore_checked") && typeof d.created_at === "string") {
+    return `The backup from ${formatDateTimeWithZone(d.created_at)}${d.same_server === false ? " · from another server" : ""}`;
+  }
   if (event.action.startsWith("system.update_") && typeof d.from === "string" && typeof d.to === "string") {
     const versions = `${d.from} → ${d.to}`;
     // A missed or scheduled one says when; a failed one says why.

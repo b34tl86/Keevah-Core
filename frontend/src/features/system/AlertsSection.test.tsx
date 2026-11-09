@@ -67,6 +67,9 @@ const status = (checks: HealthCheck[]): SystemStatus => ({
   environment: "production",
   live_model: "gemini-3.8-live",
   summary_model: "gemini-3.5-flash",
+  server_id: "srv_0123456789abcdef01234567",
+  edition: "Self-hosted",
+  reenter: [],
   checks: [{ name: "database", label: "Database", status: "ok", detail: "Responding; 1.2 MB on disk" }, ...checks],
 });
 

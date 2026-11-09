@@ -3,8 +3,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleCheckIcon, CircleDashedIcon, CircleXIcon, RefreshCwIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { cn } from "cn";
-import { ToneBadge } from "@/components/common/badges";
+import { StateWord, ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Section } from "@/components/common/Section";
 import { ErrorState } from "@/components/common/states";
@@ -37,6 +38,7 @@ export function SystemPage() {
       />
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:items-start">
         <div className="min-w-0 space-y-6">
+          <ReenterSection />
           <HealthSection />
           <AlertsSection />
         </div>
@@ -204,6 +206,34 @@ function HealthSection() {
   );
 }
 
+/** Saved secrets this server's key can't open: a backup from another server was restored here. */
+function ReenterSection() {
+  const status = useQuery(systemStatusQuery());
+  const items = status.data?.reenter ?? [];
+  if (!items.length) return null;
+  return (
+    <Section
+      id="reenter"
+      title="Re-enter after moving servers"
+      description="These were saved on the server this backup came from. Its keys stayed there, so enter each one again here."
+    >
+      <ul className="divide-y text-sm">
+        {items.map((item) => (
+          <li key={item.label} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5">
+            <span>
+              <StateWord tone="warning">{item.label}</StateWord>
+              {item.count > 1 && <span className="ml-2 text-muted-foreground">{item.count} of them</span>}
+            </span>
+            <Link to={item.where} className="font-medium underline underline-offset-4">
+              Enter it again
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 /** What this server runs: set in its .env file. */
 function AboutSection() {
   const status = useQuery(systemStatusQuery());
@@ -224,6 +254,12 @@ function AboutSection() {
           </AboutRow>
           <AboutRow term="Summary model">
             <span className="font-mono text-xs break-all">{status.data.summary_model}</span>
+          </AboutRow>
+          <AboutRow term="Edition">
+            <span className="font-medium">{status.data.edition}</span>
+          </AboutRow>
+          <AboutRow term="Server id">
+            <span className="font-mono text-xs break-all">{status.data.server_id}</span>
           </AboutRow>
         </dl>
       ) : status.isError ? (

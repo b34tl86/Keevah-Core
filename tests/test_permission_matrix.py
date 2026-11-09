@@ -135,6 +135,18 @@ ROWS: list[Row] = [
     Row("POST", "/api/system/test-smtp", outsider(SUPER, DENY)),
     Row("GET", "/api/system/backups", outsider(SUPER, DENY)),
     Row("POST", "/api/system/backups/run", outsider(SUPER, DENY)),  # past the guard: 409, backups are off in tests
+    Row("GET", "/api/system/backups/list", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/backups/settings", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/backups/settings", outsider(SUPER, DENY)),  # past the guard: 422, no body
+    Row("POST", "/api/system/backups/test-location", outsider(SUPER, DENY)),  # past the guard: 422, no body
+    Row("POST", "/api/system/backups/copy", outsider(SUPER, DENY)),  # past the guard: 409, no earlier location
+    Row("GET", "/api/system/backups/restore", outsider(SUPER, DENY)),
+    Row("DELETE", "/api/system/backups/restore", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/backups/restore", outsider(SUPER, DENY)),  # past the guard: 422, no password
+    Row("POST", "/api/system/backups/restore/uploads", outsider(SUPER, DENY)),  # past the guard: 422, no size
+    Row("PUT", "/api/system/backups/restore/uploads/{upload_id}", outsider(SUPER, DENY),
+        params={"upload_id": "tenant_id"}),  # past the guard: 422, no offset
+    Row("POST", "/api/system/backups/restore/check", outsider(SUPER, DENY)),  # past the guard: 422, no key
     Row("GET", "/api/system/updates", outsider(SUPER, DENY)),
     Row("POST", "/api/system/updates/check", outsider(SUPER, DENY)),  # past the guard: 409, no updater in tests
     Row("POST", "/api/system/updates", outsider(SUPER, DENY), body={"current_password": "x"}),  # past the guard: 409

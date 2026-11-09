@@ -3,6 +3,7 @@
 // page asks every few seconds until the last backup changes, then announces how it went.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { cn } from "cn";
 import { StateWord } from "@/components/common/badges";
 import { Section } from "@/components/common/Section";
@@ -75,7 +76,12 @@ export function BackupsSection() {
     <Section
       id="backups"
       title="Backups"
-      description="Every night the database, the knowledge files and the server's settings are encrypted and saved to the backup folder. The folder and the encryption key are set in the server's .env file."
+      description="The database, the knowledge files and the server's settings, encrypted and saved on a schedule. Where they go, when, and who hears how it went are in Settings → Backups."
+      action={
+        <Button asChild variant="outline" size="sm">
+          <Link to="/settings/backups">Backup settings</Link>
+        </Button>
+      }
     >
       {/* An error takes the section only while there's nothing to show: one failed refresh (a poll while
           following a run, say) keeps the last figures, with a line saying they may be out of date. */}
@@ -105,7 +111,7 @@ export function BackupsSection() {
                 {run.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
                 Back up now
               </Button>
-              <p className="text-sm text-muted-foreground">Besides the nightly one. A backup can be started every 10 minutes.</p>
+              <p className="text-sm text-muted-foreground">Besides the scheduled ones. A backup can be started every 10 minutes.</p>
             </div>
             {/* Announced as it changes: started, then how it went. */}
             <div role="status" className="space-y-1 text-sm">
@@ -146,7 +152,7 @@ function Facts({ status }: { status: BackupStatus }) {
       )}
       {last?.ok && last.size_bytes !== null && <Fact term="Size">{formatSize(last.size_bytes)}</Fact>}
       <Fact term="Copies kept">
-        {status.copies} (up to {status.keep})
+        {status.keep !== null ? `${status.copies} (up to ${status.keep})` : `${status.copies} (for ${status.keep_days ?? "?"} days)`}
       </Fact>
       <Fact term="Next backup">
         {status.next_run_at ? <time dateTime={status.next_run_at}>{formatDateTimeWithZone(status.next_run_at)}</time> : "—"}
@@ -201,10 +207,8 @@ function NotSetUp({ stale }: { stale: boolean }) {
           <StateWord tone="neutral">Not set up</StateWord>
         </p>
         <p>
-          Backups need two settings in the server's .env file: <code className="font-mono text-xs">BACKUP_DIR</code>,
-          the folder they're saved to (it can be a mounted NAS), and{" "}
-          <code className="font-mono text-xs">BACKUP_AGE_RECIPIENT</code>, the public age key they're encrypted to. Then
-          restart Keevah.
+          Choose where backups go (a folder, a network share or cloud storage) and the public age key they're
+          encrypted to in <Link to="/settings/backups" className="font-medium underline underline-offset-4">Settings → Backups</Link>.
         </p>
         <p className="text-muted-foreground">
           Make the key pair on another computer and keep the private key off the server, in a password manager and on

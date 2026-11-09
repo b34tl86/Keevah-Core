@@ -4,3 +4,4 @@ pytest-asyncio>=0.24
 freezegun>=1.5
 httpx2>=2.16  # starlette>=1.x TestClient transport
 sounddevice>=0.5  # scripts/mic_call.py headset test
+moto[s3]>=5.0  # S3 backup location tests

@@ -1,0 +1,412 @@
+// Settings → Backups: the list of backups, and restoring one. A restore is three steps: pick a backup (from the list,
+// or upload a file in parts), check it with the private key (used once, never stored), then confirm with your
+// password. The restore helper then stops Keevah, swaps the files in and starts it again; the page follows it.
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { UploadIcon } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { StateWord } from "@/components/common/badges";
+import { useConfirm } from "@/components/common/confirm";
+import { CurrentPasswordField, PasswordInput } from "@/components/common/PasswordInput";
+import { Section } from "@/components/common/Section";
+import { ErrorState } from "@/components/common/states";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { errorMessage, type ApiError } from "@/lib/errors";
+import { formatDateTimeWithZone, formatSize } from "@/lib/format";
+import {
+  backupKeys,
+  backupListQuery,
+  backupsApi,
+  restoreStateQuery,
+  type BackupListItem,
+  type RestoreState,
+  type RestoreSummary,
+} from "@/features/system/api";
+
+const FOLLOW_EVERY_MS = 3_000;
+const TRIGGERS: Record<string, string> = {
+  nightly: "Scheduled",
+  requested: "Back up now",
+  "start-up": "At start-up",
+  update: "Before an update",
+  "command line": "Command line",
+};
+
+type Source = { kind: "backup"; name: string; at: string | null } | { kind: "upload"; id: string; fileName: string };
+
+export function BackupListSection() {
+  const list = useQuery(backupListQuery());
+  const restoreState = useQuery(restoreStateQuery());
+  const [source, setSource] = useState<Source | null>(null);
+  const restoreRef = useRef<HTMLDivElement>(null);
+
+  const pick = (item: BackupListItem) => {
+    if (!item.name) return;
+    setSource({ kind: "backup", name: item.name, at: item.at });
+    restoreRef.current?.scrollIntoView({ block: "start" });
+    restoreRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+  };
+
+  return (
+    <>
+      <Section
+        id="backup-list"
+        title="Backups"
+        description={list.data?.location ? `In ${list.data.location}, newest first.` : "Newest first."}
+      >
+        {list.isError ? (
+          <ErrorState error={list.error} title="Couldn't list the backups" onRetry={() => void list.refetch()} />
+        ) : list.isPending ? (
+          <Skeleton className="h-24" aria-hidden="true" />
+        ) : (
+          <>
+            {list.data.error && (
+              <p role="alert" className="mb-3 text-sm text-destructive">
+                {list.data.error}
+              </p>
+            )}
+            {list.data.items.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No backups yet.</p>
+            ) : (
+              <ul className="divide-y rounded-[4.8px] border">
+                {list.data.items.map((item, i) => (
+                  <li key={item.name ?? `failed-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
+                    <span className="min-w-[11rem] font-medium tabular-nums">
+                      {item.at ? <time dateTime={item.at}>{formatDateTimeWithZone(item.at)}</time> : "—"}
+                    </span>
+                    <span className="min-w-[5rem] tabular-nums text-muted-foreground">
+                      {item.size_bytes !== null ? formatSize(item.size_bytes) : "—"}
+                    </span>
+                    <span className="min-w-[6rem]">
+                      {item.ok ? <StateWord tone="success">Saved</StateWord> : <StateWord tone="danger">Failed</StateWord>}
+                    </span>
+                    <span className="flex-1 text-muted-foreground">{item.trigger ? TRIGGERS[item.trigger] ?? item.trigger : ""}</span>
+                    {item.ok && item.name && restoreState.data?.helper && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => pick(item)}>
+                        Restore…
+                      </Button>
+                    )}
+                    {!item.ok && item.detail && <p className="w-full break-words text-muted-foreground">{item.detail}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </Section>
+      <div ref={restoreRef}>
+        <RestoreSection state={restoreState} source={source} setSource={setSource} />
+      </div>
+    </>
+  );
+}
+
+function RestoreSection({
+  state,
+  source,
+  setSource,
+}: {
+  state: UseQueryResult<RestoreState>;
+  source: Source | null;
+  setSource: (source: Source | null) => void;
+}) {
+  const [requested, setRequested] = useState<string | null>(null);
+  return (
+    <Section
+      id="backup-restore"
+      title="Restore"
+      description="Puts a backup back in place of everything Keevah holds now. On another server, the data comes back but this server keeps its own keys: saved passwords and provider keys are entered again."
+    >
+      {state.isPending ? (
+        <Skeleton className="h-24" aria-hidden="true" />
+      ) : requested || state.data?.pending ? (
+        <Following requestedId={requested} />
+      ) : state.isError ? (
+        <ErrorState error={state.error} title="Couldn't load the restore" onRetry={() => void state.refetch()} />
+      ) : !state.data.helper ? (
+        <p className="max-w-[65ch] text-sm">
+          This server can't restore from the dashboard: it wasn't set up with the installer. Stop Keevah and run{" "}
+          <code className="font-mono text-xs">python -m scripts.restore_backup FILE --apply</code> in the Keevah folder
+          (the README has the steps).
+        </p>
+      ) : (
+        <div className="space-y-5">
+          <LastRestore last={state.data.last} />
+          {state.data.staged ? (
+            <Confirm summary={state.data.staged} onRequested={setRequested} onDiscard={() => setSource(null)} />
+          ) : (
+            <Choose state={state.data} source={source} setSource={setSource} />
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function LastRestore({ last }: { last: RestoreState["last"] }) {
+  if (!last?.outcome) return null;
+  const words = { succeeded: "Last restore worked", rolled_back: "Last restore was undone", failed: "Last restore failed" };
+  const tone = last.outcome === "succeeded" ? "success" : last.outcome === "rolled_back" ? "warning" : "danger";
+  return (
+    <div className="space-y-1 text-sm">
+      <StateWord tone={tone}>{words[last.outcome]}</StateWord>
+      {last.detail && <p className="pl-3.5 break-words text-muted-foreground">{last.detail}</p>}
+    </div>
+  );
+}
+
+function Choose({ state, source, setSource }: { state: RestoreState; source: Source | null; setSource: (s: Source | null) => void }) {
+  const queryClient = useQueryClient();
+  const [progress, setProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [key, setKey] = useState("");
+  const [keyError, setKeyError] = useState<string | null>(null);
+
+  const upload = async (file: File) => {
+    setUploadError(null);
+    setSource(null);
+    if (file.size > state.max_upload_bytes) {
+      setUploadError(`That file is larger than ${formatSize(state.max_upload_bytes)}.`);
+      return;
+    }
+    try {
+      setProgress(0);
+      const { id } = await backupsApi.startUpload(file.size);
+      for (let offset = 0; offset < file.size; offset += state.chunk_bytes) {
+        await backupsApi.uploadChunk(id, offset, file.slice(offset, offset + state.chunk_bytes));
+        setProgress(Math.min(file.size, offset + state.chunk_bytes) / file.size);
+      }
+      setSource({ kind: "upload", id, fileName: file.name });
+    } catch (error) {
+      setUploadError(errorMessage(error));
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  const check = useMutation({
+    mutationFn: () =>
+      backupsApi.check({
+        ...(source?.kind === "upload" ? { upload_id: source.id } : { backup: source?.kind === "backup" ? source.name : "" }),
+        key,
+      }),
+    meta: { handlesErrors: true },
+    onSuccess: () => {
+      setKey("");
+      void queryClient.invalidateQueries({ queryKey: backupKeys.restore });
+    },
+    onError: (error) => setKeyError((error as ApiError).fieldErrors?.key ?? errorMessage(error)),
+  });
+
+  return (
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <p className="text-sm font-medium">1. The backup</p>
+        {source ? (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="break-all">
+              {source.kind === "backup"
+                ? `The backup from ${source.at ? formatDateTimeWithZone(source.at) : source.name}`
+                : `Uploaded: ${source.fileName}`}
+            </span>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setSource(null)}>
+              Choose another
+            </Button>
+          </p>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">Press Restore… on a backup above, or upload a backup file (.age).</p>
+            <label className="inline-flex">
+              <span className="sr-only">Upload a backup file</span>
+              <input
+                type="file"
+                accept=".age"
+                disabled={progress !== null}
+                className="text-sm file:mr-3 file:h-8 file:rounded-lg file:border file:bg-background file:px-2.5 file:text-sm file:font-medium"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void upload(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </>
+        )}
+        <div role="status" className="text-sm">
+          {progress !== null && (
+            <span className="inline-flex items-center gap-2">
+              <UploadIcon className="size-4" aria-hidden="true" />
+              Uploading… {Math.round(progress * 100)}%
+            </span>
+          )}
+        </div>
+        {uploadError && (
+          <p role="alert" className="text-sm text-destructive">
+            {uploadError}
+          </p>
+        )}
+      </div>
+
+      {source && (
+        <form
+          className="space-y-3 border-t pt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setKeyError(null);
+            if (!key.trim().toUpperCase().startsWith("AGE-SECRET-KEY-1")) {
+              setKeyError("Paste the private key; it starts with AGE-SECRET-KEY-1.");
+              return;
+            }
+            check.mutate();
+          }}
+        >
+          <p className="text-sm font-medium">2. Check it</p>
+          <Field data-invalid={!!keyError}>
+            <FieldLabel htmlFor="restore-key">Private key</FieldLabel>
+            <PasswordInput
+              id="restore-key"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono text-sm"
+              aria-invalid={!!keyError}
+              aria-describedby={`restore-key-desc${keyError ? " restore-key-err" : ""}`}
+            />
+            <FieldDescription id="restore-key-desc">
+              Used once to open the backup, never stored. Every file is checked before anything changes.
+            </FieldDescription>
+            <FieldError id="restore-key-err">{keyError}</FieldError>
+          </Field>
+          <Button type="submit" variant="outline" disabled={check.isPending}>
+            {check.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            {check.isPending ? "Checking…" : "Check backup"}
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-muted-foreground">{term}</dt>
+      <dd className="font-medium">{children}</dd>
+    </div>
+  );
+}
+
+function Confirm({
+  summary,
+  onRequested,
+  onDiscard,
+}: {
+  summary: RestoreSummary;
+  onRequested: (id: string) => void;
+  onDiscard: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const made = summary.created_at ? formatDateTimeWithZone(summary.created_at) : "an unknown time";
+
+  const restore = useMutation({
+    mutationFn: () => backupsApi.restore(password),
+    meta: { handlesErrors: true },
+    onSuccess: ({ id }) => onRequested(id),
+    onError: (err) => {
+      const field = (err as ApiError).fieldErrors?.current_password;
+      if (field) setPasswordError(field);
+      else setError(errorMessage(err));
+    },
+  });
+  const discard = useMutation({
+    mutationFn: () => backupsApi.discard(),
+    onSuccess: () => {
+      onDiscard();
+      void queryClient.invalidateQueries({ queryKey: backupKeys.restore });
+    },
+  });
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError(null);
+        setPasswordError(null);
+        if (!password) {
+          setPasswordError("Enter your password.");
+          return;
+        }
+        void confirm({
+          title: `Restore the backup from ${made}?`,
+          description:
+            "Keevah stops, puts this backup in place of everything it holds now, and starts again; calls in progress are cut off. The files it replaces are kept on the server, and put back if Keevah doesn't start.",
+          confirmLabel: "Restore",
+          destructive: true,
+        }).then((ok) => ok && restore.mutate());
+      }}
+    >
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <StateWord tone="success">Checked</StateWord>
+        <span className="text-muted-foreground">Every file matches its checksum.</span>
+      </p>
+      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+        <Fact term="Made">{made}</Fact>
+        <Fact term="Keevah version">{summary.app_version ?? "—"}</Fact>
+        <Fact term="Edition">{summary.edition}</Fact>
+        <Fact term="From">{summary.same_server ? "This server" : "Another server"}</Fact>
+      </dl>
+      {!summary.same_server && (
+        <p className="max-w-[65ch] text-sm">
+          Its data comes back, re-encrypted to this server's key. This server keeps its own settings file, and the
+          backup's saved secrets stay behind: re-enter the Gemini key, phone system and email passwords and backup
+          location credentials afterwards. System health lists them.
+        </p>
+      )}
+      <CurrentPasswordField
+        id="restore-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        error={passwordError ?? undefined}
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="destructive" disabled={restore.isPending}>
+          {restore.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+          Restore this backup…
+        </Button>
+        <Button type="button" variant="outline" disabled={restore.isPending || discard.isPending} onClick={() => discard.mutate()}>
+          Discard
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** After the request: Keevah goes away and comes back. Asks every few seconds, through the gap. */
+function Following({ requestedId }: { requestedId: string | null }) {
+  const state = useQuery({ ...restoreStateQuery(), refetchInterval: FOLLOW_EVERY_MS, retry: false });
+  const last = state.data?.last;
+  const done = last?.outcome && (requestedId === null || last.id === requestedId) && !state.data?.pending;
+  if (done && last?.outcome) {
+    return <LastRestore last={last} />;
+  }
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-2 text-sm">
+      <Spinner aria-hidden="true" />
+      <StateWord tone="progress">Restoring…</StateWord>
+      <span className="text-muted-foreground">Keevah will restart. This page carries on when it's back; you may need to sign in again.</span>
+    </p>
+  );
+}

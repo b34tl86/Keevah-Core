@@ -46,6 +46,8 @@ PRIVATE_NETWORKS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 # user's), and root's own copy of scripts/update.sh, which keevah-update.service runs.
 UPDATE_DIR=/var/lib/keevah-update
 UPDATER=/usr/local/lib/keevah/keevah-update
+# Root's own copy of scripts/restore_helper.sh, which keevah-restore.service runs (Settings → Backups → Restore).
+RESTORER=/usr/local/lib/keevah/keevah-restore
 
 DRY_RUN=no
 LOGGING=no
@@ -582,6 +584,55 @@ configure_updates() {
     ok "Super admins can update Keevah from System health → Updates"
 }
 
+restore_unit() {
+    cat <<EOF
+# $MARK
+# Restores the backup a super admin checked in Settings → Backups: keevah-restore.path starts it when the backend
+# writes $UPDATE_DIR/request/restore.json. It runs root's own copy of scripts/restore_helper.sh, which stops
+# Keevah, swaps the files in as $SERVICE_USER, starts Keevah and puts the old files back if it doesn't come up.
+[Unit]
+Description=Restore the Keevah backup asked for in Settings → Backups
+
+[Service]
+Type=oneshot
+Environment=KEEVAH_APP_DIR=$APP_DIR KEEVAH_UPDATE_DIR=$UPDATE_DIR KEEVAH_SERVICE_USER=$SERVICE_USER
+ExecStart=$RESTORER
+TimeoutStartSec=2h
+EOF
+}
+
+restore_path() {
+    cat <<EOF
+# $MARK
+[Unit]
+Description=Watch for a restore asked for in Keevah's Settings → Backups
+
+[Path]
+PathExists=$UPDATE_DIR/request/restore.json
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+configure_restore() {
+    step "Setting up restores from the dashboard"
+    local tmp
+    install -d -m 700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$APP_DIR/data" "$APP_DIR/data/restore"
+    tmp=$(mktemp)
+    cat "$APP_DIR/scripts/restore_helper.sh" >"$tmp"
+    install -m 755 -o root -g root "$tmp" "$RESTORER"
+    rm -f "$tmp"
+    restore_unit | put /etc/systemd/system/keevah-restore.service
+    restore_path | put /etc/systemd/system/keevah-restore.path
+    # The backend offers Restore only where this marker says the helper is installed.
+    echo "Installed by scripts/install.sh. keevah-restore.path runs $RESTORER." >"$UPDATE_DIR/restore-helper"
+    chmod 644 "$UPDATE_DIR/restore-helper"
+    systemctl daemon-reload
+    systemctl enable --now keevah-restore.path >/dev/null 2>&1
+    ok "Super admins can restore a backup from Settings → Backups"
+}
+
 backend_unit() {
     cat <<EOF
 # $MARK
@@ -907,6 +958,7 @@ main() {
     configure_asterisk
     configure_backups
     configure_updates  # before the services start: the backend looks for the update folder when it starts
+    configure_restore
     install_services
     configure_firewall
     configure_web

@@ -27,6 +27,7 @@ const EMAIL: Page = { page: "Email server", path: "/settings/email", roles: SUPE
 const AI_MODELS: Page = { page: "AI models", path: "/settings/ai-models", roles: SUPER_ADMIN_ONLY };
 const PLATFORM_USAGE: Page = { page: "AI cost", path: "/settings/platform-usage", roles: SUPER_ADMIN_ONLY };
 const SECURITY: Page = { page: "Sign-in security", path: "/settings/security", roles: SUPER_ADMIN_ONLY };
+const BACKUPS: Page = { page: "Backups", path: "/settings/backups", roles: SUPER_ADMIN_ONLY };
 const ACCOUNT: Page = { page: "My account", path: "/account", roles: ALL_ROLES };
 
 /** The page itself: found by its name, opened at the top. Its place is the Settings menu, or "You" for your own account. */
@@ -372,6 +373,13 @@ export const SETTINGS: readonly Setting[] = [
     id: "policy-password_require_mix",
     words: ["complexity", "symbols", "password rules", "passphrase"],
   },
+  whole(BACKUPS, ["backup", "restore", "nas", "s3", "smb", "network share", "cloud storage", "disaster recovery"]),
+  { ...BACKUPS, label: "Where backups go", id: "backup-location", words: ["backup folder", "nas", "smb", "s3", "bucket"] },
+  { ...BACKUPS, label: "Test connection", section: "Where backups go", id: "backup-location", words: ["backup location"] },
+  { ...BACKUPS, label: "Encryption key", id: "backup-key", words: ["age key", "public key", "backup key"] },
+  { ...BACKUPS, label: "When and how many", id: "backup-schedule", words: ["backup schedule", "retention", "nightly", "weekly", "monthly"] },
+  { ...BACKUPS, label: "Who hears how it went", id: "backup-notify", words: ["backup emails", "backup notifications"] },
+  { ...BACKUPS, label: "Restore", id: "backup-restore", words: ["restore a backup", "move server", "migrate", "upload backup"] },
   { ...SECURITY, label: "Two-step sign-in", id: "two-step", words: ["2-step", "2fa", "mfa", "two factor", "authenticator"] },
   {
     ...SECURITY,
