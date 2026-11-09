@@ -82,7 +82,7 @@ export function DashboardPage() {
     [queryClient],
   );
 
-  const live = useLiveCalls({ onCallEnded });
+  const live = useLiveCalls({ onCallEnded, organisation: user.active?.tenant_id ?? null });
   // A super admin's stream carries every organisation's calls; everyone else's is already their own.
   const calls = useMemo(
     () => (isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls),

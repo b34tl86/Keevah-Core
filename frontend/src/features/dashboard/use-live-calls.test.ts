@@ -1,7 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
-import { sessionFlag } from "@/lib/session";
+import { setActiveOrgId } from "@/auth/active-org";
+import { onScopeChanged, sessionFlag } from "@/lib/session";
 import { liveCallsReducer, RETRY_MIN_MS, useLiveCalls } from "./use-live-calls";
 
 // A controllable stand-in for the browser's EventSource.
@@ -102,5 +103,31 @@ describe("useLiveCalls", () => {
 
     unmount();
     expect(FakeEventSource.instances[1]!.closed).toBe(true);
+  });
+});
+
+describe("useLiveCalls and the organisation", () => {
+  it("opens the stream for the active organisation and reconnects when it changes", () => {
+    setActiveOrgId(7);
+    const { rerender } = renderHook(({ organisation }) => useLiveCalls({ organisation }), {
+      initialProps: { organisation: 7 as number | null },
+    });
+    setActiveOrgId(9);
+    rerender({ organisation: 9 });
+    expect(FakeEventSource.instances.map((e) => e.url)).toEqual([
+      "/api/events/calls?tenant_id=7",
+      "/api/events/calls?tenant_id=9",
+    ]);
+    expect(FakeEventSource.instances[0]!.closed).toBe(true);
+  });
+
+  it("asks me again when the stream drops", () => {
+    setActiveOrgId(7);
+    let signals = 0;
+    const stop = onScopeChanged(() => (signals += 1));
+    renderHook(() => useLiveCalls({ organisation: 7 }));
+    act(() => FakeEventSource.instances[0]!.emit("error"));
+    stop();
+    expect(signals).toBe(1);
   });
 });

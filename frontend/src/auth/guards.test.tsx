@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import { Outlet } from "react-router";
 import { makeMe, renderRoutes } from "@/test/render";
 import { ADMIN_ROLES, SUPER_ADMIN_ONLY } from "@/lib/roles";
-import { RequireAuth, RequireRole } from "./guards";
+import { RequireAuth, RequireCap, RequireRole } from "./guards";
 
 const routes = [
   { path: "/login", element: <p>Login page</p> },
@@ -41,5 +41,27 @@ describe("route guards", () => {
   it("keeps Organisations for super admins only", async () => {
     renderRoutes(routes, { path: "/tenants", me: makeMe("admin") });
     expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  });
+});
+
+const capRoutes = [
+  { path: "/audit", element: <RequireCap cap="audit.view"><p>Audit log</p></RequireCap> },
+  { path: "/settings", element: <RequireCap cap={["members.view", "settings.view"]}><p>Settings</p></RequireCap> },
+];
+
+describe("RequireCap", () => {
+  it("shows the 403 page without any listed capability", async () => {
+    renderRoutes(capRoutes, { path: "/audit", me: makeMe("manager") });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  });
+
+  it("passes on any one of them", async () => {
+    renderRoutes(capRoutes, { path: "/settings", me: makeMe("manager") });
+    expect(await screen.findByText("Settings")).toBeInTheDocument();
+  });
+
+  it("lets operators through", async () => {
+    renderRoutes(capRoutes, { path: "/audit", me: makeMe("super_admin") });
+    expect(await screen.findByText("Audit log")).toBeInTheDocument();
   });
 });

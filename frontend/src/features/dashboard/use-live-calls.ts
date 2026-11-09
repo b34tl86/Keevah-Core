@@ -1,7 +1,8 @@
 // Live calls over SSE (/api/events/calls): snapshot, then call_update / call_ended deltas.
 import { useEffect, useReducer, useRef } from "react";
 import { parseUtc } from "@/lib/format";
-import { refreshSession } from "@/lib/session";
+import { getActiveOrgId, withActiveOrg } from "@/auth/active-org";
+import { refreshSession, scopeChanged } from "@/lib/session";
 import type { LiveCall } from "@/types/api";
 
 export type LiveState = "connecting" | "live" | "reconnecting";
@@ -48,7 +49,14 @@ function parse<T>(data: string): T | null {
 export const RETRY_MIN_MS = 2_000;
 export const RETRY_MAX_MS = 30_000;
 
-export function useLiveCalls({ onCallEnded }: { onCallEnded?: (uuid: string) => void } = {}) {
+/**
+ * `organisation`: the organisation the tab is using (me.active.tenant_id); the stream reconnects when it changes, so
+ * it always names the one on screen. Operators pass nothing and see every organisation.
+ */
+export function useLiveCalls({
+  onCallEnded,
+  organisation = null,
+}: { onCallEnded?: (uuid: string) => void; organisation?: number | null } = {}) {
   const [state, dispatch] = useReducer(liveCallsReducer, { status: "connecting", calls: new Map() });
   const endedRef = useRef(onCallEnded);
   useEffect(() => {
@@ -62,7 +70,7 @@ export function useLiveCalls({ onCallEnded }: { onCallEnded?: (uuid: string) => 
     let cancelled = false;
 
     const connect = () => {
-      source = new EventSource("/api/events/calls");
+      source = new EventSource(withActiveOrg("/api/events/calls"));
       source.addEventListener("open", () => {
         delay = RETRY_MIN_MS;
       });
@@ -85,6 +93,8 @@ export function useLiveCalls({ onCallEnded }: { onCallEnded?: (uuid: string) => 
         // If the session is really gone, the next API call (metrics poll, ≤30 s) signs the user out.
         source?.close();
         dispatch({ type: "status", status: "reconnecting" });
+        // The stream also ends when what they may see changes (a role, departments, switched off): ask me again.
+        if (getActiveOrgId() !== null) scopeChanged();
         void refreshSession().finally(() => {
           if (cancelled) return;
           timer = setTimeout(connect, delay);
@@ -99,7 +109,7 @@ export function useLiveCalls({ onCallEnded }: { onCallEnded?: (uuid: string) => 
       clearTimeout(timer);
       source?.close();
     };
-  }, []);
+  }, [organisation]);
 
   return { status: state.status, calls: byStartTime(state.calls) };
 }

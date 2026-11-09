@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { ErrorState } from "@/components/common/states";
 import { Spinner } from "@/components/ui/spinner";
 import { ForbiddenPage } from "@/features/errors/ErrorPages";
+import { canAny, type Capability } from "@/lib/capabilities";
 import { loginUrlFor } from "@/lib/safe-next";
 import type { Role } from "@/types/api";
 import { useAuth } from "./auth";
@@ -35,6 +36,14 @@ export function RequireAuth({ children }: { children?: ReactNode }) {
 export function RequireRole({ roles, children }: { roles: readonly Role[]; children?: ReactNode }) {
   const { user } = useAuth();
   if (!user || !roles.includes(user.role)) return <ForbiddenPage />;
+  return children ?? <Outlet />;
+}
+
+/** Renders the in-shell 403 page unless the person has the capability (or, for a list, any one of them) in the
+ * organisation they're using. Operators pass. The API enforces it too. */
+export function RequireCap({ cap, children }: { cap: Capability | readonly Capability[]; children?: ReactNode }) {
+  const { user } = useAuth();
+  if (!canAny(user, typeof cap === "string" ? [cap] : cap)) return <ForbiddenPage />;
   return children ?? <Outlet />;
 }
 

@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { withActiveOrg } from "@/auth/active-org";
 import { api } from "@/lib/api";
 import type { VoiceInfo } from "@/types/api";
 
@@ -56,7 +57,7 @@ export function useVoicePreview() {
     }
 
     try {
-      const audio = new Audio(`/api/voices/${encodeURIComponent(voiceId)}/preview`);
+      const audio = new Audio(withActiveOrg(`/api/voices/${encodeURIComponent(voiceId)}/preview`));
       audioRef.current = audio;
       setPlayingVoice(voiceId);
 

@@ -17,14 +17,16 @@ const firstRow = () => screen.findByRole("link", { name: "Alice Wong" });
 describe("CallLogsPage", () => {
   it("sends the URL's filters with the list request, dropping blank and invalid ones", async () => {
     const requests = mockCallLogList();
-    renderCallLogs("/call-logs?disposition=voicemail&q=acme&caller_name=&date_from=2026-13-40&tenant_id=7&page=x");
+    renderCallLogs("/call-logs?disposition=voicemail&q=acme&caller_name=&date_from=2026-13-40&tenant_id=3&page=x");
     await firstRow();
-    // tenant_id is dropped too: only super admins may filter by organisation.
+    // The URL's tenant_id is dropped too: only super admins filter by organisation. A member's requests name the
+    // organisation they're using.
     expect(Object.fromEntries(requests.at(-1)!)).toEqual({
       q: "acme",
       disposition: "voicemail",
       page: "1",
       page_size: "25",
+      tenant_id: "7",
     });
     expect(screen.getByRole("searchbox", { name: "Search calls" })).toHaveValue("acme");
     expect(screen.getByRole("combobox", { name: "Outcome" })).toHaveTextContent("Message taken");
@@ -322,7 +324,7 @@ describe("CallLogsPage", () => {
     mockCallLogList([makeCallLog()], 60);
     renderCallLogs("/call-logs?disposition=voicemail&q=acme&page=2");
     const link = await screen.findByRole("link", { name: "Export CSV" });
-    expect(link).toHaveAttribute("href", "/api/call-logs/export?q=acme&disposition=voicemail");
+    expect(link).toHaveAttribute("href", "/api/call-logs/export?q=acme&disposition=voicemail&tenant_id=7");
     expect(link).toHaveAttribute("download");
   });
 

@@ -3,7 +3,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, type ReactN
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
 import { setDisplayTimeZone } from "@/lib/format";
-import { onSessionExpired, sessionFlag } from "@/lib/session";
+import { onScopeChanged, onSessionExpired, sessionFlag } from "@/lib/session";
+import { getActiveOrgId, setActiveOrgId } from "./active-org";
 import type { Me } from "@/types/api";
 
 export const ME_KEY = ["me"] as const;
@@ -34,9 +35,12 @@ async function fetchMe(): Promise<Me | null> {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const me = useQuery({ queryKey: ME_KEY, queryFn: fetchMe, staleTime: Infinity, gcTime: Infinity });
-  // Set during render, not in an effect, so the first page already shows the organisation's times.
+  // What a person may do can change while they're signed in, so me is refreshed now and then (and on a 403).
+  const me = useQuery({ queryKey: ME_KEY, queryFn: fetchMe, staleTime: 60_000, gcTime: Infinity, refetchOnWindowFocus: true });
+  // Set during render, not in an effect, so the first page already shows the organisation's times and its first
+  // requests already name the organisation the server chose.
   setDisplayTimeZone(me.data?.time_zone);
+  followServer(me.data);
 
   const clearSession = useCallback(() => {
     queryClient.setQueryData(ME_KEY, null);
@@ -45,6 +49,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // A refresh failed somewhere (API call or SSE): drop the user; RequireAuth sends them to /login.
   useEffect(() => onSessionExpired(clearSession), [clearSession]);
+  // A 403, or an organisation they can no longer use: ask the server again what they may do.
+  useEffect(() => onScopeChanged(() => void queryClient.invalidateQueries({ queryKey: ME_KEY })), [queryClient]);
 
   const value = useMemo<AuthContextValue>(() => {
     const status: AuthStatus = me.isPending ? "loading" : me.isError ? "error" : me.data ? "authenticated" : "anonymous";
@@ -64,12 +70,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           /* the cookies expire on their own; sign out locally regardless */
         }
         sessionFlag.set(false);
+        setActiveOrgId(null);
         clearSession();
       },
     };
   }, [me, queryClient, clearSession]);
 
   return <AuthContext value={value}>{children}</AuthContext>;
+}
+
+/** The tab's organisation follows the one the server answered for. Operators never keep one. */
+function followServer(me: Me | null | undefined) {
+  if (!me) return;
+  const stored = getActiveOrgId();
+  const wanted = me.is_super_admin ? null : (me.active?.tenant_id ?? null);
+  if (stored !== wanted && (wanted !== null || me.is_super_admin)) setActiveOrgId(wanted);
 }
 
 export function useAuth(): AuthContextValue {

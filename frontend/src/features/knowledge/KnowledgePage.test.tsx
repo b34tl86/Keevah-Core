@@ -330,7 +330,7 @@ describe("KnowledgePage", () => {
         contentType = request.headers.get("Content-Type");
         csrf = request.headers.get("X-CSRF-Token");
         const name = (await uploadedFileName(request)) ?? "";
-        api.calls.push({ method: "POST", path: "/api/knowledge/documents", tenantId: null, body: name });
+        api.calls.push({ method: "POST", path: "/api/knowledge/documents", tenantId: "7", body: name });
         return HttpResponse.json(makeSource({ id: 100, title: name, status: "reading", is_reading: true }), { status: 201 });
       }),
     );
@@ -341,7 +341,7 @@ describe("KnowledgePage", () => {
 
     expect(contentType).toMatch(/^multipart\/form-data; boundary=/);
     expect(csrf).toBe("tok-1");
-    expect(api.writes()).toEqual([{ method: "POST", path: "/api/knowledge/documents", tenantId: null, body: "Price list.pdf" }]);
+    expect(api.writes()).toEqual([{ method: "POST", path: "/api/knowledge/documents", tenantId: "7", body: "Price list.pdf" }]);
     const row = await within(region("Documents")).findByRole("row", { name: /Price list\.pdf/ });
     expect(within(row).getByText("Reading…")).toBeInTheDocument();
     expect(within(region("Documents")).getByRole("status")).toHaveTextContent("Price list.pdf uploaded.");
@@ -400,7 +400,7 @@ describe("KnowledgePage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     await waitFor(() => expect(screen.queryByRole("row", { name: /X-Series catalogue/ })).not.toBeInTheDocument());
-    expect(api.writes()).toEqual([{ method: "DELETE", path: "/api/knowledge/sources/1", tenantId: null, body: undefined }]);
+    expect(api.writes()).toEqual([{ method: "DELETE", path: "/api/knowledge/sources/1", tenantId: "7", body: undefined }]);
   });
 
   it("adding a URL link and updating it", async () => {
@@ -425,8 +425,8 @@ describe("KnowledgePage", () => {
     expect(within(itemWith(links, "acme.ae/products")).queryByText(/Updating…/)).not.toBeInTheDocument();
 
     expect(api.writes()).toEqual([
-      { method: "POST", path: "/api/knowledge/links", tenantId: null, body: { url: "https://acme.ae/support" } },
-      { method: "POST", path: "/api/knowledge/links/2/update", tenantId: null, body: undefined },
+      { method: "POST", path: "/api/knowledge/links", tenantId: "7", body: { url: "https://acme.ae/support" } },
+      { method: "POST", path: "/api/knowledge/links/2/update", tenantId: "7", body: undefined },
     ]);
   });
 
@@ -507,7 +507,7 @@ describe("KnowledgePage", () => {
       {
         method: "POST",
         path: "/api/knowledge/notes",
-        tenantId: null,
+        tenantId: "7",
         body: { text: "Yes, in stainless steel and brushed aluminium.", question_id: 5 },
       },
     ]);
@@ -519,7 +519,7 @@ describe("KnowledgePage", () => {
 
     await user.click(within(itemWith(region("Couldn't answer"), "stainless steel")).getByRole("button", { name: /^Dismiss/ }));
     await waitFor(() => expect(within(region("Couldn't answer")).queryByText(/stainless steel/)).not.toBeInTheDocument());
-    expect(api.writes()).toEqual([{ method: "POST", path: "/api/knowledge/questions/5/dismiss", tenantId: null, body: undefined }]);
+    expect(api.writes()).toEqual([{ method: "POST", path: "/api/knowledge/questions/5/dismiss", tenantId: "7", body: undefined }]);
   });
 
   it("edits a note in place and keeps the edit when saving fails", async () => {
@@ -553,7 +553,7 @@ describe("KnowledgePage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     await waitFor(() => expect(within(region("Notes")).queryByText(/closed on Fridays/)).not.toBeInTheDocument());
-    expect(api.writes()).toEqual([{ method: "DELETE", path: "/api/knowledge/notes/3", tenantId: null, body: undefined }]);
+    expect(api.writes()).toEqual([{ method: "DELETE", path: "/api/knowledge/notes/3", tenantId: "7", body: undefined }]);
     await waitFor(() => expect(within(region("Notes")).getByRole("button", { name: "Add a note" })).toHaveFocus());
   });
 
@@ -581,7 +581,7 @@ describe("KnowledgePage", () => {
     expect(answer.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
     expect(within(ask).getByText("From X-Series catalogue 2026.pdf, page 14 · answered in 1.4 s")).toBeInTheDocument();
     expect(api.writes()).toEqual([
-      { method: "POST", path: "/api/knowledge/ask", tenantId: null, body: { question: "Does the X-200 come in stainless steel?" } },
+      { method: "POST", path: "/api/knowledge/ask", tenantId: "7", body: { question: "Does the X-200 come in stainless steel?" } },
     ]);
   });
 

@@ -341,7 +341,7 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
   const control = useRef<HTMLButtonElement>(null);
   const keepFocus = useRef(false);
   const toggle = useMutation({
-    mutationFn: (next: boolean) => markReturned(call.id, next),
+    mutationFn: (next: boolean) => markReturned(call.id, next, call.tenant_id),
     onSuccess: async () => {
       keepFocus.current = true;
       void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });

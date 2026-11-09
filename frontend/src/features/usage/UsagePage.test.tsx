@@ -68,7 +68,7 @@ describe("Usage (one organisation)", () => {
     expect(screen.getByText("This month so far: 1,234 calls and 2,345 minutes.")).toBeInTheDocument();
     // What an organisation pays the AI is the operator's business: no cost, rate or currency anywhere.
     expect(screen.queryByText(/cost|estimate|USD|rate/i)).not.toBeInTheDocument();
-    expect(asked.map((q) => q.get("tenant_id"))).toEqual([null]);
+    expect(asked.map((q) => q.get("tenant_id"))).toEqual(["7"]);
     expect(screen.getByRole("link", { name: "Usage" })).toHaveAttribute("aria-current", "page");
   });
 

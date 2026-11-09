@@ -1,4 +1,5 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { withActiveOrg } from "@/auth/active-org";
 import { api, toQueryString } from "@/lib/api";
 import type { CallLogDetail, CallLogFilters, CallLogPage } from "@/types/api";
 
@@ -24,11 +25,13 @@ export const callLogQuery = (id: number | string) =>
     staleTime: 5 * 60_000, // a finished call doesn't change
   });
 
-/** Marks a message as returned (or, with `returned` false, as waiting again). Admins and super admins. */
-export const markReturned = (id: number, returned: boolean): Promise<void> =>
-  returned ? api.post<void>(`/api/call-logs/${id}/returned`) : api.delete(`/api/call-logs/${id}/returned`);
+/** Marks a message as returned (or, with `returned` false, as waiting again): calls.mark_returned. It names the
+ * call's own organisation, which an operator must. */
+export const markReturned = (id: number, returned: boolean, tenantId: number): Promise<void> =>
+  returned
+    ? api.post<void>(`/api/call-logs/${id}/returned`, undefined, { tenant_id: tenantId })
+    : api.delete(`/api/call-logs/${id}/returned`, { tenant_id: tenantId });
 
-/** CSV download link for the current filters. Admin+ only (the endpoint enforces it). */
 /** Emails the call's summary to the organisation's recipient again (admins). 409 or 502 say why it wasn't sent. */
 export const resendSummary = (id: number) => api.post<{ to: string }>(`/api/call-logs/${id}/email`);
 
@@ -55,4 +58,5 @@ export const shareRecipientsQuery = (id: number) =>
 export const shareCall = (id: number, body: { user_ids: number[] } & Record<SharePart, boolean>) =>
   api.post<ShareResult>(`/api/call-logs/${id}/share`, body);
 
-export const exportUrl =(filters: CallLogFilters) => `/api/call-logs/export${toQueryString({ ...filters })}`;
+/** CSV download link for the current filters, in the organisation this tab is using: calls.export. */
+export const exportUrl = (filters: CallLogFilters) => withActiveOrg(`/api/call-logs/export${toQueryString({ ...filters })}`);
