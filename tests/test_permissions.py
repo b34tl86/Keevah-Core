@@ -2,57 +2,111 @@ import pytest
 
 from backend.models import MemberRole
 from backend.permissions import (
-    DEFAULT_ACCESS,
-    LEGACY_ROLE,
+    BUILTIN_ROLES,
+    CAP_GROUPS,
+    CAP_INFO,
     NO_DEPARTMENTS,
     ROLE_CAPS,
     TENANT_FIELD_CAPS,
     Access,
     Cap,
+    RoleSpec,
     can_grant,
     can_manage,
+    default_access,
     effective_caps,
+    legacy_role,
     normalise_access,
 )
 from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantUpdate
 
 MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
            Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT,
-           Cap.CALLS_TAKE_OVER}  # sending a live call to the fallback (issue #16)
+           Cap.CALLS_TAKE_OVER,  # sending a live call to the fallback (issue #16)
+           Cap.CALLS_TAKE}  # and taking it to their own phone (issue #17)
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
+RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
+                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE}
+
+
+def builtin(key: str) -> RoleSpec:
+    return RoleSpec(id=None, key=key, name=BUILTIN_ROLES[key].name, caps=ROLE_CAPS[key])
+
+
+def custom(*caps: Cap) -> RoleSpec:
+    return RoleSpec(id=99, key=None, name="Front desk", caps=frozenset(caps))
 
 
 def test_role_caps_match_the_design():
-    assert ROLE_CAPS[MemberRole.owner] == ROLE_CAPS[MemberRole.admin] == frozenset(Cap)
-    assert ROLE_CAPS[MemberRole.manager] == MANAGER and ROLE_CAPS[MemberRole.staff] == STAFF
+    assert list(ROLE_CAPS) == ["owner", "admin", "manager", "receptionist", "staff"]
+    assert ROLE_CAPS["owner"] == ROLE_CAPS["admin"] == frozenset(Cap)
+    assert ROLE_CAPS["manager"] == MANAGER and ROLE_CAPS["staff"] == STAFF
+    assert ROLE_CAPS["receptionist"] == RECEPTIONIST
+
+
+def test_receptionist_has_no_settings_people_knowledge_editing_or_usage():
+    for cap in ROLE_CAPS["receptionist"]:
+        assert not cap.value.startswith(("settings.", "members.", "roles.", "usage.", "knowledge.", "audit."))
+
+
+def test_every_capability_is_explained_in_a_known_group():
+    assert set(CAP_INFO) == set(Cap)
+    assert all(info.group in CAP_GROUPS and info.label and info.explanation for info in CAP_INFO.values())
 
 
 def test_default_access():
-    assert DEFAULT_ACCESS == {MemberRole.owner: Access(True, True, None), MemberRole.admin: Access(True, True, None),
-                              MemberRole.manager: Access(True, True, None), MemberRole.staff: Access(True, False, None)}
+    assert {k: default_access(builtin(k)) for k in BUILTIN_ROLES} == {
+        "owner": Access(True, True, None), "admin": Access(True, True, None), "manager": Access(True, True, None),
+        "receptionist": Access(True, False, None), "staff": Access(True, False, None)}
+    assert default_access(custom(Cap.CALLS_VIEW)) == Access(True, True, None)
 
 
-def test_switches_take_caps_away_from_managers_and_staff_only():
-    assert effective_caps(MemberRole.staff, Access(False, False, None)) == STAFF - {
+def test_switches_take_caps_away_from_everyone_but_owners_and_admins():
+    assert effective_caps(builtin("staff"), Access(False, False, None)) == STAFF - {
         Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT}
-    assert effective_caps(MemberRole.manager, Access(True, True, frozenset({"support"}))) == MANAGER - {
+    assert effective_caps(builtin("manager"), Access(True, True, frozenset({"support"}))) == MANAGER - {
         Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS}
-    assert effective_caps(MemberRole.owner, Access(False, False, frozenset({"support"}))) == frozenset(Cap)
+    assert effective_caps(builtin("owner"), Access(False, False, frozenset({"support"}))) == frozenset(Cap)
+    assert effective_caps(custom(Cap.CALLS_EXPORT, Cap.CALLS_VIEW), Access(True, False, None)) == {Cap.CALLS_VIEW}
 
 
 def test_normalise_access():
-    assert normalise_access(MemberRole.admin, Access(False, False, frozenset({"x"}))) == Access(True, True, None)
+    assert normalise_access(builtin("admin"), Access(False, False, frozenset({"x"}))) == Access(True, True, None)
     with pytest.raises(ValueError, match=NO_DEPARTMENTS):
-        normalise_access(MemberRole.staff, Access(True, False, frozenset()))
+        normalise_access(builtin("staff"), Access(True, False, frozenset()))
 
 
-GRANTS = {None: "OAMS", MemberRole.owner: "OAMS", MemberRole.admin: "AMS", MemberRole.manager: "", MemberRole.staff: ""}
+# Built-ins: who gives which. O A M R S; None is an operator.
+GRANTS = {None: "OAMRS", "owner": "OAMRS", "admin": "AMRS", "manager": "", "receptionist": "", "staff": ""}
 
 
 @pytest.mark.parametrize("actor", GRANTS)
-def test_grant_and_manage_tables(actor):
-    for role in MemberRole:
-        assert can_grant(actor, role) == can_manage(actor, role) == (role.value[0].upper() in GRANTS[actor])
+def test_grant_and_manage_by_subset(actor):
+    spec = None if actor is None else builtin(actor)
+    caps = frozenset(Cap) if spec is None else spec.caps
+    holds_members = spec is None or Cap.MEMBERS_INVITE in caps
+    for key in BUILTIN_ROLES:
+        expected = key[0].upper() in GRANTS[actor]
+        # Managers and below could give some roles by subset, but they hold no members capability: the routes stop them.
+        if holds_members:
+            assert can_grant(spec, caps, builtin(key)) == can_manage(spec, caps, builtin(key)) == expected
+
+
+def test_nobody_gives_a_capability_they_dont_hold():
+    lead = custom(Cap.CALLS_VIEW, Cap.MEMBERS_INVITE)
+    assert can_grant(lead, lead.caps, custom(Cap.CALLS_VIEW))
+    assert not can_grant(lead, lead.caps, custom(Cap.CALLS_VIEW, Cap.CALLS_EXPORT))
+    assert not can_grant(lead, lead.caps, builtin("staff"))
+    # Switches count: a lead whose transcripts switch is off can't give transcripts.
+    reader = custom(Cap.CALLS_TRANSCRIPTS, Cap.MEMBERS_INVITE)
+    assert not can_grant(reader, reader.caps - {Cap.CALLS_TRANSCRIPTS}, custom(Cap.CALLS_TRANSCRIPTS))
+
+
+def test_only_owners_make_owners():
+    admin = builtin("admin")
+    assert not can_grant(admin, admin.caps, builtin("owner"))
+    assert can_grant(builtin("owner"), frozenset(Cap), builtin("owner"))
+    assert can_grant(None, frozenset(Cap), builtin("owner"))
 
 
 def test_every_tenant_update_field_has_a_capability():
@@ -67,8 +121,9 @@ def test_every_tenant_update_field_has_a_capability():
 
 
 def test_legacy_role():
-    assert LEGACY_ROLE == {MemberRole.owner: "admin", MemberRole.admin: "admin",
-                           MemberRole.manager: "viewer", MemberRole.staff: "viewer"}
+    assert {k: legacy_role(builtin(k)) for k in BUILTIN_ROLES} == {
+        "owner": "admin", "admin": "admin", "manager": "viewer", "receptionist": "viewer", "staff": "viewer"}
+    assert legacy_role(custom(*Cap)) == "viewer"
 
 
 def test_membership_access_reads_the_stored_values(db, harbourline):

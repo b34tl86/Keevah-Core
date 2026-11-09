@@ -16,17 +16,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import MemberRole, Membership, Tenant, User, UserRole
+from backend.models import MemberRole, Membership, Role, Tenant, User, UserRole
 from backend.permissions import (
-    DEFAULT_ACCESS,
     Access,
     Cap,
+    RoleSpec,
     can_grant,
     can_manage,
+    default_access,
+    effective_caps,
     normalise_access,
 )
 from backend.schemas.member import MemberInvite, MemberOut, MemberUpdate
-from backend.services import audit_service, session_service, verification_codes
+from backend.services import audit_service, roles, session_service, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.errors import field_error
 from backend.services.security_policy import require_strong_password
@@ -39,12 +41,17 @@ LAST_OWNER = "Every organisation needs an owner. Make someone else an owner firs
 
 
 
+def _is_owner():
+    return roles.key_is(MemberRole.owner.value)
+
+
 def active_owner_count(db: Session, tenant_id: int) -> int:
     """Owner memberships that are switched on and accepted, on accounts that are on. Whether the organisation itself
     is on doesn't matter: switching it off and on again mustn't leave it without an Owner."""
     return db.scalar(
         select(func.count(Membership.id)).join(User, User.id == Membership.user_id)
-        .where(Membership.tenant_id == tenant_id, Membership.role == MemberRole.owner,
+        .outerjoin(Role, Role.id == Membership.role_id)
+        .where(Membership.tenant_id == tenant_id, _is_owner(),
                Membership.is_active.is_(True), Membership.accepted_at.is_not(None), User.is_active.is_(True)))
 
 
@@ -52,7 +59,8 @@ def tenants_with_an_active_owner(db: Session) -> set[int]:
     """The organisations active_owner_count finds at least one Owner in, in one query."""
     return set(db.scalars(
         select(Membership.tenant_id).join(User, User.id == Membership.user_id)
-        .where(Membership.role == MemberRole.owner, Membership.is_active.is_(True),
+        .outerjoin(Role, Role.id == Membership.role_id)
+        .where(_is_owner(), Membership.is_active.is_(True),
                Membership.accepted_at.is_not(None), User.is_active.is_(True)).distinct()))
 
 
@@ -150,7 +158,7 @@ def accept_invite(db: Session, token: str, password: str | None, request: Reques
         membership.accepted_at, membership.invite_sent_at, membership.invite_failed = now, None, False
         membership.updated_at = now
     audit_service.record(db, "user.invite_accepted", tenant_id=membership.tenant_id if membership else None,
-                         actor=user, actor_role=membership.role.value if membership else "super_admin",
+                         actor=user, actor_role=roles.spec_of(db, membership).label if membership else "super_admin",
                          request=request, target_type="user", target_id=user.id, details={"email": user.email})
     db.commit()
     return membership
@@ -186,37 +194,43 @@ def _shared(db: Session, user_id: int, tenant_id: int) -> bool:
         Membership.user_id == user_id, Membership.tenant_id != tenant_id)))
 
 
-def _may_manage(scope: "OrgScope", membership: Membership) -> bool:
-    """The grant table: someone else, with a role the actor could grant (operators: anyone)."""
+def _may_manage(scope: "OrgScope", db: Session, membership: Membership, cap: Cap = Cap.MEMBERS_CHANGE_ROLE) -> bool:
+    """The grant table: someone else, whose role the actor could give (operators: anyone), holding `cap`."""
     if membership.user_id == scope.user.id:
         return False
-    return scope.is_operator or (scope.can(Cap.MEMBERS_MANAGE) and can_manage(scope.role, membership.role))
+    if scope.is_operator:
+        return True
+    return scope.can(cap) and can_manage(scope.role, scope.caps, roles.spec_of(db, membership))
 
 
 def account_steward(db: Session, scope: "OrgScope", target: User) -> bool:
     """Who may change someone's sign-in details (email, password, two-step) from an organisation: an operator, or
-    someone with members.manage who could manage the person's role, about someone else who is no operator and
+    someone with members.change_role who could give the person's role, about someone else who is no operator and
     belongs to no other organisation, in any state. Otherwise only the person, from My account."""
     if scope.is_operator:
         return True
-    if target.id == scope.user.id or target.is_super_admin or not scope.can(Cap.MEMBERS_MANAGE):
+    if target.id == scope.user.id or target.is_super_admin or not scope.can(Cap.MEMBERS_CHANGE_ROLE):
         return False
     membership = db.scalar(select(Membership).where(Membership.tenant_id == scope.tenant_id,
                                                     Membership.user_id == target.id))
-    if membership is None or not can_manage(scope.role, membership.role):
+    if membership is None or not can_manage(scope.role, scope.caps, roles.spec_of(db, membership)):
         return False
     return not _shared(db, target.id, scope.tenant_id)
 
 
 def member_out(db: Session, scope: "OrgScope", membership: Membership) -> MemberOut:
-    user = membership.user
+    user, role = membership.user, roles.role_of(db, membership)
+    spec = roles.spec(role)
     return MemberOut(
         user_id=user.id, tenant_id=membership.tenant_id, email=user.email, full_name=user.full_name, phone=user.phone,
-        role=membership.role, can_read_transcripts=membership.can_read_transcripts, can_export=membership.can_export,
-        departments=membership.departments, is_active=membership.is_active, account_active=user.is_active,
-        two_step_enabled=user.two_step_enabled, invite_status=membership.invite_status,
+        role=roles.public_key(role), role_id=role.id, role_name=role.name, full_access=spec.full_access,
+        capabilities=sorted(c.value for c in effective_caps(spec, membership.access)),
+        can_read_transcripts=membership.can_read_transcripts, can_export=membership.can_export,
+        departments=membership.departments, extension=membership.extension, is_active=membership.is_active,
+        account_active=user.is_active, two_step_enabled=user.two_step_enabled, invite_status=membership.invite_status,
         shared_account=_shared(db, user.id, membership.tenant_id), created_at=membership.created_at,
-        last_login_at=user.last_login_at, can_manage=_may_manage(scope, membership),
+        last_login_at=user.last_login_at, can_manage=_may_manage(scope, db, membership),
+        can_resend=membership.accepted_at is None and _may_manage(scope, db, membership, Cap.MEMBERS_INVITE),
         can_edit_account=account_steward(db, scope, user))
 
 
@@ -228,7 +242,7 @@ def _check_departments(tenant: Tenant, departments: list[str] | None) -> None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
 
 
-def _normalised(role: MemberRole, access: Access) -> Access:
+def _normalised(role: RoleSpec, access: Access) -> Access:
     try:
         return normalise_access(role, access)
     except ValueError as exc:
@@ -255,13 +269,17 @@ def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec
     A new email makes the account too. An existing account gets a pending membership and an email saying they've
     been added; its password is never set or changed here. An operator may add an existing account directly."""
     invites = _invites()
-    if not can_grant(scope.role, spec.role):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_GRANT)
+    if not (scope.is_operator or scope.can(Cap.MEMBERS_INVITE)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permissions")
     tenant = scope.tenant
+    role = roles.by_key_or_id(db, tenant.id, role_id=spec.role_id, key=spec.role)
+    role_spec = roles.spec(role)
+    if not can_grant(scope.role, scope.caps, role_spec):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_GRANT)
     if spec.departments is not None:
         _check_departments(tenant, spec.departments)
-    default = DEFAULT_ACCESS[spec.role]
-    access = _normalised(spec.role, Access(
+    default = default_access(role_spec)
+    access = _normalised(role_spec, Access(
         default.can_read_transcripts if spec.can_read_transcripts is None else spec.can_read_transcripts,
         default.can_export if spec.can_export is None else spec.can_export,
         None if spec.departments is None else frozenset(spec.departments)))
@@ -292,12 +310,13 @@ def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec
         if spec.invite and not invites.available(db):
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, invites.UNAVAILABLE)
     now = utcnow()
-    membership = Membership(tenant_id=tenant.id, role=spec.role, is_active=True, created_by_id=scope.user.id,
-                            created_at=now, accepted_at=None if spec.invite else now)
+    membership = Membership(tenant_id=tenant.id, is_active=True, created_by_id=scope.user.id, created_at=now,
+                            accepted_at=None if spec.invite else now, extension=spec.extension)
+    roles.assign(membership, role)
     _set_access(membership, access)
     user.memberships.append(membership)
     db.flush()
-    details = {"email": user.email, "role": spec.role.value,
+    details = {"email": user.email, "role": role.name,
                "access": {"can_read_transcripts": access.can_read_transcripts, "can_export": access.can_export,
                           "departments": membership.departments}}
     target = {"target_type": "user", "target_id": user.id}
@@ -314,28 +333,37 @@ def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec
     return membership
 
 
-def _refuse_self_or_unmanageable(scope: "OrgScope", membership: Membership) -> None:
+def _refuse_self_or_unmanageable(db: Session, scope: "OrgScope", membership: Membership,
+                                  *caps: Cap) -> None:
+    """Someone else, whose role the actor could give, and the actor holds one of `caps` (members.change_role when
+    none is named). The routes check the capability too; this is the service's own check."""
     if membership.user_id == scope.user.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, SELF_CHANGE)
-    if not scope.is_operator and not can_manage(scope.role, membership.role):
+    if not scope.is_operator and not any(scope.can(c) for c in caps or (Cap.MEMBERS_CHANGE_ROLE,)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permissions")
+    if not scope.is_operator and not can_manage(scope.role, scope.caps, roles.spec_of(db, membership)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_MANAGE)
 
 
 def update_member(db: Session, scope: "OrgScope", membership: Membership, changes: MemberUpdate,
                   request: Request | None = None) -> Membership:
-    """Role, switches, departments, on or off: what's sent. A role change needs both managing the old role and
-    granting the new one. The switches are normalised for the role (Owners and Admins: always full). Departments
+    """Role, switches, departments, extension, on or off: what's sent. A role change needs both managing the old role
+    and granting the new one. The switches are normalised for the role (Owners and Admins: always full). Departments
     are checked only when sent. Refused (409) if it would leave the organisation without an active Owner."""
-    _refuse_self_or_unmanageable(scope, membership)
+    _refuse_self_or_unmanageable(db, scope, membership)
     data = changes.model_dump(exclude_unset=True)
-    role = data.get("role") or membership.role
-    if role != membership.role and not can_grant(scope.role, role):
+    current = roles.role_of(db, membership)
+    role = current
+    if data.get("role_id") is not None or data.get("role") is not None:
+        role = roles.by_key_or_id(db, membership.tenant_id, role_id=data.get("role_id"), key=data.get("role"))
+    role_spec = roles.spec(role)
+    if role.id != current.id and not can_grant(scope.role, scope.caps, role_spec):
         raise HTTPException(status.HTTP_403_FORBIDDEN, CANNOT_GRANT)
     if data.get("departments") is not None:
         _check_departments(membership.tenant, data["departments"])
     before = membership.access
     departments = data.get("departments", membership.departments)
-    access = _normalised(role, Access(
+    access = _normalised(role_spec, Access(
         before.can_read_transcripts if data.get("can_read_transcripts") is None else data["can_read_transcripts"],
         before.can_export if data.get("can_export") is None else data["can_export"],
         None if departments is None else frozenset(departments)))
@@ -343,14 +371,21 @@ def update_member(db: Session, scope: "OrgScope", membership: Membership, change
     old = {"can_read_transcripts": before.can_read_transcripts, "can_export": before.can_export,
            "departments": None if before.departments is None else sorted(before.departments)}
     with owner_guard(db, membership.tenant_id):
-        if role != membership.role:
-            events.append(("user.role_changed", {"email": email, "from": membership.role.value, "to": role.value}))
-            membership.role = role
+        if role.id != current.id:
+            before_caps = sorted(c.value for c in roles.spec(current).caps)
+            events.append(("user.role_changed", {"email": email, "from": current.name, "to": role.name,
+                                                 "caps": {"before": before_caps,
+                                                          "after": sorted(c.value for c in role_spec.caps)}}))
+            roles.assign(membership, role)
         _set_access(membership, access)
         new = {"can_read_transcripts": membership.can_read_transcripts, "can_export": membership.can_export,
                "departments": membership.departments}
         if moved := {k: [old[k], new[k]] for k in old if old[k] != new[k]}:
             events.append(("user.access_changed", {"email": email, "changes": moved}))
+        if "extension" in data and data["extension"] != membership.extension:
+            events.append(("user.extension_changed", {"email": email, "from": membership.extension,
+                                                      "to": data["extension"]}))
+            membership.extension = data["extension"]
         if data.get("is_active") is not None and data["is_active"] != membership.is_active:
             membership.is_active = data["is_active"]
             if not membership.is_active and membership.accepted_at is None:
@@ -370,7 +405,8 @@ def update_member(db: Session, scope: "OrgScope", membership: Membership, change
 def remove_member(db: Session, scope: "OrgScope", membership: Membership, request: Request | None = None) -> None:
     """The membership goes. A pending one cancels the invite, and takes the account too when the invite made it and
     it belongs nowhere else. Refused (409) for the last active Owner."""
-    _refuse_self_or_unmanageable(scope, membership)
+    pending_caps = (Cap.MEMBERS_CHANGE_ROLE, Cap.MEMBERS_INVITE) if membership.accepted_at is None else ()
+    _refuse_self_or_unmanageable(db, scope, membership, *pending_caps)
     user, tenant_id, pending = membership.user, membership.tenant_id, membership.accepted_at is None
     with owner_guard(db, tenant_id):
         db.delete(membership)
@@ -387,7 +423,7 @@ def resend_invite(db: Session, scope: "OrgScope", membership: Membership, backgr
     """A new link for a pending membership; the earlier one stops working. One a minute, per person and
     organisation."""
     invites = _invites()
-    _refuse_self_or_unmanageable(scope, membership)
+    _refuse_self_or_unmanageable(db, scope, membership, Cap.MEMBERS_INVITE, Cap.MEMBERS_CHANGE_ROLE)
     if membership.accepted_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_JOINED)
     if not membership.is_active or not membership.user.is_active:

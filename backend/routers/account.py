@@ -28,6 +28,7 @@ from backend.schemas.account import (
     EmailChangeStarted,
     PasswordOnly,
     ProfileUpdate,
+    ExtensionUpdate,
     RecoveryCodesOut,
     TwoStepSetupOut,
     TwoStepStatusOut,
@@ -38,6 +39,7 @@ from backend.services import (
     activity,
     audit_service,
     recovery_codes,
+    roles,
     security_mail,
     sign_in,
     two_step,
@@ -45,7 +47,7 @@ from backend.services import (
 )
 from backend.services.auth_service import hash_password
 from backend.services.errors import field_error
-from backend.services.scope import me_scope
+from backend.services.scope import ORG_NOT_FOUND, me_scope, usable_memberships
 from backend.services.security_policy import (
     get_policy,
     require_strong_password,
@@ -63,6 +65,25 @@ def update_profile(body: ProfileUpdate, request: Request, user: User = Depends(g
                    db: Session = Depends(get_db)):
     account_service.update_profile(db, request, user, body)
     return me_response(db, user, me_scope(db, user, named_tenant_id(request)))
+
+
+@router.put("/auth/organisations/{tenant_id}/extension", response_model=MeResponse)
+def update_my_extension(tenant_id: int, body: ExtensionUpdate, request: Request,
+                        user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Your own phone in one of your organisations ("My extension in Harbourline"), which Take call rings. An
+    organisation you can't use answers 404."""
+    membership = next((m for m in usable_memberships(db, user) if m.tenant_id == tenant_id), None)
+    if membership is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, ORG_NOT_FOUND)
+    if body.extension != membership.extension:
+        audit_service.record(db, "user.extension_changed", tenant_id=tenant_id, actor=user,
+                             actor_role=roles.spec_of(db, membership).label, request=request, target_type="user",
+                             target_id=user.id, details={"email": user.email, "from": membership.extension,
+                                                         "to": body.extension})
+        membership.extension = body.extension
+        membership.updated_at = utcnow()
+        db.commit()
+    return me_response(db, user, me_scope(db, user, tenant_id))
 
 
 @router.post("/auth/email/request", response_model=EmailChangeStarted)

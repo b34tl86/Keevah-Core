@@ -156,8 +156,13 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "call_logs", "security_flags", "TEXT")
         # Staff sending a live call to the fallback extension from the dashboard (issue #16); off until turned on.
         _ensure_column(conn, "tenants", "allow_live_transfer", "BOOLEAN NOT NULL DEFAULT 0")
-        # The audit line's actor role at the time (people and permissions).
-        _ensure_column(conn, "audit_events", "actor_role", "VARCHAR(20)")
+        # The audit line's actor role at the time (people and permissions): a built-in's key or a custom role's name.
+        # SQLite doesn't hold a VARCHAR to its length, so the wider model fits the existing column.
+        _ensure_column(conn, "audit_events", "actor_role", "VARCHAR(80)")
+        # Roles as data (issue #17): each membership's role row, and its own extension for Take call. The roles table
+        # comes from create_all; services/roles.py seeds the built-ins and fills role_id in at start-up.
+        _ensure_column(conn, "memberships", "role_id", "INTEGER REFERENCES roles(id)")
+        _ensure_column(conn, "memberships", "extension", "VARCHAR(15)")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

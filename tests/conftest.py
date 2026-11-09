@@ -198,16 +198,23 @@ def make_member(db, tenant, email, role, *, password=DEFAULT_PASSWORD, is_active
 
 
 def add_membership(db, user, tenant, role, *, is_active=True, accepted=True, **access):
-    """`user` joins `tenant` as `role`. The switches default as for a new person: Owners, Admins and Managers read
-    transcripts and export; Staff read transcripts and don't export; every department. Pass can_read_transcripts,
-    can_export or departments to change them. Not accepted: an invite still pending."""
+    """`user` joins `tenant` as `role`: a MemberRole, a built-in's key ("receptionist") or a Role row. The switches
+    default as for a new person (permissions.default_access): Owners, Admins and Managers read transcripts and
+    export; Staff and Receptionists read transcripts and don't export; every department. Pass can_read_transcripts,
+    can_export, departments or extension to change them. Not accepted: an invite still pending."""
     from backend.database import utcnow
-    from backend.models import MemberRole, Membership
+    from backend.models import Membership, Role
+    from backend.permissions import default_access
+    from backend.services import roles
 
-    switches = {"can_read_transcripts": True, "can_export": role != MemberRole.staff, "departments": None, **access}
+    row = role if isinstance(role, Role) else roles.builtin(db, getattr(role, "value", role))
+    defaults = default_access(roles.spec(row))
+    switches = {"can_read_transcripts": defaults.can_read_transcripts, "can_export": defaults.can_export,
+                "departments": None, **access}
     now = utcnow()
-    m = Membership(user_id=user.id, tenant_id=tenant.id, role=role, is_active=is_active,
+    m = Membership(user_id=user.id, tenant_id=tenant.id, is_active=is_active,
                    accepted_at=now if accepted else None, invite_sent_at=None if accepted else now, **switches)
+    roles.assign(m, row)
     db.add(m)
     db.commit()
     db.refresh(m)
@@ -574,6 +581,7 @@ def world(db, harbourline, bluebay) -> World:
         KnowledgeQuestion,
         KnowledgeSource,
         MemberRole,
+        Role,
         TestCall,
         UserRole,
     )
@@ -615,15 +623,20 @@ def world(db, harbourline, bluebay) -> World:
         "owner": make_member(db, a, "owner@harbourline.test", MemberRole.owner),
         "admin": make_user(db, "admin@harbourline.test", UserRole.admin, a),
         "manager": make_member(db, a, "manager@harbourline.test", MemberRole.manager),
+        "receptionist": make_member(db, a, "reception@harbourline.test", "receptionist"),
         "staff": make_member(db, a, "staff@harbourline.test", MemberRole.staff),
         "staff_limited": make_member(db, a, "limited@harbourline.test", MemberRole.staff, departments=["support"]),
         "outsider": make_user(db, "admin@bluebay.test", UserRole.admin, b),
     }
     member = make_member(db, a, "member@harbourline.test", MemberRole.staff)
+    desk = Role(tenant_id=a.id, name="Front desk", description="", caps=["calls.view"], is_builtin=False)
+    db.add(desk)
+    db.commit()
     ids = {
         "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
         "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,
         "user_id": member.id, "voice_name": "Aoede", "target": "asterisk", "contact_id": contact.id, "name": "Nobody",
         "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99",  # a call in progress, put in the live registry by tests
+        "role_id": desk.id,  # Harbourline's own role, which nobody has
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)
