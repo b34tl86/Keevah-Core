@@ -55,5 +55,6 @@ afterEach(() => {
   server.resetHandlers();
   document.cookie = "csrf_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 afterAll(() => server.close());

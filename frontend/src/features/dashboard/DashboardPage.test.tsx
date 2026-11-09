@@ -342,7 +342,7 @@ describe("DashboardPage: one organisation", () => {
     expect(screen.getByRole("region", { name: "How calls ended" })).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "By organisation" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Server status" })).not.toBeInTheDocument();
-    expect(asked[0]?.get("tenant_id")).toBeNull();
+    expect(asked[0]?.get("tenant_id")).toBe("7"); // the organisation this tab is using
   });
 
   it("client staff see server status when it is switched on", async () => {
@@ -621,7 +621,7 @@ describe("DashboardPage: one organisation", () => {
       "/call-logs?disposition=voicemail",
     );
     expect(messages.asked[0]?.get("limit")).toBe("5");
-    expect(messages.asked[0]?.get("tenant_id")).toBeNull();
+    expect(messages.asked[0]?.get("tenant_id")).toBe("7");
 
     const asked = messages.asked.length;
     await user.click(within(first!).getByRole("button", { name: "Mark as returned" }));

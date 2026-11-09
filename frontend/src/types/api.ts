@@ -1,23 +1,54 @@
 // Shapes returned by the FastAPI backend (backend/schemas/*). Hand-written: the API is small.
 // Timestamps are naive-UTC ISO strings; parse them with lib/format.ts parseUtc().
+import type { Capability } from "@/lib/capabilities";
 
 export type Role = "super_admin" | "admin" | "viewer";
 export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned";
 export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
-/** GET /auth/me */
+/** A role in one organisation. Built-in roles today; treat any other string as a role name to show. */
+export type MemberRole = "owner" | "admin" | "manager" | "staff";
+
+/** One organisation the person can use (switched on, accepted, organisation on). */
+export interface MembershipSummary {
+  tenant_id: number;
+  tenant_name: string;
+  role: MemberRole;
+  time_zone: string;
+}
+
+/** The organisation this tab is using, and what the person may do there. */
+export interface ActiveOrganisation extends Omit<MembershipSummary, "role"> {
+  /** null: an operator who named an organisation. */
+  role: MemberRole | null;
+  /** Sorted capability names (backend/permissions.py Cap). */
+  capabilities: Capability[];
+  /** Sorted; null: every department. */
+  departments: string[] | null;
+}
+
+/** GET /auth/me?tenant_id= */
 export interface Me {
   id: number;
   email: string;
   full_name: string;
-  role: Role;
-  tenant_id: number | null;
-  tenant_name: string | null;
-  /** Show dates and times in this zone: the organisation's, or UTC for super admins. */
-  time_zone: string;
   /** International format, e.g. "+971501234567". */
   phone: string | null;
+  /** A platform operator: every capability in every organisation, and never a member of one. */
+  is_super_admin: boolean;
+  /** Usable memberships, by organisation name; [] for operators. */
+  memberships: MembershipSummary[];
+  /** The requested organisation if usable, else the first; null for operators who named none. */
+  active: ActiveOrganisation | null;
+  /** Show dates and times in this zone: the active organisation's, or UTC. */
+  time_zone: string;
+  /** @deprecated until Task 8a: "super_admin", or "admin"/"viewer" for the active role. Use is_super_admin and active. */
+  role: Role;
+  /** @deprecated: use active.tenant_id. */
+  tenant_id: number | null;
+  /** @deprecated: use active.tenant_name. */
+  tenant_name: string | null;
 }
 
 /** GET /api/metrics */
@@ -148,6 +179,8 @@ export interface CallLogDetail extends CallLog {
   /** The organisation's receptionist name now (calls don't record it); null when it has none. */
   receptionist_name: string | null;
   transcripts: TranscriptEntry[];
+  /** True: transcripts is empty because this person may not read transcripts. */
+  transcripts_hidden?: boolean;
 }
 
 export interface CallLogPage {
@@ -276,6 +309,8 @@ export interface Tenant {
   /** Its admins and viewers see server status on their dashboard; only super admins change it. */
   show_server_status: boolean;
   created_at: string;
+  /** No active Owner: an operator needs to invite or promote one (operators' list). */
+  needs_owner?: boolean;
 }
 
 export interface TenantCreate {

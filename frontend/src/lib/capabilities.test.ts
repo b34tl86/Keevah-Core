@@ -1,0 +1,29 @@
+import { capsFor, ROLE_CAPS } from "@/test/caps";
+import { makeMe } from "@/test/render";
+import { can, canAny } from "./capabilities";
+
+describe("capabilities", () => {
+  it("lets operators do everything", () => expect(can(makeMe("super_admin"), "audit.view")).toBe(true));
+
+  it("reads the active organisation's capabilities", () => {
+    expect(can(makeMe("staff"), "calls.export")).toBe(false);
+    expect(can(makeMe("staff"), "calls.mark_returned")).toBe(true);
+    expect(canAny(makeMe("manager"), ["members.view", "settings.view"])).toBe(true);
+    expect(canAny(makeMe("manager"), ["members.view", "audit.view"])).toBe(false);
+  });
+
+  it("allows nothing without an active organisation", () => {
+    expect(can(makeMe("owner", { active: null }), "calls.view")).toBe(false);
+    expect(can(null, "calls.view")).toBe(false);
+  });
+});
+
+describe("makeMe", () => {
+  it("gives Staff the role's capabilities with export switched off", () => {
+    expect(makeMe("staff").active?.capabilities).toEqual(ROLE_CAPS.staff.filter((c) => c !== "calls.export"));
+    expect(makeMe("owner").active?.capabilities).toHaveLength(20);
+    expect(makeMe("manager").active?.capabilities).toEqual(capsFor("manager"));
+  });
+
+  it("treats the old viewer as Staff", () => expect(makeMe("viewer").active?.role).toBe("staff"));
+});

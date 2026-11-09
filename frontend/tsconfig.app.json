@@ -6,6 +6,7 @@
     "module": "esnext",
     "types": ["vite/client", "node", "vitest/globals", "@testing-library/jest-dom"],
     "allowArbitraryExtensions": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
 
     "moduleResolution": "bundler",
