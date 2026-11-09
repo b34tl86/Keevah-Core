@@ -24,6 +24,7 @@ from backend.schemas.common import (
     StaffName,
     Subdomain,
 )
+from backend.schemas.member import FirstOwner
 from backend.voice_catalog import VoiceName
 
 Prompt = Annotated[str, StringConstraints(min_length=1, max_length=20000)]
@@ -194,6 +195,10 @@ class TenantCreate(BaseModel):
     notification_email: EmailStr | None = None
     email_trigger: EmailTrigger = "all"
     email_include_transcript: bool = False
+
+    # The first Owner: invited (or, with a password, added at once). Without one the organisation starts with no
+    # Owner, and the Organisations list says it needs one.
+    owner: FirstOwner | None = None
 
     @field_validator("receptionist_name")
     @classmethod

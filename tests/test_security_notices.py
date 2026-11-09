@@ -42,9 +42,9 @@ def test_turning_two_step_off_sends_a_notice(admin_client, db, admin, mail_serve
 
 def test_an_admins_changes_are_told_to_the_person(admin_client, db, viewer, mail_server):
     enrol_two_step(db, viewer)
-    admin_client.post(f"/api/users/{viewer.id}/two-step/reset", headers=H)
-    admin_client.put(f"/api/users/{viewer.id}", json={"password": NEW_PASSWORD}, headers=H)
-    admin_client.put(f"/api/users/{viewer.id}", json={"email": "desk@test.com"}, headers=H)
+    admin_client.post(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/two-step/reset", headers=H)
+    admin_client.put(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/account", json={"password": NEW_PASSWORD}, headers=H)
+    admin_client.put(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/account", json={"email": "desk@test.com"}, headers=H)
     assert _subjects(mail_server, "viewer@test.com") == ["Your Keevah two-step sign-in was reset",
                                                          "Your Keevah password was reset",
                                                          "Your Keevah email address was changed"]

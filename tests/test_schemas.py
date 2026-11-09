@@ -3,10 +3,11 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from backend.models import Disposition, Speaker, UserRole
+from backend.models import Disposition, MemberRole, Speaker
 from backend.schemas.call_log import CallLogIngest
+from backend.schemas.member import MemberInvite
 from backend.schemas.tenant import TenantCreate, TenantOut, TenantUpdate
-from backend.schemas.user import UserCreate, UserUpdate
+from backend.schemas.user import AccountUpdate, OperatorCreate
 
 TENANT = {
     "name": "Acme Corp", "subdomain": "acme", "pbx_host": "192.168.1.10",
@@ -51,22 +52,25 @@ def test_tenant_update_tracks_only_sent_fields():
     assert u.model_fields_set == {"ai_persona_prompt"}
 
 
-USER = {"email": "New.User@Test.com", "password": "N3w!UserPassw0rd", "full_name": "New User", "role": "viewer"}
+USER = {"email": "New.User@Test.com", "full_name": "New User", "role": "staff"}
 
 
-def test_user_create_accepts_role_string_and_lowercases_email():
-    u = UserCreate.model_validate(USER)
-    assert u.role == UserRole.viewer
+def test_member_invite_accepts_role_string_and_lowercases_email():
+    u = MemberInvite.model_validate(USER)
+    assert u.role == MemberRole.staff
     assert u.email == "new.user@test.com"
-    assert u.tenant_id is None
+    assert u.invite is True and u.password is None
 
 
 def test_user_passwords_are_capped_here_and_checked_against_the_live_rules_in_the_router():
     # The rules (length, character mix) are a runtime setting; see tests/test_sign_in_rules.py.
-    assert UserCreate.model_validate({**USER, "password": "password123"}).password == "password123"
-    assert UserUpdate.model_validate({"full_name": "X"}).password is None
+    operator = {"email": "op@test.com", "full_name": "Op", "password": "password123"}
+    assert OperatorCreate.model_validate(operator).password == "password123"
+    assert AccountUpdate.model_validate({"full_name": "X"}).password is None
     with pytest.raises(ValidationError):
-        UserCreate.model_validate({**USER, "password": "x" * 257})
+        OperatorCreate.model_validate({**operator, "password": "x" * 257})
+    with pytest.raises(ValidationError):  # an invite and a password: one or the other
+        MemberInvite.model_validate({**USER, "password": "N3w!UserPassw0rd"})
 
 
 INGEST = {

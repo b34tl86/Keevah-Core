@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope, platform_operator
 from backend.middleware.rate_limit import limiter
-from backend.models import Tenant, User
+from backend.models import MemberRole, Tenant, User
 from backend.permissions import TENANT_FIELD_CAPS, Cap
+from backend.schemas.member import MemberInvite
 from backend.schemas.tenant import (
 
     AiNoticeOut,
@@ -42,7 +43,7 @@ from backend.services import (
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
-from backend.services.scope import ORG_NOT_FOUND, OrgScope
+from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
 
 PBX_TEST_LIMIT = "10/minute"
@@ -164,15 +165,26 @@ def create_tenant(
     body: TenantCreate, request: Request, background: BackgroundTasks,
     db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
-    tenant = Tenant(**body.model_dump(exclude={"ami_password"}), ami_password_enc=encrypt_value(body.ami_password),
+    """A new organisation, with its first Owner invited (or added) when `owner` is given: one transaction, so an
+    owner that can't be added leaves no organisation behind."""
+    tenant = Tenant(**body.model_dump(exclude={"ami_password", "owner"}),
+                    ami_password_enc=encrypt_value(body.ami_password),
                     id=org_erasure.next_tenant_id(db))  # never a removed organisation's id
     db.add(tenant)
     try:
-        db.commit()
+        db.flush()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Subdomain already in use") from None
     _audit(db, "tenant.created", user, tenant, request, details={"name": tenant.name, "subdomain": tenant.subdomain})
+    if body.owner is not None:
+        first = MemberInvite(email=body.owner.email, full_name=body.owner.full_name, role=MemberRole.owner,
+                             invite=body.owner.invite, password=body.owner.password)
+        try:
+            memberships.add_member(db, resolve_scope(db, user, tenant.id), background, first, request)  # commits
+        except HTTPException:
+            db.rollback()
+            raise
     db.commit()
     db.refresh(tenant)
     _record_notice(db, tenant, background)

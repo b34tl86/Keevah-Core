@@ -55,12 +55,12 @@ def test_every_signed_in_user_can_read_the_password_rules(viewer_client):
 
 def test_new_users_get_passwords_under_the_current_rules(super_admin_client, admin_client, tenant):
     user = {"email": "desk@acme.example.com", "password": "plainpassword", "full_name": "Front Desk",
-            "role": "viewer"}
-    refused = admin_client.post("/api/users", json=user, headers=H)
+            "role": "staff", "invite": False}
+    refused = admin_client.post(f"/api/tenants/{tenant.id}/members", json=user, headers=H)
     assert refused.status_code == 422
     assert refused.json()["detail"][0]["loc"] == ["body", "password"]  # shown under the password field
     super_admin_client.put("/api/system/security-policy", json=RELAXED, headers=H)
-    assert admin_client.post("/api/users", json=user, headers=H).status_code == 201
+    assert admin_client.post(f"/api/tenants/{tenant.id}/members", json=user, headers=H).status_code == 201
 
 
 def test_password_resets_and_changes_follow_the_rules(super_admin_client, app, admin, viewer):

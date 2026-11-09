@@ -135,18 +135,25 @@ def test_audit_events_cannot_be_edited_or_deleted(db, admin):
         db.commit()
 
 
-def test_user_administration_is_recorded(admin_client, db, viewer):
-    new = {"email": "new@test.com", "password": "N3w!UserPassw0rd", "full_name": "New User", "role": "viewer"}
-    created = admin_client.post("/api/users", json=new, headers=H).json()
-    admin_client.put(f"/api/users/{viewer.id}", json={"role": "admin", "full_name": "Vee"}, headers=H)
-    admin_client.put(f"/api/users/{viewer.id}", json={"password": "Br4nd!NewPassw0rd"}, headers=H)
-    admin_client.delete(f"/api/users/{created['id']}", headers=H)
+def test_user_administration_is_recorded(admin_client, db, viewer, tenant):
+    members = f"/api/tenants/{tenant.id}/members"
+    new = {"email": "new@test.com", "password": "N3w!UserPassw0rd", "full_name": "New User", "role": "staff",
+           "invite": False}
+    created = admin_client.post(members, json=new, headers=H).json()
+    admin_client.put(f"{members}/{viewer.id}", json={"role": "admin"}, headers=H)
+    admin_client.put(f"{members}/{viewer.id}/account", json={"full_name": "Vee"}, headers=H)
+    admin_client.put(f"{members}/{viewer.id}/account", json={"password": "Br4nd!NewPassw0rd"}, headers=H)
+    admin_client.delete(f"{members}/{created['user_id']}", headers=H)
 
     actions = [(e.action, e.target_id) for e in _events(db) if e.action.startswith("user.")]
-    assert actions == [("user.created", str(created["id"])), ("user.updated", str(viewer.id)),
-                       ("user.password_reset", str(viewer.id)), ("user.deactivated", str(created["id"]))]
-    updated = _events(db, "user.updated")[0]
-    assert updated.details["changes"] == {"role": ["viewer", "admin"], "full_name": ["Viewer", "Vee"]}
+    # Admins always have every switch on, so the role change also records the export switch going on.
+    assert actions == [("user.created", str(created["user_id"])), ("user.role_changed", str(viewer.id)),
+                       ("user.access_changed", str(viewer.id)),
+                       ("user.updated", str(viewer.id)), ("user.password_reset", str(viewer.id)),
+                       ("user.removed", str(created["user_id"]))]
+    assert _events(db, "user.role_changed")[0].details == {"email": viewer.email, "from": "staff", "to": "admin"}
+    assert _events(db, "user.updated")[0].details["changes"] == {"full_name": ["Viewer", "Vee"]}
+    assert {e.actor_role for e in _events(db) if e.action.startswith("user.")} == {"admin"}
     assert "Br4nd" not in repr([e.details for e in _events(db)])
 
 

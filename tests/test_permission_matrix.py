@@ -116,13 +116,21 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
     # --- people
-    Row("GET", "/api/users", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/users", outsider(ADMINS, HIDDEN)),
-    Row("GET", "/api/users/{user_id}", outsider(ADMINS, HIDDEN)),
-    Row("PUT", "/api/users/{user_id}", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
-    Row("DELETE", "/api/users/{user_id}", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/users/{user_id}/invite", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the member has already joined
-    Row("POST", "/api/users/{user_id}/two-step/reset", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/users", outsider(SUPER, DENY)),
+    Row("POST", "/api/users", outsider(SUPER, DENY)),
+    Row("GET", "/api/users/{user_id}", outsider(SUPER, DENY)),
+    Row("PUT", "/api/users/{user_id}", outsider(SUPER, DENY)),  # accounts across the platform: operators only
+    Row("DELETE", "/api/users/{user_id}", outsider(SUPER, DENY)),
+    Row("POST", "/api/users/{user_id}/two-step/reset", outsider(SUPER, DENY)),
+    # --- members of an organisation: members.view and members.manage (Owners, Admins and operators)
+    Row("GET", "/api/tenants/{tenant_id}/members", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/members", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
+    Row("GET", "/api/tenants/{tenant_id}/members/{user_id}", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/members/{user_id}", outsider(ADMINS, HIDDEN)),  # past the guard: 422
+    Row("DELETE", "/api/tenants/{tenant_id}/members/{user_id}", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/members/{user_id}/invite", outsider(ADMINS, HIDDEN)),  # 409: joined
+    Row("PUT", "/api/tenants/{tenant_id}/members/{user_id}/account", outsider(ADMINS, HIDDEN)),  # 422, no body
+    Row("POST", "/api/tenants/{tenant_id}/members/{user_id}/two-step/reset", outsider(ADMINS, HIDDEN)),
     # --- system
     Row("GET", "/api/system/status", outsider(SUPER, DENY)),
     Row("POST", "/api/system/checks/{target}", outsider(SUPER, DENY)),

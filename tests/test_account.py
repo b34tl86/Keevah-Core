@@ -56,7 +56,7 @@ def test_wrong_current_password_attempts_are_rate_limited(app, admin):
 
 
 def test_admins_cannot_change_their_own_password_through_user_management(admin_client, admin):
-    resp = admin_client.put(f"/api/users/{admin.id}", json={"password": NEW_PASSWORD}, headers=H)
+    resp = admin_client.put(f"/api/tenants/{admin.tenant_id}/members/{admin.id}/account", json={"password": NEW_PASSWORD}, headers=H)
     assert resp.status_code == 400
     assert "My account" in resp.json()["detail"]
 

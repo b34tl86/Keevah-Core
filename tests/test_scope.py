@@ -288,15 +288,16 @@ def ana_admin_elsewhere(db, app, tenant, bluebay):
     return authenticate(TestClient(app), ana)
 
 
-def test_admin_elsewhere_cannot_list_the_home_organisations_people(ana_admin_elsewhere, admin, bluebay):
-    resp = ana_admin_elsewhere.get(f"/api/users?tenant_id={bluebay.id}")
-    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)
+def test_admin_elsewhere_cannot_list_the_home_organisations_people(ana_admin_elsewhere, admin, tenant):
+    """Admin of Bluebay, Staff at home: the home organisation's people are members.view there, which Staff lack."""
+    assert ana_admin_elsewhere.get(f"/api/tenants/{tenant.id}/members").status_code == 403
+    assert "admin@test.com" not in ana_admin_elsewhere.get("/api/users").text  # operators only: 403
 
 
 def test_admin_elsewhere_cannot_rename_the_home_organisations_admin(ana_admin_elsewhere, db, admin, bluebay):
-    resp = ana_admin_elsewhere.put(f"/api/users/{admin.id}?tenant_id={bluebay.id}", json={"full_name": "Renamed"},
-                                   headers={"X-CSRF-Token": "test-csrf-token"})
-    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)
+    resp = ana_admin_elsewhere.put(f"/api/tenants/{bluebay.id}/members/{admin.id}/account",
+                                   json={"full_name": "Renamed"}, headers={"X-CSRF-Token": "test-csrf-token"})
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Member not found")
     db.expire_all()
     assert admin.full_name == "Admin"
 
@@ -311,9 +312,11 @@ def test_switched_off_at_home_reads_nothing_of_home_through_another_organisation
     assert (home.status_code, home.json()["detail"]) == (404, ORG_NOT_FOUND)
 
 
-def test_a_member_account_with_no_organisation_of_its_own_is_refused(db, app, tenant, super_admin):
+def test_a_member_account_with_no_organisation_of_its_own_still_works(db, app, tenant, super_admin):
+    """New accounts carry no organisation of their own: access comes from memberships alone."""
     ana = make_member(db, tenant, "ana@test.com", MemberRole.admin)
-    ana.tenant_id = None  # a membership, but no organisation on the account for the old routes to serve
+    ana.tenant_id = None
     db.commit()
-    resp = authenticate(TestClient(app), ana).get("/api/users")
-    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)  # never the operators (tenant_id IS NULL)
+    client = authenticate(TestClient(app), ana)
+    assert client.get("/api/users").status_code == 403  # never the operators' list
+    assert [m["email"] for m in client.get(f"/api/tenants/{tenant.id}/members").json()] == ["ana@test.com"]
