@@ -1,9 +1,9 @@
 import { createBrowserRouter, type RouteObject } from "react-router";
-import { PublicOnly, RequireAuth, RequireRole } from "@/auth/guards";
+import { PublicOnly, RequireAuth, RequireCap, RequireRole } from "@/auth/guards";
 import { AppShell } from "@/components/layout/AppShell";
 import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
 import { NotFoundPage } from "@/features/errors/ErrorPages";
-import { ADMIN_ROLES, SUPER_ADMIN_ONLY } from "@/lib/roles";
+import { SETTINGS_CAPS } from "@/components/layout/nav";
 
 /** The organisation settings pages under /settings/, as in features/settings/pages.ts (a test keeps them in step). */
 export const SETTINGS_PAGE_SLUGS = [
@@ -39,7 +39,7 @@ export const routes: RouteObject[] = [
   // Public: an emailed invite's link (its token after "#") lands here, signed in or not.
   {
     path: "/set-password",
-    lazy: async () => ({ Component: (await import("@/features/login/SetPasswordPage")).SetPasswordPage }),
+    lazy: async () => ({ Component: (await import("@/features/login/AcceptInvitePage")).AcceptInvitePage }),
   },
   {
     element: (
@@ -51,6 +51,9 @@ export const routes: RouteObject[] = [
       // The operator's board of every organisation; everyone else lands on their own organisation.
       { index: true, lazy: async () => ({ Component: (await import("@/features/home/HomePage")).HomePage }) },
       {
+        element: <RequireCap cap="calls.view" />,
+        children: [
+      {
         path: "call-logs",
         lazy: async () => ({ Component: (await import("@/features/call-logs/CallLogsPage")).CallLogsPage }),
         children: [
@@ -60,18 +63,26 @@ export const routes: RouteObject[] = [
           },
         ],
       },
+        ],
+      },
       { path: "account", lazy: async () => ({ Component: (await import("@/features/account/AccountPage")).AccountPage }) },
       {
-        element: <RequireRole roles={ADMIN_ROLES} />,
+        element: <RequireCap cap="audit.view" />,
         children: [
           { path: "audit", lazy: async () => ({ Component: (await import("@/features/audit/AuditLogPage")).AuditLogPage }) },
+        ],
+      },
+      {
+        // Settings opens for anyone who can use one of its pages; each page checks its own capability.
+        element: <RequireCap cap={SETTINGS_CAPS} />,
+        children: [
           // One place for every setting: the organisation's, the platform's (super admins) and your own.
           {
             path: "settings",
             lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsLayout }),
             children: [
               { index: true, lazy: async () => ({ Component: (await import("@/features/settings/SettingsLayout")).SettingsHome }) },
-              { path: "setup", lazy: async () => ({ Component: (await import("@/features/setup/SetupPage")).SetupPage }) },
+              { element: <RequireCap cap="setup.run" />, children: [{ path: "setup", lazy: async () => ({ Component: (await import("@/features/setup/SetupPage")).SetupPage }) }] },
               // The old single page: its links go to the page that has that setting now.
               {
                 path: "reception",
@@ -79,7 +90,9 @@ export const routes: RouteObject[] = [
               },
               // The organisation's settings, a page per job (features/settings/pages.ts). Listed here so the router
               // doesn't load the settings form up front.
-              ...SETTINGS_PAGE_SLUGS.map((slug) => ({
+              {
+                element: <RequireCap cap="settings.view" />,
+                children: SETTINGS_PAGE_SLUGS.map((slug) => ({
                 path: slug,
                 lazy: async () => {
                   const [{ SettingsPage }, { FORM_PAGES }] = await Promise.all([
@@ -89,24 +102,22 @@ export const routes: RouteObject[] = [
                   const page = Object.values(FORM_PAGES).find((p) => p.path === `/settings/${slug}`)!;
                   return { Component: () => <SettingsPage page={page} /> };
                 },
-              })),
-              {
-                path: "knowledge",
-                lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }),
+                })),
               },
+              { element: <RequireCap cap="knowledge.view" />, children: [{ path: "knowledge", lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }) }] },
+              { element: <RequireCap cap="dial_out.manage" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
+              { element: <RequireCap cap="members.view" />, children: [{ path: "members", lazy: async () => ({ Component: (await import("@/features/members/MembersPage")).MembersPage }) }] },
+              // The old Users page: an organisation's people are its Members now.
+              { path: "users", element: <LegacyRedirect to="/settings/members" /> },
+              { element: <RequireCap cap="usage.view" />, children: [{ path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) }] },
               {
-                path: "contacts",
-                lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }),
-              },
-              { path: "users", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
-              { path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) },
-              {
-                element: <RequireRole roles={SUPER_ADMIN_ONLY} />,
+                element: <RequireRole />,
                 children: [
                   {
                     path: "organisations",
                     lazy: async () => ({ Component: (await import("@/features/tenants/TenantsPage")).TenantsPage }),
                   },
+                  { path: "accounts", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
                   {
                     path: "email",
                     lazy: async () => ({ Component: (await import("@/features/platform/EmailServerPage")).EmailServerPage }),
@@ -131,11 +142,11 @@ export const routes: RouteObject[] = [
               },
             ],
           },
-          { path: "users", element: <LegacyRedirect to="/settings/users" /> },
+          { path: "users", element: <LegacyRedirect to="/settings/members" /> },
         ],
       },
       {
-        element: <RequireRole roles={SUPER_ADMIN_ONLY} />,
+        element: <RequireRole />,
         children: [
           {
             path: "organisations/:tenantId",

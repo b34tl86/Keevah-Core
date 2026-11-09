@@ -50,7 +50,7 @@ export function MessagesToReturn({ scope, zone, canMark }: {
   const refocus = useRef<{ id: number; index: number } | null>(null);
 
   const mark = useMutation({
-    mutationFn: (message: Message) => markReturned(message.id, true),
+    mutationFn: (message: Message) => markReturned(message.id, true, message.tenant_id),
     onSuccess: async (_, message) => {
       refocus.current = { id: message.id, index: messages.data?.items.findIndex((m) => m.id === message.id) ?? 0 };
       setAnnouncement(`Message from ${who(message)} marked as returned.`);

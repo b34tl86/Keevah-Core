@@ -47,7 +47,7 @@ async def transfer_to_fallback(
 ):
     """Send this call in progress to the organisation's fallback extension. {"result": "put_through"} once someone
     answered and the caller is with them; {"result": "no_answer"} when nobody did (Keeva carries on)."""
-    live = next((c for c in registry.active(scope.tenant_id) if c["call_uuid"] == call_uuid), None)
+    live = next((c for c in registry.active(scope.tenant_id, scope.departments) if c["call_uuid"] == call_uuid), None)
     if live is None:  # ended, or another organisation's: the same answer
         raise HTTPException(status.HTTP_404_NOT_FOUND, CALL_ENDED)
     tenant = db.get(Tenant, live["tenant_id"])

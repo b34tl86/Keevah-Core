@@ -17,6 +17,8 @@ class AuditEvent(Base):
     outcome: Mapped[str] = mapped_column(String(16), default="success")  # success | failure | denied
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     actor_email: Mapped[str | None] = mapped_column(String(254))  # kept even if the user is renamed or removed
+    # The actor's role at the time: owner | admin | manager | staff | super_admin. None for the system and old lines.
+    actor_role: Mapped[str | None] = mapped_column(String(20))
     # No foreign key: the trail must outlive the organisation it describes.
     tenant_id: Mapped[int | None] = mapped_column(index=True)
     subject: Mapped[str | None] = mapped_column(String(254))  # the account an attempt was about, e.g. a sign-in email

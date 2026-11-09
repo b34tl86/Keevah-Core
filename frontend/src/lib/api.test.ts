@@ -2,7 +2,8 @@ import { http, HttpResponse, delay } from "msw";
 import { server, testFile, uploadedFileName } from "@/test/msw";
 import { api, request, toQueryString } from "./api";
 import { ApiError, NetworkError, TimeoutError, parseFieldErrors } from "./errors";
-import { onSessionExpired, sessionFlag } from "./session";
+import { setActiveOrgId } from "@/auth/active-org";
+import { onScopeChanged, onSessionExpired, sessionFlag } from "./session";
 
 beforeEach(() => {
   document.cookie = "csrf_token=tok-1; path=/";
@@ -211,5 +212,48 @@ describe("parseFieldErrors", () => {
         { loc: ["body", "email"], msg: "second" },
       ]),
     ).toEqual({ email: "bad email" });
+  });
+});
+
+describe("the active organisation", () => {
+  const seen: Array<string | null> = [];
+  beforeEach(() => {
+    seen.length = 0;
+    const record = ({ request }: { request: Request }) => {
+      seen.push(new URL(request.url).searchParams.get("tenant_id"));
+      return HttpResponse.json({});
+    };
+    server.use(http.get("/api/metrics", record), http.put("/auth/profile", record), http.get("/api/usage", record));
+  });
+
+  it("adds the active organisation to /api and /auth requests", async () => {
+    setActiveOrgId(7);
+    await api.get("/api/metrics");
+    await api.put("/auth/profile", {});
+    expect(seen).toEqual(["7", "7"]);
+  });
+
+  it("leaves a request that names its organisation alone", async () => {
+    setActiveOrgId(7);
+    await api.get("/api/usage", { tenant_id: 3 });
+    expect(seen).toEqual(["3"]);
+  });
+
+  it("adds nothing when no organisation is stored", async () => {
+    await api.get("/api/metrics");
+    expect(seen).toEqual([null]);
+  });
+
+  it("signals a scope change on 403 and on 404 Organisation not found", async () => {
+    let signals = 0;
+    const stop = onScopeChanged(() => (signals += 1));
+    server.use(
+      http.get("/api/a", () => HttpResponse.json({ detail: "Insufficient permissions" }, { status: 403 })),
+      http.get("/api/b", () => HttpResponse.json({ detail: "Organisation not found" }, { status: 404 })),
+      http.get("/api/c", () => HttpResponse.json({ detail: "Call log not found" }, { status: 404 })),
+    );
+    await Promise.allSettled([api.get("/api/a"), api.get("/api/b"), api.get("/api/c")]);
+    stop();
+    expect(signals).toBe(2);
   });
 });

@@ -1,19 +1,26 @@
 import re
 from dataclasses import dataclass
 from datetime import date
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, case, func, or_, select
+from sqlalchemy import ColumnElement, Select, case, exists, false, func, literal_column, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from backend.models import CallLog, Disposition, Tenant, Transcript, User, UserRole
+from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
 from backend.services import call_tally, local_time, test_calls
 from backend.services.knowledge import questions as knowledge_questions
 
+if TYPE_CHECKING:
+    from backend.services.scope import OrgScope
+
+CALL_NOT_FOUND = "Call log not found"
+
 
 @dataclass
 class CallLogFilters:
+    """What the person asked for. Which organisation, and which of its departments, is the scope's business."""
     q: str | None = None
     caller_id: str | None = None
     caller_name: str | None = None
@@ -22,8 +29,23 @@ class CallLogFilters:
     disposition: Disposition | None = None
     date_from: date | None = None
     date_to: date | None = None
-    tenant_id: int | None = None  # honoured for super-admins only
     flagged: bool | None = None  # only calls where the caller asked for the instructions (issue #7)
+
+
+def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
+    """Calls offered to any of these departments: one named in transfer_attempts (calls since v1.0), or put
+    through to one's extension (older calls, through the organisation's current extensions). A name the
+    organisation no longer has still matches the calls recorded under it; an empty set matches nothing."""
+    if not departments:
+        return false()
+    names = sorted(departments)
+    attempt = func.json_each(CallLog.transfer_attempts).table_valued("value").alias("attempt")
+    offered = exists(select(literal_column("1")).select_from(attempt)
+                     .where(func.json_extract(attempt.c.value, "$.department").in_(names)))
+    extensions = sorted({ext for name, ext in (tenant.department_extensions or {}).items() if name in departments and ext})
+    if not extensions:
+        return offered
+    return or_(offered, CallLog.transferred_to_extension.in_(extensions))
 
 
 def _contains(value: str) -> str:
@@ -46,12 +68,19 @@ def _caller_id_match(value: str):
     return raw
 
 
-def scoped_query(user: User, filters: CallLogFilters) -> Select:
-    query = select(CallLog)
-    if user.role != UserRole.super_admin:
-        query = query.where(CallLog.tenant_id == user.tenant_id)
-    elif filters.tenant_id is not None:
-        query = query.where(CallLog.tenant_id == filters.tenant_id)
+def in_scope(scope: "OrgScope") -> list[ColumnElement[bool]]:
+    """The calls a scope may see: its organisation's (every organisation's for an operator naming none), and
+    for a department-limited person only their departments' calls."""
+    where: list[ColumnElement[bool]] = []
+    if scope.tenant is not None:
+        where.append(CallLog.tenant_id == scope.tenant.id)
+        if scope.departments is not None:
+            where.append(department_clause(scope.tenant, scope.departments))
+    return where
+
+
+def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
+    query = select(CallLog).where(*in_scope(scope))
 
     if filters.caller_id:
         query = query.where(_caller_id_match(filters.caller_id))
@@ -75,7 +104,7 @@ def scoped_query(user: User, filters: CallLogFilters) -> Select:
         query = query.where(CallLog.disposition == filters.disposition)
     if filters.flagged:
         query = query.where(CallLog.flagged.is_(True))
-    start, end = local_time.day_bounds(filters.date_from, filters.date_to, local_time.user_zone(user))
+    start, end = local_time.day_bounds(filters.date_from, filters.date_to, scope.zone)
     if start:
         query = query.where(CallLog.started_at >= start)
     if end:
@@ -84,9 +113,9 @@ def scoped_query(user: User, filters: CallLogFilters) -> Select:
 
 
 def list_call_logs(
-    db: Session, user: User, filters: CallLogFilters, page: int, page_size: int
+    db: Session, scope: "OrgScope", filters: CallLogFilters, page: int, page_size: int
 ) -> tuple[list[CallLog], int]:
-    query = scoped_query(user, filters)
+    query = scoped_query(scope, filters)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     items = db.scalars(
         query.order_by(CallLog.started_at.desc(), CallLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
@@ -94,9 +123,9 @@ def list_call_logs(
     return list(items), total
 
 
-def compute_metrics(db: Session, user: User, active_calls: int, tenant_id: int | None = None) -> dict:
-    today = local_time.today(local_time.user_zone(user))
-    todays = scoped_query(user, CallLogFilters(date_from=today, tenant_id=tenant_id)).where(
+def compute_metrics(db: Session, scope: "OrgScope", active_calls: int) -> dict:
+    today = local_time.today(scope.zone)
+    todays = scoped_query(scope, CallLogFilters(date_from=today)).where(
         CallLog.is_test.is_(False)).subquery()
     total, avg_duration, transferred = db.execute(select(
         func.count(),
@@ -111,10 +140,13 @@ def compute_metrics(db: Session, user: User, active_calls: int, tenant_id: int |
     }
 
 
-def get_call_log(db: Session, user: User, call_id: int) -> CallLog:
-    log = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_id))
-    if log is None or (user.role != UserRole.super_admin and log.tenant_id != user.tenant_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call log not found")
+def get_call_log(db: Session, scope: "OrgScope", call_id: int, detail: str = CALL_NOT_FOUND) -> CallLog:
+    """One call the scope may see. Another organisation's call, or another department's, answers 404 exactly like
+    a missing one, so a call's existence never leaks."""
+    log = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts))
+                    .where(CallLog.id == call_id, *in_scope(scope)))
+    if log is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail)
     return log
 
 

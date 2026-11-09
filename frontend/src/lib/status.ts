@@ -1,5 +1,5 @@
 // Labels and badge tones for every status-like value, in one place.
-import type { Disposition, LiveStatus, Role } from "@/types/api";
+import type { Disposition, LiveStatus, MemberRole, Role } from "@/types/api";
 
 export type Tone = "success" | "info" | "warning" | "danger" | "violet" | "indigo" | "neutral";
 
@@ -27,6 +27,23 @@ export const ROLES: Record<Role, { label: string; tone: Tone; description: strin
   admin: { label: "Admin", tone: "indigo", description: "Manage users and reception settings" },
   viewer: { label: "Viewer", tone: "neutral", description: "Read-only call logs" },
 };
+
+/** The roles people have in an organisation, and operators. Any other role name (a custom role) shows as itself. */
+export const MEMBER_ROLES: Record<MemberRole | "operator", { label: string; tone: Tone; description: string }> = {
+  owner: { label: "Owner", tone: "violet", description: "Everything, including other owners" },
+  admin: { label: "Admin", tone: "indigo", description: "Everything except managing owners" },
+  manager: { label: "Manager", tone: "info", description: "Calls, departments, opening hours and knowledge" },
+  staff: { label: "Staff", tone: "neutral", description: "Calls and messages" },
+  operator: { label: "Operator", tone: "violet", description: "Runs Keevah for every organisation" },
+};
+
+/** "front_desk" -> "Front desk": a role name we have no label for. */
+export function roleLabel(role: string): string {
+  const known = (MEMBER_ROLES as Record<string, { label: string }>)[role] ?? (ROLES as Record<string, { label: string }>)[role];
+  if (known) return known.label;
+  const words = role.replaceAll("_", " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 export const LIVE_STATUSES: Record<LiveStatus, { label: string; tone: Tone }> = {
   answered: { label: "Greeting caller", tone: "indigo" },

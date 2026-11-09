@@ -1,7 +1,8 @@
 // fetch() wrapper used by every request: JSON in and out (or a multipart upload), CSRF header on writes, a
 // timeout, typed errors, and one transparent refresh-and-retry when the access token has expired.
 import { ApiError, NetworkError, TimeoutError, apiErrorFrom } from "./errors";
-import { csrfHeader, refreshSession, sessionExpired } from "./session";
+import { getActiveOrgId } from "@/auth/active-org";
+import { csrfHeader, refreshSession, scopeChanged, sessionExpired } from "./session";
 
 export type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;
@@ -17,6 +18,8 @@ export interface RequestOptions {
   responseType?: "json" | "bytes";
 }
 
+/** The API's 404 for an organisation the person can't use (backend/services/scope.py ORG_NOT_FOUND). */
+const ORG_NOT_FOUND = "Organisation not found";
 const DEFAULT_TIMEOUT_MS = 15_000;
 // A 20 MB document on a slow office line takes longer than a JSON request.
 const UPLOAD_TIMEOUT_MS = 120_000;
@@ -57,6 +60,15 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): { signal: Abo
   return { signal: controller.signal, timedOut: () => timedOut };
 }
 
+/** Every /api and /auth request names the organisation this tab is using, unless it names one itself. */
+function withOrganisation(path: string, query: Query | undefined): Query | undefined {
+  if (!path.startsWith("/api/") && !path.startsWith("/auth/")) return query;
+  const named = query?.tenant_id;
+  if ((named !== undefined && named !== null && named !== "") || /[?&]tenant_id=/.test(path)) return query;
+  const id = getActiveOrgId();
+  return id === null ? query : { ...query, tenant_id: id };
+}
+
 async function send(path: string, opts: RequestOptions): Promise<Response> {
   const method = opts.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -75,7 +87,7 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
 
   const { signal, timedOut } = withTimeout(opts.signal, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
-    return await fetch(path + toQueryString(opts.query), { method, headers, body, signal, credentials: "same-origin" });
+    return await fetch(path + toQueryString(withOrganisation(path, opts.query)), { method, headers, body, signal, credentials: "same-origin" });
   } catch (err) {
     if (timedOut()) throw new TimeoutError();
     if (opts.signal?.aborted) throw err; // caller cancelled (e.g. React Query): let it propagate as-is
@@ -92,7 +104,12 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
       throw await apiErrorFrom(resp);
     }
   }
-  if (!resp.ok) throw await apiErrorFrom(resp);
+  if (!resp.ok) {
+    const error = await apiErrorFrom(resp);
+    // Only the organisation's own routes: /auth answers 403 for a wrong code or a sign-in rule.
+    if (path.startsWith("/api/") && (resp.status === 403 || (resp.status === 404 && error.message === ORG_NOT_FOUND))) scopeChanged();
+    throw error;
+  }
   if (resp.status === 204) return undefined as T;
   if (opts.responseType === "bytes") return (await resp.arrayBuffer()) as T;
   const text = await resp.text();

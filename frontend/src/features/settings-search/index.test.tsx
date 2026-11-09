@@ -13,7 +13,6 @@ import { SetupPage } from "@/features/setup/SetupPage";
 import { PlatformUsagePage } from "@/features/usage/PlatformUsagePage";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderPage } from "@/test/render";
-import type { Role } from "@/types/api";
 import { SETTINGS } from "./index";
 import { searchSettings } from "./search";
 
@@ -141,7 +140,7 @@ describe("the list of settings", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
       "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
-      "/settings/users", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
+      "/settings/members", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
       "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
@@ -165,7 +164,7 @@ describe("the list of settings", () => {
 });
 
 describe("the words people use", () => {
-  const first = (query: string, role: Role) => searchSettings(SETTINGS, query, role)[0];
+  const first = (query: string, role: "admin" | "super_admin") => searchSettings(SETTINGS, query, makeMe(role))[0];
 
   it.each([
     ["voice", "admin", "Voice and greeting"],
@@ -195,12 +194,12 @@ describe("the words people use", () => {
   it.each(["subdomain", "trunk", "SIP", "SMTP", "AI models", "danger", "organisation name"])(
     "an admin gets nothing for %s",
     (query) => {
-      expect(searchSettings(SETTINGS, query, "admin")).toEqual([]);
+      expect(searchSettings(SETTINGS, query, makeMe("admin"))).toEqual([]);
     },
   );
 
   it.each(["a", "s", "p", "e", "two"])("a viewer typing %s gets only My account", (query) => {
-    const results = searchSettings(SETTINGS, query, "viewer");
+    const results = searchSettings(SETTINGS, query, makeMe("viewer"));
     expect(results.length).toBeGreaterThan(0);
     expect(results.every((s) => s.path === "/account")).toBe(true);
   });

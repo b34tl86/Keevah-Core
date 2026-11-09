@@ -1,4 +1,5 @@
-import { makeTenant } from "@/test/render";
+import { withCaps } from "@/test/caps";
+import { makeMe, makeTenant } from "@/test/render";
 import {
   buildPayload,
   clearDepartment,
@@ -22,6 +23,7 @@ import {
   resolveServerErrors,
   suggestedWiring,
   valuesFrom,
+  visibleSections,
   wiringClashField,
   type SettingsValues,
 } from "./settings-form";
@@ -78,7 +80,42 @@ describe("valuesFrom", () => {
   });
 });
 
+describe("visibleSections", () => {
+  it("gives a Manager only Departments, the fallback, the staff directory and Opening hours", () =>
+    expect(visibleSections(makeMe("manager")).map((s) => s.id)).toEqual(["hours", "departments", "fallback", "staff"]));
+
+  it("gives Staff nothing and an Owner every card", () => {
+    expect(visibleSections(makeMe("staff"))).toEqual([]);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(12);
+  });
+});
+
+const ADMIN = makeMe("admin");
+const OPERATOR = makeMe("super_admin");
+
 describe("buildPayload", () => {
+  it("sends only what the person can edit", () => {
+    expect(Object.keys(buildPayload(values(), makeMe("manager"), makeTenant())).sort()).toEqual([
+      "ai_fallback_extension",
+      "allow_live_transfer",
+      "department_extensions",
+      "department_options",
+      "opening_hours",
+      "staff_directory",
+    ]);
+  });
+
+  it("sends the notice only with settings.ai_notice", () => {
+    const changed = values({ ai_notice_template: "Hello from {organisation}." });
+    expect(buildPayload(changed, makeMe("owner"), makeTenant()).ai_notice_template).toBe("Hello from {organisation}.");
+    expect("ai_notice_template" in buildPayload(changed, makeMe("manager"), makeTenant())).toBe(false);
+  });
+
+  it("sends neither departments nor hours for a manager who sees only some departments", () => {
+    const me = withCaps(makeMe("manager"), { remove: ["settings.departments", "settings.hours"] });
+    expect(buildPayload(values(), me, makeTenant())).toEqual({});
+  });
+
   it("sends only PBX/AI fields for an admin and drops blank department rows", () => {
     const body = buildPayload(
       values({
@@ -86,7 +123,7 @@ describe("buildPayload", () => {
         pbx_port: "7777",
         departments: [dept("Sales Team", " 1003 "), dept(" ", "")],
       }),
-      false,
+      ADMIN,
       makeTenant(),
     );
     expect(body).toEqual({
@@ -127,7 +164,7 @@ describe("buildPayload", () => {
           dept("", "", { transfer: "cold" }),
         ],
       }),
-      false,
+      ADMIN,
       makeTenant(),
     );
     expect(body.department_extensions).toEqual({ sales_team: "1003", billing: "1001", support: "1002" });
@@ -138,8 +175,8 @@ describe("buildPayload", () => {
   });
 
   it("adds the password only when one was typed, and the org fields only for super admins", () => {
-    expect(buildPayload(values({ ami_password: "pw" }), false, makeTenant())).toMatchObject({ ami_password: "pw" });
-    expect(buildPayload(values({ is_active: false }), true, makeTenant())).toMatchObject({
+    expect(buildPayload(values({ ami_password: "pw" }), ADMIN, makeTenant())).toMatchObject({ ami_password: "pw" });
+    expect(buildPayload(values({ is_active: false }), OPERATOR, makeTenant())).toMatchObject({
       name: "Acme Corp",
       subdomain: "acme",
       is_active: false,
@@ -148,43 +185,43 @@ describe("buildPayload", () => {
 
   it("sends the notice wording only when it changed, with empty as the standard wording", () => {
     const saved = makeTenant({ ai_notice_template: "Acme's AI line. Calls are recorded." });
-    const from = (template: string) => buildPayload({ ...valuesFrom(saved), ai_notice_template: template }, false, saved);
+    const from = (template: string) => buildPayload({ ...valuesFrom(saved), ai_notice_template: template }, ADMIN, saved);
     // A wording that no longer fits (say, after a rename) must not block saving everything else.
     expect(from("Acme's AI line. Calls are recorded.")).not.toHaveProperty("ai_notice_template");
     expect(from("  Acme's AI line. Calls are recorded. ")).not.toHaveProperty("ai_notice_template");
     expect(from("  ")).toMatchObject({ ai_notice_template: null });
     expect(from(" New AI words, recorded. ")).toMatchObject({ ai_notice_template: "New AI words, recorded." });
-    expect(buildPayload(values({ ai_notice_template: "" }), false, makeTenant())).not.toHaveProperty("ai_notice_template");
+    expect(buildPayload(values({ ai_notice_template: "" }), ADMIN, makeTenant())).not.toHaveProperty("ai_notice_template");
   });
 
   it("sends the wiring for super admins only, with blank as none", () => {
     const changed = values({ asterisk_trunk: " globex-pbx ", asterisk_context: "" });
-    expect(buildPayload(changed, true, makeTenant())).toMatchObject({ asterisk_trunk: "globex-pbx", asterisk_context: null });
-    expect(buildPayload(changed, false, makeTenant())).not.toHaveProperty("asterisk_trunk");
-    expect(buildPayload(changed, false, makeTenant())).not.toHaveProperty("asterisk_context");
+    expect(buildPayload(changed, OPERATOR, makeTenant())).toMatchObject({ asterisk_trunk: "globex-pbx", asterisk_context: null });
+    expect(buildPayload(changed, ADMIN, makeTenant())).not.toHaveProperty("asterisk_trunk");
+    expect(buildPayload(changed, ADMIN, makeTenant())).not.toHaveProperty("asterisk_context");
   });
 
   it("sends a wiring name only when it changed, so a save for another reason never touches it", () => {
-    const wired = buildPayload(values({ asterisk_trunk: " acme-pbx " }), true, makeTenant());
+    const wired = buildPayload(values({ asterisk_trunk: " acme-pbx " }), OPERATOR, makeTenant());
     expect(wired).not.toHaveProperty("asterisk_trunk");
     expect(wired).not.toHaveProperty("asterisk_context");
 
     const unwired = makeTenant({ asterisk_trunk: null, asterisk_context: null });
-    const blank = buildPayload({ ...valuesFrom(unwired), receptionist_name: "Sarah" }, true, unwired);
+    const blank = buildPayload({ ...valuesFrom(unwired), receptionist_name: "Sarah" }, OPERATOR, unwired);
     expect(blank).not.toHaveProperty("asterisk_trunk");
     expect(blank).not.toHaveProperty("asterisk_context");
   });
 
   it("sends the AI's SIP login for super admins only: the extension when it changed, a password only when typed", () => {
     const saved = makeTenant({ sip_extension: "8000", has_sip_password: true });
-    expect(buildPayload(valuesFrom(saved), true, saved)).not.toHaveProperty("sip_extension");
-    expect(buildPayload(valuesFrom(saved), true, saved)).not.toHaveProperty("sip_password");
+    expect(buildPayload(valuesFrom(saved), OPERATOR, saved)).not.toHaveProperty("sip_extension");
+    expect(buildPayload(valuesFrom(saved), OPERATOR, saved)).not.toHaveProperty("sip_password");
 
     const changed = { ...valuesFrom(saved), sip_extension: " 8100 ", sip_password: "Ext-pa$$" };
-    expect(buildPayload(changed, true, saved)).toMatchObject({ sip_extension: "8100", sip_password: "Ext-pa$$" });
-    expect(buildPayload({ ...changed, sip_extension: "" }, true, saved)).toMatchObject({ sip_extension: null });
-    expect(buildPayload(changed, false, saved)).not.toHaveProperty("sip_extension");
-    expect(buildPayload(changed, false, saved)).not.toHaveProperty("sip_password");
+    expect(buildPayload(changed, OPERATOR, saved)).toMatchObject({ sip_extension: "8100", sip_password: "Ext-pa$$" });
+    expect(buildPayload({ ...changed, sip_extension: "" }, OPERATOR, saved)).toMatchObject({ sip_extension: null });
+    expect(buildPayload(changed, ADMIN, saved)).not.toHaveProperty("sip_extension");
+    expect(buildPayload(changed, ADMIN, saved)).not.toHaveProperty("sip_password");
   });
 
   it("refuses a SIP password Asterisk couldn't hold", () => {
@@ -413,7 +450,7 @@ describe("staff", () => {
       { name: "John Smith", extension: "2001", department: "" },
       { name: "Ann Lee", extension: "2002", department: "billing" },
     ]);
-    expect(buildPayload(form, false, tenant).staff_directory).toEqual(tenant.staff_directory);
+    expect(buildPayload(form, ADMIN, tenant).staff_directory).toEqual(tenant.staff_directory);
   });
 
   it("tolerates a tenant with no list", () => {
@@ -424,7 +461,7 @@ describe("staff", () => {
   it("drops blank rows and tidies names when saving", () => {
     const form = staff(staffRow("  John   Smith ", " 2001 ", ""), staffRow(), staffRow("", "  ", ""));
     expect(isBlankStaffRow(staffRow("  ", " ", "billing"))).toBe(true);
-    expect(buildPayload(form, false, makeTenant()).staff_directory).toEqual([
+    expect(buildPayload(form, ADMIN, makeTenant()).staff_directory).toEqual([
       { name: "John Smith", extension: "2001", department: null },
     ]);
     expect(staffList(form.staff)).toHaveLength(1);

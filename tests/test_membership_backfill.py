@@ -390,8 +390,8 @@ def test_a_migrated_invitee_who_accepts_no_longer_needs_a_password(db, old_invit
 def test_a_migrated_invitee_given_a_password_by_an_operator_no_longer_needs_one(db, invited_admin,
                                                                                  super_admin_client):
     backfill(db)
-    resp = super_admin_client.put(f"/api/users/{invited_admin.id}", json={"password": "Br4nd!NewPassw0rd"},
-                                  headers={"X-CSRF-Token": "test-csrf-token"})
+    resp = super_admin_client.put(f"/api/tenants/{invited_admin.tenant_id}/members/{invited_admin.id}/account",
+                                  json={"password": "Br4nd!NewPassw0rd"}, headers={"X-CSRF-Token": "test-csrf-token"})
     assert resp.status_code == 200
     assert _needs_password(db, invited_admin) is False
 

@@ -4,7 +4,8 @@ import type { Path } from "react-hook-form";
 import { z } from "zod";
 import type { FieldErrors } from "@/lib/errors";
 import { possessive } from "@/lib/wording";
-import type { DepartmentOptions, StaffMember, Tenant, TenantUpdate } from "@/types/api";
+import { can, type Capability } from "@/lib/capabilities";
+import type { DepartmentOptions, Me, StaffMember, Tenant, TenantUpdate } from "@/types/api";
 
 export const PROMPT_MAX = 20_000;
 export const MAX_DEPARTMENTS = 50;
@@ -22,22 +23,37 @@ const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const EXTENSION_RE = /^[0-9]{1,15}$/;
 const DEPARTMENT_RE = /^[a-z][a-z0-9_]{0,49}$/;
 
-/** In-page sections, in page order: the cards' ids and the section nav. */
-/** Every card of the organisation's settings, and the page it is on (pages.ts). */
+/**
+ * Every card of the organisation's settings, the page it is on (pages.ts), and the capability that changes it, as
+ * backend/permissions.py TENANT_FIELD_CAPS maps its fields. The organisation card is read-only except for operators;
+ * it shows with the phone system.
+ */
 export const SECTIONS = [
-  { id: "receptionist", label: "Voice and greeting", page: "receptionist" },
-  { id: "notice", label: "AI notice", page: "ai-notice" },
-  { id: "hours", label: "Opening hours", page: "hours" },
-  { id: "call-handling", label: "Call timing", page: "call-timing" },
-  { id: "departments", label: "Departments", page: "departments" },
-  { id: "fallback", label: "Fallback extension", page: "departments" },
-  { id: "staff", label: "Staff directory", page: "staff" },
-  { id: "dial-out", label: "Dialling out", page: "dial-out" },
-  { id: "notifications", label: "Email summaries", page: "email" },
-  { id: "retention", label: "Data retention", page: "retention" },
-  { id: "organisation", label: "Organisation", page: "phone-system" },
-  { id: "pbx", label: "PBX connection", page: "phone-system" },
-] as const;
+  { id: "receptionist", label: "Voice and greeting", page: "receptionist", cap: "settings.reception" },
+  { id: "notice", label: "AI notice", page: "ai-notice", cap: "settings.ai_notice" },
+  { id: "hours", label: "Opening hours", page: "hours", cap: "settings.hours" },
+  { id: "call-handling", label: "Call timing", page: "call-timing", cap: "settings.reception" },
+  { id: "departments", label: "Departments", page: "departments", cap: "settings.departments" },
+  { id: "fallback", label: "Fallback extension", page: "departments", cap: "settings.departments" },
+  { id: "staff", label: "Staff directory", page: "staff", cap: "settings.departments" },
+  { id: "dial-out", label: "Dialling out", page: "dial-out", cap: "dial_out.manage" },
+  { id: "notifications", label: "Email summaries", page: "email", cap: "settings.reception" },
+  { id: "retention", label: "Data retention", page: "retention", cap: "settings.reception" },
+  { id: "organisation", label: "Organisation", page: "phone-system", cap: "settings.reception" },
+  { id: "pbx", label: "PBX connection", page: "phone-system", cap: "settings.reception" },
+] as const satisfies readonly { id: string; label: string; page: string; cap: Capability }[];
+
+/** Is the card this person's to use? Operators use every one. */
+export function canUseSection(me: Me, id: SectionId): boolean {
+  if (me.is_super_admin) return true;
+  const cap = SECTIONS.find((s) => s.id === id)?.cap;
+  return !!cap && can(me, "settings.view") && can(me, cap);
+}
+
+/** The cards this person can use, in page order. */
+export function visibleSections(me: Me): (typeof SECTIONS)[number][] {
+  return SECTIONS.filter((s) => canUseSection(me, s.id));
+}
 export type SectionId = (typeof SECTIONS)[number]["id"];
 export type FormPageId = (typeof SECTIONS)[number]["page"];
 
@@ -532,13 +548,14 @@ export const clearDepartment = (rows: StaffRow[], name: string): StaffRow[] =>
 const noticeOf = (template: string | null | undefined) => template?.trim() || null;
 
 /**
- * The PUT body. Admins never send name/subdomain/is_active/show_server_status or the wiring (the API answers 403),
- * and a blank password means "keep the current one", so it's left out. The notice wording goes only when it
- * changed: the API checks a wording it's sent, and one that no longer fits (after a rename, say) mustn't stop
- * everything else from saving.
+ * The PUT body: the fields of the cards this person can change, and nothing else (the API answers 403 to a change
+ * it doesn't allow). Operators alone send name/subdomain/is_active/show_server_status and the wiring. A blank password
+ * means "keep the current one", so it's left out. The notice wording goes only when it changed: the API checks a
+ * wording it's sent, and one that no longer fits (after a rename, say) mustn't stop everything else from saving.
  */
-export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Tenant): TenantUpdate {
-  const body: TenantUpdate = {
+export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): TenantUpdate {
+  const isSuper = me.is_super_admin;
+  const all: TenantUpdate = {
     pbx_host: values.pbx_host.trim(),
     pbx_port: Number(values.pbx_port.trim()),
     ami_username: values.ami_username.trim(),
@@ -567,11 +584,15 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     department_options: departmentOptionsDict(values.departments),
     staff_directory: staffList(values.staff),
   };
-  if (values.ami_password) body.ami_password = values.ami_password;
+  const body = Object.fromEntries(
+    Object.entries(all).filter(([field]) => canEditField(me, field)),
+  ) as TenantUpdate;
+  const editable = (field: string) => canEditField(me, field);
+  if (values.ami_password && editable("ami_password")) body.ami_password = values.ami_password;
   // The prefix is only on screen, and only checked, while dial-out is on; off, the saved one is kept.
-  if (values.dial_out_enabled) body.outside_line_prefix = values.outside_line_prefix.trim();
+  if (values.dial_out_enabled && editable("outside_line_prefix")) body.outside_line_prefix = values.outside_line_prefix.trim();
   const notice = noticeOf(values.ai_notice_template);
-  if (notice !== noticeOf(saved.ai_notice_template)) body.ai_notice_template = notice;
+  if (notice !== noticeOf(saved.ai_notice_template) && editable("ai_notice_template")) body.ai_notice_template = notice;
   if (isSuper) {
     body.name = values.name.trim();
     body.subdomain = values.subdomain.trim().toLowerCase();
@@ -588,6 +609,45 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     if (values.sip_password) body.sip_password = values.sip_password;
   }
   return body;
+}
+
+/** Who may send each PUT field: backend/permissions.py TENANT_FIELD_CAPS. Fields not here are operators' only. */
+const FIELD_CAPS: Record<string, Capability> = {
+  pbx_host: "settings.reception",
+  pbx_port: "settings.reception",
+  ami_username: "settings.reception",
+  ami_password: "settings.reception",
+  ai_persona_prompt: "settings.reception",
+  ai_voice: "settings.reception",
+  receptionist_name: "settings.reception",
+  noise_reduction: "settings.reception",
+  // In the Opening hours card, but it is the receptionist's clock: read-only there without settings.reception.
+  time_zone: "settings.reception",
+  retention_days: "settings.reception",
+  ring_seconds: "settings.reception",
+  max_call_minutes: "settings.reception",
+  silence_prompt_seconds: "settings.reception",
+  silence_hangup_seconds: "settings.reception",
+  notification_email: "settings.reception",
+  email_trigger: "settings.reception",
+  email_include_transcript: "settings.reception",
+  ai_notice_enabled: "settings.ai_notice",
+  ai_notice_template: "settings.ai_notice",
+  opening_hours: "settings.hours",
+  ai_fallback_extension: "settings.departments",
+  allow_live_transfer: "settings.departments",
+  department_extensions: "settings.departments",
+  department_options: "settings.departments",
+  staff_directory: "settings.departments",
+  dial_out_enabled: "dial_out.manage",
+  outside_line_prefix: "dial_out.manage",
+};
+
+/** May this person send this PUT field? */
+export function canEditField(me: Me, field: string): boolean {
+  if (me.is_super_admin) return true;
+  const cap = FIELD_CAPS[field];
+  return cap !== undefined && can(me, "settings.view") && can(me, cap);
 }
 
 // Fields a 422 can point at directly, in page order (used to focus the first one).

@@ -83,7 +83,7 @@ After that:
 - Copy `DB_ENCRYPT_KEY` from `/opt/keevah/.env` into a password manager (`sudo grep DB_ENCRYPT_KEY /opt/keevah/.env`).
   It encrypts transcripts and passwords; without it they can't be recovered.
 - Set up **Settings → Email server** (invites, password resets and outage alerts need it), add each organisation's
-  admin under **Settings → Users**, and set opening hours and transfers under **Settings → Opening hours** and **Departments**.
+  owner under **Settings → Members** (or when creating the organisation), and set opening hours and transfers under **Settings → Opening hours** and **Departments**.
 - Make a test call from the organisation's **Setup** page, then call the main number. The receptionist answers, and
   the call appears on the dashboard.
 
@@ -257,10 +257,10 @@ Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
 2. **Settings**, a page per job (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
    To let staff dial outside numbers through Keevah, turn it on under **Call handling** (with an outside line prefix if your phone system needs one), and give each person who may dial out a **Dial-out PIN** under **Staff**. The numbers they dial are kept in **Settings → Contacts**.
-3. **Settings → Users → Add user.** Create the organisation's admin and any viewers.
+3. **Settings → Members → Invite.** Invite the organisation's owner and its people, each with a role (Owner, Admin, Manager or Staff); someone who already has a Keevah account just joins.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
-To find a setting without knowing where it lives, use **Search settings** at the top of the Settings menu, or press **Ctrl+K** (**⌘K** on a Mac) on any page. Type its name or what it's for ("ring", "opening hours", "SMTP", "2-step", "business hours"); picking a result opens the page with that field focused and highlighted for a moment. People only find what they can open: admins don't see super-admin settings, and viewers see only My account.
+To find a setting without knowing where it lives, use **Search settings** at the top of the Settings menu, or press **Ctrl+K** (**⌘K** on a Mac) on any page. Type its name or what it's for ("ring", "opening hours", "SMTP", "2-step", "business hours"); picking a result opens the page with that field focused and highlighted for a moment. People only find what they can open: admins don't see super-admin settings, and everyone finds only the pages their role allows.
 
 > **Keep `DB_ENCRYPT_KEY` safe and backed up.** It encrypts transcripts, summaries and PBX passwords. If you lose it, that data can't be recovered.
 
@@ -396,33 +396,33 @@ With `ENVIRONMENT=production` the backend refuses to start while `JWT_SECRET_KEY
 
 ## Roles
 
-| Capability | Super-admin | Admin | Viewer |
-|---|:-:|:-:|:-:|
-| Create, rename or deactivate organisations | ✓ | | |
-| Dashboard for any dates: calls, minutes, outcomes, live calls | ✓ (the group, or any organisation) | ✓ (own) | ✓ (own) |
-| Server status on the dashboard | ✓ (whole platform, with details) | when switched on (own, plain states) | when switched on (own, plain states) |
-| Show server status on an organisation's dashboard | ✓ | | |
-| Messages to return: mark as returned, or undo it | ✓ (any) | ✓ (own) | (sees the list) |
-| Manage users in an organisation | ✓ (any) | ✓ (own) | |
-| Organisation settings: PBX connection, persona, voice, receptionist name, call-summary email recipient, departments, staff, fallback, opening hours, time zone, data retention | ✓ (any) | ✓ (own) | |
-| View call logs, transcripts, summaries, action items | ✓ (all) | ✓ (own) | ✓ (own) |
-| Export call logs to CSV | ✓ | ✓ | |
-| Audit log | ✓ (all) | ✓ (own) | |
-| Platform settings: organisations, email server, AI models, sign-in security; System health | ✓ | | |
-| My account: own name, phone, email, password, two-step sign-in, signed-in devices, recent activity | ✓ | ✓ | ✓ |
-| Change someone's email or phone, reset their two-step sign-in | ✓ (any) | ✓ (own) | |
-| Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ (any) | ✓ (own) | |
-| Usage: calls and minutes per month | ✓ (any) | ✓ (own) | |
-| AI cost: rates, per-organisation cost table, CSV | ✓ | | |
-| AI notice: on/off switch, wording, listen, reset | ✓ (any) | ✓ (own) | |
-| Include the transcript in summary emails | ✓ (any) | ✓ (own) | |
-| Email a call to members of its organisation (Call logs → the call → Email to a member) | ✓ (any) | ✓ (own) | |
-| Setup checklist and its dashboard banner | ✓ (any) | ✓ (own) | |
-| Placing a test call | ✓ (any organisation, any number) | ✓ (own; extensions and UAE numbers only, see *Test calls*) | |
-| Phone system wiring (trunk and route names) | ✓ | | |
-| Invite users by email, resend an invite | ✓ (any role) | ✓ (own organisation, never a super admin) | |
-| Backups (status, Back up now) and outage alerts (incidents, Send test alert) | ✓ | | |
-| Clear history, Remove organisation | ✓ | | |
+One login can belong to several organisations, with a role in each, and someone in more than one picks the
+organisation in use from the switcher in the header. Super admins are platform operators, never members of an
+organisation.
+
+| Capability | Owner | Admin | Manager | Staff |
+|---|:-:|:-:|:-:|:-:|
+| Dashboard, live calls, call logs and summaries; mark messages returned | ✓ | ✓ | ✓ | ✓ |
+| Read transcripts | ✓ | ✓ | switch (on) | switch (on) |
+| Export call logs to CSV | ✓ | ✓ | switch (on) | switch (off) |
+| Send a live call to the fallback | ✓ | ✓ | ✓ | |
+| Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | |
+| Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ | ✓ | ✓ | |
+| Read the reception settings | ✓ | ✓ | ✓ | |
+| Change the other reception settings, the AI notice, dialling out and contacts; resend or share a call | ✓ | ✓ | | |
+| Members: invite people, change their role and access, switch off, remove | ✓ | ✓ (not Owners) | | |
+| Usage, Setup and test calls, the audit log | ✓ | ✓ | | |
+
+Managers and Staff can also be limited to some departments: they then see only those departments' calls, counts
+and live calls. Every organisation keeps at least one active Owner. Super admins can do everything in every
+organisation, plus the platform: organisations, accounts, email server, AI models and cost, sign-in security, System
+health, backups, phone system wiring, clearing history and removing an organisation. The full capability and grant
+tables are in [docs/admin-and-settings.md](docs/admin-and-settings.md#4-permission-matrix-enforced-by-the-api).
+
+**Upgrading:** the first start moves everyone into a membership of their organisation: admins become Admin (the
+oldest active admin of each organisation becomes its Owner) and viewers become Staff, with transcripts and without
+export, as before. An organisation listed as "Needs an owner" under Settings → Organisations needs a super admin to
+invite or promote one from its Members page.
 
 ### The dashboard
 
@@ -443,7 +443,7 @@ The page description ends with how long ago the numbers were updated.
 Each organisation has the same dashboard for itself at `/organisations/<id>`, which is also its staff's home. It adds:
 - the organisation's band (local time, open or closed, today's 24-hour strip);
 - its recent calls;
-- **messages to return**: the newest five messages nobody has rung back yet, with the number to ring. Admins mark one as returned there, and can undo that from the call's page. Viewers see the list only.
+- **messages to return**: the newest five messages nobody has rung back yet, with the number to ring. Anyone in the organisation (Staff included) marks one as returned there, and can undo that from the call's page.
 
 It leaves out the table and, unless the super admin switches it on, server status.
 
@@ -451,7 +451,7 @@ Days and hours are each organisation's own, in its time zone. The numbers come f
 
 ### The knowledge base
 
-The knowledge base is what the receptionist knows about an organisation: its products, services, prices, policies and opening times. Admins add it in **Settings → Organisation → Knowledge** (super admins pick the organisation first). Viewers can't see the page.
+The knowledge base is what the receptionist knows about an organisation: its products, services, prices, policies and opening times. Owners, Admins and Managers add it in **Settings → Organisation → Knowledge** (super admins pick the organisation first). Staff can't see the page.
 
 It has three sources:
 
@@ -609,7 +609,7 @@ WantedBy=multi-user.target
 | Backups | `BACKUP_DIR`, one `keevah-backup-<UTC time>.tar.gz.age` a night. See *Backups and restoring*. |
 | Updates | System health → Updates. The updater's status and log are in `UPDATE_DIR` (`/var/lib/keevah-update`). See *Updating*. |
 | AI notice recordings | `AI_NOTICE_DIR` (default `data/ai-notice`). Remade automatically; not backed up. |
-| Someone lost their authenticator app and recovery codes | An admin resets it from Settings → Users → edit → Reset two-step sign-in. If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
+| Someone lost their authenticator app and recovery codes | An Owner or Admin resets it from Settings → Members → edit → Reset two-step sign-in (a super admin, for someone who also belongs to another organisation). If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
 
 ### Updating
 
@@ -752,7 +752,7 @@ Super admins also have Settings → Platform → **AI cost**: pick a month for o
 
 ### Inviting people
 
-Settings → Users → Add user offers **Invite by email** (the default) when an email server and `PUBLIC_BASE_URL` are both set; otherwise only **Set a password**. The person gets a link to a Set your password page. It works once and lasts 72 hours, and its token sits after `#` so it never reaches a server log. Setting a password follows the password rules, signs them out everywhere and is audited; two-step sign-in applies at their first sign-in as usual. Until then the users table shows "Invited · Resend" (or "Invite not sent · Resend" when the email failed). Resending replaces the earlier link, and waits a minute between sends. An admin setting a password, or a password reset, cancels a pending invite; changing the person's email discards the old link and shows "Invite not sent · Resend", so it can be sent to the new address. Switching someone off (Edit or Deactivate) ends their link too, so switching them on again within its 72 hours can't bring it back: they show "Invite not sent · Resend". An invite can't be resent to someone who is switched off ("This person is switched off."). The same role and organisation rules apply as when setting a password: admins invite into their own organisation and never a super admin.
+Settings → Members → Invite sends an email (when an email server and `PUBLIC_BASE_URL` are both set) with the role and access chosen there; the invite is a pending membership until it's accepted. The link opens an accept page that shows the organisation first: a new person chooses a password there, and someone who already has a Keevah account just joins, keeping their password (their email says "You've been added to …"). The link works once and lasts 72 hours, and its token sits after `#` so it never reaches a server log. Each organisation's link is its own, so someone can hold invites from two organisations at once; resending replaces only that organisation's link, and waits a minute between sends. Accepting joins the invited account only, whoever is signed in on that computer. A new person's password follows the password rules, signs them out everywhere and is audited. Until they join, the Members list shows "Invited" (or "Invite failed" when the email couldn't be sent). Changing the person's email, or a super admin switching their login off, withdraws their links ("Invite failed"), so a new one can be sent. Without invites, an Owner or Admin can still add a new person with a password; a super admin can also add an existing account directly. Removing a pending invite also removes the account it created, unless that account belongs to another organisation.
 
 ### Clear history and Remove organisation
 

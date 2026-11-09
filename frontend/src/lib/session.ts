@@ -72,3 +72,16 @@ export function sessionExpired(): void {
   sessionFlag.set(false);
   for (const listener of expiredListeners) listener();
 }
+
+const scopeListeners = new Set<Listener>();
+
+/** What the person may do may have changed (a 403, an organisation they can no longer use, a live stream that
+ * won't reconnect): the AuthProvider refreshes /auth/me. */
+export function onScopeChanged(listener: Listener): () => void {
+  scopeListeners.add(listener);
+  return () => scopeListeners.delete(listener);
+}
+
+export function scopeChanged(): void {
+  for (const listener of scopeListeners) listener();
+}

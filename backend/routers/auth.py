@@ -2,6 +2,8 @@
 
 Everything you change about your own account once signed in lives in routers/account.py.
 """
+from typing import Annotated
+
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -28,14 +30,15 @@ from backend.middleware.rate_limit import (
     REFRESH_LIMIT,
     limiter,
 )
-from backend.models import LoginChallenge, User
+from backend.models import LoginChallenge, User, UserRole
 from backend.config import settings
 from backend.routers import invites
 from backend.schemas.account import CodeOnly, SecondStep, TwoStepSetupOut
-from backend.schemas.auth import LoginRequest, MeResponse
+from backend.schemas.common import Blankable
+from backend.permissions import LEGACY_ROLE
+from backend.schemas.auth import ActiveOrganisation, LoginRequest, MembershipSummary, MeResponse
 from backend.services import (
     audit_service,
-    local_time,
     login_challenge,
     recovery_codes,
     security_mail,
@@ -46,6 +49,7 @@ from backend.services import (
 from backend.services.auth_service import burn_password_check, verify_password
 from backend.services.bootstrap import needs_first_admin
 from backend.services.email_service import resolve_smtp_config
+from backend.services.scope import OrgScope, me_scope, usable_memberships
 from backend.services.security_policy import get_policy, requires_two_step
 
 router = APIRouter()
@@ -57,8 +61,7 @@ NOW_REQUIRED = "Two-step sign-in is now required. Sign in again to set it up."
 
 
 def _login_failed(db: Session, request: Request, email: str, user: User | None, reason: str) -> HTTPException:
-    audit_service.record(db, "auth.login_failed", request=request, outcome="failure", subject=email,
-                         tenant_id=user.tenant_id if user else None,
+    audit_service.record(db, "auth.login_failed", tenant_id=None, request=request, outcome="failure", subject=email,
                          details={"reason": reason, "device": sign_in.device_label(request)})
     db.commit()
     return HTTPException(status.HTTP_401_UNAUTHORIZED, INVALID_LOGIN)
@@ -118,8 +121,9 @@ def _enrol_challenge(request: Request, db: Session) -> LoginChallenge:
 def _wrong_code(db: Session, request: Request, challenge: LoginChallenge, method: str) -> HTTPException:
     """Counts toward the account lockout and the challenge's own five tries. Committed before raising."""
     user = challenge.user
-    audit_service.record(db, "auth.two_step_failed", request=request, outcome="failure", subject=user.email,
-                         tenant_id=user.tenant_id, details={"method": method, "device": sign_in.device_label(request)})
+    audit_service.record(db, "auth.two_step_failed", tenant_id=None, request=request, outcome="failure",
+                         subject=user.email,
+                         details={"method": method, "device": sign_in.device_label(request)})
     exhausted = login_challenge.fail(db, challenge)
     db.commit()
     if exhausted:
@@ -138,7 +142,8 @@ def verify_second_step(request: Request, body: SecondStep, response: Response, d
     remaining = None
     if body.method == two_step.RECOVERY_CODE:
         remaining = recovery_codes.remaining(db, user)
-        audit_service.record(db, "auth.recovery_code_used", actor=user, request=request, subject=user.email,
+        audit_service.record(db, "auth.recovery_code_used", tenant_id=None, actor=user, request=request,
+                             subject=user.email,
                              details={"codes_left": remaining})
     sign_in.clear_challenge_cookie(response)
     sign_in.complete_sign_in(db, request, response, user, method=body.method)
@@ -166,7 +171,7 @@ def confirm_required_setup(request: Request, body: CodeOnly, response: Response,
     if codes is None:
         raise _wrong_code(db, request, challenge, two_step.TOTP)
     login_challenge.resolve(db, challenge)
-    audit_service.record(db, "auth.two_step_enabled", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.two_step_enabled", tenant_id=None, actor=user, request=request, target_type="user",
                          target_id=user.id)
     sign_in.clear_challenge_cookie(response)
     sign_in.complete_sign_in(db, request, response, user, method="setup")
@@ -211,7 +216,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         except HTTPException:
             continue
         session_service.end_session(db, session)
-        audit_service.record(db, "auth.logout", actor=user, request=request)
+        audit_service.record(db, "auth.logout", tenant_id=None, actor=user, request=request)
         db.commit()
         break
     sign_in.clear_session_cookies(response)
@@ -228,20 +233,33 @@ def sign_in_options(db: Session = Depends(get_db)):
             "first_run": first_run, "setup_code_required": first_run and bool(settings.setup_code.strip())}
 
 
-def me_response(user: User) -> MeResponse:
-    # tenant_name lets every role (viewers can't read /api/tenants) show their organisation.
+def me_response(db: Session, user: User, scope: OrgScope | None) -> MeResponse:
+    """Who the person is, the organisations they can use, and the one in use (`scope`, from me_scope) with what
+    they may do there. Names come from here, not /api/tenants, which Staff can't read."""
+    tenant = scope.tenant if scope is not None else None
+    active = None if tenant is None else ActiveOrganisation(
+        tenant_id=tenant.id, tenant_name=tenant.name, role=scope.role, time_zone=tenant.time_zone or "UTC",
+        capabilities=sorted(c.value for c in scope.caps),
+        departments=None if scope.departments is None else sorted(scope.departments))
+    if user.is_super_admin:
+        legacy_role = UserRole.super_admin.value
+    else:
+        legacy_role = LEGACY_ROLE[scope.role] if scope is not None and scope.role is not None else user.role.value
     return MeResponse(
-        id=user.id,
-        email=user.email,
-        full_name=user.full_name,
-        role=user.role.value,
-        tenant_id=user.tenant_id,
-        tenant_name=user.tenant.name if user.tenant is not None else None,
-        time_zone=local_time.zone_name(user),
-        phone=user.phone,
+        id=user.id, email=user.email, full_name=user.full_name, phone=user.phone,
+        is_super_admin=user.is_super_admin,
+        memberships=[MembershipSummary(tenant_id=m.tenant_id, tenant_name=m.tenant.name, role=m.role,
+                                       time_zone=m.tenant.time_zone or "UTC") for m in usable_memberships(db, user)],
+        active=active,
+        time_zone=active.time_zone if active is not None else "UTC",
+        role=legacy_role,
+        tenant_id=active.tenant_id if active is not None else None,
+        tenant_name=active.tenant_name if active is not None else None,
     )
 
 
 @router.get("/auth/me", response_model=MeResponse)
-def me(user: User = Depends(get_current_user)):
-    return me_response(user)
+def me(tenant_id: Annotated[int | None, Blankable] = None, user: User = Depends(get_current_user),
+       db: Session = Depends(get_db)):
+    """?tenant_id= names the organisation in use; one the person can't use falls back to their first, by name."""
+    return me_response(db, user, me_scope(db, user, tenant_id))

@@ -17,6 +17,7 @@ from backend.models import AuditEvent, CallLog, CallTally, KnowledgeQuestion, Te
 from backend.services import system_status, test_calls
 from backend.services.ami_service import AmiError
 from backend.services.email_service import send_call_summary_job
+from backend.services.scope import resolve_scope
 from tests.conftest import make_call_log, make_tenant
 from tests.test_alerts import CustomerPbx
 from tests.test_ami_service import ListingAmi
@@ -89,7 +90,7 @@ def stored(db, test) -> TestCall:
 
 def ringing(db, tenant, user, target="201"):
     """A test whose phone is ringing, and the token its call carries."""
-    test = test_calls.start(db, tenant, user, target)
+    test = test_calls.start(db, resolve_scope(db, user, tenant.id), target)
     token = secrets.token_urlsafe(32)
     test.status, test.token_hash = "ringing", test_calls.token_digest(token)
     db.commit()
@@ -185,7 +186,7 @@ def test_wiring_columns_reach_existing_databases(tmp_path):
 
 async def test_test_call_refused_when_trunk_context_differs(db, engine, wired, admin, local_manager):
     local_manager.endpoints["acme-pbx"] = "from-globex"  # the trunk's calls go to another organisation's route
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     await test_calls.run(test.id, engine)
     after = stored(db, test)
     assert after.status == "failed"
@@ -196,7 +197,7 @@ async def test_test_call_refused_when_trunk_context_differs(db, engine, wired, a
 
 async def test_test_call_refused_for_unknown_trunk(db, engine, tenant, admin, local_manager):
     wire(db, tenant, "hooli-pbx", "from-hooli")
-    test = test_calls.start(db, tenant, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, tenant.id), "201")
     await test_calls.run(test.id, engine)
     after = stored(db, test)
     assert (after.status, after.detail) == ("failed", "Asterisk has no trunk called hooli-pbx.")
@@ -213,7 +214,7 @@ async def test_test_call_originate_fields(db, engine, app, wired, admin, local_m
     wired.pbx_host, wired.pbx_port, wired.ring_seconds = "127.0.0.1", await customer.start(), 30
     db.commit()
     try:
-        test = test_calls.start(db, wired, admin, "+971501234567")
+        test = test_calls.start(db, resolve_scope(db, admin, wired.id), "+971501234567")
         assert test.status == "checking" and test.token_hash is None
         await test_calls.run(test.id, engine)
     finally:
@@ -253,7 +254,7 @@ async def test_a_claim_before_asterisk_says_answered_is_kept(db, engine, wired, 
         # (no events to list: Asterisk then replies Success)
 
     local_manager.lists["Originate"] = answered_and_claimed
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     await run(test.id, engine)
     after = stored(db, test)
     assert (after.status, after.call_uuid) == ("talking", UUID)
@@ -270,7 +271,7 @@ async def test_switched_off_organisation_cant_test(super_admin_client, db, engin
     # Switched off between the request and the dial: no call is placed.
     wired.is_active = True
     db.commit()
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     wired.is_active = False
     db.commit()
     await run(test.id, engine)
@@ -311,7 +312,7 @@ class ScriptedManager:
 ], ids=["dropped", "timed-out"])
 async def test_pre_dial_check_dropped_or_timed_out_places_no_call(db, engine, wired, admin, problem, detail):
     manager = ScriptedManager(endpoint=problem)
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     await run(test.id, engine, ami_factory=lambda: manager)
     assert (stored(db, test).status, stored(db, test).detail) == ("failed", detail)
     assert manager.actions == ["PJSIPShowEndpoint"]  # never dialled
@@ -330,11 +331,11 @@ async def test_pre_dial_check_dropped_or_timed_out_places_no_call(db, engine, wi
         "originate-no-reply", "unexpected"])
 async def test_every_failure_ends_the_test_with_a_plain_reason(db, engine, wired, admin, endpoint, originate, detail):
     manager = ScriptedManager(endpoint=endpoint, originate=originate)
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     await run(test.id, engine, ami_factory=lambda: manager)
     after = stored(db, test)
     assert (after.status, after.detail) == ("failed", detail)
-    assert test_calls.start(db, wired, admin, "202").status == "checking"  # the slot is free
+    assert test_calls.start(db, resolve_scope(db, admin, wired.id), "202").status == "checking"  # the slot is free
 
 
 async def test_test_call_rejects_unsafe_target(admin_client, super_admin_client, db, engine, wired, admin, scheduled,
@@ -538,14 +539,14 @@ def test_list_newest_first_and_limited(admin_client, db, wired):
 
 async def test_unanswered_test_call_frees_slot(db, engine, wired, admin, local_manager, monkeypatch):
     local_manager.errors["Originate"] = "Originate failed"  # what Asterisk's synchronous Originate says
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     ticks = iter([100.0, 125.0])  # it rang for the organisation's 25 seconds
     await test_calls.run(test.id, engine, clock=lambda: next(ticks))
     after = stored(db, test)
     assert (after.status, after.detail) == ("no_answer", "Nobody answered within 25 seconds.")
 
     # The slot is free: a turned-down call (busy, declined, unreachable) fails at once, and frees it too.
-    again = test_calls.start(db, wired, admin, "202")
+    again = test_calls.start(db, resolve_scope(db, admin, wired.id), "202")
     ticks = iter([100.0, 101.5])
     await test_calls.run(again.id, engine, clock=lambda: next(ticks))
     after = stored(db, again)
@@ -553,30 +554,30 @@ async def test_unanswered_test_call_frees_slot(db, engine, wired, admin, local_m
     assert after.detail == "The call didn't go through: the line was busy, turned it down or couldn't be reached."
 
     # Keevah's Asterisk can't be reached: the test ends at once rather than staying "Checking".
-    third = test_calls.start(db, wired, admin, "203")
+    third = test_calls.start(db, resolve_scope(db, admin, wired.id), "203")
     monkeypatch.setattr(settings, "asterisk_ami_port", 1)
     await test_calls.run(third.id, engine)
     assert (stored(db, third).status, stored(db, third).detail) == ("failed", "Couldn't reach Keevah's Asterisk.")
 
     # Nor is it set up.
-    fourth = test_calls.start(db, wired, admin, "204")
+    fourth = test_calls.start(db, resolve_scope(db, admin, wired.id), "204")
     monkeypatch.setattr(settings, "asterisk_ami_username", "")
     await test_calls.run(fourth.id, engine)
     assert stored(db, fourth).status == "failed"
     assert stored(db, fourth).detail == "Keevah's Asterisk manager isn't set up, so it can't place calls."
-    assert test_calls.start(db, wired, admin, "205").status == "checking"  # free again
+    assert test_calls.start(db, resolve_scope(db, admin, wired.id), "205").status == "checking"  # free again
 
 
 async def test_manager_login_refused_says_so(db, engine, wired, admin, local_manager):
     local_manager.errors["Login"] = "Authentication failed"
-    test = test_calls.start(db, wired, admin, "201")
+    test = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     await run(test.id, engine)
     assert (stored(db, test).status, stored(db, test).detail) == (
         "failed", "Keevah's Asterisk refused its manager user name or secret (ASTERISK_AMI_*).")
     assert sent(local_manager, "PJSIPShowEndpoint") == []
 
 
-def test_stuck_test_call_closed_after_10_minutes(db, engine, admin):
+def test_stuck_test_call_closed_after_10_minutes(db, engine, super_admin):
     now = utcnow()
     tests = {}
     for i, status in enumerate(("checking", "ringing", "answered", "talking", "recent")):
@@ -598,7 +599,7 @@ def test_stuck_test_call_closed_after_10_minutes(db, engine, admin):
     assert db.get(TestCall, tests["ringing"].id).detail == "Keevah's Asterisk never said whether the phone was answered."
     assert db.get(TestCall, tests["recent"].id).status == "ringing"  # not stuck yet
     tenant = db.get(Tenant, tests["ringing"].tenant_id)
-    assert test_calls.start(db, tenant, admin, "201").status == "checking"  # the slot is free
+    assert test_calls.start(db, resolve_scope(db, super_admin, tenant.id), "201").status == "checking"  # slot free
     assert test_calls.close_stuck(sessionmaker(bind=engine), now=lambda: now) == 0
 
 
@@ -754,17 +755,17 @@ def ended(db) -> list[tuple[int, dict]]:
 
 
 async def test_every_way_the_dial_ends_is_audited_with_its_outcome(db, engine, wired, admin):
-    unanswered = test_calls.start(db, wired, admin, "201")
+    unanswered = test_calls.start(db, resolve_scope(db, admin, wired.id), "201")
     ticks = iter([100.0, 125.0])
     await run(unanswered.id, engine, ami_factory=lambda: ScriptedManager(originate=AmiError("Originate failed")),
               clock=lambda: next(ticks))
-    turned_down = test_calls.start(db, wired, admin, "202")
+    turned_down = test_calls.start(db, resolve_scope(db, admin, wired.id), "202")
     ticks = iter([100.0, 101.5])
     await run(turned_down.id, engine, ami_factory=lambda: ScriptedManager(originate=AmiError("Originate failed")),
               clock=lambda: next(ticks))
-    no_manager = test_calls.start(db, wired, admin, "203")
+    no_manager = test_calls.start(db, resolve_scope(db, admin, wired.id), "203")
     await run(no_manager.id, engine, ami_factory=lambda: None)
-    answered = test_calls.start(db, wired, admin, "204")
+    answered = test_calls.start(db, resolve_scope(db, admin, wired.id), "204")
     await run(answered.id, engine, ami_factory=lambda: ScriptedManager())  # "answered": not over yet
 
     assert ended(db) == [

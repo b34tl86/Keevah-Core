@@ -1,40 +1,43 @@
 // Every setting the dashboard has, in page order, with where it lives and who can open it. Labels are the words
 // on the page. index.test.tsx renders each page and checks every id below is on it, so a renamed or moved field
 // fails a test instead of leaving the search leading nowhere.
-import { ADMIN_ROLES, ALL_ROLES, SUPER_ADMIN_ONLY } from "@/lib/roles";
+import type { Capability } from "@/lib/capabilities";
 import type { Setting } from "./search";
 
-type Page = Pick<Setting, "page" | "path" | "roles" | "scoped">;
+type Page = Pick<Setting, "page" | "path" | "who" | "scoped">;
 
-const SETUP: Page = { page: "Setup", path: "/settings/setup", roles: ADMIN_ROLES, scoped: true };
-const org = (page: string, path: string): Page => ({ page, path, roles: ADMIN_ROLES, scoped: true });
-const VOICE = org("Voice and greeting", "/settings/receptionist");
-const NOTICE = org("AI notice", "/settings/ai-notice");
-const HOURS = org("Opening hours", "/settings/hours");
-const TIMING = org("Call timing", "/settings/call-timing");
-const DEPARTMENTS = org("Departments", "/settings/departments");
-const STAFF = org("Staff directory", "/settings/staff");
-const DIAL_OUT = org("Dialling out", "/settings/dial-out");
-const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries");
-const RETENTION = org("Data retention", "/settings/retention");
-const PHONE_SYSTEM = org("Phone system", "/settings/phone-system");
-const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", roles: ADMIN_ROLES, scoped: true };
-const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", roles: ADMIN_ROLES, scoped: true };
-const USERS: Page ={ page: "Users", path: "/settings/users", roles: ADMIN_ROLES, scoped: true };
-const USAGE: Page = { page: "Usage", path: "/settings/usage", roles: ADMIN_ROLES, scoped: true };
-const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", roles: SUPER_ADMIN_ONLY };
-const EMAIL: Page = { page: "Email server", path: "/settings/email", roles: SUPER_ADMIN_ONLY };
-const AI_MODELS: Page = { page: "AI models", path: "/settings/ai-models", roles: SUPER_ADMIN_ONLY };
-const PLATFORM_USAGE: Page = { page: "AI cost", path: "/settings/platform-usage", roles: SUPER_ADMIN_ONLY };
-const SECURITY: Page = { page: "Sign-in security", path: "/settings/security", roles: SUPER_ADMIN_ONLY };
-const BACKUPS: Page = { page: "Backups", path: "/settings/backups", roles: SUPER_ADMIN_ONLY };
-const ACCOUNT: Page = { page: "My account", path: "/account", roles: ALL_ROLES };
+/** An organisation settings page: reading it needs settings.view, changing it the card's capability (settings-form.ts
+ * SECTIONS). */
+const org = (page: string, path: string, cap: Capability): Page => ({ page, path, who: ["settings.view", cap], scoped: true });
+const SETUP: Page = { page: "Setup", path: "/settings/setup", who: "setup.run", scoped: true };
+const VOICE = org("Voice and greeting", "/settings/receptionist", "settings.reception");
+const NOTICE = org("AI notice", "/settings/ai-notice", "settings.ai_notice");
+const HOURS = org("Opening hours", "/settings/hours", "settings.hours");
+const TIMING = org("Call timing", "/settings/call-timing", "settings.reception");
+const DEPARTMENTS = org("Departments", "/settings/departments", "settings.departments");
+const STAFF = org("Staff directory", "/settings/staff", "settings.departments");
+const DIAL_OUT = org("Dialling out", "/settings/dial-out", "dial_out.manage");
+const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "settings.reception");
+const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
+const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
+const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
+const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
+const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
+const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
+const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
+const ACCOUNTS: Page = { page: "Accounts", path: "/settings/accounts", who: "operators" };
+const EMAIL: Page = { page: "Email server", path: "/settings/email", who: "operators" };
+const AI_MODELS: Page = { page: "AI models", path: "/settings/ai-models", who: "operators" };
+const PLATFORM_USAGE: Page = { page: "AI cost", path: "/settings/platform-usage", who: "operators" };
+const SECURITY: Page = { page: "Sign-in security", path: "/settings/security", who: "operators" };
+const BACKUPS: Page = { page: "Backups", path: "/settings/backups", who: "operators" };
+const ACCOUNT: Page = { page: "My account", path: "/account", who: "everyone" };
 
 /** The page itself: found by its name, opened at the top. Its place is the Settings menu, or "You" for your own account. */
 const whole = (page: Page, words: string[] = [], place = "Settings"): Setting => ({ ...page, label: page.page, page: place, words });
 
 /** Super admins only, whatever the page allows. */
-const superOnly = (setting: Setting): Setting => ({ ...setting, roles: SUPER_ADMIN_ONLY });
+const superOnly = (setting: Setting): Setting => ({ ...setting, who: "operators" });
 
 export const SETTINGS: readonly Setting[] = [
   // ---- Organisation → Setup
@@ -307,11 +310,12 @@ export const SETTINGS: readonly Setting[] = [
 
   // ---- Organisation → Contacts, Users, Usage
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
-  whole(USERS, ["people", "team", "accounts", "invite", "roles", "permissions", "viewers", "admins"]),
+  whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
 
   // ---- Platform (super admins)
   whole(ORGANISATIONS, ["tenants", "clients", "customers", "add organisation", "new organisation"]),
+  whole(ACCOUNTS, ["users", "logins", "people", "operators", "super admins", "switch off"]),
 
   whole(EMAIL, ["smtp", "mail server", "outgoing mail"]),
   { ...EMAIL, label: "Connection", id: "email-settings", words: ["smtp", "mail server"] },
@@ -373,13 +377,6 @@ export const SETTINGS: readonly Setting[] = [
     id: "policy-password_require_mix",
     words: ["complexity", "symbols", "password rules", "passphrase"],
   },
-  whole(BACKUPS, ["backup", "restore", "nas", "s3", "smb", "network share", "cloud storage", "disaster recovery"]),
-  { ...BACKUPS, label: "Where backups go", id: "backup-location", words: ["backup folder", "nas", "smb", "s3", "bucket"] },
-  { ...BACKUPS, label: "Test connection", section: "Where backups go", id: "backup-location", words: ["backup location"] },
-  { ...BACKUPS, label: "Encryption key", id: "backup-key", words: ["age key", "public key", "backup key"] },
-  { ...BACKUPS, label: "When and how many", id: "backup-schedule", words: ["backup schedule", "retention", "nightly", "weekly", "monthly"] },
-  { ...BACKUPS, label: "Who hears how it went", id: "backup-notify", words: ["backup emails", "backup notifications"] },
-  { ...BACKUPS, label: "Restore", id: "backup-restore", words: ["restore a backup", "move server", "migrate", "upload backup"] },
   { ...SECURITY, label: "Two-step sign-in", id: "two-step", words: ["2-step", "2fa", "mfa", "two factor", "authenticator"] },
   {
     ...SECURITY,
@@ -403,6 +400,13 @@ export const SETTINGS: readonly Setting[] = [
     id: "policy-access_minutes",
     words: ["token", "refresh", "minutes"],
   },
+  whole(BACKUPS, ["backup", "restore", "nas", "s3", "smb", "network share", "cloud storage", "disaster recovery"]),
+  { ...BACKUPS, label: "Where backups go", id: "backup-location", words: ["backup folder", "nas", "smb", "s3", "bucket"] },
+  { ...BACKUPS, label: "Test connection", section: "Where backups go", id: "backup-location", words: ["backup location"] },
+  { ...BACKUPS, label: "Encryption key", id: "backup-key", words: ["age key", "public key", "backup key"] },
+  { ...BACKUPS, label: "When and how many", id: "backup-schedule", words: ["backup schedule", "retention", "nightly", "weekly", "monthly"] },
+  { ...BACKUPS, label: "Who hears how it went", id: "backup-notify", words: ["backup emails", "backup notifications"] },
+  { ...BACKUPS, label: "Restore", id: "backup-restore", words: ["restore a backup", "move server", "migrate", "upload backup"] },
 
   // ---- You → My account (everyone)
   whole(ACCOUNT, ["profile", "my details", "me"], "You"),

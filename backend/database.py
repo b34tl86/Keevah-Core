@@ -156,6 +156,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "call_logs", "security_flags", "TEXT")
         # Staff sending a live call to the fallback extension from the dashboard (issue #16); off until turned on.
         _ensure_column(conn, "tenants", "allow_live_transfer", "BOOLEAN NOT NULL DEFAULT 0")
+        # The audit line's actor role at the time (people and permissions).
+        _ensure_column(conn, "audit_events", "actor_role", "VARCHAR(20)")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

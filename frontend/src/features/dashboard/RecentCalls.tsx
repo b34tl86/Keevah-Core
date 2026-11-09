@@ -23,7 +23,8 @@ export function RecentCalls({
   scope: { tenant_id?: number };
   /** The organisation's time zone: times read on its own clock. */
   zone?: string;
-  settingsLink: string;
+  /** Where to check the PBX connection; null for someone who can't change it. */
+  settingsLink: string | null;
 }) {
   const user = useUser();
   const now = useNow();
@@ -52,7 +53,7 @@ export function RecentCalls({
             icon={PhoneOffIcon}
             title="No calls yet"
             description={
-              user.role === "admin" ? (
+              settingsLink ? (
                 <>
                   Once your PBX routes calls to the AI receptionist they'll be listed here.{" "}
                   <Link to={settingsLink}>Check the PBX connection</Link>.

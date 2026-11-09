@@ -7,13 +7,13 @@ from pydantic import BaseModel, Field, model_validator
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.dependencies import ADMIN_ROLES, ALL_ROLES, get_db, org_scope, require_role
+from backend.dependencies import get_db, org_scope
 from backend.middleware.rate_limit import limiter
-from backend.models import CallLog, Disposition, Membership, Tenant, User, UserRole
-from backend.permissions import FULL_ACCESS_ROLES, Cap
+from backend.models import CallLog, Disposition, Membership, Tenant, User
+from backend.permissions import Cap, effective_caps
 from backend.schemas.call_log import (
     CallLogDetail,
     CallLogOut,
@@ -38,6 +38,7 @@ EXPORT_ROW_LIMIT = 50_000
 RESEND_LIMIT = "10/minute"
 SHARE_LIMIT = "10/minute"
 NOT_A_MEMBER = "Someone you picked isn't a member of this organisation. Only its members can receive a call."
+CALL_NOT_FOUND = "Call not found"
 CSV_COLUMNS = [
     "started_at", "caller_id", "caller_name", "caller_company", "reference_number", "intent_detected",
     "disposition", "duration_seconds", "transferred_to_extension", "transfer_warm", "callback_number",
@@ -54,11 +55,11 @@ def call_log_filters(
     disposition: Annotated[Disposition | None, Blankable] = None,
     date_from: Annotated[date | None, Blankable] = None,
     date_to: Annotated[date | None, Blankable] = None,
-    tenant_id: Annotated[int | None, Blankable] = None,
     flagged: Annotated[bool | None, Blankable] = None,
 ) -> CallLogFilters:
+    """The filters a person typed. ?tenant_id= isn't one of them: org_scope reads it."""
     return CallLogFilters(q, caller_id, caller_name, caller_company, reference_number,
-                          disposition, date_from, date_to, tenant_id, flagged or None)
+                          disposition, date_from, date_to, flagged or None)
 
 
 @router.get("", response_model=CallLogPage)
@@ -67,9 +68,9 @@ def list_logs(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(ALL_ROLES)),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True)),
 ):
-    items, total = list_call_logs(db, user, filters, page, page_size)
+    items, total = list_call_logs(db, scope, filters, page, page_size)
     return CallLogPage(items=[CallLogOut.model_validate(i) for i in items], total=total, page=page, page_size=page_size)
 
 
@@ -78,15 +79,16 @@ def export_logs(
     request: Request,
     filters: CallLogFilters = Depends(call_log_filters),
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(ADMIN_ROLES)),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_EXPORT, allow_platform=True)),
 ):
-    logs = db.scalars(scoped_query(user, filters).order_by(CallLog.started_at.desc()).limit(EXPORT_ROW_LIMIT)).all()
+    """The calls the person could list with these filters, departments included, as CSV."""
+    logs = db.scalars(scoped_query(scope, filters).order_by(CallLog.started_at.desc()).limit(EXPORT_ROW_LIMIT)).all()
     # Materialise (and decrypt) before the session closes; the response streams afterwards.
     rows = [[*(csv_safe(getattr(log, col)) for col in CSV_COLUMNS), "yes" if log.is_test else "",
              "yes" if log.flagged else ""] for log in logs]
     # Exports take customer data out of the system, so record who exported what.
     used = {k: getattr(v, "value", v) for k, v in dataclasses.asdict(filters).items() if v is not None}
-    audit_service.record(db, "call_logs.exported", actor=user, request=request, details={
+    audit_service.record_in(db, scope, "call_logs.exported", request=request, details={
         "rows": len(rows), "filters": {k: v.isoformat() if isinstance(v, date) else v for k, v in used.items()}})
     db.commit()
     filename = f"call-logs-{utcnow():%Y%m%d-%H%M%S}.csv"
@@ -98,55 +100,53 @@ def export_logs(
 
 @router.get("/messages", response_model=MessagePage)
 def list_messages(
-    tenant_id: Annotated[int | None, Blankable] = None,
     limit: int = Query(5, ge=1, le=50),
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(ALL_ROLES)),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True)),
 ):
     """Voicemails nobody has rung back yet, newest first."""
-    unreturned = scoped_query(user, CallLogFilters(tenant_id=tenant_id)).where(
+    unreturned = scoped_query(scope, CallLogFilters()).where(
         CallLog.disposition == Disposition.voicemail, CallLog.returned_at.is_(None), CallLog.is_test.is_(False))
     total = db.scalar(select(func.count()).select_from(unreturned.subquery()))
     items = db.scalars(unreturned.order_by(CallLog.started_at.desc(), CallLog.id.desc()).limit(limit)).all()
     return MessagePage(items=[MessageOut.model_validate(i) for i in items], total=total)
 
 
-def _message_in_scope(db: Session, user: User, call_id: int) -> CallLog:
-    call = db.get(CallLog, call_id)
-    # Out of scope looks exactly like missing, so a call's existence never leaks across organisations.
-    if call is None or (user.role != UserRole.super_admin and call.tenant_id != user.tenant_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
+def _set_returned(db: Session, request: Request, scope: OrgScope, call_id: int, returned: bool) -> Response:
+    # Another organisation's or department's call looks exactly like a missing one.
+    call = get_call_log(db, scope, call_id, CALL_NOT_FOUND)
     if call.disposition != Disposition.voicemail:
         raise HTTPException(status.HTTP_409_CONFLICT, "This call didn't leave a message")
-    return call
-
-
-def _set_returned(db: Session, request: Request, user: User, call_id: int, returned: bool) -> Response:
-    call = _message_in_scope(db, user, call_id)
     call.returned_at = utcnow() if returned else None
-    audit_service.record(
-        db, "call_logs.message_returned" if returned else "call_logs.message_unreturned",
-        actor=user, request=request, tenant_id=call.tenant_id, target_type="call_log", target_id=call.id)
+    audit_service.record_in(
+        db, scope, "call_logs.message_returned" if returned else "call_logs.message_unreturned",
+        request=request, target_type="call_log", target_id=call.id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# No platform scope: an operator names the call's organisation (?tenant_id=), as the dashboard does.
 @router.post("/{call_id}/returned", status_code=status.HTTP_204_NO_CONTENT)
 def mark_returned(call_id: int, request: Request, db: Session = Depends(get_db),
-                  user: User = Depends(require_role(ADMIN_ROLES))):
-    return _set_returned(db, request, user, call_id, True)
+                  scope: OrgScope = Depends(org_scope(Cap.CALLS_MARK_RETURNED))):
+    return _set_returned(db, request, scope, call_id, True)
 
 
 @router.delete("/{call_id}/returned", status_code=status.HTTP_204_NO_CONTENT)
 def mark_unreturned(call_id: int, request: Request, db: Session = Depends(get_db),
-                    user: User = Depends(require_role(ADMIN_ROLES))):
-    return _set_returned(db, request, user, call_id, False)
+                    scope: OrgScope = Depends(org_scope(Cap.CALLS_MARK_RETURNED))):
+    return _set_returned(db, request, scope, call_id, False)
 
 
 @router.get("/{call_id}", response_model=CallLogDetail)
-def call_log_detail(call_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(ALL_ROLES))):
-    log = get_call_log(db, user, call_id)
+def call_log_detail(call_id: int, db: Session = Depends(get_db),
+                    scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True))):
+    log = get_call_log(db, scope, call_id)
     detail = CallLogDetail.model_validate(log)
+    if not scope.can(Cap.CALLS_TRANSCRIPTS):
+        # Summary, caller details and the message stay; the words of the conversation don't.
+        # The caller's own words when they asked for the instructions go too: they are part of the conversation.
+        detail.transcripts, detail.security_flags, detail.transcripts_hidden = [], None, True
     tenant = db.get(Tenant, log.tenant_id)
     detail.receptionist_name = tenant.receptionist_name if tenant else None
     return detail
@@ -160,26 +160,21 @@ def resend_summary_email(
 ):
     """Emails the call's summary to the organisation's recipient again, now, whatever its email trigger says. Says
     why when it can't; a failed send is in the audit log, as after a call."""
-    call = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_id))
-    # Out of scope looks exactly like missing.
-    if call is None or (scope.tenant_id is not None and call.tenant_id != scope.tenant_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
+    call = get_call_log(db, scope, call_id, CALL_NOT_FOUND)  # out of scope looks exactly like missing
     tenant = db.get(Tenant, call.tenant_id)
     sent, why = email_service.deliver_call_summary(db, tenant, call)
     if not sent:
         raise HTTPException(status.HTTP_409_CONFLICT if why in (email_service.NO_RECIPIENT, email_service.NO_SERVER)
                             else status.HTTP_502_BAD_GATEWAY, f"The summary wasn't sent. {why}")
-    audit_service.record(db, "call_logs.email_resent", actor=scope.user, request=request, tenant_id=call.tenant_id,
+    audit_service.record(db, "call_logs.email_resent", tenant_id=call.tenant_id, actor=scope.user,
+                         actor_role=scope.actor_role, request=request,
                          target_type="call_log", target_id=call.id, details={"to": tenant.notification_email})
     db.commit()
     return {"to": tenant.notification_email}
 
 
 def _call_in_scope(db: Session, scope: OrgScope, call_id: int) -> CallLog:
-    call = db.scalar(select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_id))
-    if call is None or (scope.tenant_id is not None and call.tenant_id != scope.tenant_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")  # out of scope looks exactly like missing
-    return call
+    return get_call_log(db, scope, call_id, CALL_NOT_FOUND)  # out of scope looks exactly like missing
 
 
 def _members(db: Session, tenant_id: int) -> list[tuple[Membership, User]]:
@@ -192,7 +187,7 @@ def _members(db: Session, tenant_id: int) -> list[tuple[Membership, User]]:
 
 
 def _reads_transcripts(membership: Membership) -> bool:
-    return membership.role in FULL_ACCESS_ROLES or bool(membership.can_read_transcripts)
+    return Cap.CALLS_TRANSCRIPTS in effective_caps(membership.role, membership.access)
 
 
 class ShareCall(BaseModel):
@@ -260,7 +255,8 @@ def share_call(
     if not sent:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"The call wasn't sent. {failed[0]['reason']}")
     parts = [p for p in ("details", "summary", "transcript") if getattr(body, p)]
-    audit_service.record(db, "call_logs.shared", actor=scope.user, request=request, tenant_id=call.tenant_id,
+    audit_service.record(db, "call_logs.shared", tenant_id=call.tenant_id, actor=scope.user,
+                         actor_role=scope.actor_role, request=request,
                          target_type="call_log", target_id=call.id, details={"to": sent, "parts": parts})
     db.commit()
     return {"sent": sent, "failed": failed}

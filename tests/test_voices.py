@@ -67,3 +67,16 @@ def test_previews_are_rate_limited(admin_client, synth):
 def test_organisations_accept_every_catalogue_voice_and_nothing_else(admin_client, tenant):
     assert admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_voice": "Sulafat"}, headers=H).status_code == 200
     assert admin_client.put(f"/api/tenants/{tenant.id}", json={"ai_voice": "Zephyr"}, headers=H).status_code == 422
+
+
+def test_an_operator_hears_voice_samples_without_naming_an_organisation(super_admin_client, synth):
+    assert super_admin_client.get("/api/voices/Aoede/preview").status_code == 200
+
+
+def test_a_manager_cannot_hear_voice_samples(manager_client, synth):
+    assert manager_client.get("/api/voices/Aoede/preview").status_code == 403
+
+
+def test_everyone_signed_in_lists_the_voices(staff_client, outsider_client, client):
+    assert staff_client.get("/api/voices").status_code == outsider_client.get("/api/voices").status_code == 200
+    assert client.get("/api/voices").status_code == 401

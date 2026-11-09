@@ -20,9 +20,10 @@ import { useTenantNames } from "@/features/tenants/api";
 import { callReasonLabel } from "@/lib/callReasons";
 import { formatDateTime, pluralize, zoneLabel } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
-import { isAdmin, isSuper } from "@/lib/roles";
+import { can, departmentsOf } from "@/lib/capabilities";
 import type { CallLog } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
+import { departmentsLine } from "./copy";
 import { FilterBar } from "./FilterBar";
 import { FilterChips } from "./FilterChips";
 import { lastTransferOutcome } from "./transfers";
@@ -52,7 +53,8 @@ export function CallLogsPage() {
   const list = useQuery(callLogsQuery(filters, page));
   const resultsRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const showOrg = isSuper(user.role);
+  const showOrg = user.is_super_admin;
+  const departments = departmentsOf(user);
   const hasFilters = activeCount > 0;
   const settled = list.data && !list.isPlaceholderData ? list.data : undefined;
 
@@ -133,7 +135,7 @@ export function CallLogsPage() {
         title="Call logs"
         description={`Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in ${zoneLabel()}.`}
         actions={
-          isAdmin(user.role) ? (
+          can(user, "calls.export") ? (
             <Button variant="outline" asChild>
               <a href={exportUrl(filters)} download>
                 <DownloadIcon data-icon="inline-start" aria-hidden="true" />
@@ -143,6 +145,8 @@ export function CallLogsPage() {
           ) : undefined
         }
       />
+
+      {departments && <p className="text-sm text-muted-foreground">{departmentsLine(departments)}</p>}
 
       <div className="space-y-3">
         <FilterBar filters={filters} canFilterTenant={canFilterTenant} onChange={setFilters} />

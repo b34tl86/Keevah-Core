@@ -44,7 +44,7 @@ def department_name(tenant: Tenant, extension: str) -> str:
     return names.get(extension, f"ext {extension}")
 
 
-def _breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None,
+def breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None,
                     attempts: list[dict] | None = None) -> list[tuple[str, str]]:
     """What a call counts under. The last attempt that reached someone decides the department and the person;
     without one, the extension it was transferred to names the department."""
@@ -94,7 +94,7 @@ def record(db: Session, tenant: Tenant, log: CallLog) -> None:
               "after_hours": CallTally.after_hours + after_hours,
               "rounded_minutes": CallTally.rounded_minutes + minutes, outcome: getattr(CallTally, outcome) + 1},
     ))
-    keys = _breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension, log.transfer_attempts)
+    keys = breakdown_keys(tenant, log.intent_detected, log.transferred_to_extension, log.transfer_attempts)
     _add_breakdowns(db, tenant.id, {(local_date, kind, key): 1 for kind, key in keys})
 
 
@@ -137,7 +137,7 @@ def _backfill_v2(db: Session) -> None:
             slot = local_slot(started_at, tz)
             if is_after_hours(tenant, started_at):
                 after_hours[slot] = after_hours.get(slot, 0) + 1
-            for kind, key in _breakdown_keys(tenant, intent, extension):
+            for kind, key in breakdown_keys(tenant, intent, extension):
                 breakdowns[(slot[0], kind, key)] = breakdowns.get((slot[0], kind, key), 0) + 1
         for row in db.scalars(select(CallTally).where(CallTally.tenant_id == tenant.id)):
             row.after_hours = after_hours.get((row.local_date, row.hour), 0)

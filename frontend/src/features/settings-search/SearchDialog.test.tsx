@@ -33,7 +33,7 @@ describe("SearchDialog", () => {
 
   it("moves with the arrow keys, wraps, and opens with Enter", async () => {
     const { user, router } = renderDialog();
-    const expected = searchSettings(SETTINGS, "email", "admin");
+    const expected = searchSettings(SETTINGS, "email", makeMe("admin"));
     expect(expected.length).toBeGreaterThan(2);
     await user.type(input(), "email");
     const options = screen.getAllByRole("option");

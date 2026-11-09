@@ -4,7 +4,7 @@ platform_operator. Its call sites may only go down: lower BASELINE as routes mov
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent / "backend"
-BASELINE = 54
+BASELINE = 0
 
 
 def _count(root: Path = BACKEND) -> int:

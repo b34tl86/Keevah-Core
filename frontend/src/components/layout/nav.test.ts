@@ -1,14 +1,18 @@
-import { NAV_GROUPS } from "./nav";
+import { makeMe } from "@/test/render";
+import type { Me } from "@/types/api";
+import { NAV_GROUPS, navItemVisible } from "./nav";
 
-const homeFor = (role: "super_admin" | "admin") =>
-  NAV_GROUPS.flatMap((g) => g.items).find((item) => item.to === "/" && item.roles.includes(role));
+const labels = (me: Me) =>
+  NAV_GROUPS.flatMap((g) => g.items)
+    .filter((i) => navItemVisible(i, me))
+    .map((i) => i.label);
 
 describe("NAV_GROUPS", () => {
-  it("names the super admin's home after its page, the group dashboard", () => {
-    expect(homeFor("super_admin")?.label).toBe("Group dashboard");
-  });
-
-  it("keeps client staff's home as their overview", () => {
-    expect(homeFor("admin")?.label).toBe("Overview");
+  it("shows each person what their capabilities allow", () => {
+    expect(labels(makeMe("super_admin"))).toEqual(["Group dashboard", "Call logs", "Settings", "Audit log", "System health"]);
+    expect(labels(makeMe("owner"))).toEqual(["Overview", "Call logs", "Settings", "Audit log"]);
+    expect(labels(makeMe("admin"))).toEqual(["Overview", "Call logs", "Settings", "Audit log"]);
+    expect(labels(makeMe("manager"))).toEqual(["Overview", "Call logs", "Settings"]);
+    expect(labels(makeMe("staff"))).toEqual(["Overview", "Call logs"]);
   });
 });

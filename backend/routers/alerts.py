@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
+from backend.dependencies import get_db, platform_operator
 from backend.middleware.rate_limit import limiter
 from backend.models import Incident, Tenant, User
 from backend.services import audit_service
@@ -38,7 +38,7 @@ def _out(incident: Incident, tenant_name: str | None) -> IncidentOut:
 
 @router.get("/incidents")
 def incidents(days: int = Query(30, ge=1, le=365), db: Session = Depends(get_db),
-              _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+              _user: User = Depends(platform_operator)):
     """Everything open, and what closed in the last `days` days; newest first."""
     since = utcnow() - timedelta(days=days)
     query = (select(Incident, Tenant.name).outerjoin(Tenant, Tenant.id == Incident.tenant_id)
@@ -51,14 +51,14 @@ def incidents(days: int = Query(30, ge=1, le=365), db: Session = Depends(get_db)
 @router.post("/alerts/test", status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit(TEST_ALERT_LIMIT)
 def send_test_alert(request: Request, response: Response, db: Session = Depends(get_db),
-                    user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+                    user: User = Depends(platform_operator)):
     """Send a test alert to every active super admin, the way outage alerts go. Returns how many were sent."""
     notice = Notice("Keevah: Test alert",
                     ["This is a test alert from Keevah. Outage alerts reach you the same way."],
                     severity="info", link=public_url("/system"))
     results = notify_operators(db, notice)
     sent = sum(1 for _, ok, _ in results if ok)
-    audit_service.record(db, "alert.test_sent", actor=user, request=request,
+    audit_service.record(db, "alert.test_sent", tenant_id=None, actor_role="super_admin", actor=user, request=request,
                          outcome="success" if sent else "failure",
                          details={"sent": sent, "recipients": len(results)})
     db.commit()

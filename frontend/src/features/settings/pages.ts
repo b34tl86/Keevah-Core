@@ -1,7 +1,8 @@
 // The organisation's settings, one short page per job. Each page shows some of the cards of one form (SettingsForm),
 // so saving works as it always has: the whole organisation is saved, and only this page's cards are on screen.
 import { possessive } from "@/lib/wording";
-import { SECTIONS, type FormPageId, type SectionId } from "./settings-form";
+import type { Me } from "@/types/api";
+import { canUseSection, SECTIONS, type FormPageId, type SectionId } from "./settings-form";
 
 export interface FormPage {
   id: FormPageId;
@@ -82,3 +83,6 @@ export const pageOfSection = (id: string): FormPage | null => {
   const section = SECTIONS.find((s) => s.id === id);
   return section ? FORM_PAGES[section.page] : null;
 };
+
+/** The person can change something on this page (so it's in their Settings menu). */
+export const canOpenFormPage = (me: Me, page: FormPageId): boolean => sectionsOf(page).some((id) => canUseSection(me, id));

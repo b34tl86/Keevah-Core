@@ -15,55 +15,62 @@ import { setupQuery } from "@/features/setup/api";
 import { tenantsQuery } from "@/features/tenants/api";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { parseTenantId } from "@/lib/params";
-import { ADMIN_ROLES, isSuper as isSuperRole } from "@/lib/roles";
-import type { Role } from "@/types/api";
+import { can, type Capability } from "@/lib/capabilities";
+import type { Me } from "@/types/api";
+import { canOpenFormPage } from "./pages";
+import type { FormPageId } from "./settings-form";
 
 interface Item {
   path: string;
   label: string;
   /** Carries ?tenant_id= so a super admin stays on the organisation they picked. */
   scoped?: boolean;
-  /** Only these roles see it (the API refuses everyone else too). */
-  roles?: readonly Role[];
+  /** Shown with this capability (the API refuses everyone else too). */
+  cap?: Capability;
+  /** One of the organisation's settings pages: shown when the person can change something on it. */
+  form?: FormPageId;
 }
+
+const itemVisible = (item: Item, me: Me) =>
+  (item.cap === undefined || can(me, item.cap)) && (item.form === undefined || canOpenFormPage(me, item.form));
 
 /** The first organisation page, where switching organisation lands from a page that isn't about one. */
 const FIRST_ORGANISATION_PAGE = "/settings/receptionist";
 
 const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
-  { label: "Organisation", items: [{ path: "/settings/setup", label: "Setup", scoped: true, roles: ADMIN_ROLES }] },
+  { label: "Organisation", items: [{ path: "/settings/setup", label: "Setup", scoped: true, cap: "setup.run" }] },
   {
     label: "Receptionist",
     items: [
-      { path: "/settings/receptionist", label: "Voice and greeting", scoped: true },
-      { path: "/settings/ai-notice", label: "AI notice", scoped: true },
-      { path: "/settings/knowledge", label: "Knowledge", scoped: true },
-      { path: "/settings/hours", label: "Opening hours", scoped: true },
-      { path: "/settings/call-timing", label: "Call timing", scoped: true },
+      { path: "/settings/receptionist", label: "Voice and greeting", scoped: true, form: "receptionist" },
+      { path: "/settings/ai-notice", label: "AI notice", scoped: true, form: "ai-notice" },
+      { path: "/settings/knowledge", label: "Knowledge", scoped: true, cap: "knowledge.view" },
+      { path: "/settings/hours", label: "Opening hours", scoped: true, form: "hours" },
+      { path: "/settings/call-timing", label: "Call timing", scoped: true, form: "call-timing" },
     ],
   },
   {
     label: "Routing",
     items: [
-      { path: "/settings/departments", label: "Departments", scoped: true },
-      { path: "/settings/staff", label: "Staff directory", scoped: true },
-      { path: "/settings/dial-out", label: "Dialling out", scoped: true },
-      { path: "/settings/contacts", label: "Dial-out contacts", scoped: true, roles: ADMIN_ROLES },
+      { path: "/settings/departments", label: "Departments", scoped: true, form: "departments" },
+      { path: "/settings/staff", label: "Staff directory", scoped: true, form: "staff" },
+      { path: "/settings/dial-out", label: "Dialling out", scoped: true, form: "dial-out" },
+      { path: "/settings/contacts", label: "Dial-out contacts", scoped: true, cap: "dial_out.manage" },
     ],
   },
   {
     label: "Alerts and records",
     items: [
-      { path: "/settings/email-summaries", label: "Email summaries", scoped: true },
-      { path: "/settings/retention", label: "Data retention", scoped: true },
-      { path: "/settings/usage", label: "Usage", scoped: true, roles: ADMIN_ROLES },
+      { path: "/settings/email-summaries", label: "Email summaries", scoped: true, form: "email" },
+      { path: "/settings/retention", label: "Data retention", scoped: true, form: "retention" },
+      { path: "/settings/usage", label: "Usage", scoped: true, cap: "usage.view" },
     ],
   },
   {
     label: "Access",
     items: [
-      { path: "/settings/users", label: "Users", scoped: true },
-      { path: "/settings/phone-system", label: "Phone system", scoped: true },
+      { path: "/settings/members", label: "Members", scoped: true, cap: "members.view" },
+      { path: "/settings/phone-system", label: "Phone system", scoped: true, form: "phone-system" },
     ],
   },
 ];
@@ -71,7 +78,8 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
 /** The pages that are about one organisation, so switching organisation keeps you on them. */
 const SCOPED_PATHS = ORGANISATION_GROUPS.flatMap((g) => g.items.map((i) => i.path));
 
-function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: Item[] }> {
+function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
+  const isSuper = me.is_super_admin;
   const groups = [
     ...ORGANISATION_GROUPS,
     ...(isSuper
@@ -80,6 +88,7 @@ function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: 
             label: "Platform",
             items: [
               { path: "/settings/organisations", label: "Organisations" },
+              { path: "/settings/accounts", label: "Accounts" },
               { path: "/settings/email", label: "Email server" },
               { path: "/settings/ai-models", label: "AI models" },
               { path: "/settings/platform-usage", label: "AI cost" },
@@ -91,17 +100,19 @@ function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: 
       : []),
     { label: "You", items: [{ path: "/account", label: "My account" }] },
   ];
-  return groups.map((g) => ({ ...g, items: g.items.filter((item: Item) => !item.roles || item.roles.includes(role)) }));
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((item: Item) => itemVisible(item, me)) }))
+    .filter((g) => g.items.length > 0 || g.label === "Organisation");
 }
 
 export function SettingsLayout() {
   const user = useUser();
-  const isSuper = isSuperRole(user.role);
+  const isSuper = user.is_super_admin;
   const [params] = useSearchParams();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
-  const groups = useGroups(isSuper, user.role);
+  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : (user.active?.tenant_id ?? null);
+  const groups = useGroups(user);
   const navId = useId();
   // One group open at a time, so the menu fits the screen: the one you opened on this page, otherwise the current
   // page's group. Going to another page opens that page's group.
@@ -190,7 +201,7 @@ export function SettingsLayout() {
                     (isSuper ? (
                       <OrganisationPicker tenantId={tenantId} className="mb-2 px-1" />
                     ) : (
-                      <p className="px-3 pb-2 text-sm font-semibold">{user.tenant_name}</p>
+                      <p className="px-3 pb-2 text-sm font-semibold">{user.active?.tenant_name}</p>
                     ))}
                   {/* Folds by animating the row's height from 0fr to 1fr; a closed group is out of the tab order and
                       hidden from screen readers. */}
@@ -315,11 +326,16 @@ function OrganisationPicker({ tenantId, className }: { tenantId: number | null; 
   );
 }
 
-/** /settings: straight to the right page. Old ?tenant_id= links keep working. */
+/** /settings: straight to the right page: the first one the person can use. Old ?tenant_id= links keep working. */
 export function SettingsHome() {
   const user = useUser();
   const [params] = useSearchParams();
   const tenantId = params.get("tenant_id");
   if (tenantId) return <Navigate to={`${FIRST_ORGANISATION_PAGE}?tenant_id=${tenantId}`} replace />;
-  return <Navigate to={isSuperRole(user.role) ? "/settings/organisations" : FIRST_ORGANISATION_PAGE} replace />;
+  if (user.is_super_admin) return <Navigate to="/settings/organisations" replace />;
+  // Setup is a checklist, not a page of settings: start at the first page of settings this person can use.
+  const first = ORGANISATION_GROUPS.flatMap((g) => g.items).find(
+    (item) => item.path !== "/settings/setup" && itemVisible(item, user),
+  );
+  return <Navigate to={first?.path ?? "/account"} replace />;
 }

@@ -1,21 +1,14 @@
 """An organisation's own calendar. "Today" and date filters follow its time zone, not the server's.
 
-Timestamps are stored as naive UTC. Super admins look across every organisation, so they work in UTC.
+Timestamps are stored as naive UTC. Operators look across every organisation, so they work in UTC; a request's own
+zone comes from its scope (OrgScope.zone).
 """
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend.models import User, UserRole
-
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def zone_name(user: User) -> str:
-    if user.role == UserRole.super_admin or user.tenant is None:
-        return "UTC"
-    return user.tenant.time_zone or "UTC"
 
 
 def zone(name: str) -> ZoneInfo:
@@ -24,10 +17,6 @@ def zone(name: str) -> ZoneInfo:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
         return ZoneInfo("UTC")  # a zone this server doesn't know must not break the dashboard
-
-
-def user_zone(user: User) -> ZoneInfo:
-    return zone(zone_name(user))
 
 
 def today(tz: ZoneInfo) -> date:

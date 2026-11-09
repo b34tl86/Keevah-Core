@@ -17,6 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Turn it on per organisation in Settings → Departments, under Fallback extension; it's off until then. Owners, admins and managers can use it, one person at a time.
   - The call log and the audit log record who did it.
   - Upgrading: the telephony service listens on a new loopback-only port, `TELEPHONY_CONTROL_PORT` (4580 by default).
+- One login in several organisations, with a role in each (Owner, Admin, Manager, Staff) and switches for transcripts, export and departments. The members API lives under `/api/tenants/{id}/members`. Every organisation keeps at least one Owner. A new organisation can name its first Owner.
+- Settings → Members replaces Users. Invite people with a role and their access (transcripts, export, departments), change their role or access, switch them off, or remove them.
+- Organisation switcher in the header, for people in more than one organisation.
+- The Organisations list marks organisations that need an owner.
+- Accepting an invite shows the organisation first. Someone who already has an account just joins.
+- Settings → Platform → Accounts lists every login and how many organisations it belongs to.
+- New organisations can invite their first owner.
 - Backups are set up from the dashboard (#1): Settings → Backups, for super admins.
   - Where they go: a folder on the server (or an NFS share mounted there), a network share (SMB), or cloud storage (Amazon S3, Wasabi, MinIO and other S3-compatible services). Test connection checks the location can be reached, written to and has room, and a new location is only saved once it passes. Passwords and keys are stored encrypted and never shown again.
   - When: daily, weekly or monthly, at a time in a chosen time zone. A new schedule applies straight away.
@@ -29,6 +36,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The packaged app can restore a backup: from the dashboard, or with `keevah restore FILE`.
 
 ### Changed
+- Menus, pages and buttons follow what each person may do in the organisation they're using.
+- Invites: someone who already has a Keevah account gets "You've been added to {organisation}" and joins without choosing a new password. Each organisation's invite link works on its own, and links sent before the upgrade still work.
+- `/api/users` is now for operators only: accounts across the platform.
+- Audit log: each line shows the role the person had at the time, and an organisation's log also shows its current members' sign-ins.
+- Staff can now mark messages returned, and undo it. Viewers, who became Staff, could only read the list. This is the one permission that widens in this release.
+- API: `/auth/me` adds `is_super_admin`, `memberships` and `active` (the organisation in use, with its capabilities and departments). It takes `?tenant_id=`. `role`, `tenant_id` and `tenant_name` are deprecated and will be removed.
+- Calls and the dashboard follow each person's access: someone limited to some departments sees only those departments' calls, counts and live calls (calls with no department aren't shown to them), and someone without the transcripts switch sees the summary but not the transcript.
 - A backup keeps the settings file's secrets in a separately sealed part, restored only on the server the backup came from.
 - Backups no longer need settings in `.env`. Servers that use `BACKUP_DIR` and the other `.env` settings keep working until the settings are saved in the dashboard.
 
