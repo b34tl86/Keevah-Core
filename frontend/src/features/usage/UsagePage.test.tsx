@@ -123,7 +123,7 @@ describe("Settings menu", () => {
       ["Email summaries", "/settings/email-summaries?tenant_id=7"],
       ["Data retention", "/settings/retention?tenant_id=7"],
       ["Usage", "/settings/usage?tenant_id=7"],
-      ["Users", "/settings/users?tenant_id=7"],
+      ["Members", "/settings/members?tenant_id=7"],
       ["Phone system", "/settings/phone-system?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
       ["Email server", "/settings/email"],
@@ -156,7 +156,7 @@ describe("Settings menu", () => {
       "Email summaries",
       "Data retention",
       "Usage",
-      "Users",
+      "Members",
       "Phone system",
       "My account",
     ]);
