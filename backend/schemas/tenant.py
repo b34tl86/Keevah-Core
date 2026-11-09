@@ -249,6 +249,7 @@ class TenantUpdate(BaseModel):
     department_options: DepartmentOptionsMap | None = None
     staff_directory: StaffDirectory | None = None
     dial_out_enabled: bool | None = None
+    allow_live_transfer: bool | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
 
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
@@ -316,6 +317,8 @@ class TenantOut(BaseModel):
     department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)
     staff_directory: list[StaffEntry] = Field(default_factory=list)
     dial_out_enabled: bool = False
+    # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
+    allow_live_transfer: bool = False
     outside_line_prefix: str = ""
     # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.
     staff_with_pin: list[str] = Field(default_factory=list)

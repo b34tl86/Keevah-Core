@@ -118,7 +118,36 @@ export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> 
         </FieldDescription>
         <FieldError id="ai-fallback-error">{errors.ai_fallback_extension?.message}</FieldError>
       </Field>
+      <LiveTransferField form={form} />
     </SettingsSection>
+  );
+}
+
+/** Staff sending a call in progress to the fallback extension from the dashboard (issue #16). Off by default. */
+function LiveTransferField({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "allow_live_transfer" }) ?? false;
+  const fallback = (useWatch({ control: form.control, name: "ai_fallback_extension" }) ?? "").trim();
+  return (
+    <Field orientation="horizontal" className="mt-5 items-start gap-3">
+      <Checkbox
+        id="allow-live-transfer"
+        className="mt-0.5"
+        checked={on}
+        aria-describedby="allow-live-transfer-description"
+        onCheckedChange={(checked) => form.setValue("allow_live_transfer", checked === true, { shouldDirty: true })}
+      />
+      <div className="grid gap-1">
+        <FieldLabel htmlFor="allow-live-transfer" className="cursor-pointer">
+          Let staff send live calls to the fallback
+        </FieldLabel>
+        <FieldDescription id="allow-live-transfer-description">
+          Owners, admins and managers get a "Send to fallback" button on each call in progress. Keeva tells the caller
+          she's putting them through, and they're connected once someone answers
+          {fallback ? ` extension ${fallback}` : ""}. If nobody does, Keeva takes a message.
+          {!fallback && " Set a fallback extension above first."}
+        </FieldDescription>
+      </div>
+    </Field>
   );
 }
 

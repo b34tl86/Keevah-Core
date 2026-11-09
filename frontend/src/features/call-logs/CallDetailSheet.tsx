@@ -32,6 +32,7 @@ const END_REASONS: Record<string, string> = {
   caller_hangup: "The caller hung up",
   end_call: "The AI finished the call",
   transferred: "Put through to a member of staff",
+  taken_over: "A member of staff took it from the dashboard",
   caller_pressed_0: "The caller pressed 0 for a person",
   no_input: "The caller stayed silent",
   connect_failed: "The AI couldn't be reached",

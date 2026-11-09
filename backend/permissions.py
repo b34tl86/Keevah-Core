@@ -29,6 +29,7 @@ class Cap(StrEnum):
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
+    CALLS_TAKE_OVER = "calls.take_over"  # send a call in progress to the fallback extension from the dashboard (#16)
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ ROLE_RANK = {MemberRole.staff: 1, MemberRole.manager: 2, MemberRole.admin: 3, Me
 
 _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT,
                          Cap.CALLS_MARK_RETURNED})
-_MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS,
+_MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
                                Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT}
 ROLE_CAPS: dict[MemberRole, frozenset[Cap]] = {
     MemberRole.owner: frozenset(Cap),
@@ -83,6 +84,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "ai_fallback_extension": Cap.SETTINGS_DEPARTMENTS, "department_extensions": Cap.SETTINGS_DEPARTMENTS,
     "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": Cap.SETTINGS_DEPARTMENTS,
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
+    "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

@@ -340,6 +340,7 @@ describe("SettingsPage: saving", () => {
       silence_prompt_seconds: 15,
       silence_hangup_seconds: 30,
       dial_out_enabled: false,
+      allow_live_transfer: false,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -559,6 +560,20 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ name: "Acme Corp", subdomain: "acme-hq", is_active: true });
+  });
+
+  it("lets staff send live calls to the fallback once turned on, off at first", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+
+    const box = await screen.findByRole("checkbox", { name: "Let staff send live calls to the fallback" });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(/connected once someone answers extension 100\. If nobody does/);
+    await user.click(box);
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ allow_live_transfer: true });
   });
 
   it("shows the save bar only while there are changes, and Discard restores the saved values", async () => {

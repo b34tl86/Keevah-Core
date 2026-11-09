@@ -10,6 +10,7 @@ import type { CallLog, TransferAttempt } from "@/types/api";
  */
 export function describeAttempt(attempt: TransferAttempt, { style = true }: { style?: boolean } = {}): string {
   if (attempt.dialled) return describeDialOut(attempt);
+  if (attempt.style === "takeover") return describeTakeover(attempt);
   const who = whoFor(attempt);
   // A style newer than this page is left out rather than printed raw.
   const known = attempt.style === "cold" || attempt.style === "warm";
@@ -40,6 +41,17 @@ function describeDialOut({ dialled, contact, person }: TransferAttempt): string 
   const number = formatUaeNational(dialled);
   const what = contact ? `${contact} (${number})` : number;
   return person ? `Dialled ${what} for ${person}` : `Dialled ${what}`;
+}
+
+/**
+ * Someone on the dashboard moved the call: "Sent to the fallback by Sam Lee", "Taken by Sam Lee", or, when nobody
+ * answered, "Sam Lee tried to send it to the fallback · no answer".
+ */
+function describeTakeover({ by, reason, outcome }: TransferAttempt): string {
+  const who = by || "A colleague";
+  const fallback = reason !== "taken";
+  if (outcome === "put_through") return fallback ? `Sent to the fallback by ${who}` : `Taken by ${who}`;
+  return fallback ? `${who} tried to send it to the fallback · no answer` : `${who} tried to take it · no answer`;
 }
 
 /** Who an attempt rang: the person as named, with their department, or the department alone. */

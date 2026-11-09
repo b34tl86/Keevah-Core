@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     fastagi_port: int = 4573
     audiosocket_host: str = "127.0.0.1"
     audiosocket_port: int = 9092
+    # The dashboard's commands to a call in progress (staff taking a live call), loopback only.
+    telephony_control_port: int = 4580
 
     # Global SMTP defaults (used if tenant does not configure custom SMTP server)
     smtp_host: str | None = None
