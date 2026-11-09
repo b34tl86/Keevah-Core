@@ -2,6 +2,7 @@
 
     keevah            start Keevah; the first run sets it up, then the dashboard opens in the browser
     keevah setup      set Keevah up without starting it, or change the Gemini API key
+    keevah restore FILE [--apply]   check a backup and, with --apply, restore it (Keevah must be stopped)
     keevah --help     every option
 
 Everything Keevah writes goes to the data folder (default_data_dir, or --data-dir). The program's own folder is only
@@ -10,6 +11,11 @@ read: in the package it is the bundle, which holds pyproject.toml and the built 
 The launcher stays in charge while Keevah runs. It starts the backend, and the telephony service on Linux, as two
 child processes, by running this same program again with an internal command (_backend, _telephony): a packaged app
 has no `python -m`. Ctrl+C stops both, and if either one stops, so does the other, as in scripts/run.sh.
+
+A restore asked for in the dashboard (Settings → Backups) is written to <data folder>/restore/request.json. The
+launcher looks for it every second while Keevah runs, and once before starting: it stops both services, swaps the
+checked backup in (scripts/restore_backup.py), starts them again and, if the dashboard doesn't answer, puts the old
+files back. How it went is in restore/status.json, which the dashboard reads.
 
 This folder has no __init__.py on purpose: a package named `packaging` would hide the library of that name.
 """
@@ -458,6 +464,7 @@ def service_environment(data_dir: Path, port: int, *, telephony: bool) -> dict[s
     # know whether telephony is off on purpose (then the System page says so instead of reporting an outage).
     env["TELEPHONY_ENABLED"] = "true" if telephony else "false"
     env["BACKEND_URL"] = f"http://{HOST}:{port}"  # where the telephony service reaches the backend this run
+    env["KEEVAH_LAUNCHER"] = "1"  # the dashboard can restore a backup: this launcher does the swap
     for name in NO_INPUT_VARIABLES[1:]:
         env.pop(name, None)  # the first run's answers, the password among them, stay in this process
     return env
@@ -554,15 +561,123 @@ def open_in_browser(url: str) -> None:
     threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
+# ------------------------------------------------------------------ restores asked for in the dashboard
+
+RESTORE_DIR = "restore"
+RESTORE_REQUEST = "request.json"
+RESTORE_STATUS = "status.json"
+
+
+def read_restore_request(data_dir: Path) -> dict | None:
+    """The restore the dashboard asked for, removed as it's read (never through a link). None when there's none, or
+    it isn't one the dashboard wrote."""
+    import json
+    import re
+
+    path = data_dir / RESTORE_DIR / RESTORE_REQUEST
+    if not (path.exists() or path.is_symlink()):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            data = os.read(fd, 4097)
+        finally:
+            os.close(fd)
+    except OSError:
+        data = b""
+    path.unlink(missing_ok=True)
+    try:
+        request = json.loads(data) if len(data) <= 4096 else None
+    except ValueError:
+        request = None
+    if not isinstance(request, dict) or not re.fullmatch(r"[0-9a-f]{16}", str(request.get("id", ""))):
+        return None
+    by = request.get("requested_by")
+    return {"id": request["id"], "requested_by": by if isinstance(by, int) and not isinstance(by, bool) else None}
+
+
+def restore_from_request(data_dir: Path, request: dict, *, stop, start, answering) -> str:
+    """Swap in the backup the dashboard checked (always <data folder>/restore/staged, never a path from the
+    request), around stopping and starting Keevah. Returns the outcome: succeeded, failed or rolled_back."""
+    from scripts import restore_backup
+
+    work = data_dir / RESTORE_DIR
+    status, journal = work / RESTORE_STATUS, work / "journal.json"
+    stop()
+    code = restore_backup.main(["--staged", str(work / "staged"), "--apply", "--root", str(data_dir),
+                                "--journal", str(journal), "--status", str(status), "--id", request["id"],
+                                *(["--by", str(request["requested_by"])] if request["requested_by"] else [])])
+    start()
+    if code != 0:
+        _finish_restore(status, "failed", None)
+        return "failed"
+    if answering():
+        journal.unlink(missing_ok=True)
+        _finish_restore(status, "succeeded", None)
+        return "succeeded"
+    stop()
+    try:
+        restore_backup.rollback(journal)
+        outcome, note = "rolled_back", "Keevah didn't start on the restored backup, so the files it replaced were put back."
+    except (OSError, ValueError) as exc:
+        outcome, note = "failed", f"Keevah didn't start on the restored backup, and putting the old files back failed ({exc})."
+    start()
+    _finish_restore(status, outcome, note)
+    return outcome
+
+
+def restore_command(argv: list[str]) -> int:
+    """`keevah restore FILE [--apply] [--decrypted] [--data-dir FOLDER]`: scripts/restore_backup.py on this data
+    folder (Keevah must be stopped for --apply)."""
+    parser = argparse.ArgumentParser(prog="keevah restore", add_help=False)
+    parser.add_argument("--data-dir")
+    known, rest = parser.parse_known_args(argv)
+    from scripts import restore_backup
+
+    return restore_backup.main([*rest, "--root", str(resolve_data_dir(known.data_dir))])
+
+
+def _finish_restore(status: Path, outcome: str, note: str | None) -> None:
+    import json
+
+    try:
+        value = json.loads(status.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        value = {}
+    detail = " ".join(x for x in (value.get("detail"), note) if x) or None
+    temp = status.with_name(status.name + ".tmp")
+    temp.write_text(json.dumps({**value, "step": "done", "outcome": outcome, "detail": detail}), encoding="utf-8")
+    os.replace(temp, status)
+
+
 def run_services(data_dir: Path, port: int, *, telephony: bool, browser: bool) -> int:
     url = f"http://{HOST}:{port}"
     env = service_environment(data_dir, port, telephony=telephony)
     _stop_on_signals()
     services: list[Service] = []
-    try:
+
+    def start_all() -> None:
+        services.clear()
         services.append(start_service("backend", ["_backend", "--port", str(port)], data_dir, env))
         if telephony:
             services.append(start_service("telephony service", ["_telephony"], data_dir, env))
+
+    def restore_if_asked() -> bool:
+        request = read_restore_request(data_dir)
+        if request is None:
+            return False
+        print("\nRestoring a backup asked for in the dashboard. Keevah will restart.")
+        outcome = restore_from_request(data_dir, request, stop=lambda: stop_services(list(services)),
+                                       start=start_all, answering=lambda: wait_until_answering(url, services))
+        print({"succeeded": "Restored. Keevah is running on the restored data.",
+               "rolled_back": "Keevah didn't start on the restored data, so the old files were put back.",
+               "failed": "The restore didn't go ahead; see the dashboard."}[outcome] + "\n")
+        signal.signal(signal.SIGINT, signal.default_int_handler)  # stop_services ignores Ctrl+C while it stops
+        return True
+
+    try:
+        if not restore_if_asked():  # one asked for just before Keevah stopped goes first
+            start_all()
         if not wait_until_answering(url, services):
             return _one_stopped(services, before_ready=True)
         print(f"\nKeevah is running. Your data is in {data_dir}")
@@ -572,8 +687,12 @@ def run_services(data_dir: Path, port: int, *, telephony: bool, browser: bool) -
         print("Press Ctrl+C to stop.\n")
         if browser:
             open_in_browser(url)
+        ticks = 0
         while all(service.running() for service in services):
             time.sleep(0.5)
+            ticks += 1
+            if ticks % 2 == 0:
+                restore_if_asked()
         return _one_stopped(services, before_ready=False)
     except KeyboardInterrupt:
         print("\nStopping Keevah...")
@@ -741,6 +860,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in INTERNAL:
         return INTERNAL[argv[0]](argv[1:])
+    if argv and argv[0] == "restore":
+        return restore_command(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
