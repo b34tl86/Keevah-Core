@@ -324,7 +324,7 @@ Restrained and compact.
 
 ### Navigation
 - **Sidebar:** the charcoal sign panel. Group labels in the Label style in Sign-Panel Muted. Items are 14px text with a 16px icon, 8px padding, 4.8px radius; hover fills Sign-Panel Active. The active item fills Sign-Panel Active, goes semibold white and carries the 3px yellow location bar on its left edge. Collapses to icons; on phones it opens as a sheet.
-- **Settings rail:** the same grammar on the ground: grouped items in Quiet Ink, the active item on a white fill, semibold, with the same yellow location bar. Setup carries its progress ("2 of 6") in Caption on the right until the required steps are done.
+- **Settings rail:** the same grammar on the ground. Group labels in the Label style in full ink, never a link, and a hairline rule between groups; each group is a labelled `group` for screen readers. The group's items sit indented under it on a hairline, in Quiet Ink at regular weight. The active item is on a white fill, semibold, with the same yellow location bar laid on that hairline, and its group's label carries a small yellow dot. Setup carries its progress ("2 of 6") in Caption on the right until the required steps are done.
 
 ### Board Table
 Every table in the app shares the board header: a near-black strip 40px tall with Label-style column labels in Board Head Grey. Rows are white, divided by Board Rule hairlines, hover to Quiet Fill, and a whole row is one link (the name's link stretches across it). Figures are tabular; the calls-today count is right-aligned at Headline size with "last 23:04" beneath.

@@ -100,6 +100,7 @@ export function SettingsLayout() {
   const navigate = useNavigate();
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
   const groups = useGroups(isSuper, user.role);
+  const navId = useId();
   const href = (item: Item) => (item.scoped && isSuper && tenantId ? `${item.path}?tenant_id=${tenantId}` : item.path);
   // A link to a section or a field ("#pbx" from the setup checklist, "#call-ring_seconds" from the search) opens there,
   // on whichever settings page it is.
@@ -133,41 +134,58 @@ export function SettingsLayout() {
             </NativeSelect>
           </div>
           <nav aria-label="Settings" className="hidden lg:block">
-            {groups.map((group) => (
-              <div key={group.label} className="mb-5">
-                <p className="px-3 pb-1.5 text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-                  {group.label}
-                </p>
-                {group.label === "Organisation" &&
-                  (isSuper ? (
-                    <OrganisationPicker tenantId={tenantId} className="mb-2 px-1" />
-                  ) : (
-                    <p className="px-3 pb-2 text-sm font-semibold">{user.tenant_name}</p>
-                  ))}
-                <ul className="space-y-0.5">
-                  {group.items.map((item) => {
-                    const active = pathname === item.path;
-                    return (
-                      <li key={item.path}>
-                        <NavLink
-                          to={href(item)}
-                          aria-current={active ? "page" : undefined}
-                          className={cn(
-                            "flex items-baseline justify-between gap-2 rounded-md px-3 py-1.5 text-sm no-underline transition-colors hover:bg-muted",
-                            active
-                              ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--wayfinding)]"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {item.label}
-                          {item.path === "/settings/setup" && <SetupProgress tenantId={tenantId} />}
-                        </NavLink>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
+            {groups.map((group, index) => {
+              // The group of the page you're on: its title carries the yellow marker too.
+              const current = group.items.some((item) => item.path === pathname);
+              const titleId = `${navId}-group-${index}`;
+              return (
+                // A labelled group, so a screen reader names the group as you move into its links.
+                <div
+                  key={group.label}
+                  role="group"
+                  aria-labelledby={titleId}
+                  className="border-t border-border pt-3 pb-3 first:border-t-0 first:pt-0"
+                >
+                  {/* A label, not a link: no hover, no pointer. */}
+                  <p
+                    id={titleId}
+                    className="flex items-center gap-2 px-3 pb-2 text-xs font-semibold tracking-[0.06em] text-foreground uppercase"
+                  >
+                    {group.label}
+                    {current && <span aria-hidden="true" className="size-1.5 rounded-full bg-wayfinding" />}
+                  </p>
+                  {group.label === "Organisation" &&
+                    (isSuper ? (
+                      <OrganisationPicker tenantId={tenantId} className="mb-2 px-1" />
+                    ) : (
+                      <p className="px-3 pb-2 text-sm font-semibold">{user.tenant_name}</p>
+                    ))}
+                  {/* Indented under the title on a hairline, so the pages read as the group's own. */}
+                  <ul className={cn("ml-3 space-y-0.5 border-l", current ? "border-foreground/25" : "border-border")}>
+                    {group.items.map((item) => {
+                      const active = pathname === item.path;
+                      return (
+                        <li key={item.path}>
+                          <NavLink
+                            to={href(item)}
+                            aria-current={active ? "page" : undefined}
+                            className={cn(
+                              "-ml-px flex items-baseline justify-between gap-2 rounded-r-md px-3 py-1.5 text-sm font-normal no-underline transition-colors hover:bg-muted",
+                              active
+                                ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--wayfinding)]"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {item.label}
+                            {item.path === "/settings/setup" && <SetupProgress tenantId={tenantId} />}
+                          </NavLink>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
           </nav>
         </div>
       </aside>

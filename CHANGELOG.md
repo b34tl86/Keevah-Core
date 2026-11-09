@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The Settings menu's group titles stand out from the pages under them. Titles are in full-strength text with a line between groups, and each group's pages are indented beneath its title. The group you're in is marked in yellow, and screen readers name the group as you move into it.
+
 ## [1.10.0] - 2026-11-06
 
 Settings is a page per job, grouped by what you came to do, instead of one long Reception settings page.
