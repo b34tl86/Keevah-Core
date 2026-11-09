@@ -7,7 +7,7 @@ import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { isSuper } from "@/lib/roles";
+import { canAny } from "@/lib/capabilities";
 import { SETTINGS } from "./index";
 import { searchSettings, settingHref, tenantInView, whereItLives, type Setting } from "./search";
 
@@ -27,7 +27,7 @@ export default function SearchDialog({ onClose, initialQuery = "" }: { onClose: 
   const listId = useId();
   const optionId = (i: number) => `${listId}-option-${i}`;
 
-  const results = useMemo(() => searchSettings(SETTINGS, query, user.role), [query, user.role]);
+  const results = useMemo(() => searchSettings(SETTINGS, query, user), [query, user]);
   const typed = query.trim();
   const open = results.length > 0;
   const status = !typed ? "" : open ? plural(results.length) : `No settings match ‘${typed}’`;
@@ -39,7 +39,7 @@ export default function SearchDialog({ onClose, initialQuery = "" }: { onClose: 
 
   const pick = (setting: Setting) => {
     picked.current = true;
-    const tenantId = isSuper(user.role) ? tenantInView(pathname, search) : null;
+    const tenantId = user.is_super_admin ? tenantInView(pathname, search) : null;
     onClose();
     void navigate(settingHref(setting, tenantId));
   };
@@ -123,7 +123,7 @@ export default function SearchDialog({ onClose, initialQuery = "" }: { onClose: 
           <p className="px-4 py-6 text-center text-sm text-muted-foreground" aria-hidden={!!typed || undefined}>
             {typed
               ? status
-              : `Type a setting's name or what it's for, such as ${user.role === "viewer" ? "“password” or “two-step”" : "“voice” or “opening hours”"}.`}
+              : `Type a setting's name or what it's for, such as ${canAny(user, ["settings.view"]) ? "“voice” or “opening hours”" : "“password” or “two-step”"}.`}
           </p>
         )}
         {/* Said, not shown: the count as it changes, and that nothing matches (shown above too). */}

@@ -16,7 +16,7 @@ import {
 import { useUser } from "@/auth/auth";
 import { APP_NAME } from "@/lib/app";
 import { zoneLabel } from "@/lib/format";
-import { NAV_GROUPS, type NavItem } from "./nav";
+import { NAV_GROUPS, navItemVisible, type NavItem } from "./nav";
 
 function isActive(item: NavItem, pathname: string) {
   return item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`);
@@ -48,7 +48,7 @@ export function AppSidebar() {
 
       <SidebarContent>
         {NAV_GROUPS.map((group) => {
-          const items = group.items.filter((item) => item.roles.includes(user.role));
+          const items = group.items.filter((item) => navItemVisible(item, user));
           if (!items.length) return null;
           return (
             <SidebarGroup key={group.label}>

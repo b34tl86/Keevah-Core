@@ -2,9 +2,11 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { server } from "@/test/msw";
+import { withCaps } from "@/test/caps";
 import { makeCallLog, makeCallLogDetail, makeMe, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { CallDetailRoute } from "./CallDetailSheet";
+import { TRANSCRIPT_HIDDEN } from "./copy";
 import { CallLogsPage } from "./CallLogsPage";
 import { listItemTexts, mockCallLogDetail, mockCallLogList, mockTenants } from "./test-utils";
 
@@ -187,20 +189,27 @@ describe("CallDetailRoute", () => {
     expect(sent).toEqual(["POST 101", "DELETE 101"]);
   });
 
-  it("only messages have the control, and viewers see the state without it", async () => {
+  it("only messages have the control, and people without calls.mark_returned see the state without it", async () => {
+    const reader = withCaps(makeMe("staff"), { remove: ["calls.mark_returned"] });
     mockCallLogList();
     mockCallLogDetail(makeCallLogDetail({ disposition: "voicemail", returned_at: "2026-10-25T08:00:00" }));
-    const { unmount } = renderCallLogs("/call-logs/101", makeMe("viewer"));
+    const { unmount } = renderCallLogs("/call-logs/101", reader);
     const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
     expect(within(dialog).getByText("Returned")).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
     unmount();
 
     mockCallLogDetail(makeCallLogDetail({ disposition: "voicemail", returned_at: null }));
-    const viewer = renderCallLogs("/call-logs/101", makeMe("viewer"));
+    const viewer = renderCallLogs("/call-logs/101", reader);
     await screen.findByRole("dialog", { name: "Alice Wong" });
     expect(screen.queryByRole("button", { name: "Mark as returned" })).not.toBeInTheDocument();
     viewer.unmount();
+
+    // Staff ring callers back, so they mark it.
+    const staff = renderCallLogs("/call-logs/101", makeMe("staff"));
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(screen.getByRole("button", { name: "Mark as returned" })).toBeInTheDocument();
+    staff.unmount();
 
     // A call that left no message has nothing to return.
     mockCallLogDetail(makeCallLogDetail({ disposition: "completed" }));
@@ -294,6 +303,17 @@ describe("CallDetailRoute", () => {
     expect(dialog).toHaveAccessibleDescription("+971 50 123 4567");
     expect(within(dialog).getByText("No summary was generated for this call.")).toBeInTheDocument();
     expect(within(dialog).getByText("No transcript was recorded.")).toBeInTheDocument();
+  });
+
+  it("says the transcript is hidden from someone who may not read transcripts", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ transcripts: [], transcripts_hidden: true }));
+    renderCallLogs("/call-logs/101", withCaps(makeMe("staff"), { remove: ["calls.transcripts"] }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText(TRANSCRIPT_HIDDEN)).toBeInTheDocument();
+    expect(within(dialog).queryByText("No transcript was recorded.")).not.toBeInTheDocument();
+    // The summary stays.
+    expect(within(dialog).getByText("Caller disputed invoice INV-221 and asked for a callback.")).toBeInTheDocument();
   });
 
   it("renders caller-supplied text as text", async () => {

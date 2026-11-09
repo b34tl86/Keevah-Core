@@ -1,16 +1,14 @@
-import { Building2Icon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
-import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
 import { SettingsSearchShortcut } from "@/features/settings-search/SettingsSearch";
-import { useTenantNames } from "@/features/tenants/api";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn } from "@/lib/format";
 import { msSinceLastRefresh, refreshSession } from "@/lib/session";
 import { AppSidebar } from "./AppSidebar";
 import { ThemeMenu, UserMenu } from "./HeaderMenus";
+import { OrganisationSwitcher } from "./OrganisationSwitcher";
 
 const KEEP_ALIVE_MS = 10 * 60_000;
 
@@ -49,32 +47,6 @@ function useRouteChangeEffects(mainRef: React.RefObject<HTMLElement | null>) {
   }, [pathname, setOpenMobile, mainRef]);
 }
 
-/**
- * Which organisation you're looking at. Client staff always see their own; a super admin sees the one in
- * context (an organisation's page, or settings scoped to one) and nothing on platform-wide pages, where the
- * page title already says where they are.
- */
-function OrgName() {
-  const user = useUser();
-  const { pathname, search } = useLocation();
-  const tenantNames = useTenantNames();
-  const isSuper = user.role === "super_admin";
-  const inContext = isSuper
-    ? Number(/^\/organisations\/(\d+)/.exec(pathname)?.[1] ?? new URLSearchParams(search).get("tenant_id")) || null
-    : null;
-  const name = isSuper ? (inContext ? tenantNames.get(inContext) : undefined) : (user.tenant_name ?? "Your organisation");
-  if (!name) return null;
-  return (
-    <>
-      <Separator orientation="vertical" className="mr-1 data-vertical:h-4 data-vertical:self-center" />
-      <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-        <Building2Icon className="size-4 shrink-0" aria-hidden="true" />
-        <span className="truncate">{name}</span>
-      </span>
-    </>
-  );
-}
-
 /** The signed-in user's own clock (the organisation's zone; UTC for super admins). */
 function HeaderClock() {
   const user = useUser();
@@ -97,7 +69,7 @@ function ShellContent() {
     <SidebarInset>
       <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4">
         <SidebarTrigger aria-label="Toggle navigation" />
-        <OrgName />
+        <OrganisationSwitcher />
         <div className="ml-auto flex items-center gap-1">
           <HeaderClock />
           <ThemeMenu />

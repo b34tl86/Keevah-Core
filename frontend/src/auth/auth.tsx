@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
 import { setDisplayTimeZone } from "@/lib/format";
@@ -40,7 +40,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Set during render, not in an effect, so the first page already shows the organisation's times and its first
   // requests already name the organisation the server chose.
   setDisplayTimeZone(me.data?.time_zone);
-  followServer(me.data);
+  // Each answer is followed once, when it arrives, so a switch in progress (the store already names the new
+  // organisation, its answer not back yet) isn't undone by a render of the old answer.
+  const [followed, setFollowed] = useState<Me | null | undefined>(undefined);
+  if (me.data !== followed) {
+    setFollowed(me.data);
+    followServer(me.data);
+  }
 
   const clearSession = useCallback(() => {
     queryClient.setQueryData(ME_KEY, null);

@@ -6,7 +6,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { DAYS, describedBy, timeZones, type Day, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
-export function HoursSection({ form }: { form: UseFormReturn<SettingsValues> }) {
+/** `canChangeZone`: the time zone is the receptionist's clock (settings.reception); without it, it's shown read-only. */
+export function HoursSection({ form, canChangeZone = true }: { form: UseFormReturn<SettingsValues>; canChangeZone?: boolean }) {
   const { register } = form;
   const { errors } = form.formState;
   const enabled = useWatch({ control: form.control, name: "hours_enabled" });
@@ -25,6 +26,7 @@ export function HoursSection({ form }: { form: UseFormReturn<SettingsValues> }) 
             id="time-zone"
             aria-invalid={!!errors.time_zone}
             aria-describedby={describedBy("time-zone-description", errors.time_zone && "time-zone-error")}
+            disabled={!canChangeZone}
             {...register("time_zone")}
           >
             {timeZones(savedZone).map((zone) => (
@@ -35,6 +37,7 @@ export function HoursSection({ form }: { form: UseFormReturn<SettingsValues> }) 
           </NativeSelect>
           <FieldDescription id="time-zone-description">
             Opening hours use this time zone, and the receptionist is told the local time on every call.
+            {!canChangeZone && " Only an owner or admin can change it."}
           </FieldDescription>
           <FieldError id="time-zone-error">{errors.time_zone?.message}</FieldError>
         </Field>

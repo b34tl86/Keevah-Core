@@ -74,6 +74,14 @@ describe("TenantsPage", () => {
     );
   });
 
+  it("flags an organisation that needs an owner", async () => {
+    mockList([makeTenant({ needs_owner: true }), makeTenant({ id: 8, name: "Globex", subdomain: "globex" })]);
+    renderTenants();
+    const table = await screen.findByRole("table", { name: "Organisations" });
+    expect(within(within(table).getByRole("row", { name: /Acme Corp/ })).getByText("Needs an owner")).toBeInTheDocument();
+    expect(within(within(table).getByRole("row", { name: /Globex/ })).queryByText("Needs an owner")).toBeNull();
+  });
+
   it("searches by PBX host and sorts by created date", async () => {
     mockList();
     const { user } = renderTenants();

@@ -5,7 +5,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { ForbiddenPage } from "@/features/errors/ErrorPages";
 import { canAny, type Capability } from "@/lib/capabilities";
 import { loginUrlFor } from "@/lib/safe-next";
-import type { Role } from "@/types/api";
 import { useAuth } from "./auth";
 
 function FullPageSpinner() {
@@ -32,10 +31,10 @@ export function RequireAuth({ children }: { children?: ReactNode }) {
   return children ?? <Outlet />;
 }
 
-/** Renders the in-shell 403 page for roles that can't use this route. The API enforces it too. */
-export function RequireRole({ roles, children }: { roles: readonly Role[]; children?: ReactNode }) {
+/** Platform pages: operators only; everyone else gets the in-shell 403 page. The API enforces it too. */
+export function RequireRole({ children }: { children?: ReactNode }) {
   const { user } = useAuth();
-  if (!user || !roles.includes(user.role)) return <ForbiddenPage />;
+  if (!user?.is_super_admin) return <ForbiddenPage />;
   return children ?? <Outlet />;
 }
 

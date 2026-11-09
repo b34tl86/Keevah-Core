@@ -20,7 +20,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { tenantQuery } from "@/features/tenants/api";
 import { request } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { isAdmin } from "@/lib/roles";
+import { can } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
 
 /** The ring time plus Keeva's handover line and the bridge: the backend answers once it knows. */
@@ -38,10 +38,10 @@ const sendToFallback = (call: LiveCall) =>
     timeoutMs: TAKE_OVER_TIMEOUT_MS,
   });
 
-/** Shown when the organisation allows it, it has a fallback extension, and this person may (owners and admins). */
+/** Shown when the organisation allows it, it has a fallback extension, and this person may (calls.take_over). */
 export function SendToFallback({ call }: { call: LiveCall }) {
   const user = useUser();
-  const allowed = isAdmin(user.role);
+  const allowed = can(user, "calls.take_over");
   const tenant = useQuery({ ...tenantQuery(call.tenant_id), enabled: allowed, staleTime: 60_000 });
   const [confirming, setConfirming] = useState(false);
   const send = useMutation({

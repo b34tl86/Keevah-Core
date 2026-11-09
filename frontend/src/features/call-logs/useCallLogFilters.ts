@@ -3,7 +3,6 @@ import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
 import { toQueryString, type Query } from "@/lib/api";
-import { isSuper } from "@/lib/roles";
 import { DISPOSITIONS } from "@/lib/status";
 import type { CallLogFilters, Disposition } from "@/types/api";
 
@@ -113,7 +112,7 @@ export interface UpdateOptions {
 
 export function useCallLogFilters() {
   const user = useUser();
-  const canFilterTenant = isSuper(user.role);
+  const canFilterTenant = user.is_super_admin;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const filters = useMemo(() => parseCallLogFilters(searchParams, canFilterTenant), [searchParams, canFilterTenant]);
