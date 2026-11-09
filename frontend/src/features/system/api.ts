@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, request } from "@/lib/api";
 import type { BackupStatus, Incidents, TestAlertResult } from "@/types/api";
 
 export type CheckStatus = "ok" | "warning" | "error" | "not_configured";
@@ -17,6 +17,12 @@ export interface SystemStatus {
   live_model: string;
   summary_model: string;
   checks: HealthCheck[];
+  /** This server's id (data/identity/, never in a backup). */
+  server_id: string;
+  /** The licence edition, in words: "Self-hosted". */
+  edition: string;
+  /** Saved secrets this server's key can't open (it's not the server they were entered on): enter them again. */
+  reenter: Array<{ label: string; where: string; count: number }>;
 }
 
 /** GET/PUT /api/system/security-policy. Saving replaces the whole policy. */
@@ -208,4 +214,182 @@ export const updatesApi = {
   /** Tried with GitHub first (422 on token when GitHub turns it away), then the releases are checked with it. */
   saveToken: (token: string) => api.put<UpdatesView>("/api/system/updates/github-token", { token }),
   removeToken: () => api.delete<UpdatesView>("/api/system/updates/github-token"),
+};
+
+// ------------------------------------------------------------------ backups (Settings → Backups)
+
+export type BackupLocationKind = "folder" | "smb" | "s3";
+
+/** A saved location as the API shows it: secrets only as has_*. */
+export type BackupLocation =
+  | { kind: "folder"; path: string }
+  | { kind: "smb"; server: string; port: number; share: string; folder: string; username: string; has_password: boolean }
+  | {
+      kind: "s3";
+      endpoint: string;
+      region: string;
+      bucket: string;
+      prefix: string;
+      access_key_id: string;
+      has_secret_access_key: boolean;
+    };
+
+/** What's sent: a secret left out (undefined) keeps the saved one; "" removes it. */
+export type BackupLocationInput =
+  | { kind: "folder"; path: string }
+  | { kind: "smb"; server: string; port: number; share: string; folder: string; username: string; password?: string }
+  | {
+      kind: "s3";
+      endpoint: string;
+      region: string;
+      bucket: string;
+      prefix: string;
+      access_key_id: string;
+      secret_access_key?: string;
+    };
+
+export interface BackupSchedule {
+  every: "day" | "week" | "month";
+  /** "HH:MM" */
+  at: string;
+  /** Monday 0 … Sunday 6. */
+  weekday: number;
+  /** 1–28. */
+  monthday: number;
+  /** An IANA zone; "" is the server's own time. */
+  time_zone: string;
+}
+
+export interface BackupKeep {
+  by: "count" | "days";
+  count: number;
+  days: number;
+}
+
+export interface BackupNotify {
+  /** Empty: every super admin. */
+  to: string[];
+  failures_only: boolean;
+}
+
+export interface BackupSettings {
+  location: BackupLocation | null;
+  age_recipient: string;
+  schedule: BackupSchedule;
+  keep: BackupKeep;
+  notify: BackupNotify;
+  /** "server": still the .env values, until saved here. */
+  source: "dashboard" | "server";
+  configured: boolean;
+}
+
+export interface BackupSettingsUpdate {
+  location: BackupLocationInput;
+  age_recipient: string;
+  schedule: BackupSchedule;
+  keep: BackupKeep;
+  notify: BackupNotify;
+}
+
+export interface BackupSettingsSaved {
+  settings: BackupSettings;
+  /** The location was changed: where backups went before, and how many are there. */
+  moved_from: { location: string | null; copies: number } | null;
+}
+
+export interface LocationTestResult {
+  ok: boolean;
+  detail: string;
+  free_bytes: number | null;
+  needed_bytes: number | null;
+}
+
+export interface BackupListItem {
+  /** null for a run that failed (no archive). */
+  name: string | null;
+  at: string | null;
+  size_bytes: number | null;
+  ok: boolean;
+  trigger: string | null;
+  detail?: string | null;
+}
+
+export interface BackupList {
+  location: string | null;
+  items: BackupListItem[];
+  /** The location couldn't be listed. */
+  error: string | null;
+}
+
+export interface RestoreSummary {
+  created_at: string | null;
+  app_version: string | null;
+  edition: string;
+  server_id: string | null;
+  /** false: made on another server; its data comes back, its secrets don't. */
+  same_server: boolean;
+  files: number;
+  knowledge_files: number;
+  secrets: string | null;
+}
+
+export interface RestoreState {
+  /** Who swaps the files in: the installer's helper, the packaged app's launcher, or nobody (restore by hand). */
+  helper: "linux" | "launcher" | null;
+  staged: RestoreSummary | null;
+  pending: boolean;
+  last: { id: string | null; step: string; outcome: "succeeded" | "failed" | "rolled_back" | null; detail: string | null; at?: string } | null;
+  max_upload_bytes: number;
+  chunk_bytes: number;
+}
+
+export const backupKeys = {
+  settings: ["system", "backups", "settings"] as const,
+  list: ["system", "backups", "list"] as const,
+  restore: ["system", "backups", "restore"] as const,
+};
+
+export const backupSettingsQuery = () =>
+  queryOptions({
+    queryKey: backupKeys.settings,
+    queryFn: ({ signal }) => api.get<BackupSettings>("/api/system/backups/settings", undefined, signal),
+  });
+
+/** Lists the location (a share or a bucket over the network): asked for on each visit. */
+export const backupListQuery = () =>
+  queryOptions({
+    queryKey: backupKeys.list,
+    queryFn: ({ signal }) => api.get<BackupList>("/api/system/backups/list", undefined, signal),
+    staleTime: 0,
+  });
+
+export const restoreStateQuery = () =>
+  queryOptions({
+    queryKey: backupKeys.restore,
+    queryFn: ({ signal }) => api.get<RestoreState>("/api/system/backups/restore", undefined, signal),
+    staleTime: 0,
+  });
+
+export const backupsApi = {
+  /** Tests the location first when it changed: 400 on location when the test fails. */
+  saveSettings: (body: BackupSettingsUpdate) => api.put<BackupSettingsSaved>("/api/system/backups/settings", body),
+  /** Reaches the location, writes and removes a probe file, checks its free space. 10 a minute. */
+  testLocation: (location: BackupLocationInput) =>
+    api.post<LocationTestResult>("/api/system/backups/test-location", { location }),
+  /** 202: copies the previous location's backups here, in the background (GET /backups shows progress). */
+  copyPrevious: () => api.post<{ started: boolean }>("/api/system/backups/copy"),
+  startUpload: (size: number) => api.post<{ id: string }>("/api/system/backups/restore/uploads", { size }),
+  uploadChunk: (id: string, offset: number, chunk: Blob) =>
+    request<{ received: number }>(`/api/system/backups/restore/uploads/${id}`, {
+      method: "PUT",
+      body: chunk,
+      query: { offset },
+      timeoutMs: 120_000,
+    }),
+  /** Decrypts with the private key (never stored) and checks every file. 400 on key with the reason. */
+  check: (body: { upload_id?: string; backup?: string; key: string }) =>
+    request<RestoreSummary>("/api/system/backups/restore/check", { method: "POST", body, timeoutMs: 15 * 60_000 }),
+  /** 202: the restore helper stops Keevah, swaps the backup in and starts it again. 400 on current_password. */
+  restore: (current_password: string) => api.post<{ id: string }>("/api/system/backups/restore", { current_password }),
+  discard: () => api.delete<void>("/api/system/backups/restore"),
 };

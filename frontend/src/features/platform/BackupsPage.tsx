@@ -1,0 +1,750 @@
+// Settings → Platform → Backups (super admins): where backups go, the key they're sealed to, when they run, how
+// many are kept and who's told; then the list of backups and restoring one. A location is saved only once it
+// passes Test connection (the API tests it again when it changed). Saved passwords and keys never come back: the
+// field shows "Saved" with a Change button.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { HardDriveIcon, PlugZapIcon } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { cn } from "cn";
+import { StateWord } from "@/components/common/badges";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PasswordInput } from "@/components/common/PasswordInput";
+import { Section } from "@/components/common/Section";
+import { ErrorState, FormError } from "@/components/common/states";
+import { TestResult } from "@/components/common/TestResult";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { timeZones } from "@/features/settings/settings-form";
+import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
+import { errorMessage, type ApiError } from "@/lib/errors";
+import { pluralize } from "@/lib/format";
+import {
+  backupKeys,
+  backupSettingsQuery,
+  backupsApi,
+  backupsQuery,
+  systemKeys,
+  type BackupLocation,
+  type BackupLocationInput,
+  type BackupLocationKind,
+  type BackupSettings,
+  type BackupSettingsUpdate,
+} from "@/features/system/api";
+import { BackupListSection } from "./BackupRestore";
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const KINDS: Array<{ value: BackupLocationKind; label: string }> = [
+  { value: "folder", label: "Folder" },
+  { value: "smb", label: "Network share" },
+  { value: "s3", label: "Cloud storage" },
+];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The form's values: everything as typed. A secret is null while the saved one is kept. */
+interface Draft {
+  kind: BackupLocationKind;
+  path: string;
+  server: string;
+  port: string;
+  share: string;
+  folder: string;
+  username: string;
+  password: string | null;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  access_key_id: string;
+  secret_access_key: string | null;
+  age_recipient: string;
+  every: "day" | "week" | "month";
+  at: string;
+  weekday: string;
+  monthday: string;
+  time_zone: string;
+  keep_by: "count" | "days";
+  keep_count: string;
+  keep_days: string;
+  notify_to: string;
+  failures_only: boolean;
+}
+
+function toDraft(s: BackupSettings): Draft {
+  const loc: Partial<Record<string, unknown>> = (s.location ?? { kind: "folder", path: "" }) as BackupLocation;
+  const text = (key: string, fallback = "") => (typeof loc[key] === "string" ? (loc[key] as string) : fallback);
+  return {
+    kind: (s.location?.kind ?? "folder") as BackupLocationKind,
+    path: text("path"),
+    server: text("server"),
+    port: typeof loc.port === "number" ? String(loc.port) : "445",
+    share: text("share"),
+    folder: text("folder"),
+    username: text("username"),
+    password: loc.has_password ? null : "",
+    endpoint: text("endpoint"),
+    region: text("region"),
+    bucket: text("bucket"),
+    prefix: text("prefix"),
+    access_key_id: text("access_key_id"),
+    secret_access_key: loc.has_secret_access_key ? null : "",
+    age_recipient: s.age_recipient,
+    every: s.schedule.every,
+    at: s.schedule.at,
+    weekday: String(s.schedule.weekday),
+    monthday: String(s.schedule.monthday),
+    time_zone: s.schedule.time_zone,
+    keep_by: s.keep.by,
+    keep_count: String(s.keep.count),
+    keep_days: String(s.keep.days),
+    notify_to: s.notify.to.join(", "),
+    failures_only: s.notify.failures_only,
+  };
+}
+
+function toLocation(d: Draft): BackupLocationInput {
+  if (d.kind === "folder") return { kind: "folder", path: d.path.trim() };
+  if (d.kind === "smb") {
+    return {
+      kind: "smb",
+      server: d.server.trim(),
+      port: Number(d.port) || 445,
+      share: d.share.trim(),
+      folder: d.folder.trim(),
+      username: d.username.trim(),
+      ...(d.password !== null ? { password: d.password } : {}),
+    };
+  }
+  return {
+    kind: "s3",
+    endpoint: d.endpoint.trim(),
+    region: d.region.trim(),
+    bucket: d.bucket.trim(),
+    prefix: d.prefix.trim(),
+    access_key_id: d.access_key_id.trim(),
+    ...(d.secret_access_key !== null ? { secret_access_key: d.secret_access_key } : {}),
+  };
+}
+
+const emails = (text: string) =>
+  text
+    .split(/[\s,;]+/)
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+/** Field errors before anything is sent; the API checks again. */
+function validate(d: Draft): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (d.kind === "folder" && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(d.path.trim()))
+    errors.path = "Enter the folder's full path, starting with / (or a drive letter on Windows).";
+  if (d.kind === "smb") {
+    if (!d.server.trim()) errors.server = "Enter the server's name or address.";
+    if (!d.share.trim()) errors.share = "Enter the share's name.";
+    if (!/^\d+$/.test(d.port) || Number(d.port) < 1 || Number(d.port) > 65535) errors.port = "Port must be 1 to 65535.";
+  }
+  if (d.kind === "s3") {
+    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(d.bucket.trim())) errors.bucket = "Enter the bucket's name (lower case).";
+    if (!d.access_key_id.trim()) errors.access_key_id = "Enter the access key.";
+    if (d.endpoint.trim() && !/^https?:\/\//.test(d.endpoint.trim()))
+      errors.endpoint = "Start with https:// (or http:// on your own network).";
+  }
+  if (!d.age_recipient.trim().startsWith("age1")) errors.age_recipient = "Paste the public key; it starts with age1.";
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.at)) errors.at = "Enter a time such as 02:30.";
+  const keep = d.keep_by === "count" ? d.keep_count : d.keep_days;
+  const max = d.keep_by === "count" ? 1000 : 3650;
+  if (!/^\d+$/.test(keep) || Number(keep) < 1 || Number(keep) > max) errors.keep = `Use a whole number from 1 to ${max}.`;
+  const bad = emails(d.notify_to).find((e) => !EMAIL_RE.test(e));
+  if (bad) errors.notify_to = `${bad} isn't an email address.`;
+  return errors;
+}
+
+function toUpdate(d: Draft): BackupSettingsUpdate {
+  return {
+    location: toLocation(d),
+    age_recipient: d.age_recipient.trim(),
+    schedule: {
+      every: d.every,
+      at: d.at,
+      weekday: Number(d.weekday),
+      monthday: Number(d.monthday),
+      time_zone: d.time_zone,
+    },
+    keep: { by: d.keep_by, count: Number(d.keep_count) || 14, days: Number(d.keep_days) || 30 },
+    notify: { to: emails(d.notify_to), failures_only: d.failures_only },
+  };
+}
+
+export function BackupsPage() {
+  const settings = useQuery(backupSettingsQuery());
+  return (
+    <div className="max-w-3xl space-y-6">
+      <PageHeader
+        title="Backups"
+        description="Where Keevah keeps its encrypted backups, when it makes them, how many it keeps and who hears how they went. System health shows the last backup."
+      />
+      {settings.isError ? (
+        <ErrorState error={settings.error} title="Couldn't load the backup settings" onRetry={() => void settings.refetch()} />
+      ) : settings.isPending ? (
+        <Skeleton className="h-96" aria-hidden="true" />
+      ) : (
+        <BackupSettingsForm saved={settings.data} />
+      )}
+      <CopyProgress />
+      <BackupListSection />
+    </div>
+  );
+}
+
+function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<Draft>(() => toDraft(saved));
+  const [initial, setInitial] = useState<Draft>(() => toDraft(saved));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [movedFrom, setMovedFrom] = useState<{ location: string | null; copies: number } | null>(null);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  useUnsavedChangesGuard(dirty);
+
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    setDraft((d) => ({ ...d, [key]: value }));
+    setErrors((e) => {
+      const { [key as string]: _gone, ...rest } = e;
+      return rest;
+    });
+  };
+
+  const test = useMutation({
+    mutationFn: (location: BackupLocationInput) => backupsApi.testLocation(location),
+    meta: { handlesErrors: true },
+  });
+
+  const save = useMutation({
+    mutationFn: (body: BackupSettingsUpdate) => backupsApi.saveSettings(body),
+    meta: { handlesErrors: true },
+    onSuccess: (result) => {
+      queryClient.setQueryData(backupKeys.settings, result.settings);
+      setDraft(toDraft(result.settings));
+      setInitial(toDraft(result.settings));
+      void queryClient.invalidateQueries({ queryKey: systemKeys.backups });
+      void queryClient.invalidateQueries({ queryKey: backupKeys.list });
+      setMovedFrom(result.moved_from && result.moved_from.copies > 0 ? result.moved_from : null);
+      test.reset();
+      toast.success("Backup settings saved.");
+    },
+    onError: (error) => {
+      const fields = (error as ApiError).fieldErrors ?? {};
+      if (fields.location) setFormError(fields.location);
+      else if (Object.keys(fields).length) setErrors(fields);
+      else setFormError(errorMessage(error));
+    },
+  });
+
+  const copy = useMutation({
+    mutationFn: () => backupsApi.copyPrevious(),
+    meta: { handlesErrors: true },
+    onSuccess: () => {
+      setMovedFrom(null);
+      void queryClient.invalidateQueries({ queryKey: systemKeys.backups });
+    },
+    onError: (error) => setFormError(errorMessage(error)),
+  });
+
+  const onSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setFormError(null);
+    const found = validate(draft);
+    setErrors(found);
+    if (Object.keys(found).length) {
+      document.getElementById(`backup-${Object.keys(found)[0]}`)?.focus();
+      return;
+    }
+    save.mutate(toUpdate(draft));
+  };
+
+  const locationErrors = Object.keys(validate(draft)).some((k) =>
+    ["path", "server", "share", "port", "bucket", "access_key_id", "endpoint"].includes(k),
+  );
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="space-y-6">
+      {saved.source === "server" && (
+        <p className="text-sm text-muted-foreground">
+          {saved.configured
+            ? "These come from the server's .env file for now. Saving them here replaces those settings."
+            : "Backups aren't set up yet. Choose where they go and paste the public key they're encrypted to."}
+        </p>
+      )}
+      <FormError message={formError} />
+
+      <Section id="backup-location" title="Where backups go">
+        <div className="space-y-4">
+          <Segmented
+            name="backup-kind"
+            legend="Location"
+            choices={KINDS}
+            value={draft.kind}
+            onChange={(kind) => {
+              set("kind", kind);
+              test.reset();
+            }}
+          />
+          <LocationFields draft={draft} errors={errors} set={set} />
+          <div className="grid gap-3 border-t pt-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={test.isPending || locationErrors}
+                aria-describedby="backup-test-caption"
+                onClick={() => test.mutate(toLocation(draft))}
+              >
+                {test.isPending ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
+                )}
+                {test.isPending ? "Testing…" : "Test connection"}
+              </Button>
+              <p id="backup-test-caption" className="text-xs text-muted-foreground">
+                Writes and removes a small file, and checks there's room. Saving a new location runs it too.
+              </p>
+            </div>
+            <TestResult test={test} pending="Testing the location…" failure="Test connection failed" />
+          </div>
+        </div>
+      </Section>
+
+      <Section
+        id="backup-key"
+        title="Encryption key"
+        description="Backups are encrypted to this public key. Keep its private key off the server, in a password manager and on paper: it's the one thing a restore needs."
+      >
+        <Field data-invalid={!!errors.age_recipient}>
+          <FieldLabel htmlFor="backup-age_recipient">Public key</FieldLabel>
+          <Input
+            id="backup-age_recipient"
+            value={draft.age_recipient}
+            onChange={(e) => set("age_recipient", e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="age1…"
+            className="font-mono text-sm"
+            aria-invalid={!!errors.age_recipient}
+            aria-describedby={errors.age_recipient ? "backup-age_recipient-err" : undefined}
+          />
+          <FieldError id="backup-age_recipient-err">{errors.age_recipient}</FieldError>
+        </Field>
+      </Section>
+
+      <Section id="backup-schedule" title="When and how many">
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Segmented
+              name="backup-every"
+              legend="Back up"
+              choices={[
+                { value: "day", label: "Daily" },
+                { value: "week", label: "Weekly" },
+                { value: "month", label: "Monthly" },
+              ]}
+              value={draft.every}
+              onChange={(every) => set("every", every)}
+            />
+            {draft.every === "week" && (
+              <Field>
+                <FieldLabel htmlFor="backup-weekday">On</FieldLabel>
+                <NativeSelect id="backup-weekday" value={draft.weekday} onChange={(e) => set("weekday", e.target.value)}>
+                  {WEEKDAYS.map((day, i) => (
+                    <option key={day} value={i}>
+                      {day}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            )}
+            {draft.every === "month" && (
+              <Field>
+                <FieldLabel htmlFor="backup-monthday">On day</FieldLabel>
+                <NativeSelect
+                  id="backup-monthday"
+                  value={draft.monthday}
+                  onChange={(e) => set("monthday", e.target.value)}
+                >
+                  {Array.from({ length: 28 }, (_, i) => (
+                    <option key={i + 1} value={i + 1}>
+                      {i + 1}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <FieldDescription>Up to the 28th, so every month has it.</FieldDescription>
+              </Field>
+            )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field data-invalid={!!errors.at}>
+              <FieldLabel htmlFor="backup-at">At</FieldLabel>
+              <Input
+                id="backup-at"
+                type="time"
+                value={draft.at}
+                onChange={(e) => set("at", e.target.value)}
+                aria-invalid={!!errors.at}
+                aria-describedby={errors.at ? "backup-at-err" : undefined}
+              />
+              <FieldError id="backup-at-err">{errors.at}</FieldError>
+            </Field>
+            <Field className="sm:col-span-2">
+              <FieldLabel htmlFor="backup-time_zone">Time zone</FieldLabel>
+              <NativeSelect
+                id="backup-time_zone"
+                value={draft.time_zone}
+                onChange={(e) => set("time_zone", e.target.value)}
+              >
+                <option value="">The server's own time</option>
+                {timeZones(draft.time_zone || undefined).map((zone) => (
+                  <option key={zone} value={zone}>
+                    {zone.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+          </div>
+          <div className="grid gap-4 border-t pt-4 sm:grid-cols-2">
+            <Segmented
+              name="backup-keep-by"
+              legend="Keep"
+              choices={[
+                { value: "count", label: "The last few" },
+                { value: "days", label: "For some days" },
+              ]}
+              value={draft.keep_by}
+              onChange={(by) => set("keep_by", by)}
+            />
+            <Field data-invalid={!!errors.keep}>
+              <FieldLabel htmlFor="backup-keep">{draft.keep_by === "count" ? "Backups to keep" : "Days to keep them"}</FieldLabel>
+              <Input
+                id="backup-keep"
+                inputMode="numeric"
+                value={draft.keep_by === "count" ? draft.keep_count : draft.keep_days}
+                onChange={(e) => set(draft.keep_by === "count" ? "keep_count" : "keep_days", e.target.value)}
+                aria-invalid={!!errors.keep}
+                aria-describedby={`backup-keep-desc${errors.keep ? " backup-keep-err" : ""}`}
+              />
+              <FieldDescription id="backup-keep-desc">
+                Older ones are removed after each good backup; the one just made is always kept.
+              </FieldDescription>
+              <FieldError id="backup-keep-err">{errors.keep}</FieldError>
+            </Field>
+          </div>
+        </div>
+      </Section>
+
+      <Section id="backup-notify" title="Who hears how it went">
+        <div className="space-y-4">
+          <Field data-invalid={!!errors.notify_to}>
+            <FieldLabel htmlFor="backup-notify_to">Email addresses</FieldLabel>
+            <Input
+              id="backup-notify_to"
+              value={draft.notify_to}
+              onChange={(e) => set("notify_to", e.target.value)}
+              placeholder="Every super admin"
+              autoComplete="off"
+              aria-invalid={!!errors.notify_to}
+              aria-describedby={`backup-notify-desc${errors.notify_to ? " backup-notify_to-err" : ""}`}
+            />
+            <FieldDescription id="backup-notify-desc">Separate them with commas. Empty: every super admin.</FieldDescription>
+            <FieldError id="backup-notify_to-err">{errors.notify_to}</FieldError>
+          </Field>
+          <label className="flex cursor-pointer items-center gap-2 select-none">
+            <Checkbox
+              id="backup-failures_only"
+              checked={draft.failures_only}
+              onCheckedChange={(checked) => set("failures_only", !!checked)}
+            />
+            <span className="text-sm font-medium">Only when a backup fails</span>
+          </label>
+          <p className="text-xs text-muted-foreground">
+            A failed backup, or a location that can't be reached or is full, also opens an outage alert.
+          </p>
+        </div>
+      </Section>
+
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={!dirty || save.isPending}>
+          {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+          {save.isPending ? "Testing and saving…" : "Save backup settings"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!dirty || save.isPending}
+          onClick={() => {
+            setDraft(initial);
+            setErrors({});
+            setFormError(null);
+            test.reset();
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+
+      {movedFrom && (
+        <div role="status" className="space-y-2 rounded-xl border bg-muted/20 p-4 text-sm">
+          <p>
+            New backups go to the new location. {pluralize(movedFrom.copies, "backup")} stay in{" "}
+            {movedFrom.location ?? "the old location"}; nothing there is deleted.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={copy.isPending} onClick={() => copy.mutate()}>
+              {copy.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+              Copy the existing {pluralize(movedFrom.copies, "backup")} there
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setMovedFrom(null)}>
+              Leave them
+            </Button>
+          </div>
+        </div>
+      )}
+    </form>
+  );
+}
+
+type SetField = <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+
+function LocationFields({ draft, errors, set }: { draft: Draft; errors: Record<string, string>; set: SetField }) {
+  if (draft.kind === "folder") {
+    return (
+      <TextField
+        name="path"
+        label="Folder on this server"
+        value={draft.path}
+        set={set}
+        error={errors.path}
+        mono
+        placeholder="/srv/keevah-backups"
+        description="It must already exist and be writable by Keevah. For NFS, mount the share on the server and pick its folder here."
+      />
+    );
+  }
+  if (draft.kind === "smb") {
+    return (
+      <div className="grid gap-4 sm:grid-cols-3">
+        <TextField name="server" label="Server" value={draft.server} set={set} error={errors.server} mono placeholder="nas.local" className="sm:col-span-2" />
+        <TextField name="port" label="Port" value={draft.port} set={set} error={errors.port} mono inputMode="numeric" />
+        <TextField name="share" label="Share" value={draft.share} set={set} error={errors.share} mono placeholder="backups" />
+        <TextField
+          name="folder"
+          label="Folder in the share"
+          value={draft.folder}
+          set={set}
+          error={errors.folder}
+          mono
+          placeholder="keevah"
+          className="sm:col-span-2"
+        />
+        <TextField name="username" label="Username" value={draft.username} set={set} error={errors.username} className="sm:col-span-2" />
+        <SecretField name="password" label="Password" value={draft.password} set={set} className="sm:col-span-3" />
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <TextField
+        name="endpoint"
+        label="Endpoint"
+        value={draft.endpoint}
+        set={set}
+        error={errors.endpoint}
+        mono
+        placeholder="https://s3.wasabisys.com"
+        description="Empty for Amazon S3. Wasabi, MinIO and others give you an address."
+        className="sm:col-span-2"
+      />
+      <TextField name="bucket" label="Bucket" value={draft.bucket} set={set} error={errors.bucket} mono />
+      <TextField name="region" label="Region" value={draft.region} set={set} error={errors.region} mono placeholder="eu-west-1" />
+      <TextField name="prefix" label="Folder in the bucket" value={draft.prefix} set={set} error={errors.prefix} mono placeholder="keevah" />
+      <TextField name="access_key_id" label="Access key" value={draft.access_key_id} set={set} error={errors.access_key_id} mono />
+      <SecretField name="secret_access_key" label="Secret key" value={draft.secret_access_key} set={set} className="sm:col-span-2" />
+    </div>
+  );
+}
+
+function TextField({
+  name,
+  label,
+  value,
+  set,
+  error,
+  description,
+  placeholder,
+  mono,
+  inputMode,
+  className,
+}: {
+  name: keyof Draft;
+  label: string;
+  value: string;
+  set: SetField;
+  error?: string;
+  description?: string;
+  placeholder?: string;
+  mono?: boolean;
+  inputMode?: "numeric";
+  className?: string;
+}) {
+  const id = `backup-${name}`;
+  const describedBy = [description && `${id}-desc`, error && `${id}-err`].filter(Boolean).join(" ") || undefined;
+  return (
+    <Field data-invalid={!!error} className={className}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Input
+        id={id}
+        value={value}
+        onChange={(e) => set(name, e.target.value as never)}
+        spellCheck={false}
+        autoComplete="off"
+        placeholder={placeholder}
+        inputMode={inputMode}
+        className={cn("text-sm", mono && "font-mono")}
+        aria-invalid={!!error}
+        aria-describedby={describedBy}
+      />
+      {description && <FieldDescription id={`${id}-desc`}>{description}</FieldDescription>}
+      <FieldError id={`${id}-err`}>{error}</FieldError>
+    </Field>
+  );
+}
+
+/** A saved secret is never shown: "Saved" with Change, which opens an empty field (Keep saved puts it back). */
+function SecretField({
+  name,
+  label,
+  value,
+  set,
+  className,
+}: {
+  name: "password" | "secret_access_key";
+  label: string;
+  value: string | null;
+  set: SetField;
+  className?: string;
+}) {
+  const id = `backup-${name}`;
+  const [wasSaved] = useState(value === null);
+  if (value === null) {
+    return (
+      <div className={cn("space-y-1.5", className)}>
+        <p id={`${id}-label`} className="text-sm font-medium">
+          {label}
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <StateWord tone="success">Saved</StateWord>
+          <Button type="button" variant="outline" size="sm" aria-describedby={`${id}-label`} onClick={() => set(name, "")}>
+            Change
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Field className={className}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex flex-wrap items-center gap-2">
+        <PasswordInput
+          id={id}
+          value={value}
+          onChange={(e) => set(name, e.target.value)}
+          autoComplete="new-password"
+          className="min-w-0 flex-1 text-sm"
+          aria-describedby={`${id}-desc`}
+        />
+        {wasSaved && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => set(name, null)}>
+            Keep saved
+          </Button>
+        )}
+      </div>
+      <FieldDescription id={`${id}-desc`}>Stored encrypted, and never shown again.</FieldDescription>
+    </Field>
+  );
+}
+
+function Segmented<T extends string>({
+  name,
+  legend,
+  choices,
+  value,
+  onChange,
+}: {
+  name: string;
+  legend: string;
+  choices: Array<{ value: T; label: ReactNode }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const legendId = useId();
+  return (
+    <fieldset role="radiogroup" aria-labelledby={legendId} className="min-w-0 @container">
+      <legend id={legendId} className="mb-1.5 block text-xs font-medium text-muted-foreground">
+        {legend}
+      </legend>
+      <div className="flex w-full overflow-hidden rounded-lg border bg-card sm:w-fit">
+        {choices.map((choice) => (
+          <label
+            key={choice.value}
+            className={cn(
+              "flex min-h-11 flex-1 cursor-pointer items-center justify-center px-3 py-1.5 text-center text-sm whitespace-nowrap transition-colors sm:min-h-0 sm:flex-none sm:py-[5px]",
+              "has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-current",
+              choice.value === value
+                ? "bg-primary font-semibold text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <input
+              type="radio"
+              className="sr-only"
+              name={name}
+              value={choice.value}
+              checked={choice.value === value}
+              onChange={() => onChange(choice.value)}
+            />
+            {choice.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Copying the old location's backups: followed while it runs. */
+function CopyProgress() {
+  const status = useQuery({
+    ...backupsQuery(),
+    refetchInterval: (query) => (query.state.data?.copy?.state === "copying" ? 3_000 : false),
+  });
+  const copy = status.data?.copy;
+  if (!copy) return null;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-2 text-sm">
+      <HardDriveIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+      {copy.state === "copying" ? (
+        <StateWord tone="progress">
+          Copying backups… {copy.copied} of {copy.total}
+        </StateWord>
+      ) : copy.state === "done" ? (
+        <StateWord tone="success">Copied {pluralize(copy.copied, "backup")} to the new location</StateWord>
+      ) : (
+        <>
+          <StateWord tone="danger">Copying stopped</StateWord>
+          <span className="text-muted-foreground">{copy.detail}</span>
+        </>
+      )}
+    </div>
+  );
+}

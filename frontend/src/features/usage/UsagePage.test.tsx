@@ -130,6 +130,7 @@ describe("Settings menu", () => {
       ["AI models", "/settings/ai-models"],
       ["AI cost", "/settings/platform-usage"],
       ["Sign-in security", "/settings/security"],
+      ["Backups", "/settings/backups"],
       ["My account", "/account"],
     ]);
     for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]) {
