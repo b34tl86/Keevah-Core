@@ -75,6 +75,8 @@ ROWS: list[Row] = [
     Row("GET", "/api/metrics", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/board", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/live-calls", outsider(EVERYONE, HIDDEN)),
+    # Owners, admins and managers send a live call to the fallback; staff can't (issue #16).
+    Row("POST", "/api/live-calls/{call_uuid}/transfer-fallback", outsider({**ADMINS, "manager": ALLOW}, HIDDEN)),
     Row("GET", "/api/events/calls", outsider(EVERYONE, ALLOW)),  # until Task 4b: the stream ignores tenant_id (own organisation)
     # --- audit, usage, voices
     Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
@@ -186,6 +188,23 @@ def _nothing_leaves_the_machine(monkeypatch):
     monkeypatch.setattr("backend.services.system_status.check_asterisk", no_checks)
     monkeypatch.setattr("backend.routers.tenants.check_ami", ami_stub)
     monkeypatch.setattr("backend.routers.dashboard.sse_events", one_comment)
+
+    async def no_answer(*args, **kwargs):
+        return "no_answer"  # the telephony service, which isn't running here
+
+    monkeypatch.setattr("backend.services.telephony_control.put_through", no_answer)
+
+
+@pytest.fixture(autouse=True)
+def _a_call_in_progress(world, db):
+    """Harbourline has a call in progress, and lets staff send live calls to the fallback."""
+    from backend.services.live_calls import registry
+
+    world.tenant_a.allow_live_transfer = True
+    db.commit()
+    registry.upsert(world.ids["call_uuid"], world.tenant_a.id, caller_id="+971501234567", status="in_progress")
+    yield
+    registry.clear()
 
 
 def _send(client, row: Row, world) -> int:

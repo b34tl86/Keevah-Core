@@ -35,18 +35,21 @@ class TransferAttempt(BaseModel):
 
     department: Annotated[str, StringConstraints(max_length=50)] | None
     person: Annotated[str, StringConstraints(max_length=50)] | None = None
-    style: Literal["cold", "warm"]
+    style: Literal["cold", "warm", "takeover"]
     outcome: Literal["put_through", "accepted", "declined", "no_answer"]
     notes_due: bool = False
     # Staff dialling out: the outside number (E.164) and the contact it's saved as. Never "put through to staff".
     dialled: Annotated[str, StringConstraints(pattern=r"^\+971[0-9]{8,9}$")] | None = None
     contact: Annotated[str, StringConstraints(max_length=80)] | None = None
+    # A takeover from the dashboard (#16, #17): who pressed it, and whether it went to the fallback or their own phone.
+    by: Annotated[str, StringConstraints(max_length=80)] | None = None
+    reason: Literal["fallback", "taken"] | None = None
 
     @model_serializer(mode="wrap")
     def _without_empty_dial_out(self, handler):
         """A transfer to a department or person is stored as before: the dial-out keys only when there is one."""
         data = handler(self)
-        for key in ("dialled", "contact"):
+        for key in ("dialled", "contact", "by", "reason"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data

@@ -26,7 +26,8 @@ from pathlib import Path
 from telephony import notice
 from telephony.audiosocket import KIND_UUID, parse_uuid, read_frame
 from telephony.call_session import CallContext, CallSession, Summarizer, Timing, Transferer
-from telephony.consult import DECLINED, ConsultContext, ConsultResult, ConsultSession
+from telephony.consult import ACCEPTED, DECLINED, ConsultContext, ConsultResult, ConsultSession
+from telephony.control import serve_control
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ class TelephonyService:
         self.consult_bridge_factory = consult_bridge_factory
         self.consults: dict[str, ConsultContext] = {}  # consult_id -> its warm transfer's question to a colleague
         self._consult_audio: dict[str, tuple[ConsultContext, float]] = {}  # leg AudioSocket UUID -> (consult, when)
+        self._direct_audio: dict[str, float] = {}  # a takeover leg's AudioSocket UUID -> when; closed at once
+        self.sessions: dict[str, CallSession] = {}  # call_uuid -> the call in progress, for commands from the dashboard
         self.pending: dict[str, CallContext] = {}
         self._registered_at: dict[str, float] = {}
         self._hung_up: dict[str, float] = {}  # calls the AI ended on purpose, until the dialplan asks
@@ -128,17 +131,20 @@ class TelephonyService:
             del self._hung_up[call_uuid]  # the caller had hung up too, so the dialplan never asked
         for audio_uuid in [u for u, (c, t) in self._consult_audio.items() if t < cutoff or c.closed]:
             del self._consult_audio[audio_uuid]
+        for audio_uuid in [u for u, t in self._direct_audio.items() if t < cutoff]:
+            del self._direct_audio[audio_uuid]
         for consult_id in [i for i, c in self.consults.items() if c.created_at < now - CONSULT_TTL_SECONDS]:
             self.close_consult(consult_id)
 
     # ------------------------------------------------------------------ warm transfers: the colleague's leg
 
     def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict,
-                     caller_channel: str = "") -> ConsultContext:
-        """A warm transfer's question to a colleague, for the caller's CallSession. Its consult_id is single use."""
+                     caller_channel: str = "", direct: bool = False) -> ConsultContext:
+        """A warm transfer's question to a colleague, for the caller's CallSession. Its consult_id is single use.
+        direct: a takeover from the dashboard, where answering is the yes (no AI conversation on the leg)."""
         self._prune()
         consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings,
-                                 caller_channel=caller_channel)
+                                 caller_channel=caller_channel, direct=direct)
         self.consults[consult.consult_id] = consult
         return consult
 
@@ -158,6 +164,13 @@ class TelephonyService:
             return {HANGUP: "1"}
         consult.started.set()
         audio_uuid = str(uuid.uuid4())
+        if consult.direct:
+            # A takeover: answering is the yes. The leg's AudioSocket is closed at once (nothing to say), and
+            # /consult-result then bridges the caller in.
+            consult.settle(ConsultResult(ACCEPTED))
+            self._direct_audio[audio_uuid] = time.monotonic()
+            log.info("Call %s: the colleague answered; putting the caller through", consult.call_uuid)
+            return {"KEEVAH_CONSULT_UUID": audio_uuid}
         self._consult_audio[audio_uuid] = (consult, time.monotonic())
         log.info("Call %s: the colleague answered the warm transfer", consult.call_uuid)
         return {"KEEVAH_CONSULT_UUID": audio_uuid}
@@ -202,6 +215,22 @@ class TelephonyService:
         finally:
             self._active.discard(task)
 
+    async def put_through(self, call_uuid: str, extension: str, by: str, reason: str) -> str:
+        """A command from the dashboard (telephony/control.py): put this call in progress through to `extension`.
+        "not_found" when the call isn't here (it ended, or another server has it)."""
+        session = self.sessions.get(call_uuid)
+        if session is None or self._stopping:
+            return "not_found"
+        # The call's own task, which the call ending cancels: a bridged caller closes the call.
+        task = session.put_through_task(extension, by=by, reason=reason)
+        await asyncio.wait({task})
+        if task.cancelled():
+            return "put_through" if session.transferred_to == extension else "ended"
+        if task.exception() is not None:
+            log.error("Call %s: putting it through to %s failed", call_uuid, extension, exc_info=task.exception())
+            return "failed"
+        return task.result()
+
     async def call_ended(self, env: dict[str, str]) -> dict[str, str]:
         """The dialplan's question once AudioSocket() returns with the caller still on the line: did the AI end
         this call on purpose? Then it hangs up. Otherwise (we don't know the call because we crashed or
@@ -237,6 +266,8 @@ class TelephonyService:
             ctx = self.pending.pop(call_uuid, None)
             self._registered_at.pop(call_uuid, None)
             if ctx is None:
+                if self._direct_audio.pop(call_uuid, None) is not None:
+                    return  # a takeover's leg: nothing to say, so its audio ends and the dialplan bridges the caller
                 consult = self._consult_audio.pop(call_uuid, (None, 0.0))[0]
                 if consult is not None:
                     await self._run_consult(consult, reader, writer)
@@ -252,10 +283,12 @@ class TelephonyService:
                                   on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording, consults=self)
             task = asyncio.current_task()
             self._active.add(task)
+            self.sessions[call_uuid] = session
             try:
                 await session.run()
             finally:
                 self._active.discard(task)
+                self.sessions.pop(call_uuid, None)
         except Exception:
             log.exception("AudioSocket handler crashed")
         finally:
@@ -308,9 +341,18 @@ class TelephonyService:
             await server.wait_closed()
 
     async def start(self, fastagi_host: str, fastagi_port: int,
-                    audiosocket_host: str, audiosocket_port: int) -> list[asyncio.Server]:
+                    audiosocket_host: str, audiosocket_port: int, *, control_port: int | None = None,
+                    control_secret: str = "") -> list[asyncio.Server]:
         agi = await serve_fastagi(fastagi_host, fastagi_port, self.register, call_ended=self.call_ended,
                                   consult=self.consult_started, consult_result=self.consult_result)
         audio = await asyncio.start_server(self.handle_audiosocket, audiosocket_host, audiosocket_port)
         self._agi_server = agi
-        return [agi, audio]
+        servers = [agi, audio]
+        if control_port:
+            # The dashboard's commands to calls in progress. Without it calls still work; only taking them doesn't.
+            try:
+                servers.append(await serve_control(control_port, control_secret, self.put_through))
+            except OSError:
+                log.exception("Couldn't listen for the dashboard's call commands on port %s; staff can't take live "
+                              "calls until this is fixed", control_port)
+        return servers

@@ -203,9 +203,9 @@ class FakeConsults:
         self.opened: dict[str, ConsultContext] = {}
         self.closed: list[str] = []
 
-    def open_consult(self, call_uuid, summary, *, ask_notes, settings, caller_channel=""):
+    def open_consult(self, call_uuid, summary, *, ask_notes, settings, caller_channel="", direct=False):
         consult = ConsultContext(secrets.token_urlsafe(16), call_uuid, summary, ask_notes=ask_notes, settings=settings,
-                                 caller_channel=caller_channel)
+                                 caller_channel=caller_channel, direct=direct)
         self.opened[consult.consult_id] = consult
         return consult
 

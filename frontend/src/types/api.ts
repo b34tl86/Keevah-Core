@@ -39,6 +39,8 @@ export interface LiveCall {
   department?: string | null;
   status?: LiveStatus | null;
   started_at?: string | null;
+  /** Someone on the dashboard is putting the call through now (their name). */
+  taken_by?: string | null;
 }
 
 export type TransferStyle = "cold" | "warm";
@@ -53,7 +55,8 @@ export interface TransferAttempt {
   department: string | null;
   /** The person asked for by name, when there was one; on a dial-out, the member of staff who dialled. */
   person?: string | null;
-  style: TransferStyle;
+  /** "takeover": someone on the dashboard moved the call. */
+  style: TransferStyle | "takeover";
   outcome: "put_through" | "accepted" | "declined" | "no_answer";
   /** The department's notes email is due after the call. */
   notes_due: boolean;
@@ -61,6 +64,9 @@ export interface TransferAttempt {
   dialled?: string | null;
   /** The saved contact's name for the dialled number, when there is one. */
   contact?: string | null;
+  /** A takeover from the dashboard: who pressed it, and whether it went to the fallback or their own phone. */
+  by?: string | null;
+  reason?: "fallback" | "taken" | null;
 }
 
 /** ContactOut: a number staff have dialled out to, or an admin saved. Settings → Contacts. */
@@ -248,6 +254,8 @@ export interface Tenant {
   staff_directory: StaffMember[];
   /** Staff calling from their extension can ask Keevah to dial a UAE number, after keying in their PIN. */
   dial_out_enabled: boolean;
+  /** Staff may send a call in progress to the fallback extension from the dashboard. */
+  allow_live_transfer?: boolean;
   /** 0–4 digits put in front of every outside number, for a PBX that needs "9" for an outside line. */
   outside_line_prefix: string;
   /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
@@ -310,6 +318,7 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password">> & {
   /** Replaces the saved list. Anyone no longer on it loses their dial-out PIN. */
   staff_directory?: StaffMember[];
   dial_out_enabled?: boolean;
+  allow_live_transfer?: boolean;
   /** "^[0-9]{0,4}$"; "" for none. */
   outside_line_prefix?: string;
   /** Super admins only; null clears. */

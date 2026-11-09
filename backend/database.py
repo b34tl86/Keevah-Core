@@ -154,6 +154,8 @@ def run_migrations(eng: Engine) -> None:
         # on, and the caller's words, encrypted like the transcript.
         _ensure_column(conn, "call_logs", "flagged", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "security_flags", "TEXT")
+        # Staff sending a live call to the fallback extension from the dashboard (issue #16); off until turned on.
+        _ensure_column(conn, "tenants", "allow_live_transfer", "BOOLEAN NOT NULL DEFAULT 0")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
