@@ -38,6 +38,7 @@ ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY,
 SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "staff": DENY,
          "staff_limited": DENY}  # SUPER_ADMIN_ONLY
 RETURNERS = {**EVERYONE, "staff_limited": HIDDEN}  # calls.mark_returned on A's billing call
+MANAGERS = {**ADMINS, "manager": ALLOW}  # settings.view, knowledge.view and knowledge.edit
 
 
 def outsider(base: dict[str, str], answer: str) -> dict[str, str]:
@@ -84,27 +85,27 @@ ROWS: list[Row] = [
     # --- audit, usage, voices
     Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/usage", outsider(ADMINS, HIDDEN)),
-    Row("GET", "/api/voices", outsider(EVERYONE, HIDDEN)),  # the shim resolves the tenant_id the request names
+    Row("GET", "/api/voices", outsider(EVERYONE, ALLOW)),  # signed in: the catalogue names no organisation
     Row("GET", "/api/voices/{voice_name}/preview", outsider(ADMINS, HIDDEN)),
     # --- knowledge
-    Row("GET", "/api/knowledge", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/knowledge/ask", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/knowledge/documents", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/knowledge/links", outsider(ADMINS, HIDDEN)),
-    Row("POST", "/api/knowledge/links/{source_id}/update", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the link is being read
-    Row("POST", "/api/knowledge/notes", outsider(ADMINS, HIDDEN)),
-    Row("PUT", "/api/knowledge/notes/{source_id}", outsider(ADMINS, HIDDEN), params=NOTE),  # the guard now answers before the body is read
-    Row("DELETE", "/api/knowledge/notes/{source_id}", outsider(ADMINS, HIDDEN), params=NOTE),
-    Row("POST", "/api/knowledge/questions/{question_id}/dismiss", outsider(ADMINS, HIDDEN)),
-    Row("DELETE", "/api/knowledge/sources/{source_id}", outsider(ADMINS, HIDDEN)),  # past the guard: 409, the link is being read
-    Row("GET", "/api/knowledge/sources/{source_id}/pages", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/knowledge", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/knowledge/ask", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/knowledge/documents", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/knowledge/links", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/knowledge/links/{source_id}/update", outsider(MANAGERS, HIDDEN)),  # past the guard: 409, the link is being read
+    Row("POST", "/api/knowledge/notes", outsider(MANAGERS, HIDDEN)),
+    Row("PUT", "/api/knowledge/notes/{source_id}", outsider(MANAGERS, HIDDEN), params=NOTE),  # the guard now answers before the body is read
+    Row("DELETE", "/api/knowledge/notes/{source_id}", outsider(MANAGERS, HIDDEN), params=NOTE),
+    Row("POST", "/api/knowledge/questions/{question_id}/dismiss", outsider(MANAGERS, HIDDEN)),
+    Row("DELETE", "/api/knowledge/sources/{source_id}", outsider(MANAGERS, HIDDEN)),  # past the guard: 409, the link is being read
+    Row("GET", "/api/knowledge/sources/{source_id}/pages", outsider(MANAGERS, HIDDEN)),
     # --- organisations
     Row("GET", "/api/tenants", outsider(SUPER, DENY)),
     Row("POST", "/api/tenants", outsider(SUPER, DENY)),
-    Row("GET", "/api/tenants/{tenant_id}", outsider(ADMINS, HIDDEN)),
-    Row("PUT", "/api/tenants/{tenant_id}", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
+    Row("GET", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),  # settings.view
+    Row("PUT", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),  # settings.view, then each changed field
     Row("DELETE", "/api/tenants/{tenant_id}", outsider(SUPER, DENY)),
-    Row("GET", "/api/tenants/{tenant_id}/ai-notice", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/ai-notice", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/ai-notice/preview", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/clear-history", outsider(SUPER, DENY), body=CONFIRM),  # past the guard: 422, wrong name
     Row("POST", "/api/tenants/{tenant_id}/remove", outsider(SUPER, DENY), body=CONFIRM),  # past the guard: 409, still switched on

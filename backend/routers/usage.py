@@ -1,15 +1,18 @@
-"""Usage per organisation: admins see their own calls and minutes; the super admin sees every organisation and an AI cost estimate."""
+"""Usage per organisation: people with usage.view see their organisation's calls and minutes; operators see every
+organisation and an AI cost estimate."""
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from backend.dependencies import ADMIN_ROLES, SUPER_ADMIN_ONLY, get_db, require_role
-from backend.models import Tenant, User, UserRole
+from backend.dependencies import get_db, org_scope, platform_operator
+from backend.models import User
+from backend.permissions import Cap
 from backend.services import ai_cost, audit_service, usage
 from backend.services.csv_export import csv_lines, csv_safe
+from backend.services.scope import OrgScope
 
 router = APIRouter(tags=["usage"])
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -17,23 +20,17 @@ MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 
 @router.get("/api/usage")
 def organisation_usage(
-    tenant_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_role(ADMIN_ROLES)),
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.USAGE_VIEW)),
 ):
-    """Calls and minutes for the last 12 months. An admin's organisation is always their own."""
-    if user.role != UserRole.super_admin:
-        tenant_id = user.tenant_id
-    elif tenant_id is None:
-        raise HTTPException(422, "Choose an organisation")
-    elif db.get(Tenant, tenant_id) is None:
-        raise HTTPException(404, "Organisation not found")
-    return {"months": [asdict(m) for m in usage.monthly(db, tenant_id)]}
+    """Calls and minutes for the last 12 months, for the organisation named (operators must name one)."""
+    return {"months": [asdict(m) for m in usage.monthly(db, scope.tenant_id)]}
 
 
 @router.get("/api/system/usage")
 def system_usage(
     request: Request, month: Annotated[str | None, Query(pattern=MONTH_PATTERN)] = None,
     format: Annotated[str, Query(pattern="^(json|csv)$")] = "json",
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     month = month or ai_cost.current_month()
     rates = ai_cost.get_rates(db)
@@ -60,14 +57,14 @@ def system_usage(
 
 
 @router.get("/api/system/ai-cost-rates", response_model=ai_cost.CostRates)
-def read_rates(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
+def read_rates(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     return ai_cost.get_rates(db)
 
 
 @router.put("/api/system/ai-cost-rates", response_model=ai_cost.CostRates)
 def update_rates(
     body: ai_cost.CostRatesUpdate, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
 ):
     """From this month on; earlier months keep the rate they had."""
     before = ai_cost.get_rates(db)
