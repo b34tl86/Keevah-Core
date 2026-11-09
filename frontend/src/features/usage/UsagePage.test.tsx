@@ -108,7 +108,8 @@ describe("Settings menu", () => {
     renderUsage(makeMe("super_admin"), "/settings/usage?tenant_id=7");
 
     const nav = await screen.findByRole("navigation", { name: "Settings" });
-    expect(within(nav).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    // Every page, folded groups included.
+    expect(within(nav).getAllByRole("link", { hidden: true }).map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Setup", "/settings/setup?tenant_id=7"],
       ["Voice and greeting", "/settings/receptionist?tenant_id=7"],
       ["AI notice", "/settings/ai-notice?tenant_id=7"],
@@ -132,7 +133,7 @@ describe("Settings menu", () => {
       ["My account", "/account"],
     ]);
     for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]) {
-      expect(within(nav).getByText(group, { selector: "p" })).toBeInTheDocument();
+      expect(within(nav).getByRole("group", { name: group })).toBeInTheDocument();
     }
   });
 
@@ -141,7 +142,7 @@ describe("Settings menu", () => {
     renderUsage();
 
     const nav = await screen.findByRole("navigation", { name: "Settings" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
+    expect(within(nav).getAllByRole("link", { hidden: true }).map((a) => a.textContent)).toEqual([
       "Setup",
       "Voice and greeting",
       "AI notice",

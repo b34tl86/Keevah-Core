@@ -43,15 +43,46 @@ describe("Settings: a page per job", () => {
     renderRoutes(routes, { me: makeMe("super_admin"), path: "/settings/hours?tenant_id=7" });
 
     const nav = await screen.findByRole("navigation", { name: "Settings" });
-    // The group labels: the paragraphs above each list of links.
-    const groups = [...nav.querySelectorAll(":scope > div > p:first-child")].map((el) => el.textContent);
-    expect(groups).toEqual(["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]);
-    expect(within(nav).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
+    // Each group is a labelled group of links, so screen readers name it.
+    const groups = within(nav).getAllByRole("group").map((g) => g.getAttribute("aria-labelledby"));
+    const names = groups.map((id) => document.getElementById(id!)!.textContent);
+    expect(names).toEqual(["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]);
+    const receptionist = within(nav).getByRole("group", { name: "Receptionist" });
+    expect(within(receptionist).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
+    // Only the current page's group carries the marker.
+    expect(nav.querySelectorAll("[role=group] > :first-child > span.bg-wayfinding")).toHaveLength(1);
+    expect(receptionist.querySelector("button > span.bg-wayfinding")).not.toBeNull();
+  });
+
+  it("folds every group but the current page's, one open at a time", async () => {
+    mockApi();
+    const { user } = renderRoutes(routes, { me: makeMe("super_admin"), path: "/settings/hours?tenant_id=7" });
+    const nav = await screen.findByRole("navigation", { name: "Settings" });
+
+    const receptionist = within(nav).getByRole("button", { name: "Receptionist" });
+    const routing = within(nav).getByRole("button", { name: "Routing" });
+    expect(receptionist).toHaveAttribute("aria-expanded", "true");
+    expect(routing).toHaveAttribute("aria-expanded", "false");
+    // A folded group's pages are hidden from screen readers and the tab order.
+    expect(within(nav).queryByRole("link", { name: "Departments" })).toBeNull();
+    // Organisation isn't folded: Setup is always there.
+    expect(within(nav).getByRole("link", { name: /^Setup/ })).toBeInTheDocument();
+
+    await user.click(routing);
+    expect(routing).toHaveAttribute("aria-expanded", "true");
+    expect(receptionist).toHaveAttribute("aria-expanded", "false");
     expect(within(nav).getByRole("link", { name: "Departments" })).toHaveAttribute(
       "href",
       "/settings/departments?tenant_id=7",
     );
-    expect(await screen.findByRole("heading", { level: 1, name: "Opening hours" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Opening hours" })).toBeNull();
+
+    // Going to a page opens its group.
+    await user.click(within(nav).getByRole("link", { name: "Departments" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Departments" })).toBeInTheDocument();
+    expect(routing).toHaveAttribute("aria-expanded", "true");
+    await user.click(routing);
+    expect(routing).toHaveAttribute("aria-expanded", "false");
   });
 
   it("shows Setup's progress until the required steps are done", async () => {
