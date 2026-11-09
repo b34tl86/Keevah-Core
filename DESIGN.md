@@ -271,6 +271,12 @@ From 768px By organisation is a board table (Organisation, Status, Local time, T
 
 Settings is one area with a 13.5rem left rail and a 40px gap from 1024px. The rail groups pages by the question someone opens Settings with: Organisation (the identity plate and Setup), Receptionist, Routing, Alerts and records, Access, Platform (super admins) and You. It is sticky, and scrolls on its own when it is taller than the screen. Each organisation page is short, one or two cards with one save bar; a page with one card leaves out the card's title, since the page title names it. Below 1024px the rail becomes a single native select with option groups.
 
+System health puts a status pill beside its title, the dashboard's grammar in the checks' words: "1 problem, 3 to look at" in red, "N things to look at" in amber, "Everything is working" in green. It leads to the checks. From 1280px it splits 1.6 : 1:
+- **Left, whether it's working:** Health checks, then Outage alerts. The checks are grouped as Needs a look (problems before warnings, each with its state pill beside the name), Working and Not set up (compact, two across when the card is wide enough), then Outside services, run on request.
+- **Right, this server:** This server (version, environment, models as term-and-value rows), Updates and Backups.
+
+The sections inside lay out by their column's width (container queries), not the window's. Below 1280px it is one column in that order.
+
 Table cells pad 12px; board rows pad 14px vertically. List items pad 16px by 12px.
 
 ## Elevation & Depth

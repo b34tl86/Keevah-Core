@@ -70,31 +70,45 @@ function mockSystem(
 const superMe = makeMe("super_admin", { tenant_id: null, tenant_name: null });
 
 describe("SystemPage", () => {
-  it("shows version, models and each health check with its real status", async () => {
+  it("shows version, models and each health check with its real status, problems first", async () => {
     mockSystem();
     renderPage(<SystemPage />, { path: "/system", me: superMe });
-    const checks = await screen.findByRole("list", { name: "Health checks" });
-    expect(screen.getByText("0.2.0")).toBeInTheDocument();
-    expect(screen.getByText("gemini-3.8-live")).toBeInTheDocument();
-    expect(within(checks).getByText("Database").closest("li")).toHaveTextContent("OK");
-    expect(within(checks).getByText("Telephony service").closest("li")).toHaveTextContent("Problem");
-    expect(within(checks).getByText("Unsaved call records").closest("li")).toHaveTextContent("Needs attention");
+    const trouble = await screen.findByRole("list", { name: "Checks that need a look" });
+    const about = screen.getByRole("region", { name: "This server" });
+    expect(within(about).getByText("0.2.0")).toBeInTheDocument();
+    expect(within(about).getByText("gemini-3.8-live")).toBeInTheDocument();
+    // The problem before the warning.
+    expect(within(trouble).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      expect.stringMatching(/^Telephony serviceProblem/),
+      expect.stringMatching(/^Unsaved call recordsNeeds attention/),
+    ]);
+    const working = screen.getByRole("list", { name: "Checks that are working" });
+    expect(within(working).getByText("Database").closest("li")).toHaveTextContent("Database: OK");
   });
 
-  it("puts outage alerts after the health checks, then backups", async () => {
+  it("says beside the title what needs a look, and leads to the checks", async () => {
     mockSystem();
     renderPage(<SystemPage />, { path: "/system", me: superMe });
-    const health = await screen.findByRole("region", { name: "Health checks" });
-    const alerts = screen.getByRole("region", { name: "Outage alerts" });
-    const backups = screen.getByRole("region", { name: "Backups" });
-    expect(health.compareDocumentPosition(alerts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(alerts.compareDocumentPosition(backups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const pill = await screen.findByRole("link", { name: "1 problem, 1 to look at" });
+    expect(pill).toHaveAttribute("href", "#health");
+  });
+
+  it("puts what's working on the left, then outage alerts; the server, updates and backups after", async () => {
+    mockSystem();
+    renderPage(<SystemPage />, { path: "/system", me: superMe });
+    await screen.findByRole("region", { name: "Health checks" });
+    const regions = ["Health checks", "Outage alerts", "This server", "Updates", "Backups"].map((name) =>
+      screen.getByRole("region", { name }),
+    );
+    regions.slice(1).forEach((after, i) => {
+      expect(regions[i]!.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
   });
 
   it("runs an outside-service check only when asked", async () => {
     mockSystem();
     const { user } = renderPage(<SystemPage />, { path: "/system", me: superMe });
-    await screen.findByRole("list", { name: "Health checks" });
+    await screen.findByRole("list", { name: "Checks that need a look" });
     expect(screen.getAllByText("Not checked yet.")).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Check Gemini models" }));
     expect(await screen.findByText("gemini-3.8-live is available")).toBeInTheDocument();

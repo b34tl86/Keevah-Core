@@ -211,7 +211,7 @@ describe("AlertsSection", () => {
     renderPage(<SystemPage />, { path: "/system", me: superMe });
 
     // In the health checks, as any check...
-    const checks = await screen.findByRole("list", { name: "Health checks" });
+    const checks = await screen.findByRole("list", { name: "Checks that need a look" });
     expect(within(checks).getByText("Outage alerts").closest("li")).toHaveTextContent(
       "Alerts can't be delivered: no email server",
     );
