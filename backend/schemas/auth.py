@@ -8,6 +8,8 @@ from pydantic import (
     model_validator,
 )
 
+from backend.models.membership import MemberRole
+
 
 class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -42,12 +44,36 @@ class TokenResponse(BaseModel):
     message: str = "Login successful"
 
 
+class MembershipSummary(BaseModel):
+    """An organisation the person can use now, and their role there."""
+    tenant_id: int
+    tenant_name: str
+    role: MemberRole
+    time_zone: str
+
+
+class ActiveOrganisation(BaseModel):
+    """The organisation in use, with what the person may do there. The dashboard decides every menu, page and
+    button from `capabilities`, never from the role."""
+    tenant_id: int
+    tenant_name: str
+    role: MemberRole | None  # None: an operator who named an organisation
+    time_zone: str
+    capabilities: list[str]  # sorted Cap values
+    departments: list[str] | None  # sorted; None: every department
+
+
 class MeResponse(BaseModel):
     id: int
     email: str
     full_name: str
+    phone: str | None
+    is_super_admin: bool
+    memberships: list[MembershipSummary]  # usable ones, by organisation name; [] for operators
+    active: ActiveOrganisation | None  # the one asked for when usable, else the first; None for operators naming none
+    time_zone: str  # the active organisation's: dates and times on the dashboard are shown in this zone; else UTC
+    # DEPRECATED (removed with the legacy role): "super_admin", or the active role as the old three-role code saw it
+    # ("admin" for Owners and Admins, "viewer" for Managers and Staff); and the active organisation's id and name.
     role: str
     tenant_id: int | None
     tenant_name: str | None
-    time_zone: str  # dates and times on the dashboard are shown in this zone
-    phone: str | None

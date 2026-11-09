@@ -2,9 +2,20 @@ from datetime import timedelta
 
 from fastapi.testclient import TestClient
 
-from backend.models import UserRole
+from backend.models import MemberRole, UserRole
+from backend.permissions import DEFAULT_ACCESS, Cap, effective_caps
 from backend.services import session_service
-from tests.conftest import DEFAULT_PASSWORD, csrf_headers, login, make_user, set_cookie
+from tests.conftest import (
+    DEFAULT_PASSWORD,
+    add_membership,
+    authenticate,
+    csrf_headers,
+    login,
+    make_member,
+    make_tenant,
+    make_user,
+    set_cookie,
+)
 
 
 def _set_cookie_headers(resp, name):
@@ -164,3 +175,55 @@ def test_rate_limit_on_login(client):  # Review Focus #5
     resp = login(client, "x@x.com", "Wrong!Password1")
     assert resp.status_code == 429
     assert int(resp.headers["Retry-After"]) > 0
+
+
+# ------------------------------------------------------------------ /auth/me: organisations and capabilities
+
+def test_me_for_an_operator(super_admin_client):
+    body = super_admin_client.get("/auth/me").json()
+    assert (body["is_super_admin"], body["memberships"], body["active"], body["time_zone"], body["role"]) == (
+        True, [], None, "UTC", "super_admin")
+
+
+def test_me_for_a_member_of_one_organisation(staff_client, tenant):
+    body = staff_client.get("/auth/me").json()
+    assert body["memberships"] == [{"tenant_id": tenant.id, "tenant_name": "Test Corp", "role": "staff",
+                                    "time_zone": "UTC"}]
+    staff_caps = effective_caps(MemberRole.staff, DEFAULT_ACCESS[MemberRole.staff])  # export off
+    assert body["active"]["capabilities"] == sorted(c.value for c in staff_caps)
+    assert "calls.export" not in body["active"]["capabilities"] and body["active"]["departments"] is None
+    assert (body["role"], body["tenant_id"], body["tenant_name"]) == ("viewer", tenant.id, "Test Corp")
+
+
+def test_me_names_the_requested_organisation(two_org_client, bluebay):
+    """Owner of Harbourline, Staff of Bluebay ("Europe/London")."""
+    body = two_org_client.get(f"/auth/me?tenant_id={bluebay.id}").json()
+    assert (body["active"]["tenant_id"], body["active"]["role"], body["time_zone"]) == (
+        bluebay.id, "staff", "Europe/London")
+    assert [m["tenant_name"] for m in body["memberships"]] == ["Bluebay Clinic", "Harbourline Logistics"]
+
+
+def test_me_falls_back_to_the_first_usable_organisation(two_org_client, tenant):
+    resp = two_org_client.get(f"/auth/me?tenant_id={tenant.id}")  # `tenant`: one she isn't in
+    assert resp.status_code == 200 and resp.json()["active"]["tenant_name"] == "Bluebay Clinic"
+
+
+def test_me_lists_only_usable_memberships(app, db, tenant):
+    ana = make_member(db, tenant, "ana@test.com", MemberRole.staff)
+    add_membership(db, ana, make_tenant(db, "Pending Ltd", "pending"), MemberRole.staff, accepted=False)
+    add_membership(db, ana, make_tenant(db, "Off Ltd", "off"), MemberRole.staff, is_active=False)
+    closed = make_tenant(db, "Closed Ltd", "closed")
+    closed.is_active = False
+    db.commit()
+    add_membership(db, ana, closed, MemberRole.staff)
+    body = authenticate(TestClient(app), ana).get("/auth/me").json()
+    assert [m["tenant_id"] for m in body["memberships"]] == [tenant.id]
+
+
+def test_an_operator_naming_an_organisation_gets_every_capability(super_admin_client, tenant):
+    active = super_admin_client.get(f"/auth/me?tenant_id={tenant.id}").json()["active"]
+    assert (active["role"], active["capabilities"]) == (None, sorted(c.value for c in Cap))
+
+
+def test_a_department_limited_member_sees_their_departments(staff_limited_client):
+    assert staff_limited_client.get("/auth/me").json()["active"]["departments"] == ["support"]

@@ -11,6 +11,12 @@ H = {"X-CSRF-Token": "test-csrf-token"}
 
 # ------------------------------------------------------------------ profile
 
+def test_profile_update_answers_the_same_shape(staff_client, tenant):
+    body = staff_client.put("/auth/profile", json={"full_name": "Sam Staff"}, headers=H).json()
+    assert {"memberships", "active", "is_super_admin"} <= set(body)
+    assert body["active"]["tenant_id"] == tenant.id and body["full_name"] == "Sam Staff"
+
+
 def test_anyone_can_change_their_own_name_and_phone(viewer_client, db, viewer):
     resp = viewer_client.put("/auth/profile", json={"full_name": "Vera Viewer", "phone": "+971 50 123 4567"}, headers=H)
     assert resp.status_code == 200
