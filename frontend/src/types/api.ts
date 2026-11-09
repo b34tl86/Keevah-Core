@@ -632,3 +632,62 @@ export interface Incidents {
 export interface TestAlertResult {
   sent: number;
 }
+
+/** MemberOut (GET /api/tenants/{id}/members): one person in one organisation. Never names their other ones. */
+export interface Member {
+  user_id: number;
+  tenant_id: number;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  role: MemberRole;
+  can_read_transcripts: boolean;
+  can_export: boolean;
+  /** null: every department. A name the organisation no longer has stays until someone changes it. */
+  departments: string[] | null;
+  /** Switched on in this organisation. */
+  is_active: boolean;
+  /** Their account is on (an operator can switch it off everywhere). */
+  account_active: boolean;
+  two_step_enabled: boolean;
+  invite_status: "pending" | "failed" | null;
+  /** They also belong to another organisation (which isn't named), so only they change their sign-in details. */
+  shared_account: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  /** The signed-in person may change this member's role, access and status. */
+  can_manage: boolean;
+  /** ...and their name, email, phone and password. */
+  can_edit_account: boolean;
+}
+
+/** POST /api/tenants/{id}/members. Switches left out take the role's defaults. */
+export interface MemberInvite {
+  email: string;
+  full_name: string;
+  role: MemberRole;
+  can_read_transcripts?: boolean;
+  can_export?: boolean;
+  departments?: string[] | null;
+  phone?: string | null;
+  /** Email them a link; false adds them now with `password` (or, for an operator, an existing account as it is). */
+  invite: boolean;
+  password?: string;
+}
+
+/** PUT /api/tenants/{id}/members/{user_id}: only what changed. departments null = every department. */
+export interface MemberUpdate {
+  role?: MemberRole;
+  can_read_transcripts?: boolean;
+  can_export?: boolean;
+  departments?: string[] | null;
+  is_active?: boolean;
+}
+
+/** PUT /api/tenants/{id}/members/{user_id}/account: account stewards only. */
+export interface MemberAccountUpdate {
+  full_name?: string;
+  email?: string;
+  phone?: string | null;
+  password?: string;
+}

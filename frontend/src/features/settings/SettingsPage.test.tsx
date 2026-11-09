@@ -280,7 +280,7 @@ describe("SettingsPage: which organisation", () => {
       "/settings/email-summaries",
       "/settings/retention",
       "/settings/usage",
-      "/settings/users",
+      "/settings/members",
       "/settings/phone-system",
       "/account",
     ]);

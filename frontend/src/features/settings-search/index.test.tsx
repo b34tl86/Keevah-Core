@@ -123,7 +123,7 @@ describe("the list of settings", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
       "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
-      "/settings/users", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
+      "/settings/members", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
       "/settings/platform-usage", "/settings/security", "/account",
     ]) {
       expect(pages).toContain(path);

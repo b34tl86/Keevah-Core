@@ -22,7 +22,7 @@ const RETENTION = org("Data retention", "/settings/retention", "settings.recepti
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
 const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
-const USERS: Page = { page: "Users", path: "/settings/users", who: "members.view", scoped: true };
+const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", who: "operators" };
@@ -308,7 +308,7 @@ export const SETTINGS: readonly Setting[] = [
 
   // ---- Organisation → Contacts, Users, Usage
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
-  whole(USERS, ["people", "team", "accounts", "invite", "roles", "permissions", "viewers", "admins"]),
+  whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
 
   // ---- Platform (super admins)
