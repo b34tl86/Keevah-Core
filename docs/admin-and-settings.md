@@ -13,13 +13,22 @@ stores organisations, users and call records in SQLite. A telephony service brid
 Gemini Live and fetches each organisation's settings for every call. The React dashboard is where staff
 read calls and administer everything.
 
-Three fixed roles, enforced on every API endpoint (the dashboard only hides what you can't use):
+One login can belong to several organisations, with a role in each. Access is enforced on every API request,
+from the database (the dashboard only hides what you can't use):
 
-| Role | Scope |
+| Who | Scope |
 |---|---|
-| Super admin | Every organisation; creates organisations and other super admins; System page |
-| Admin | Their own organisation: its users, its reception settings, its audit log, CSV export |
-| Viewer | Their own organisation's dashboard and call logs, read-only |
+| Super admin (operator) | Every organisation and the platform: creates organisations and other super admins; System page; Settings → Platform → Accounts. Never a member of an organisation. |
+| Owner | Everything in their organisation, including its other Owners. Every organisation keeps at least one active Owner. |
+| Admin | Everything in their organisation except managing Owners. |
+| Manager | Dashboard and calls (with export), departments, opening hours and knowledge; reads the reception settings. Can't manage people, see usage, run Setup or read the audit log. |
+| Staff | Dashboard and calls, and marking messages returned. Export is off by default. |
+
+Managers and Staff also have three switches in each organisation: can read transcripts, can export call
+logs, and which departments' calls they see (all, or a chosen list). Someone limited to departments sees only
+those departments' calls, counts and live calls; calls with no department are shown only to people who see
+every department. The capability names (`calls.export`, `settings.hours`, …) are in `backend/permissions.py`, and
+`/auth/me` lists the active organisation's capabilities for the dashboard.
 
 ## 2. Settings inventory
 
@@ -108,8 +117,12 @@ Navigation since the 2026-10-24 redesign:
   Dialling out, and Dial-out contacts (admins and super admins: the numbers staff can dial out to).
 - **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
   Usage (admins and super admins).
-- **Access:** Users, and Phone system (the organisation's name and subdomain, the PBX connection and its wiring).
-- **Platform** (super admins): Organisations, Email server, AI models, AI cost, Sign-in security.
+- **Access:** Members (Owners, Admins and super admins: invite people, their role and access, switch off,
+  remove), and Phone system (the organisation's name and subdomain, the PBX connection and its wiring).
+- **Organisation switcher:** someone in more than one organisation picks the one in use from the header; each
+  browser tab keeps its own, and every request names it (`?tenant_id=`).
+- **Platform** (super admins): Organisations (marked "Needs an owner" when they have no active Owner), Accounts
+  (every login and how many organisations it belongs to), Email server, AI models, AI cost, Sign-in security.
 
 Each organisation page is short and has its own save bar; leaving it with unsaved changes asks first. A save sends
 the whole organisation, so a problem on another page stops it, and the message links to that page. Old links to
@@ -121,11 +134,11 @@ Mac) opens it from any page. It finds any setting, section or page by its name o
 ("timezone", "business hours", "smtp password"), best matches first, at most 12. Picking one opens that page,
 keeping the organisation a super admin has picked, and focuses the field with a two-second highlight (none with
 reduced motion). Admins never see super-admin settings (the Organisation section, phone system wiring, the Danger
-zone, the Platform pages), and viewers see only My account. It finds settings, not saved values such as a
+zone, the Platform pages), and everyone finds only the pages their capabilities open. It finds settings, not saved values such as a
 department's name. The list ships with the dashboard (`frontend/src/features/settings-search/index.ts`), and a test
 checks that every entry's field or section is on its page.
 
-Old addresses redirect: `/tenants` → Settings → Organisations, `/users` → Settings → Users,
+Old addresses redirect: `/tenants` → Settings → Organisations, `/users` and `/settings/users` → Settings → Members,
 `/settings?tenant_id=` → that organisation's reception settings.
 
 ### Departments and transfers
@@ -139,7 +152,7 @@ Settings → Departments. Each department has a name, an extension and three cho
 | Send notes | Always · Ask the colleague · Never | "Ask the colleague" is offered on Warm only. Always and Ask need a notes email (the API refuses with "Choose a notes email before sending notes."; Cold with Ask is refused with "A cold transfer can't ask the colleague."). Without an email the choice is Never and disabled. |
 
 - **Existing departments are Warm with no notes**, so nothing changes for notes until someone edits them.
-- **Who can edit:** admins (their organisation) and super admins. Viewers can't open Settings. Changes appear in the audit log with the before and after.
+- **Who can edit:** Owners, Admins and Managers (unless limited to some departments) of their organisation, and super admins. Staff can't open these pages. Changes appear in the audit log with the before and after.
 - **One try per department per call.** A department that didn't take the call, or didn't answer, isn't rung again in that call; the receptionist offers a message.
 - **What the caller hears on a warm transfer:** the receptionist says she's checking and a soft hold tone plays. If the colleague takes the call, the caller is put through. If not, the receptionist comes back and offers to take a message.
 - **What the colleague hears:** the receptionist waits for a person to speak, says who's calling and why, and asks whether they'll take the call (and, on "Ask the colleague", whether they want the notes by email). Only a yes puts the caller through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. About 8 seconds of silence after she asks counts as a no. The colleague's words aren't recorded.
@@ -201,17 +214,59 @@ Settings → **Contacts** (admins and super admins). The outside numbers staff c
 
 ## 4. Permission matrix (enforced by the API)
 
+Each organisation route needs a capability (`org_scope(Cap…)` in `backend/dependencies.py`); platform routes need
+an operator (`platform_operator`). The roles' capabilities are `ROLE_CAPS` in `backend/permissions.py`, and
+`tests/test_permission_matrix.py` pins every route for every kind of person. Naming an organisation you can't use
+answers 404 "Organisation not found"; a missing capability answers 403.
+
+| Capability (what it covers) | Owner | Admin | Manager | Staff |
+|---|:-:|:-:|:-:|:-:|
+| `dashboard.view`: overview, metrics, board, live calls and the live stream, server status (when shown, not for department-limited people) | ✓ | ✓ | ✓ | ✓ |
+| `calls.view`: call list, call detail, messages | ✓ | ✓ | ✓ | ✓ |
+| `calls.transcripts`: transcripts in the call detail | ✓ | ✓ | switch (on) | switch (on) |
+| `calls.export`: CSV export (follows the department limit) | ✓ | ✓ | switch (on) | switch (off) |
+| `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ |
+| `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | |
+| `calls.take_over`: send a live call to the fallback extension | ✓ | ✓ | ✓ | |
+| `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | |
+| `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | |
+| `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | |
+| `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | |
+| `settings.ai_notice`: notice wording, on/off, Listen | ✓ | ✓ | | |
+| `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, contacts | ✓ | ✓ | | |
+| `knowledge.view` / `knowledge.edit`: knowledge, Couldn't answer, Ask Keevah | ✓ | ✓ | ✓ | |
+| `members.view` / `members.manage`: the Members page (subject to the grant table) | ✓ | ✓ | | |
+| `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | |
+
+`PUT /api/tenants/{id}` checks only the fields whose value actually changes, each against its capability
+(`TENANT_FIELD_CAPS`); name, subdomain, status, server status and phone wiring are operators' only. Super admins
+have every capability in every organisation.
+
+Who can give and change which role (a role change needs both managing the old role and giving the new one; nobody
+changes their own role, switches or status; the last active Owner can't be demoted, switched off or removed):
+
+| The actor | Owner | Admin | Manager | Staff |
+|---|:-:|:-:|:-:|:-:|
+| Owner, super admin | ✓ | ✓ | ✓ | ✓ |
+| Admin | | ✓ | ✓ | ✓ |
+| Manager, Staff | | | | |
+
+An organisation's admins change a person's sign-in details (email, password, two-step) only when that person
+belongs to no other organisation. Otherwise only the person (My account) or a super admin can.
+
+The table below is the earlier, per-feature view; where it says "Admin" read Owner and Admin, and "Viewer" Staff.
+
 | Capability | Super admin | Admin | Viewer |
 |---|:-:|:-:|:-:|
 | Dashboard, call logs, live calls | all orgs | own org | own org |
 | Server status on the dashboard | whole platform, with details | own org's plain states, when switched on | same as admin |
-| Messages to return: mark returned, or undo it (audited) | any org | own org | read-only (sees the list) |
+| Messages to return: mark returned, or undo it (audited) | any org | own org | own org (Staff can, since people and permissions) |
 | Export call logs (audited) | ✓ | own org | |
-| Users: add, edit, deactivate, reset passwords (audited) | ✓ (any) | own org, never super admins | |
+| Members: invite, change role and access, switch off, remove (audited; Settings → Members) | any org | own org, by the grant table | |
 | Change own role or active state | | | |
 | Change own password | My account (needs current password) | same | same |
 | Change own name, phone, email; two-step sign-in; devices; activity | My account (email and two-step changes need the password) | same | same |
-| Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org | |
+| Change someone's email or phone, reset their two-step sign-in | ✓ (any) | own org, only someone who belongs nowhere else | |
 | Departments: Transfer, Notes email, Send notes (audited) | any org | own org | |
 | Staff list (audited as edited, never the names) | any org | own org | |
 | Dialling out: the switch, outside-line prefix, staff dial-out PINs and Contacts (audited; PINs never shown) | any org | own org (Owners and Admins) | |
@@ -228,7 +283,7 @@ Settings → **Contacts** (admins and super admins). The outside numbers staff c
 | Setup checklist and dashboard banner | any org | own org | |
 | Place a test call (audited, with the number dialled, and how it ended) | any org, any number | own org; extensions (2–6 digits) and UAE numbers only, never `0900`/`+971 900` premium or international numbers (403 "Ask the platform operator to ring this number.") | |
 | Phone system wiring: trunk and route names (audited) | ✓ | can't change (403) | |
-| Invite users by email, resend an invite (audited) | ✓ (any role) | own org, roles they may already create | |
+| Invite people by email, resend an invite (audited); an existing account just joins | ✓ (any role) | own org, roles they may give | |
 | Backups: status, Back up now (audited); outage alerts: incidents, Send test alert (audited) | ✓ | | |
 | Clear history, Remove organisation (audited) | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
@@ -380,6 +435,27 @@ Audited events (details never include passwords, tokens, transcripts or file con
 | `tenant.history_cleared` | super admin | what was erased, by kind |
 | `tenant.removed` | super admin | name, id and what was erased; the audit log keeps it. The organisation's earlier lines stay with their details blanked (`{}`): action, outcome, actor, time and target are kept |
 
+### People and permissions (R2 and R3)
+
+Spec: `docs/superpowers/specs/2026-10-27-people-and-permissions-design.md`; plan:
+`docs/superpowers/plans/2026-10-27-people-and-permissions.md`.
+
+- Every route reads the scope (`backend/services/scope.py: resolve_scope`): the organisation the request names
+  and what the person may do there. Only `require_role`'s definition is left (`tests/test_no_legacy_guards.py`: 0
+  uses).
+- Calls, messages, export, metrics, the board, the dashboard and live calls follow departments
+  (`call_service.department_clause`); a department-limited person's dashboard is built from the call logs. The live
+  stream re-checks access on a clock and ends when the person's access changes.
+- Audit lines record the organisation and the actor's role at the time (`actor_role`); an organisation's log also
+  shows its current members' sign-ins.
+- `/auth/me?tenant_id=` lists the usable memberships and the active organisation's capabilities, which decide every
+  menu, page and button in the dashboard. An organisation switcher appears for people in more than one.
+- The members API (`/api/tenants/{id}/members`) and Settings → Members replace the Users page. Invites are pending
+  memberships: someone who already has an account just joins, and each organisation's link is its own.
+  `/api/users` is now operators' only (Settings → Platform → Accounts). A new organisation can invite its first
+  Owner.
+- Staff can mark messages returned: the one permission that widened.
+
 ## 6. Verification
 
 Run on 2026-10-23:
@@ -396,7 +472,7 @@ Run on 2026-10-23:
   - no page errors or server errors.
 
 Security checks covered by tests:
-- Viewers and admins get 403 from System, and viewers get 403 from the audit log.
+- Members get 403 from System, and Managers and Staff get 403 from the audit log.
 - Admins never see other organisations' or super admins' events.
 - Secrets never appear in the status response or in audit details.
 - Passwords never appear in the audit log.
