@@ -84,6 +84,7 @@ function useGroups(isSuper: boolean, role: Role): Array<{ label: string; items: 
               { path: "/settings/ai-models", label: "AI models" },
               { path: "/settings/platform-usage", label: "AI cost" },
               { path: "/settings/security", label: "Sign-in security" },
+              { path: "/settings/backups", label: "Backups" },
             ],
           },
         ]
