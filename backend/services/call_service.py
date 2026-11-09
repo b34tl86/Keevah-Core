@@ -23,6 +23,7 @@ class CallLogFilters:
     date_from: date | None = None
     date_to: date | None = None
     tenant_id: int | None = None  # honoured for super-admins only
+    flagged: bool | None = None  # only calls where the caller asked for the instructions (issue #7)
 
 
 def _contains(value: str) -> str:
@@ -72,6 +73,8 @@ def scoped_query(user: User, filters: CallLogFilters) -> Select:
         ))
     if filters.disposition:
         query = query.where(CallLog.disposition == filters.disposition)
+    if filters.flagged:
+        query = query.where(CallLog.flagged.is_(True))
     start, end = local_time.day_bounds(filters.date_from, filters.date_to, local_time.user_zone(user))
     if start:
         query = query.where(CallLog.started_at >= start)
@@ -122,7 +125,10 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         if existing is not None:
             return existing, False
 
-    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts", "unanswered_questions"}))
+    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts", "unanswered_questions", "security_flags"}))
+    if data.security_flags:
+        log.flagged = True
+        log.security_flags = [flag.model_dump() for flag in data.security_flags]
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
     # neither usage nor a question for "Couldn't answer".

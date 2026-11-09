@@ -19,6 +19,17 @@ class TranscriptEntry(BaseModel):
     timestamp_ms: Annotated[int, Field(ge=0)]
 
 
+class SecurityFlag(BaseModel):
+    """A caller turn that tried to get the receptionist's instructions out of it. No text when only the after-call
+    summary noticed it."""
+
+    model_config = STRICT_INPUT
+
+    kind: Literal["asked_for_instructions"]
+    text: Annotated[str, StringConstraints(max_length=500)] | None = None
+    timestamp_ms: Annotated[int, Field(ge=0)] | None = None
+
+
 class TransferAttempt(BaseModel):
     model_config = STRICT_INPUT
 
@@ -64,6 +75,7 @@ class CallLogIngest(BaseModel):
     transcripts: Annotated[list[TranscriptEntry], Field(max_length=5000)] = Field(default_factory=list)
     unanswered_questions: Annotated[list[ShortText], Field(max_length=20)] = Field(default_factory=list)
     transfer_attempts: Annotated[list[TransferAttempt], Field(max_length=10)] = Field(default_factory=list)
+    security_flags: Annotated[list[SecurityFlag], Field(max_length=10)] = Field(default_factory=list)
 
     @field_validator("call_uuid")
     @classmethod
@@ -99,6 +111,7 @@ class CallLogOut(BaseModel):
     transfer_attempts: list[TransferAttempt] = Field(default_factory=list)
     returned_at: datetime | None
     is_test: bool
+    flagged: bool = False
     created_at: datetime
 
 
@@ -126,6 +139,7 @@ class CallLogDetail(CallLogOut):
     callback_number: str | None
     voicemail_message: str | None
     end_reason: str | None
+    security_flags: list[SecurityFlag] | None = None
     transcripts: list[TranscriptOut]
     receptionist_name: str | None = None  # the organisation's current receptionist name, not as of the call
 

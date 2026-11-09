@@ -112,7 +112,15 @@ export interface CallLog {
   returned_at: string | null;
   /** A test call placed from Setup: never counted in usage or the dashboard. */
   is_test: boolean;
+  /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
+  flagged?: boolean;
   created_at: string;
+}
+
+export interface SecurityFlag {
+  kind: "asked_for_instructions";
+  text: string | null;
+  timestamp_ms: number | null;
 }
 
 export interface TranscriptEntry {
@@ -129,6 +137,8 @@ export interface CallLogDetail extends CallLog {
   voicemail_message: string | null;
   /** Why the call ended, from the telephony service (e.g. "caller_hangup", "no_input"); absent on older calls. */
   end_reason?: string | null;
+  /** What the caller said when they asked for the instructions; text is null when only the summary noticed. */
+  security_flags?: SecurityFlag[] | null;
   /** The organisation's receptionist name now (calls don't record it); null when it has none. */
   receptionist_name: string | null;
   transcripts: TranscriptEntry[];
@@ -145,6 +155,7 @@ export interface CallLogPage {
 export interface CallLogFilters {
   q?: string;
   disposition?: Disposition;
+  flagged?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;
