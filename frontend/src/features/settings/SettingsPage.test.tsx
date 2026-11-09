@@ -98,7 +98,11 @@ function renderSettings({ me = makeMe("admin"), path, page = "receptionist" }: {
 /** Goes to another settings page from the menu, as someone would. */
 const openPage = async (user: UserEvent, label: string) => {
   const nav = screen.getByRole("navigation", { name: "Settings" });
-  await user.click(within(nav).getByRole("link", { name: label }));
+  // Its group may be folded: open it first.
+  const link = within(nav).getByRole("link", { name: label, hidden: true });
+  const toggle = link.closest("[role=group]")?.querySelector<HTMLElement>("button[aria-expanded=false]");
+  if (toggle) await user.click(toggle);
+  await user.click(link);
   return screen.findByRole("heading", { level: 1, name: label });
 };
 
@@ -129,7 +133,10 @@ describe("SettingsPage: which organisation", () => {
     expect(gets).toEqual(["9"]);
     expect(screen.getByLabelText("Subdomain")).toHaveValue("acme");
     expect(screen.getByRole("checkbox", { name: "Organisation is active" })).toBeChecked();
-    expect(screen.getByRole("link", { name: "Organisations" })).toHaveAttribute("href", "/settings/organisations");
+    expect(screen.getByRole("link", { name: "Organisations", hidden: true })).toHaveAttribute(
+      "href",
+      "/settings/organisations",
+    );
     expect(screen.getByRole("heading", { level: 1, name: "Phone system" })).toBeInTheDocument();
     expect(screen.getByText("How Keevah connects to Globex's PBX.")).toBeInTheDocument();
   });
@@ -255,10 +262,11 @@ describe("SettingsPage: which organisation", () => {
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).not.toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Settings" });
     for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "You"]) {
-      expect(within(nav).getByText(group, { selector: "p" })).toBeInTheDocument();
+      expect(within(nav).getByRole("group", { name: group })).toBeInTheDocument();
     }
     expect(within(nav).queryByText("Platform")).not.toBeInTheDocument();
-    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+    // Every page, folded groups included.
+    expect(within(nav).getAllByRole("link", { hidden: true }).map((a) => a.getAttribute("href"))).toEqual([
       "/settings/setup",
       "/settings/receptionist",
       "/settings/ai-notice",
@@ -706,6 +714,7 @@ describe("SettingsPage: saving", () => {
     const { user } = renderSettings({ page: "phone-system", me: makeMe("super_admin") });
 
     await user.type(await screen.findByLabelText("AMI username"), "2");
+    await user.click(screen.getByRole("button", { name: "Platform" }));
     await user.click(screen.getByRole("link", { name: "Organisations" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" });
     await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
