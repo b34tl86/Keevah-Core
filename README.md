@@ -590,7 +590,7 @@ WantedBy=multi-user.target
 - [ ] Ports 4573, 9092, 5038 and 8000 firewalled to loopback; only 443 (dashboard) and SIP/RTP to the PBX are open
 - [ ] Backend runs with **one** worker. The live-call registry is held in memory.
 - [ ] Dashboard built on the server (`run.sh` does it) or built in CI and `frontend/dist` copied alongside the code
-- [ ] Backups switched on: `BACKUP_DIR` (mode 700, or a mounted NAS) and `BACKUP_AGE_RECIPIENT` set, the private key kept off the server, and the restore drill done once (see *Backups and restoring*)
+- [ ] Backups switched on in Settings → Backups (a location that passes Test connection, and the age public key), the private key kept off the server, and a restore drill done once (see *Backups and restoring*)
 - [ ] `PUBLIC_BASE_URL` set to the dashboard's address, and an email server set up (invites, links and outage alerts need them)
 - [ ] `AI_NOTICE_DIR` writable by the backend and readable by the telephony service
 - [ ] One backend worker, so one process holds `SCHEDULER_LOCK_FILE`
@@ -659,53 +659,63 @@ To keep alerts useful:
 
 ### Backups and restoring
 
-**Set up once** (backups stay off, and in production the System page and an alert say "Backups aren't set up", until both settings are present):
+Super admins set backups up in **Settings → Backups** (Platform). Until they're saved there, the `.env` values are used (`BACKUP_DIR`, `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP`, `BACKUP_TIME`), so servers set up before keep working. In production, System health and an alert say "Backups aren't set up" until a location and a key are set.
+
+**Set up once:**
 
 1. On a machine that is **not** the Keevah server, make a key pair: `age-keygen -o keevah-backup.key`. It prints the public key (`age1…`). Keep the file, which holds the private key (the line starting `AGE-SECRET-KEY-1`), in a password manager and on paper. It is the only thing that opens a backup, and Keevah never stores it.
-2. Put the public key in `.env` as `BACKUP_AGE_RECIPIENT`. The server only ever holds the public key.
-3. Make the folder yourself and set `BACKUP_DIR` to it: an existing folder, or a NAS mounted there, owned by the service user, mode 700 (`chmod 700`). Keevah doesn't create it, so a NAS that isn't mounted fails loudly ("The backup folder … doesn't exist") instead of filling the local disk.
-4. Optionally `BACKUP_KEEP` (how many archives to keep, default 14) and `BACKUP_TIME` (default `02:30`, server time). Restart the backend.
+2. In Settings → Backups, paste the public key, and choose where backups go:
+   - **Folder**: a folder on the server that already exists, owned by the service user (mode 700). Keevah doesn't create it, so a NAS that isn't mounted fails loudly instead of filling the local disk. For **NFS**, mount the share on the server and choose its folder here.
+   - **Network share**: an SMB share (Windows, most NAS boxes, Samba), reached by Keevah itself: server, share, a folder in it, username and password. Nothing is mounted.
+   - **Cloud storage**: any S3-compatible bucket (Amazon S3, Wasabi, MinIO, Backblaze B2…): endpoint (empty for Amazon), region, bucket, a folder in it, access key and secret key.
+3. **Test connection** reaches the location, writes and removes a small file, and checks there's room for a backup. Saving a new location runs it again, and nothing is saved if it fails. Saved passwords and keys are stored encrypted and never shown again: the page says "Saved", with Change.
+4. Choose when (daily, weekly on a day, or monthly on a date, at a time in a time zone; it applies at once, no restart), how many to keep (the last N, or those from the last N days; the one just made is always kept), and who is emailed (addresses you list, or every super admin; on every run or failures only). Settings changes and tests are in the audit log, never with a secret.
 
-**What happens.** A backup runs nightly at `BACKUP_TIME`, once at start-up when the last good one is over 26 hours old (or there has never been one), and on demand (System → Backups → **Back up now**, or `python -m scripts.backup_now`; the button allows one every 10 minutes, for everyone together). Each archive holds:
+**Changing the location** sends new backups to the new place and never deletes the old ones. After saving, the page offers to copy the existing backups there (in the background; the page shows the progress).
+
+**What happens.** A backup runs on the schedule, once at start-up when the last good one is over 26 hours old (daily schedules), and on demand (System health → Backups → **Back up now**, or `python -m scripts.backup_now`; the button allows one every 10 minutes, for everyone together). Each archive holds:
 - a consistent copy of the database, taken with SQLite's online backup while the app keeps writing, and checked with `PRAGMA integrity_check`;
-- the knowledge files (`KNOWLEDGE_DIR`), the unsaved call records (`logs/failed_ingest`) and `.env`;
-- a manifest with checksums and a fingerprint of `DB_ENCRYPT_KEY`.
+- the knowledge files (`KNOWLEDGE_DIR`), the unsaved call records (`logs/failed_ingest`) and the settings file (`.env`, or `keevah.env` in the packaged app) **without its secrets**;
+- those secrets (`DB_ENCRYPT_KEY`, passwords, keys) in a part of their own, sealed again to the same age key;
+- a manifest with checksums, a fingerprint of `DB_ENCRYPT_KEY`, this server's id and its edition.
 
-It is encrypted to the public key, written to a temporary file in `BACKUP_DIR`, then renamed. `BACKUP_KEEP` is a count of archives, not of days: after each successful backup the oldest are deleted until `BACKUP_KEEP` are left, and a failed run deletes nothing. Only files named `keevah-backup-*.tar.gz.age` are ever listed or deleted. Because `.env` is inside, the one private key is all a restore needs, and anyone holding both an archive and that key holds every secret on the server.
+It is encrypted to the public key and written whole (under a temporary name, then renamed). Only files named `keevah-backup-*.tar.gz.age` are ever listed or deleted. Settings → Backups lists the backups in the location with time, size and result, and the runs that failed.
+
+**This server's identity.** On first start each server makes a random id (`data/identity/server_id`, or `identity/` in the packaged app's data folder), shown on System health → This server with its edition ("Self-hosted"). That folder is never backed up and a restore never writes into it. A future licence will live beside the id, so it can't travel to another machine with a backup.
 
 Things to know:
-- Knowledge files are copied one by one, not as a snapshot. A file being written during the backup (an upload, or a link being read again) can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
-- A failed night is reported at once and again by the hourly check, so it opens an incident (and emails the super admins) within about an hour; a good run closes it at the hourly check after, and its "Resolved" goes with the hourly check after that.
+- Knowledge files are copied one by one, not as a snapshot. A file being written during the backup can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
+- A failed run, a location that can't be reached ("Backup location unreachable") or one that's full ("Backup location is full") is reported at once and by the hourly check, so it opens an outage incident (and emails the super admins) within about an hour, and closes again when backups work.
 - AI notice recordings aren't backed up: they are remade.
-- A backup killed half way (a crash, a power cut) can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `keevah-backup-….tar.gz.age.part` in `BACKUP_DIR`. Every backup, and every start of the backend, deletes those that haven't changed for an hour. Nothing else is touched, and links are never followed.
+- A backup killed half way can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `….tar.gz.age.part` in a backup folder. Every backup, and every start of the backend, deletes those that haven't changed for an hour.
 
-**The restore drill.** Do it once before you rely on backups, and again after changing the key or the server. Run it from the Keevah folder with the virtualenv active (`pip install -r requirements.txt` first on a new machine; the script doesn't need a `.env`). It checks the manifest, every file's checksum and the database's integrity before it touches anything. There are two ways to give it the key.
+**Restoring from the dashboard** (servers set up with `scripts/install.sh`, and the packaged app):
+1. Settings → Backups → press **Restore…** on a backup in the list, or upload a backup file (`.age`; it's sent in parts).
+2. Paste the private key and press **Check backup**. The key is used once to open the backup and never stored; every file is checked before anything changes. The page shows when the backup was made, by which version, and whether it came from this server.
+3. Enter your password and confirm. Keevah stops, the files are swapped in (each replaced file is kept beside it as `<name>.before-restore-<time>`), and Keevah starts again. The page says "Restoring… Keevah will restart", then how it went. If Keevah doesn't come up on the restored data, the old files are put back. On Linux this is done by `keevah-restore.path` and root's `keevah-restore` (set up by the installer beside the updater; its log is `/var/lib/keevah-update/restore.log`); in the packaged app, by the launcher.
 
-*A. The key at the prompt, or piped in.* The key is held in memory for the decryption and never written anywhere:
+**Restoring from the command line** (any server; also the restore drill). Run it from the Keevah folder with the virtualenv active (the script doesn't need a `.env`). In the packaged app, use `keevah restore FILE [--apply]`, which works in its data folder.
 
 ```bash
-python -m scripts.restore_backup /path/to/keevah-backup-20261026T023000Z.tar.gz.age
-#   Backup private key (AGE-SECRET-KEY-1…, not shown):   ← paste it
-# or pipe it in:
+python -m scripts.restore_backup /path/to/keevah-backup-20261026T023000Z.tar.gz.age   # asks for the key
 python -m scripts.restore_backup /path/to/keevah-backup-….tar.gz.age < /media/usb/keevah-backup.key
+age -d -i keevah-backup.key -o backup.tar.gz keevah-backup-….tar.gz.age           # or decrypt elsewhere,
+python -m scripts.restore_backup backup.tar.gz --decrypted                           # then restore that
 ```
 
-*B. Decrypted on another machine*, so the key never comes near the server:
+Without `--apply` it only checks the archive, unpacks it to `restore-staging/` (delete it when you're done) and prints where each part goes back to. Those paths come from the manifest, so they're checked too: the database must go to a `.db` file and the settings to `.env` (or `keevah.env`); the knowledge files and unsaved call records are folders; none may be the root itself, sit inside another part, or sit in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/`, `.venv/`, the staging folder or the identity folder. To swap the files in, stop the backend and the telephony service (`--apply` refuses while the backend still answers) and run it again with `--apply`. Every replaced file is kept as `<name>.before-restore-<time>`, and `python -m scripts.restore_backup --rollback restore-journal.json` puts them back if a swap stops part way. A decrypted file contains your secrets: delete it.
 
-```bash
-age -d -i keevah-backup.key -o backup.tar.gz keevah-backup-20261026T023000Z.tar.gz.age     # on that machine
-python -m scripts.restore_backup backup.tar.gz --decrypted                                   # on the server
-```
+### Moving to a new server
 
-Either way, without `--apply` it only checks the archive and unpacks it to `restore-staging/` (which holds a database and `.env`: delete it when you're done), and prints where each part goes back to: the database, `.env`, the knowledge files and the unsaved call records, each at the path the backup recorded, under the root.
+A backup brings the data to a new server, but not the old server's secrets: they stay with the server they belong to.
 
-Those paths come from the archive's manifest, so they're checked too. The database must go to a `.db` file and the settings to a file named `.env`; the knowledge files and unsaved call records are folders; and none may be the root itself, sit inside another part, or sit in `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/` or `.venv/` (names compared without case, as a Mac's disk does). If one fails, the script says which and why, nothing is swapped in, and every part stays in `restore-staging/` for you to copy by hand.
+1. Install Keevah on the new server (`scripts/install.sh`, or the packaged app) and start it once. It makes its own keys (`DB_ENCRYPT_KEY` and the rest) and its own server id.
+2. Restore the backup there, from Settings → Backups → Restore (upload the file) or from the command line. Use the private key, not `--decrypted`: the restore needs it to move the data over.
+3. The restore sees that the backup came from another server. It re-encrypts the saved data (call transcripts and summaries, knowledge files, two-step sign-in secrets) from the old key to the new server's key, keeps the new server's own settings file (the old server's settings, without secrets, are saved beside it as `.env.from-backup-<time>` for reference), and leaves the saved secrets behind.
+4. Start Keevah. System health lists what to **Re-enter after moving servers**: the Gemini API key, phone system (AMI and SIP) passwords, email server passwords, the backup location's password or secret key, and the GitHub token for updates, each with a link to where it's entered.
+5. Everyone signs in again (the new server has its own sign-in keys). Two-step recovery codes made on the old server stop working; make new ones in My account.
 
-To swap the files in:
-1. Stop the backend and the telephony service. `--apply` refuses while the backend still answers on `BACKEND_URL`.
-2. Run the same command again with `--apply` (and `--root DIR` to restore into another Keevah folder). It prints each part's destination again before it moves anything. Every file it replaces is kept beside the new one as `<name>.before-restore-<time>`, and it only writes inside the root.
-3. Check that the `.env` it restored holds the `DB_ENCRYPT_KEY` the backup was made with (the script prints a warning if not), start the services, and look at the System page.
-4. A decrypted file contains your secrets: delete it.
+Restoring on the **same** server (its id matches) brings everything back, the secrets included.
 
 ### Test calls
 

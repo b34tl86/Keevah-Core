@@ -273,7 +273,7 @@ Settings is one area with a 13.5rem left rail and a 40px gap from 1024px. The ra
 
 System health puts a status pill beside its title, the dashboard's grammar in the checks' words: "1 problem, 3 to look at" in red, "N things to look at" in amber, "Everything is working" in green. It leads to the checks. From 1280px it splits 1.6 : 1:
 - **Left, whether it's working:** Health checks, then Outage alerts. The checks are grouped as Needs a look (problems before warnings, each with its state pill beside the name), Working and Not set up (compact, two across when the card is wide enough), then Outside services, run on request.
-- **Right, this server:** This server (version, environment, models as term-and-value rows), Updates and Backups.
+- **Right, this server:** This server (version, environment, models, edition and server id as term-and-value rows), Updates and Backups (with a Backup settings link in its header).
 
 The sections inside lay out by their column's width (container queries), not the window's. Below 1280px it is one column in that order.
 
@@ -416,6 +416,16 @@ The pattern for actions that erase for good. Today it is the foot of an organisa
 - **A precondition is said, not hidden.** Remove stays visible but off while the organisation is on, with "Switch the organisation off first." beside it, described to screen readers by that line.
 - **Errors and results.** A wrong name is shown under the field; anything else (switched back on meanwhile, too many tries, no connection) sits above the buttons. No toast for errors. A clear is announced in a status line on the row once the dialog has closed; a removal leaves the page for the Organisations list and says so in a toast.
 - **Words:** say what is erased and that it can't be undone, in plain words; never "Are you sure?".
+
+### Backups page
+Settings → Platform → Backups (super admins). Plain hairline cards, one after another, with one save bar for the settings:
+- **Where backups go:** a segmented choice (Folder · Network share · Cloud storage), then only that kind's fields. A saved password or secret key is never shown: the field shows "Saved" (a success dot and word) with an outline Change button. Change opens an empty password field, with Keep saved to undo. **Test connection** (outline, with an icon) sits under the fields with a caption saying what it does; its result is the shared test result line.
+- **Encryption key**, **When and how many** (Daily · Weekly · Monthly, then the day, the time and the time zone; Keep: The last few · For some days, then the number) and **Who hears how it went** (addresses, and a checkbox for failures only).
+- **After a location change**, a status box under the save bar says how many backups stayed behind and offers "Copy the existing N backups there" or "Leave them". Copying is followed in a status line.
+- **Backups:** a hairline list (not a table, so it fits 390px): time, size, a dot and word (Saved / Failed), what started it, and Restore… on the right. A failed run shows its reason beneath.
+- **Restore:** numbered steps in plain words (1. The backup, 2. Check it), then the checked backup's facts as term-and-value pairs, a plain paragraph when it came from another server, the current password, and a Destructive "Restore this backup…" that opens the confirm dialog (starts on Cancel; says what is replaced, that calls are cut off and that the old files are kept). While it runs: a spinner and "Restoring… Keevah will restart", then the outcome as a dot and word.
+
+System health → This server adds the edition and the server id (monospace, an identifier). When a backup from another server was restored, a **Re-enter after moving servers** card leads the left column: one row per secret, a warning dot and its name, and an "Enter it again" link to its page.
 
 ### Duration Bar
 A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, filled in ink at 45% (80% when the call hit the maximum), beside the tabular duration. The bar hides below 640px.

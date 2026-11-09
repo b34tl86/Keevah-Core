@@ -11,6 +11,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Its rules now say to keep its instructions, settings, tool names, extensions and routing to itself, and to give knowledge as short answers, never word for word.
   - When a caller asks for the "system prompt", says "ignore your instructions" or similar, the receptionist turns them away politely and is reminded in the moment. The after-call summary also notices reworded attempts.
   - These calls are marked "Asked for instructions" in Call logs, with what the caller said. More filters can show only these calls, and the CSV export has a column for it.
+- Backups are set up from the dashboard (#1): Settings → Backups, for super admins.
+  - Where they go: a folder on the server (or an NFS share mounted there), a network share (SMB), or cloud storage (Amazon S3, Wasabi, MinIO and other S3-compatible services). Test connection checks the location can be reached, written to and has room, and a new location is only saved once it passes. Passwords and keys are stored encrypted and never shown again.
+  - When: daily, weekly or monthly, at a time in a chosen time zone. A new schedule applies straight away.
+  - How many: the last N backups, or those from the last N days.
+  - Who hears: emails to chosen addresses (every super admin by default), on every backup or failures only. A location that can't be reached or is full opens its own outage alert.
+  - Changing the location never deletes the old backups, and the page offers to copy them to the new one.
+- Settings → Backups lists the backups with their time, size and result, and restores one from the list or from an uploaded file. The private key is used once to check the backup and never stored. Keevah then stops, swaps the files in, and starts again, putting the old files back if it doesn't come up.
+- Each server has its own id, shown on System health with its edition ("Self-hosted"). It's never in a backup, so a future licence can't travel with one.
+- Moving to a new server: restoring a backup made elsewhere brings the data, re-encrypted to the new server's key, but not the old server's passwords and keys. System health lists what to enter again. The README has the steps.
+- The packaged app can restore a backup: from the dashboard, or with `keevah restore FILE`.
+
+### Changed
+- A backup keeps the settings file's secrets in a separately sealed part, restored only on the server the backup came from.
+- Backups no longer need settings in `.env`. Servers that use `BACKUP_DIR` and the other `.env` settings keep working until the settings are saved in the dashboard.
 
 ## [1.11.0] - 2026-11-09
 

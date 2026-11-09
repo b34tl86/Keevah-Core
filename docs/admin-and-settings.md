@@ -82,9 +82,10 @@ read-only where useful).
 | Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour; admins ring extensions and UAE numbers only) | Per organisation (Settings → Organisation → Setup) | Added |
 | Users | Invite by email (link works once, 72 hours), resend, pending status; switching someone off cancels their link | Per organisation (when an email server and `PUBLIC_BASE_URL` are set) | Added |
 | Data | Clear history and Remove organisation (Danger zone), each with the name typed; Remove blanks the details of the organisation's earlier audit lines | Per organisation (super admin; Settings → Data retention) | Added |
-| System | Backups: last run, size, next run, Back up now | Platform (super admin; System page) | Added |
+| System | Backups: last run, size, next run, Back up now, link to the settings | Platform (super admin; System page) | Added |
+| Backups | Location (folder, SMB share, S3-compatible bucket) with Test connection, the age public key, schedule (daily, weekly, monthly, at a time in a time zone), retention (count or days), who is emailed; the list of backups; restore from the list or an uploaded file | Platform (super admin, Settings → Backups) | Added (`.env` is the fallback until saved) |
 | System | Outage alerts: open incidents, the last 30 days, Send test alert | Platform (super admin; System page) | Added |
-| Backups | `BACKUP_DIR` (relative: from the Keevah folder), `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP` (14 archives, a count; older ones are deleted after each successful run), `BACKUP_TIME` (02:30) | Deployment | Deployment (never editable from the web) |
+| Backups | `BACKUP_DIR` (relative: from the Keevah folder), `BACKUP_AGE_RECIPIENT`, `BACKUP_KEEP` (14 archives), `BACKUP_TIME` (02:30) | Deployment | The fallback until a super admin saves Settings → Backups |
 | Links and jobs | `PUBLIC_BASE_URL` (empty: no links), `AI_NOTICE_DIR` (`data/ai-notice`), `SCHEDULER_LOCK_FILE` (`data/scheduler.lock`); both paths, when relative, are from the Keevah folder | Deployment | Deployment |
 
 ## 3. Where things live in the dashboard
@@ -341,7 +342,7 @@ Features:
 - Usage: `backend/services/usage.py`, `ai_cost.py`, `backend/routers/usage.py` (`GET /api/usage`, `GET /api/system/usage`, `GET`/`PUT /api/system/ai-cost-rates`). `call_tallies.rounded_minutes` holds each call rounded up.
 - AI notice: `backend/services/ai_notice.py` (wording, recording, health check), `GET /api/tenants/{id}/ai-notice` and `POST …/ai-notice/preview`; `telephony/notice.py` and `telephony/call_session.py` play it. `tenants.ai_notice_template`.
 - Transcript in emails: `tenants.email_include_transcript` (false); `backend/services/email_service.py`.
-- Backups: `backend/services/backup/` (`archive.py`, `targets.py`, `runner.py`), `GET /api/system/backups`, `POST /api/system/backups/run` (one every 10 minutes for everyone together), `scripts/backup_now.py`, `scripts/restore_backup.py`. New dependency `pyrage`. Each run, and the hourly watch's first run at start-up, deletes `.keevah-backup-<8 characters>` staging folders beside the database and `keevah-backup-<time>Z.tar.gz.age.part` files in `BACKUP_DIR` not changed for an hour (those names only, links never followed). The restore script prints every destination before `--apply` moves anything and refuses (everything stays in `restore-staging/`) a database not ending `.db`, settings not named `.env`, a folder part that is a file, `--root` itself, one part inside another, or anything under `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/`, `.venv/` or `restore-staging/` (all compared without case).
+- Backups: `backend/services/backup/` (`archive.py`, `targets.py` with FolderTarget, SmbTarget and S3Target, `options.py` for Settings → Backups, `runner.py`, `rekey.py` for moving servers, `restore.py` for restores from the dashboard), `backend/services/identity.py` (the server id in `data/identity/`, never backed up) and `licence.py` (the licence slot: SelfHosted today), `backend/routers/backups.py` (`/api/system/backups`, `/run` one every 10 minutes for everyone together, `/list`, `/settings`, `/test-location` 10 a minute, `/copy`, `/restore`, `/restore/uploads` in parts of up to 8 MB and 50 GB in all, `/restore/check` 10 an hour), `scripts/restore_helper.sh` (root's keevah-restore, started by keevah-restore.path), `scripts/backup_now.py`, `scripts/restore_backup.py`. New dependency `pyrage`. Each run, and the hourly watch's first run at start-up, deletes `.keevah-backup-<8 characters>` staging folders beside the database and `keevah-backup-<time>Z.tar.gz.age.part` files in `BACKUP_DIR` not changed for an hour (those names only, links never followed). The restore script prints every destination before `--apply` moves anything and refuses (everything stays in `restore-staging/`) a database not ending `.db`, settings not named `.env`, a folder part that is a file, `--root` itself, one part inside another, or anything under `backend/`, `frontend/`, `telephony/`, `scripts/`, `.git/`, `.venv/` or `restore-staging/` (all compared without case).
 - Alerts: `GET /api/system/incidents`, `POST /api/system/alerts/test`.
 - Setup and test calls: `backend/services/setup_checklist.py`, `test_calls.py`; `GET /api/tenants/{id}/setup`; `POST`/`GET /api/tenants/{id}/test-calls`; `POST /internal/test-calls/claim`; `tenants.asterisk_trunk` and `asterisk_context` (each unique); `call_logs.is_test`; `test_calls` table.
 - Invites: `backend/routers/invites.py` (`POST /auth/invite/accept`), `POST /api/users/{id}/invite`, `invite: true` on `POST /api/users`; `users.invite_sent_at`, `invite_failed`.
@@ -362,6 +363,13 @@ Audited events (details never include passwords, tokens, transcripts or file con
 | `test_call.finished` | system | however the test ended: `outcome` (`finished`, `no_answer`, `failed`) with the reason (`detail`) or the call record (`call_log_id`); never the token |
 | `backup.run_requested` | super admin | "Back up now" |
 | `backup.failed` | system or the person who pressed the button | the reason and what started it |
+| `backup.settings_changed` | super admin | the settings before and after (a saved secret only as has_*) |
+| `backup.location_tested` | super admin | the location (no secret) and the result |
+| `backup.copy_requested` | super admin | copying the old location's backups to the new one |
+| `backup.restore_checked` | super admin | which backup, when it was made, whether it came from this server (or why the check failed) |
+| `backup.restore_refused` | super admin | a wrong password when asking for a restore |
+| `backup.restore_requested` | super admin | the backup handed to the restore helper |
+| `backup.restore_completed` / `backup.restore_failed` | the person who asked | recorded when Keevah starts on the restored data (or after a rollback) |
 | `alert.test_sent` | super admin | how many were sent |
 | `user.invited`, `user.invite_resent` | admin, super admin | |
 | `user.invite_accepted` | the invited person | |
@@ -427,7 +435,7 @@ To roll back, deploy the previous code. The two new tables are simply ignored, a
 9. **No schema migration tool.** Columns are added by hand-written `ALTER TABLE` checks in `backend/database.py`.
 10. **Rate limits and lockout counts are per backend process.** Fine with the required single worker.
 11. **Lockout trade-off:** someone who knows an email can keep that account locked by failing on purpose. They're still limited to 5 tries a minute per address, the lock is short, and every attempt is in the audit log.
-12. **Backups go to a folder only.** `BACKUP_DIR` can be a mounted NAS; the small target interface (`put`, `list`, `get`, `delete`) is there for an S3-compatible off-site target, but none is built.
+12. ~~Backups go to a folder only~~. Done: Settings → Backups sends them to a folder, an SMB share or an S3-compatible bucket, on a daily, weekly or monthly schedule, and restores from the dashboard. Still open: a backup location per organisation (the issue's optional item), Azure Blob, and WhatsApp for backup results.
 13. **Alerts are email to super admins only.** No per-user alert preferences, no other channel, and incidents aren't shown on the dashboard yet.
 14. **No plans, quotas or invoicing.** Usage and an AI cost estimate are reported; nothing is limited or billed. The cost rates share one currency.
 15. **Knowledge files in a backup are copied one by one**, so a file being written during a backup can be half-copied (the database copy is consistent).

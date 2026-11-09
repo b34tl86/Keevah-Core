@@ -71,8 +71,8 @@ class Settings(BaseSettings):
     # A relative path is from the Keevah folder; the packaged app points it into its data folder.
     log_dir: str = "logs"
 
-    # Backups: deployment settings, never editable from the web. Off until BACKUP_DIR and BACKUP_AGE_RECIPIENT are
-    # both set. The archive is encrypted to this age public key; its private key never comes near the server.
+    # Backups: set in Settings → Backups (backend/services/backup/options.py); these are the fallback until saved
+    # there. The archive is encrypted to this age public key; its private key never comes near the server.
     # A folder or mounted NAS that already exists (owned by the service user, mode 700); relative: from the Keevah
     # folder. Empty: backups are off.
     backup_dir: str = ""
