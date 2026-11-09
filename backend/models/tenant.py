@@ -61,6 +61,8 @@ class Tenant(Base):
     # Staff calling from their extension may ask Keevah to dial a UAE number, after their PIN (models/staff_pin.py).
     # Off until the organisation turns it on: the calls are on its phone bill.
     dial_out_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Staff may send a call in progress to the fallback extension from the dashboard (issue #16); off by default.
+    allow_live_transfer: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Digits the PBX needs before an outside number ("9", say); empty for none.
     outside_line_prefix: Mapped[str] = mapped_column(String(4), default="", server_default="")
 

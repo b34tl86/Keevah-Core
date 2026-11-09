@@ -11,6 +11,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Its rules now say to keep its instructions, settings, tool names, extensions and routing to itself, and to give knowledge as short answers, never word for word.
   - When a caller asks for the "system prompt", says "ignore your instructions" or similar, the receptionist turns them away politely and is reminded in the moment. The after-call summary also notices reworded attempts.
   - These calls are marked "Asked for instructions" in Call logs, with what the caller said. More filters can show only these calls, and the CSV export has a column for it.
+- Send a call in progress to the fallback extension from the dashboard (#16).
+  - Open the call in Live calls and choose "Send to fallback". Keeva tells the caller she's putting them through, and the fallback rings while the caller holds.
+  - The caller is connected only once someone answers. If nobody does, Keeva comes back and offers to take a message.
+  - Turn it on per organisation in Settings → Departments, under Fallback extension; it's off until then. Owners, admins and managers can use it, one person at a time.
+  - The call log and the audit log record who did it.
+  - Upgrading: the telephony service listens on a new loopback-only port, `TELEPHONY_CONTROL_PORT` (4580 by default).
 
 ## [1.11.0] - 2026-11-09
 

@@ -62,6 +62,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   ai_notice_template: "notice",
   ai_notice_enabled: "notice",
   ai_fallback_extension: "fallback",
+  allow_live_transfer: "fallback",
   ring_seconds: "call-handling",
   max_call_minutes: "call-handling",
   silence_prompt_seconds: "call-handling",
@@ -394,6 +395,7 @@ export function makeSchema(isSuper: boolean) {
     silence_prompt_seconds: wholeIn(5, 120),
     silence_hangup_seconds: wholeIn(10, 300),
     dial_out_enabled: z.boolean(),
+    allow_live_transfer: z.boolean(),
     outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
     hours: z
@@ -464,6 +466,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     silence_prompt_seconds: String(tenant.silence_prompt_seconds ?? 15),
     silence_hangup_seconds: String(tenant.silence_hangup_seconds ?? 30),
     dial_out_enabled: tenant.dial_out_enabled ?? false,
+    allow_live_transfer: tenant.allow_live_transfer ?? false,
     outside_line_prefix: tenant.outside_line_prefix ?? "",
     hours_enabled: tenant.opening_hours != null,
     // Before any hours are saved, start from Monday to Friday 09:00-18:00.
@@ -551,6 +554,7 @@ export function buildPayload(values: SettingsValues, isSuper: boolean, saved: Te
     silence_prompt_seconds: Number(values.silence_prompt_seconds),
     silence_hangup_seconds: Number(values.silence_hangup_seconds),
     dial_out_enabled: values.dial_out_enabled,
+    allow_live_transfer: values.allow_live_transfer,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
       : null,
@@ -609,6 +613,7 @@ const DIRECT_FIELDS = [
   "silence_prompt_seconds",
   "silence_hangup_seconds",
   "dial_out_enabled",
+  "allow_live_transfer",
   "outside_line_prefix",
   "time_zone",
   "retention_days",
@@ -642,6 +647,7 @@ const FIELD_LABELS: Record<string, string> = {
   dial_out_enabled: "Staff can dial outside numbers through Keevah",
   outside_line_prefix: "Outside line prefix",
   ai_fallback_extension: "Fallback extension",
+  allow_live_transfer: "Let staff send live calls to the fallback",
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",
   email_include_transcript: "Include the transcript in summary emails",

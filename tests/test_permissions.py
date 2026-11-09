@@ -17,7 +17,8 @@ from backend.permissions import (
 from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantUpdate
 
 MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
-           Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT}
+           Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT,
+           Cap.CALLS_TAKE_OVER}  # sending a live call to the fallback (issue #16)
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
 
 
@@ -58,7 +59,8 @@ def test_every_tenant_update_field_has_a_capability():
     assert set(TENANT_FIELD_CAPS) == set(TenantUpdate.model_fields)
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c is None} == SUPER_ADMIN_TENANT_FIELDS
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c == Cap.SETTINGS_DEPARTMENTS} == {
-        "department_extensions", "department_options", "ai_fallback_extension", "staff_directory"}
+        "department_extensions", "department_options", "ai_fallback_extension", "staff_directory",
+        "allow_live_transfer"}
     assert TENANT_FIELD_CAPS["opening_hours"] == Cap.SETTINGS_HOURS
     assert TENANT_FIELD_CAPS["ai_notice_template"] == Cap.SETTINGS_AI_NOTICE
     assert TENANT_FIELD_CAPS["time_zone"] == TENANT_FIELD_CAPS["pbx_host"] == Cap.SETTINGS_RECEPTION

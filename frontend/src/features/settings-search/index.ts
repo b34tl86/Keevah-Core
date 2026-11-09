@@ -143,6 +143,13 @@ export const SETTINGS: readonly Setting[] = [
     id: "ai-fallback",
     words: ["operator", "default extension", "transfer", "unavailable"],
   },
+  {
+    ...DEPARTMENTS,
+    label: "Let staff send live calls to the fallback",
+    section: "Fallback extension",
+    id: "allow-live-transfer",
+    words: ["take over", "takeover", "live call", "transfer now", "interrupt", "send to fallback"],
+  },
 
   { ...TIMING, label: "Call timing", id: "call-handling", words: ["timings", "timeouts"] },
   {

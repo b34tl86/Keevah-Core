@@ -42,6 +42,32 @@ class LiveCallRegistry:
         self._publish({"type": "call_update", "call": snapshot}, tenant_id)
         return snapshot
 
+    def claim(self, call_uuid: str, who: str) -> tuple[dict | None, str | None]:
+        """One person at a time puts a call through from the dashboard: (the call, None) when `who` now holds it,
+        (the call, the holder's name) when someone else already does, (None, None) when the call isn't live."""
+        with self._lock:
+            call = self._calls.get(call_uuid)
+            if call is None:
+                return None, None
+            holder = call.get("taken_by")
+            if holder:
+                return dict(call), holder
+            call["taken_by"] = who
+            snapshot = dict(call)
+            tenant_id = call["tenant_id"]
+        self._publish({"type": "call_update", "call": snapshot}, tenant_id)
+        return snapshot, None
+
+    def release(self, call_uuid: str) -> None:
+        """The put-through didn't happen (nobody answered, it failed): anyone may try again."""
+        with self._lock:
+            call = self._calls.get(call_uuid)
+            if call is None or not call.pop("taken_by", None):
+                return
+            snapshot = dict(call)
+            tenant_id = call["tenant_id"]
+        self._publish({"type": "call_update", "call": snapshot}, tenant_id)
+
     def end(self, call_uuid: str) -> None:
         with self._lock:
             call = self._calls.pop(call_uuid, None)

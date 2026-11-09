@@ -44,6 +44,8 @@ CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model"
 # Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
+# The tools that move or end the call: refused while someone on the dashboard is putting the call through.
+TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dial_out", "end_call"})
 # The model sometimes asks "anything else?" and calls end_call in the same breath. That hang-up is refused
 # until the caller answers; after this many refusals it is obeyed, so the model can't get stuck retrying.
 MAX_REFUSED_HANG_UPS = 3
@@ -240,6 +242,7 @@ class CallSession:
         self._pacer: asyncio.Task | None = None
         self._tools: asyncio.Task | None = None
         self._asking: ConsultContext | None = None  # a warm transfer's open question to a colleague
+        self._taking_over = False  # someone on the dashboard is putting the call through (put_through_on_request)
         self._warned_no_consult = False  # the likely cause of an answered leg that never reached the consult, said once
         self._last_model_audio = 0.0
         self._tasks: list[asyncio.Task] = []
@@ -609,6 +612,12 @@ class CallSession:
             if handler is None:
                 await self.bridge.send_tool_result(call, {"error": f"Unknown tool {call.name}"})
                 continue
+            if self._taking_over and call.name in TAKEOVER_BLOCKS:
+                # A colleague is being rung from the dashboard: Keeva mustn't move or end the call meanwhile.
+                await self.bridge.send_tool_result(call, {
+                    "done": False, "reason": "A colleague is taking over this call right now. Don't call tools; "
+                                            "wait for the next system notice."})
+                continue
             try:
                 if await handler(call):
                     return
@@ -943,12 +952,100 @@ class CallSession:
         )
         return False
 
+    # ------------------------------------------------------------ staff taking the call from the dashboard
+
+    @property
+    def taking_over(self) -> bool:
+        return self._taking_over
+
+    def put_through_task(self, extension: str, *, by: str, reason: str) -> asyncio.Task:
+        """put_through_on_request as the call's own task, so the call ending (the caller bridged away, or hanging up)
+        cancels it, and never whoever asked for it."""
+        task = asyncio.create_task(self.put_through_on_request(extension, by=by, reason=reason), name="takeover")
+        self._side_tasks.add(task)
+        task.add_done_callback(self._side_tasks.discard)
+        return task
+
+    async def put_through_on_request(self, extension: str, *, by: str, reason: str) -> str:
+        """Someone on the dashboard sends this call to `extension`: the fallback (issue #16), or their own phone (#17).
+        Keeva says she's putting the caller through, the caller hears the hold tone while the extension rings, and
+        only once someone answers is the caller bridged to them. Nobody answers: Keeva comes back and offers to take a
+        message. `by` is who pressed the button; `reason` is "fallback" or "taken".
+
+        Returns "put_through", "no_answer", "busy" (Keeva is already transferring, or the call is ending) or
+        "unavailable" (this line can't do it)."""
+        if self.consults is None or self.transferer is None or not self.ctx.channel or not self.ctx.trunk:
+            return "unavailable"
+        if self._taking_over or self._transferring or self._asking is not None or self._end_reason \
+                or self.transferred_to:
+            return "busy"
+        self._taking_over = True
+        self._transferring = True  # the caller waits quietly while it rings; that isn't silence
+        previous = self._end_reason
+        consult = None
+        try:
+            await self._live(status="transferring")
+            await self._tell_ai("[System notice: a colleague is taking over this call now. Tell the caller in one "
+                                "short sentence that you're putting them through, then stop speaking. Don't call any "
+                                "tools.]")
+            await self._drain(wait_for_speech=True)
+            # The warm-transfer path without the question: the colleague's leg reaches /consult, which settles it as
+            # accepted, and /consult-result runs on_bridge and marks the caller before Bridge() takes them.
+            consult = self.consults.open_consult(self.ctx.call_uuid, {}, ask_notes=False, settings={},
+                                                 caller_channel=self.ctx.channel, direct=True)
+
+            def on_bridge(_result: ConsultResult) -> None:
+                self.transferred_to, self.transfer_warm, self._end_reason = extension, False, "taken_over"
+                self._record_attempt(None, "takeover", "put_through", False, by=by, reason=reason)
+
+            consult.on_bridge = on_bridge
+            self._asking = consult  # the caller pressing 0 or hanging up lets this go
+            self._hold, self._hold_pos = True, 0
+            try:
+                answered = await self.transferer.start_consult(self.ctx.channel, self.ctx.trunk, extension,
+                                                               consult.consult_id, self._caller_label(),
+                                                               ring_timeout=self.timing.ring_timeout)
+            except Exception:
+                log.exception("Call %s: ringing %s for a takeover failed", self.ctx.call_uuid, extension)
+                answered = False
+            if answered:
+                # /consult-result runs on_bridge moments after the answer; Bridge() then closes our socket.
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(consult.wait_closed(), self.timing.consult_start + self.timing.consult_bridge)
+            if self.transferred_to == extension:
+                log.info("Call %s: %s took the call on %s", self.ctx.call_uuid, by, extension)
+                return "put_through"
+            # Not answered (or answered on an Asterisk without [keevah-consult]): back to Keeva.
+            self.consults.close_consult(consult.consult_id)
+            self._asking = None
+            if self._end_reason == "taken_over":
+                self._end_reason = previous
+            self._record_attempt(None, "takeover", "no_answer", False, by=by, reason=reason)
+            await self._live(status="in_progress")
+            notified = time.monotonic()
+            await self._tell_ai("[System notice: nobody answered, so the caller is still with you. Apologise briefly "
+                                "and offer to take a message.]")
+            await self._until_the_ai_speaks(notified)  # the hold tone carries on until Keeva is back
+            return "no_answer"
+        finally:
+            self._hold = False
+            if consult is not None and self._asking is consult and not self.transferred_to:
+                self.consults.close_consult(consult.consult_id)
+                self._asking = None
+            self._taking_over = False
+            self._transferring = False
+
     def _record_attempt(self, department: str | None, style: str, outcome: str, notes_due: bool,
-                        person: str | None = None, *, dialled: str | None = None, contact: str | None = None) -> None:
+                        person: str | None = None, *, dialled: str | None = None, contact: str | None = None,
+                        by: str | None = None, reason: str | None = None) -> None:
         """notes_due: the department's notes go out after the call (always; or ask, and the colleague said yes).
         person: someone the caller asked for by name; only their tries carry one. dialled: an outside number (E.164)
-        a member of staff (person) had Keevah dial, saved as `contact`."""
+        a member of staff (person) had Keevah dial, saved as `contact`. by/reason: a takeover from the dashboard,
+        who pressed it and whether it was to the fallback or their own phone."""
         attempt = {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due}
+        if by:
+            attempt["by"] = by[:80]
+            attempt["reason"] = reason
         if person:
             attempt["person"] = person
         if dialled:
