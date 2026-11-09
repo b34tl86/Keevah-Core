@@ -159,3 +159,30 @@ def test_organisations_list_flags_needs_owner(super_admin_client, db, tenant):
     owner.is_active = False  # the account switched off: no active Owner
     db.commit()
     assert super_admin_client.get(f"/api/tenants/{tenant.id}").json()["needs_owner"] is True
+
+
+def _owner_of(db, tenant_id):
+    from sqlalchemy import select
+
+    from backend.models import Membership
+
+    db.expire_all()
+    return db.scalars(select(Membership).where(Membership.tenant_id == tenant_id,
+                                               Membership.role == MemberRole.owner)).one()
+
+
+def test_a_new_organisation_invites_its_first_owner(super_admin_client, db, invites_on):
+    owner = {"email": "ana@example.com", "full_name": "Ana Kaya"}
+    t = super_admin_client.post("/api/tenants", json={**NEW_TENANT, "owner": owner},
+                                headers={"X-CSRF-Token": "test-csrf-token"}).json()
+    assert (t["needs_owner"], _owner_of(db, t["id"]).invite_status) == (True, "pending")
+    assert invites_on[-1]["to"] == "ana@example.com"
+
+
+def test_a_first_owner_who_cant_be_added_leaves_no_organisation(super_admin_client, db, no_mail_server):
+    owner = {"email": "ana@example.com", "full_name": "Ana Kaya"}  # an invite, and no way to send one
+    resp = super_admin_client.post("/api/tenants", json={**NEW_TENANT, "owner": owner},
+                                   headers={"X-CSRF-Token": "test-csrf-token"})
+    assert resp.status_code == 503
+    db.expire_all()
+    assert db.query(Tenant).filter_by(subdomain=NEW_TENANT["subdomain"]).count() == 0

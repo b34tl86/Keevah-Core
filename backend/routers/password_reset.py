@@ -86,7 +86,8 @@ def confirm_reset(request: Request, body: ResetConfirm, background: BackgroundTa
         raise field_error("code", BAD_CODE)
     user.hashed_password = hashed
     session_service.revoke_all_sessions(db, user)  # every device, and any sign-in waiting for a code
-    verification_codes.cancel_invite(db, user)  # they've chosen a password: an invite link must not change it
+    # They have a password now: a pending invite link just joins (it no longer asks for one), and stays live.
+    user.needs_password = False
     audit_service.record(db, "auth.password_reset_completed", tenant_id=None, actor=user, request=request,
                          subject=user.email)
     db.commit()

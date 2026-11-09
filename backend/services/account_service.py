@@ -10,6 +10,7 @@ from backend.services import audit_service, security_mail, sign_in, verification
 from backend.services.auth_service import verify_password
 from backend.services.email_service import resolve_smtp_config
 from backend.services.errors import field_error
+from backend.services.memberships import withdraw_invites
 from backend.services.verification_codes import EMAIL_CHANGE, CodeError, Cooldown
 
 WRONG_PASSWORD = "Your current password is incorrect"
@@ -115,7 +116,7 @@ def _apply_email(db: Session, request: Request, response: Response, user: User, 
     old_email = user.email
     user.email = new_email
     verification_codes.discard(db, user, verification_codes.PASSWORD_RESET)  # it went to the old address
-    verification_codes.withdraw_invite(db, user)  # so did any invite link
+    withdraw_invites(db, user)  # so did any invite link: each shows as failed, to be sent again
     audit_service.record(db, "auth.email_changed", tenant_id=None, actor=user, request=request, target_type="user",
                          target_id=user.id, details={"from": old_email, "to": new_email})
     sign_in.renew_this_device(db, request, response, user)

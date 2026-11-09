@@ -90,7 +90,7 @@ def test_email_changes_are_audited(viewer_client, db, viewer, no_mail_server):
 def test_admins_can_change_someones_email_and_phone(admin_client, app, db, viewer):
     phone = TestClient(app)
     login(phone, viewer.email)
-    resp = admin_client.put(f"/api/users/{viewer.id}", json={"email": "Desk@Test.com", "phone": "00447700900123"},
+    resp = admin_client.put(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/account", json={"email": "Desk@Test.com", "phone": "00447700900123"},
                             headers=H)
     assert resp.status_code == 200
     assert resp.json()["email"] == "desk@test.com" and resp.json()["phone"] == "+447700900123"
@@ -101,20 +101,20 @@ def test_admins_can_change_someones_email_and_phone(admin_client, app, db, viewe
 
 
 def test_admins_change_their_own_email_from_my_account(admin_client, admin):
-    resp = admin_client.put(f"/api/users/{admin.id}", json={"email": "me@test.com"}, headers=H)
+    resp = admin_client.put(f"/api/tenants/{admin.tenant_id}/members/{admin.id}/account", json={"email": "me@test.com"}, headers=H)
     assert resp.status_code == 400
 
 
 def test_a_taken_address_is_a_conflict_for_admins_too(admin_client, db, viewer, admin, tenant):
     other = make_user(db, "other@test.com", UserRole.viewer, tenant)
-    resp = admin_client.put(f"/api/users/{other.id}", json={"email": viewer.email}, headers=H)
+    resp = admin_client.put(f"/api/tenants/{other.tenant_id}/members/{other.id}/account", json={"email": viewer.email}, headers=H)
     assert resp.status_code == 409
 
 
-def test_new_users_can_have_a_phone(admin_client):
-    body = {"email": "desk@test.com", "password": "C0rrect!Horse99", "full_name": "Front Desk", "role": "viewer",
-            "phone": "+971 4 123 4567"}
-    resp = admin_client.post("/api/users", json=body, headers=H)
+def test_new_users_can_have_a_phone(admin_client, tenant):
+    body = {"email": "desk@test.com", "password": "C0rrect!Horse99", "full_name": "Front Desk", "role": "staff",
+            "invite": False, "phone": "+971 4 123 4567"}
+    resp = admin_client.post(f"/api/tenants/{tenant.id}/members", json=body, headers=H)
     assert resp.status_code == 201 and resp.json()["phone"] == "+97141234567"
 
 
@@ -171,7 +171,7 @@ def test_activity_shows_your_own_sign_ins_including_failed_ones(app, viewer, adm
 
 
 def test_activity_shows_what_an_administrator_did_to_your_account(admin_client, app, viewer):
-    admin_client.put(f"/api/users/{viewer.id}", json={"password": "An0ther!Passw0rd"}, headers=H)
+    admin_client.put(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/account", json={"password": "An0ther!Passw0rd"}, headers=H)
     desk = TestClient(app)
     login(desk, viewer.email, "An0ther!Passw0rd")
     summaries = [e["summary"] for e in desk.get("/auth/activity").json()]
@@ -179,7 +179,7 @@ def test_activity_shows_what_an_administrator_did_to_your_account(admin_client, 
 
 
 def test_an_admins_own_feed_does_not_list_what_they_did_to_others(admin_client, viewer):
-    admin_client.put(f"/api/users/{viewer.id}", json={"full_name": "Renamed"}, headers=H)
+    admin_client.put(f"/api/tenants/{viewer.tenant_id}/members/{viewer.id}/account", json={"full_name": "Renamed"}, headers=H)
     summaries = [e["summary"] for e in admin_client.get("/auth/activity").json()]
     assert "An administrator changed your details" not in summaries
 

@@ -1,0 +1,105 @@
+"""People in an organisation: the members API (routers/members.py) and the invite accept page."""
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+from backend.models.membership import MemberRole
+from backend.schemas.common import STRICT_INPUT, LowerEmail, Name, Phone
+from backend.schemas.user import Password
+
+DepartmentNames = list[str] | None  # None: every department
+Role = Annotated[MemberRole, Field(strict=False)]  # JSON carries the role as a string
+
+
+class InvitePreviewOut(BaseModel):
+    """What an invite link is for, shown before it's accepted. needs_password: a new account chooses one."""
+    organisation: str
+    email: str
+    needs_password: bool
+
+
+class MemberInvite(BaseModel):
+    """Invite someone (by email) or, for an operator, add them directly. The switches left out take the role's
+    defaults. Either an emailed invite, or a password set now for a new account."""
+    model_config = STRICT_INPUT
+
+    email: LowerEmail
+    full_name: Name
+    role: Role
+    can_read_transcripts: bool | None = None
+    can_export: bool | None = None
+    departments: DepartmentNames = Field(default=None, max_length=50)
+    phone: Phone = None
+    invite: bool = True  # before password, so the password check can see it
+    password: Password | None = Field(default=None, validate_default=True)
+
+    @field_validator("password")
+    @classmethod
+    def _not_with_an_invite(cls, password: str | None, info: ValidationInfo) -> str | None:
+        if info.data.get("invite", True) and password is not None:
+            raise ValueError("Leave the password out when sending an invite")
+        return password
+
+
+class MemberUpdate(BaseModel):
+    """A partial change to someone's membership: send only what changes. departments null: every department."""
+    model_config = STRICT_INPUT
+
+    role: Role | None = None
+    can_read_transcripts: bool | None = None
+    can_export: bool | None = None
+    departments: DepartmentNames = Field(default=None, max_length=50)
+    is_active: bool | None = None
+
+
+class MemberAccountUpdate(BaseModel):
+    """Sign-in details, for account stewards only."""
+    model_config = STRICT_INPUT
+
+    full_name: Name | None = None
+    email: LowerEmail | None = None
+    phone: Phone = None  # null or "" clears it
+    password: Password | None = None
+
+
+class MemberOut(BaseModel):
+    """One person in this organisation. Never names their other organisations: shared_account says only that there
+    are some, which is why can_edit_account is false."""
+    user_id: int
+    tenant_id: int
+    email: str
+    full_name: str
+    phone: str | None
+    role: Role
+    can_read_transcripts: bool
+    can_export: bool
+    departments: list[str] | None
+    is_active: bool  # switched on in this organisation
+    account_active: bool  # the login itself (an operator's switch)
+    two_step_enabled: bool
+    invite_status: Literal["pending", "failed"] | None
+    shared_account: bool
+    created_at: datetime
+    last_login_at: datetime | None
+    can_manage: bool  # the person asking may change this member (the grant table)
+    can_edit_account: bool  # and their sign-in details (account stewards)
+
+
+class FirstOwner(BaseModel):
+    """A new organisation's first Owner: invited, or (with a password) added at once."""
+    model_config = STRICT_INPUT
+
+    email: LowerEmail
+    full_name: Name
+    invite: bool = True
+    password: Password | None = Field(default=None, validate_default=True)
+
+    @field_validator("password")
+    @classmethod
+    def _not_with_an_invite(cls, password: str | None, info: ValidationInfo) -> str | None:
+        if info.data.get("invite", True) and password is not None:
+            raise ValueError("Leave the password out when sending an invite")
+        if not info.data.get("invite", True) and password is None:
+            raise ValueError("Enter a password, or send an invite instead")
+        return password
