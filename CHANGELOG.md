@@ -18,6 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The call log and the audit log record who did it.
   - Upgrading: the telephony service listens on a new loopback-only port, `TELEPHONY_CONTROL_PORT` (4580 by default).
 
+### Changed
+- Audit log: each line shows the role the person had at the time, and an organisation's log also shows its current members' sign-ins.
+
 ## [1.11.0] - 2026-11-09
 
 System health shows what needs a look first.

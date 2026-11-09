@@ -6,10 +6,13 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.dependencies import ADMIN_ROLES, get_db, require_role
-from backend.models import AuditEvent, User, UserRole
+from backend.dependencies import get_db, org_scope
+from backend.models import AuditEvent
+from backend.permissions import Cap
 from backend.schemas.audit import AuditEventOut, AuditEventPage
 from backend.services import local_time
+from backend.services.audit_service import org_view_clause
+from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/audit-events", tags=["audit"])
 
@@ -26,20 +29,18 @@ def list_events(
     action: str | None = Query(None, max_length=64),
     outcome: Literal["success", "failure", "denied"] | None = None,
     actor: str | None = Query(None, max_length=254, description="Part of the actor's or subject's email"),
-    tenant_id: int | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(ADMIN_ROLES)),
+    scope: OrgScope = Depends(org_scope(Cap.AUDIT_VIEW, allow_platform=True)),
 ):
+    """An organisation's log (?tenant_id= names it): its own lines and its current members' sign-ins. An operator
+    naming one sees what its Owners see; naming none, every line."""
     query = select(AuditEvent)
-    if user.role != UserRole.super_admin:
-        # Admins see their own organisation's trail only: never other tenants' or super-admins' events.
-        query = query.where(AuditEvent.tenant_id == user.tenant_id)
-    if tenant_id is not None:
-        query = query.where(AuditEvent.tenant_id == tenant_id)
+    if scope.tenant_id is not None:
+        query = query.where(org_view_clause(scope.tenant_id))
     if category:
         query = query.where(AuditEvent.action.startswith(f"{category}.", autoescape=True))
     if action := _blank(action):
@@ -50,7 +51,7 @@ def list_events(
         needle = actor.lower()
         query = query.where(func.lower(AuditEvent.actor_email).contains(needle, autoescape=True)
                             | func.lower(AuditEvent.subject).contains(needle, autoescape=True))
-    start, end = local_time.day_bounds(date_from, date_to, local_time.user_zone(user))
+    start, end = local_time.day_bounds(date_from, date_to, scope.zone)
     if start:
         query = query.where(AuditEvent.created_at >= start)
     if end:

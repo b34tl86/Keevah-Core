@@ -2,8 +2,10 @@
 import pytest
 from sqlalchemy import select
 
-from backend.models import AuditEvent, UserRole
+from backend.models import AuditEvent, Membership, UserRole
 from backend.services import audit_service
+from backend.services.audit_service import record_in
+from backend.services.scope import resolve_scope
 from tests.conftest import (
     DEFAULT_PASSWORD,
     authenticate,
@@ -24,25 +26,96 @@ def _events(db, action=None):
     return db.scalars(query).all()
 
 
-def test_successful_sign_in_is_recorded_with_actor_tenant_and_address(client, db, admin):
+def test_sign_ins_carry_no_organisation(client, db, admin):
+    """A sign-in belongs to the account, not to one organisation: each organisation's log finds it through its
+    members (org_view_clause)."""
     assert login(client, admin.email).status_code == 200
     (event,) = _events(db, "auth.login")
-    assert (event.actor_id, event.actor_email, event.tenant_id) == (admin.id, admin.email, admin.tenant_id)
+    assert (event.actor_id, event.actor_email, event.tenant_id) == (admin.id, admin.email, None)
     assert event.outcome == "success" and event.ip == "testclient"
 
 
-def test_failed_sign_ins_are_recorded_without_the_password(client, db, admin):
+def test_failed_sign_ins_are_recorded_without_the_password(client, db, admin, admin_client):
     login(client, admin.email, "Wrong!Password1")
     login(client, "nobody@example.com", "Wrong!Password2")
     failures = _events(db, "auth.login_failed")
     assert [e.subject for e in failures] == [admin.email, "nobody@example.com"]
-    assert all(e.outcome == "failure" and e.actor_id is None for e in failures)
-    assert failures[0].tenant_id == admin.tenant_id  # the organisation's admins can see attempts on their users
+    assert all(e.outcome == "failure" and e.actor_id is None and e.tenant_id is None for e in failures)
+    # the organisation's admins still see attempts on their people, and only theirs
+    assert ("auth.login_failed", admin.email) in actions_and_subjects(admin_client.get("/api/audit-events").json())
+    assert "nobody@example.com" not in subjects(admin_client.get("/api/audit-events").json())
     assert "Wrong!Password" not in repr([e.details for e in failures])
 
 
+def actions_and_subjects(page) -> set[tuple[str, str | None]]:
+    return {(e["action"], e["subject"]) for e in page["items"]}
+
+
+def subjects(page) -> set[str | None]:
+    return {e["subject"] for e in page["items"]} | {e["actor_email"] for e in page["items"]}
+
+
+def test_record_needs_an_explicit_organisation(db):
+    with pytest.raises(TypeError):
+        audit_service.record(db, "user.updated")
+
+
+def test_record_in_takes_organisation_actor_and_role_from_the_scope(db, manager, tenant):
+    e = record_in(db, resolve_scope(db, manager, tenant.id), "knowledge.note_added")
+    assert (e.tenant_id, e.actor_id, e.actor_role) == (tenant.id, manager.id, "manager")
+
+
+def test_an_operator_scope_records_super_admin(db, super_admin, tenant):
+    assert record_in(db, resolve_scope(db, super_admin, tenant.id), "tenant.updated").actor_role == "super_admin"
+
+
+def test_an_organisations_log_shows_its_current_members_sign_ins(admin_client, client, staff):
+    login(client, staff.email)
+    assert ("auth.login", staff.email) in actions_and_subjects(admin_client.get("/api/audit-events").json())
+
+
+def test_it_never_shows_operators_or_other_organisations_people(admin_client, client, super_admin, outsider):
+    login(client, super_admin.email)
+    login(client, outsider.email)
+    assert not {super_admin.email, outsider.email} & subjects(admin_client.get("/api/audit-events").json())
+
+
+def test_a_former_members_sign_ins_drop_out(admin_client, client, db, staff):
+    login(client, staff.email)
+    db.delete(db.scalars(select(Membership).where(Membership.user_id == staff.id)).one())
+    db.commit()
+    assert staff.email not in subjects(admin_client.get("/api/audit-events").json())
+
+
+def test_actor_role_is_returned(super_admin_client, db, manager, tenant):
+    record_in(db, resolve_scope(db, manager, tenant.id), "knowledge.note_added")
+    db.commit()
+    items = super_admin_client.get(f"/api/audit-events?tenant_id={tenant.id}").json()["items"]
+    assert items[0]["actor_role"] == "manager"
+
+
+def test_migrations_add_actor_role_to_an_old_database(tmp_path):
+    from sqlalchemy import create_engine, text
+
+    from backend.database import run_migrations
+
+    old = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with old.begin() as conn:
+        conn.execute(text("CREATE TABLE tenants (id INTEGER PRIMARY KEY, name VARCHAR)"))
+        conn.execute(text("CREATE TABLE audit_events (id INTEGER PRIMARY KEY, created_at DATETIME, action VARCHAR(64),"
+                          " outcome VARCHAR(16), actor_id INTEGER, actor_email VARCHAR(254), tenant_id INTEGER,"
+                          " subject VARCHAR(254), target_type VARCHAR(32), target_id VARCHAR(64), ip VARCHAR(64),"
+                          " details JSON)"))
+        conn.execute(text("INSERT INTO audit_events (id, action, outcome, details) VALUES (1, 'auth.login', "
+                          "'success', '{}')"))
+    run_migrations(old)
+    run_migrations(old)  # safe to run twice
+    with old.connect() as conn:
+        assert conn.execute(text("SELECT actor_role FROM audit_events")).one() == (None,)
+
+
 def test_audit_details_never_keep_secret_looking_values(db, admin):
-    audit_service.record(db, "test.event", actor=admin, details={
+    audit_service.record(db, "test.event", tenant_id=None, actor=admin, details={
         "password": "p", "nested": {"ami_secret": "s", "api_token": "t", "keep": 1}, "role": "admin"})
     db.commit()
     (event,) = _events(db, "test.event")
@@ -50,7 +123,7 @@ def test_audit_details_never_keep_secret_looking_values(db, admin):
 
 
 def test_audit_events_cannot_be_edited_or_deleted(db, admin):
-    audit_service.record(db, "test.event", actor=admin)
+    audit_service.record(db, "test.event", tenant_id=None, actor=admin)
     db.commit()
     (event,) = _events(db, "test.event")
     event.action = "something.else"
@@ -95,7 +168,7 @@ def test_admins_see_only_their_organisations_events(app, db, admin, super_admin)
     other = make_tenant(db, name="Other", subdomain="other")
     other_admin = make_user(db, "boss@other.com", UserRole.admin, other)
     for user in (admin, other_admin, super_admin):
-        audit_service.record(db, "test.event", actor=user)
+        audit_service.record(db, "test.event", tenant_id=user.tenant_id, actor=user)
     db.commit()
 
     from fastapi.testclient import TestClient
@@ -112,7 +185,7 @@ def test_viewers_and_anonymous_users_cannot_read_the_audit_log(viewer_client, cl
 
 def test_audit_log_filters_and_pages(super_admin_client, db, super_admin):
     for i in range(30):
-        audit_service.record(db, "auth.login" if i % 2 else "auth.login_failed", actor=super_admin,
+        audit_service.record(db, "auth.login" if i % 2 else "auth.login_failed", tenant_id=None, actor=super_admin,
                              outcome="success" if i % 2 else "failure")
     db.commit()
     page = super_admin_client.get("/api/audit-events?action=auth.login_failed&page=2&page_size=10").json()

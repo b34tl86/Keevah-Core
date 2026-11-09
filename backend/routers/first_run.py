@@ -56,7 +56,8 @@ def create_first_admin(request: Request, body: FirstAdmin, db: Session = Depends
                 role=UserRole.super_admin, tenant_id=None)
     db.add(user)
     db.flush()
-    audit_service.record(db, "setup.first_admin_created", actor=user, request=request, target_type="user",
+    audit_service.record(db, "setup.first_admin_created", tenant_id=None, actor_role="super_admin", actor=user,
+                         request=request, target_type="user",
                          target_id=user.id, details={"email": user.email})
     db.commit()
     return {"email": user.email}

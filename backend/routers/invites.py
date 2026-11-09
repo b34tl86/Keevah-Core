@@ -133,7 +133,8 @@ def accept_invite(request: Request, body: InviteAccept, db: Session = Depends(ge
         user.invite_sent_at = None
         user.invite_failed = False
         user.needs_password = False
-    audit_service.record(db, "user.invite_accepted", actor=user, request=request, target_type="user",
+    audit_service.record(db, "user.invite_accepted", tenant_id=user.tenant_id, actor=user, request=request,
+                         target_type="user",
                          target_id=user.id, details={"email": user.email})
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

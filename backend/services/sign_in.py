@@ -78,8 +78,7 @@ def refuse_if_locked(db: Session, request: Request, email: str, user: User | Non
         return
     unlock_at = failures[-policy.lockout_threshold] + window  # when one fewer than the threshold remain
     retry_after = max(1, math.ceil((unlock_at - utcnow()).total_seconds()))
-    audit_service.record(db, "auth.login_blocked", request=request, outcome="denied", subject=email,
-                         tenant_id=user.tenant_id if user else None)
+    audit_service.record(db, "auth.login_blocked", tenant_id=None, request=request, outcome="denied", subject=email)
     db.commit()
     minutes = math.ceil(retry_after / 60)
     raise HTTPException(
@@ -126,7 +125,8 @@ def complete_sign_in(db: Session, request: Request, response: Response, user: Us
     user.last_login_at = utcnow()
     session = new_session(db, request, response, user)
     details = {"device": session.device_label, **({"method": method} if method else {})}
-    audit_service.record(db, "auth.login", actor=user, request=request, subject=user.email, details=details)
+    audit_service.record(db, "auth.login", tenant_id=None, actor=user, request=request, subject=user.email,
+                         details=details)
     db.commit()
 
 

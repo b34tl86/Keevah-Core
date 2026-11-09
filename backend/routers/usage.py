@@ -41,7 +41,8 @@ def system_usage(
     rows = usage.by_organisation(db, month)
     costs = [r.estimated_cost for r in rows if r.estimated_cost is not None]
     if format == "csv":
-        audit_service.record(db, "usage.exported", actor=user, request=request, tenant_id=None,
+        audit_service.record(db, "usage.exported", actor=user, actor_role="super_admin", request=request,
+                             tenant_id=None,
                              details={"month": month})
         db.commit()
         header = ["Organisation", "Calls", "Minutes", f"Estimated AI cost ({rates.currency})"]
@@ -71,7 +72,8 @@ def update_rates(
     """From this month on; earlier months keep the rate they had."""
     before = ai_cost.get_rates(db)
     rates = ai_cost.save_rates(db, body.currency, body.per_minute, body.per_call, user)
-    audit_service.record(db, "ai_cost_rates.changed", actor=user, request=request, tenant_id=None, details={
+    audit_service.record(db, "ai_cost_rates.changed", actor=user, actor_role="super_admin", request=request,
+                         tenant_id=None, details={
         "before": before.model_dump(), "after": rates.model_dump()})
     db.commit()
     return rates

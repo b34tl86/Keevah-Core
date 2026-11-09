@@ -27,7 +27,8 @@ def require_current_password(db: Session, request: Request, user: User, password
     before the 400, so it survives the request's rollback."""
     if verify_password(password, user.hashed_password):
         return
-    audit_service.record(db, failure_action, actor=user, request=request, outcome="failure", target_type="user",
+    audit_service.record(db, failure_action, tenant_id=None, actor=user, request=request, outcome="failure",
+                         target_type="user",
                          target_id=user.id)
     db.commit()
     raise field_error("current_password", WRONG_PASSWORD)
@@ -43,7 +44,8 @@ def update_profile(db: Session, request: Request, user: User, body: ProfileUpdat
         changed["phone"] = [user.phone, body.phone]
         user.phone = body.phone
     if changed:
-        audit_service.record(db, "auth.profile_updated", actor=user, request=request, target_type="user",
+        audit_service.record(db, "auth.profile_updated", tenant_id=None, actor=user, request=request,
+                             target_type="user",
                              target_id=user.id, details={"changes": changed})
     db.commit()
 
@@ -66,7 +68,8 @@ def request_email_change(db: Session, request: Request, response: Response, user
         return "changed"
     if _email_taken(db, new_email, user):
         # Same answer as a free address, and nothing is sent: no way to test which addresses have accounts.
-        audit_service.record(db, "auth.email_change_requested", actor=user, request=request, target_type="user",
+        audit_service.record(db, "auth.email_change_requested", tenant_id=None, actor=user, request=request,
+                             target_type="user",
                              target_id=user.id, details={"to": new_email, "sent": False})
         db.commit()
         return "code_sent"
@@ -74,7 +77,8 @@ def request_email_change(db: Session, request: Request, response: Response, user
         code = verification_codes.issue(db, user, EMAIL_CHANGE, target=new_email)
     except Cooldown:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Wait a minute before asking for another code.") from None
-    audit_service.record(db, "auth.email_change_requested", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.email_change_requested", tenant_id=None, actor=user, request=request,
+                         target_type="user",
                          target_id=user.id, details={"to": new_email})
     db.commit()  # before sending: SQLite would otherwise hold its write lock for the whole SMTP exchange
     if not security_mail.send_code(config, new_email, EMAIL_CHANGE, code):
@@ -89,7 +93,8 @@ def confirm_email_change(db: Session, request: Request, response: Response, user
     try:
         row = verification_codes.verify(db, user, EMAIL_CHANGE, code)
     except CodeError as problem:
-        audit_service.record(db, "auth.email_change_failed", actor=user, request=request, outcome="failure",
+        audit_service.record(db, "auth.email_change_failed", tenant_id=None, actor=user, request=request,
+                             outcome="failure",
                              target_type="user", target_id=user.id, details={"reason": problem.reason})
         db.commit()
         raise field_error("code", CODE_PROBLEMS[problem.reason]) from None
@@ -111,7 +116,7 @@ def _apply_email(db: Session, request: Request, response: Response, user: User, 
     user.email = new_email
     verification_codes.discard(db, user, verification_codes.PASSWORD_RESET)  # it went to the old address
     verification_codes.withdraw_invite(db, user)  # so did any invite link
-    audit_service.record(db, "auth.email_changed", actor=user, request=request, target_type="user",
+    audit_service.record(db, "auth.email_changed", tenant_id=None, actor=user, request=request, target_type="user",
                          target_id=user.id, details={"from": old_email, "to": new_email})
     sign_in.renew_this_device(db, request, response, user)
     try:
