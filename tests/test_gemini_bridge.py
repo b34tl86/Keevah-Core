@@ -744,16 +744,16 @@ def test_a_colleague_fallback_says_how_to_reach_one():
     assert "press 0." not in sales.split("call `search_knowledge`")[1]
 
 
-# The instruction as it was before the AI notice (sha256 of the output), for these arguments.
+# The instruction as it was before the AI notice, plus the confidentiality rule (issue #7), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "7a57207e8ffd01ac4708e7d4d914e298fe891bc59a2c517c29f728ed58056bbf"),
+    (("Be kind.", "Acme", {}), {}, "4cdf751d1d69e7399482e09e387a43790f2d71b452a96c905c5c4d125e474df2"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "f92042b83a24bd685db6e58a085624cf8c0565ec29e306d0704aceaf479b7cdf"),
+     "c2d3b922a756b29745b4997fcb62e68cee717679047fcbe2a643595a3a704d8b"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "391e2b60be23987a424ace31481bd05baa48958de24c8c458085a5d4393b3894"),
-    (("P", "Globex", {}), {"knowledge": True}, "87967e74a1b805fed5cd4e7f47e92e52a575ad7632cfbaae580ba335fcd60f13"),
+     "78851979ab52701ec2e7ab7dcd6856797bcedb0c377c0c8586d08b91de39cb09"),
+    (("P", "Globex", {}), {"knowledge": True}, "ae15ceefc737715b64f3a78491218505e5c8a352971c638b56753f9f602bb6d3"),
 ]
 
 

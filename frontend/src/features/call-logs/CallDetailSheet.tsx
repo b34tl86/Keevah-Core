@@ -5,7 +5,7 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, TestBadge } from "@/components/common/badges";
 import { PhoneNumber } from "@/components/common/PhoneNumber";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { callReasonLabel } from "@/lib/callReasons";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
 import { isAdmin, isSuper } from "@/lib/roles";
-import type { CallLogDetail, TranscriptEntry } from "@/types/api";
+import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { ShareCallDialog } from "./ShareCallDialog";
@@ -194,6 +194,10 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       mono: Boolean(call.callback_number),
     },
     ...(call.end_reason ? [{ label: "How it ended", value: describeEndReason(call.end_reason) }] : []),
+    // What the caller said when they tried to get the instructions out of the receptionist (issue #7).
+    ...(call.security_flags?.length
+      ? [{ label: "Asked for instructions", value: <AskedForInstructions flags={call.security_flags} />, wide: true }]
+      : []),
   ];
 
   return (
@@ -203,6 +207,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
+          {call.flagged && <FlaggedBadge />}
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
@@ -287,6 +292,24 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
       <h3 className="text-sm font-semibold">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** The caller's words when they asked for the instructions, with when they said them. */
+function AskedForInstructions({ flags }: { flags: SecurityFlag[] }) {
+  const said = flags.filter((flag) => flag.text);
+  if (!said.length) return <>The call summary noticed the caller trying to get the receptionist's instructions.</>;
+  return (
+    <ul className="space-y-1">
+      {said.map((flag, index) => (
+        <li key={index} className="wrap-break-word">
+          {flag.timestamp_ms !== null && (
+            <span className="mr-1.5 text-muted-foreground tabular-nums">{formatClock(flag.timestamp_ms / 1000)}</span>
+          )}
+          “{flag.text}”
+        </li>
+      ))}
+    </ul>
   );
 }
 
