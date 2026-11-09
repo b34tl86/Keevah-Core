@@ -1,24 +1,24 @@
-"""Super-admin only: system health, version, application-wide security policy and backups."""
-import time
+"""Super-admin only: system health, version and application-wide security policy (backups: routers/backups.py)."""
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from limits import parse
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.dependencies import SUPER_ADMIN_ONLY, get_db, platform_operator, require_role
-from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
+from backend.middleware.rate_limit import limiter
 from backend.models import User
 from backend.services import (
     ai_models,
     ai_notice,
     audit_service,
     gemini_key,
+    identity,
+    licence,
     system_status,
     two_step,
 )
-from backend.services.backup import runner as backups
+from backend.services.backup import rekey
 from backend.services.email_service import test_system_smtp
 from backend.services.email_settings import (
     SystemEmailSettings,
@@ -35,8 +35,6 @@ from backend.services.security_policy import (
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 EXTERNAL_CHECK_LIMIT = "10/minute"  # they call outside services and use quota
-BACKUP_RUN_LIMIT = "1/10 minutes"  # for everyone together: each run copies the whole database
-_BACKUP_RUN = parse(BACKUP_RUN_LIMIT)
 
 
 @router.get("/status")
@@ -49,6 +47,10 @@ async def status(db: Session = Depends(get_db), _user: User = Depends(require_ro
         "live_model": models.live_model,
         "summary_model": models.summary_model,
         "checks": [c.as_dict() for c in checks],
+        "server_id": identity.server_id(),
+        "edition": licence.label(licence.current().edition),
+        # Saved secrets this server's key can't open: entered on the server a backup came from.
+        "reenter": rekey.needs_reentry(db),
     }
 
 
@@ -163,45 +165,3 @@ async def test_smtp(
                          outcome="success" if ok else "failure", details={"detail": detail})
     db.commit()
     return {"ok": ok, "detail": detail}
-
-
-@router.get("/backups")
-def read_backups(db: Session = Depends(get_db), _user: User = Depends(require_role(SUPER_ADMIN_ONLY))):
-    """System page → Backups. Where archives go and the key they're encrypted to are .env settings only."""
-    configured = backups.configured()
-    last = backups.read_status(db)
-    copies = 0
-    if configured:
-        try:
-            copies = len(backups.folder_target().list())
-        except OSError:
-            copies = 0  # e.g. a NAS that's gone away: the next run reports it
-    next_run = backups.next_run_at()
-    return {
-        "configured": configured,
-        "last": None if last is None else {k: last.get(k) for k in ("at", "ok", "size_bytes", "detail")},
-        "next_run_at": next_run.isoformat() if next_run else None,
-        "keep": settings.backup_keep,
-        "copies": copies,
-    }
-
-
-@router.post("/backups/run", status_code=202)
-def run_backup_now(
-    request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN_ONLY)),
-):
-    """"Back up now": starts a backup once this request is answered; GET /backups shows how it went."""
-    if not backups.configured():
-        raise HTTPException(409, "Backups aren't set up: set BACKUP_DIR and BACKUP_AGE_RECIPIENT in .env, "
-                                 "then restart Keevah.")
-    if backups.is_running():
-        raise HTTPException(409, "A backup is running now.")
-    # Counted only now, once the request will start a backup: a refusal above never uses up the slot.
-    if limiter.enabled and not limiter.limiter.hit(_BACKUP_RUN, "backup-run"):
-        reset_at, _ = limiter.limiter.get_window_stats(_BACKUP_RUN, "backup-run")
-        raise HTTPException(429, LIMIT_EXCEEDED, headers={"Retry-After": str(max(1, int(reset_at - time.time()) + 1))})
-    audit_service.record(db, "backup.run_requested", actor=user, request=request, tenant_id=None)
-    db.commit()
-    background.add_task(backups.requested_backup, user.id)
-    return {"started": True}

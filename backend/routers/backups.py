@@ -1,0 +1,292 @@
+"""Super-admin only: backups. Status and "Back up now" (System health), the settings (Settings → Backups), the list
+of backups, and restoring one from the dashboard."""
+import time
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from limits import parse
+from pydantic import BaseModel, StringConstraints, model_validator
+from sqlalchemy.orm import Session
+
+from backend.database import SessionLocal, utcnow
+from backend.dependencies import SUPER_ADMIN_ONLY, get_db, require_role
+from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
+from backend.models import User
+from backend.schemas.common import STRICT_INPUT
+from backend.services import account_service, audit_service
+from backend.services.backup import BackupError, archive, options, restore
+from backend.services.backup import runner as backups
+from backend.services.backup.targets import describe
+from backend.services.errors import field_error
+
+router = APIRouter(prefix="/api/system/backups", tags=["backups"])
+SUPER = require_role(SUPER_ADMIN_ONLY)
+EXTERNAL_CHECK_LIMIT = "10/minute"  # reaches a share or a bucket
+BACKUP_RUN_LIMIT = "1/10 minutes"  # for everyone together: each run copies the whole database
+_BACKUP_RUN = parse(BACKUP_RUN_LIMIT)
+CHECK_LIMIT = "10/hour"  # each try decrypts a whole backup
+
+
+def _test(location: dict) -> dict:
+    """Reach the location, write and remove a probe file, and compare its free space with what a backup needs."""
+    try:
+        target = options.target_for(location)
+        free = target.probe()
+    except BackupError as exc:
+        return {"ok": False, "detail": str(exc), "free_bytes": None, "needed_bytes": None}
+    try:
+        needed = backups._data_size(archive.Sources.from_settings()) + backups.SPACE_MARGIN
+    except BackupError:
+        needed = None
+    where = describe(target)
+    if free is not None and needed is not None and free < needed:
+        return {"ok": False, "free_bytes": free, "needed_bytes": needed,
+                "detail": f"Keevah can write to {where}, but it has {backups._size(free)} free and a backup needs "
+                          f"about {backups._size(needed)}."}
+    room = f", {backups._size(free)} free" if free is not None else ""
+    return {"ok": True, "free_bytes": free, "needed_bytes": needed,
+            "detail": f"Keevah can reach and write to {where}{room}."}
+
+
+# ------------------------------------------------------------------ status and "Back up now"
+
+
+@router.get("")
+def read_backups(db: Session = Depends(get_db), _user: User = Depends(SUPER)):
+    """System health → Backups."""
+    saved = options.read(db)
+    last = backups.read_status(db)
+    copies = 0
+    where = None
+    if saved.configured:
+        try:
+            target = backups.current_target(db)
+            where = describe(target)
+            copies = len(target.list())
+        except (OSError, BackupError):
+            copies = 0  # e.g. a share that's gone away: the next run reports it
+    next_run = backups.next_run_at(db)
+    keep = saved.keep
+    return {
+        "configured": saved.configured,
+        "last": None if last is None else {k: last.get(k) for k in ("at", "ok", "size_bytes", "detail")},
+        "next_run_at": next_run.isoformat() if next_run else None,
+        "keep": keep.count if keep.by == "count" else None,
+        "keep_days": keep.days if keep.by == "days" else None,
+        "copies": copies,
+        "location": where,
+        "schedule": saved.schedule.model_dump(),
+        "source": saved.source,
+        "copy": backups.read_copy(db),
+    }
+
+
+@router.post("/run", status_code=202)
+def run_backup_now(
+    request: Request, background: BackgroundTasks,
+    db: Session = Depends(get_db), user: User = Depends(SUPER),
+):
+    """"Back up now": starts a backup once this request is answered; GET /backups shows how it went."""
+    if not backups.configured(db):
+        raise HTTPException(409, f"Backups aren't set up: {backups.NOT_SET_UP_DETAIL}")
+    if backups.is_running():
+        raise HTTPException(409, "A backup is running now.")
+    # Counted only now, once the request will start a backup: a refusal above never uses up the slot.
+    if limiter.enabled and not limiter.limiter.hit(_BACKUP_RUN, "backup-run"):
+        reset_at, _ = limiter.limiter.get_window_stats(_BACKUP_RUN, "backup-run")
+        raise HTTPException(429, LIMIT_EXCEEDED, headers={"Retry-After": str(max(1, int(reset_at - time.time()) + 1))})
+    audit_service.record(db, "backup.run_requested", actor=user, request=request, tenant_id=None)
+    db.commit()
+    background.add_task(backups.requested_backup, user.id)
+    return {"started": True}
+
+
+@router.get("/list")
+def list_backups(db: Session = Depends(get_db), _user: User = Depends(SUPER)):
+    """The backups in the current location, newest first, and runs that failed."""
+    return backups.list_backups(db)
+
+
+# ------------------------------------------------------------------ settings
+
+
+@router.get("/settings", response_model=options.BackupSettings)
+def read_settings(db: Session = Depends(get_db), _user: User = Depends(SUPER)):
+    return options.read(db)
+
+
+@router.put("/settings")
+def update_settings(
+    body: options.BackupSettingsUpdate, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(SUPER),
+):
+    """Saved only once the location passes Test connection (run again here when the location changed). A new
+    location never removes the old backups; `moved_from` says how many could be copied over."""
+    current = options.raw(db)
+    location = options.stored_location(body.location, current.get("location"))
+    changed = not options.same_place(current.get("location"), location) or \
+        any(location.get(k) != (current.get("location") or {}).get(k) for k in location if k.endswith("_enc"))
+    if changed:
+        result = _test(location)
+        if not result["ok"]:
+            raise field_error("location", f"Test connection failed: {result['detail']}")
+    previous = options.save(db, body, location, user)
+    after = options.raw(db)
+    audit_service.record(db, "backup.settings_changed", actor=user, request=request, tenant_id=None,
+                         details={"before": options.audit_view(previous), "after": options.audit_view(after)})
+    db.commit()
+    backups.apply_schedule(db)
+    moved_from = None
+    if previous.get("location") and not options.same_place(previous.get("location"), location):
+        try:
+            old = options.target_for(previous["location"])
+            moved_from = {"location": describe(old), "copies": len(old.list())}
+        except (BackupError, OSError):
+            moved_from = {"location": None, "copies": 0}
+    return {"settings": options.read(db), "moved_from": moved_from}
+
+
+@router.post("/test-location")
+@limiter.limit(EXTERNAL_CHECK_LIMIT)
+def test_location(
+    request: Request, body: options.LocationTest,
+    db: Session = Depends(get_db), user: User = Depends(SUPER),
+):
+    """Test connection: reach the location, write and remove a probe file, check its free space. A password left
+    out uses the saved one."""
+    location = options.stored_location(body.location, options.raw(db).get("location"))
+    result = _test(location)
+    audit_service.record(db, "backup.location_tested", actor=user, request=request, tenant_id=None,
+                         outcome="success" if result["ok"] else "failure",
+                         details={"location": options.public_location(location), "detail": result["detail"]})
+    db.commit()
+    return result
+
+
+@router.post("/copy", status_code=202)
+def copy_to_new_location(
+    request: Request, background: BackgroundTasks,
+    db: Session = Depends(get_db), user: User = Depends(SUPER),
+):
+    """Copy the backups in the previous location to the current one (nothing is deleted)."""
+    if not options.raw(db).get("previous_location"):
+        raise HTTPException(409, "There's no earlier location to copy from.")
+    if backups.is_copying():
+        raise HTTPException(409, "Backups are being copied now.")
+    audit_service.record(db, "backup.copy_requested", actor=user, request=request, tenant_id=None)
+    db.commit()
+    background.add_task(backups.copy_previous, SessionLocal, user.id)
+    return {"started": True}
+
+
+# ------------------------------------------------------------------ restore
+
+
+class UploadStart(BaseModel):
+    model_config = STRICT_INPUT
+
+    size: int
+
+
+class RestoreCheck(BaseModel):
+    model_config = STRICT_INPUT
+
+    upload_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
+    backup: Annotated[str, StringConstraints(max_length=80)] | None = None
+    key: Annotated[str, StringConstraints(max_length=4096)]
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "RestoreCheck":
+        if (self.upload_id is None) == (self.backup is None):
+            raise ValueError("Give either an upload or a backup from the list.")
+        return self
+
+
+class RestoreRequest(BaseModel):
+    model_config = STRICT_INPUT
+
+    current_password: Annotated[str, StringConstraints(max_length=256)]
+
+
+def _refused(exc: BackupError, status: int = 409) -> HTTPException:
+    return HTTPException(status, str(exc))
+
+
+@router.get("/restore")
+def restore_state(_user: User = Depends(SUPER)):
+    return {"helper": restore.helper(), "staged": restore.staged_summary(), "pending": restore.pending(),
+            "last": restore.read_status(), "max_upload_bytes": restore.MAX_UPLOAD_BYTES,
+            "chunk_bytes": restore.MAX_CHUNK_BYTES}
+
+
+@router.post("/restore/uploads", status_code=201)
+def start_upload(body: UploadStart, _user: User = Depends(SUPER)):
+    try:
+        return {"id": restore.start_upload(body.size)}
+    except BackupError as exc:
+        raise _refused(exc, 422) from None
+
+
+@router.put("/restore/uploads/{upload_id}")
+async def upload_chunk(upload_id: str, request: Request, offset: int = Query(ge=0), _user: User = Depends(SUPER)):
+    """One chunk of the upload, at `offset`: where the file ends now. Raw bytes (application/octet-stream)."""
+    data = bytearray()
+    async for piece in request.stream():
+        data.extend(piece)
+        if len(data) > restore.MAX_CHUNK_BYTES:
+            raise HTTPException(413, "Send the file in smaller parts.")
+    try:
+        received = await run_in_threadpool(restore.add_chunk, upload_id, offset, bytes(data))
+    except BackupError as exc:
+        raise _refused(exc) from None
+    return {"received": received}
+
+
+@router.post("/restore/check")
+@limiter.limit(CHECK_LIMIT)
+def check_backup(request: Request, body: RestoreCheck, db: Session = Depends(get_db), user: User = Depends(SUPER)):
+    """Decrypt with the private key (used now, never stored), check every file and get it ready for this server."""
+    if restore.pending():
+        raise HTTPException(409, "A restore is already under way.")
+    try:
+        found = restore.verify(db, upload_id=body.upload_id, backup_name=body.backup, key_text=body.key)
+    except BackupError as exc:
+        audit_service.record(db, "backup.restore_checked", actor=user, request=request, tenant_id=None,
+                             outcome="failure", details={"detail": str(exc), "backup": body.backup})
+        db.commit()
+        raise field_error("key", str(exc)) from None
+    audit_service.record(db, "backup.restore_checked", actor=user, request=request, tenant_id=None,
+                         details={"backup": body.backup or "uploaded", "created_at": found["created_at"],
+                                  "same_server": found["same_server"]})
+    db.commit()
+    return found
+
+
+@router.post("/restore", status_code=202)
+def request_restore(
+    body: RestoreRequest, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(SUPER),
+):
+    """Hand the checked backup to the restore helper, which stops Keevah, swaps the files in and starts it again."""
+    account_service.require_current_password(db, request, user, body.current_password, "backup.restore_refused")
+    if restore.pending():
+        raise HTTPException(409, "A restore is already under way.")
+    summary = restore.staged_summary()
+    if summary is None:
+        raise HTTPException(409, "Check a backup first.")
+    audit_service.record(db, "backup.restore_requested", actor=user, request=request, tenant_id=None,
+                         details={"created_at": summary["created_at"], "same_server": summary["same_server"]})
+    db.commit()
+    try:
+        run_id = restore.request(user.id, utcnow())
+    except BackupError as exc:
+        raise _refused(exc) from None
+    return {"id": run_id}
+
+
+@router.delete("/restore", status_code=204)
+def discard_restore(_user: User = Depends(SUPER)):
+    if restore.pending():
+        raise HTTPException(409, "A restore is already under way.")
+    restore.discard()

@@ -23,3 +23,6 @@ python-docx>=1.1
 python-multipart>=0.0.12
 # age encryption for backups (backend/services/backup); a binding, so no system install of age
 pyrage==1.4.0
+# backup locations (backend/services/backup/targets.py): an SMB share without mounting it, and S3-compatible buckets
+smbprotocol>=1.14
+boto3>=1.35

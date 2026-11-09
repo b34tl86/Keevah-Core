@@ -17,7 +17,7 @@ URL = "/api/system/updates"
 def update_dir(tmp_path, monkeypatch):
     (tmp_path / "request").mkdir()
     monkeypatch.setattr(updates.settings, "update_dir", str(tmp_path))
-    monkeypatch.setattr(updates.backups, "configured", lambda: False)
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
     return tmp_path
 
 
