@@ -8,7 +8,7 @@ import { AuthProvider, ME_KEY } from "@/auth/auth";
 import { ConfirmProvider } from "@/components/common/confirm";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { CallLog, CallLogDetail, Me, MemberRole, Tenant, User } from "@/types/api";
+import type { Account, CallLog, CallLogDetail, Me, MemberRole, Tenant } from "@/types/api";
 import { capsFor } from "./caps";
 
 const NAMES: Record<string, string> = {
@@ -109,19 +109,18 @@ export function makeCallLogDetail(overrides: Partial<CallLogDetail> = {}): CallL
   };
 }
 
-export function makeUser(overrides: Partial<User> = {}): User {
+export function makeAccount(overrides: Partial<Account> = {}): Account {
   return {
-    id: 2,
-    tenant_id: 7,
-    email: "vic@example.com",
-    full_name: "Vic Viewer",
+    id: 5,
+    email: "ana@harbourline.test",
+    full_name: "Ana Kaya",
     phone: null,
-    role: "viewer",
+    is_super_admin: false,
     is_active: true,
     two_step_enabled: false,
     created_at: "2026-10-01T09:00:00",
     last_login_at: "2026-10-22T08:30:00",
-    invite_status: null,
+    organisations: 2,
     ...overrides,
   };
 }

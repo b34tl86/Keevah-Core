@@ -126,6 +126,7 @@ describe("Settings menu", () => {
       ["Members", "/settings/members?tenant_id=7"],
       ["Phone system", "/settings/phone-system?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
+      ["Accounts", "/settings/accounts"],
       ["Email server", "/settings/email"],
       ["AI models", "/settings/ai-models"],
       ["AI cost", "/settings/platform-usage"],

@@ -76,17 +76,26 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
       ami_password: "",
       ai_fallback_extension: "0",
       ai_persona_prompt: DEFAULT_PERSONA,
+      owner_email: "",
+      owner_name: "",
+      owner_invite: true,
+      owner_password: "",
     },
   });
   const { errors } = form.formState;
   const persona = useWatch({ control: form.control, name: "ai_persona_prompt" });
   const personaLength = charCount(persona);
+  const ownerInvite = useWatch({ control: form.control, name: "owner_invite" });
 
   const mutation = useMutation({
     mutationFn: (values: TenantFormValues) => tenantApi.create(toCreateBody(values)),
     meta: { handlesErrors: true },
-    onSuccess: (tenant) => {
-      toast.success("Organisation created. Connect its phone system next.");
+    onSuccess: (tenant, values) => {
+      toast.success(
+        values.owner_email && values.owner_invite
+          ? "Organisation created, and its owner invited. Connect its phone system next."
+          : "Organisation created. Connect its phone system next.",
+      );
       void queryClient.invalidateQueries({ queryKey: tenantKeys.all });
       void queryClient.invalidateQueries({ queryKey: ME_KEY });
       onDone();
@@ -282,6 +291,69 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
         </div>
       </FieldSet>
 
+      <FieldSet>
+        <FieldLegend>First owner</FieldLegend>
+        <FieldDescription>
+          Optional. The person who runs this organisation: they can invite everyone else. You can add one later from
+          Members.
+        </FieldDescription>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field data-invalid={!!errors.owner_email}>
+            <FieldLabel htmlFor={fid("owner_email")}>Owner's email</FieldLabel>
+            <Input
+              id={fid("owner_email")}
+              type="email"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={!!errors.owner_email}
+              aria-describedby={errorId("owner_email")}
+              {...form.register("owner_email")}
+            />
+            <FieldError id={fid("owner_email-error")}>{errors.owner_email?.message}</FieldError>
+          </Field>
+          <Field data-invalid={!!errors.owner_name}>
+            <FieldLabel htmlFor={fid("owner_name")}>Owner's full name</FieldLabel>
+            <Input
+              id={fid("owner_name")}
+              autoComplete="off"
+              aria-invalid={!!errors.owner_name}
+              aria-describedby={errorId("owner_name")}
+              {...form.register("owner_name")}
+            />
+            <FieldError id={fid("owner_name-error")}>{errors.owner_name?.message}</FieldError>
+          </Field>
+        </div>
+        <label className="flex cursor-pointer items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-primary"
+            aria-describedby={fid("owner_invite-hint")}
+            {...form.register("owner_invite")}
+          />
+          <span className="grid gap-0.5">
+            <span className="font-medium">Email an invite</span>
+            <span id={fid("owner_invite-hint")} className="text-xs text-muted-foreground">
+              They follow the link to join. Someone who already uses Keevah joins with the account they have.
+            </span>
+          </span>
+        </label>
+        {!ownerInvite && (
+          <Field data-invalid={!!errors.owner_password} className="sm:max-w-sm">
+            <FieldLabel htmlFor={fid("owner_password")}>Owner's password</FieldLabel>
+            <PasswordInput
+              id={fid("owner_password")}
+              autoComplete="new-password"
+              toggleLabel="owner's password"
+              aria-invalid={!!errors.owner_password}
+              aria-describedby={describe(fid("owner_password-hint"), errorId("owner_password"))}
+              {...form.register("owner_password")}
+            />
+            <FieldDescription id={fid("owner_password-hint")}>For someone new to Keevah. Share it with them securely.</FieldDescription>
+            <FieldError id={fid("owner_password-error")}>{errors.owner_password?.message}</FieldError>
+          </Field>
+        )}
+      </FieldSet>
+
       <DialogFooter>
         <DialogClose asChild>
           <Button type="button" variant="outline">
@@ -307,5 +379,11 @@ function lowercaseInPlace(input: HTMLInputElement) {
 }
 
 function toCreateBody(values: TenantFormValues): TenantCreate {
-  return { ...values, department_extensions: {} };
+  const { owner_email, owner_name, owner_invite, owner_password, ...tenant } = values;
+  const body: TenantCreate = { ...tenant, department_extensions: {} };
+  if (owner_email) {
+    body.owner = { email: owner_email, full_name: owner_name, invite: owner_invite };
+    if (!owner_invite) body.owner.password = owner_password;
+  }
+  return body;
 }

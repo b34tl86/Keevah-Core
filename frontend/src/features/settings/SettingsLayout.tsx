@@ -88,6 +88,7 @@ function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
             label: "Platform",
             items: [
               { path: "/settings/organisations", label: "Organisations" },
+              { path: "/settings/accounts", label: "Accounts" },
               { path: "/settings/email", label: "Email server" },
               { path: "/settings/ai-models", label: "AI models" },
               { path: "/settings/platform-usage", label: "AI cost" },

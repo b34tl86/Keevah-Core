@@ -25,6 +25,7 @@ const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", 
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
+const ACCOUNTS: Page = { page: "Accounts", path: "/settings/accounts", who: "operators" };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", who: "operators" };
 const AI_MODELS: Page = { page: "AI models", path: "/settings/ai-models", who: "operators" };
 const PLATFORM_USAGE: Page = { page: "AI cost", path: "/settings/platform-usage", who: "operators" };
@@ -313,6 +314,7 @@ export const SETTINGS: readonly Setting[] = [
 
   // ---- Platform (super admins)
   whole(ORGANISATIONS, ["tenants", "clients", "customers", "add organisation", "new organisation"]),
+  whole(ACCOUNTS, ["users", "logins", "people", "operators", "super admins", "switch off"]),
 
   whole(EMAIL, ["smtp", "mail server", "outgoing mail"]),
   { ...EMAIL, label: "Connection", id: "email-settings", words: ["smtp", "mail server"] },

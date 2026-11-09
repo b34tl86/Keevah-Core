@@ -109,6 +109,41 @@ describe("TenantsPage", () => {
 });
 
 describe("NewTenantDialog", () => {
+  it("creates an organisation with its first owner invited", async () => {
+    mockList();
+    let createBody: { owner?: unknown } = {};
+    server.use(
+      http.post("/api/tenants", async ({ request }) => {
+        createBody = (await request.json()) as { owner?: unknown };
+        return HttpResponse.json(makeTenant({ id: 42, name: "Bluebay Clinic", needs_owner: true }), { status: 201 });
+      }),
+    );
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+    await fillRequired(dialog, user);
+    expect(within(dialog).getByRole("group", { name: "First owner" })).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText("Owner's email"), "ana@bluebay.test");
+    await user.type(within(dialog).getByLabelText("Owner's full name"), "Ana Kaya");
+    expect(within(dialog).getByRole("checkbox", { name: /Email an invite/ })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
+    await screen.findByText("Settings for tenant 42");
+    expect(createBody.owner).toEqual({ email: "ana@bluebay.test", full_name: "Ana Kaya", invite: true });
+  });
+
+  it("asks for the owner's name too once an email is given", async () => {
+    mockList();
+    const { user } = renderTenants();
+    await screen.findByRole("table", { name: "Organisations" });
+    await user.click(screen.getByRole("button", { name: "New organisation" }));
+    const dialog = await screen.findByRole("dialog", { name: "New organisation" });
+    await fillRequired(dialog, user);
+    await user.type(within(dialog).getByLabelText("Owner's email"), "ana@bluebay.test");
+    await user.click(within(dialog).getByRole("button", { name: "Create organisation" }));
+    expect(await within(dialog).findByText("Enter their full name, or leave both blank.")).toBeInTheDocument();
+  });
+
   it("posts the payload with an auto-suggested subdomain and opens the new organisation's settings", async () => {
     mockList();
     let body: unknown;

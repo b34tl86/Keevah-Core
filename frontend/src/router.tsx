@@ -39,7 +39,7 @@ export const routes: RouteObject[] = [
   // Public: an emailed invite's link (its token after "#") lands here, signed in or not.
   {
     path: "/set-password",
-    lazy: async () => ({ Component: (await import("@/features/login/SetPasswordPage")).SetPasswordPage }),
+    lazy: async () => ({ Component: (await import("@/features/login/AcceptInvitePage")).AcceptInvitePage }),
   },
   {
     element: (
@@ -117,6 +117,7 @@ export const routes: RouteObject[] = [
                     path: "organisations",
                     lazy: async () => ({ Component: (await import("@/features/tenants/TenantsPage")).TenantsPage }),
                   },
+                  { path: "accounts", lazy: async () => ({ Component: (await import("@/features/users/UsersPage")).UsersPage }) },
                   {
                     path: "email",
                     lazy: async () => ({ Component: (await import("@/features/platform/EmailServerPage")).EmailServerPage }),
