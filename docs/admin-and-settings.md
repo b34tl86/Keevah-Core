@@ -147,6 +147,17 @@ Settings → Departments. Each department has a name, an extension and three cho
 - **Notes emails** go after the call, to the department's saved address only. They hold the same content as the call summary email, with the transcript only if the organisation includes transcripts. The subject is "Call notes: {caller} for {department}", with "[Test call] " in front for Setup's test call. A failure is recorded in the audit log as an email failure, and so are notes that can't go because the department has lost its notes address (or was renamed) since the call ("Notes not sent: the department has no notes address"). The logs name the department and the call, never the address.
 - **Upgrade:** warm transfers need the `[keevah-consult]` context in `extensions.conf` and a `dialplan reload` (see the README). Until then colleagues' phones may still ring and go silent when answered, every warm transfer counts as no answer, and the receptionist offers the caller a message. The telephony log warns once per call, naming `[keevah-consult]`. The old whisper-style warm transfer (the staff member hearing a recorded summary) is gone, and so are `WHISPER_SOUND_DIR` and the System page's "Transfer announcements folder" check.
 
+### Sending a live call to the fallback (issue #16)
+
+Settings → Departments → Fallback extension → "Let staff send live calls to the fallback". Off by default, for each organisation; it needs a fallback extension.
+
+- **Who:** owners, admins, managers and super admins (the `calls.take_over` capability). Staff can't. The dashboard shows the button to owners, admins and super admins.
+- **Where:** open a call in progress from Live calls on the dashboard → "Send to fallback (ext 100)" → confirm.
+- **What the caller hears:** Keeva says she's putting them through, then the hold tone while the fallback rings. The caller is connected only once someone answers. If nobody answers within the organisation's ring time, Keeva comes back and offers to take a message. It uses the warm-transfer wiring (`[keevah-consult]`) with no question asked, so nothing new is needed in `extensions.conf`.
+- **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
+- **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
+- **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
+
 ### Staff
 
 Settings → Staff directory. The people callers can ask for by name.

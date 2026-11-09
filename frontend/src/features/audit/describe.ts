@@ -42,6 +42,7 @@ const LABELS: Record<string, string> = {
   "call_logs.email_failed": "Couldn't email a call summary",
   "call_logs.email_resent": "Sent a call summary again",
   "call_logs.shared": "Emailed a call to members",
+  "live_call.transferred_to_fallback": "Sent a live call to the fallback",
   "call_logs.message_returned": "Marked a message as returned",
   "call_logs.message_unreturned": "Marked a message as waiting again",
   "settings.email_settings_updated": "Changed the email server",
@@ -125,6 +126,7 @@ const FIELD_LABELS: Record<string, string> = {
   asterisk_trunk: "Trunk",
   asterisk_context: "Route",
   dial_out_enabled: "Staff dial-out",
+  allow_live_transfer: "Send live calls to the fallback",
   outside_line_prefix: "Outside line prefix",
 };
 const fieldLabel = (field: string) => FIELD_LABELS[field] ?? humanize(field);
@@ -168,7 +170,7 @@ export function eventLabel(action: string): string {
 
 function showField(field: string, value: unknown): string {
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
-  if (field === "dial_out_enabled" && typeof value === "boolean") return value ? "on" : "off";
+  if ((field === "dial_out_enabled" || field === "allow_live_transfer") && typeof value === "boolean") return value ? "on" : "off";
   if (field === "outside_line_prefix" && value === "") return "none";
   return show(value);
 }
@@ -195,6 +197,11 @@ export function eventSummary(event: AuditEvent): string {
     return typeof d.to === "string" ? `To ${d.to}: ${d.reason}` : d.reason;
   }
   if (event.action === "call_logs.email_resent" && typeof d.to === "string") return `To ${d.to}`;
+  if (event.action === "live_call.transferred_to_fallback" && typeof d.extension === "string") {
+    const results: Record<string, string> = { put_through: "answered", no_answer: "nobody answered" };
+    const result = typeof d.result === "string" ? (results[d.result] ?? humanize(d.result).toLowerCase()) : null;
+    return [`Extension ${d.extension}`, result].filter(Boolean).join(": ");
+  }
   if (event.action === "call_logs.shared" && Array.isArray(d.to)) {
     const parts = Array.isArray(d.parts) ? `: ${d.parts.join(", ")}` : "";
     return `To ${d.to.join(", ")}${parts}`;

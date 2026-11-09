@@ -10,6 +10,7 @@ import { elapsedSince, formatClock, formatTime, humanize, zoneLabel } from "@/li
 import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
+import { SendToFallback } from "./SendToFallback";
 
 /**
  * A call in progress has no call-log record yet (it's written after hang-up), so it can't link
@@ -56,6 +57,7 @@ function LiveCallDetails({
     ["Company", call.caller_company],
     ["Reason for calling", call.intent ? callReasonLabel(call.intent) : null],
     ["Transfer target", call.department ? humanize(call.department) : null],
+    ...(call.taken_by ? [["Being put through by", call.taken_by] as [string, string]] : []),
     [
       "Answered at",
       call.started_at ? `${formatTime(call.started_at)} ${zoneLabel()}` : null,
@@ -122,9 +124,12 @@ function LiveCallDetails({
           )}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          The transcript, AI summary and action items appear in Call logs once the call ends.
-        </p>
+        <>
+          <SendToFallback call={call} />
+          <p className="text-sm text-muted-foreground">
+            The transcript, AI summary and action items appear in Call logs once the call ends.
+          </p>
+        </>
       )}
     </>
   );

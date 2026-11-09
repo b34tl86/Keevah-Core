@@ -558,5 +558,6 @@ def world(db, harbourline, bluebay) -> World:
         "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
         "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,
         "user_id": member.id, "voice_name": "Aoede", "target": "asterisk", "contact_id": contact.id, "name": "Nobody",
+        "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99",  # a call in progress, put in the live registry by tests
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

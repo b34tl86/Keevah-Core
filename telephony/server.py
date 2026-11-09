@@ -142,7 +142,9 @@ async def main() -> None:
     configure_logging()
     service = build_service()
     servers = await service.start(settings.fastagi_host, settings.fastagi_port,
-                                  settings.audiosocket_host, settings.audiosocket_port)
+                                  settings.audiosocket_host, settings.audiosocket_port,
+                                  control_port=settings.telephony_control_port,
+                                  control_secret=settings.internal_api_secret)
     log.info("FastAGI on %s:%s, AudioSocket on %s:%s, backend %s, model %s",
              settings.fastagi_host, settings.fastagi_port, settings.audiosocket_host, settings.audiosocket_port,
              settings.backend_url, settings.gemini_live_model)
