@@ -43,10 +43,15 @@ describe("Settings: a page per job", () => {
     renderRoutes(routes, { me: makeMe("super_admin"), path: "/settings/hours?tenant_id=7" });
 
     const nav = await screen.findByRole("navigation", { name: "Settings" });
-    // The group labels: the paragraphs above each list of links.
-    const groups = [...nav.querySelectorAll(":scope > div > p:first-child")].map((el) => el.textContent);
-    expect(groups).toEqual(["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]);
-    expect(within(nav).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
+    // Each group is a labelled group of links, so screen readers name it.
+    const groups = within(nav).getAllByRole("group").map((g) => g.getAttribute("aria-labelledby"));
+    const names = groups.map((id) => document.getElementById(id!)!.textContent);
+    expect(names).toEqual(["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]);
+    const receptionist = within(nav).getByRole("group", { name: "Receptionist" });
+    expect(within(receptionist).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
+    // Only the current page's group carries the marker.
+    expect(nav.querySelectorAll("[role=group] > p > span.bg-wayfinding")).toHaveLength(1);
+    expect(receptionist.querySelector("p > span.bg-wayfinding")).not.toBeNull();
     expect(within(nav).getByRole("link", { name: "Departments" })).toHaveAttribute(
       "href",
       "/settings/departments?tenant_id=7",
