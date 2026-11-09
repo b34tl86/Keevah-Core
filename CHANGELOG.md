@@ -20,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Audit log: each line shows the role the person had at the time, and an organisation's log also shows its current members' sign-ins.
+- Staff can now mark messages returned, and undo it. Viewers, who became Staff, could only read the list. This is the one permission that widens in this release.
+- Calls and the dashboard follow each person's access: someone limited to some departments sees only those departments' calls, counts and live calls (calls with no department aren't shown to them), and someone without the transcripts switch sees the summary but not the transcript.
 
 ## [1.11.0] - 2026-11-09
 

@@ -69,7 +69,7 @@ def _forbidden() -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
 
 
-def _named_tenant_id(request: Request) -> int | None:
+def named_tenant_id(request: Request) -> int | None:
     """The organisation a request names: {tenant_id} in its path, else ?tenant_id=. Blank names none."""
     raw = request.path_params.get("tenant_id", request.query_params.get("tenant_id"))
     if raw is None or not str(raw).strip():
@@ -102,7 +102,7 @@ def require_role(roles: list[str]) -> Callable[..., User]:
             return user
         if not member_roles:
             raise _forbidden()
-        scope = resolve_scope(db, user, _named_tenant_id(request))
+        scope = resolve_scope(db, user, named_tenant_id(request))
         if user.tenant_id is None or scope.tenant_id != user.tenant_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ORG_NOT_FOUND)
         if LEGACY_ROLE[scope.role] not in member_roles:

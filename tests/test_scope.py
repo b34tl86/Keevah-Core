@@ -304,8 +304,11 @@ def test_admin_elsewhere_cannot_rename_the_home_organisations_admin(ana_admin_el
 def test_switched_off_at_home_reads_nothing_of_home_through_another_organisation(db, app, tenant, bluebay):
     ana = make_member(db, tenant, "ana@test.com", MemberRole.staff, is_active=False)  # switched off at home
     add_membership(db, ana, bluebay, MemberRole.staff)
-    resp = authenticate(TestClient(app), ana).get(f"/api/dashboard?tenant_id={bluebay.id}")
-    assert (resp.status_code, resp.json()["detail"]) == (404, ORG_NOT_FOUND)
+    client = authenticate(TestClient(app), ana)
+    there = client.get(f"/api/dashboard?tenant_id={bluebay.id}")
+    assert there.status_code == 200 and [r["id"] for r in there.json()["board"]] == [bluebay.id]  # Bluebay's only
+    home = client.get(f"/api/dashboard?tenant_id={tenant.id}")
+    assert (home.status_code, home.json()["detail"]) == (404, ORG_NOT_FOUND)
 
 
 def test_a_member_account_with_no_organisation_of_its_own_is_refused(db, app, tenant, super_admin):

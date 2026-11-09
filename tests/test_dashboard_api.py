@@ -8,7 +8,7 @@ from backend.database import utcnow
 from fastapi.testclient import TestClient
 
 from backend.models import Disposition
-from backend.routers.dashboard import session_checker, sse_events
+from backend.routers.dashboard import scope_checker, sse_events
 from backend.services.live_calls import LiveCallRegistry, registry
 from tests.conftest import csrf_headers, login, make_call_log, make_tenant
 
@@ -89,10 +89,10 @@ async def test_sse_stream_ends_once_the_session_is_no_longer_valid():
     assert not reg._subs
 
 
-async def test_session_checker_turns_false_after_logout(app, admin):
+async def test_scope_checker_turns_false_after_logout(app, admin):
     client = TestClient(app)
     login(client, admin.email)
-    check = session_checker(app, client.cookies.get("access_token"))
+    check = scope_checker(app, client.cookies.get("access_token"), None, (admin.tenant_id, None, True))
     assert await check() is True
     client.post("/auth/logout", headers=csrf_headers(client))
     assert await check() is False
