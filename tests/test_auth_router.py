@@ -3,7 +3,7 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 
 from backend.models import MemberRole, UserRole
-from backend.permissions import DEFAULT_ACCESS, Cap, effective_caps
+from backend.permissions import ROLE_CAPS, Cap
 from backend.services import session_service
 from tests.conftest import (
     DEFAULT_PASSWORD,
@@ -188,8 +188,8 @@ def test_me_for_an_operator(super_admin_client):
 def test_me_for_a_member_of_one_organisation(staff_client, tenant):
     body = staff_client.get("/auth/me").json()
     assert body["memberships"] == [{"tenant_id": tenant.id, "tenant_name": "Test Corp", "role": "staff",
-                                    "time_zone": "UTC"}]
-    staff_caps = effective_caps(MemberRole.staff, DEFAULT_ACCESS[MemberRole.staff])  # export off
+                                    "role_name": "Staff", "time_zone": "UTC", "extension": None}]
+    staff_caps = ROLE_CAPS["staff"] - {Cap.CALLS_EXPORT}  # export off
     assert body["active"]["capabilities"] == sorted(c.value for c in staff_caps)
     assert "calls.export" not in body["active"]["capabilities"] and body["active"]["departments"] is None
     assert (body["role"], body["tenant_id"], body["tenant_name"]) == ("viewer", tenant.id, "Test Corp")

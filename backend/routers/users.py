@@ -9,9 +9,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from backend.dependencies import get_db, platform_operator
-from backend.models import MemberRole, Membership, User, UserRole
+from backend.models import MemberRole, Membership, Role, User, UserRole
 from backend.schemas.user import AccountOut, AccountUpdate, OperatorCreate
-from backend.services import audit_service, security_mail, two_step, verification_codes
+from backend.services import audit_service, roles, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.memberships import LAST_OWNER, active_owner_count, withdraw_invites
 from backend.services.security_policy import require_strong_password
@@ -43,8 +43,8 @@ def _account(db: Session, user_id: int) -> User:
 
 def _owned(db: Session, user: User) -> list[int]:
     """The organisations this login is a switched-on, accepted Owner of."""
-    return list(db.scalars(select(Membership.tenant_id).where(
-        Membership.user_id == user.id, Membership.role == MemberRole.owner, Membership.is_active.is_(True),
+    return list(db.scalars(select(Membership.tenant_id).outerjoin(Role, Role.id == Membership.role_id).where(
+        Membership.user_id == user.id, roles.key_is(MemberRole.owner.value), Membership.is_active.is_(True),
         Membership.accepted_at.is_not(None))))
 
 

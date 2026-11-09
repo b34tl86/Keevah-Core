@@ -427,6 +427,14 @@ Settings → Platform → Backups (super admins). Plain hairline cards, one afte
 
 System health → This server adds the edition and the server id (monospace, an identifier). When a backup from another server was restored, a **Re-enter after moving servers** card leads the left column: one row per secret, a warning dot and its name, and an "Enter it again" link to its page.
 
+### Roles & permissions page
+Settings → Access → Roles & permissions. One hairline table card, like Members: the role's name (with a neutral "Built-in" tone badge for the five built-ins) and its description beneath, People (tabular, right), Permissions (a count, "All" for Owner and Admin; hidden on phones), and row actions on the right: a ghost Edit (or View, for a role the person can't change) and a "More actions" menu with Duplicate and, for the organisation's own roles, a destructive Delete. Deleting a role someone has says "Move its N people to another role first" as an error toast; an unused one asks first.
+- **The role dialog:** Start from (a native select: Empty, then every role; only for a new role), Name, Description (optional), then one `fieldset` per group (Dashboard, Live calls, Call logs, Messages, Knowledge, Reception, People, Reports) with its `legend`, and a checkbox per permission with its label and a muted one-line explanation beneath (`aria-describedby`). A permission the person doesn't hold is shown disabled, with "You don't have this permission yourself, so you can't give it." under its explanation in the warning tone. A built-in opens read only, every box disabled, the description saying it can only be duplicated, and the footer has Close.
+- **What they can do** (the Members dialog): a muted, bordered box under the role picker, a term-and-value list of the same groups, each with the permissions the person has after their switches, or "No access" in muted text, so what they can't do reads as plainly as what they can.
+
+### Live call actions
+In a call's dialog under Live calls: **Take call (ext 204)** is the primary button, Send to fallback the outline one beneath it; both full width on phones. Pressing Take call shows a spinner and "Ringing your phone (ext 204)…", with a polite status line saying to answer the phone. Someone without an extension gets an inline bordered form in its place (Your extension, a hint, "Save and take call" and Cancel), which saves it and takes the call. Results are toasts. Both buttons are disabled while someone else is putting the call through, and hidden when the organisation's live transfer switch is off.
+
 ### Duration Bar
 A call's length drawn to scale: a 64px by 6px round-ended track in Quiet Fill, filled in ink at 45% (80% when the call hit the maximum), beside the tabular duration. The bar hides below 640px.
 

@@ -8,7 +8,6 @@ from pydantic import (
     model_validator,
 )
 
-from backend.models.membership import MemberRole
 
 
 class ChangePasswordRequest(BaseModel):
@@ -48,8 +47,10 @@ class MembershipSummary(BaseModel):
     """An organisation the person can use now, and their role there."""
     tenant_id: int
     tenant_name: str
-    role: MemberRole
+    role: str  # a built-in's key, or "custom"
+    role_name: str
     time_zone: str
+    extension: str | None  # their own phone there, for Take call
 
 
 class ActiveOrganisation(BaseModel):
@@ -57,8 +58,10 @@ class ActiveOrganisation(BaseModel):
     button from `capabilities`, never from the role."""
     tenant_id: int
     tenant_name: str
-    role: MemberRole | None  # None: an operator who named an organisation
+    role: str | None  # a built-in's key, or "custom"; None: an operator who named an organisation
+    role_name: str | None
     time_zone: str
+    extension: str | None  # their own phone here, for Take call; None for operators
     capabilities: list[str]  # sorted Cap values
     departments: list[str] | None  # sorted; None: every department
 

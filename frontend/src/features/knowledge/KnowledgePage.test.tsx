@@ -11,6 +11,7 @@ import { SettingsLayout } from "@/features/settings/SettingsLayout";
 import { createQueryClient } from "@/lib/query-client";
 import { routes as appRoutes } from "@/router";
 import { server, testFile, uploadedFileName } from "@/test/msw";
+import { withCaps } from "@/test/caps";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { AskAnswer, Knowledge, KnowledgeNote, KnowledgeSource, Me, Tenant } from "@/types/api";
 import { pollInterval } from "./api";
@@ -294,6 +295,16 @@ describe("KnowledgePage", () => {
       within(how).getByText("A sales question it can't answer is offered a colleague (press 0)."),
     ).toBeInTheDocument();
     expect(within(how).getByText("Nothing here is ever shared with another organisation.")).toBeInTheDocument();
+  });
+
+  it("is read only for someone who can view knowledge but not edit it", async () => {
+    mockKnowledge();
+    await renderKnowledge({ me: withCaps(makeMe("manager"), { remove: ["knowledge.edit"] }) });
+    expect(screen.getByRole("region", { name: "Notes" })).toBeInTheDocument();
+    for (const name of ["Upload a document", "Add a URL link", "Add a note", "Answer with a note", "Dismiss"]) {
+      expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: /^(Remove|Update|Edit)\b/ })).not.toBeInTheDocument();
   });
 
   it("says plainly when nothing has been added yet", async () => {

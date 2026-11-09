@@ -9,4 +9,4 @@ ROLE_CAPS_JSON = Path(__file__).resolve().parent.parent / "frontend" / "src" / "
 
 def test_frontend_role_caps_match_the_backend():
     data = json.loads(ROLE_CAPS_JSON.read_text())
-    assert data == {role.value: sorted(c.value for c in caps) for role, caps in ROLE_CAPS.items()}
+    assert data == {key: sorted(c.value for c in caps) for key, caps in ROLE_CAPS.items()}

@@ -23,6 +23,7 @@ const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.rec
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
 const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
+const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
 const ACCOUNTS: Page = { page: "Accounts", path: "/settings/accounts", who: "operators" };
@@ -311,6 +312,7 @@ export const SETTINGS: readonly Setting[] = [
   // ---- Organisation → Contacts, Users, Usage
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
   whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
+  whole(ROLES, ["roles", "permissions", "access", "custom role", "receptionist", "templates", "what people can do"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
 
   // ---- Platform (super admins)
@@ -414,6 +416,7 @@ export const SETTINGS: readonly Setting[] = [
   { ...ACCOUNT, label: "Name", section: "Profile", id: "profile-name", words: ["my name", "full name"] },
   { ...ACCOUNT, label: "Phone", section: "Profile", id: "profile-phone", words: ["mobile", "telephone", "number"] },
   { ...ACCOUNT, label: "Change email", section: "Profile", id: "profile", words: ["email address", "sign-in email"] },
+  { ...ACCOUNT, label: "My extension", words: ["extension", "my phone", "take call", "desk phone"], who: "calls.take" },
   { ...ACCOUNT, label: "Password", id: "password", words: ["change password", "new password"] },
   {
     ...ACCOUNT,

@@ -257,7 +257,7 @@ Open <http://127.0.0.1:8000> and sign in as the super-admin. The first screen is
 1. **Settings → Organisations → New organisation.** Enter the PBX address and its AMI credentials, the persona and a fallback extension.
 2. **Settings**, a page per job (pick the organisation at the top of the Settings menu). Add departments (for example `billing → 1001`, `support → 1002`) and the staff callers ask for by name (for example John Smith on 1023, in Billing), and press **Test connection** to check the PBX's AMI login; it tries what you've typed before you save. You can also pick one of ten voices (press play to hear a sample), name the receptionist, set call handling (ring time, longest call, silent-caller timings), choose who gets call-summary emails, and set the time zone, opening hours and how long call history is kept.
    To let staff dial outside numbers through Keevah, turn it on under **Call handling** (with an outside line prefix if your phone system needs one), and give each person who may dial out a **Dial-out PIN** under **Staff**. The numbers they dial are kept in **Settings → Contacts**.
-3. **Settings → Members → Invite.** Invite the organisation's owner and its people, each with a role (Owner, Admin, Manager or Staff); someone who already has a Keevah account just joins.
+3. **Settings → Members → Invite.** Invite the organisation's owner and its people, each with a role (Owner, Admin, Manager, Receptionist, Staff, or one the organisation made under Settings → Roles & permissions); someone who already has a Keevah account just joins.
 4. Once, for the whole platform: **Settings → Email server**, **AI models** and **Sign-in security** (lockout, password rules, how long people stay signed in).
 
 To find a setting without knowing where it lives, use **Search settings** at the top of the Settings menu, or press **Ctrl+K** (**⌘K** on a Mac) on any page. Type its name or what it's for ("ring", "opening hours", "SMTP", "2-step", "business hours"); picking a result opens the page with that field focused and highlighted for a moment. People only find what they can open: admins don't see super-admin settings, and everyone finds only the pages their role allows.
@@ -400,21 +400,29 @@ One login can belong to several organisations, with a role in each, and someone 
 organisation in use from the switcher in the header. Super admins are platform operators, never members of an
 organisation.
 
-| Capability | Owner | Admin | Manager | Staff |
-|---|:-:|:-:|:-:|:-:|
-| Dashboard, live calls, call logs and summaries; mark messages returned | ✓ | ✓ | ✓ | ✓ |
-| Read transcripts | ✓ | ✓ | switch (on) | switch (on) |
-| Export call logs to CSV | ✓ | ✓ | switch (on) | switch (off) |
-| Send a live call to the fallback | ✓ | ✓ | ✓ | |
-| Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | |
-| Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ | ✓ | ✓ | |
-| Read the reception settings | ✓ | ✓ | ✓ | |
-| Change the other reception settings, the AI notice, dialling out and contacts; resend or share a call | ✓ | ✓ | | |
-| Members: invite people, change their role and access, switch off, remove | ✓ | ✓ (not Owners) | | |
-| Usage, Setup and test calls, the audit log | ✓ | ✓ | | |
+| Capability | Owner | Admin | Manager | Receptionist | Staff |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Dashboard, live calls, call logs and summaries; mark messages returned | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Read transcripts | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
+| Export call logs to CSV | ✓ | ✓ | switch (on) | | switch (off) |
+| Take a live call to their own extension; send one to the fallback | ✓ | ✓ | ✓ | ✓ | |
+| Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | | |
+| Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ | ✓ | ✓ | | |
+| Read the reception settings | ✓ | ✓ | ✓ | | |
+| Change the other reception settings, the AI notice, dialling out and contacts; resend or share a call | ✓ | ✓ | | | |
+| Members: invite people, change their role and access, switch off, remove | ✓ | ✓ (not Owners) | | | |
+| Roles & permissions: make and change the organisation's own roles | ✓ | ✓ | | | |
+| Usage, Setup and test calls, the audit log | ✓ | ✓ | | | |
 
-Managers and Staff can also be limited to some departments: they then see only those departments' calls, counts
-and live calls. Every organisation keeps at least one active Owner. Super admins can do everything in every
+Owners and admins can also make the organisation's own roles under **Settings → Roles & permissions**: start from a
+built-in (or from empty), name it, and tick what it can do, each permission explained in a line. Built-in roles
+can't be changed, only duplicated. Nobody can make or give a role with a permission they don't hold, a role someone
+has can't be deleted, and a change applies to everyone with the role straight away. Taking a live call needs the
+organisation's "Let staff send live calls to the fallback" switch on and the person's own extension, set on their
+Members entry or by them on My account.
+
+Everyone but Owners and Admins can also be limited to some departments: they then see only those departments' calls,
+counts and live calls. Every organisation keeps at least one active Owner. Super admins can do everything in every
 organisation, plus the platform: organisations, accounts, email server, AI models and cost, sign-in security, System
 health, backups, phone system wiring, clearing history and removing an organisation. The full capability and grant
 tables are in [docs/admin-and-settings.md](docs/admin-and-settings.md#4-permission-matrix-enforced-by-the-api).

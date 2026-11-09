@@ -16,8 +16,17 @@ const NAMES: Record<string, string> = {
   owner: "Olive Owner",
   admin: "Ada Admin",
   manager: "Mo Manager",
+  receptionist: "Rae Reception",
   staff: "Vic Viewer",
   viewer: "Vic Viewer",
+};
+
+const ROLE_NAMES: Record<MemberRole, string> = {
+  owner: "Owner",
+  admin: "Admin",
+  manager: "Manager",
+  receptionist: "Receptionist",
+  staff: "Staff",
 };
 
 /**
@@ -53,12 +62,14 @@ export function makeMe(role: MemberRole | "super_admin" | "viewer" = "admin", ov
   return {
     ...base,
     is_super_admin: false,
-    memberships: [{ tenant_id: tenantId, tenant_name: tenantName, role: memberRole, time_zone: zone }],
+    memberships: [{ tenant_id: tenantId, tenant_name: tenantName, role: memberRole, role_name: ROLE_NAMES[memberRole], time_zone: zone, extension: null }],
     active: {
       tenant_id: tenantId,
       tenant_name: tenantName,
       role: memberRole,
+      role_name: ROLE_NAMES[memberRole],
       time_zone: zone,
+      extension: null,
       capabilities: capsFor(memberRole),
       departments: null,
     },

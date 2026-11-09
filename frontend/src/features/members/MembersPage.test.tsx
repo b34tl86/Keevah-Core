@@ -4,30 +4,12 @@ import type { RouteObject } from "react-router";
 import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
-import type { Me, Member, MemberUpdate } from "@/types/api";
+import { builtinRoles, makeMember, mockRoles, ROLE_IDS } from "@/test/roles";
+import type { Me, Member, MemberInvite, MemberUpdate } from "@/types/api";
 import { MembersPage } from "./MembersPage";
 
-const member = (overrides: Partial<Member>): Member => ({
-  user_id: 5,
-  tenant_id: 7,
-  email: "ana.kaya@harbourline.test",
-  full_name: "Ana Kaya",
-  phone: null,
-  role: "staff",
-  can_read_transcripts: true,
-  can_export: false,
-  departments: ["sales", "support"],
-  is_active: true,
-  account_active: true,
-  two_step_enabled: false,
-  invite_status: null,
-  shared_account: false,
-  created_at: "2026-10-01T09:00:00",
-  last_login_at: "2026-10-22T08:30:00",
-  can_manage: true,
-  can_edit_account: true,
-  ...overrides,
-});
+const member = (overrides: Partial<Member>): Member =>
+  makeMember({ departments: ["sales", "support"], last_login_at: "2026-10-22T08:30:00", ...overrides });
 
 const ana = member({});
 const owner = member({
@@ -35,6 +17,9 @@ const owner = member({
   email: "owner@harbourline.test",
   full_name: "Owner Person",
   role: "owner",
+  role_id: ROLE_IDS.owner,
+  role_name: "Owner",
+  full_access: true,
   departments: null,
   can_export: true,
   can_manage: false,
@@ -49,10 +34,17 @@ const routes: RouteObject[] = [
   { path: "/settings/users", element: <LegacyRedirect to="/settings/members" /> },
 ];
 
-function mockApi(list: Member[] = [owner, ana, invited, failed, off]) {
+function mockApi(list: Member[] = [owner, ana, invited, failed, off], roles = builtinRoles(["owner", "admin", "manager", "receptionist", "staff"])) {
   const puts: MemberUpdate[] = [];
+  const posts: MemberInvite[] = [];
   const asked: string[] = [];
+  mockRoles(roles);
   server.use(
+    http.post("/api/tenants/:id/members", async ({ request }) => {
+      const body = (await request.json()) as MemberInvite;
+      posts.push(body);
+      return HttpResponse.json(makeMember({ email: body.email, full_name: body.full_name }), { status: 201 });
+    }),
     http.get("/api/tenants/:id/members", ({ params }) => {
       asked.push(String(params.id));
       return HttpResponse.json(list.map((m) => ({ ...m, tenant_id: Number(params.id) })));
@@ -67,7 +59,7 @@ function mockApi(list: Member[] = [owner, ana, invited, failed, off]) {
     http.get("/api/tenants", () => HttpResponse.json([makeTenant()])),
     http.get("/auth/options", () => HttpResponse.json({ password_reset: true, invites: true, first_run: false })),
   );
-  return { puts, asked };
+  return { puts, posts, asked };
 }
 
 const render = (me: Me = makeMe("owner"), path = "/settings/members") => renderRoutes(routes, { path, me });
@@ -96,21 +88,21 @@ describe("MembersPage", () => {
     const { user } = render();
     await user.click(await screen.findByRole("button", { name: "Invite someone" }));
     expect(await screen.findByLabelText("Can export call logs")).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Role"), "admin");
+    await user.selectOptions(screen.getByLabelText("Role"), "Admin");
     expect(screen.queryByLabelText("Can export call logs")).toBeNull();
-    await user.selectOptions(screen.getByLabelText("Role"), "manager");
+    await user.selectOptions(screen.getByLabelText("Role"), "Manager");
     // A Manager starts with export on, Staff with it off.
     expect(screen.getByLabelText("Can export call logs")).toBeChecked();
   });
 
-  it("offers an Admin only the roles they may give", async () => {
-    mockApi();
+  it("offers only the roles the API says they may give", async () => {
+    mockApi(undefined, builtinRoles());
     const { user } = render(makeMe("admin"));
     await user.click(await screen.findByRole("button", { name: "Invite someone" }));
     const options = within(await screen.findByLabelText("Role"))
       .getAllByRole("option")
       .map((o) => o.textContent);
-    expect(options).toEqual(["Admin", "Manager", "Staff"]);
+    expect(options).toEqual(["Admin", "Manager", "Receptionist", "Staff"]);
   });
 
   it("refuses an empty department choice", async () => {
@@ -164,5 +156,67 @@ describe("MembersPage", () => {
     render(makeMe("super_admin"), "/settings/members?tenant_id=7");
     await waitFor(() => expect(asked).toContain("7"));
     expect(await screen.findByRole("button", { name: "Invite someone" })).toBeInTheDocument();
+  });
+
+  it("invites with the chosen role's id and extension", async () => {
+    const { posts } = mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Full name"), "Rae Desk");
+    await user.type(within(dialog).getByLabelText("Email"), "rae@harbourline.test");
+    await user.selectOptions(within(dialog).getByLabelText("Role"), "Receptionist");
+    await user.type(within(dialog).getByLabelText(/Extension/), "204");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ role_id: ROLE_IDS.receptionist, extension: "204", can_export: false });
+  });
+
+  it("shows what the chosen role can and can't do", async () => {
+    mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Edit Ana Kaya" }));
+    const dialog = await screen.findByRole("dialog");
+    const what = within(await within(dialog).findByRole("region", { name: "What they can do" }));
+    expect(what.getByText("Live calls").nextElementSibling).toHaveTextContent("No access");
+    await user.selectOptions(within(dialog).getByLabelText("Role"), "Receptionist");
+    expect(what.getByText("Live calls").nextElementSibling).toHaveTextContent("Take a call to their own phone, Send a call to the fallback");
+    expect(what.getByText("People").nextElementSibling).toHaveTextContent("No access");
+  });
+
+  it("changes someone's role and extension, and refuses one that isn't digits", async () => {
+    const { puts } = mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Edit Ana Kaya" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.selectOptions(within(dialog).getByLabelText("Role"), "Receptionist");
+    await user.type(within(dialog).getByLabelText(/Extension/), "20#");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("Use digits only, like 204.")).toBeInTheDocument();
+    expect(puts).toEqual([]);
+    await user.clear(within(dialog).getByLabelText(/Extension/));
+    await user.type(within(dialog).getByLabelText(/Extension/), "204");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toEqual([{ role_id: ROLE_IDS.receptionist, extension: "204" }]));
+  });
+
+  it("suggests an extension from the Staff directory by name", async () => {
+    mockApi();
+    server.use(
+      http.get("/api/tenants/:id", () =>
+        HttpResponse.json(makeTenant({ staff_directory: [{ name: "Ana Kaya", extension: "231", department: null }] })),
+      ),
+    );
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Edit Ana Kaya" }));
+    await user.click(await screen.findByRole("button", { name: "Use 231 from the Staff directory" }));
+    expect(screen.getByLabelText(/Extension/)).toHaveValue("231");
+  });
+
+  it("shows a custom role by its name", async () => {
+    mockApi([member({ role: "custom", role_id: 20, role_name: "Front desk" })]);
+    render();
+    const row = within(await screen.findByRole("row", { name: /Ana Kaya/ }));
+    expect(row.getByText("Front desk")).toBeInTheDocument();
   });
 });

@@ -6,6 +6,7 @@ from backend.models.contact import Contact
 from backend.models.incident import Incident
 from backend.models.knowledge import KnowledgeChunk, KnowledgePage, KnowledgeQuestion, KnowledgeSource
 from backend.models.membership import MemberRole, Membership
+from backend.models.role import Role
 from backend.models.session import UserSession
 from backend.models.staff_pin import StaffPin
 from backend.models.system_setting import SystemSetting
@@ -15,5 +16,5 @@ from backend.models.two_step import LoginChallenge, RecoveryCode, UserFactor
 from backend.models.user import User, UserRole
 from backend.models.verification_code import VerificationCode
 
-__all__ = ["AuditEvent", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Speaker", "StaffPin", "SystemSetting",
+__all__ = ["AuditEvent", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
            "Tenant", "TestCall", "Transcript", "User", "UserFactor", "UserRole", "UserSession", "VerificationCode"]

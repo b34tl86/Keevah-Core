@@ -1,7 +1,12 @@
 """What each role may do, as data. No database access here.
 
-The role matrix is the design's "Who sees what". Owners and Admins have every capability. Managers and Staff have
-the capabilities of their role, less whatever their switches take away (effective_caps).
+A role is a row in the roles table (models/role.py): the five built-ins, the same for every organisation, and each
+organisation's own. What a person may do is their role's capabilities, less whatever their switches take away
+(effective_caps). Owners and Admins are "full access": every capability, and their switches never apply. The
+Owner is special in two more ways: only Owners (and operators) make Owners, and an organisation always keeps one
+(services/memberships.py owner_guard).
+
+Who may give which role is a subset rule (can_grant): nobody gives a role with a capability they don't hold.
 """
 from dataclasses import dataclass
 from enum import StrEnum
@@ -15,7 +20,9 @@ class Cap(StrEnum):
     CALLS_TRANSCRIPTS = "calls.transcripts"
     CALLS_EXPORT = "calls.export"
     CALLS_MARK_RETURNED = "calls.mark_returned"
-    CALLS_RESEND_EMAIL = "calls.resend_email"  # owners and admins: email a call's summary to the recipient again
+    CALLS_RESEND_EMAIL = "calls.resend_email"  # email a call's summary to the recipient again
+    CALLS_TAKE_OVER = "calls.take_over"  # send a call in progress to the fallback extension from the dashboard (#16)
+    CALLS_TAKE = "calls.take"  # take a call in progress to your own extension (#17)
     SETTINGS_VIEW = "settings.view"
     SETTINGS_RECEPTION = "settings.reception"
     SETTINGS_DEPARTMENTS = "settings.departments"
@@ -24,12 +31,65 @@ class Cap(StrEnum):
     KNOWLEDGE_VIEW = "knowledge.view"
     KNOWLEDGE_EDIT = "knowledge.edit"
     MEMBERS_VIEW = "members.view"
-    MEMBERS_MANAGE = "members.manage"
+    MEMBERS_INVITE = "members.invite"
+    MEMBERS_CHANGE_ROLE = "members.change_role"
+    ROLES_MANAGE = "roles.manage"
     USAGE_VIEW = "usage.view"
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
-    CALLS_TAKE_OVER = "calls.take_over"  # send a call in progress to the fallback extension from the dashboard (#16)
+
+
+@dataclass(frozen=True)
+class CapInfo:
+    group: str
+    label: str
+    explanation: str
+
+
+# The Roles page's list, in its order: every capability, its group and a line saying what it allows. Platform work
+# (organisations, AI models, the email server, backups, AI cost, system health) is for operators and isn't a
+# capability, so it never appears here.
+CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports")
+CAP_INFO: dict[Cap, CapInfo] = {
+    Cap.DASHBOARD_VIEW: CapInfo("Dashboard", "View the dashboard",
+                                "See today's numbers and the calls in progress."),
+    Cap.CALLS_TAKE: CapInfo("Live calls", "Take a call to their own phone",
+                            "Ring their own extension and take over a call from Keeva."),
+    Cap.CALLS_TAKE_OVER: CapInfo("Live calls", "Send a call to the fallback",
+                                 "Send a call in progress to the organisation's fallback extension."),
+    Cap.CALLS_VIEW: CapInfo("Call logs", "View call logs and messages",
+                            "See past calls, their summaries and the messages callers left."),
+    Cap.CALLS_TRANSCRIPTS: CapInfo("Call logs", "Read transcripts", "Read word for word what was said on each call."),
+    Cap.CALLS_EXPORT: CapInfo("Call logs", "Export call logs", "Download calls as a spreadsheet (CSV)."),
+    Cap.CALLS_RESEND_EMAIL: CapInfo("Call logs", "Email and share calls",
+                                    "Send a call's summary again, or share a call with a colleague."),
+    Cap.CALLS_MARK_RETURNED: CapInfo("Messages", "Mark messages as returned",
+                                     "Tick off a message once the caller has been called back."),
+    Cap.KNOWLEDGE_VIEW: CapInfo("Knowledge", "View knowledge", "See what the receptionist knows and ask it questions."),
+    Cap.KNOWLEDGE_EDIT: CapInfo("Knowledge", "Add and edit knowledge", "Upload documents, add links and write notes."),
+    Cap.SETTINGS_VIEW: CapInfo("Reception", "Open settings",
+                               "See the organisation's settings. Changing them needs the permissions below."),
+    Cap.SETTINGS_RECEPTION: CapInfo("Reception", "Edit reception settings",
+                                    "Name, voice, greeting, call timing, email summaries, retention and the phone "
+                                    "system."),
+    Cap.SETTINGS_AI_NOTICE: CapInfo("Reception", "Edit the AI notice",
+                                    "What callers hear first about talking to an AI."),
+    Cap.SETTINGS_DEPARTMENTS: CapInfo("Reception", "Edit departments",
+                                      "Departments, the staff directory, the fallback extension and live transfers."),
+    Cap.SETTINGS_HOURS: CapInfo("Reception", "Edit opening hours", "When staff take transferred calls."),
+    Cap.DIAL_OUT_MANAGE: CapInfo("Reception", "Manage dialling out",
+                                 "Whether staff can have Keeva ring outside numbers, their PINs and the contacts."),
+    Cap.SETUP_RUN: CapInfo("Reception", "Run setup", "The setup checklist and test calls."),
+    Cap.MEMBERS_VIEW: CapInfo("People", "View people", "See who uses Keevah here and their roles."),
+    Cap.MEMBERS_INVITE: CapInfo("People", "Invite people", "Invite someone, with a role they could give."),
+    Cap.MEMBERS_CHANGE_ROLE: CapInfo("People", "Change people's roles",
+                                     "Change someone's role, access and extension, switch them off or remove them."),
+    Cap.ROLES_MANAGE: CapInfo("People", "Manage roles and permissions",
+                              "Create, change and delete this organisation's roles."),
+    Cap.USAGE_VIEW: CapInfo("Reports", "View usage", "Minutes and calls used each month."),
+    Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
+}
 
 
 @dataclass(frozen=True)
@@ -40,29 +100,62 @@ class Access:
     departments: frozenset[str] | None
 
 
-ROLE_RANK = {MemberRole.staff: 1, MemberRole.manager: 2, MemberRole.admin: 3, MemberRole.owner: 4}
+@dataclass(frozen=True)
+class RoleSpec:
+    """What the rules need to know of a role row: services/roles.py spec() makes one."""
+    id: int | None
+    key: str | None  # the built-ins' key; None for an organisation's own role
+    name: str
+    caps: frozenset[Cap]
+
+    @property
+    def full_access(self) -> bool:
+        return self.key in FULL_ACCESS_KEYS
+
+    @property
+    def is_owner(self) -> bool:
+        return self.key == MemberRole.owner.value
+
+    @property
+    def label(self) -> str:
+        """What audit lines record as the actor's role: the built-in's key, or a custom role's name."""
+        return self.key or self.name
+
+
+@dataclass(frozen=True)
+class BuiltinRole:
+    name: str
+    description: str
+    caps: frozenset[Cap]
+    defaults: Access  # a new person's switches
+    mirror: MemberRole  # memberships.role, kept for older readers during the switch to role rows
+
 
 _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT,
                          Cap.CALLS_MARK_RETURNED})
+_RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
+                                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE})
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
-                               Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT}
-ROLE_CAPS: dict[MemberRole, frozenset[Cap]] = {
-    MemberRole.owner: frozenset(Cap),
-    MemberRole.admin: frozenset(Cap),
-    MemberRole.manager: _MANAGER_CAPS,
-    MemberRole.staff: _STAFF_CAPS,
+                               Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT}
+
+# In the order roles are offered, highest first.
+BUILTIN_ROLES: dict[str, BuiltinRole] = {
+    "owner": BuiltinRole("Owner", "Everything, including other owners", frozenset(Cap), Access(True, True, None),
+                         MemberRole.owner),
+    "admin": BuiltinRole("Admin", "Everything except managing owners", frozenset(Cap), Access(True, True, None),
+                         MemberRole.admin),
+    "manager": BuiltinRole("Manager", "Calls, departments, opening hours and knowledge", _MANAGER_CAPS,
+                           Access(True, True, None), MemberRole.manager),
+    "receptionist": BuiltinRole("Receptionist", "Live calls, call logs and messages; takes calls to their own phone",
+                                _RECEPTIONIST_CAPS, Access(True, False, None), MemberRole.staff),
+    "staff": BuiltinRole("Staff", "Calls and messages, read only", _STAFF_CAPS, Access(True, False, None),
+                         MemberRole.staff),
 }
+ROLE_CAPS: dict[str, frozenset[Cap]] = {key: role.caps for key, role in BUILTIN_ROLES.items()}
+FULL_ACCESS_KEYS = frozenset({"owner", "admin"})
+CUSTOM_DEFAULTS = Access(True, True, None)  # a custom role's caps already say what it may do; switches only narrow
 
-DEFAULT_ACCESS: dict[MemberRole, Access] = {
-    MemberRole.owner: Access(True, True, None),
-    MemberRole.admin: Access(True, True, None),
-    MemberRole.manager: Access(True, True, None),
-    MemberRole.staff: Access(True, False, None),
-}
-
-FULL_ACCESS_ROLES = frozenset({MemberRole.owner, MemberRole.admin})
-
-# What the old three-role code sees while routes move over to capabilities.
+# What the old three-role code sees while routes move over to capabilities (/auth/me's deprecated role).
 LEGACY_ROLE = {MemberRole.owner: "admin", MemberRole.admin: "admin",
                MemberRole.manager: "viewer", MemberRole.staff: "viewer"}
 
@@ -90,18 +183,29 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
 NO_DEPARTMENTS = "Choose at least one department, or All departments"
 
 
-def normalise_access(role: MemberRole, access: Access) -> Access:
+def parse_caps(values) -> frozenset[Cap]:
+    """Stored capability names as Caps. A name this version doesn't know is dropped, never an error."""
+    known = {c.value for c in Cap}
+    return frozenset(Cap(v) for v in values or () if isinstance(v, str) and v in known)
+
+
+def default_access(role: RoleSpec) -> Access:
+    builtin = BUILTIN_ROLES.get(role.key or "")
+    return builtin.defaults if builtin else CUSTOM_DEFAULTS
+
+
+def normalise_access(role: RoleSpec, access: Access) -> Access:
     """The access a membership may be saved with: full for Owners and Admins; for the rest, no empty department list."""
-    if role in FULL_ACCESS_ROLES:
+    if role.full_access:
         return Access(True, True, None)
     if access.departments is not None and not access.departments:
         raise ValueError(NO_DEPARTMENTS)
     return access
 
 
-def effective_caps(role: MemberRole, access: Access) -> frozenset[Cap]:
-    caps = ROLE_CAPS[role]
-    if role in FULL_ACCESS_ROLES:
+def effective_caps(role: RoleSpec, access: Access) -> frozenset[Cap]:
+    caps = role.caps
+    if role.full_access:
         return caps
     if not access.can_read_transcripts:
         caps = caps - {Cap.CALLS_TRANSCRIPTS}
@@ -112,13 +216,21 @@ def effective_caps(role: MemberRole, access: Access) -> frozenset[Cap]:
     return caps
 
 
-def can_grant(actor: MemberRole | None, role: MemberRole) -> bool:
-    """You can give your own role or a lower one, and only Owners and Admins give any. None: an operator."""
+def can_grant(actor: RoleSpec | None, actor_caps: frozenset[Cap], role: RoleSpec) -> bool:
+    """Whether someone may give `role`: every capability in it is one they hold (actor_caps, after their switches),
+    and the Owner role only from an Owner. None: an operator, who may give any."""
     if actor is None:
         return True
-    return actor in FULL_ACCESS_ROLES and ROLE_RANK[role] <= ROLE_RANK[actor]
+    if role.is_owner and not actor.is_owner:
+        return False
+    return role.caps <= actor_caps
 
 
-def can_manage(actor: MemberRole | None, target: MemberRole) -> bool:
-    """Whoever you could grant the role to."""
-    return can_grant(actor, target)
+def can_manage(actor: RoleSpec | None, actor_caps: frozenset[Cap], target: RoleSpec) -> bool:
+    """Whether someone may change a person who has `target`: whoever could give them that role."""
+    return can_grant(actor, actor_caps, target)
+
+
+def legacy_role(role: RoleSpec) -> str:
+    """What the old three-role code sees (LEGACY_ROLE): Owners and Admins as "admin", everyone else as "viewer"."""
+    return "admin" if role.full_access else "viewer"

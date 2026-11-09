@@ -151,7 +151,9 @@ def test_user_administration_is_recorded(admin_client, db, viewer, tenant):
                        ("user.access_changed", str(viewer.id)),
                        ("user.updated", str(viewer.id)), ("user.password_reset", str(viewer.id)),
                        ("user.removed", str(created["user_id"]))]
-    assert _events(db, "user.role_changed")[0].details == {"email": viewer.email, "from": "staff", "to": "admin"}
+    details = _events(db, "user.role_changed")[0].details
+    assert (details["email"], details["from"], details["to"]) == (viewer.email, "Staff", "Admin")
+    assert "members.invite" in details["caps"]["after"] and "members.invite" not in details["caps"]["before"]
     assert _events(db, "user.updated")[0].details["changes"] == {"full_name": ["Viewer", "Vee"]}
     assert {e.actor_role for e in _events(db) if e.action.startswith("user.")} == {"admin"}
     assert "Br4nd" not in repr([e.details for e in _events(db)])

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_session, utcnow
 from backend.models import User, UserRole, UserSession
-from backend.permissions import LEGACY_ROLE, Cap
+from backend.permissions import Cap, legacy_role
 from backend.schemas.common import Blankable
 from backend.services.auth_service import decode_token
 from backend.services.scope import (
@@ -86,7 +86,7 @@ def require_role(roles: list[str]) -> Callable[..., User]:
 
     Operators pass when "super_admin" is listed. A member is refused a list without an organisation role, with no
     scope resolved; otherwise the scope is resolved for the organisation the request names (or their only one), and
-    they pass when their role there maps (LEGACY_ROLE) to a listed one: Owners and Admins as "admin", Managers and
+    they pass when their role there maps (legacy_role) to a listed one: Owners and Admins as "admin", Managers and
     Staff as "viewer". So naming an organisation they can't use answers 404.
 
     The routes behind this guard still serve the account's own organisation (user.tenant_id), whatever was named. So
@@ -105,7 +105,7 @@ def require_role(roles: list[str]) -> Callable[..., User]:
         scope = resolve_scope(db, user, named_tenant_id(request))
         if user.tenant_id is None or scope.tenant_id != user.tenant_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ORG_NOT_FOUND)
-        if LEGACY_ROLE[scope.role] not in member_roles:
+        if legacy_role(scope.role) not in member_roles:
             raise _forbidden()
         return user
 

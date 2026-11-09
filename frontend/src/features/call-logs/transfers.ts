@@ -1,5 +1,5 @@
 // A call's transfer attempts in a few plain words, for the call's sheet and its row in the list.
-import { humanize } from "@/lib/format";
+import { formatTime, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
 import type { CallLog, TransferAttempt } from "@/types/api";
 
@@ -44,13 +44,15 @@ function describeDialOut({ dialled, contact, person }: TransferAttempt): string 
 }
 
 /**
- * Someone on the dashboard moved the call: "Sent to the fallback by Sam Lee", "Taken by Sam Lee", or, when nobody
- * answered, "Sam Lee tried to send it to the fallback · no answer".
+ * Someone on the dashboard moved the call: "Sent to the fallback by Sam Lee", "Taken by Sam Lee (Receptionist) at 10:42"
+ * (the role is part of `by` when the person took it to their own phone), or, when nobody answered, "Sam Lee tried to
+ * send it to the fallback · no answer".
  */
-function describeTakeover({ by, reason, outcome }: TransferAttempt): string {
+function describeTakeover({ by, reason, outcome, at }: TransferAttempt): string {
   const who = by || "A colleague";
   const fallback = reason !== "taken";
-  if (outcome === "put_through") return fallback ? `Sent to the fallback by ${who}` : `Taken by ${who}`;
+  const when = at ? ` at ${formatTime(at)}` : "";
+  if (outcome === "put_through") return fallback ? `Sent to the fallback by ${who}${when}` : `Taken by ${who}${when}`;
   return fallback ? `${who} tried to send it to the fallback · no answer` : `${who} tried to take it · no answer`;
 }
 

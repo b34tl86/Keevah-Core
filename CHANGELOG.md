@@ -34,8 +34,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Each server has its own id, shown on System health with its edition ("Self-hosted"). It's never in a backup, so a future licence can't travel with one.
 - Moving to a new server: restoring a backup made elsewhere brings the data, re-encrypted to the new server's key, but not the old server's passwords and keys. System health lists what to enter again. The README has the steps.
 - The packaged app can restore a backup: from the dashboard, or with `keevah restore FILE`.
+- A Receptionist role, and roles of your own (#17).
+  - Receptionist: the dashboard, live calls, call logs and transcripts, and marking messages returned. They can take a live call or send it to the fallback, but can't open settings, people, knowledge or usage, and can't export.
+  - Settings → Roles & permissions (Owners and Admins) lists the roles and how many people have each. Built-in roles can't be changed, only duplicated. A new role starts from any role or from empty; tick what it can do, each permission explained in a line.
+  - Nobody can make or give a role with a permission they don't have themselves, and permissions you don't have are shown but can't be ticked. A role someone has can't be deleted until they're moved to another.
+  - Changes to a role apply to everyone with it straight away.
+  - Pick the role when inviting someone or on their Members entry, which shows what they can do.
+  - The audit log records roles made, changed and deleted, and role changes, with the permissions before and after.
+- Take call: take a call in progress to your own phone from the dashboard (#17).
+  - Open the call in Live calls and choose "Take call". Keeva tells the caller she's putting them through, your extension rings, and the caller is connected once you answer. If you don't, Keeva takes a message.
+  - One person at a time: whoever presses second sees "Already taken by" and the name.
+  - Each person has an extension in each organisation, set on their Members entry or on My account ("My extension in …"). Without one, the dashboard asks for it first.
+  - It follows the same switch as Send to fallback; with it off, both buttons are hidden.
+  - The call log shows "Taken by Sam Lee (Receptionist) at 10:42", and the audit log records it.
 
 ### Changed
+- Permissions: "manage members" is now two, "Invite people" and "Change people's roles", and there's a new "Manage roles and permissions". Owners and Admins have all three, as before. Managers can now take live calls to their own phone.
+- Someone who can view knowledge but not edit it sees it read only.
+- API: members take `role_id` (a built-in's `role` key still works) and an `extension`, and return `role_id`, `role_name`, `full_access`, `capabilities`, `extension` and `can_resend`; `role` is the built-in's key or `custom`. `/auth/me` adds `role_name` and `extension`. New: `GET /api/permissions`, `/api/roles`, `POST /api/live-calls/{id}/take`, `GET /api/live-calls/options` and `PUT /auth/organisations/{id}/extension`.
 - Menus, pages and buttons follow what each person may do in the organisation they're using.
 - Invites: someone who already has a Keevah account gets "You've been added to {organisation}" and joins without choosing a new password. Each organisation's invite link works on its own, and links sent before the upgrade still work.
 - `/api/users` is now for operators only: accounts across the platform.

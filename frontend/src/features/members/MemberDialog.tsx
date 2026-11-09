@@ -3,7 +3,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useUser } from "@/auth/auth";
 import { useConfirm } from "@/components/common/confirm";
 import { PasswordChecklist } from "@/components/common/PasswordChecklist";
 import { PasswordInput } from "@/components/common/PasswordInput";
@@ -26,12 +25,21 @@ import { signInOptionsQuery } from "@/features/login/api";
 import { passwordError } from "@/features/users/password";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { normalisePhone, PHONE_HINT, phoneForField } from "@/lib/phone";
-import { MEMBER_ROLES, roleLabel } from "@/lib/status";
-import type { Member, MemberAccountUpdate, MemberInvite, MemberRole, MemberUpdate } from "@/types/api";
+import type { Member, MemberAccountUpdate, MemberInvite, MemberUpdate, RoleDef, StaffMember } from "@/types/api";
 import { AccessFields, type Access } from "./AccessFields";
-import { DEFAULT_SWITCHES, grantableRoles, hasSwitches, memberKeys, membersApi, STEWARDS_ONLY } from "./api";
+import { EXTENSION_RE, hasSwitches, memberKeys, membersApi, rolesQuery, STEWARDS_ONLY } from "./api";
+import { WhatTheyCanDo } from "./WhatTheyCanDo";
 
-type Errors = Partial<Record<"full_name" | "email" | "phone" | "password", string>>;
+type Errors = Partial<Record<"full_name" | "email" | "phone" | "password" | "extension", string>>;
+const FIELDS = ["full_name", "email", "phone", "extension", "password"] as const;
+
+/** A Staff directory entry whose name is this person's: its extension, when theirs is still empty. */
+function suggestExtension(directory: StaffMember[], name: string, current: string): string | null {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted || current.trim()) return null;
+  const found = directory.find((s) => s.name.trim().toLowerCase() === wanted && EXTENSION_RE.test(s.extension));
+  return found?.extension ?? null;
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -66,6 +74,7 @@ export function MemberDialog({
   tenantId,
   member,
   organisationDepartments,
+  staffDirectory = [],
   onCloseAutoFocus,
 }: {
   open: boolean;
@@ -73,6 +82,8 @@ export function MemberDialog({
   tenantId: number;
   member: Member | null;
   organisationDepartments: string[];
+  /** The organisation's Staff directory, to suggest an extension by name. */
+  staffDirectory?: StaffMember[];
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
@@ -83,6 +94,7 @@ export function MemberDialog({
           tenantId={tenantId}
           member={member}
           organisationDepartments={organisationDepartments}
+          staffDirectory={staffDirectory}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -94,30 +106,41 @@ function MemberForm({
   tenantId,
   member,
   organisationDepartments,
+  staffDirectory,
   onDone,
 }: {
   tenantId: number;
   member: Member | null;
   organisationDepartments: string[];
+  staffDirectory: StaffMember[];
   onDone: () => void;
 }) {
-  const me = useUser();
   const queryClient = useQueryClient();
   const id = useId();
   const editing = member !== null;
   const editAccount = !editing || member.can_edit_account;
 
-  const offered = grantableRoles(me);
-  // A member keeps showing their own role even if it isn't one you could give (then nothing is editable anyway).
-  const roles = member && !offered.includes(member.role) ? [member.role, ...offered] : offered;
+  // The roles this person may give (the API says, by the subset rule). A member keeps showing their own role even if
+  // it isn't one you could give (then nothing is editable anyway).
+  const rolesList = useQuery(rolesQuery(tenantId));
+  const allRoles = rolesList.data ?? [];
+  const offered = allRoles.filter((r) => r.can_assign);
+  const own = member ? allRoles.find((r) => r.id === member.role_id) : undefined;
+  const roles: RoleDef[] = own && !own.can_assign ? [own, ...offered] : offered;
+  const [roleId, setRoleId] = useState<number | null>(member?.role_id ?? null);
+  const fallbackRole = offered.find((r) => r.key === "staff") ?? offered.at(-1);
+  const role = allRoles.find((r) => r.id === (roleId ?? fallbackRole?.id));
 
-  const [role, setRole] = useState<MemberRole>(member?.role ?? (offered.includes("staff") ? "staff" : (offered.at(-1) ?? "staff")));
-  const [access, setAccess] = useState<Access>(
+  const [savedAccess, setAccess] = useState<Access>(
     member
       ? { can_read_transcripts: member.can_read_transcripts, can_export: member.can_export, departments: member.departments }
-      : { ...DEFAULT_SWITCHES.staff, departments: null },
+      : { can_read_transcripts: true, can_export: false, departments: null },
   );
   const [touchedSwitches, setTouchedSwitches] = useState(false);
+  // A new person takes the chosen role's defaults until their switches are set by hand.
+  const access: Access = !member && !touchedSwitches && role ? { ...savedAccess, ...role.defaults } : savedAccess;
+  const [extension, setExtension] = useState(member?.extension ?? "");
+  const suggested = suggestExtension(staffDirectory, member?.full_name ?? "", extension);
   const [fullName, setFullName] = useState(member?.full_name ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
   const [phone, setPhone] = useState(phoneForField(member?.phone));
@@ -135,12 +158,6 @@ function MemberForm({
 
   const fieldRefs = useRef<Partial<Record<keyof Errors, HTMLInputElement | null>>>({});
 
-  const changeRole = (next: MemberRole) => {
-    setRole(next);
-    // A new person takes the new role's defaults until their switches are set by hand.
-    if (!editing && !touchedSwitches) setAccess((a) => ({ ...a, ...DEFAULT_SWITCHES[next] }));
-  };
-
   const validate = (): Errors => {
     const found: Errors = {};
     if (editAccount) {
@@ -153,13 +170,16 @@ function MemberForm({
         if (problem) found.password = problem;
       }
     }
+    if (extension.trim() && !EXTENSION_RE.test(extension.trim())) found.extension = "Use digits only, like 204.";
     return found;
   };
 
   const accessChanges = (): MemberUpdate => {
     if (!member) return {};
     const body: MemberUpdate = {};
-    if (role !== member.role) body.role = role;
+    if (role && role.id !== member.role_id) body.role_id = role.id;
+    const newExtension = extension.trim() || null;
+    if (newExtension !== member.extension) body.extension = newExtension;
     if (hasSwitches(role)) {
       if (access.can_read_transcripts !== member.can_read_transcripts) body.can_read_transcripts = access.can_read_transcripts;
       if (access.can_export !== member.can_export) body.can_export = access.can_export;
@@ -187,10 +207,11 @@ function MemberForm({
         const body: MemberInvite = {
           email: email.trim(),
           full_name: fullName.trim(),
-          role,
+          role_id: role!.id,
           phone: normalisePhone(phone) ?? null,
           invite: inviting,
         };
+        if (extension.trim()) body.extension = extension.trim();
         if (hasSwitches(role)) Object.assign(body, access);
         if (!inviting) body.password = password;
         await membersApi.invite(tenantId, body);
@@ -215,11 +236,11 @@ function MemberForm({
         const placed: Errors = {};
         const rest: string[] = [];
         for (const [key, message] of Object.entries(error.fieldErrors)) {
-          if (key === "full_name" || key === "email" || key === "phone" || key === "password") placed[key] = message;
+          if ((FIELDS as readonly string[]).includes(key)) placed[key as keyof Errors] = message;
           else rest.push(message);
         }
         setErrors(placed);
-        const first = (["full_name", "email", "phone", "password"] as const).find((k) => placed[k]);
+        const first = FIELDS.find((k) => placed[k]);
         if (first) fieldRefs.current[first]?.focus();
         if (rest.length) setFormError(rest.join(" "));
         return;
@@ -234,11 +255,12 @@ function MemberForm({
     setFormError(null);
     const found = validate();
     setErrors(found);
-    const first = (["full_name", "email", "phone", "password"] as const).find((k) => found[k]);
+    const first = FIELDS.find((k) => found[k]);
     if (first) {
       fieldRefs.current[first]?.focus();
       return;
     }
+    if (!role) return;
     if (hasSwitches(role) && access.departments !== null && access.departments.length === 0) return;
     if (editing && !Object.keys(accessChanges()).length && !Object.keys(accountChanges()).length) {
       onDone();
@@ -253,6 +275,7 @@ function MemberForm({
     phone: `${id}-phone`,
     role: `${id}-role`,
     password: `${id}-password`,
+    extension: `${id}-extension`,
   };
   const manageable = !editing || member.can_manage;
 
@@ -344,19 +367,63 @@ function MemberForm({
           <FieldLabel htmlFor={ids.role}>Role</FieldLabel>
           <NativeSelect
             id={ids.role}
-            value={role}
-            disabled={!manageable}
-            onChange={(e) => changeRole(e.target.value as MemberRole)}
-            aria-describedby={`${ids.role}-hint`}
+            value={role?.id ?? ""}
+            disabled={!manageable || !role}
+            onChange={(e) => setRoleId(Number(e.target.value))}
+            aria-describedby={role?.description ? `${ids.role}-hint` : undefined}
           >
+            {!role && <option value="">{rolesList.isError ? "Couldn't load roles" : "Loading roles…"}</option>}
             {roles.map((r) => (
-              <option key={r} value={r}>
-                {roleLabel(r)}
+              <option key={r.id} value={r.id}>
+                {r.name}
               </option>
             ))}
           </NativeSelect>
-          <FieldDescription id={`${ids.role}-hint`}>{MEMBER_ROLES[role]?.description ?? roleLabel(role)}.</FieldDescription>
+          {role?.description && <FieldDescription id={`${ids.role}-hint`}>{role.description}.</FieldDescription>}
         </Field>
+
+        {manageable && (
+          <TextField
+            id={ids.extension}
+            label={
+              <>
+                Extension <span className="font-normal text-muted-foreground">(optional)</span>
+              </>
+            }
+            error={errors.extension}
+            hint={
+              <>
+                Their own phone here. Take call rings it.
+                {suggested && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="font-medium text-foreground underline underline-offset-4"
+                      onClick={() => setExtension(suggested)}
+                    >
+                      {`Use ${suggested} from the Staff directory`}
+                    </button>
+                  </>
+                )}
+              </>
+            }
+          >
+            <Input
+              id={ids.extension}
+              ref={(el) => {
+                fieldRefs.current.extension = el;
+              }}
+              inputMode="numeric"
+              autoComplete="off"
+              className="max-w-40"
+              value={extension}
+              onChange={(e) => setExtension(e.target.value)}
+              aria-invalid={!!errors.extension}
+              aria-describedby={describe(`${ids.extension}-hint`, errors.extension && `${ids.extension}-error`)}
+            />
+          </TextField>
+        )}
 
         {hasSwitches(role) && manageable && (
           <AccessFields
@@ -405,6 +472,8 @@ function MemberForm({
             ))}
           </FieldSet>
         )}
+
+        {role && <WhatTheyCanDo caps={role.caps} fullAccess={role.full_access} access={access} />}
 
         {editAccount && !inviting && (
           <TextField

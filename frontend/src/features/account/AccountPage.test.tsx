@@ -88,6 +88,7 @@ describe("AccountPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "My account" })).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Profile",
+      "Your extension",
       "Password",
       "Two-step sign-in",
       "Signed-in devices",
@@ -111,6 +112,37 @@ describe("AccountPage", () => {
     expect(screen.getByRole("button", { name: "Sign out other devices" })).toBeEnabled();
     expect(screen.queryByText(/7 days/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Device names aren't recorded/)).not.toBeInTheDocument();
+  });
+
+  describe("extension", () => {
+    it("saves my extension in my organisation, and refuses one that isn't digits", async () => {
+      mockAccount();
+      const sent: Array<{ url: string; body: unknown }> = [];
+      server.use(
+        http.put("/auth/organisations/:id/extension", async ({ request }) => {
+          const body = (await request.json()) as { extension: string | null };
+          sent.push({ url: new URL(request.url).pathname, body });
+          const updated = { ...ME, memberships: ME.memberships.map((m) => ({ ...m, extension: body.extension })) };
+          return HttpResponse.json(updated);
+        }),
+      );
+      const { user } = await renderAccount();
+      const section = screen.getByRole("region", { name: "Your extension" });
+      const field = within(section).getByLabelText("My extension in Acme Corp");
+      await user.type(field, "2a");
+      await user.click(within(section).getByRole("button", { name: "Save" }));
+      expect(await within(section).findByText("Use digits only, like 204.")).toBeInTheDocument();
+      await user.clear(field);
+      await user.type(field, "204");
+      await user.click(within(section).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent).toEqual([{ url: "/auth/organisations/7/extension", body: { extension: "204" } }]));
+    });
+
+    it("isn't shown to operators", async () => {
+      mockAccount();
+      await renderAccount(makeMe("super_admin"));
+      expect(screen.queryByRole("region", { name: "Your extension" })).not.toBeInTheDocument();
+    });
   });
 
   describe("profile", () => {

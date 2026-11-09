@@ -70,6 +70,7 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
     label: "Access",
     items: [
       { path: "/settings/members", label: "Members", scoped: true, cap: "members.view" },
+      { path: "/settings/roles", label: "Roles & permissions", scoped: true, cap: "roles.manage" },
       { path: "/settings/phone-system", label: "Phone system", scoped: true, form: "phone-system" },
     ],
   },

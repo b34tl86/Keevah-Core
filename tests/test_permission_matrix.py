@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import authenticate, set_cookie
 
 ALLOW, DENY, HIDDEN = "allow", "deny", "hidden"  # status not in {401, 403, 404} | 403 | 404
-PEOPLE = ("super_admin", "owner", "admin", "manager", "staff", "staff_limited", "outsider")
+PEOPLE = ("super_admin", "owner", "admin", "manager", "receptionist", "staff", "staff_limited", "outsider")
 
 
 @dataclass(frozen=True)
@@ -31,14 +31,15 @@ class Row:
     params: dict[str, str] | None = None  # path parameter -> World.ids key, when not its own name
 
 
-EVERYONE = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": ALLOW, "staff": ALLOW,
-            "staff_limited": ALLOW}  # ALL_ROLES (and /api/events/calls)
-ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY, "staff": DENY,
-          "staff_limited": DENY}  # ADMIN_ROLES: Owners and Admins
-SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "staff": DENY,
+EVERYONE = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": ALLOW, "receptionist": ALLOW,
+            "staff": ALLOW, "staff_limited": ALLOW}  # ALL_ROLES (and /api/events/calls)
+ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY, "receptionist": DENY,
+          "staff": DENY, "staff_limited": DENY}  # ADMIN_ROLES: Owners and Admins
+SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "receptionist": DENY, "staff": DENY,
          "staff_limited": DENY}  # SUPER_ADMIN_ONLY
 RETURNERS = {**EVERYONE, "staff_limited": HIDDEN}  # calls.mark_returned on A's billing call
 MANAGERS = {**ADMINS, "manager": ALLOW}  # settings.view, knowledge.view and knowledge.edit
+TAKERS = {**MANAGERS, "receptionist": ALLOW}  # calls.take_over and calls.take: not Staff
 
 
 def outsider(base: dict[str, str], answer: str) -> dict[str, str]:
@@ -79,8 +80,11 @@ ROWS: list[Row] = [
     Row("GET", "/api/metrics", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/board", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/live-calls", outsider(EVERYONE, HIDDEN)),
-    # Owners, admins and managers send a live call to the fallback; staff can't (issue #16).
-    Row("POST", "/api/live-calls/{call_uuid}/transfer-fallback", outsider({**ADMINS, "manager": ALLOW}, HIDDEN)),
+    # Owners, admins, managers and receptionists send a live call to the fallback; staff can't (issue #16).
+    Row("POST", "/api/live-calls/{call_uuid}/transfer-fallback", outsider(TAKERS, HIDDEN)),
+    # And take it to their own phone (issue #17). Past the guard: 409, nobody here has an extension.
+    Row("POST", "/api/live-calls/{call_uuid}/take", outsider(TAKERS, HIDDEN)),
+    Row("GET", "/api/live-calls/options", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),
     # --- audit, usage, voices
     Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
@@ -122,7 +126,8 @@ ROWS: list[Row] = [
     Row("PUT", "/api/users/{user_id}", outsider(SUPER, DENY)),  # accounts across the platform: operators only
     Row("DELETE", "/api/users/{user_id}", outsider(SUPER, DENY)),
     Row("POST", "/api/users/{user_id}/two-step/reset", outsider(SUPER, DENY)),
-    # --- members of an organisation: members.view and members.manage (Owners, Admins and operators)
+    # --- members of an organisation: members.view, members.invite and members.change_role (Owners, Admins and
+    # operators)
     Row("GET", "/api/tenants/{tenant_id}/members", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/members", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
     Row("GET", "/api/tenants/{tenant_id}/members/{user_id}", outsider(ADMINS, HIDDEN)),
@@ -131,6 +136,13 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/members/{user_id}/invite", outsider(ADMINS, HIDDEN)),  # 409: joined
     Row("PUT", "/api/tenants/{tenant_id}/members/{user_id}/account", outsider(ADMINS, HIDDEN)),  # 422, no body
     Row("POST", "/api/tenants/{tenant_id}/members/{user_id}/two-step/reset", outsider(ADMINS, HIDDEN)),
+    # --- roles and permissions (issue #17): reading needs members.view, changing roles.manage
+    Row("GET", "/api/permissions", outsider(EVERYONE, ALLOW)),  # signed in: the same list for everyone
+    Row("GET", "/api/roles", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/roles", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
+    Row("PATCH", "/api/roles/{role_id}", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
+    Row("DELETE", "/api/roles/{role_id}", outsider(ADMINS, HIDDEN)),  # a role nobody has
+    Row("POST", "/api/roles/{role_id}/duplicate", outsider(ADMINS, HIDDEN)),
     # --- system
     Row("GET", "/api/system/status", outsider(SUPER, DENY)),
     Row("POST", "/api/system/checks/{target}", outsider(SUPER, DENY)),

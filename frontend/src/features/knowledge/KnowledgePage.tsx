@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
+import { can } from "@/lib/capabilities";
 import { isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
 import { isSuper as isSuperRole } from "@/lib/roles";
@@ -111,6 +112,8 @@ export function KnowledgePage() {
   const openDraft = draft?.tenantId === tenantId ? draft : null;
   // Sections keyed by organisation, so a half-typed question or note never carries over to another one.
   const key = String(tenantId);
+  // knowledge.view alone reads it; adding, changing and removing need knowledge.edit (the API refuses it too).
+  const canEdit = can(user, "knowledge.edit");
 
   return (
     <div className="space-y-6">
@@ -119,13 +122,14 @@ export function KnowledgePage() {
         description={<SummaryLine summary={data.summary} name={name} organisation={organisation} ready={data.has_knowledge} />}
       />
       <AskKeevah key={`ask-${key}`} scope={scope} organisation={organisation} route={route} />
-      <Documents key={`documents-${key}`} scope={scope} name={name} documents={data.sources.filter((s) => s.kind === "document")} />
-      <UrlLinks key={`links-${key}`} scope={scope} name={name} links={data.sources.filter((s) => s.kind === "link")} />
+      <Documents key={`documents-${key}`} scope={scope} name={name} documents={data.sources.filter((s) => s.kind === "document")} canEdit={canEdit} />
+      <UrlLinks key={`links-${key}`} scope={scope} name={name} links={data.sources.filter((s) => s.kind === "link")} canEdit={canEdit} />
       <Notes
         key={`notes-${key}`}
         scope={scope}
         name={name}
         notes={data.notes}
+        canEdit={canEdit}
         draft={openDraft}
         onAdd={() => setDraft({ tenantId, question: null })}
         onClose={() => setDraft(null)}
@@ -135,6 +139,7 @@ export function KnowledgePage() {
         scope={scope}
         name={name}
         questions={data.questions}
+        canEdit={canEdit}
         onAnswer={(question) => setDraft({ tenantId, question })}
       />
       <HowItAnswers name={name} organisation={organisation} route={route} />

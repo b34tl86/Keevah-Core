@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import Base, get_engine
 from backend.models import MemberRole, Membership
+from backend.services import roles
 from backend.services.memberships import (
     LAST_OWNER,
     active_owner_count,
@@ -28,14 +29,14 @@ def add_owner(db, tenant, **kw) -> Membership:
 def test_owner_guard_refuses_the_last_active_owner_going(db, tenant):
     m = add_owner(db, tenant)
     with pytest.raises(HTTPException) as e, owner_guard(db, tenant.id):
-        m.role = MemberRole.admin
+        roles.assign(m, roles.builtin(db, "admin"))
     assert (e.value.status_code, e.value.detail) == (409, LAST_OWNER)
 
 
 def test_owner_guard_allows_it_while_another_owner_stays(db, tenant):
     m, _other = add_owner(db, tenant), add_owner(db, tenant)
     with owner_guard(db, tenant.id):
-        m.role = MemberRole.admin
+        roles.assign(m, roles.builtin(db, "admin"))
     assert active_owner_count(db, tenant.id) == 1
 
 
@@ -76,7 +77,7 @@ def test_two_owners_demoting_each_other_at_once_one_is_refused(tmp_path):
             try:
                 with owner_guard(db, tenant_id):
                     both_counted.wait()  # each has counted two Owners before either writes
-                    m.role = MemberRole.admin
+                    roles.assign(m, roles.builtin(db, "admin"))
                 db.commit()
                 outcomes.append("ok")
             except HTTPException as e:
