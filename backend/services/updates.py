@@ -315,7 +315,7 @@ def start(db: Session, user: User | None, tag: str, *, now: datetime, trigger: s
     """Marks the update as preparing and audits it; `prepare` (a background task, or the scheduler) does the work."""
     state = read_state(db)
     state["preparing"] = {"tag": tag, "at": now.isoformat(), "by": user.id if user else None,
-                          "step": "backing_up" if backups.configured() else "requesting", "error": None}
+                          "step": "backing_up" if backups.configured(db) else "requesting", "error": None}
     state["scheduled"] = None
     _save_state(db, state, user)
     audit_service.record(db, "system.update_started", actor=user, tenant_id=None,
@@ -326,9 +326,10 @@ def start(db: Session, user: User | None, tag: str, *, now: datetime, trigger: s
 def prepare(session_factory: Callable[[], Session], tag: str, user_id: int | None, now: datetime) -> None:
     """Back up when backups are set up, then hand the request to the updater. A failed backup changes nothing."""
     error = None
-    if backups.configured():
-        result = backups.run_backup(session_factory, backups.folder_target(), now, trigger="update",
-                                    requested_by=user_id)
+    with session_factory() as db:
+        backing_up = backups.configured(db)
+    if backing_up:
+        result = backups.run_backup(session_factory, None, now, trigger="update", requested_by=user_id)
         if result is None:
             error = "A backup was already running. Try the update again in a few minutes."
         elif not result.ok:

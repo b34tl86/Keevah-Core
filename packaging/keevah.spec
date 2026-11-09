@@ -10,7 +10,7 @@
 # writes goes to the data folder, through the paths the launcher puts in keevah.env.
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 DIST = ROOT / "frontend" / "dist"
@@ -27,8 +27,11 @@ datas += copy_metadata("email-validator") + copy_metadata("google-genai")
 
 # backend and telephony are found through the launcher's imports (backend.main, telephony.server). These are
 # loaded by name, which PyInstaller can't follow: uvicorn's loop, protocol and lifespan classes, and the
-# passlib handler behind CryptContext(schemes=["bcrypt"]).
-hiddenimports = collect_submodules("uvicorn") + collect_submodules("passlib.handlers")
+# passlib handler behind CryptContext(schemes=["bcrypt"]). The backup locations load smbclient and boto3 only when
+# a share or a bucket is used; botocore reads its service models from data files.
+hiddenimports = (collect_submodules("uvicorn") + collect_submodules("passlib.handlers")
+                 + ["smbclient", "smbprotocol", "boto3", "botocore"])
+datas += collect_data_files("botocore") + collect_data_files("boto3")
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],

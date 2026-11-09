@@ -673,7 +673,9 @@ def self_check(argv: list[str]) -> int:
     import docx  # noqa: F401  (knowledge base uploads)
     import numpy  # noqa: F401
     import pypdf  # noqa: F401
+    import boto3  # noqa: F401  (backups to S3-compatible storage)
     import pyrage  # noqa: F401  (backups)
+    import smbclient  # noqa: F401  (backups to an SMB share)
     from google import genai
 
     import backend.main  # noqa: F401
