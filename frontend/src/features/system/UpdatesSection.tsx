@@ -134,7 +134,7 @@ function Available({
   const checked = check?.ok ? `Last checked ${formatLocal(check.at)}.` : null;
   return (
     <div className="space-y-4">
-      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+      <dl className="grid gap-x-6 gap-y-3 text-sm @md:grid-cols-2">
         <div>
           <dt className="text-muted-foreground">Installed</dt>
           <dd className="font-medium tabular-nums">Keevah {view.installed}</dd>
