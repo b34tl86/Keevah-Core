@@ -12,7 +12,6 @@ import { SetupPage } from "@/features/setup/SetupPage";
 import { PlatformUsagePage } from "@/features/usage/PlatformUsagePage";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderPage } from "@/test/render";
-import type { Role } from "@/types/api";
 import { SETTINGS } from "./index";
 import { searchSettings } from "./search";
 
@@ -148,7 +147,7 @@ describe("the list of settings", () => {
 });
 
 describe("the words people use", () => {
-  const first = (query: string, role: Role) => searchSettings(SETTINGS, query, role)[0];
+  const first = (query: string, role: "admin" | "super_admin") => searchSettings(SETTINGS, query, makeMe(role))[0];
 
   it.each([
     ["voice", "admin", "Voice and greeting"],
@@ -178,12 +177,12 @@ describe("the words people use", () => {
   it.each(["subdomain", "trunk", "SIP", "SMTP", "AI models", "danger", "organisation name"])(
     "an admin gets nothing for %s",
     (query) => {
-      expect(searchSettings(SETTINGS, query, "admin")).toEqual([]);
+      expect(searchSettings(SETTINGS, query, makeMe("admin"))).toEqual([]);
     },
   );
 
   it.each(["a", "s", "p", "e", "two"])("a viewer typing %s gets only My account", (query) => {
-    const results = searchSettings(SETTINGS, query, "viewer");
+    const results = searchSettings(SETTINGS, query, makeMe("viewer"));
     expect(results.length).toBeGreaterThan(0);
     expect(results.every((s) => s.path === "/account")).toBe(true);
   });

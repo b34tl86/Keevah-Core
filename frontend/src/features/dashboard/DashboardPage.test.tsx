@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { createQueryClient } from "@/lib/query-client";
 import { server } from "@/test/msw";
 import type { BoardRow } from "@/features/board/api";
+import { withCaps } from "@/test/caps";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
 import type { CallLog, Setup } from "@/types/api";
 import type { DashboardData, Message, StatusPanel, Totals } from "./api";
@@ -652,7 +653,7 @@ describe("DashboardPage: one organisation", () => {
     await waitFor(() => expect(within(section).getByRole("group", { name: "Messages to return" })).toHaveFocus());
   });
 
-  it("a viewer sees the messages without the button", async () => {
+  it("someone without calls.mark_returned sees the messages without the button", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date("2026-10-25T08:00:00Z")); // 12:00 in Dubai
@@ -662,7 +663,7 @@ describe("DashboardPage: one organisation", () => {
         // Words, not a number: shown as given, with nothing to dial.
         message({ id: 12, caller_name: "Bob Builder", callback_number: "ask for Sam, after 5 #2", started_at: "2026-10-25T05:00:00" }),
       ]);
-      renderRoutes(routes, { path: "/", me: makeMe("viewer") });
+      renderRoutes(routes, { path: "/", me: withCaps(makeMe("staff"), { remove: ["calls.mark_returned"] }) });
       const section = await screen.findByRole("region", { name: "Messages to return" });
       const [item, words] = await within(section).findAllByRole("listitem");
       expect(item).toHaveTextContent("Alice Wong · Wong Trading · today 10:00");

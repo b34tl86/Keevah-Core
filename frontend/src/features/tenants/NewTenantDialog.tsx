@@ -5,6 +5,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
+import { ME_KEY } from "@/auth/auth";
 import { PasswordInput } from "@/components/common/PasswordInput";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -87,6 +88,7 @@ function NewTenantForm({ onDone }: { onDone: () => void }) {
     onSuccess: (tenant) => {
       toast.success("Organisation created. Connect its phone system next.");
       void queryClient.invalidateQueries({ queryKey: tenantKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ME_KEY });
       onDone();
       navigate(`/settings/phone-system?tenant_id=${tenant.id}`);
     },

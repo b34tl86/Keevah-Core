@@ -6,32 +6,55 @@ import {
   SlidersHorizontalIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { Role } from "@/types/api";
+import { canAny, type Capability } from "@/lib/capabilities";
+import type { Me } from "@/types/api";
 
 export interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  roles: readonly Role[];
+  /** Shown with this capability, or any one of a list, in the organisation being used. Operators have every one. */
+  cap?: Capability | readonly Capability[];
+  /** Operators only. */
+  superOnly?: boolean;
+  /** Members only (operators have their own version of the page). */
+  membersOnly?: boolean;
   /** Exact match only (the dashboard is "/", which prefixes everything). */
   end?: boolean;
+}
+
+/** Settings opens for anyone who can use one of its organisation pages. */
+export const SETTINGS_CAPS: readonly Capability[] = [
+  "settings.view",
+  "knowledge.view",
+  "members.view",
+  "usage.view",
+  "setup.run",
+  "dial_out.manage",
+];
+
+export function navItemVisible(item: NavItem, me: Me): boolean {
+  if (item.superOnly && !me.is_super_admin) return false;
+  if (item.membersOnly && me.is_super_admin) return false;
+  if (item.cap === undefined) return true;
+  return canAny(me, typeof item.cap === "string" ? [item.cap] : item.cap);
 }
 
 export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "Reception",
     items: [
-      { to: "/", label: "Group dashboard", icon: LayoutDashboardIcon, roles: ["super_admin"], end: true },
-      { to: "/", label: "Overview", icon: LayoutDashboardIcon, roles: ["admin", "viewer"], end: true },
-      { to: "/call-logs", label: "Call logs", icon: ListIcon, roles: ["super_admin", "admin", "viewer"] },
+      { to: "/", label: "Group dashboard", icon: LayoutDashboardIcon, superOnly: true, end: true },
+      { to: "/", label: "Overview", icon: LayoutDashboardIcon, membersOnly: true, cap: "dashboard.view", end: true },
+      { to: "/call-logs", label: "Call logs", icon: ListIcon, cap: "calls.view" },
     ],
   },
   {
     label: "Manage",
     items: [
-      { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, roles: ["super_admin", "admin"] },
-      { to: "/audit", label: "Audit log", icon: ScrollTextIcon, roles: ["super_admin", "admin"] },
-      { to: "/system", label: "System health", icon: ActivityIcon, roles: ["super_admin"] },
+      { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: SETTINGS_CAPS },
+      { to: "/audit", label: "Audit log", icon: ScrollTextIcon, cap: "audit.view" },
+      { to: "/system", label: "System health", icon: ActivityIcon, superOnly: true },
     ],
   },
 ];

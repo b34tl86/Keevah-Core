@@ -1,6 +1,16 @@
 // Finding a setting by what it's called or what it's for. Runs on the list in ./index, in the browser.
 import { parseTenantId } from "@/lib/params";
-import type { Role } from "@/types/api";
+import { can, type Capability } from "@/lib/capabilities";
+import type { Me } from "@/types/api";
+
+/** Who can open a setting: everyone, operators only, or people with a capability (every one of a list). */
+export type Who = "everyone" | "operators" | Capability | readonly Capability[];
+
+export function canOpen(who: Who, me: Me): boolean {
+  if (who === "everyone") return true;
+  if (who === "operators") return me.is_super_admin;
+  return (typeof who === "string" ? [who] : who).every((cap) => can(me, cap));
+}
 
 export interface Setting {
   /** The words on the page, so the search and the page say the same thing. */
@@ -13,7 +23,7 @@ export interface Setting {
   /** The element to open at: a field, or a section when the field can be hidden. None for a whole page. */
   id?: string;
   /** Who can open it; the API refuses everyone else too. */
-  roles: readonly Role[];
+  who: Who;
   /** Carries ?tenant_id= for a super admin, as the Settings menu does. */
   scoped?: boolean;
 }
@@ -44,12 +54,12 @@ function rank(setting: Setting, typed: string[]): number | null {
   return null;
 }
 
-/** The best matches the role can open, best first; ties keep the list's own (page) order. */
-export function searchSettings(settings: readonly Setting[], query: string, role: Role): Setting[] {
+/** The best matches this person can open, best first; ties keep the list's own (page) order. */
+export function searchSettings(settings: readonly Setting[], query: string, me: Me): Setting[] {
   const typed = wordsOf(query);
   if (typed.length === 0) return [];
   return settings
-    .filter((setting) => setting.roles.includes(role))
+    .filter((setting) => canOpen(setting.who, me))
     .map((setting, order) => ({ setting, order, rank: rank(setting, typed) }))
     .filter((hit): hit is { setting: Setting; order: number; rank: number } => hit.rank !== null)
     .sort((a, b) => a.rank - b.rank || a.order - b.order)

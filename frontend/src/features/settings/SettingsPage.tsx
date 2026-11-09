@@ -11,17 +11,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
-import { isSuper as isSuperRole } from "@/lib/roles";
 import { SETTINGS } from "@/features/settings-search";
-import { FORM_PAGES, pageOfSection, type FormPage } from "./pages";
+import { ForbiddenPage } from "@/features/errors/ErrorPages";
+import { canOpenFormPage, FORM_PAGES, pageOfSection, type FormPage } from "./pages";
 import { SettingsForm } from "./SettingsForm";
 
 /** "7" -> 7. Anything else (missing, "0", "-1", "7a", "1e3") -> null. */
 export function SettingsPage({ page }: { page: FormPage }) {
   const user = useUser();
   const [params] = useSearchParams();
-  const isSuper = isSuperRole(user.role);
-  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : user.tenant_id;
+  const isSuper = user.is_super_admin;
+  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : (user.active?.tenant_id ?? null);
+
+  // Nothing on this page they can change: the page isn't theirs (the menu doesn't offer it either).
+  if (!canOpenFormPage(user, page.id)) return <ForbiddenPage />;
 
   if (isSuper && tenantId === null) {
     if (params.has("tenant_id")) return <Navigate to="/settings/organisations" replace />;
@@ -51,7 +54,7 @@ function TenantSettings({ tenantId, isSuper, page }: { tenantId: number; isSuper
   const tenant = useQuery(tenantQuery(tenantId));
 
   // Keep showing the form if a background refetch fails; only a first load can error out.
-  if (tenant.data) return <SettingsForm key={tenant.data.id} tenant={tenant.data} isSuper={isSuper} page={page} />;
+  if (tenant.data) return <SettingsForm key={tenant.data.id} tenant={tenant.data} page={page} />;
   if (tenant.isPending) return <SettingsSkeleton title={page.label} />;
   if (isStatus(tenant.error, 404) || isStatus(tenant.error, 403)) {
     return <TenantUnavailable isSuper={isSuper} title={page.label} />;

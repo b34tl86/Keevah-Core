@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import { DISPOSITIONS, ROLES, TONE_CLASSES, type Tone } from "@/lib/status";
-import type { Disposition, Role } from "@/types/api";
+import { DISPOSITIONS, MEMBER_ROLES, ROLES, roleLabel, TONE_CLASSES, type Tone } from "@/lib/status";
+import type { Disposition, MemberRole, Role } from "@/types/api";
 
 export function ToneBadge({
   tone,
@@ -44,10 +44,11 @@ export function FlaggedBadge() {
   return <ToneBadge tone="warning">Asked for instructions</ToneBadge>;
 }
 
-export function RoleBadge({ role }: { role: Role }) {
-  // An account whose roles live on its memberships comes back as "member": an unknown role is shown, never a crash.
-  const r = ROLES[role] ?? { label: role.charAt(0).toUpperCase() + role.slice(1).replaceAll("_", " "), tone: "neutral" as const };
-  return <ToneBadge tone={r.tone}>{r.label}</ToneBadge>;
+/** A member role ("Owner"), "Operator", or a legacy account role until those go. An unknown role (a custom one, or an
+ * account whose roles live on its memberships) shows its own name, never a crash. */
+export function RoleBadge({ role }: { role: Role | MemberRole | "operator" | (string & {}) }) {
+  const known = (MEMBER_ROLES as Record<string, { tone: Tone }>)[role] ?? (ROLES as Record<string, { tone: Tone }>)[role];
+  return <ToneBadge tone={known?.tone ?? "neutral"}>{roleLabel(role)}</ToneBadge>;
 }
 
 export type StateTone = "success" | "warning" | "danger" | "progress" | "neutral";

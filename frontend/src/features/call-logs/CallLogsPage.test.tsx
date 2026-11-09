@@ -313,11 +313,21 @@ describe("CallLogsPage", () => {
     expect(screen.queryByText("No calls match these filters")).not.toBeInTheDocument();
   });
 
-  it("hides Export CSV from viewers", async () => {
+  it("hides Export CSV without calls.export", async () => {
     mockCallLogList();
-    renderCallLogs("/call-logs", makeMe("viewer"));
+    renderCallLogs("/call-logs", makeMe("staff"));
     await firstRow();
     expect(screen.queryByRole("link", { name: /export/i })).not.toBeInTheDocument();
+  });
+
+  it("names a department-limited person's departments", async () => {
+    mockCallLogList();
+    const me = makeMe("staff");
+    renderCallLogs("/call-logs", { ...me, active: { ...me.active!, departments: ["billing", "support"] } });
+    await firstRow();
+    expect(
+      screen.getByText("You see calls for Billing and Support only. Calls with no department aren't shown."),
+    ).toBeInTheDocument();
   });
 
   it("links admins to a CSV export of the active filters, without the page", async () => {
