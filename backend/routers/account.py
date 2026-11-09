@@ -16,7 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.dependencies import get_current_session, get_current_user, get_db
+from backend.dependencies import get_current_session, get_current_user, get_db, named_tenant_id
 from backend.middleware.rate_limit import CODE_LIMIT, LOGIN_LIMIT, limiter
 from backend.models import User, UserSession
 from backend.routers.auth import me_response
@@ -45,6 +45,7 @@ from backend.services import (
 )
 from backend.services.auth_service import hash_password
 from backend.services.errors import field_error
+from backend.services.scope import me_scope
 from backend.services.security_policy import (
     get_policy,
     require_strong_password,
@@ -61,7 +62,7 @@ router = APIRouter(tags=["account"])
 def update_profile(body: ProfileUpdate, request: Request, user: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
     account_service.update_profile(db, request, user, body)
-    return me_response(user)
+    return me_response(db, user, me_scope(db, user, named_tenant_id(request)))
 
 
 @router.post("/auth/email/request", response_model=EmailChangeStarted)
@@ -78,7 +79,7 @@ def confirm_email_change(request: Request, body: CodeOnly, response: Response, b
                          user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     old_email = account_service.confirm_email_change(db, request, response, user, body.code)
     security_mail.notify(db, background, old_email, security_mail.email_changed(user.email))
-    return me_response(user)
+    return me_response(db, user, me_scope(db, user, named_tenant_id(request)))
 
 
 # ------------------------------------------------------------------ password
