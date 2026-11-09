@@ -2,8 +2,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
-import { makeMe, makeTenant, renderPage } from "@/test/render";
-import type { LiveCall, Tenant } from "@/types/api";
+import { makeMe, renderPage } from "@/test/render";
+import type { LiveCall, LiveCallOptions } from "@/types/api";
 import { LiveCallDialog } from "./LiveCallDialog";
 
 const CALL: LiveCall = {
@@ -15,12 +15,18 @@ const CALL: LiveCall = {
   started_at: "2026-11-09T10:00:00",
 };
 
-function mockApi(tenant: Partial<Tenant> = {}, answer: object | number = { result: "put_through", extension: "100" }) {
+const OPTIONS: LiveCallOptions = {
+  allow_live_transfer: true,
+  can_send_to_fallback: true,
+  fallback_extension: "100",
+  can_take: false,
+  extension: null,
+};
+
+function mockApi(options: Partial<LiveCallOptions> = {}, answer: object | number = { result: "put_through", extension: "100" }) {
   const sent: URL[] = [];
   server.use(
-    http.get("/api/tenants/:id", () =>
-      HttpResponse.json(makeTenant({ ai_fallback_extension: "100", allow_live_transfer: true, ...tenant })),
-    ),
+    http.get("/api/live-calls/options", () => HttpResponse.json({ ...OPTIONS, ...options })),
     http.post("/api/live-calls/:uuid/transfer-fallback", ({ request }) => {
       sent.push(new URL(request.url));
       return typeof answer === "number"
@@ -75,14 +81,14 @@ describe("Send to fallback", () => {
   });
 
   it("isn't offered when the organisation hasn't turned it on, or has no fallback", async () => {
-    mockApi({ allow_live_transfer: false });
+    mockApi({ allow_live_transfer: false, can_send_to_fallback: false });
     const { unmount } = renderDialog();
     await screen.findByRole("dialog", { name: "Jane Doe" });
     await new Promise((resolve) => setTimeout(resolve, 50)); // the organisation's settings have answered
     expect(screen.queryByRole("button", { name: /Send to fallback/ })).not.toBeInTheDocument();
     unmount();
 
-    mockApi({ ai_fallback_extension: "" });
+    mockApi({ can_send_to_fallback: false, fallback_extension: null });
     renderDialog();
     await screen.findByRole("dialog", { name: "Jane Doe" });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -90,7 +96,7 @@ describe("Send to fallback", () => {
   });
 
   it("isn't offered to staff", async () => {
-    mockApi();
+    mockApi({ can_send_to_fallback: false, fallback_extension: null });
     renderDialog(CALL, "viewer");
     await screen.findByRole("dialog", { name: "Jane Doe" });
     await new Promise((resolve) => setTimeout(resolve, 50));

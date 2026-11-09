@@ -16,11 +16,14 @@ export function CouldntAnswer({
   questions,
   name,
   onAnswer,
+  canEdit = true,
 }: {
   scope: KnowledgeScope;
   questions: KnowledgeQuestion[];
   name: string;
   onAnswer: (question: KnowledgeQuestion) => void;
+  /** knowledge.edit: answer with a note, or dismiss. Without it the questions are listed only. */
+  canEdit?: boolean;
 }) {
   const id = useId();
   const now = useNow();
@@ -79,6 +82,7 @@ export function CouldntAnswer({
                     <p id={textId} className="font-medium [overflow-wrap:anywhere]">{`“${q.text}”`}</p>
                     <p className="text-xs text-muted-foreground tabular-nums">{askedLine(q, now)}</p>
                   </div>
+                  {canEdit && (
                   <div className="flex shrink-0 gap-2">
                     <Button variant="outline" size="sm" data-answer="" aria-describedby={textId} onClick={() => onAnswer(q)}>
                       Answer with a note
@@ -93,6 +97,7 @@ export function CouldntAnswer({
                       Dismiss
                     </Button>
                   </div>
+                  )}
                   {error && (
                     <p role="alert" className="basis-full text-sm text-destructive">
                       {error}

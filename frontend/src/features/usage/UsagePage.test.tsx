@@ -124,6 +124,7 @@ describe("Settings menu", () => {
       ["Data retention", "/settings/retention?tenant_id=7"],
       ["Usage", "/settings/usage?tenant_id=7"],
       ["Members", "/settings/members?tenant_id=7"],
+      ["Roles & permissions", "/settings/roles?tenant_id=7"],
       ["Phone system", "/settings/phone-system?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
       ["Accounts", "/settings/accounts"],
@@ -159,6 +160,7 @@ describe("Settings menu", () => {
       "Data retention",
       "Usage",
       "Members",
+      "Roles & permissions",
       "Phone system",
       "My account",
     ]);

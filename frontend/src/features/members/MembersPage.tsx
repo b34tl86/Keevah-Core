@@ -23,7 +23,7 @@ import { refocusSoon } from "@/lib/focus";
 import { formatDateTime } from "@/lib/format";
 import { parseTenantId } from "@/lib/params";
 import type { Member } from "@/types/api";
-import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, MEMBER_ROLE_ORDER } from "./api";
+import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, ROLE_ORDER } from "./api";
 import { MemberDialog } from "./MemberDialog";
 
 const PAGE_TITLE = "Members";
@@ -73,13 +73,13 @@ function Members({ tenantId }: { tenantId: number }) {
   useQuery(signInOptionsQuery());
   const organisation = (me.is_super_admin ? tenant.data?.name : me.active?.tenant_name) ?? "this organisation";
   const departments = useMemo(() => Object.keys(tenant.data?.department_extensions ?? {}), [tenant.data]);
-  const canInvite = can(me, "members.manage");
+  const canInvite = can(me, "members.invite");
 
   const rows = useMemo(
     () =>
       [...(members.data ?? [])].sort(
         (a, b) =>
-          MEMBER_ROLE_ORDER.indexOf(a.role) - MEMBER_ROLE_ORDER.indexOf(b.role) || a.full_name.localeCompare(b.full_name),
+          ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || a.full_name.localeCompare(b.full_name),
       ),
     [members.data],
   );
@@ -221,7 +221,7 @@ function Members({ tenantId }: { tenantId: number }) {
                       <div className="mt-1 text-xs text-muted-foreground md:hidden">{accessSummary(member)}</div>
                     </TableCell>
                     <TableCell>
-                      <RoleBadge role={member.role} />
+                      <RoleBadge role={member.role} label={member.role_name} />
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground md:table-cell">{accessSummary(member)}</TableCell>
                     <TableCell>
@@ -233,7 +233,7 @@ function Members({ tenantId }: { tenantId: number }) {
                       {member.last_login_at ? formatDateTime(member.last_login_at) : "Never"}
                     </TableCell>
                     <TableCell className="pr-(--card-spacing) text-right">
-                      {member.can_manage && (
+                      {(member.can_manage || member.can_resend) && (
                         <RowActions
                           member={member}
                           onEdit={(trigger) => open(member, trigger)}
@@ -258,6 +258,7 @@ function Members({ tenantId }: { tenantId: number }) {
         tenantId={tenantId}
         member={dialog.member}
         organisationDepartments={departments}
+        staffDirectory={tenant.data?.staff_directory}
         onCloseAutoFocus={onDialogCloseAutoFocus}
       />
     </div>
@@ -285,10 +286,12 @@ function RowActions({
   const handOff = useRef(false);
   return (
     <div className="flex items-center justify-end gap-1">
-      <Button ref={edit} variant="ghost" size="sm" onClick={() => onEdit(edit.current)} aria-label={`Edit ${member.full_name}`}>
-        <PencilIcon data-icon="inline-start" aria-hidden="true" />
-        <span className="hidden sm:inline">Edit</span>
-      </Button>
+      {member.can_manage && (
+        <Button ref={edit} variant="ghost" size="sm" onClick={() => onEdit(edit.current)} aria-label={`Edit ${member.full_name}`}>
+          <PencilIcon data-icon="inline-start" aria-hidden="true" />
+          <span className="hidden sm:inline">Edit</span>
+        </Button>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button ref={more} variant="ghost" size="icon-sm" aria-label={`More actions for ${member.full_name}`}>
@@ -303,13 +306,13 @@ function RowActions({
             event.preventDefault();
           }}
         >
-          {member.invite_status && member.is_active && (
+          {member.invite_status && member.is_active && member.can_resend && (
             <DropdownMenuItem onSelect={onResend}>
               <MailIcon aria-hidden="true" />
               Resend invite
             </DropdownMenuItem>
           )}
-          {member.is_active ? (
+          {!member.can_manage ? null : member.is_active ? (
             <DropdownMenuItem
               onSelect={() => {
                 handOff.current = true;
@@ -325,16 +328,18 @@ function RowActions({
               Switch on
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => {
-              handOff.current = true;
-              onRemove(more.current);
-            }}
-          >
-            <Trash2Icon aria-hidden="true" />
-            Remove
-          </DropdownMenuItem>
+          {(member.can_manage || (member.invite_status && member.can_resend)) && (
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() => {
+                handOff.current = true;
+                onRemove(more.current);
+              }}
+            >
+              <Trash2Icon aria-hidden="true" />
+              Remove
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

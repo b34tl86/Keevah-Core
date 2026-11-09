@@ -7,21 +7,27 @@ export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned
 export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
-/** A role in one organisation. Built-in roles today; treat any other string as a role name to show. */
-export type MemberRole = "owner" | "admin" | "manager" | "staff";
+/** A built-in role's key. Decide from capabilities, never from these: roles are data (Settings → Roles). */
+export type MemberRole = "owner" | "admin" | "manager" | "receptionist" | "staff";
+/** A role as the API names it: a built-in's key, or "custom" for one the organisation made (see role_name). */
+export type RoleKey = MemberRole | "custom";
 
 /** One organisation the person can use (switched on, accepted, organisation on). */
 export interface MembershipSummary {
   tenant_id: number;
   tenant_name: string;
-  role: MemberRole;
+  role: RoleKey;
+  role_name: string;
   time_zone: string;
+  /** Their own phone there, which Take call rings. */
+  extension: string | null;
 }
 
 /** The organisation this tab is using, and what the person may do there. */
-export interface ActiveOrganisation extends Omit<MembershipSummary, "role"> {
+export interface ActiveOrganisation extends Omit<MembershipSummary, "role" | "role_name"> {
   /** null: an operator who named an organisation. */
-  role: MemberRole | null;
+  role: RoleKey | null;
+  role_name: string | null;
   /** Sorted capability names (backend/permissions.py Cap). */
   capabilities: Capability[];
   /** Sorted; null: every department. */
@@ -98,6 +104,8 @@ export interface TransferAttempt {
   /** A takeover from the dashboard: who pressed it, and whether it went to the fallback or their own phone. */
   by?: string | null;
   reason?: "fallback" | "taken" | null;
+  /** When it happened (ISO 8601, UTC). */
+  at?: string | null;
 }
 
 /** ContactOut: a number staff have dialled out to, or an admin saved. Settings → Contacts. */
@@ -658,11 +666,19 @@ export interface Member {
   email: string;
   full_name: string;
   phone: string | null;
-  role: MemberRole;
+  role: RoleKey;
+  role_id: number;
+  role_name: string;
+  /** Owners and Admins: every capability, and the switches don't apply. */
+  full_access: boolean;
+  /** What they can do here now: their role's capabilities, less what their switches take away. */
+  capabilities: Capability[];
   can_read_transcripts: boolean;
   can_export: boolean;
   /** null: every department. A name the organisation no longer has stays until someone changes it. */
   departments: string[] | null;
+  /** Their own phone here, for Take call. */
+  extension: string | null;
   /** Switched on in this organisation. */
   is_active: boolean;
   /** Their account is on (an operator can switch it off everywhere). */
@@ -675,6 +691,8 @@ export interface Member {
   last_login_at: string | null;
   /** The signed-in person may change this member's role, access and status. */
   can_manage: boolean;
+  /** ...and send their invite again. */
+  can_resend: boolean;
   /** ...and their name, email, phone and password. */
   can_edit_account: boolean;
 }
@@ -683,7 +701,8 @@ export interface Member {
 export interface MemberInvite {
   email: string;
   full_name: string;
-  role: MemberRole;
+  role_id: number;
+  extension?: string | null;
   can_read_transcripts?: boolean;
   can_export?: boolean;
   departments?: string[] | null;
@@ -695,11 +714,57 @@ export interface MemberInvite {
 
 /** PUT /api/tenants/{id}/members/{user_id}: only what changed. departments null = every department. */
 export interface MemberUpdate {
-  role?: MemberRole;
+  role_id?: number;
   can_read_transcripts?: boolean;
   can_export?: boolean;
   departments?: string[] | null;
+  /** null clears it. */
+  extension?: string | null;
   is_active?: boolean;
+}
+
+/** RoleOut (GET /api/roles?tenant_id=): a built-in, or one the organisation made. */
+export interface RoleDef {
+  id: number;
+  /** The built-ins' key; null for the organisation's own. */
+  key: MemberRole | null;
+  name: string;
+  description: string;
+  caps: Capability[];
+  is_builtin: boolean;
+  /** Owners and Admins: the switches don't apply. */
+  full_access: boolean;
+  /** People with it here, invites included. */
+  member_count: number;
+  /** A new person's switches with this role. */
+  defaults: { can_read_transcripts: boolean; can_export: boolean };
+  /** The signed-in person may give it: it holds nothing they don't. */
+  can_assign: boolean;
+  /** ...and change or delete it. */
+  can_edit: boolean;
+}
+
+/** POST /api/roles; PATCH sends only what changed. */
+export interface RoleInput {
+  name: string;
+  description: string;
+  caps: Capability[];
+}
+
+/** GET /api/permissions: every capability a role can hold, grouped, each with what it allows. */
+export interface PermissionGroup {
+  label: string;
+  permissions: Array<{ key: Capability; label: string; explanation: string }>;
+}
+
+/** GET /api/live-calls/options?tenant_id=: what this person may do with a call in progress there. */
+export interface LiveCallOptions {
+  allow_live_transfer: boolean;
+  can_send_to_fallback: boolean;
+  fallback_extension: string | null;
+  can_take: boolean;
+  /** Their own extension there; null when they haven't one. */
+  extension: string | null;
 }
 
 /** PUT /api/tenants/{id}/members/{user_id}/account: account stewards only. */

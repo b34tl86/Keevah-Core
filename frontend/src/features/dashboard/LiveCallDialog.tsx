@@ -11,6 +11,7 @@ import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
 import { SendToFallback } from "./SendToFallback";
+import { TakeCall } from "./TakeCall";
 
 /**
  * A call in progress has no call-log record yet (it's written after hang-up), so it can't link
@@ -125,7 +126,10 @@ function LiveCallDetails({
         </div>
       ) : (
         <>
-          <SendToFallback call={call} />
+          <div className="grid gap-3">
+            <TakeCall call={call} />
+            <SendToFallback call={call} />
+          </div>
           <p className="text-sm text-muted-foreground">
             The transcript, AI summary and action items appear in Call logs once the call ends.
           </p>

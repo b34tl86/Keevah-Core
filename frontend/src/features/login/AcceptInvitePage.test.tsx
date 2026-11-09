@@ -56,8 +56,8 @@ function mockInvite({
 /** Ana, signed in, in Bluebay; after joining, Harbourline too. */
 function anaMe(withHarbourline: boolean): Me {
   const me = makeMe("staff", { email: "ana@harbourline.test" });
-  const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as const, time_zone: "Europe/London" };
-  const harbourline = { tenant_id: 7, tenant_name: "Harbourline Logistics", role: "staff" as const, time_zone: "Asia/Dubai" };
+  const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as const, role_name: "Staff", time_zone: "Europe/London", extension: null };
+  const harbourline = { tenant_id: 7, tenant_name: "Harbourline Logistics", role: "staff" as const, role_name: "Staff", time_zone: "Asia/Dubai", extension: null };
   return {
     ...me,
     memberships: withHarbourline ? [bluebay, harbourline] : [bluebay],

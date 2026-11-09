@@ -133,7 +133,7 @@ export function ProfileSection() {
         <div className="space-y-1">
           <dt className="text-muted-foreground">Role</dt>
           <dd>
-            <RoleBadge role={me.role} />
+            <RoleBadge role={me.active?.role ?? me.role} label={me.active?.role_name ?? undefined} />
           </dd>
         </div>
         <div className="min-w-0 space-y-1">
