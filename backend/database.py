@@ -150,6 +150,10 @@ def run_migrations(eng: Engine) -> None:
         # writes from the dashboard.
         _ensure_column(conn, "tenants", "sip_extension", "VARCHAR(15)")
         _ensure_column(conn, "tenants", "sip_password_enc", "TEXT")
+        # Callers who tried to get the receptionist's instructions out of it (issue #7): a flag Call logs can filter
+        # on, and the caller's words, encrypted like the transcript.
+        _ensure_column(conn, "call_logs", "flagged", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "call_logs", "security_flags", "TEXT")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

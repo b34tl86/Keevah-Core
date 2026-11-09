@@ -12,6 +12,8 @@ function chipValue(key: FilterKey, filters: CallLogFilters, tenantNames: Map<num
       return `“${filters.q}”`;
     case "disposition":
       return filters.disposition ? DISPOSITIONS[filters.disposition].label : "";
+    case "flagged":
+      return "Yes";
     case "date_from":
     case "date_to":
       return filters[key] ? formatCalendarDay(filters[key]) : "";

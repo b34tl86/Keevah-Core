@@ -40,6 +40,7 @@ read-only where useful).
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
+| Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
 | Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (members only, no typed addresses) and what to include (caller details, summary, transcript). The transcript only goes to members who may read transcripts. It is sent only when the email server uses encryption (TLS), one email per person, and is audited (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |

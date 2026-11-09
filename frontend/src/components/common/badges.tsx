@@ -39,6 +39,11 @@ export function TestBadge() {
   return <ToneBadge tone="neutral">Test</ToneBadge>;
 }
 
+/** The caller tried to get the receptionist's instructions out of it: amber, since an admin may want to look. */
+export function FlaggedBadge() {
+  return <ToneBadge tone="warning">Asked for instructions</ToneBadge>;
+}
+
 export function RoleBadge({ role }: { role: Role }) {
   // An account whose roles live on its memberships comes back as "member": an unknown role is shown, never a crash.
   const r = ROLES[role] ?? { label: role.charAt(0).toUpperCase() + role.slice(1).replaceAll("_", " "), tone: "neutral" as const };

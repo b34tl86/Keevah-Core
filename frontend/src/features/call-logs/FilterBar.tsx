@@ -4,7 +4,8 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentPro
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -131,6 +132,23 @@ export function FilterBar({
             {canFilterTenant && (
               <OrganisationSelect value={filters.tenant_id} onChange={(tenant_id) => onChange({ tenant_id })} />
             )}
+            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+              <Checkbox
+                id="call-filter-flagged"
+                className="mt-0.5"
+                checked={filters.flagged === true}
+                aria-describedby="call-filter-flagged-description"
+                onCheckedChange={(checked) => onChange({ flagged: checked === true ? true : undefined })}
+              />
+              <div className="grid gap-1">
+                <FieldLabel htmlFor="call-filter-flagged" className="cursor-pointer">
+                  Only calls where the caller asked for the receptionist's instructions
+                </FieldLabel>
+                <FieldDescription id="call-filter-flagged-description">
+                  Someone tried to get it to read out its prompt or settings, or to ignore its rules.
+                </FieldDescription>
+              </div>
+            </Field>
           </div>
         </form>
       </CardContent>
