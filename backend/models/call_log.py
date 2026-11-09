@@ -60,6 +60,10 @@ class CallLog(Base):
     end_reason: Mapped[str | None] = mapped_column(String(40))
     # Every department the call was offered to, in order: [{department, style, outcome, notes_due}].
     transfer_attempts: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
+    # The caller tried to get the receptionist's instructions or settings out of it, or to override its rules.
+    flagged: Mapped[bool] = mapped_column(default=False, server_default="0", index=True)
+    # What they said, as [{kind, text, timestamp_ms}]; encrypted like the transcript.
+    security_flags: Mapped[list[dict] | None] = mapped_column(EncryptedJSON)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     transcripts: Mapped[list[Transcript]] = relationship(

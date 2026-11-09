@@ -131,6 +131,26 @@ describe("CallLogsPage", () => {
     expect(within(second!).getByText("Completed")).toBeInTheDocument();
   });
 
+  it("marks and filters calls where the caller asked for the receptionist's instructions", async () => {
+    const requests = mockCallLogList([
+      makeCallLog(),
+      makeCallLog({ id: 102, caller_name: "Prober", flagged: true }),
+    ]);
+    const { user } = renderCallLogs();
+    const table = await screen.findByRole("table", { name: "2 calls" });
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first!).queryByText("Asked for instructions")).not.toBeInTheDocument();
+    expect(within(second!).getByText("Asked for instructions")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "More filters" }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Only calls where the caller asked for the receptionist's instructions" }),
+    );
+    await waitFor(() => expect(requests.at(-1)!.get("flagged")).toBe("true"));
+    const chips = screen.getByRole("list", { name: "Active filters" });
+    expect(chips).toHaveTextContent("Asked for instructions: Yes");
+  });
+
   it("writes the search to the URL once typing pauses", async () => {
     const requests = mockCallLogList();
     const { user, router } = renderCallLogs();

@@ -55,9 +55,10 @@ def call_log_filters(
     date_from: Annotated[date | None, Blankable] = None,
     date_to: Annotated[date | None, Blankable] = None,
     tenant_id: Annotated[int | None, Blankable] = None,
+    flagged: Annotated[bool | None, Blankable] = None,
 ) -> CallLogFilters:
     return CallLogFilters(q, caller_id, caller_name, caller_company, reference_number,
-                          disposition, date_from, date_to, tenant_id)
+                          disposition, date_from, date_to, tenant_id, flagged or None)
 
 
 @router.get("", response_model=CallLogPage)
@@ -81,7 +82,8 @@ def export_logs(
 ):
     logs = db.scalars(scoped_query(user, filters).order_by(CallLog.started_at.desc()).limit(EXPORT_ROW_LIMIT)).all()
     # Materialise (and decrypt) before the session closes; the response streams afterwards.
-    rows = [[*(csv_safe(getattr(log, col)) for col in CSV_COLUMNS), "yes" if log.is_test else ""] for log in logs]
+    rows = [[*(csv_safe(getattr(log, col)) for col in CSV_COLUMNS), "yes" if log.is_test else "",
+             "yes" if log.flagged else ""] for log in logs]
     # Exports take customer data out of the system, so record who exported what.
     used = {k: getattr(v, "value", v) for k, v in dataclasses.asdict(filters).items() if v is not None}
     audit_service.record(db, "call_logs.exported", actor=user, request=request, details={
@@ -89,7 +91,7 @@ def export_logs(
     db.commit()
     filename = f"call-logs-{utcnow():%Y%m%d-%H%M%S}.csv"
     return StreamingResponse(
-        csv_lines([*CSV_COLUMNS, "test_call"], rows), media_type="text/csv; charset=utf-8",
+        csv_lines([*CSV_COLUMNS, "test_call", "asked_for_instructions"], rows), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
