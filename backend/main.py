@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
 
 from backend import models  # noqa: F401  (registers tables)
 from backend.config import settings
@@ -13,7 +12,6 @@ from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.routers import backups as backups_router
 from backend.routers import (
     account,
-    agent_office,
     alerts,
     audit,
     auth,
@@ -121,12 +119,6 @@ def create_app() -> FastAPI:
     app.include_router(knowledge.router)
     app.include_router(usage.router)
     app.include_router(alerts.router)
-    app.include_router(agent_office.router)
-
-    @app.get("/agent-office", response_class=HTMLResponse, include_in_schema=False)
-    @app.get("/office", response_class=HTMLResponse, include_in_schema=False)
-    def serve_agent_office_page() -> HTMLResponse:
-        return agent_office.get_visualizer_ui()
 
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)
