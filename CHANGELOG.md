@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- System health → Updates: What's new keeps to a fixed height, so long release notes no longer stretch the page (#23). Notes that don't fit fade out, with a View release notes button (it says how many releases when there's more than one); short notes show in full.
+- The release notes open in a dialog: every release since the one installed, newest first, scrolling inside the dialog, with Update now and Schedule at the bottom. It fills the screen on a phone. See what's new on the dashboard opens the same dialog.
+- Closing the Update now and Schedule dialogs puts focus back on the button that opened them.
+
 ## [1.13.0] - 2026-11-10
 
 Back up now, your way: one organisation or everything, saved or downloaded, labelled and kept.
