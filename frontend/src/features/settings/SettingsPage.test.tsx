@@ -273,6 +273,7 @@ describe("SettingsPage: which organisation", () => {
       "/settings/knowledge",
       "/settings/hours",
       "/settings/call-timing",
+      "/settings/waiting-audio",
       "/settings/departments",
       "/settings/staff",
       "/settings/dial-out",
@@ -293,7 +294,8 @@ describe("SettingsPage: which organisation", () => {
       "AI notice": ["notice"],
       "Opening hours": ["hours"],
       "Call timing": ["call-handling"],
-      Departments: ["departments", "fallback"],
+      "Waiting audio": ["waiting-audio"],
+      Departments: ["departments", "fallback", "department-waiting"],
       "Staff directory": ["staff"],
       "Dialling out": ["dial-out"],
       "Email summaries": ["notifications"],
@@ -349,6 +351,7 @@ describe("SettingsPage: saving", () => {
       department_extensions: { billing: "1001", support: "1002" },
       department_options: {},
       staff_directory: [],
+      waiting_audio: { default: { source: "tone", track: null, file_id: null, messages: [], message_every: 45 }, departments: {} },
     });
     // Nor the wiring (super admins only), nor an unchanged notice wording.
     for (const key of [

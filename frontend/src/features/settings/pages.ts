@@ -26,6 +26,12 @@ export const FORM_PAGES: Record<FormPageId, FormPage> = {
     label: "AI notice",
     describe: (org) => `What callers to ${org} hear first: that they're talking to an AI and the call is transcribed.`,
   },
+  "waiting-audio": {
+    id: "waiting-audio",
+    path: "/settings/waiting-audio",
+    label: "Waiting audio",
+    describe: (org) => `What callers to ${org} hear while they wait for someone.`,
+  },
   hours: {
     id: "hours",
     path: "/settings/hours",
