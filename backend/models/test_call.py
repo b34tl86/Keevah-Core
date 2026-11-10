@@ -31,5 +31,9 @@ class TestCall(Base):
     # The telephony service's id for the call, once it has claimed the token; the call record has the same one.
     call_uuid: Mapped[str | None] = mapped_column(String(36), unique=True, index=True)
     call_log_id: Mapped[int | None] = mapped_column(ForeignKey("call_logs.id", ondelete="SET NULL"))
+    # None: the receptionist answers (Setup's test call). "waiting_audio": the waiting audio plays instead (for
+    # `department`, or the organisation's when None), then the call hangs up; it makes no call record.
+    purpose: Mapped[str | None] = mapped_column(String(16), default=None)
+    department: Mapped[str | None] = mapped_column(String(50), default=None)
     created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)

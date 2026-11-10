@@ -62,6 +62,8 @@ class TelephonyConfig(BaseModel):
     # None when the organisation has turned the notice off (Tenant.ai_notice_enabled).
     ai_notice_text: Annotated[str, StringConstraints(min_length=1)] | None = None
     ai_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    # What callers hear while they wait, resolved for calls (backend/services/waiting_audio.py telephony_config).
+    waiting_audio: dict | None = None
 
 
 class LiveCallUpdate(BaseModel):
@@ -100,6 +102,17 @@ class TestCallClaimOut(BaseModel):
 
     ok: bool
     reason: str | None = None
+    # A waiting audio test: {"department": name or None, "seconds": how long it plays}; None for Setup's test.
+    waiting_test: dict | None = None
+
+
+class TestCallFinished(BaseModel):
+    """A waiting audio test call has ended (it makes no call record)."""
+    __test__ = False
+    model_config = STRICT_INPUT
+
+    tenant_id: int
+    call_uuid: Annotated[str, StringConstraints(min_length=36, max_length=36)]
 
 
 class DialOutRequest(BaseModel):

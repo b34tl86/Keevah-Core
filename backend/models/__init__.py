@@ -16,6 +16,8 @@ from backend.models.test_call import TestCall
 from backend.models.two_step import LoginChallenge, RecoveryCode, UserFactor
 from backend.models.user import User, UserRole
 from backend.models.verification_code import VerificationCode
+from backend.models.waiting_audio import WaitingAudioFile
 
 __all__ = ["AuditEvent", "BackupRecord", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
-           "Tenant", "TestCall", "Transcript", "User", "UserFactor", "UserRole", "UserSession", "VerificationCode"]
+           "Tenant", "TestCall", "Transcript", "User", "UserFactor", "UserRole", "UserSession", "VerificationCode",
+           "WaitingAudioFile"]

@@ -69,7 +69,8 @@ def list_test_calls(
     db: Session = Depends(get_db), scope: OrgScope = Depends(SETUP),
 ):
     tenant = scope.tenant
-    return db.scalars(select(TestCall).where(TestCall.tenant_id == tenant.id)
+    # Setup's tests only: a waiting audio test is shown on its own page.
+    return db.scalars(select(TestCall).where(TestCall.tenant_id == tenant.id, TestCall.purpose.is_(None))
                       .order_by(TestCall.created_at.desc(), TestCall.id.desc()).limit(limit)).all()
 
 

@@ -33,6 +33,7 @@ from backend.routers import (
     usage,
     users,
     voices,
+    waiting_audio,
 )
 from backend.services import ai_notice, asterisk_config, call_tally, identity, membership_backfill
 from backend.services import roles as role_service
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     app.include_router(invites.router)
     app.include_router(tenants.router)
     app.include_router(test_calls.router)
+    app.include_router(waiting_audio.router)
     app.include_router(users.router)
     app.include_router(members.router)
     app.include_router(roles.router)

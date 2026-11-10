@@ -276,6 +276,18 @@ def active_notices(db: Session) -> list[tuple[Tenant, Notice]]:
     return [(tenant, for_tenant(tenant, model)) for tenant in tenants]
 
 
+def wanted(db: Session) -> list[Notice]:
+    """Every recording calls can play now: each active organisation's notice (when it's on) and its typed waiting
+    messages (backend/services/waiting_audio.py), which are recorded, and kept, the same way. One read of the
+    organisations."""
+    from backend.services import waiting_audio
+
+    model = ai_models.get_models(db).live_model
+    tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name, Tenant.id)).all()
+    notices = [for_tenant(tenant, model) for tenant in tenants if tenant.ai_notice_enabled]
+    return notices + [notice for tenant in tenants for notice in waiting_audio.spoken(tenant, model)]
+
+
 def _tidy(keep: set[str], now: float) -> None:
     """Remove recordings no organisation uses (earlier wordings) after a day, and files a crash left
     half-written after an hour. Anything else in the folder is left alone."""
@@ -300,7 +312,7 @@ def _tidy(keep: set[str], now: float) -> None:
 async def record_all(session_factory: Callable[[], Session]) -> None:
     def current() -> list[Notice]:
         with session_factory() as db:
-            return [notice for _, notice in active_notices(db)]
+            return wanted(db)
 
     await ensure_all(await asyncio.to_thread(current))
     # What is in use is read again just before tidying: a wording put back while the recordings were being made

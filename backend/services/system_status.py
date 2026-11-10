@@ -213,6 +213,14 @@ def check_ai_notice(db: Session) -> Check:
                                          "again every hour.")
 
 
+def check_waiting_audio(db: Session) -> Check:
+    """Each organisation's waiting audio can play (backend/services/waiting_audio.py); calls fall back to the hold
+    tone when it can't."""
+    from backend.services import waiting_audio
+
+    return waiting_audio.check(db)
+
+
 def check_asterisk_config(db: Session) -> Check:
     """The folder Keevah writes each organisation's Asterisk trunk and route into (services/asterisk_config.py)."""
     name, label = "asterisk_config", "Asterisk wiring"
@@ -233,7 +241,7 @@ def check_live_calls() -> Check:
 async def local_checks(db: Session) -> list[Check]:
     return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
             check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db),
-            check_asterisk_config(db)]
+            check_waiting_audio(db), check_asterisk_config(db)]
 
 
 async def check_gemini(chosen: "AiModels", api_key: str | None = None) -> list[Check]:

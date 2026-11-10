@@ -163,6 +163,11 @@ def run_migrations(eng: Engine) -> None:
         # comes from create_all; services/roles.py seeds the built-ins and fills role_id in at start-up.
         _ensure_column(conn, "memberships", "role_id", "INTEGER REFERENCES roles(id)")
         _ensure_column(conn, "memberships", "extension", "VARCHAR(15)")
+        # Waiting audio (issue #27): each organisation's choice, and what a test call plays (its uploads are a new
+        # table, from create_all).
+        _ensure_column(conn, "tenants", "waiting_audio", "JSON")
+        _ensure_column(conn, "test_calls", "purpose", "VARCHAR(16)")
+        _ensure_column(conn, "test_calls", "department", "VARCHAR(50)")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
