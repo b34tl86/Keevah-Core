@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Settings → Backups: a folder Keevah isn't allowed into, such as one inside a home folder, no longer says it "doesn't exist". The message says why and gives the commands to make a folder Keevah can use. A folder Keevah can't write to, or a file instead of a folder, gets its own message too.
+
 ### Removed
 - The Agent Office developer pages (`/office`, `/agent-office` and `/api/agent-office/*`), a visualiser of local AI coding sessions that was never part of the product and was off in production.
 
