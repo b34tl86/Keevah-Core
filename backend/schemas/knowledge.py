@@ -79,10 +79,19 @@ class NoteOut(BaseModel):
 class PageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    id: int
     locator: str
     title: str | None
     status: str
     reason: str | None
+    warning: str | None = None
+    has_text: bool = False  # View text has something to show
+
+
+class PageTextOut(BaseModel):
+    locator: str
+    title: str | None
+    text: str | None  # None for a page read before View text existed: reading the link again fills it
 
 
 class QuestionOut(BaseModel):
@@ -113,6 +122,7 @@ class AskSourceOut(BaseModel):
     title: str
     locator: str
     kind: str
+    text: str  # the passage the answer was given from
 
 
 class AskOut(BaseModel):

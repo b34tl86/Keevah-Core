@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, type Query } from "@/lib/api";
-import type { AskAnswer, Knowledge, KnowledgeNote, KnowledgePage, KnowledgeSource } from "@/types/api";
+import type { AskAnswer, Knowledge, KnowledgeNote, KnowledgePage, KnowledgePageText, KnowledgeSource } from "@/types/api";
 
 /**
  * Whose knowledge: an admin's own organisation ({}), or the one a super admin chose ({ tenant_id }). The API
@@ -19,6 +19,8 @@ export const knowledgeKeys = {
   all: ["knowledge"] as const,
   overview: (scope: KnowledgeScope) => ["knowledge", "overview", scope.tenant_id ?? "own"] as const,
   pages: (scope: KnowledgeScope, sourceId: number) => [...pagesPrefix(scope), sourceId] as const,
+  pageText: (scope: KnowledgeScope, sourceId: number, pageId: number) =>
+    [...pagesPrefix(scope), sourceId, "text", pageId] as const,
   pagesPrefix,
 };
 
@@ -45,6 +47,15 @@ export const sourcePagesQuery = (scope: KnowledgeScope, sourceId: number) =>
   queryOptions({
     queryKey: knowledgeKeys.pages(scope, sourceId),
     queryFn: ({ signal }) => api.get<KnowledgePage[]>(`/api/knowledge/sources/${sourceId}/pages`, q(scope), signal),
+    staleTime: 0,
+  });
+
+/** View text: what was read from one page of a link or document. */
+export const pageTextQuery = (scope: KnowledgeScope, sourceId: number, pageId: number) =>
+  queryOptions({
+    queryKey: knowledgeKeys.pageText(scope, sourceId, pageId),
+    queryFn: ({ signal }) =>
+      api.get<KnowledgePageText>(`/api/knowledge/sources/${sourceId}/pages/${pageId}/text`, q(scope), signal),
     staleTime: 0,
   });
 
