@@ -8,6 +8,7 @@ import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, humanize, pluralize } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
+import { staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
 import { count } from "./figures";
 import { LiveCallDialog } from "./LiveCallDialog";
@@ -170,6 +171,11 @@ function caller(call: LiveCall) {
 function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisation?: string; onOpen: () => void }) {
   const status = liveStatus(call.status);
   const { name, sub } = caller(call);
+  // A colleague calling from their extension: who it was recognised as, so a missed greeting can be seen at once.
+  const colleague =
+    call.staff_match === "recognised" || call.staff_match === "ambiguous"
+      ? staffMatchLabel(call.staff_match, call.staff_match_names)
+      : null;
   return (
     <button
       type="button"
@@ -185,6 +191,7 @@ function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisat
             {status.label}
           </ToneBadge>
           {call.intent && <span className="text-xs text-muted-foreground">{callReasonLabel(call.intent)}</span>}
+          {colleague && <span className="text-xs text-muted-foreground">{colleague}</span>}
           {call.department && (
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <ArrowRightIcon className="size-3" aria-hidden="true" />

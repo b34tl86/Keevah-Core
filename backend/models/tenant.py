@@ -58,6 +58,12 @@ class Tenant(Base):
     # The people callers can ask for by name: [{"name", "extension", "department": key or None}]. Two may share an
     # extension; a department that no longer exists is cleared when departments are saved.
     staff_directory: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
+    # Staff recognition (issue #28): how the PBX shows a staff extension in the caller ID (telephony/staff_calls.py).
+    # A longer number matches by its last staff_extension_length digits (none: exact only); digits in
+    # staff_strip_prefixes may come before an extension; staff_match_caller_name lets the caller ID name name them.
+    staff_extension_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    staff_strip_prefixes: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    staff_match_caller_name: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Staff calling from their extension may ask Keevah to dial a UAE number, after their PIN (models/staff_pin.py).
     # Off until the organisation turns it on: the calls are on its phone bill.
     dial_out_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

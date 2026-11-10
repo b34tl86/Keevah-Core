@@ -25,6 +25,26 @@ GREETING_PROMPT = "[A caller has just been connected. Greet them now.]"
 # When the AI notice's recording is missing, the AI says it: its first turn asks for exactly that.
 NOTICE_GREETING_PROMPT = ("[A caller has just been connected. Say the notice now, word for word, then ask how "
                           "you can help.]")
+
+
+def opening_turn(caller_staff: list[dict] | None = None, *, says_notice: bool = False) -> str:
+    """The user turn that starts the conversation. For a call from a staff extension it is the colleague greeting
+    itself, not only a rule in the instructions, so the AI opens with "Hi <first name>" every time, straight after
+    the notice when it has to say that first (issue #28). Names come from the staff list, which allows plain names
+    only."""
+    if not caller_staff:
+        return NOTICE_GREETING_PROMPT if says_notice else GREETING_PROMPT
+    if len(caller_staff) == 1:
+        first = caller_staff[0]["name"].split()[0]
+        greet = f'greet them as a colleague, by first name: start with "Hi {first}", then ask how you can help'
+    else:
+        names = sorted(p["name"] for p in caller_staff)
+        greet = ("greet them warmly as a colleague and ask which of them it is: "
+                 f"{', '.join(names[:-1])} or {names[-1]}")
+    then = "Say the notice now, word for word, then" if says_notice else "Instead of the usual opening,"
+    return f"[A colleague on the staff list has just called from their extension. {then} {greet}.]"
+
+
 FIRST_TURN_TIMEOUT = 30.0  # the longest the caller is held back while the AI says the notice
 ANNOUNCER_INSTRUCTION = (
     "You are a text-to-speech announcer for an internal phone system. Read the user's text aloud "
@@ -211,7 +231,9 @@ def _colleague_lines(tenant_name: str, caller_number: str | None, caller_staff: 
     dialling out. The caller ID only decides the greeting; dialling out also needs the PIN the tool asks for."""
     if not caller_staff:
         return ""
-    extension = "".join(ch for ch in caller_number or "" if ch.isdigit())
+    # Their extension as listed: the caller ID may have come with a prefix or as a full number (staff_calls.match).
+    listed = {"".join(ch for ch in p.get("extension") or "" if ch.isdigit()) for p in caller_staff}
+    extension = listed.pop() if len(listed) == 1 else "".join(ch for ch in caller_number or "" if ch.isdigit())
     named = [f"{p['name']} ({p['department'].replace('_', ' ')})" if p.get("department") else p["name"]
              for p in caller_staff]
     if len(caller_staff) == 1:

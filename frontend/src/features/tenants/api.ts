@@ -6,6 +6,8 @@ import type {
   HistoryCleared,
   PbxTestDraft,
   PbxTestResult,
+  RecognitionTest,
+  RecognitionTestResult,
   SmtpTestResult,
   Tenant,
   TenantCreate,
@@ -60,6 +62,9 @@ export const tenantApi = {
    * address. 422 on "pin" (too short, too easy) or "name" (not on the saved staff list).
    */
   setStaffPin: (id: number, name: string, pin: string) => api.put<void>(`/api/tenants/${id}/staff-pins`, { name, pin }),
+  /** Who a call from this caller ID would be greeted as, by the telephony service's own match. */
+  testRecognition: (id: number, body: RecognitionTest) =>
+    api.post<RecognitionTestResult>(`/api/tenants/${id}/staff-recognition/test`, body),
   /** Removes their PIN, so they can't dial out. 204 even when there was none. */
   removeStaffPin: (id: number, name: string) => api.delete(`/api/tenants/${id}/staff-pins/${encodeURIComponent(name)}`),
   /** Erases its calls, questions, usage figures and test calls for good; settings, users and knowledge stay. */

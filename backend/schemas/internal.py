@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from backend.schemas.call_log import StaffMatch, StaffMatchRule
 from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
 
 LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "ending", "ended"]
@@ -40,6 +41,10 @@ class TelephonyConfig(BaseModel):
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentTransfer] = {}
     staff_directory: list[StaffPerson] = []
+    # How the PBX shows a staff extension in the caller ID (telephony/staff_calls.py Rules).
+    staff_extension_length: int | None = None
+    staff_strip_prefixes: list[str] = []
+    staff_match_caller_name: bool = False
     # Staff dialling out: the switch, the PBX's outside-line prefix, and the contacts they may ask for by name
     # (sent only when dialling out is on).
     dial_out_enabled: bool = False
@@ -70,6 +75,11 @@ class LiveCallUpdate(BaseModel):
     call_uuid: Annotated[str, StringConstraints(min_length=36, max_length=36)]
     tenant_id: int
     caller_id: Annotated[str, StringConstraints(max_length=64)] | None = None
+    # Who the caller ID belongs to on the staff list (issue #28), for the live call card.
+    caller_id_name: Annotated[str, StringConstraints(max_length=80)] | None = None
+    staff_match: StaffMatch | None = None
+    staff_match_names: Annotated[list[Annotated[str, StringConstraints(max_length=50)]], Field(max_length=10)] | None = None
+    staff_match_rule: StaffMatchRule | None = None
     caller_name: ShortText | None = None
     caller_company: ShortText | None = None
     intent: Annotated[str, StringConstraints(max_length=50)] | None = None

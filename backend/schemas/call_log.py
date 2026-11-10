@@ -8,6 +8,8 @@ from backend.models import Disposition, Speaker
 from backend.schemas.common import STRICT_INPUT, Extension, JsonDatetime, ShortText
 
 CallerId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+StaffMatch = Literal["recognised", "ambiguous", "not_recognised", "unavailable"]  # telephony/staff_calls.py
+StaffMatchRule = Literal["extension", "prefix", "last_digits", "name"]
 LongText = Annotated[str, StringConstraints(max_length=20000)]
 
 
@@ -77,6 +79,11 @@ class CallLogIngest(BaseModel):
     callback_number: Annotated[str, StringConstraints(max_length=64)] | None = None
     voicemail_message: LongText | None = None
     end_reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    # Who the caller ID belonged to on the staff list (issue #28); left out by a telephony service older than it.
+    caller_id_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+    staff_match: StaffMatch | None = None
+    staff_match_names: Annotated[list[Annotated[str, StringConstraints(max_length=50)]], Field(max_length=10)] | None = None
+    staff_match_rule: StaffMatchRule | None = None
     transcripts: Annotated[list[TranscriptEntry], Field(max_length=5000)] = Field(default_factory=list)
     unanswered_questions: Annotated[list[ShortText], Field(max_length=20)] = Field(default_factory=list)
     transfer_attempts: Annotated[list[TransferAttempt], Field(max_length=10)] = Field(default_factory=list)
@@ -144,6 +151,10 @@ class CallLogDetail(CallLogOut):
     callback_number: str | None
     voicemail_message: str | None
     end_reason: str | None
+    caller_id_name: str | None = None
+    staff_match: str | None = None
+    staff_match_names: list[str] | None = None
+    staff_match_rule: str | None = None
     security_flags: list[SecurityFlag] | None = None
     transcripts: list[TranscriptOut]
     receptionist_name: str | None = None  # the organisation's current receptionist name, not as of the call

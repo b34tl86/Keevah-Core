@@ -497,6 +497,31 @@ describe("DashboardPage: one organisation", () => {
     expect(within(dialog).getByText("Caller number").nextElementSibling).toHaveTextContent(/^\+971 50 555 0101$/);
   });
 
+  it("live calls show the caller ID received and who it was recognised as", async () => {
+    stream([
+      { call_uuid: "u1", tenant_id: 7, caller_id: "sip:1023@pbx", caller_id_name: "John Smith", status: "in_progress",
+        staff_match: "recognised", staff_match_names: ["John Smith"], staff_match_rule: "extension" },
+      { call_uuid: "u2", tenant_id: 7, caller_id: "+971505550101", status: "in_progress", staff_match: "not_recognised" },
+    ]);
+    withApi({ items: [] });
+    const { user } = renderRoutes(routes, { path: "/" });
+    const live = screen.getByRole("region", { name: /Live calls/ });
+    const colleague = await within(live).findByText("Recognised as John Smith");
+    // An outside caller's card says nothing about staff; its details do.
+    expect(within(live).queryByText("Not recognised")).not.toBeInTheDocument();
+
+    await user.click(colleague);
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Caller ID received").nextElementSibling).toHaveTextContent(/^sip:1023@pbx \(John Smith\)$/);
+    expect(within(dialog).getByText("Staff").nextElementSibling).toHaveTextContent(/^Recognised as John Smith$/);
+    await user.keyboard("{Escape}");
+
+    await user.click(await within(live).findByText("+971 50 555 0101"));
+    dialog = await screen.findByRole("dialog", { name: "+971 50 555 0101" });
+    expect(within(dialog).getByText("Caller ID received").nextElementSibling).toHaveTextContent(/^\+971505550101$/);
+    expect(within(dialog).getByText("Staff").nextElementSibling).toHaveTextContent(/^Not recognised$/);
+  });
+
   it("recent calls give the reason in the dashboard's words and the number grouped", async () => {
     withApi({
       items: [

@@ -349,6 +349,9 @@ describe("SettingsPage: saving", () => {
       department_extensions: { billing: "1001", support: "1002" },
       department_options: {},
       staff_directory: [],
+      staff_extension_length: null,
+      staff_strip_prefixes: [],
+      staff_match_caller_name: false,
     });
     // Nor the wiring (super admins only), nor an unchanged notice wording.
     for (const key of [
@@ -988,16 +991,122 @@ describe("SettingsPage: staff", () => {
       .find((el) => (el as HTMLInputElement).value === name)!;
   };
 
-  it("has the Staff directory page to itself, its description first", async () => {
+  it("has the Staff directory and Staff recognition cards on its page", async () => {
     mockTenantApi();
     renderSettings({ page: "staff" });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Staff directory" })).toBeInTheDocument();
     const staff = await staffSection();
-    // One card on the page: the page's title names it, so the card has no heading of its own.
-    expect(within(staff).queryByRole("heading")).not.toBeInTheDocument();
-    expect(staff.querySelector("p")).toHaveTextContent(/\S/);
+    // Two cards on the page, so each has its own heading.
+    expect(within(staff).getByRole("heading", { name: "Staff directory" })).toBeInTheDocument();
+    const recognition = screen.getByRole("region", { name: "Staff recognition" });
+    expect(within(recognition).getByRole("heading", { name: "Staff recognition" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Departments" })).not.toBeInTheDocument();
+  });
+
+  it("warns about extensions that are missing, the wrong length or shared", async () => {
+    const SHARED = { name: "Sara Khan", extension: "1023", department: null };
+    const SHORT = { name: "Ali Noor", extension: "102", department: null };
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM, SHARED, SHORT], staff_extension_length: 4 }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const warnings = await within(staff).findByText("Check these extensions");
+    const box = warnings.closest("div")!;
+    expect(box).toHaveTextContent("John Smith and Sara Khan share extension 1023, so the receptionist asks which of them is calling.");
+    expect(box).toHaveTextContent("Ali Noor's extension 102 isn't 4 digits, the extension length under Staff recognition.");
+    expect(box).not.toHaveTextContent("Sam Lee");
+
+    // Emptying an extension says so too (and the form won't save it).
+    const extensions = within(staff).getAllByRole("textbox", { name: "Extension" });
+    await user.clear(extensions[1]!);
+    expect(box).toHaveTextContent("Sam Lee has no extension, so they can't be recognised when they call in.");
+  });
+
+  it("shows no warnings for a list that's fine", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, SAM] }) });
+    renderSettings({ page: "staff" });
+
+    await staffSection();
+    expect(screen.queryByText("Check these extensions")).not.toBeInTheDocument();
+  });
+
+  it("saves the recognition settings, prefixes as digits", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const recognition = await screen.findByRole("region", { name: "Staff recognition" });
+    await user.type(within(recognition).getByRole("textbox", { name: /Extension length/ }), "4");
+    await user.type(within(recognition).getByRole("textbox", { name: /Prefixes to take off/ }), "9, +971 4-234, 9");
+    await user.click(within(recognition).getByRole("checkbox", { name: "Recognise staff by the caller ID name" }));
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({
+      staff_extension_length: 4,
+      staff_strip_prefixes: ["9", "9714234"],
+      staff_match_caller_name: true,
+    });
+  });
+
+  it("refuses a bad extension length or prefix before saving", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ page: "staff" });
+
+    const recognition = await screen.findByRole("region", { name: "Staff recognition" });
+    await user.type(within(recognition).getByRole("textbox", { name: /Extension length/ }), "1");
+    await user.type(within(recognition).getByRole("textbox", { name: /Prefixes to take off/ }), "9a");
+    await user.click(saveButton());
+    expect(await within(recognition).findByText("Enter a whole number from 2 to 10, or leave it empty.")).toBeInTheDocument();
+    expect(within(recognition).getByText("Use digits only, up to 15 in each, with a comma between them.")).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+  });
+
+  it("tests a caller ID against the list as it is on the form", async () => {
+    const tests: unknown[] = [];
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    server.use(
+      http.post("/api/tenants/:id/staff-recognition/test", async ({ request }) => {
+        tests.push(await request.json());
+        return HttpResponse.json({ status: "recognised", names: ["John Smith"], rule: "prefix", digits: "91023" });
+      }),
+    );
+    const { user } = renderSettings({ page: "staff" });
+
+    const recognition = await screen.findByRole("region", { name: "Staff recognition" });
+    await user.type(within(recognition).getByRole("textbox", { name: /Prefixes to take off/ }), "9");
+    const callerId = within(recognition).getByRole("textbox", { name: "Caller ID" });
+    await user.type(callerId, "sip:91023@pbx{Enter}");
+    expect(await within(recognition).findByRole("status")).toHaveTextContent(
+      "Recognised as John Smith (their extension, after a prefix). Read as 91023.",
+    );
+    expect(tests).toEqual([
+      {
+        caller_id: "sip:91023@pbx",
+        caller_name: null,
+        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing" }],
+        staff_extension_length: null,
+        staff_strip_prefixes: ["9"],
+        staff_match_caller_name: false,
+      },
+    ]);
+  });
+
+  it("says when a caller ID isn't recognised, or is shared", async () => {
+    mockTenantApi();
+    let answer = { status: "not_recognised", names: [] as string[], rule: null as string | null, digits: "0501234567" };
+    server.use(http.post("/api/tenants/:id/staff-recognition/test", () => HttpResponse.json(answer)));
+    const { user } = renderSettings({ page: "staff" });
+
+    const recognition = await screen.findByRole("region", { name: "Staff recognition" });
+    await user.type(within(recognition).getByRole("textbox", { name: "Caller ID" }), "050 123 4567");
+    await user.click(within(recognition).getByRole("button", { name: "Test" }));
+    expect(await within(recognition).findByText(/^Not recognised: the receptionist answers as for an outside caller\./)).toBeInTheDocument();
+
+    answer = { status: "ambiguous", names: ["John Smith", "Sam Lee"], rule: "extension", digits: "1023" };
+    await user.click(within(recognition).getByRole("button", { name: "Test" }));
+    expect(
+      await within(recognition).findByText("Shared by John Smith and Sam Lee: the receptionist asks which of them is calling."),
+    ).toBeInTheDocument();
   });
 
   it("adds a person and saves them, tidying the name", async () => {
@@ -2209,6 +2318,9 @@ describe("SettingsPage: what each person can change", () => {
       "department_options",
       "opening_hours",
       "staff_directory",
+      "staff_extension_length",
+      "staff_match_caller_name",
+      "staff_strip_prefixes",
     ]);
   });
 

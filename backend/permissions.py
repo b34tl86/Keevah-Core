@@ -176,6 +176,8 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "opening_hours": Cap.SETTINGS_HOURS,
     "ai_fallback_extension": Cap.SETTINGS_DEPARTMENTS, "department_extensions": Cap.SETTINGS_DEPARTMENTS,
     "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": Cap.SETTINGS_DEPARTMENTS,
+    "staff_extension_length": Cap.SETTINGS_DEPARTMENTS, "staff_strip_prefixes": Cap.SETTINGS_DEPARTMENTS,
+    "staff_match_caller_name": Cap.SETTINGS_DEPARTMENTS,
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
 }
