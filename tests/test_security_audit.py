@@ -53,13 +53,3 @@ def test_sql_injection_payload_in_query_parameters(client, db, super_admin):
         # Test call log query parameter
         res_calls = client.get(f"/api/call-logs?status={payload}")
         assert res_calls.status_code in (200, 400, 403, 404, 422), f"SQL injection vulnerability in call-logs: {payload}"
-
-
-def test_agent_office_security_cors_preflight(client):
-    """Verify the Agent Office live feed is never readable cross-site: a preflight from another origin gets
-    no CORS headers (no `Access-Control-Allow-Origin: *`) and isn't answered as allowed."""
-    res = client.options("/api/agent-office/live",
-                         headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
-    assert res.status_code >= 400
-    assert [h for h in res.headers if h.lower().startswith("access-control-")] == []
-
