@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from backend.services import identity, licence
 from backend.services.backup import BackupError, archive, options
+from backend.services.backup.targets import archive_org
 
 log = logging.getLogger(__name__)
 
@@ -171,6 +172,8 @@ def verify(db: Session, *, upload_id: str | None, backup_name: str | None, key_t
     prepare it for this server (see scripts/restore_backup.prepare) and keep it in staged/. Returns what's in it."""
     from scripts import restore_backup as tool
 
+    if backup_name and archive_org(backup_name):
+        raise RestoreRefused(archive.ORG_RESTORE_REFUSED)  # an uploaded one is refused once its manifest is read
     try:
         identities = tool.identities_from_text(key_text)
     except tool.RestoreError as exc:

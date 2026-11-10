@@ -75,7 +75,8 @@ FUTURE = datetime(2030, 1, 1)
 CALL_CONTENT = ("John Smith", "Asked about an invoice.", "my boiler is leaking", "ring me back about the boiler",
                 "Is there parking")
 # Tables that keep rows about a removed organisation on purpose: the audit trail must outlive what it describes.
-KEPT_ON_PURPOSE = {"audit_events"}
+# A backup's record describes a file in the backup location: it goes with that file.
+KEPT_ON_PURPOSE = {"audit_events", "backup_records"}
 
 
 def _tenant_tables():

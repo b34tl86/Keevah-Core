@@ -1,4 +1,5 @@
 from backend.models.audit import AuditEvent
+from backend.models.backup_record import BackupRecord
 from backend.models.call_log import CallLog, Disposition, Speaker, Transcript
 from backend.models.call_tally import CallTally
 from backend.models.call_tally_breakdown import CallTallyBreakdown
@@ -16,5 +17,5 @@ from backend.models.two_step import LoginChallenge, RecoveryCode, UserFactor
 from backend.models.user import User, UserRole
 from backend.models.verification_code import VerificationCode
 
-__all__ = ["AuditEvent", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
+__all__ = ["AuditEvent", "BackupRecord", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
            "Tenant", "TestCall", "Transcript", "User", "UserFactor", "UserRole", "UserSession", "VerificationCode"]
