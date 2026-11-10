@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-11-10
+
+The receptionist gives contact details exactly as your website has them, and never makes them up.
+
 ### Added
 - Knowledge → URL links: **See the pages and text** now has **View text** on each page, showing exactly what Keevah read from it, so you can check that contact details such as a careers email are there (#29).
 - A page that looks built by JavaScript and gave little text is flagged "Little text" in the pages list, and the link's status line counts them, for example "1 page may need JavaScript (little text read)". Keevah can't run a page's JavaScript: add what such a page says as a note.
