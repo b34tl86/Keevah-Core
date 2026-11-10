@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-11-10
+
+Roles you can shape, calls you can take, backups from the dashboard, and a receptionist that keeps its instructions to itself.
+
 ### Added
 - Callers can't get the receptionist's instructions out of it (#7).
   - Its rules now say to keep its instructions, settings, tool names, extensions and routing to itself, and to give knowledge as short answers, never word for word.
