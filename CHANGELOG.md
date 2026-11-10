@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-11-10
+
+Back up now, your way: one organisation or everything, saved or downloaded, labelled and kept.
+
 ### Added
 - Back up now lets you choose how the backup is made (#25), on System health → Backups and now on Settings → Backups too.
   - What to include: everything, or one organisation. A backup of one organisation holds its data, its knowledge files and its unsaved call records, without the server's settings or keys and without anyone's password. It can't be restored on its own yet: a restore says so and changes nothing.
