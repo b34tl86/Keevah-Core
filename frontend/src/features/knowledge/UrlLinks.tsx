@@ -15,7 +15,8 @@ import { StateLine } from "./StateLine";
 
 /**
  * Web addresses read with the pages beneath them. Each has its own Update (read it again now) and Remove, and
- * "See the pages" lists what was read and why anything wasn't. Several per organisation, up to 10.
+ * "See the pages and text" lists what was read, the text read from each page, and why anything wasn't. Several per
+ * organisation, up to 10.
  */
 export function UrlLinks({
   scope,
@@ -174,13 +175,13 @@ export function UrlLinks({
                           <button
                             type="button"
                             className="font-medium text-foreground underline underline-offset-2 hover:no-underline"
-                            aria-label={`See the pages from ${link.title}`}
+                            aria-label={`See the pages and text from ${link.title}`}
                             onClick={(e) => {
                               pagesTrigger.current = e.currentTarget;
                               setPages({ open: true, link });
                             }}
                           >
-                            See the pages
+                            See the pages and text
                           </button>
                         </>
                       )}

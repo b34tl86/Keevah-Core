@@ -579,6 +579,7 @@ def world(db, harbourline, bluebay) -> World:
     from backend.models import (
         Contact,
         Disposition,
+        KnowledgePage,
         KnowledgeQuestion,
         KnowledgeSource,
         MemberRole,
@@ -628,6 +629,10 @@ def world(db, harbourline, bluebay) -> World:
                             created_at=long_ago, updated_at=long_ago)
     db.add_all([link, note, question, test, contact, jingle, waiting_test])
     db.commit()
+    page = KnowledgePage(source_id=link.id, tenant_id=a.id, locator="https://harbourline.test/faq", title="FAQ",
+                         status="read", text="Parking is free after 6 pm.")
+    db.add(page)
+    db.commit()
     from backend.services import waiting_audio
 
     waiting_audio.folder(a.id).mkdir(parents=True, exist_ok=True)
@@ -649,7 +654,7 @@ def world(db, harbourline, bluebay) -> World:
     db.commit()
     ids = {
         "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
-        "source_id": link.id, "note_id": note.id, "question_id": question.id, "test_id": test.id,
+        "source_id": link.id, "note_id": note.id, "page_id": page.id, "question_id": question.id, "test_id": test.id,
         "user_id": member.id, "voice_name": "Aoede", "target": "asterisk", "contact_id": contact.id, "name": "Nobody",
         "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99",  # a call in progress, put in the live registry by tests
         "role_id": desk.id,  # Harbourline's own role, which nobody has
