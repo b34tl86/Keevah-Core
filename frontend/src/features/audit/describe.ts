@@ -124,6 +124,9 @@ const FIELD_LABELS: Record<string, string> = {
   department_extensions: "Departments",
   department_options: "Transfer and notes per department",
   staff_directory: "Staff",
+  staff_extension_length: "Staff extension length",
+  staff_strip_prefixes: "Staff caller ID prefixes",
+  staff_match_caller_name: "Recognise staff by caller ID name",
   smtp_host: "SMTP host",
   smtp_port: "SMTP port",
   smtp_username: "SMTP username",
@@ -178,7 +181,11 @@ export function eventLabel(action: string): string {
 
 function showField(field: string, value: unknown): string {
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
-  if ((field === "dial_out_enabled" || field === "allow_live_transfer") && typeof value === "boolean") return value ? "on" : "off";
+  if ((field === "dial_out_enabled" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
+    return value ? "on" : "off";
+  }
+  if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";
+  if (field === "staff_extension_length" && value === null) return "none";
   if (field === "outside_line_prefix" && value === "") return "none";
   return show(value);
 }

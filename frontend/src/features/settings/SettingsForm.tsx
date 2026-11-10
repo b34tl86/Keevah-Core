@@ -23,6 +23,7 @@ import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
+import { StaffRecognitionSection } from "./StaffRecognitionSection";
 import { StaffSection } from "./StaffSection";
 import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
 import { SoleSection } from "./sole-section";
@@ -204,6 +205,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <FallbackSection form={form} />;
       case "staff":
         return <StaffSection form={form} tenant={tenant} />;
+      case "staff-recognition":
+        return <StaffRecognitionSection form={form} tenantId={tenant.id} />;
       case "hours":
         return <HoursSection form={form} canChangeZone={canEditField(me, "time_zone")} />;
       case "retention":

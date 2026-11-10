@@ -24,6 +24,7 @@ import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { ShareCallDialog } from "./ShareCallDialog";
+import { callerIdReceived, staffMatchDetail } from "./staff-match";
 import { transferLine } from "./transfers";
 
 const isCallId = (value: string) => /^\d{1,12}$/.test(value);
@@ -196,6 +197,13 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       mono: Boolean(call.callback_number),
     },
     ...(call.end_reason ? [{ label: "How it ended", value: describeEndReason(call.end_reason) }] : []),
+    // What the phone system sent and who it matched on the staff list (issue #28); not on calls from before.
+    ...(call.staff_match
+      ? [
+          { label: "Caller ID received", value: callerIdReceived(call.caller_id, call.caller_id_name) ?? "—", mono: true },
+          { label: "Staff", value: staffMatchDetail(call.staff_match, call.staff_match_names, call.staff_match_rule) },
+        ]
+      : []),
     // What the caller said when they tried to get the instructions out of the receptionist (issue #7).
     ...(call.security_flags?.length
       ? [{ label: "Asked for instructions", value: <AskedForInstructions flags={call.security_flags} />, wide: true }]

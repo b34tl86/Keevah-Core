@@ -1,4 +1,4 @@
-import { PlusIcon, Trash2Icon } from "lucide-react";
+import { PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
@@ -15,6 +15,7 @@ import {
   MAX_STAFF,
   staffKey,
   staffRow,
+  staffWarnings,
   tidyName,
   type SettingsPath,
   type SettingsValues,
@@ -53,6 +54,8 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   // The departments as they're being edited, so a new one can be chosen before it's saved.
   const departments = departmentChoices(useWatch({ control, name: "departments" }) ?? []);
   const receptionist = (useWatch({ control, name: "receptionist_name" }) ?? "").trim() || "the receptionist";
+  const extensionLength = useWatch({ control, name: "staff_extension_length" }) ?? "";
+  const warnings = staffWarnings(rows, extensionLength);
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const afterRemove = useRef<number | null>(null);
@@ -118,6 +121,8 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
             </ul>
           </div>
         )}
+
+        {warnings.length > 0 && <StaffWarnings messages={warnings.map((w) => w.message)} />}
 
         <FieldError>{listError}</FieldError>
 
@@ -280,5 +285,25 @@ function StaffItem({
         </p>
       )}
     </li>
+  );
+}
+
+/** Extensions that keep someone from being recognised when they call in. They still save. */
+function StaffWarnings({ messages }: { messages: string[] }) {
+  return (
+    <div
+      id="staff-warnings"
+      className="rounded-lg border border-tone-warning-fg/30 bg-tone-warning-bg px-3 py-2 text-sm text-tone-warning-fg"
+    >
+      <p className="flex items-center gap-2 font-medium">
+        <TriangleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+        Check these extensions
+      </p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-10">
+        {messages.map((message) => (
+          <li key={message}>{message}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
