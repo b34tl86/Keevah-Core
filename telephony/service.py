@@ -24,8 +24,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from telephony import notice
-from telephony.audiosocket import KIND_UUID, parse_uuid, read_frame
+from telephony.audiosocket import KIND_AUDIO, KIND_HANGUP, KIND_UUID, encode_frame, parse_uuid, read_frame
 from telephony.call_session import CallContext, CallSession, Summarizer, Timing, Transferer
+from telephony.waiting import FADE_FRAMES, WaitingAudio, hold_tone_player
 from telephony.consult import ACCEPTED, DECLINED, ConsultContext, ConsultResult, ConsultSession
 from telephony.control import serve_control
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
@@ -42,15 +43,25 @@ SHUTDOWN_ENDED_QUERY_SECONDS = 2.0  # then: let the dialplan collect "the AI hun
 CLAIM_RETRY_SECONDS = 0.3  # before asking the backend about a test call a second time
 # A consult lasts the ring time plus about 45 s at most, and its call closes it; this only catches what nothing closed.
 CONSULT_TTL_SECONDS = 600
+WAITING_TEST_SECONDS = 45.0  # a waiting audio test call's length, unless the backend says otherwise
+
+
+async def _until_hang_up(reader: asyncio.StreamReader) -> None:
+    """Returns when the far end hangs up (or the connection closes); everything else it sends is ignored."""
+    while True:
+        frame = await read_frame(reader)
+        if frame is None or frame[0] == KIND_HANGUP:
+            return
 
 
 class TelephonyService:
     def __init__(self, backend, bridge_factory: Callable[[dict], object], transferer: Transferer,
                  summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None,
-                 notice_dir: Path | None = None,
+                 notice_dir: Path | None = None, waiting_dir: Path | None = None,
                  consult_bridge_factory: Callable[[ConsultContext], object] | None = None) -> None:
         """bridge_factory gets the call's settings plus caller_number and notice_played (False: the AI must say the
-        notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR).
+        notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR), and the spoken waiting
+        messages; waiting_dir: its waiting audio uploads (WAITING_AUDIO_DIR).
         consult_bridge_factory: the Live session for a warm transfer's colleague leg (none: every consult declines)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
@@ -59,6 +70,8 @@ class TelephonyService:
         self.timing = timing
         self.dead_letter_dir = dead_letter_dir
         self.notice_dir = notice_dir
+        # What callers hear while they wait (WAITING_AUDIO_DIR's uploads, and spoken messages beside the notices).
+        self.waiting = WaitingAudio(waiting_dir, notice_dir)
         self.consult_bridge_factory = consult_bridge_factory
         self.consults: dict[str, ConsultContext] = {}  # consult_id -> its warm transfer's question to a colleague
         self._consult_audio: dict[str, tuple[ConsultContext, float]] = {}  # leg AudioSocket UUID -> (consult, when)
@@ -104,6 +117,9 @@ class TelephonyService:
         config = await self.backend.get_config(tenant_id)
         if config is None:
             return {}  # a confirmed test call is this organisation's: its own fallback is right
+        if token and isinstance(claim.get("waiting_test"), dict):
+            # A test of the waiting audio (Settings -> Waiting audio): it plays, then hangs up; no receptionist.
+            config = {**config, "waiting_test": claim["waiting_test"]}
         self._prune()
         trunk = env.get("agi_arg_2", "")
         if trunk and not _TRUNK_NAME.match(trunk):
@@ -274,13 +290,17 @@ class TelephonyService:
                     return
                 log.warning("AudioSocket for unknown or expired call %s; dropping", call_uuid)
                 return
+            if isinstance(ctx.config.get("waiting_test"), dict):
+                await self._play_waiting_test(ctx, reader, writer)
+                return
             recording = await self._notice_recording(ctx)
             bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id,
                                           "notice_played": recording is not None})
             session = CallSession(ctx, bridge, reader, writer, self.backend,
                                   self.transferer, self.summarizer, timing=self.timing.for_call(ctx.config),
                                   dead_letter_dir=self.dead_letter_dir,
-                                  on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording, consults=self)
+                                  on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording, consults=self,
+                                  waiting=self.waiting)
             task = asyncio.current_task()
             self._active.add(task)
             self.sessions[call_uuid] = session
@@ -293,6 +313,49 @@ class TelephonyService:
             log.exception("AudioSocket handler crashed")
         finally:
             writer.close()
+
+    async def _play_waiting_test(self, ctx: CallContext, reader: asyncio.StreamReader,
+                                 writer: asyncio.StreamWriter) -> None:
+        """A waiting audio test call: the person who answered hears what a caller waiting for `department` would
+        (music, and a message when one is due), for the test's length, then it fades and the call hangs up."""
+        test = ctx.config["waiting_test"]
+        department = test.get("department") if isinstance(test.get("department"), str) else None
+        seconds = test.get("seconds")
+        seconds = float(seconds) if isinstance(seconds, (int, float)) and 1 <= seconds <= 300 else WAITING_TEST_SECONDS
+        try:
+            player = await asyncio.to_thread(self.waiting.player, ctx.config, department, call=ctx.call_uuid)
+        except Exception:
+            log.exception("Call %s: couldn't set up the waiting audio test; playing the hold tone", ctx.call_uuid)
+            player = hold_tone_player()
+        log.info("Call %s: playing the waiting audio (%s) as a test", ctx.call_uuid, player.name)
+        task = asyncio.current_task()
+        self._active.add(task)
+        gone = asyncio.create_task(_until_hang_up(reader))
+        loop = asyncio.get_running_loop()
+        tick = self.timing.frame_interval
+        playing = int(seconds / tick)
+        next_tick = loop.time()
+        try:
+            for index in range(playing + FADE_FRAMES):
+                if gone.done():
+                    break
+                next_tick += tick
+                await asyncio.sleep(max(0.0, next_tick - loop.time()))
+                frame = player.frame(index < playing)
+                if frame is None:
+                    continue
+                writer.write(encode_frame(KIND_AUDIO, frame))
+                await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            gone.cancel()
+            self._active.discard(task)
+        self._mark_hung_up(ctx.call_uuid)  # the dialplan hangs up, rather than ringing the fallback
+        try:
+            await self.backend.finish_test_call(ctx.tenant_id, ctx.call_uuid)
+        except Exception:
+            log.exception("Call %s: couldn't tell the backend the waiting audio test finished", ctx.call_uuid)
 
     async def _notice_recording(self, ctx: CallContext) -> bytes | None:
         """The AI notice's recording for this call, at 8 kHz. Read and converted in a worker thread the first time

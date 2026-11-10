@@ -23,7 +23,6 @@ from telephony.audio import (
     SAMPLE_WIDTH,
     Resampler,
     frame_rms,
-    hold_tone_pcm,
     ringback_pcm,
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
@@ -32,6 +31,7 @@ from telephony.guard import extraction_attempt
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
 from telephony.staff_calls import find_contact, recognise
+from telephony.waiting import WaitingAudio, WaitingPlayer, hold_tone_player, mix
 
 log = logging.getLogger(__name__)
 
@@ -201,7 +201,8 @@ class CallSession:
     def __init__(self, ctx: CallContext, bridge, reader: asyncio.StreamReader, writer, backend: Backend,
                  transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
                  dead_letter_dir: Path | None = None, on_hang_up: Callable[[], None] | None = None,
-                 notice: bytes | None = None, consults: Consults | None = None) -> None:
+                 notice: bytes | None = None, consults: Consults | None = None,
+                 waiting: WaitingAudio | None = None) -> None:
         """on_hang_up: called just before the audio connection closes on a call this session ended on purpose
         (see HANG_UP_REASONS), so the dialplan hangs up instead of ringing the fallback extension.
 
@@ -210,7 +211,10 @@ class CallSession:
         which barge-in and pressing 0 never clear, and the AI's greeting waits behind it. None: the AI says it.
 
         consults: where a warm transfer opens its question to the colleague (the service); without it, warm transfers
-        are refused and the AI offers to take a message."""
+        are refused and the AI offers to take a message.
+
+        waiting: makes what the caller hears while they wait (telephony/waiting.py) from the call's settings; without
+        it, the hold tone."""
         self.ctx = ctx
         self.bridge = bridge
         self.reader = reader
@@ -222,6 +226,7 @@ class CallSession:
         self.dead_letter_dir = dead_letter_dir
         self.on_hang_up = on_hang_up
         self.consults = consults
+        self.waiting = waiting
 
         self.info: dict[str, str] = {}
         self.voicemail_message: str | None = None
@@ -249,8 +254,8 @@ class CallSession:
         self._side_tasks: set[asyncio.Task] = set()
         self._ringback = False
         self._ringback_pos = 0
-        self._hold = False  # the hold tone, while a colleague is asked about a warm transfer
-        self._hold_pos = 0
+        self._hold = False  # the caller is waiting: a warm transfer's check with a colleague, or a takeover ringing
+        self._waiting: WaitingPlayer | None = None  # what they hear meanwhile, and its fade once the wait is over
         self._transferring = False
         self._pin_keys: asyncio.Queue[str] | None = None  # keypad keys while a dial-out PIN is being keyed in
         self._pin_failures = 0  # wrong dial-out PINs on this call; PIN_TRIES of them end dialling out
@@ -465,6 +470,8 @@ class CallSession:
             if delay < -0.1:
                 next_tick, delay = loop.time(), 0.0  # fell behind: resync instead of bursting
             await asyncio.sleep(max(0.0, delay))
+            frame: bytes | None = None
+            waited = False  # this frame is the wait itself
             if self._notice:  # first, whole: all of it is here, so a short last frame is padded at once
                 frame = bytes(self._notice[:FRAME_BYTES]).ljust(FRAME_BYTES, b"\x00")
                 del self._notice[:FRAME_BYTES]
@@ -475,16 +482,20 @@ class CallSession:
                 partial_ticks = 0
             elif self._outbuf:
                 partial_ticks += 1
-                if partial_ticks < 2:
-                    continue  # more audio is probably on its way
-                frame = bytes(self._outbuf).ljust(FRAME_BYTES, b"\x00")
-                self._outbuf.clear()
-                partial_ticks = 0
+                if partial_ticks >= 2:  # otherwise more audio is probably on its way
+                    frame = bytes(self._outbuf).ljust(FRAME_BYTES, b"\x00")
+                    self._outbuf.clear()
+                    partial_ticks = 0
             elif self._ringback and time.monotonic() - self._last_model_audio >= 0.3:
                 frame = self._next_ringback_frame()
-            elif self._hold and time.monotonic() - self._last_model_audio >= 0.3:
-                frame, self._hold_pos = _loop_frame(hold_tone_pcm(), self._hold_pos)
-            else:
+            elif self._hold and self._waiting is not None and time.monotonic() - self._last_model_audio >= 0.3:
+                frame, waited = self._waiting.frame(True), True
+            if not waited and self._waiting is not None:
+                # What the caller was waiting with fades out under what's said now, or into silence: never a click.
+                tail = self._waiting.frame(False)
+                if tail is not None:
+                    frame = tail if frame is None else mix(frame, tail)
+            if frame is None:
                 continue
             try:
                 self.writer.write(encode_frame(KIND_AUDIO, frame))
@@ -506,6 +517,20 @@ class CallSession:
         if loudest and frame_rms(frame) < loudest * self._echo_ratio:
             return bytes(len(frame))
         return frame
+
+    async def _start_waiting(self, department: str | None) -> None:
+        """The caller waits from now: they hear the organisation's waiting audio (or `department`'s own), read in a
+        worker thread the first time. Anything that can't be read is the hold tone (telephony/waiting.py)."""
+        player = None
+        if self.waiting is not None:
+            try:
+                player = await asyncio.to_thread(self.waiting.player, self.ctx.config, department,
+                                                 call=self.ctx.call_uuid)
+            except Exception:
+                log.exception("Call %s: couldn't set up the waiting audio; the caller hears the hold tone",
+                              self.ctx.call_uuid)
+        self._waiting = player or hold_tone_player()
+        self._hold = True
 
     def _next_ringback_frame(self) -> bytes:
         frame, self._ringback_pos = _loop_frame(ringback_pcm(), self._ringback_pos)
@@ -822,7 +847,7 @@ class CallSession:
         consult.on_bridge = on_bridge
         previous = self._end_reason
         recorded = False
-        self._hold, self._hold_pos = True, 0
+        await self._start_waiting(department)
         self._asking = consult
         try:
             try:
@@ -907,6 +932,7 @@ class CallSession:
             return DECLINED if consult.person_heard else NO_ANSWER
         if consult.result.result().outcome != ACCEPTED:
             return consult.result.result().outcome
+        self._hold = False  # a yes: the waiting audio fades out before the caller is put through
         # A yes. Keeva thanks the colleague, their leg's audio ends, and /consult-result runs on_bridge before
         # Bridge() takes the caller, closing our socket. Never close it ourselves first.
         with suppress(TimeoutError):
@@ -1000,7 +1026,7 @@ class CallSession:
 
             consult.on_bridge = on_bridge
             self._asking = consult  # the caller pressing 0 or hanging up lets this go
-            self._hold, self._hold_pos = True, 0
+            await self._start_waiting(None)
             try:
                 answered = await self.transferer.start_consult(self.ctx.channel, self.ctx.trunk, extension,
                                                                consult.consult_id, self._caller_label(),
@@ -1009,6 +1035,7 @@ class CallSession:
                 log.exception("Call %s: ringing %s for a takeover failed", self.ctx.call_uuid, extension)
                 answered = False
             if answered:
+                self._hold = False  # answered: the waiting audio fades out before the caller is put through
                 # /consult-result runs on_bridge moments after the answer; Bridge() then closes our socket.
                 with suppress(TimeoutError):
                     await asyncio.wait_for(consult.wait_closed(), self.timing.consult_start + self.timing.consult_bridge)
@@ -1016,6 +1043,7 @@ class CallSession:
                 log.info("Call %s: %s took the call on %s", self.ctx.call_uuid, by, extension)
                 return "put_through"
             # Not answered (or answered on an Asterisk without [keevah-consult]): back to Keeva.
+            self._hold = True  # the caller is still waiting until she speaks
             self.consults.close_consult(consult.consult_id)
             self._asking = None
             if self._end_reason == "taken_over":

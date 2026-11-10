@@ -151,6 +151,7 @@ def first_run_settings(data_dir: Path, gemini_api_key: str) -> dict[str, str]:
         "DATABASE_URL": "sqlite:///" + inside(DATABASE_FILE),
         "KNOWLEDGE_DIR": inside("knowledge"),
         "AI_NOTICE_DIR": inside("ai-notice"),
+        "WAITING_AUDIO_DIR": inside("waiting-audio"),
         "SCHEDULER_LOCK_FILE": inside("scheduler.lock"),
         "LOG_DIR": inside("logs"),
     }
@@ -465,6 +466,10 @@ def service_environment(data_dir: Path, port: int, *, telephony: bool) -> dict[s
     env["TELEPHONY_ENABLED"] = "true" if telephony else "false"
     env["BACKEND_URL"] = f"http://{HOST}:{port}"  # where the telephony service reaches the backend this run
     env["KEEVAH_LAUNCHER"] = "1"  # the dashboard can restore a backup: this launcher does the swap
+    # Waiting audio came after the first keevah.env files were written: one that doesn't name its folder keeps it in
+    # the data folder too, never inside the app.
+    if "WAITING_AUDIO_DIR" not in shadowing:
+        env["WAITING_AUDIO_DIR"] = (data_dir / "waiting-audio").as_posix()
     for name in NO_INPUT_VARIABLES[1:]:
         env.pop(name, None)  # the first run's answers, the password among them, stay in this process
     return env

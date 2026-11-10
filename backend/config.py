@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # service, so both must see the same folder: a relative path is from the Keevah folder, whatever directory either
     # was started in. Remade on demand; not backed up.
     ai_notice_dir: str = "data/ai-notice"  # settings validate defaults too, so this is anchored as well
+    # Waiting audio (Settings -> Waiting audio): each organisation's uploads, converted for phone lines, in
+    # <folder>/<organisation id>/. Written by the backend and played by the telephony service, so a relative path is
+    # from the Keevah folder, as above. Backed up.
+    waiting_audio_dir: str = "data/waiting-audio"
 
     jwt_secret_key: str = Field(min_length=32, repr=False)
     db_encrypt_key: str = Field(repr=False)
@@ -133,7 +137,7 @@ class Settings(BaseSettings):
         """The one answer for every cookie and the CSRF middleware."""
         return self.is_production if self.cookie_secure is None else self.cookie_secure
 
-    @field_validator("ai_notice_dir", "scheduler_lock_file", "log_dir")
+    @field_validator("ai_notice_dir", "waiting_audio_dir", "scheduler_lock_file", "log_dir")
     @classmethod
     def _from_the_project_folder(cls, value: str) -> str:
         return _anchored(value)
