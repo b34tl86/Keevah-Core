@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Removed
+- The Agent Office developer pages (`/office`, `/agent-office` and `/api/agent-office/*`), a visualiser of local AI coding sessions that was never part of the product and was off in production.
+
 ## [1.12.0] - 2026-11-10
 
 Roles you can shape, calls you can take, backups from the dashboard, and a receptionist that keeps its instructions to itself.
