@@ -863,7 +863,7 @@ def test_lifespan_registers_backup_jobs(engine, tmp_path, monkeypatch):
 def test_backup_route_super_admin_only_and_rate_limited(configured, super_admin, super_admin_client, admin_client,
                                                         viewer_client, client, db, monkeypatch):
     requested = []
-    monkeypatch.setattr(runner, "requested_backup", lambda user_id: requested.append(user_id))
+    monkeypatch.setattr(runner, "requested_backup", lambda user_id, manual=None: requested.append(user_id))
 
     for other in (admin_client, viewer_client):
         assert other.get("/api/system/backups").status_code == 403
@@ -873,7 +873,7 @@ def test_backup_route_super_admin_only_and_rate_limited(configured, super_admin,
 
     body = super_admin_client.get("/api/system/backups").json()
     next_run = datetime.fromisoformat(body.pop("next_run_at"))
-    assert body == {"configured": True, "last": None, "keep": 14, "keep_days": None, "copies": 0,
+    assert body == {"configured": True, "last": None, "running": None, "keep": 14, "keep_days": None, "copies": 0,
                     "location": f"the backup folder {configured}", "source": "server", "copy": None,
                     "schedule": {"every": "day", "at": "02:30", "weekday": 0, "monthday": 1, "time_zone": ""}}
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -890,7 +890,7 @@ def test_backup_route_super_admin_only_and_rate_limited(configured, super_admin,
 
 def test_a_refused_back_up_now_does_not_use_up_the_slot(configured, super_admin_client, monkeypatch):
     requested = []
-    monkeypatch.setattr(runner, "requested_backup", lambda user_id: requested.append(user_id))
+    monkeypatch.setattr(runner, "requested_backup", lambda user_id, manual=None: requested.append(user_id))
     url = "/api/system/backups/run"
 
     monkeypatch.setattr(runner, "is_running", lambda: True)
@@ -913,8 +913,10 @@ def test_backups_status_shows_the_last_run_and_copies(live, factory, configured,
     body = super_admin_client.get("/api/system/backups").json()
 
     assert body["configured"] is True and body["copies"] == 1 and body["keep"] == 14
-    assert body["last"] == {"at": "2026-10-26T02:30:00", "ok": True, "size_bytes": result.size_bytes,
-                            "detail": result.detail}
+    last = body["last"]
+    assert {k: last[k] for k in ("at", "ok", "size_bytes", "detail")} == {
+        "at": "2026-10-26T02:30:00", "ok": True, "size_bytes": result.size_bytes, "detail": result.detail}
+    assert last["sha256"] == result.sha256 and last["trigger"] == "nightly" and last["download"] is None
 
 
 # ------------------------------------------------------------------ free space before writing

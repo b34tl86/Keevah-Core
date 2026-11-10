@@ -160,6 +160,11 @@ ROWS: list[Row] = [
     Row("GET", "/api/system/backups", outsider(SUPER, DENY)),
     Row("POST", "/api/system/backups/run", outsider(SUPER, DENY)),  # past the guard: 409, backups are off in tests
     Row("GET", "/api/system/backups/list", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/backups/preflight", outsider(SUPER, DENY)),
+    # Past the guard each answers 400: an id isn't a backup's name.
+    Row("GET", "/api/system/backups/archives/{name}/download", outsider(SUPER, DENY), params={"name": "tenant_id"}),
+    Row("PUT", "/api/system/backups/archives/{name}/keep", outsider(SUPER, DENY), params={"name": "tenant_id"}),
+    Row("DELETE", "/api/system/backups/archives/{name}/keep", outsider(SUPER, DENY), params={"name": "tenant_id"}),
     Row("GET", "/api/system/backups/settings", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/backups/settings", outsider(SUPER, DENY)),  # past the guard: 422, no body
     Row("POST", "/api/system/backups/test-location", outsider(SUPER, DENY)),  # past the guard: 422, no body
