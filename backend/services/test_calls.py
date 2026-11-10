@@ -99,6 +99,7 @@ STUCK = {
 class ClaimResult:
     ok: bool
     reason: str | None = None
+    waiting_test: dict | None = None  # a waiting audio test: what to play (see _waiting_test)
 
 
 def token_digest(token: str) -> str:
@@ -148,11 +149,13 @@ def _requested_since(db: Session, tenant_id: int, since: datetime) -> int:
         TestCall.tenant_id == tenant_id, TestCall.created_at >= since)) or 0
 
 
-def start(db: Session, scope: "OrgScope", target: str, *, request: Request | None = None) -> TestCall:
-    """A new test for `tenant`, in "checking"; the caller then schedules run(). Raises HTTPException: 422 for a
-    number that isn't one, an emergency number (for everyone) or an organisation without wiring, 403 for an admin
-    ringing a number that isn't an extension or a local UAE one, 409 while a test is in progress, 429 after five in
-    an hour."""
+def start(db: Session, scope: "OrgScope", target: str, *, request: Request | None = None, purpose: str | None = None,
+          department: str | None = None) -> TestCall:
+    """A new test for `tenant`, in "checking"; the caller then schedules run(). purpose "waiting_audio": the call plays
+    the waiting audio (`department`'s, or the organisation's) instead of reaching the receptionist. Raises
+    HTTPException: 422 for a number that isn't one, an emergency number (for everyone) or an organisation without
+    wiring, 403 for an admin ringing a number that isn't an extension or a local UAE one, 409 while a test is in
+    progress, 429 after five in an hour."""
     tenant = scope.tenant
     if not isinstance(target, str) or not TARGET.fullmatch(target):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_TARGET)
@@ -172,7 +175,7 @@ def start(db: Session, scope: "OrgScope", target: str, *, request: Request | Non
 
     now = utcnow()
     test = TestCall(tenant_id=tenant.id, requested_by_user_id=scope.user.id, target=target, status="checking",
-                    created_at=now, updated_at=now)
+                    created_at=now, updated_at=now, purpose=purpose, department=department)
     db.add(test)
     try:
         db.flush()  # the one-active-test index: of two requests at the same moment, the second stops here
@@ -185,7 +188,8 @@ def start(db: Session, scope: "OrgScope", target: str, *, request: Request | Non
         db.rollback()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY)
     audit_service.record_in(db, scope, "test_call.requested", request=request,
-                         target_type="test_call", target_id=test.id, details={"target": target})
+                         target_type="test_call", target_id=test.id,
+                         details={"target": target, **({"plays": purpose} if purpose else {})})
     db.commit()
     db.refresh(test)
     return test
@@ -379,7 +383,7 @@ def claim(db: Session, token: str, tenant_id: int, call_uuid: str) -> ClaimResul
     test = db.scalar(select(TestCall).where(TestCall.token_hash == token_digest(token))
                      .execution_options(populate_existing=True))
     if test is not None and test.status == "talking" and (test.tenant_id, test.call_uuid) == (tenant_id, call_uuid):
-        return ClaimResult(True, None)  # the same call asking again: its first answer was lost on the way
+        return ClaimResult(True, None, _waiting_test(db, test))  # the same call asking again: its answer was lost
     if test is None or test.status not in CLAIMABLE:
         return ClaimResult(False, UNKNOWN_TOKEN)
     where = (TestCall.id == test.id, TestCall.status.in_(CLAIMABLE))
@@ -392,7 +396,19 @@ def claim(db: Session, token: str, tenant_id: int, call_uuid: str) -> ClaimResul
     claimed = db.execute(update(TestCall).where(*where).values(status="talking", call_uuid=call_uuid,
                                                                 updated_at=utcnow()))
     db.commit()
-    return ClaimResult(True, None) if claimed.rowcount == 1 else ClaimResult(False, UNKNOWN_TOKEN)
+    if claimed.rowcount != 1:
+        return ClaimResult(False, UNKNOWN_TOKEN)
+    return ClaimResult(True, None, _waiting_test(db, test))
+
+
+def _waiting_test(db: Session, test: TestCall) -> dict | None:
+    """What a waiting audio test plays: whose waiting audio, and for how long. None for Setup's test."""
+    if test.purpose != "waiting_audio":
+        return None
+    from backend.services import waiting_audio
+
+    tenant = db.get(Tenant, test.tenant_id)
+    return {"department": test.department, "seconds": waiting_audio.test_seconds(tenant, test.department)}
 
 
 def unconfirmed(db: Session, token: str, call_uuid: str) -> None:
@@ -410,6 +426,16 @@ def claimed_by(db: Session, tenant_id: int, call_uuid: str | None) -> TestCall |
     if not call_uuid:
         return None
     return db.scalar(select(TestCall).where(TestCall.call_uuid == call_uuid, TestCall.tenant_id == tenant_id))
+
+
+def finish_played(db: Session, tenant_id: int, call_uuid: str) -> None:
+    """A waiting audio test call has ended (it makes no call record): its test is finished. Anything else is left as
+    it is. Commits."""
+    moved = _end(db, (TestCall.tenant_id == tenant_id, TestCall.call_uuid == call_uuid,
+                      TestCall.purpose == "waiting_audio", TestCall.status == "talking"), "finished", None)
+    db.commit()
+    if not moved:
+        log.info("A waiting audio test call that isn't in progress reported its end; nothing to do")
 
 
 def finish(db: Session, test: TestCall, log_entry: CallLog) -> None:

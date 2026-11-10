@@ -40,6 +40,9 @@ function mockApi() {
       }),
     ),
     http.get("/api/tenants/:id/test-calls", () => HttpResponse.json([])),
+    http.get("/api/tenants/:id/waiting-audio", () =>
+      HttpResponse.json({ files: [], tracks: [], formats: ["wav"], max_bytes: 20971520, max_seconds: 600, message_max_seconds: 60, unrecorded: [] }),
+    ),
     http.get("/api/system/backups/settings", () =>
       HttpResponse.json({
         location: { kind: "folder", path: "/srv/backups" },

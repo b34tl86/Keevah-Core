@@ -42,6 +42,7 @@ from backend.services import (
     org_erasure,
     setup_checklist,
     staff_pins,
+    waiting_audio,
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
@@ -114,7 +115,7 @@ def _people(value: list | None) -> list:
 
 
 _NORMALISE = {"opening_hours": _hours, "department_options": _options, "staff_directory": _people,
-              "ai_notice_template": ai_notice.normalise}
+              "ai_notice_template": ai_notice.normalise, "waiting_audio": waiting_audio.normalise}
 
 
 def changed_fields(tenant: Tenant, changes: dict) -> set[str]:
@@ -200,7 +201,7 @@ def get_tenant(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scop
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
-                   "sip_extension", "staff_extension_length",
+                   "sip_extension", "staff_extension_length", "waiting_audio",
                    *WIRING_FIELDS}
 
 
@@ -212,6 +213,16 @@ def _record_notice(db: Session, tenant: Tenant, background: BackgroundTasks) -> 
     notice = ai_notice.for_tenant(tenant, ai_models.get_models(db).live_model)
     if not ai_notice.audio_ready(notice.key):
         background.add_task(ai_notice.ensure_audio, notice.text, notice.voice, notice.model)
+
+
+def _record_waiting_messages(db: Session, tenant: Tenant, background: BackgroundTasks) -> None:
+    """Record the typed waiting messages not yet recorded in the receptionist's current voice, after the response."""
+    if not tenant.is_active or not tenant.waiting_audio:
+        return
+    missing = [n for n in waiting_audio.spoken(tenant, ai_models.get_models(db).live_model)
+               if not ai_notice.audio_ready(n.key)]
+    if missing:
+        background.add_task(waiting_audio.record, missing)
 
 
 def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
@@ -234,6 +245,8 @@ def update_tenant(
     changes = body.model_dump(exclude_unset=True)
     if "ai_notice_template" in changes:
         changes["ai_notice_template"] = ai_notice.normalise(changes["ai_notice_template"])  # empty: the default
+    if "waiting_audio" in changes:
+        changes["waiting_audio"] = waiting_audio.normalise(changes["waiting_audio"])  # nothing chosen: the hold tone
     _check_fields(scope, tenant, changes)
     changed_now = changed_fields(tenant, changes)
     changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
@@ -248,6 +261,10 @@ def update_tenant(
         # Renamed or deleted departments take their options with them, so a name coming back starts fresh.
         kept = changes.get("department_options", tenant.department_options) or {}
         changes["department_options"] = {n: o for n, o in kept.items() if n in changes["department_extensions"]}
+        # And their own waiting audio.
+        waiting = changes.get("waiting_audio", tenant.waiting_audio)
+        if (pruned := waiting_audio.without_departments(waiting, changes["department_extensions"])) != waiting:
+            changes["waiting_audio"] = pruned
     if changes.get("staff_directory") is not None:
         changes["staff_directory"] = [dict(person) for person in changes["staff_directory"]]
         if problem := staff_directory_problem(
@@ -286,6 +303,8 @@ def update_tenant(
     # is saved when it fails: the session is never committed.
     if changes.get("ai_notice_template") and (problem := ai_notice.validate(tenant.ai_notice_template, tenant)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    if changes.get("waiting_audio") and (problem := waiting_audio.problem(db, tenant, tenant.waiting_audio)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
 
     # Someone renamed or removed takes their dial-out PIN with them: a PIN belongs to a person, not a name.
     if "staff_directory" in changes:
@@ -296,6 +315,8 @@ def update_tenant(
     changed.pop("email_include_transcript", None)  # audited on its own below
     notice_changed = "ai_notice_template" in changed
     notice_before = changed.pop("ai_notice_template", None)  # and this
+    waiting_changed = "waiting_audio" in changed
+    waiting_before = changed.pop("waiting_audio", None)  # and this, as what was chosen
     wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in (*WIRING_FIELDS, "sip_extension") if f in changed}
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
@@ -312,6 +333,10 @@ def update_tenant(
     if notice_changed:
         _audit(db, "tenant.ai_notice_changed", scope, tenant, request,
                details={"before": notice_before, "after": tenant.ai_notice_template})
+    if waiting_changed:
+        _audit(db, "tenant.waiting_audio_changed", scope, tenant, request,
+               details={"before": waiting_audio.summary(waiting_before),
+                        "after": waiting_audio.summary(tenant.waiting_audio)})
     if details:
         _audit(db, "tenant.updated", scope, tenant, request, details=details)
     try:
@@ -322,6 +347,7 @@ def update_tenant(
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
     _record_notice(db, tenant, background)
+    _record_waiting_messages(db, tenant, background)
     asterisk_config.sync(db)  # its trunk and route follow the PBX address, wiring, fallback and on/off
     return tenant_out(db, tenant)
 

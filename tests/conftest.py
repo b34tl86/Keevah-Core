@@ -110,6 +110,7 @@ def _data_folders_of_its_own(tmp_path_factory, monkeypatch):
     from backend.services import system_status
 
     monkeypatch.setattr(settings, "knowledge_dir", str(tmp_path_factory.mktemp("knowledge")))
+    monkeypatch.setattr(settings, "waiting_audio_dir", str(tmp_path_factory.mktemp("waiting-audio")))
     monkeypatch.setattr(system_status, "FAILED_INGEST_DIR", tmp_path_factory.mktemp("failed-ingest"))
 
 
@@ -584,6 +585,7 @@ def world(db, harbourline, bluebay) -> World:
         Role,
         TestCall,
         UserRole,
+        WaitingAudioFile,
     )
 
     a, b = harbourline, bluebay
@@ -615,8 +617,21 @@ def world(db, harbourline, bluebay) -> World:
     test = TestCall(tenant_id=a.id, target="+15550003333", status="finished", token_hash="0" * 64,
                     call_uuid=test_log.call_uuid, call_log_id=test_log.id)
     contact = Contact(tenant_id=a.id, name="Ahmed at Emaar", number="+971501234567")
-    db.add_all([link, note, question, test, contact])
+    jingle = WaitingAudioFile(tenant_id=a.id, kind="music", name="Jingle.wav", key="ab" * 32, duration_ms=2000,
+                              rights_confirmed=True)
+    from datetime import timedelta
+
+    from backend.database import utcnow
+
+    long_ago = utcnow() - timedelta(days=1)  # never counted towards the hourly limit of test calls
+    waiting_test = TestCall(tenant_id=a.id, target="201", status="finished", purpose="waiting_audio",
+                            created_at=long_ago, updated_at=long_ago)
+    db.add_all([link, note, question, test, contact, jingle, waiting_test])
     db.commit()
+    from backend.services import waiting_audio
+
+    waiting_audio.folder(a.id).mkdir(parents=True, exist_ok=True)
+    waiting_audio.audio_path(a.id, jingle.key).write_bytes(bytes(32000))  # 2 s of silence, as converted
 
     people = {
         "super_admin": make_user(db, "operator@keevah.test", UserRole.super_admin),
@@ -638,5 +653,6 @@ def world(db, harbourline, bluebay) -> World:
         "user_id": member.id, "voice_name": "Aoede", "target": "asterisk", "contact_id": contact.id, "name": "Nobody",
         "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99",  # a call in progress, put in the live registry by tests
         "role_id": desk.id,  # Harbourline's own role, which nobody has
+        "file_id": jingle.id, "track": "calm-piano", "waiting_test_id": waiting_test.id,
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

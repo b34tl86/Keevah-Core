@@ -12,6 +12,9 @@ const org = (page: string, path: string, cap: Capability): Page => ({ page, path
 const SETUP: Page = { page: "Setup", path: "/settings/setup", who: "setup.run", scoped: true };
 const VOICE = org("Voice and greeting", "/settings/receptionist", "settings.reception");
 const NOTICE = org("AI notice", "/settings/ai-notice", "settings.ai_notice");
+const WAITING = org("Waiting audio", "/settings/waiting-audio", "settings.reception");
+// On the Departments page, but changing it is the waiting audio's capability.
+const DEPARTMENT_WAITING = org("Departments", "/settings/departments", "settings.reception");
 const HOURS = org("Opening hours", "/settings/hours", "settings.hours");
 const TIMING = org("Call timing", "/settings/call-timing", "settings.reception");
 const DEPARTMENTS = org("Departments", "/settings/departments", "settings.departments");
@@ -50,6 +53,7 @@ export const SETTINGS: readonly Setting[] = [
   // ---- Organisation → each settings page
   whole(VOICE, ["receptionist", "persona", "greeting", "voice"]),
   whole(NOTICE, ["ai notice", "disclosure", "recording notice"]),
+  whole(WAITING, ["hold music", "on hold", "waiting", "queue music"]),
   whole(HOURS, ["opening hours", "time zone", "schedule"]),
   whole(TIMING, ["call handling", "timings", "timeouts", "ring time"]),
   whole(DEPARTMENTS, ["routing", "transfer", "fallback"]),
@@ -154,6 +158,36 @@ export const SETTINGS: readonly Setting[] = [
     section: "Fallback extension",
     id: "allow-live-transfer",
     words: ["take over", "takeover", "live call", "transfer now", "interrupt", "send to fallback"],
+  },
+
+  { ...WAITING, label: "Waiting audio", id: "waiting-audio", words: ["hold music", "hold tone", "on hold"] },
+  {
+    ...WAITING,
+    label: "What callers hear while they wait",
+    section: "Waiting audio",
+    id: "waiting-source",
+    words: ["hold tone", "built-in music", "hold music", "silence", "calm piano", "ambient"],
+  },
+  {
+    ...WAITING,
+    label: "Waiting messages",
+    section: "Waiting audio",
+    id: "waiting-messages",
+    words: ["thanks for waiting", "announcement", "message on hold", "every seconds"],
+  },
+  {
+    ...WAITING,
+    label: "Upload hold music",
+    section: "Uploads",
+    id: "waiting-uploads",
+    words: ["mp3", "wav", "upload", "your own music", "recording", "rights"],
+  },
+  { ...WAITING, label: "Test the waiting audio", section: "Test call", id: "waiting-test", words: ["ring", "try"] },
+  {
+    ...DEPARTMENT_WAITING,
+    label: "Waiting audio by department",
+    id: "department-waiting",
+    words: ["hold music", "department music", "on hold", "waiting"],
   },
 
   { ...TIMING, label: "Call timing", id: "call-handling", words: ["timings", "timeouts"] },

@@ -136,7 +136,7 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
    - `collect_caller_info` updates the dashboard's live view.
    - `request_warm_transfer(department)` puts the caller through to a department, as that department is set to **Cold** or **Warm** in Settings → Departments (the tool keeps its name). A department is tried once per call: if it didn't take the call or didn't answer, the receptionist offers a message instead of ringing it again.
      - **Cold:** the receptionist says she's putting the caller through, and the caller is redirected to the extension with no time limit.
-     - **Warm:** the receptionist tells the caller she's checking, and plays a soft hold tone. She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. If the colleague doesn't take the call (a no, or about 15 seconds of silence after she asks), the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
+     - **Warm:** the receptionist tells the caller she's checking, and plays the waiting audio (a soft hold tone unless the organisation chose music; see *Waiting audio*). She rings the colleague through the local Asterisk's AMI and waits for a person to speak. Then she says who's calling and why, and asks whether they'll take the call (and, when the department is set to "Ask the colleague", whether they want the notes by email). Only on a yes is the caller put through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. If the colleague doesn't take the call (a no, or about 15 seconds of silence after she asks), the receptionist comes back to the caller and offers to take a message. The colleague's words aren't recorded.
    - `transfer_to_person(person)` puts the caller through to someone on the organisation's staff list, by their name exactly as listed. When two people match the name a caller gives, the receptionist asks which one they mean, naming their departments; for someone who isn't listed, she says she can't find them and offers a department or a message.
      - A person takes the call the way their department is set up (Cold or Warm, and its notes choice). Someone with no department is Warm, with no notes. On a warm transfer the receptionist asks them by name.
      - Each person is tried once per call, and their try doesn't use up their department's. If they don't take the call, the receptionist offers their department instead, or a message for them; once the department itself has been tried, only a message. The department is only offered, never rung without the caller agreeing.
@@ -380,6 +380,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `AUDIOSOCKET_HOST` / `AUDIOSOCKET_PORT` | AudioSocket listener (default `127.0.0.1:9092`) |
 | `PUBLIC_BASE_URL` | The address people open the dashboard on, such as `https://app.keevah.ae`. Links in emails and alerts ("View in Keevah", invites) are built from it. Empty (the default) means no links, and invites by email aren't offered. |
 | `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
+| `WAITING_AUDIO_DIR` | Where each organisation's waiting audio uploads are kept, converted for phone lines (default `data/waiting-audio`). A relative path is from the Keevah folder. The backend writes it, the telephony service plays it. Backed up. |
 | `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
 | `LOG_DIR` | The telephony service's log (`telephony.log`) and the call records it couldn't deliver to the backend (`failed_ingest/`; see `scripts/replay_failed_ingest.py`). Default `logs`; a relative path is from the Keevah folder. The packaged app sets it inside its data folder. |
 | `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. A relative path is from the Keevah folder. Empty (the default) means no backups. |
@@ -601,6 +602,7 @@ WantedBy=multi-user.target
 - [ ] Backups switched on in Settings → Backups (a location that passes Test connection, and the age public key), the private key kept off the server, and a restore drill done once (see *Backups and restoring*)
 - [ ] `PUBLIC_BASE_URL` set to the dashboard's address, and an email server set up (invites, links and outage alerts need them)
 - [ ] `AI_NOTICE_DIR` writable by the backend and readable by the telephony service
+- [ ] `WAITING_AUDIO_DIR` writable by the backend and readable by the telephony service, and `ffmpeg` installed for MP3, M4A and OGG uploads
 - [ ] One backend worker, so one process holds `SCHEDULER_LOCK_FILE`
 - [ ] `data/knowledge` writable by the service user (backups include it)
 
@@ -617,6 +619,7 @@ WantedBy=multi-user.target
 | Backups | `BACKUP_DIR`, one `keevah-backup-<UTC time>.tar.gz.age` a night. See *Backups and restoring*. |
 | Updates | System health → Updates. The updater's status and log are in `UPDATE_DIR` (`/var/lib/keevah-update`). See *Updating*. |
 | AI notice recordings | `AI_NOTICE_DIR` (default `data/ai-notice`). Remade automatically; not backed up. |
+| Waiting audio uploads | `WAITING_AUDIO_DIR` (default `data/waiting-audio`), one folder per organisation. Backed up. MP3, M4A and OGG uploads need `ffmpeg` on the server (`sudo apt install ffmpeg`; the installer adds it); WAV works without. |
 | Someone lost their authenticator app and recovery codes | An Owner or Admin resets it from Settings → Members → edit → Reset two-step sign-in (a super admin, for someone who also belongs to another organisation). If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
 
 ### Updating
@@ -704,6 +707,7 @@ Things to know:
 - Knowledge files are copied one by one, not as a snapshot. A file being written during the backup can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
 - A failed run, a location that can't be reached ("Backup location unreachable") or one that's full ("Backup location is full") is reported at once and by the hourly check, so it opens an outage incident (and emails the super admins) within about an hour, and closes again when backups work.
 - AI notice recordings aren't backed up: they are remade.
+- Waiting audio uploads are backed up (`waiting_audio/` in the archive), and so is each organisation's own in a backup of one organisation. Typed waiting messages are recorded again, like the AI notice.
 - A backup killed half way can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `….tar.gz.age.part` in a backup folder. Every backup, and every start of the backend, deletes those that haven't changed for an hour.
 
 **Restoring from the dashboard** (servers set up with `scripts/install.sh`, and the packaged app):
@@ -760,6 +764,17 @@ Every call opens with a short recorded notice: "Hello, you're through to Sarah, 
 The backend records it in the organisation's voice into `AI_NOTICE_DIR` (default `data/ai-notice`; a relative path is from the Keevah folder, so the backend and the telephony service see the same folder wherever each is started). The telephony service plays it as the first audio of each call while the live model connects, and the caller talking can't cut it short. Both processes need the folder: the backend writes it, the telephony service reads it.
 
 If the recording is missing or unreadable, that call still opens with the notice: the AI is told to say it as its first words, word for word, and a warning is logged. System health shows "AI notice audio missing for <organisation>" until it is remade (at start-up, then hourly, and whenever the wording, name, organisation name, voice or live model changes).
+
+### Waiting audio
+
+What callers hear while they wait for someone: during a warm transfer, while a call is sent to the fallback, and while a receptionist's own phone rings to take it. Set in Settings → Receptionist → Waiting audio, by anyone with "Edit reception settings":
+
+- **Hold tone** (the default), **built-in music** (Calm piano, Soft acoustic, Light corporate, Ambient: generated by Keevah itself for phone lines, so there's nothing to license), **your own audio**, or **silence** (not recommended: callers may think they've been cut off).
+- **Uploads:** MP3, WAV, M4A or OGG, up to 20 MB and 10 minutes (a recorded message up to a minute), with "I have the rights to use this audio on calls" ticked (recorded with the upload and in the audit log). Each file is checked by its content and converted for phone lines: one channel at 8 kHz, the volume evened out, the silence at either end trimmed, and music made into a seamless loop. Only the converted audio is kept, in `WAITING_AUDIO_DIR/<organisation id>/`. WAV needs nothing extra; MP3, M4A and OGG need `ffmpeg` on the server (the installer adds it). Without it those uploads are refused with "This server can't convert MP3 files yet: install ffmpeg, or upload a WAV."
+- **Waiting messages:** played between the music every 15 to 300 seconds, taking turns. A typed one is spoken in the receptionist's voice, recorded like the AI notice (into `AI_NOTICE_DIR`) and recorded again when its words or the voice change; until it's ready it's left out of calls.
+- **Per department:** on the Departments page each department can play its own waiting audio, with or without the messages.
+- **On the line:** music sits at about the hold tone's level, well below speech, loops without a seam and fades out over 200 ms when the call is answered or the receptionist comes back. If an upload is missing or can't be read, the caller hears the hold tone and System health → Waiting audio names the organisation.
+- **Test call:** rings an extension through the organisation's line and plays the saved waiting audio (the organisation's or a department's) for about 45 seconds, or until the first message has played, then hangs up. It counts towards the test call limits (one at a time, five an hour).
 
 ### Usage and AI cost
 

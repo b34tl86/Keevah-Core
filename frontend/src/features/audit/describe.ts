@@ -65,6 +65,9 @@ const LABELS: Record<string, string> = {
   "tenant.pbx_tested": "Tested the phone system connection",
   "tenant.smtp_tested": "Sent a test email",
   "tenant.ai_notice_changed": "Changed the AI notice wording",
+  "tenant.waiting_audio_changed": "Changed the waiting audio",
+  "waiting_audio.uploaded": "Uploaded waiting audio",
+  "waiting_audio.deleted": "Deleted waiting audio",
   "tenant.email_transcript_changed": "Changed the transcript in summary emails",
   "tenant.wiring_changed": "Changed the phone system wiring",
   "tenant.history_cleared": "Cleared an organisation's history",
@@ -247,6 +250,19 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action === "tenant.ai_notice_changed") {
     return typeof d.after === "string" && d.after ? `“${d.after}”` : "Back to the standard wording";
   }
+  if (event.action === "tenant.waiting_audio_changed" && d.after && typeof d.after === "object") {
+    const after = d.after as { default?: string; messages?: number; departments?: Record<string, string> };
+    const own = Object.keys(after.departments ?? {}).length;
+    return [
+      `Now: ${waitingChoice(after.default)}`,
+      after.messages ? `${after.messages} ${after.messages === 1 ? "message" : "messages"}` : null,
+      own ? `${own} ${own === 1 ? "department has" : "departments have"} their own` : null,
+    ].filter(Boolean).join(" · ");
+  }
+  if (event.action.startsWith("waiting_audio.") && typeof d.name === "string") {
+    const kind = d.kind === "message" ? "a message" : d.kind === "music" ? "music" : null;
+    return [d.name, kind].filter(Boolean).join(" · ");
+  }
   if (event.action === "tenant.email_transcript_changed" && typeof d.include === "boolean") {
     return d.include ? "Transcript included" : "Transcript left out";
   }
@@ -256,7 +272,9 @@ export function eventSummary(event: AuditEvent): string {
     const reason = typeof d.detail === "string" && outcome ? d.detail : null;
     return [`To ${d.target}`, outcome, reason].filter(Boolean).join(" · ");
   }
-  if (event.action.startsWith("test_call.") && typeof d.target === "string") return `To ${d.target}`;
+  if (event.action.startsWith("test_call.") && typeof d.target === "string") {
+    return d.plays === "waiting_audio" ? `To ${d.target} · the waiting audio` : `To ${d.target}`;
+  }
   if ((event.action === "backup.failed" || event.action === "backup.restore_failed" || event.action === "backup.location_tested") &&
       typeof d.detail === "string") return d.detail;
   if ((event.action === "backup.restore_requested" || event.action === "backup.restore_checked") && typeof d.created_at === "string") {
@@ -304,4 +322,12 @@ export function eventSummary(event: AuditEvent): string {
   }
   if (typeof d.email === "string") return d.email;
   return "";
+}
+
+/** A waiting audio choice as the audit line keeps it ("tone", "music:calm-piano", "upload:3"), in words. */
+function waitingChoice(value: string | undefined): string {
+  if (!value || value === "tone") return "the hold tone";
+  if (value === "silence") return "silence";
+  if (value.startsWith("music:")) return humanize(value.slice("music:".length).replace(/-/g, " "));
+  return "an upload";
 }

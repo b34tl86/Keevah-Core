@@ -63,6 +63,18 @@ class BackendClient:
             return None
         return answer
 
+    async def finish_test_call(self, tenant_id: int, call_uuid: str) -> bool:
+        """A waiting audio test call has played to the end (or the person hung up): its test is finished. Such a call
+        makes no call record, so this is what moves its test on. Best effort: the backend's clean-up closes it
+        otherwise."""
+        try:
+            resp = await self._http.post("/internal/test-calls/finished", headers=self._headers, timeout=CLAIM_DEADLINE,
+                                         json={"tenant_id": tenant_id, "call_uuid": call_uuid})
+        except httpx.HTTPError as exc:
+            log.warning("Backend unreachable finishing a test call for tenant %s (%s)", tenant_id, type(exc).__name__)
+            return False
+        return resp.status_code < 300
+
     async def search_knowledge(self, tenant_id: int, question: str) -> list[dict] | None:
         """Passages from the organisation's knowledge base. None = the lookup itself failed (an outage is not a
         gap in the knowledge base); [] = it worked and found nothing."""

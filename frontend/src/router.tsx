@@ -9,6 +9,7 @@ import { SETTINGS_CAPS } from "@/components/layout/nav";
 export const SETTINGS_PAGE_SLUGS = [
   "receptionist",
   "ai-notice",
+  "waiting-audio",
   "hours",
   "call-timing",
   "departments",
