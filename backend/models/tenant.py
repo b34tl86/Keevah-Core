@@ -71,6 +71,9 @@ class Tenant(Base):
     allow_live_transfer: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Digits the PBX needs before an outside number ("9", say); empty for none.
     outside_line_prefix: Mapped[str] = mapped_column(String(4), default="", server_default="")
+    # What callers hear while they wait (warm transfers, the fallback and takeovers): {"default": choice,
+    # "departments": {name: choice}}, as backend/schemas/waiting_audio.py. None: the hold tone, no messages.
+    waiting_audio: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Its admins and viewers see server status on their dashboard (plain states only); set by super admins.
     show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)

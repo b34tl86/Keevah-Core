@@ -7,14 +7,15 @@ An archive is a gzipped tar of:
 - `keys.age`, those secrets, sealed again to the same age key, so a restore can leave them out on another server;
 - `knowledge/…`, the uploaded knowledge files (`settings.knowledge_dir`, already encrypted with DB_ENCRYPT_KEY);
 - `failed_ingest/…`, call records the telephony service couldn't deliver (`logs/failed_ingest`);
+- `waiting_audio/…`, each organisation's waiting audio uploads, phone-ready (`settings.waiting_audio_dir`);
 - `manifest.json`: the format version, the server id and edition it came from, where each part lived, every
   file's sha256 and a fingerprint of DB_ENCRYPT_KEY (the first 16 hex characters of its sha256), so a restore
   can tell the right key from a wrong one.
 
 A backup of one organisation (`build_organisation`, Back up now) holds only `database.db` cut down to that
 organisation's rows (ORG_ROWS; every other table is emptied and its people's passwords blanked), its knowledge
-files and its unsaved call records, with a manifest saying `scope: "organisation"` (format 3). No .env and none of
-the server's secrets. Restores refuse it: restoring a single organisation isn't available yet.
+files, its waiting audio and its unsaved call records, with a manifest saying `scope: "organisation"` (format 3). No
+.env and none of the server's secrets. Restores refuse it: restoring a single organisation isn't available yet.
 
 It's then encrypted to an age public key. Plain copies only ever exist in a staging folder of mode 700 that the
 caller removes. This module reads Keevah's settings only inside `build` / `Sources.from_settings`, never at import:
@@ -42,7 +43,8 @@ MANIFEST = "manifest.json"
 MANIFEST_VERSION = 2
 READABLE_VERSIONS = (1, 2)  # 1: before server ids, with the secrets in the .env copy
 # Each part's name inside the archive. Restores accept these names and nothing else.
-MEMBERS = {"database": "database.db", "env": ".env", "knowledge": "knowledge", "failed_ingest": "failed_ingest"}
+MEMBERS = {"database": "database.db", "env": ".env", "knowledge": "knowledge", "failed_ingest": "failed_ingest",
+           "waiting_audio": "waiting_audio"}
 # The .env's secrets, sealed again on their own (to the same age key), so a restore can leave them out on another
 # server. Never a path of its own: it goes back into the .env.
 KEYS = "keys.age"
@@ -54,7 +56,7 @@ SECRET_ENV = {"DB_ENCRYPT_KEY", "JWT_SECRET_KEY", "INTERNAL_API_SECRET", "ASTERI
               "GEMINI_API_KEY", "SETUP_CODE", "SUPER_ADMIN_PASSWORD"}
 SECRET_ENDINGS = ("SECRET", "PASSWORD", "TOKEN", "_KEY")
 NOT_SECRET_ENV = {"BACKUP_AGE_RECIPIENT"}
-FOLDERS = ("knowledge", "failed_ingest")
+FOLDERS = ("knowledge", "failed_ingest", "waiting_audio")
 PROJECT_DIR = Path(__file__).resolve().parents[3]
 CHUNK = 1024 * 1024
 DAMAGED = (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile)  # a broken archive, not a full disk
@@ -73,6 +75,7 @@ class Sources:
     env_file: Path | None
     knowledge: Path
     failed_ingest: Path
+    waiting_audio: Path | None = None  # None: not backed up (a caller from before waiting audio)
 
     @classmethod
     def from_settings(cls) -> "Sources":
@@ -91,7 +94,8 @@ class Sources:
         # The packaged app keeps everything in its data folder, beside keevah.env: paths are recorded from there.
         root = env_path.parent if env_path is not None and env_path.name == identity.PACKAGED_ENV else PROJECT_DIR
         return cls(root=root, database=Path(url.database).absolute(), env_file=env_path,
-                   knowledge=Path(settings.knowledge_dir).absolute(), failed_ingest=FAILED_INGEST_DIR)
+                   knowledge=Path(settings.knowledge_dir).absolute(), failed_ingest=FAILED_INGEST_DIR,
+                   waiting_audio=Path(settings.waiting_audio_dir).absolute())
 
 
 def key_fingerprint(key: str) -> str:
@@ -250,6 +254,8 @@ def build(staging: Path, sources: Sources | None = None, recipient_text: str | N
             secret_names = []  # nothing to seal them to: left out
     for part in FOLDERS:
         folder = getattr(sources, part)
+        if folder is None:
+            continue
         for path in _files_under(folder):
             if _kept_out(path, folder, identity_dir):
                 continue
@@ -271,6 +277,8 @@ def build(staging: Path, sources: Sources | None = None, recipient_text: str | N
             "env": _recorded(env_file, sources.root) if env_file is not None else None,
             "knowledge": _recorded(sources.knowledge, sources.root),
             "failed_ingest": _recorded(sources.failed_ingest, sources.root),
+            # Left out by a caller that doesn't back it up (and by backups from before waiting audio).
+            **({"waiting_audio": _recorded(sources.waiting_audio, sources.root)} if sources.waiting_audio else {}),
         },
         "files": files,
     }
@@ -316,6 +324,7 @@ ORG_ROWS: dict[str, str] = {
     "knowledge_chunks": "tenant_id = :t",
     "knowledge_questions": "tenant_id = :t",
     "audit_events": "tenant_id = :t",
+    "waiting_audio_files": "tenant_id = :t",
 }
 # Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",
@@ -395,8 +404,9 @@ def organisation_dead_letters(folder: Path, tenant_id: int) -> list[Path]:
 
 def build_organisation(staging: Path, organisation: Organisation, sources: Sources | None = None) -> Path:
     """Build the plain archive of one organisation in `staging` (a private folder the caller removes): a copy of
-    the database holding only its rows (see ORG_ROWS), its knowledge files and its unsaved call records. No .env and
-    no secrets of the server: its encrypted fields stay sealed with the server's database key, which isn't in it."""
+    the database holding only its rows (see ORG_ROWS), its knowledge files, its waiting audio and its unsaved call
+    records. No .env and no secrets of the server: its encrypted fields stay sealed with the server's database key,
+    which isn't in it."""
     from backend.config import settings
     from backend.database import utcnow
     from backend.services import identity
@@ -418,6 +428,13 @@ def build_organisation(staging: Path, organisation: Organisation, sources: Sourc
         name = f"{MEMBERS['knowledge']}/{path.relative_to(sources.knowledge).as_posix()}"
         with open(path, "rb") as reader:
             files[name] = _copy_hashed(reader, content / name)
+    if sources.waiting_audio is not None:
+        for path in _files_under(sources.waiting_audio / str(int(organisation.id))):
+            if _kept_out(path, sources.waiting_audio, identity_dir):
+                continue
+            name = f"{MEMBERS['waiting_audio']}/{path.relative_to(sources.waiting_audio).as_posix()}"
+            with open(path, "rb") as reader:
+                files[name] = _copy_hashed(reader, content / name)
     for path in organisation_dead_letters(sources.failed_ingest, organisation.id):
         name = f"{MEMBERS['failed_ingest']}/{path.relative_to(sources.failed_ingest).as_posix()}"
         with open(path, "rb") as reader:

@@ -124,6 +124,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
         dead_letter_dir=Path(cfg.log_dir) / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
+        waiting_dir=Path(cfg.waiting_audio_dir),
         consult_bridge_factory=consult_bridge_factory,
     )
 

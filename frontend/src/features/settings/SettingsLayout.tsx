@@ -47,6 +47,7 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/knowledge", label: "Knowledge", scoped: true, cap: "knowledge.view" },
       { path: "/settings/hours", label: "Opening hours", scoped: true, form: "hours" },
       { path: "/settings/call-timing", label: "Call timing", scoped: true, form: "call-timing" },
+      { path: "/settings/waiting-audio", label: "Waiting audio", scoped: true, form: "waiting-audio" },
     ],
   },
   {

@@ -25,6 +25,7 @@ from backend.schemas.common import (
     Subdomain,
 )
 from backend.schemas.member import FirstOwner
+from backend.schemas.waiting_audio import WaitingAudioSettings
 from backend.voice_catalog import VoiceName
 
 Prompt = Annotated[str, StringConstraints(min_length=1, max_length=20000)]
@@ -263,6 +264,8 @@ class TenantUpdate(BaseModel):
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
+    # What callers hear while they wait (Settings -> Waiting audio, and each department's own); null: the hold tone.
+    waiting_audio: WaitingAudioSettings | None = None
 
     # Who gets this organisation's call summaries. The email server is a platform setting (System page).
     notification_email: EmailStr | None = None
@@ -340,6 +343,7 @@ class TenantOut(BaseModel):
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
     allow_live_transfer: bool = False
     outside_line_prefix: str = ""
+    waiting_audio: dict | None = None  # backend/schemas/waiting_audio.py WaitingAudioSettings; null: the hold tone
     # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.
     staff_with_pin: list[str] = Field(default_factory=list)
     show_server_status: bool = False

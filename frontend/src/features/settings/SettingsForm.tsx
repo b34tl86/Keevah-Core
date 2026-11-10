@@ -28,6 +28,10 @@ import { StaffSection } from "./StaffSection";
 import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
 import { SoleSection } from "./sole-section";
 import { useSettingsHref } from "./use-settings-href";
+import { DepartmentWaitingSection } from "./waiting-audio/DepartmentWaitingSection";
+import { WaitingAudioSection } from "./waiting-audio/WaitingAudioSection";
+import { WaitingAudioTools } from "./waiting-audio/WaitingAudioTools";
+import { waitingKeys } from "./waiting-audio/api";
 import {
   buildPayload,
   canEditField,
@@ -87,6 +91,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       void queryClient.invalidateQueries({ queryKey: tenantKeys.list() });
       // The words callers hear depend on the wording, the names and the voice.
       void queryClient.invalidateQueries({ queryKey: tenantKeys.notice(tenant.id) });
+      // Which uploads are in use, and which typed messages are being recorded.
+      void queryClient.invalidateQueries({ queryKey: waitingKeys.all(tenant.id) });
       // The dashboard shows times in the organisation's zone, which /auth/me reports.
       // It also lists the organisations a member can use, which switching one off changes.
       if (updated.time_zone !== tenant.time_zone || updated.is_active !== tenant.is_active || updated.name !== tenant.name) {
@@ -211,6 +217,10 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <HoursSection form={form} canChangeZone={canEditField(me, "time_zone")} />;
       case "retention":
         return <RetentionSection form={form} />;
+      case "waiting-audio":
+        return <WaitingAudioSection form={form} tenant={tenant} />;
+      case "department-waiting":
+        return <DepartmentWaitingSection form={form} tenant={tenant} />;
     }
   };
 
@@ -244,6 +254,9 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         </form>
         {/* Outside the form: these act at once, on the saved organisation, and are never part of a save. */}
         {isSuper && page.id === "retention" && <DangerZone tenant={tenant} />}
+        {page.id === "waiting-audio" && sections.includes("waiting-audio") && (
+          <WaitingAudioTools tenant={tenant} form={form} dirty={isDirty} />
+        )}
       </div>
     </div>
   );

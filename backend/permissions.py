@@ -71,8 +71,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.SETTINGS_VIEW: CapInfo("Reception", "Open settings",
                                "See the organisation's settings. Changing them needs the permissions below."),
     Cap.SETTINGS_RECEPTION: CapInfo("Reception", "Edit reception settings",
-                                    "Name, voice, greeting, call timing, email summaries, retention and the phone "
-                                    "system."),
+                                    "Name, voice, greeting, waiting audio, call timing, email summaries, retention "
+                                    "and the phone system."),
     Cap.SETTINGS_AI_NOTICE: CapInfo("Reception", "Edit the AI notice",
                                     "What callers hear first about talking to an AI."),
     Cap.SETTINGS_DEPARTMENTS: CapInfo("Reception", "Edit departments",
@@ -180,6 +180,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "staff_match_caller_name": Cap.SETTINGS_DEPARTMENTS,
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
+    "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

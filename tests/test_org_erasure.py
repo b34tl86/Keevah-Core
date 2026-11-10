@@ -45,6 +45,7 @@ from backend.models import (
     UserRole,
     UserSession,
     VerificationCode,
+    WaitingAudioFile,
 )
 from backend.services import (
     activity,
@@ -139,6 +140,8 @@ def populate(db, tenant, tag: str) -> dict:
                           display_text="Do you open on Sunday?"),
         Contact(tenant_id=tenant.id, name="Ahmed at Emaar", number="+971501234567", created_by="John Smith"),
         StaffPin(tenant_id=tenant.id, name="John Smith", pin_hash="hash"),
+        WaitingAudioFile(tenant_id=tenant.id, kind="music", name="Jingle.wav", key="ab" * 32, duration_ms=2000,
+                         rights_confirmed=True),
         AuditEvent(action="tenant.created", tenant_id=tenant.id, target_type="tenant", target_id=str(tenant.id),
                    details={"name": tenant.name}),
     ])
