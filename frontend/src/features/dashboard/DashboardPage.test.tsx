@@ -868,6 +868,37 @@ describe("DashboardPage: a new release", () => {
     expect(screen.getByRole("link", { name: "See what's new" })).toHaveAttribute("href", "/system#updates");
   });
 
+  it("See what's new opens the release notes, with Update now and Schedule", async () => {
+    withApi({
+      updates: {
+        ...RELEASE,
+        installed: "1.4.0",
+        latest: "1.6.0",
+        live_calls: 0,
+        backups: true,
+        notes: [
+          { version: "1.6.0", date: "2026-12-01", body: "- **Calls** no longer drop." },
+          { version: "1.5.0", date: "2026-11-20", body: "Updates from the dashboard." },
+        ],
+      },
+    });
+    const { user } = renderRoutes(routes, { path: "/", me: superMe });
+    const open = await screen.findByRole("button", { name: "See what's new" });
+    await user.click(open);
+    const dialog = await screen.findByRole("dialog", { name: "What's new in Keevah 1.6.0" });
+    expect(within(dialog).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Keevah 1.6.0", "Keevah 1.5.0"]);
+    expect(within(dialog).getByRole("button", { name: "Schedule" })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    const confirm = await screen.findByRole("dialog", { name: "Update to Keevah 1.6.0 now?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /now\?$/ })).not.toBeInTheDocument());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(open).toHaveFocus());
+  });
+
   it("says when one is scheduled", async () => {
     withApi({ updates: { ...RELEASE, scheduled: { at: "2026-11-06T22:00:00", version: "1.5.0", by: "Sam" } } });
     renderRoutes(routes, { path: "/", me: superMe });
