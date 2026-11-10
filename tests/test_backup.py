@@ -621,6 +621,49 @@ def test_archives_are_written_whole_and_private(tmp_path, live, factory, folder,
     assert not missing.exists()
 
 
+def test_a_folder_keevah_isnt_allowed_into_says_so_not_that_it_is_missing(tmp_path, monkeypatch):
+    """e.g. /home/techadmin/Backups: Ubuntu keeps home folders private, so the service user can't even look."""
+    from pathlib import Path
+
+    from backend.services.backup import targets
+    from backend.services.backup.targets import LocationUnreachable
+    home = tmp_path / "home" / "techadmin" / "Backups"
+    home.mkdir(parents=True)
+    real_stat = Path.stat
+
+    def closed(self, *a, **kw):
+        if self == home:
+            raise PermissionError(13, "Permission denied")
+        return real_stat(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "stat", closed)
+    monkeypatch.setattr(targets, "_service_user", lambda: "keevah")
+    with pytest.raises(LocationUnreachable) as caught:
+        FolderTarget(home).free_bytes()
+    message = str(caught.value)
+    assert "isn't allowed into" in message and "doesn't exist" not in message
+    assert "/var/backups/keevah" in message and "sudo chown keevah:keevah" in message
+
+
+def test_a_folder_keevah_cant_write_to_says_whose_it_should_be(tmp_path, monkeypatch):
+    from backend.services.backup import targets
+    from backend.services.backup.targets import LocationUnreachable
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    monkeypatch.setattr(targets.os, "access", lambda *a, **kw: False)
+    monkeypatch.setattr(targets, "_service_user", lambda: "keevah")
+    with pytest.raises(LocationUnreachable, match=f"can't write to the backup folder {folder}.*sudo chown keevah:keevah"):
+        FolderTarget(folder).free_bytes()
+
+
+def test_a_file_is_not_a_backup_folder(tmp_path):
+    from backend.services.backup.targets import LocationUnreachable
+    file = tmp_path / "backups"
+    file.write_text("x")
+    with pytest.raises(LocationUnreachable, match="is a file, not a folder"):
+        FolderTarget(file).free_bytes()
+
+
 def leftovers(live, folder, tmp_path) -> dict:
     """What a backup killed half way leaves (plain copies beside the database, a .part in the backup folder), two
     hours old; the same, fresh (a run still going); and things that only look like them."""

@@ -61,6 +61,15 @@ def _probe_name() -> str:
     return f".keevah-probe-{secrets.token_hex(6)}"
 
 
+def _service_user() -> str:
+    """The account Keevah runs as ("keevah" on a server set up by install.sh), for the fix in a folder message."""
+    try:
+        import pwd  # not on Windows
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (ImportError, AttributeError, KeyError):
+        return "keevah"
+
+
 @dataclass(frozen=True)
 class Entry:
     name: str
@@ -92,10 +101,26 @@ class FolderTarget:
         self.label = f"the backup folder {self.root}"
 
     def _folder(self) -> Path:
-        if not self.root.is_dir():
-            raise LocationUnreachable(f"The backup folder {self.root} doesn't exist. Create it (owned by the service "
-                                      "user, mode 700) or mount the NAS there.")
-        mode = stat.S_IMODE(self.root.stat().st_mode)
+        user = _service_user()
+        fix = f"sudo chown {user}:{user} {self.root} && sudo chmod 700 {self.root}"
+        try:
+            info = self.root.stat()
+        except PermissionError:
+            # Usually a folder inside someone's home folder: Ubuntu makes /home/<name> private to that person.
+            raise LocationUnreachable(
+                f"Keevah isn't allowed into {self.root}: it runs as the user {user}, and a folder it sits in is "
+                f"closed to that user. Folders in someone's home folder are private to them. Use a folder such as "
+                f"/var/backups/keevah instead: sudo mkdir -p /var/backups/keevah && sudo chown {user}:{user} "
+                f"/var/backups/keevah && sudo chmod 700 /var/backups/keevah") from None
+        except OSError:
+            raise LocationUnreachable(f"The backup folder {self.root} doesn't exist. Create it and give it to Keevah "
+                                      f"(sudo mkdir -p {self.root} && {fix}), or mount the NAS there.") from None
+        if not stat.S_ISDIR(info.st_mode):
+            raise LocationUnreachable(f"{self.root} is a file, not a folder. Choose a folder.")
+        if not os.access(self.root, os.W_OK | os.X_OK):
+            raise LocationUnreachable(f"Keevah can't write to the backup folder {self.root}: it runs as the user "
+                                      f"{user}, who doesn't own it. Give it to Keevah: {fix}")
+        mode = stat.S_IMODE(info.st_mode)
         if mode & 0o077:
             log.warning("Backups: the backup folder %s is open to other users (mode %o); set it to 700",
                         self.root, mode)
