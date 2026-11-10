@@ -527,8 +527,8 @@ function LocationFields({ draft, errors, set }: { draft: Draft; errors: Record<s
         set={set}
         error={errors.path}
         mono
-        placeholder="/srv/keevah-backups"
-        description="It must already exist and be writable by Keevah. For NFS, mount the share on the server and pick its folder here."
+        placeholder="/var/backups/keevah"
+        description="It must already exist and belong to the keevah user (sudo chown keevah:keevah). Not inside a home folder like /home/you: Keevah can't open those. For NFS, mount the share on the server and pick its folder here."
       />
     );
   }
