@@ -40,7 +40,7 @@ from backend.models import (
     User,
     UserRole,
 )
-from backend.services import ai_models, ai_notice, audit_service, system_status
+from backend.services import ai_models, ai_notice, audit_service, system_status, waiting_audio
 from backend.services.crypto import decrypt_value
 
 log = logging.getLogger(__name__)
@@ -82,10 +82,10 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
 def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None = None) -> dict[str, int]:
     """Erase the organisation and everything about it: every row with its tenant_id (its memberships, the accounts
     of people in no other organisation with their sessions, codes and two-step factors, its calls, knowledge,
-    incidents...), its knowledge files, its AI notice recording and its unsaved call records. Its audit lines stay,
-    with their details blanked. Only once it is switched off. An account that also belongs to another organisation
-    stays, and so does every operator's; platform-wide settings are never touched. erased["users"] counts the
-    accounts deleted, erased["memberships"] the memberships."""
+    incidents...), its knowledge files, its waiting audio, its AI notice recording and its unsaved call records.
+    Its audit lines stay, with their details blanked. Only once it is switched off. An account that also belongs
+    to another organisation stays, and so does every operator's; platform-wide settings are never touched.
+    erased["users"] counts the accounts deleted, erased["memberships"] the memberships."""
     if tenant.is_active:
         raise StillActive
     _require_cascades(db)
@@ -124,6 +124,7 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
         db.rollback()
         raise
     _remove_folder(_knowledge_folder(tenant_id))
+    waiting_audio.remove_organisation(tenant_id)
     _unlink([notice_audio] if notice_audio else [], "AI notice recording")
     _unlink(dead_letters, "unsaved call record")
     return erased

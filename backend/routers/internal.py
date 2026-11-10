@@ -27,9 +27,19 @@ from backend.schemas.internal import (
     TelephonyConfig,
     TestCallClaim,
     TestCallClaimOut,
+    TestCallFinished,
 )
 from backend.database import utcnow
-from backend.services import ai_models, ai_notice, audit_service, contacts, gemini_key, staff_pins, test_calls
+from backend.services import (
+    ai_models,
+    ai_notice,
+    audit_service,
+    contacts,
+    gemini_key,
+    staff_pins,
+    test_calls,
+    waiting_audio,
+)
 from backend.services.phone_numbers import dial_string, uae_number
 from backend.services.call_service import ingest_call
 from backend.services.email_service import (
@@ -97,6 +107,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         summary_fallback_model=models.summary_fallback_model, gemini_api_key=gemini_key.current(db) or None,
         has_knowledge=has_knowledge(db, tenant.id),
         ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
+        waiting_audio=waiting_audio.telephony_config(db, tenant, models.live_model),
     )
 
 
@@ -162,7 +173,7 @@ def ingest(
     return log
 
 
-@router.post("/test-calls/claim", response_model=TestCallClaimOut)
+@router.post("/test-calls/claim", response_model=TestCallClaimOut, response_model_exclude_unset=True)
 @limiter.exempt
 def claim_test_call(body: TestCallClaim, request: Request, db: Session = Depends(get_db)):
     """The telephony service registering an answered test call. Refused: it hangs up on the call."""
@@ -174,7 +185,17 @@ def claim_test_call(body: TestCallClaim, request: Request, db: Session = Depends
         db.rollback()
         test_calls.unconfirmed(db, body.token, body.call_uuid)
         result = test_calls.ClaimResult(False, test_calls.UNCONFIRMED)
+    if result.waiting_test is not None:  # only a waiting audio test says what to play
+        return TestCallClaimOut(ok=result.ok, reason=result.reason, waiting_test=result.waiting_test)
     return TestCallClaimOut(ok=result.ok, reason=result.reason)
+
+
+@router.post("/test-calls/finished", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.exempt
+def finished_test_call(body: TestCallFinished, request: Request, db: Session = Depends(get_db)):
+    """A waiting audio test call has ended: it makes no call record, so this finishes its test."""
+    test_calls.finish_played(db, body.tenant_id, body.call_uuid)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/dial-out", response_model=DialOutResult)

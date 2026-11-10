@@ -119,6 +119,17 @@ ROWS: list[Row] = [
     Row("GET", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
+    # --- waiting audio (issue #27): seeing the uploads needs settings.view; uploading, deleting, playing and the test
+    # call need settings.reception (Owners, Admins and operators). Receptionists and managers have neither.
+    Row("GET", "/api/tenants/{tenant_id}/waiting-audio", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/waiting-audio/files", outsider(ADMINS, HIDDEN)),  # past the guard: 422
+    Row("DELETE", "/api/tenants/{tenant_id}/waiting-audio/files/{file_id}", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/waiting-audio/files/{file_id}/audio", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/waiting-audio/tracks/{track}/audio", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/waiting-audio/message-preview", outsider(ADMINS, HIDDEN)),  # 422, no body
+    Row("POST", "/api/tenants/{tenant_id}/waiting-audio/test-call", outsider(ADMINS, HIDDEN)),  # 422, no body
+    Row("GET", "/api/tenants/{tenant_id}/waiting-audio/test-call/{test_id}", outsider(ADMINS, HIDDEN),
+        params={"test_id": "waiting_test_id"}),
     # --- people
     Row("GET", "/api/users", outsider(SUPER, DENY)),
     Row("POST", "/api/users", outsider(SUPER, DENY)),
