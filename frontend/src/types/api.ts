@@ -606,6 +606,37 @@ export interface BackupRun {
   size_bytes: number | null;
   /** What happened, in plain words: "Saved 12.4 MB as …", or why it failed. */
   detail: string;
+  /** The archive's file name and its sha256 (null when the run failed). */
+  name?: string | null;
+  sha256?: string | null;
+  /** "nightly", "start-up", "requested" (Back up now), "update" or "command line". */
+  trigger?: string | null;
+  /** Back up now's choices, when it was one. */
+  scope?: BackupScope | null;
+  organisation?: { id: number; name: string } | null;
+  destination?: BackupDestination | null;
+  label?: string | null;
+  keep?: boolean | null;
+  by?: string | null;
+  /** A backup made for download, while it's still there to download (for an hour, or until it's downloaded). */
+  download?: { name: string; sha256: string; size_bytes: number; until: string } | null;
+}
+
+export type BackupScope = "everything" | "organisation";
+export type BackupDestination = "location" | "download" | "both";
+export type BackupPhase = "preparing" | "encrypting" | "saving";
+
+/** The backup running now: its step and the size so far. */
+export interface BackupProgress {
+  phase: BackupPhase;
+  bytes: number | null;
+  started_at?: string;
+  trigger?: string;
+  scope?: BackupScope;
+  organisation?: { id: number; name: string } | null;
+  destination?: BackupDestination;
+  label?: string | null;
+  by?: string | null;
 }
 
 /** GET /api/system/backups (super admin). Where backups go, when and how many are kept: Settings → Backups. */
@@ -613,6 +644,8 @@ export interface BackupStatus {
   /** A location and the age key are set (in Settings → Backups, or .env). */
   configured: boolean;
   last: BackupRun | null;
+  /** A backup running now (any kind), or null. */
+  running?: BackupProgress | null;
   /** The next scheduled run (naive UTC); null when backups aren't set up. */
   next_run_at: string | null;
   /** How many copies are kept; null when they're kept by age (keep_days). */

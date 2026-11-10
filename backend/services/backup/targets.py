@@ -1,7 +1,8 @@
 """Where backup archives are kept: a folder (or a NAS mounted on one), an SMB share, or an S3-compatible bucket.
 
-A target only ever touches archives named like its own (`keevah-backup-<UTC time>.tar.gz.age`): it lists and
-deletes nothing else, so pruning can never remove someone else's file that happens to share the folder. The one
+A target only ever touches archives named like its own (`keevah-backup-<UTC time>.tar.gz.age`, or
+`keevah-org-<organisation>-<UTC time>.tar.gz.age` for a backup of one organisation): it lists and deletes nothing
+else, so pruning can never remove someone else's file that happens to share the folder. The one
 exception is the probe file Test connection writes and removes at once (`.keevah-probe-<random>`).
 
 Every target raises `LocationUnreachable` when it can't reach its location, so the outage alerts can say so.
@@ -24,8 +25,10 @@ from backend.services.backup import BackupError
 
 log = logging.getLogger(__name__)
 
-# keevah-backup-*.tar.gz.age, with the * a UTC time (so names sort oldest first). Nothing else is ever ours.
-NAME_PATTERN = re.compile(r"keevah-backup-(\d{8}T\d{6})Z\.tar\.gz\.age")
+# keevah-backup-*.tar.gz.age, with the * a UTC time; keevah-org-<subdomain>-*.tar.gz.age for a backup of one
+# organisation. Nothing else is ever ours.
+NAME_PATTERN = re.compile(r"keevah-(?:backup|org-(?P<org>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))-"
+                          r"(?P<at>\d{8}T\d{6})Z\.tar\.gz\.age")
 PART_PATTERN = re.compile(NAME_PATTERN.pattern + r"\.part")  # one being written (put)
 COPY_CHUNK = 1024 * 1024
 PROBE_BODY = b"Keevah checks it can write here. This file is removed straight away.\n"
@@ -45,10 +48,29 @@ def archive_name(at: datetime) -> str:
     return f"keevah-backup-{at:%Y%m%dT%H%M%S}Z.tar.gz.age"
 
 
+def org_archive_name(slug: str, at: datetime) -> str:
+    """The archive's name for a backup of one organisation (`slug`: its subdomain) at `at` (naive UTC)."""
+    return f"keevah-org-{slug}-{at:%Y%m%dT%H%M%S}Z.tar.gz.age"
+
+
 def archive_time(name: str) -> datetime | None:
     """When an archive was made (naive UTC), read from its name."""
     match = NAME_PATTERN.fullmatch(name)
-    return datetime.strptime(match.group(1), "%Y%m%dT%H%M%S") if match else None
+    return datetime.strptime(match.group("at"), "%Y%m%dT%H%M%S") if match else None
+
+
+def archive_org(name: str) -> str | None:
+    """The organisation (its subdomain) a backup of one organisation is of; None for a whole-server backup."""
+    match = NAME_PATTERN.fullmatch(name)
+    return match.group("org") if match else None
+
+
+def is_archive_name(name: str) -> bool:
+    return bool(NAME_PATTERN.fullmatch(name or ""))
+
+
+def _oldest_first(entry: Entry):
+    return archive_time(entry.name) or datetime.min, entry.name
 
 
 def _own(name: str) -> str:
@@ -166,10 +188,15 @@ class FolderTarget:
         for entry in os.scandir(self.root):
             if NAME_PATTERN.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
                 found.append(Entry(entry.name, entry.stat(follow_symlinks=False).st_size))
-        return sorted(found, key=lambda e: e.name)
+        return sorted(found, key=_oldest_first)
 
     def get(self, name: str, dest: Path) -> None:
         shutil.copyfile(self._folder() / _own(name), dest)
+
+    def local_path(self, name: str) -> Path | None:
+        """The archive itself, to send as it is (a download); None when it isn't there."""
+        path = self._folder() / _own(name)
+        return path if path.is_file() and not path.is_symlink() else None
 
     def delete(self, name: str) -> None:
         path = self.root / _own(name)
@@ -300,7 +327,7 @@ class SmbTarget:
                 except Exception:
                     size = None
                 out.append(Entry(name, size))
-        return sorted(out, key=lambda e: e.name)
+        return sorted(out, key=_oldest_first)
 
     def list(self) -> list[str]:
         return [e.name for e in self.entries()]
@@ -397,7 +424,7 @@ class S3Target:
                         found.append(Entry(name, item.get("Size")))
         except Exception as exc:
             raise self._unreachable(exc, "list") from exc
-        return sorted(found, key=lambda e: e.name)
+        return sorted(found, key=_oldest_first)
 
     def list(self) -> list[str]:
         return [e.name for e in self.entries()]

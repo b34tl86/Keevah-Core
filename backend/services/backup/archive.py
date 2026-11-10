@@ -11,6 +11,11 @@ An archive is a gzipped tar of:
   file's sha256 and a fingerprint of DB_ENCRYPT_KEY (the first 16 hex characters of its sha256), so a restore
   can tell the right key from a wrong one.
 
+A backup of one organisation (`build_organisation`, Back up now) holds only `database.db` cut down to that
+organisation's rows (ORG_ROWS; every other table is emptied and its people's passwords blanked), its knowledge
+files and its unsaved call records, with a manifest saying `scope: "organisation"` (format 3). No .env and none of
+the server's secrets. Restores refuse it: restoring a single organisation isn't available yet.
+
 It's then encrypted to an age public key. Plain copies only ever exist in a staging folder of mode 700 that the
 caller removes. This module reads Keevah's settings only inside `build` / `Sources.from_settings`, never at import:
 the restore script runs it on machines without a `.env`.
@@ -269,16 +274,169 @@ def build(staging: Path, sources: Sources | None = None, recipient_text: str | N
         },
         "files": files,
     }
+    return _pack(staging, content, manifest)
+
+
+def _pack(staging: Path, content: Path, manifest: dict) -> Path:
+    """Tar and gzip the manifest and every file it lists from `content`, then remove the plain copies."""
     out = staging / "backup.tar.gz"
     body = json.dumps(manifest, indent=2, sort_keys=True).encode()
     with _private_file(out) as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
         info = _plain(tarfile.TarInfo(MANIFEST))
         info.size = len(body)
         tar.addfile(info, io.BytesIO(body))
-        for name in sorted(files):
+        for name in sorted(manifest["files"]):
             tar.add(content / name, arcname=name, recursive=False, filter=_plain)
     shutil.rmtree(content)  # the plain copies have served their purpose
     return out
+
+
+# ------------------------------------------------------------------ one organisation
+
+# Which rows of each table a backup of one organisation keeps (an SQL condition, :t its id). Every other table is
+# emptied, whatever it is: a table added later stays out until it's listed here (tests check every model is
+# either here or in ORG_LEFT_OUT, so nobody forgets to decide). Applied in this order (later conditions read the
+# rows earlier ones left).
+ORG_ROWS: dict[str, str] = {
+    "tenants": "id = :t",
+    "memberships": "tenant_id = :t",
+    # Its people, never an operator. Their passwords are blanked below.
+    "users": "role != 'super_admin' AND (tenant_id = :t OR id IN (SELECT user_id FROM memberships))",
+    "roles": "tenant_id = :t OR tenant_id IS NULL",  # its own roles and the built-ins they refer to
+    "call_logs": "tenant_id = :t",
+    "transcripts": "call_log_id IN (SELECT id FROM call_logs)",
+    "call_tallies": "tenant_id = :t",
+    "call_tally_breakdowns": "tenant_id = :t",
+    "contacts": "tenant_id = :t",
+    "staff_pins": "tenant_id = :t",
+    "test_calls": "tenant_id = :t",
+    "incidents": "tenant_id = :t",
+    "knowledge_sources": "tenant_id = :t",
+    "knowledge_pages": "tenant_id = :t",
+    "knowledge_chunks": "tenant_id = :t",
+    "knowledge_questions": "tenant_id = :t",
+    "audit_events": "tenant_id = :t",
+}
+# Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, and backups' own records.
+ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",
+                          "user_factors", "recovery_codes", "backup_records"})
+ORG_SCOPE = "organisation"
+ORG_MANIFEST_VERSION = 3  # older restores refuse it outright (they'd take it for a whole server's backup)
+ORG_RESTORE_REFUSED = "This is a backup of one organisation. Restoring a single organisation isn't available yet."
+
+
+@dataclass(frozen=True)
+class Organisation:
+    id: int
+    name: str
+    subdomain: str
+
+
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _trim_to_organisation(path: Path, tenant_id: int) -> dict[str, int]:
+    """Leave only one organisation's rows in the database copy at `path`, blank its people's passwords, then rebuild
+    the file (VACUUM) so nothing deleted lingers in its free pages. Returns the rows kept, by table."""
+    try:
+        con = sqlite3.connect(path)
+        try:
+            con.execute("PRAGMA foreign_keys=OFF")  # the copy is trimmed table by table, never cascaded
+            con.execute("PRAGMA secure_delete=ON")
+            tables = [r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            if any("VIRTUAL TABLE" in (r[0] or "").upper() for r in con.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table'")):
+                raise ArchiveError("The database holds a table this backup can't split by organisation.")
+            kept: dict[str, int] = {}
+            for table in [t for t in ORG_ROWS if t in tables] + [t for t in tables if t not in ORG_ROWS]:
+                rule = ORG_ROWS.get(table)
+                if rule is None:
+                    con.execute(f"DELETE FROM {_quoted(table)}")
+                else:  # NOT COALESCE: a row whose condition is NULL (no tenant_id) goes too
+                    con.execute(f"DELETE FROM {_quoted(table)} WHERE NOT COALESCE(({rule}), 0)", {"t": tenant_id})
+                kept[table] = con.execute(f"SELECT count(*) FROM {_quoted(table)}").fetchone()[0]
+            if "users" in tables:
+                con.execute("UPDATE users SET hashed_password = ''")
+            con.commit()
+            con.execute("VACUUM")
+            check = con.execute("PRAGMA integrity_check").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        raise ArchiveError(f"Couldn't take the organisation's data from the database copy "
+                           f"({type(exc).__name__}: {exc}).") from exc
+    if check != [("ok",)]:
+        raise ArchiveError("The organisation's database copy failed its integrity check.")
+    if kept.get("tenants") != 1:
+        raise ArchiveError("That organisation isn't in the database any more.")
+    return kept
+
+
+def organisation_dead_letters(folder: Path, tenant_id: int) -> list[Path]:
+    """The unsaved call records (sealed with the database key) that say they're this organisation's."""
+    from cryptography.fernet import InvalidToken
+
+    from backend.services.crypto import decrypt_value
+
+    found = []
+    for path in _files_under(folder):
+        if not path.name.endswith(".json.enc"):
+            continue
+        try:
+            owner = json.loads(decrypt_value(path.read_text(encoding="utf-8")))["tenant_id"]
+        except (OSError, InvalidToken, ValueError, KeyError, TypeError):
+            continue  # unreadable: not known to be this organisation's
+        if type(owner) is int and owner == tenant_id:
+            found.append(path)
+    return found
+
+
+def build_organisation(staging: Path, organisation: Organisation, sources: Sources | None = None) -> Path:
+    """Build the plain archive of one organisation in `staging` (a private folder the caller removes): a copy of
+    the database holding only its rows (see ORG_ROWS), its knowledge files and its unsaved call records. No .env and
+    no secrets of the server: its encrypted fields stay sealed with the server's database key, which isn't in it."""
+    from backend.config import settings
+    from backend.database import utcnow
+    from backend.services import identity
+    from backend.services.system_status import app_version
+
+    sources = sources or Sources.from_settings()
+    identity_dir = identity.folder_for(sources.root)
+    content = staging / "content"
+    content.mkdir(mode=0o700)
+    database = content / MEMBERS["database"]
+    _snapshot_database(sources.database, database)
+    rows = _trim_to_organisation(database, organisation.id)
+    with open(database, "rb") as reader:
+        files = {MEMBERS["database"]: hashlib.file_digest(reader, "sha256").hexdigest()}
+    own_folder = sources.knowledge / str(int(organisation.id))
+    for path in _files_under(own_folder):
+        if _kept_out(path, sources.knowledge, identity_dir):
+            continue
+        name = f"{MEMBERS['knowledge']}/{path.relative_to(sources.knowledge).as_posix()}"
+        with open(path, "rb") as reader:
+            files[name] = _copy_hashed(reader, content / name)
+    for path in organisation_dead_letters(sources.failed_ingest, organisation.id):
+        name = f"{MEMBERS['failed_ingest']}/{path.relative_to(sources.failed_ingest).as_posix()}"
+        with open(path, "rb") as reader:
+            files[name] = _copy_hashed(reader, content / name)
+    manifest = {
+        "version": ORG_MANIFEST_VERSION,
+        "scope": ORG_SCOPE,
+        "organisation": {"id": organisation.id, "name": organisation.name, "subdomain": organisation.subdomain},
+        "created_at": utcnow().isoformat(timespec="seconds"),
+        "app_version": app_version(),
+        "db_key_fingerprint": key_fingerprint(settings.db_encrypt_key),
+        "server_id": identity.ensure_id(identity_dir),
+        "edition": EDITION,
+        "rows": rows,
+        "secrets": [],
+        "paths": {"database": None, "env": None, "knowledge": None, "failed_ingest": None},
+        "files": files,
+    }
+    return _pack(staging, content, manifest)
 
 
 def env_holds_key(env_file: Path | None, key: str) -> bool:
@@ -323,6 +481,8 @@ def _manifest(raw: bytes) -> dict:
         manifest = json.loads(raw)
     except ValueError:
         raise ArchiveError("The backup's manifest can't be read.") from None
+    if isinstance(manifest, dict) and manifest.get("scope") == ORG_SCOPE:
+        raise ArchiveError(ORG_RESTORE_REFUSED)  # never put back in place of the whole server's data
     if not isinstance(manifest, dict) or manifest.get("version") not in READABLE_VERSIONS:
         version = manifest.get("version") if isinstance(manifest, dict) else None
         raise ArchiveError(f"This backup's format (version {version!r}) isn't one this restore understands.")
