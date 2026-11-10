@@ -574,12 +574,25 @@ export interface KnowledgeNote {
 
 /** PageOut: one page of a document or a URL link, for "See the pages". */
 export interface KnowledgePage {
+  id: number;
   /** "page 3" for a document; the page's address for a link. */
   locator: string;
   title: string | null;
   /** "read", "failed" or "skipped". */
   status: string;
   reason: string | null;
+  /** Set when the page looks built by JavaScript and little text was read from it. */
+  warning: string | null;
+  /** Whether View text has the page's text: false for a page read before View text existed. */
+  has_text: boolean;
+}
+
+/** PageTextOut: GET /api/knowledge/sources/{id}/pages/{page_id}/text, what was read from one page. */
+export interface KnowledgePageText {
+  locator: string;
+  title: string | null;
+  /** null for a page read before View text existed: reading the link again fills it. */
+  text: string | null;
 }
 
 /** QuestionOut: something callers asked that the knowledge base couldn't answer. */
@@ -613,7 +626,8 @@ export interface Knowledge {
 /** AskOut: POST /api/knowledge/ask */
 export interface AskAnswer {
   answer: string;
-  sources: Array<{ title: string; locator: string; kind: "document" | "link" | "note" }>;
+  /** The passages the answer was given from, best first, each with where it came from. */
+  sources: Array<{ title: string; locator: string; kind: "document" | "link" | "note"; text: string }>;
   found: boolean;
   ms: number;
 }

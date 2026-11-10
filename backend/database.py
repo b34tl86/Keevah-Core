@@ -176,6 +176,9 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "waiting_audio", "JSON")
         _ensure_column(conn, "test_calls", "purpose", "VARCHAR(16)")
         _ensure_column(conn, "test_calls", "department", "VARCHAR(50)")
+        # View text, and pages that look built by JavaScript (issue #29): what each page read, encrypted like chunks.
+        _ensure_column(conn, "knowledge_pages", "text", "TEXT")
+        _ensure_column(conn, "knowledge_pages", "warning", "VARCHAR(500)")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

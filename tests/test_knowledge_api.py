@@ -928,3 +928,118 @@ def test_managers_read_and_edit_knowledge_and_staff_cannot(manager_client, staff
     assert manager_client.post("/api/knowledge/notes", json={"text": "Parking is free after 6 pm."},
                                headers=H).status_code == 201
     assert staff_client.get("/api/knowledge").status_code == 403
+
+
+# ---- View text, little-text warnings and Ask Keevah's passages (issue #29) ----------------------------------
+
+
+def _site(pages):
+    async def fetch(url, **_):
+        if url in pages:
+            return FetchResult(200, "text/html", pages[url], url)
+        return FetchResult(404, "text/html", b"", url)
+
+    return lambda: fetch
+
+
+def test_view_text_shows_what_was_read_from_each_page(admin_client, monkeypatch):
+    careers = ('<html><head><title>Careers</title></head><body><main><h1>Join us</h1>'
+               '<p><a href="mailto:hr@acme.example">Email our recruitment team</a></p></main>'
+               '<footer><p>Tel: +971 4 555 0000</p><p>Privacy</p></footer></body></html>').encode()
+    monkeypatch.setattr(providers, "fetcher", _site({"http://acme.example/careers": careers}))
+    link = read_link(admin_client, "http://acme.example/careers")
+    (row,) = admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()
+    assert row["status"] == "read" and row["has_text"] is True and row["warning"] is None
+    text = admin_client.get(f"/api/knowledge/sources/{link['id']}/pages/{row['id']}/text").json()
+    assert text == {"locator": "http://acme.example/careers", "title": "Careers",
+                    "text": "Join us\nEmail our recruitment team (hr@acme.example)\nContact details:\n"
+                            "Tel: +971 4 555 0000"}
+
+
+def test_view_text_is_stored_encrypted(admin_client, db, monkeypatch):
+    from sqlalchemy import text as sql
+
+    read_link(admin_client)
+    stored = [row[0] for row in db.execute(sql("SELECT text FROM knowledge_pages WHERE text IS NOT NULL"))]
+    assert stored and not any("X-200" in value for value in stored)
+
+
+def test_view_text_of_a_page_read_before_it_existed_is_empty(admin_client, db, tenant):
+    from backend.models import KnowledgePage
+
+    link = KnowledgeSource(tenant_id=tenant.id, kind="link", title="old", url="http://acme.example/old", status="ready")
+    db.add(link)
+    db.flush()
+    page = KnowledgePage(source_id=link.id, tenant_id=tenant.id, locator="http://acme.example/old", status="read")
+    db.add(page)
+    db.commit()
+    (row,) = admin_client.get(f"/api/knowledge/sources/{link.id}/pages").json()
+    assert row["has_text"] is False
+    assert admin_client.get(f"/api/knowledge/sources/{link.id}/pages/{page.id}/text").json()["text"] is None
+
+
+def test_view_text_only_answers_for_the_pages_own_source_and_organisation(admin_client, db, tenant, monkeypatch):
+    from backend.models import KnowledgePage
+
+    link = read_link(admin_client)
+    page_id = admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()[0]["id"]
+    other_link = KnowledgeSource(tenant_id=tenant.id, kind="link", title="b", url="http://b.example/", status="ready")
+    other_org = make_tenant(db, name="Other", subdomain="other-view-text")
+    theirs = KnowledgeSource(tenant_id=other_org.id, kind="link", title="t", url="http://t.example/", status="ready")
+    db.add_all([other_link, theirs])
+    db.flush()
+    their_page = KnowledgePage(source_id=theirs.id, tenant_id=other_org.id, locator="http://t.example/", status="read",
+                               text="secret")
+    db.add(their_page)
+    db.commit()
+    assert admin_client.get(f"/api/knowledge/sources/{other_link.id}/pages/{page_id}/text").status_code == 404
+    assert admin_client.get(f"/api/knowledge/sources/{theirs.id}/pages/{their_page.id}/text").status_code == 404
+    assert admin_client.get(f"/api/knowledge/sources/{link['id']}/pages/{their_page.id}/text").status_code == 404
+    assert admin_client.get(f"/api/knowledge/sources/{link['id']}/pages/999999/text").status_code == 404
+
+
+def test_a_page_built_by_javascript_is_flagged_on_the_link(admin_client, monkeypatch):
+    from backend.services.knowledge.crawl import LITTLE_TEXT
+
+    def html(body, title):
+        return f"<html><head><title>{title}</title></head><body>{body}</body></html>".encode()
+
+    words = " ".join(["Stainless steel X-200"] * 20)
+    monkeypatch.setattr(providers, "fetcher", _site({
+        "http://acme.example/docs": html(f'<p>{words}</p><a href="/docs/app">app</a>', "Docs"),
+        "http://acme.example/docs/app": html('<div id="root"></div><p>Loading</p><script src="/a.js"></script>', "App"),
+    }))
+    link = read_link(admin_client)
+    assert link["status"] == "ready"
+    assert link["status_detail"] == "Read 2 pages · 1 page may need JavaScript (little text read)"
+    rows = {r["locator"]: r for r in admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()}
+    assert rows["http://acme.example/docs/app"]["warning"] == LITTLE_TEXT
+    assert rows["http://acme.example/docs"]["warning"] is None
+
+
+def test_a_page_with_no_text_that_needs_javascript_says_so(admin_client, monkeypatch):
+    from backend.services.knowledge.crawl import LITTLE_TEXT
+
+    def html(body):
+        return f"<html><head><title>T</title></head><body>{body}</body></html>".encode()
+
+    monkeypatch.setattr(providers, "fetcher", _site({
+        "http://acme.example/docs": html('<p>Stainless steel X-200</p><a href="/docs/app">app</a>'),
+        "http://acme.example/docs/app": html('<div id="__next"></div><script src="/a.js"></script>'),
+    }))
+    link = read_link(admin_client)
+    assert link["status"] == "partial"
+    assert link["status_detail"] == "Couldn't read 1 page · 1 page may need JavaScript (little text read)"
+    rows = {r["locator"]: r for r in admin_client.get(f"/api/knowledge/sources/{link['id']}/pages").json()}
+    assert rows["http://acme.example/docs/app"]["status"] == "failed"
+    assert rows["http://acme.example/docs/app"]["warning"] == LITTLE_TEXT
+
+
+def test_ask_keevah_returns_the_passages_its_answer_came_from(admin_client):
+    read_link(admin_client)
+    asked = admin_client.post("/api/knowledge/ask", json={"question": "X-200 ships in two days"}, headers=H).json()
+    assert asked["found"] is True
+    by_page = {s["locator"]: s for s in asked["sources"]}
+    shipping = by_page["http://acme.example/docs/a"]
+    assert shipping == {"title": "acme.example/docs", "locator": "http://acme.example/docs/a", "kind": "link",
+                        "text": "The X-200 ships in two days"}

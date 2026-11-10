@@ -902,3 +902,120 @@ async def test_pages_are_parsed_off_the_event_loop(monkeypatch):
     result = await run("https://acme.ae/", make_fetcher(site))
     assert result.pages[0].text == "hello"
     assert threads and loop_thread not in threads
+
+
+# ---- contact details (issue #29) --------------------------------------------
+
+
+def page_text(body: str) -> str:
+    return page(body).decode()
+
+
+def cf(email: str, key: int = 0x5A) -> str:
+    """An address as Cloudflare's email protection hides it."""
+    return f"{key:02x}" + "".join(f"{b ^ key:02x}" for b in email.encode())
+
+
+def test_mailto_links_keep_their_address():
+    _, text = html_to_text(page_text(
+        '<p>Send your CV: <a href="mailto:hr@acme.example?subject=CV">Email us</a></p>'
+        '<p>Write to <a href="mailto:info@acme.example">info@acme.example</a></p>'
+        '<p><a href="mailto:Sales%40acme.example"></a></p>'))
+    assert "Send your CV: Email us (hr@acme.example)" in text
+    assert "Write to info@acme.example" in text and "(info@acme.example)" not in text  # said once
+    assert "Sales@acme.example" in text
+
+
+def test_tel_links_keep_their_number():
+    _, text = html_to_text(page_text(
+        '<p><a href="tel:+97145550000">Call our recruitment team</a></p>'
+        '<p>Phone: <a href="tel:+971-4-555-0001">+971 4 555 0001</a></p>'))
+    assert "Call our recruitment team (+97145550000)" in text
+    assert "Phone: +971 4 555 0001" in text and "(+971-4-555-0001)" not in text
+
+
+def test_footer_contact_lines_are_kept_and_the_rest_of_the_furniture_is_not():
+    _, text = html_to_text(page_text(
+        "<header><a href='/'>Home</a><a href='/jobs'>Jobs</a></header>"
+        "<main><h1>Careers</h1><p>Join our team.</p></main>"
+        "<footer><p>Quick links</p><p>Privacy policy</p><p>&copy; 2010-2024 Acme</p>"
+        "<p>Careers: careers@acme.example</p><p>Tel: +971 4 555 0000</p>"
+        "<address>Office 12, Tower B, Sheikh Zayed Road, Dubai</address>"
+        "<p><a href='mailto:hr@acme.example'>Email HR</a></p></footer>"))
+    assert text.split("\n") == [
+        "Careers", "Join our team.", "Contact details:", "Careers: careers@acme.example", "Tel: +971 4 555 0000",
+        "Office 12, Tower B, Sheikh Zayed Road, Dubai", "Email HR (hr@acme.example)"]
+
+
+def test_aside_and_header_contacts_are_kept_but_scripts_and_hidden_parts_stay_dropped():
+    _, text = html_to_text(page_text(
+        "<header><p>Call +971 4 555 0000</p></header><aside><p>jobs@acme.example</p></aside>"
+        "<p>Body</p><script>var e = 'leak@acme.example';</script>"
+        "<div aria-hidden='true'>hidden@acme.example</div><div class='cookie'>cookie@acme.example</div>"))
+    assert "Call +971 4 555 0000" in text and "jobs@acme.example" in text
+    assert "leak@" not in text and "hidden@" not in text and "cookie@" not in text
+
+
+def test_a_contact_line_already_on_the_page_is_not_repeated():
+    _, text = html_to_text(page_text("<p>Email hr@acme.example</p><footer><p>Email hr@acme.example</p></footer>"))
+    assert text == "Email hr@acme.example"
+
+
+def test_cloudflare_protected_emails_are_decoded():
+    from backend.services.knowledge.crawl import decode_cfemail
+
+    assert decode_cfemail(cf("careers@acme.example")) == "careers@acme.example"
+    assert decode_cfemail(cf("hr@acme.example", 0x17)) == "hr@acme.example"
+    assert decode_cfemail("zz") is None and decode_cfemail("") is None and decode_cfemail(cf("not an email")) is None
+    _, text = html_to_text(page_text(
+        f'<p>Recruitment: <span class="__cf_email__" data-cfemail="{cf("careers@acme.example")}">[email&#160;protected]</span></p>'
+        f'<p><a href="/cdn-cgi/l/email-protection#{cf("hr@acme.example")}">Email HR</a></p>'
+        f'<p><a href="/cdn-cgi/l/email-protection#{cf("jobs@acme.example")}"><span class="__cf_email__" '
+        f'data-cfemail="{cf("jobs@acme.example")}">[email&#160;protected]</span></a></p>'
+        f'<footer><a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="{cf("info@acme.example")}">'
+        "[email&#160;protected]</a></footer>"))
+    assert "Recruitment: careers@acme.example" in text
+    assert "Email HR (hr@acme.example)" in text
+    assert "\njobs@acme.example\n" in text and text.count("jobs@acme.example") == 1
+    assert "info@acme.example" in text
+    assert "protected" not in text
+
+
+async def test_cloudflare_email_links_are_not_followed():
+    site = {"https://acme.ae/": (200, HTML, page(f'<a href="/cdn-cgi/l/email-protection#{cf("a@acme.ae")}">mail</a>'))}
+    f = make_fetcher(site)
+    result = await run("https://acme.ae/", f)
+    assert [c for c in f.calls if "cdn-cgi" in c] == [] and result.skipped == []
+    assert "mail (a@acme.ae)" in result.pages[0].text
+
+
+async def test_the_sites_footer_contacts_are_kept_once_per_link():
+    footer = "<footer><p>Careers: careers@acme.ae</p><p>Terms</p></footer>"
+    site = {
+        "https://acme.ae/": (200, HTML, page(f'<p>Home</p><a href="/jobs">jobs</a>{footer}')),
+        "https://acme.ae/jobs": (200, HTML, page(f"<p>Open roles</p>{footer}")),
+    }
+    result = await run("https://acme.ae/", make_fetcher(site))
+    texts = {p.url: p.text for p in result.pages}
+    assert texts["https://acme.ae/"].endswith("Contact details:\nCareers: careers@acme.ae")
+    assert texts["https://acme.ae/jobs"] == "Open roles"
+
+
+async def test_a_page_built_by_javascript_is_flagged():
+    from backend.services.knowledge.crawl import LITTLE_TEXT
+
+    app = page('<div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript>'
+               '<script src="/static/main.js"></script>')
+    words = " ".join(["word"] * 60)
+    site = {
+        "https://acme.ae/": (200, HTML, page(f'<p>Welcome</p><a href="/app">a</a><a href="/plain">p</a>'
+                                             f'<a href="/long">l</a>')),
+        "https://acme.ae/app": (200, HTML, app),
+        "https://acme.ae/plain": (200, HTML, page("<p>Short and static.</p>")),
+        "https://acme.ae/long": (200, HTML, page(f"<p>{words}</p>" + "<script>x()</script>" * 5)),
+    }
+    result = await run("https://acme.ae/", make_fetcher(site))
+    warnings = {p.url: p.warning for p in result.pages}
+    assert warnings == {"https://acme.ae/": None, "https://acme.ae/app": LITTLE_TEXT,
+                        "https://acme.ae/plain": None, "https://acme.ae/long": None}
+    assert LITTLE_TEXT == "Little text found: this page may be built with JavaScript, which Keevah can't run"

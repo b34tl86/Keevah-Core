@@ -37,6 +37,7 @@ from backend.schemas.knowledge import (
     NoteOut,
     NoteUpdate,
     PageOut,
+    PageTextOut,
     QuestionOut,
     SourceOut,
     SummaryOut,
@@ -214,7 +215,22 @@ def delete_source(source_id: int, request: Request, db: Session = Depends(get_db
 @router.get("/sources/{source_id}/pages", response_model=list[PageOut])
 def source_pages(source_id: int, db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
     source = _source(db, scope, source_id, "document", "link")
-    return db.scalars(select(KnowledgePage).where(KnowledgePage.source_id == source.id).order_by(KnowledgePage.id)).all()
+    # The text itself is left in the database (encrypted, and up to 200 pages of it): View text reads one page.
+    rows = db.execute(
+        select(KnowledgePage.id, KnowledgePage.locator, KnowledgePage.title, KnowledgePage.status, KnowledgePage.reason,
+               KnowledgePage.warning, KnowledgePage.text.is_not(None).label("has_text"))
+        .where(KnowledgePage.source_id == source.id).order_by(KnowledgePage.id))
+    return [PageOut(**row._mapping) for row in rows]
+
+
+@router.get("/sources/{source_id}/pages/{page_id}/text", response_model=PageTextOut)
+def page_text(source_id: int, page_id: int, db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
+    """View text: what Keevah read from one page, as it was indexed."""
+    source = _source(db, scope, source_id, "document", "link")
+    page = db.get(KnowledgePage, page_id)
+    if page is None or page.source_id != source.id or page.tenant_id != scope.tenant_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+    return PageTextOut(locator=page.locator, title=page.title, text=page.text)
 
 
 @router.post("/links", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
@@ -338,9 +354,6 @@ async def ask_keevah(request: Request, payload: AskIn, db: Session = Depends(get
         log.exception("Ask Keevah failed")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Couldn't answer just now. Try again in a moment.") from None
-    seen, sources = set(), []
-    for p in result.sources:
-        if (p.source_title, p.locator) not in seen:
-            seen.add((p.source_title, p.locator))
-            sources.append(AskSourceOut(title=p.source_title, locator=p.locator, kind=p.kind))
+    # Every passage the answer was given from, best first (notes lead), with where it came from.
+    sources = [AskSourceOut(title=p.source_title, locator=p.locator, kind=p.kind, text=p.text) for p in result.sources]
     return AskOut(answer=result.answer, sources=sources, found=result.found, ms=result.ms)

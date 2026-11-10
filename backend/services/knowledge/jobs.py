@@ -143,12 +143,19 @@ def skipped_summary(reasons: list[str]) -> str:
     return f"{len(reasons)} skipped ({', '.join(parts)})"
 
 
+def little_text_summary(n: int) -> str:
+    """The link's status line for pages that look built by JavaScript: `2 pages may need JavaScript`."""
+    return f"{n} page{'' if n == 1 else 's'} may need JavaScript (little text read)"
+
+
 def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> None:
     titles = {p.url: p.title for p in result.pages}
+    warnings = {p.url: p.warning for p in result.pages if p.warning}
     for page in db.query(KnowledgePage).filter_by(source_id=source.id):
         page.title = (titles.get(page.locator) or None)
         if page.title:
             page.title = page.title[:255]
+        page.warning = warnings.get(page.locator)
     for skipped_url, reason in result.skipped:
         db.add(KnowledgePage(source_id=source.id, tenant_id=source.tenant_id, locator=skipped_url[:2048],
                              status="skipped", reason=reason[:500]))
@@ -158,6 +165,8 @@ def _record_pages(db: Session, source: KnowledgeSource, result: CrawlResult) -> 
         if result.skipped:
             detail += f" · {skipped_summary([reason for _, reason in result.skipped])}"
         source.status_detail = detail
+    if warnings:
+        source.status_detail = " · ".join(filter(None, (source.status_detail, little_text_summary(len(warnings)))))[:500]
     db.commit()
 
 

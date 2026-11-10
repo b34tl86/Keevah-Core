@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { isStatus } from "@/lib/errors";
 import { possessive } from "@/lib/wording";
 import { knowledgeApi, type KnowledgeScope } from "./api";
-import { ASK_LIMITED, answerSources, failureText, QUESTION_MAX, salesAdvice, seconds, sentence, type SalesRoute } from "./format";
+import { ASK_LIMITED, answerSources, failureText, QUESTION_MAX, salesAdvice, seconds, sentence, sourceLabel, type SalesRoute } from "./format";
 import { KnowledgeSection } from "./KnowledgeSection";
 
 /**
@@ -43,7 +43,7 @@ export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScop
     <KnowledgeSection
       id="ask"
       title="Ask Keevah"
-      description="Ask what a caller might ask, to see the answer they would hear and where it came from."
+      description="Ask what a caller might ask, to see the answer they would hear and the passages it came from."
     >
       <form onSubmit={onSubmit} noValidate className="grid gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_auto]">
         <Label htmlFor={`${id}-question`} className="sm:col-span-2">
@@ -93,6 +93,24 @@ export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScop
                 )}
                 <p className="text-xs text-muted-foreground tabular-nums">{sentence(took)}</p>
               </>
+            )}
+            {answer.found && answer.sources.length > 0 && (
+              // The passages themselves, so an admin can check the answer against what it came from.
+              <details className="text-xs">
+                <summary className="cursor-pointer font-medium text-foreground underline underline-offset-2 hover:no-underline">
+                  {answer.sources.length === 1 ? "Show the passage it came from" : `Show the ${answer.sources.length} passages it came from`}
+                </summary>
+                <ol className="mt-2 space-y-2">
+                  {answer.sources.map((source, i) => (
+                    <li key={i} className="space-y-0.5">
+                      <p className="font-medium text-muted-foreground [overflow-wrap:anywhere]">{sentence(sourceLabel(source))}</p>
+                      <blockquote className="border-l-2 border-board-rule pl-2 whitespace-pre-line [overflow-wrap:anywhere]">
+                        {source.text}
+                      </blockquote>
+                    </li>
+                  ))}
+                </ol>
+              </details>
             )}
           </div>
         )}

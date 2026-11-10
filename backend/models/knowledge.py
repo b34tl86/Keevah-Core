@@ -41,6 +41,10 @@ class KnowledgePage(Base):
     title: Mapped[str | None] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(16))  # read | skipped | failed
     reason: Mapped[str | None] = mapped_column(String(500))
+    # What was read from the page, as it was indexed: shown to admins by View text. Empty until it is read again.
+    text: Mapped[str | None] = mapped_column(EncryptedText)
+    # A page that looks built by JavaScript and gave little text (crawl.LITTLE_TEXT).
+    warning: Mapped[str | None] = mapped_column(String(500))
 
 
 class KnowledgeChunk(Base):
