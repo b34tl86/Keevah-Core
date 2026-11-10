@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-11-10
+
+Music and messages while callers wait, staff greeted by name every time, and tidier release notes.
+
 ### Added
 - Settings → Staff directory → Staff recognition (#28), for phone systems that dress up the extension:
   - Prefixes to take off, such as a ring group's code or your main number, so `91023` or `+971 4 234 1023` is recognised as extension 1023.
