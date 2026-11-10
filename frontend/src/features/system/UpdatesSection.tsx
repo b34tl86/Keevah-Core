@@ -4,33 +4,25 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClockIcon, DownloadIcon, RefreshCwIcon } from "lucide-react";
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { StateWord } from "@/components/common/badges";
-import { CurrentPasswordField, PasswordInput } from "@/components/common/PasswordInput";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
-import { updatesApi, updatesKey, updatesQuery, type ReleaseNote, type UpdatesView } from "./api";
-import { formatLocal, localInputToUtc, tomorrowAtTwo, underWay } from "./updates";
+import { updatesApi, updatesKey, updatesQuery, type UpdatesView } from "./api";
+import { ReleaseNotesDialog, WhatsNew } from "./ReleaseNotes";
+import { UpdateDialog, type UpdateMode } from "./UpdateDialog";
+import { formatLocal, underWay } from "./updates";
 
 const FOLLOW_EVERY_MS = 3_000;
 
@@ -40,7 +32,8 @@ export function UpdatesSection() {
     ...updatesQuery(),
     refetchInterval: (query) => (underWay(query.state.data) ? FOLLOW_EVERY_MS : false),
   });
-  const [dialog, setDialog] = useState<"now" | "schedule" | null>(null);
+  const [dialog, setDialog] = useState<UpdateMode | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
   const view = updates.data;
 
   const check = useMutation({
@@ -96,11 +89,21 @@ export function UpdatesSection() {
                 onSchedule={() => setDialog("schedule")}
                 onCancel={() => cancel.mutate()}
                 cancelling={cancel.isPending}
+                onNotes={() => setNotesOpen(true)}
               />
               <GitHubAccess view={view} />
             </>
           )}
         </div>
+      )}
+      {view?.latest && (
+        <ReleaseNotesDialog
+          view={view}
+          open={notesOpen && !busy}
+          onOpenChange={setNotesOpen}
+          onUpdateNow={() => setDialog("now")}
+          onSchedule={() => setDialog("schedule")}
+        />
       )}
       {view?.latest && (
         <UpdateDialog
@@ -110,6 +113,7 @@ export function UpdatesSection() {
           onDone={(next) => {
             queryClient.setQueryData(updatesKey, next);
             setDialog(null);
+            setNotesOpen(false);
           }}
         />
       )}
@@ -123,12 +127,14 @@ function Available({
   onSchedule,
   onCancel,
   cancelling,
+  onNotes,
 }: {
   view: UpdatesView;
   onUpdateNow: () => void;
   onSchedule: () => void;
   onCancel: () => void;
   cancelling: boolean;
+  onNotes: () => void;
 }) {
   const { check, latest, scheduled } = view;
   const checked = check?.ok ? `Last checked ${formatLocal(check.at)}.` : null;
@@ -196,7 +202,7 @@ function Available({
               </Button>
             </div>
           )}
-          <WhatsNew notes={view.notes} />
+          <WhatsNew notes={view.notes} onOpen={onNotes} />
         </>
       )}
     </div>
@@ -303,70 +309,6 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
   );
 }
 
-function WhatsNew({ notes }: { notes: ReleaseNote[] }) {
-  if (!notes.length) return null;
-  return (
-    <div className="space-y-4 border-t pt-4">
-      <h3 className="text-sm font-semibold">What&apos;s new</h3>
-      {notes.map((note) => (
-        <article key={note.version} aria-label={`Keevah ${note.version}`} className="space-y-2 text-sm">
-          <h4 className="font-medium">
-            Keevah {note.version}
-            {note.date && <span className="font-normal text-muted-foreground"> · {note.date}</span>}
-          </h4>
-          <Notes body={note.body} />
-        </article>
-      ))}
-    </div>
-  );
-}
-
-/** The changelog's Markdown, as much of it as the changelog uses: headings, bullets, bold and code. */
-function Notes({ body }: { body: string }) {
-  const blocks: ReactNode[] = [];
-  let items: string[] = [];
-  const flush = () => {
-    if (items.length) {
-      blocks.push(
-        <ul key={blocks.length} className="list-disc space-y-1 pl-5">
-          {items.map((item, i) => (
-            <li key={i}>{inline(item)}</li>
-          ))}
-        </ul>,
-      );
-    }
-    items = [];
-  };
-  for (const raw of body.split("\n")) {
-    const line = raw.trimEnd();
-    const bullet = /^\s*- (.*)$/.exec(line);
-    if (bullet) {
-      items.push(bullet[1]!);
-    } else if (/^\s{2,}\S/.test(line) && items.length) {
-      items[items.length - 1] += ` ${line.trim()}`; // a bullet's continuation line
-    } else {
-      flush();
-      const heading = /^#{3,4} (.*)$/.exec(line);
-      if (heading) blocks.push(<h5 key={blocks.length} className="pt-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{heading[1]}</h5>);
-      else if (line.trim()) blocks.push(<p key={blocks.length}>{inline(line)}</p>);
-    }
-  }
-  flush();
-  return <div className="space-y-2">{blocks}</div>;
-}
-
-function inline(text: string): ReactNode {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? (
-      <strong key={i} className="font-medium">{part.slice(2, -2)}</strong>
-    ) : part.startsWith("`") && part.endsWith("`") ? (
-      <code key={i} className="rounded bg-muted px-1 font-mono text-xs">{part.slice(1, -1)}</code>
-    ) : (
-      <Fragment key={i}>{part}</Fragment>
-    ),
-  );
-}
-
 const STEPS = [
   { key: "backing_up", label: "Backing up" },
   { key: "fetching", label: "Getting the release" },
@@ -463,136 +405,3 @@ function Log({ lines }: { lines: string[] }) {
   );
 }
 
-const nowSchema = z.object({ current_password: z.string().min(1, "Enter your password."), at: z.string() });
-type DialogValues = z.infer<typeof nowSchema>;
-const FIELDS = ["current_password", "at"] as const;
-
-function UpdateDialog({
-  view,
-  mode,
-  onOpenChange,
-  onDone,
-}: {
-  view: UpdatesView;
-  mode: "now" | "schedule" | null;
-  onOpenChange: (open: boolean) => void;
-  onDone: (next: UpdatesView) => void;
-}) {
-  return (
-    <Dialog open={mode !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
-        {mode && <UpdateForm key={mode} view={view} mode={mode} onDone={onDone} />}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function UpdateForm({ view, mode, onDone }: { view: UpdatesView; mode: "now" | "schedule"; onDone: (next: UpdatesView) => void }) {
-  const id = useId();
-  const [formError, setFormError] = useState<string | null>(null);
-  const schedule = mode === "schedule";
-  const schema = schedule
-    ? nowSchema.refine((v) => localInputToUtc(v.at) !== null, { path: ["at"], message: "Choose a date and time." })
-    : nowSchema;
-  const form = useForm<DialogValues>({
-    resolver: zodResolver(schema),
-    mode: "onTouched",
-    defaultValues: { current_password: "", at: schedule ? tomorrowAtTwo() : "" },
-  });
-  const { errors } = form.formState;
-  const latest = view.latest!;
-
-  const save = useMutation({
-    mutationFn: (values: DialogValues) =>
-      updatesApi.update(schedule ? { current_password: values.current_password, at: localInputToUtc(values.at)! } : { current_password: values.current_password }),
-    meta: { handlesErrors: true },
-    onSuccess: (next) => {
-      onDone(next);
-      toast.success(
-        schedule && next.scheduled
-          ? `Keevah ${latest} will be installed on ${formatLocal(next.scheduled.at)}.`
-          : `Updating to Keevah ${latest}. The dashboard restarts in a minute or two.`,
-      );
-    },
-    onError: (error) => {
-      if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
-        setFormError(applyFieldErrors(form, error.fieldErrors, FIELDS));
-      } else {
-        setFormError(errorMessage(error));
-      }
-    },
-  });
-
-  const calls = view.live_calls;
-  return (
-    <form
-      noValidate
-      className="grid gap-4"
-      onSubmit={form.handleSubmit((values) => {
-        setFormError(null);
-        save.mutate(values);
-      })}
-    >
-      <DialogHeader>
-        <DialogTitle>{schedule ? `Schedule the update to Keevah ${latest}` : `Update to Keevah ${latest} now?`}</DialogTitle>
-        <DialogDescription>
-          Keevah {latest} replaces {view.installed}. The dashboard is unavailable for a minute or two while Keevah
-          restarts.
-        </DialogDescription>
-      </DialogHeader>
-
-      <ul className="list-disc space-y-1 pl-5 text-sm">
-        {schedule ? (
-          <li>Calls in progress at that time get 20 seconds to finish, then go to the fallback extension. Choose a quiet hour.</li>
-        ) : calls > 0 ? (
-          <li className="font-medium">
-            {calls === 1 ? "1 call is" : `${calls} calls are`} in progress. {calls === 1 ? "It gets" : "They get"} 20 seconds to
-            finish, then {calls === 1 ? "goes" : "go"} to the fallback extension.
-          </li>
-        ) : (
-          <li>No calls are in progress. Calls that start during the update go to the fallback extension.</li>
-        )}
-        <li>
-          {view.backups
-            ? "A backup is taken first. If it fails, nothing is changed."
-            : "Backups aren't set up, so no backup is taken first."}
-        </li>
-        <li>If the install fails, the version you have now is put back.</li>
-      </ul>
-
-      <FormError message={formError} />
-
-      <FieldGroup>
-        {schedule && (
-          <Field data-invalid={!!errors.at}>
-            <FieldLabel htmlFor={`${id}-at`}>When</FieldLabel>
-            <Input
-              id={`${id}-at`}
-              type="datetime-local"
-              aria-invalid={!!errors.at}
-              aria-describedby={`${id}-at-hint${errors.at ? ` ${id}-at-error` : ""}`}
-              {...form.register("at")}
-            />
-            <FieldDescription id={`${id}-at-hint`}>
-              Your time ({Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " ")}), within the next 30 days.
-            </FieldDescription>
-            <FieldError id={`${id}-at-error`}>{errors.at?.message}</FieldError>
-          </Field>
-        )}
-        <CurrentPasswordField id={`${id}-password`} error={errors.current_password?.message} {...form.register("current_password")} />
-      </FieldGroup>
-
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button type="button" variant="outline">
-            Cancel
-          </Button>
-        </DialogClose>
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          {schedule ? "Schedule update" : "Update now"}
-        </Button>
-      </DialogFooter>
-    </form>
-  );
-}

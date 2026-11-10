@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/msw";
@@ -293,5 +293,124 @@ describe("localInputToUtc", () => {
     expect(localInputToUtc("2026-11-07T03:30")).toBe(new Date(2026, 10, 7, 3, 30).toISOString());
     expect(localInputToUtc("")).toBeNull();
     expect(localInputToUtc("tomorrow")).toBeNull();
+  });
+});
+
+describe("What's new", () => {
+  const LONG = "### Added\n\n" + Array.from({ length: 30 }, (_, i) => `- Change number ${i + 1}.`).join("\n");
+  const THREE: UpdatesView = {
+    ...AVAILABLE,
+    latest: "1.7.0",
+    notes: [
+      { version: "1.7.0", date: "2026-12-20", body: LONG },
+      { version: "1.6.0", date: "2026-12-01", body: "### Fixed\n\n- **Calls** no longer drop." },
+      { version: "1.5.0", date: "2026-11-20", body: "Updates from the dashboard." },
+    ],
+  };
+
+  /** jsdom has no layout: say how tall the preview's content is against the box's 160px. */
+  function contentHeight(px: number) {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(160);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(px);
+  }
+
+  const preview = () => screen.findByTestId("whats-new-preview");
+
+  it("keeps long notes to a fixed height, faded, with a button that counts the releases", async () => {
+    contentHeight(900);
+    mockUpdates(() => THREE);
+    render();
+    const box = await preview();
+    expect(box).toHaveClass("h-40", "overflow-hidden");
+    expect(box).toHaveAttribute("data-cut");
+    expect(within(box).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Keevah 1.7.0", "Keevah 1.6.0", "Keevah 1.5.0"]);
+    expect(await screen.findByRole("button", { name: "View release notes (3 releases)" })).toBeInTheDocument();
+  });
+
+  it("says just View release notes when one release is waiting", async () => {
+    contentHeight(900);
+    mockUpdates(() => ({ ...AVAILABLE, notes: [{ ...THREE.notes[0]!, version: "1.5.0" }] }));
+    render();
+    expect(await screen.findByRole("button", { name: "View release notes" })).toBeInTheDocument();
+  });
+
+  it("shows short notes in full, with no fade and no button", async () => {
+    contentHeight(120);
+    mockUpdates(() => AVAILABLE);
+    render();
+    const box = await preview();
+    expect(box).not.toHaveAttribute("data-cut");
+    expect(within(box).getByRole("article", { name: "Keevah 1.5.0" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /View release notes/ })).not.toBeInTheDocument();
+  });
+
+  it("opens every release, newest first, in a dialog that Esc closes, giving focus back", async () => {
+    contentHeight(900);
+    mockUpdates(() => THREE);
+    const { user } = render();
+    const open = await screen.findByRole("button", { name: "View release notes (3 releases)" });
+    await user.click(open);
+
+    const dialog = await screen.findByRole("dialog", { name: "What's new in Keevah 1.7.0" });
+    expect(dialog).toHaveAccessibleDescription("Keevah 1.4.0 (installed) → Keevah 1.7.0");
+    const body = within(dialog).getByRole("region", { name: "Release notes" });
+    expect(body).toHaveClass("overflow-y-auto");
+    const releases = within(body).getAllByRole("article");
+    expect(releases.map((a) => a.getAttribute("aria-label"))).toEqual(["Keevah 1.7.0", "Keevah 1.6.0", "Keevah 1.5.0"]);
+    expect(releases[0]).toHaveTextContent("2026-12-20");
+    expect(within(releases[0]!).getAllByRole("listitem")).toHaveLength(30);
+    expect(within(releases[1]!).getByText("Calls").tagName).toBe("STRONG");
+    expect(within(releases[0]!).getByRole("heading", { level: 3 })).toHaveTextContent("Keevah 1.7.0 · 2026-12-20");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(open).toHaveFocus());
+
+    for (const which of [0, 1]) {
+      // the X in the corner, then Close in the footer
+      await user.click(open);
+      await user.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Close" })[which]!);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(open).toHaveFocus());
+    }
+
+    await user.click(open); // and a click outside it
+    await screen.findByRole("dialog");
+    await user.click(document.querySelector<HTMLElement>("[data-slot=dialog-overlay]")!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(open).toHaveFocus());
+  });
+
+  it("Update now from the release notes asks for the password on top, and Cancel comes back to the notes", async () => {
+    contentHeight(900);
+    const { posts } = mockUpdates(() => THREE);
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "View release notes (3 releases)" }));
+    const notes = await screen.findByRole("dialog", { name: "What's new in Keevah 1.7.0" });
+
+    await user.click(within(notes).getByRole("button", { name: "Update now" }));
+    const confirm = await screen.findByRole("dialog", { name: "Update to Keevah 1.7.0 now?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Update to Keevah 1.7.0 now?" })).not.toBeInTheDocument());
+    const back = screen.getByRole("dialog", { name: "What's new in Keevah 1.7.0" });
+    await waitFor(() => expect(within(back).getByRole("button", { name: "Update now" })).toHaveFocus());
+
+    await user.click(within(back).getByRole("button", { name: "Update now" }));
+    const again = await screen.findByRole("dialog", { name: "Update to Keevah 1.7.0 now?" });
+    await user.type(within(again).getByLabelText("Current password"), "pw");
+    await user.click(within(again).getByRole("button", { name: "Update now" }));
+    expect(await screen.findByText(/Updating to Keevah 1.5.0. The dashboard is unavailable/)).toBeInTheDocument();
+    expect(posts).toEqual([{ current_password: "pw" }]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("Schedule from the release notes opens the schedule dialog", async () => {
+    contentHeight(900);
+    mockUpdates(() => THREE);
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "View release notes (3 releases)" }));
+    const notes = await screen.findByRole("dialog", { name: "What's new in Keevah 1.7.0" });
+    await user.click(within(notes).getByRole("button", { name: "Schedule" }));
+    expect(await screen.findByRole("dialog", { name: "Schedule the update to Keevah 1.7.0" })).toBeInTheDocument();
   });
 });
