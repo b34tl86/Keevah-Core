@@ -24,6 +24,7 @@ from backend.schemas.internal import (
     DialOutRequest,
     DialOutResult,
     LiveCallUpdate,
+    StaffPerson,
     TelephonyConfig,
     TestCallClaim,
     TestCallClaimOut,
@@ -68,6 +69,19 @@ def _active_tenant(db: Session, tenant_id: int) -> Tenant:
     return tenant
 
 
+def _staff_list(tenant: Tenant) -> list[dict]:
+    """The staff list for a call. Someone saved before a rule tightened is left out (and logged) rather than failing
+    the whole call's settings, which would send every call to the fallback extension and recognise nobody."""
+    people = []
+    for person in tenant.staff_directory or []:
+        try:
+            people.append(StaffPerson.model_validate(person).model_dump())
+        except ValueError:
+            log.warning("Tenant %s: leaving a staff list entry the telephony service can't read out of the call's "
+                        "settings", tenant.id)
+    return people
+
+
 @router.get("/config/{tenant_id}", response_model=TelephonyConfig)
 @limiter.exempt
 def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
@@ -87,7 +101,10 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
             name: {"transfer": option.get("transfer", "warm"), "send_notes": option.get("send_notes", "never")}
             for name, option in (tenant.department_options or {}).items()
             if name in (tenant.department_extensions or {})},
-        staff_directory=tenant.staff_directory or [],
+        staff_directory=_staff_list(tenant),
+        staff_extension_length=tenant.staff_extension_length,
+        staff_strip_prefixes=list(tenant.staff_strip_prefixes or []),
+        staff_match_caller_name=bool(tenant.staff_match_caller_name),
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
         contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id)]
         if tenant.dial_out_enabled else [],

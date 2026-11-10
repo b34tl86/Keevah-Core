@@ -72,6 +72,10 @@ class StaffMember(BaseModel):
 
 
 StaffDirectory = Annotated[list[StaffMember], Field(max_length=200)]
+# Staff recognition (issue #28): the extension length a longer caller ID is read by (its last digits), and digits a
+# PBX may put before an extension. Digits only: the dashboard strips spaces, dashes and + before sending them.
+StaffExtensionLength = Annotated[int, Field(ge=2, le=10)]
+StaffPrefixes = Annotated[list[Annotated[str, StringConstraints(pattern=r"^[0-9]{1,15}$")]], Field(max_length=10)]
 
 
 class StaffEntry(BaseModel):
@@ -253,6 +257,9 @@ class TenantUpdate(BaseModel):
     department_extensions: Departments | None = None
     department_options: DepartmentOptionsMap | None = None
     staff_directory: StaffDirectory | None = None
+    staff_extension_length: StaffExtensionLength | None = None  # null: the caller ID must be the extension itself
+    staff_strip_prefixes: StaffPrefixes | None = None
+    staff_match_caller_name: bool | None = None
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
@@ -272,6 +279,11 @@ class TenantUpdate(BaseModel):
     @classmethod
     def _plain_receptionist_name(cls, v: str | None) -> str | None:
         return receptionist_name(v)
+
+    @field_validator("staff_strip_prefixes")
+    @classmethod
+    def _each_prefix_once(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else list(dict.fromkeys(v))
 
     @field_validator("time_zone")
     @classmethod
@@ -321,6 +333,9 @@ class TenantOut(BaseModel):
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)
     staff_directory: list[StaffEntry] = Field(default_factory=list)
+    staff_extension_length: int | None = None
+    staff_strip_prefixes: list[str] = Field(default_factory=list)
+    staff_match_caller_name: bool = False
     dial_out_enabled: bool = False
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
     allow_live_transfer: bool = False
@@ -386,3 +401,24 @@ class PbxTestRequest(BaseModel):
     pbx_port: int | None = Field(default=None, ge=1, le=65535)
     ami_username: str | None = None
     ami_password: str | None = None
+
+
+class RecognitionTest(BaseModel):
+    """Settings → Staff directory → Test recognition: a caller ID (and name) as the phone system might send it. The
+    staff list and recognition settings as they are on the form, not yet saved; any left out are the saved ones."""
+    model_config = STRICT_INPUT
+
+    caller_id: Annotated[str, StringConstraints(max_length=200)]
+    caller_name: Annotated[str, StringConstraints(max_length=200)] | None = None
+    staff_directory: StaffDirectory | None = None
+    staff_extension_length: StaffExtensionLength | None = None
+    staff_strip_prefixes: StaffPrefixes | None = None
+    staff_match_caller_name: bool | None = None
+
+
+class RecognitionTestOut(BaseModel):
+    """Who a call with that caller ID would be greeted as: telephony/staff_calls.match's answer."""
+    status: Literal["recognised", "ambiguous", "not_recognised"]
+    names: list[str]
+    rule: Literal["extension", "prefix", "last_digits", "name"] | None = None
+    digits: str  # the caller ID as the match reads it

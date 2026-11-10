@@ -29,6 +29,7 @@ from telephony.call_session import CallContext, CallSession, Summarizer, Timing,
 from telephony.consult import ACCEPTED, DECLINED, ConsultContext, ConsultResult, ConsultSession
 from telephony.control import serve_control
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
+from telephony.staff_calls import UNAVAILABLE, match_call
 
 log = logging.getLogger(__name__)
 
@@ -49,8 +50,8 @@ class TelephonyService:
                  summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None,
                  notice_dir: Path | None = None,
                  consult_bridge_factory: Callable[[ConsultContext], object] | None = None) -> None:
-        """bridge_factory gets the call's settings plus caller_number and notice_played (False: the AI must say the
-        notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR).
+        """bridge_factory gets the call's settings plus caller_number, caller_name and notice_played (False: the AI
+        must say the notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR).
         consult_bridge_factory: the Live session for a warm transfer's colleague leg (none: every consult declines)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
@@ -109,13 +110,23 @@ class TelephonyService:
         if trunk and not _TRUNK_NAME.match(trunk):
             log.error("Ignoring unsafe trunk name %r; warm transfers disabled for this call", trunk)
             trunk = ""
+        caller_id, caller_name = env.get("agi_callerid", ""), env.get("agi_calleridname", "")
+        found = match_call(config, caller_id, caller_name)
         self.pending[call_uuid] = CallContext(
-            call_uuid=call_uuid, tenant_id=tenant_id, caller_id=env.get("agi_callerid", ""),
+            call_uuid=call_uuid, tenant_id=tenant_id, caller_id=caller_id,
             channel=env.get("agi_channel", ""), config=config,
             started_at=datetime.now(timezone.utc).replace(tzinfo=None), trunk=trunk,
+            caller_name=caller_name, staff_match=found,
         )
         self._registered_at[call_uuid] = time.monotonic()
-        log.info("Call %s registered for tenant %s from %s", call_uuid, tenant_id, env.get("agi_callerid"))
+        log.info("Call %s registered for tenant %s from %s (staff: %s)", call_uuid, tenant_id, caller_id,
+                 found.describe())
+        # Exactly what Asterisk passed, so a caller ID that only sometimes matches can be seen for what it was.
+        log.debug("Call %s caller ID %r, name %r (digits %r): %s", call_uuid, caller_id, caller_name, found.number,
+                  found.describe())
+        if found.status == UNAVAILABLE:
+            log.warning("Call %s: the settings came without a staff list, so nobody can be recognised by extension",
+                        call_uuid)
         variables = {"CALL_UUID": call_uuid}
         if config.get("ai_fallback_extension"):
             variables["FALLBACK_EXT"] = config["ai_fallback_extension"]
@@ -275,7 +286,7 @@ class TelephonyService:
                 log.warning("AudioSocket for unknown or expired call %s; dropping", call_uuid)
                 return
             recording = await self._notice_recording(ctx)
-            bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id,
+            bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id, "caller_name": ctx.caller_name,
                                           "notice_played": recording is not None})
             session = CallSession(ctx, bridge, reader, writer, self.backend,
                                   self.transferer, self.summarizer, timing=self.timing.for_call(ctx.config),
