@@ -21,6 +21,12 @@ export interface MembershipSummary {
   time_zone: string;
   /** Their own phone there, which Take call rings. */
   extension: string | null;
+  /** What the phone system sent as the caller ID name. */
+  caller_id_name?: string | null;
+  /** Who the caller ID belongs to on the staff list. */
+  staff_match?: StaffMatch | null;
+  staff_match_names?: string[] | null;
+  staff_match_rule?: StaffMatchRule | null;
 }
 
 /** The organisation this tab is using, and what the person may do there. */
@@ -76,8 +82,36 @@ export interface LiveCall {
   department?: string | null;
   status?: LiveStatus | null;
   started_at?: string | null;
+  /** What the phone system sent as the caller ID name. */
+  caller_id_name?: string | null;
+  /** Who the caller ID belongs to on the staff list. */
+  staff_match?: StaffMatch | null;
+  staff_match_names?: string[] | null;
+  staff_match_rule?: StaffMatchRule | null;
   /** Someone on the dashboard is putting the call through now (their name). */
   taken_by?: string | null;
+}
+
+/** backend/schemas/call_log.py StaffMatch: unavailable is a call that came without a staff list. */
+export type StaffMatch = "recognised" | "ambiguous" | "not_recognised" | "unavailable";
+/** How the caller ID matched: the extension itself, after a prefix, by its last digits, or by the caller ID name. */
+export type StaffMatchRule = "extension" | "prefix" | "last_digits" | "name";
+
+/** POST /api/tenants/{id}/staff-recognition/test */
+export interface RecognitionTest {
+  caller_id: string;
+  caller_name?: string | null;
+  staff_directory?: StaffMember[];
+  staff_extension_length?: number | null;
+  staff_strip_prefixes?: string[];
+  staff_match_caller_name?: boolean;
+}
+
+export interface RecognitionTestResult {
+  status: Exclude<StaffMatch, "unavailable">;
+  names: string[];
+  rule: StaffMatchRule | null;
+  digits: string;
 }
 
 export type TransferStyle = "cold" | "warm";
@@ -182,6 +216,12 @@ export interface CallLogDetail extends CallLog {
   voicemail_message: string | null;
   /** Why the call ended, from the telephony service (e.g. "caller_hangup", "no_input"); absent on older calls. */
   end_reason?: string | null;
+  /** The caller ID name the phone system sent, and who the caller ID belonged to on the staff list (absent on older
+   * calls). */
+  caller_id_name?: string | null;
+  staff_match?: StaffMatch | null;
+  staff_match_names?: string[] | null;
+  staff_match_rule?: StaffMatchRule | null;
   /** What the caller said when they asked for the instructions; text is null when only the summary noticed. */
   security_flags?: SecurityFlag[] | null;
   /** The organisation's receptionist name now (calls don't record it); null when it has none. */
@@ -289,6 +329,12 @@ export interface Tenant {
   department_options?: Record<string, DepartmentOptions>;
   /** The people callers can ask for by name. */
   staff_directory: StaffMember[];
+  /** Staff recognition: a longer caller ID matches by its last this-many digits; null: only the extension itself. */
+  staff_extension_length?: number | null;
+  /** Digits the phone system may put before an extension in the caller ID. */
+  staff_strip_prefixes?: string[];
+  /** The caller ID name may name the person when the number matches nobody. */
+  staff_match_caller_name?: boolean;
   /** Staff calling from their extension can ask Keevah to dial a UAE number, after keying in their PIN. */
   dial_out_enabled: boolean;
   /** Staff may send a call in progress to the fallback extension from the dashboard. */
@@ -366,6 +412,11 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   department_options?: Record<string, DepartmentOptions>;
   /** Replaces the saved list. Anyone no longer on it loses their dial-out PIN. */
   staff_directory?: StaffMember[];
+  /** 2–10, or null for none. */
+  staff_extension_length?: number | null;
+  /** Up to 10, digits only. */
+  staff_strip_prefixes?: string[];
+  staff_match_caller_name?: boolean;
   dial_out_enabled?: boolean;
   allow_live_transfer?: boolean;
   /** "^[0-9]{0,4}$"; "" for none. */

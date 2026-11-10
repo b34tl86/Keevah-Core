@@ -9,6 +9,7 @@ import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, formatTime, humanize, zoneLabel } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
+import { callerIdReceived, staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
 import { SendToFallback } from "./SendToFallback";
 import { TakeCall } from "./TakeCall";
@@ -55,6 +56,13 @@ function LiveCallDetails({
   const elapsed = formatClock(elapsedSince(call.started_at, now));
   const rows: Array<[string, string | null | undefined]> = [
     ["Caller number", formatPhone(call.caller_id)],
+    // What the phone system sent and who it matched on the staff list (issue #28).
+    ...(call.staff_match
+      ? ([
+          ["Caller ID received", callerIdReceived(call.caller_id, call.caller_id_name)],
+          ["Staff", staffMatchLabel(call.staff_match, call.staff_match_names)],
+        ] as Array<[string, string | null]>)
+      : []),
     ["Company", call.caller_company],
     ["Reason for calling", call.intent ? callReasonLabel(call.intent) : null],
     ["Transfer target", call.department ? humanize(call.department) : null],

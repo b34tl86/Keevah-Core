@@ -36,6 +36,7 @@ export const SECTIONS = [
   { id: "departments", label: "Departments", page: "departments", cap: "settings.departments" },
   { id: "fallback", label: "Fallback extension", page: "departments", cap: "settings.departments" },
   { id: "staff", label: "Staff directory", page: "staff", cap: "settings.departments" },
+  { id: "staff-recognition", label: "Staff recognition", page: "staff", cap: "settings.departments" },
   { id: "dial-out", label: "Dialling out", page: "dial-out", cap: "dial_out.manage" },
   { id: "notifications", label: "Email summaries", page: "email", cap: "settings.reception" },
   { id: "retention", label: "Data retention", page: "retention", cap: "settings.reception" },
@@ -90,6 +91,9 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   email_include_transcript: "notifications",
   departments: "departments",
   staff: "staff",
+  staff_extension_length: "staff-recognition",
+  staff_strip_prefixes: "staff-recognition",
+  staff_match_caller_name: "staff-recognition",
   time_zone: "hours",
   hours: "hours",
   hours_enabled: "hours",
@@ -294,6 +298,69 @@ const staffRows = z.array(z.object({ name: z.string(), extension: z.string(), de
   if (filled > MAX_STAFF) ctx.addIssue({ code: "custom", message: `Up to ${MAX_STAFF} people.` });
 });
 
+// ---- Staff recognition (issue #28): same bounds as backend/schemas/tenant.py StaffExtensionLength, StaffPrefixes.
+export const EXTENSION_LENGTH_MIN = 2;
+export const EXTENSION_LENGTH_MAX = 10;
+export const MAX_PREFIXES = 10;
+export const EXTENSION_LENGTH_MESSAGE = `Enter a whole number from ${EXTENSION_LENGTH_MIN} to ${EXTENSION_LENGTH_MAX}, or leave it empty.`;
+export const PREFIXES_MESSAGE = "Use digits only, up to 15 in each, with a comma between them.";
+
+/** "+971 4 234, 9" -> ["9714234", "9"]: spaces, dashes, dots, brackets and + dropped; blanks and repeats left out. */
+export function parsePrefixes(text: string): string[] {
+  const items = text.split(/[,;\n]/).map((item) => item.replace(/[\s\-+().]/g, "")).filter(Boolean);
+  return [...new Set(items)];
+}
+
+const prefixesValid = (text: string) => parsePrefixes(text).every((p) => /^[0-9]{1,15}$/.test(p));
+
+/** A plain-words warning about the staff list's extensions: they still save, but some calls won't be recognised. */
+export interface StaffWarning {
+  kind: "missing" | "format" | "length" | "shared";
+  message: string;
+}
+
+const namesList = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/**
+ * Extensions that keep someone from being recognised when they call in: none, not digits only, not the extension
+ * length set under Staff recognition, or shared (the receptionist then asks which of them is calling).
+ */
+export function staffWarnings(rows: StaffRow[], extensionLength: string): StaffWarning[] {
+  const length = /^\d{1,2}$/.test(extensionLength.trim()) ? Number(extensionLength.trim()) : null;
+  const warnings: StaffWarning[] = [];
+  const byExtension = new Map<string, string[]>();
+  for (const row of rows) {
+    if (isBlankStaffRow(row)) continue;
+    const name = tidyName(row.name) || "Someone without a name";
+    const extension = row.extension.trim();
+    if (!extension) {
+      warnings.push({ kind: "missing", message: `${name} has no extension, so they can't be recognised when they call in.` });
+      continue;
+    }
+    if (!EXTENSION_RE.test(extension)) {
+      warnings.push({ kind: "format", message: `${name}'s extension ${extension} isn't digits only.` });
+      continue;
+    }
+    if (length && extension.length !== length) {
+      warnings.push({
+        kind: "length",
+        message: `${name}'s extension ${extension} isn't ${length} digits, the extension length under Staff recognition.`,
+      });
+    }
+    byExtension.set(extension, [...(byExtension.get(extension) ?? []), name]);
+  }
+  for (const [extension, names] of byExtension) {
+    if (names.length > 1) {
+      warnings.push({
+        kind: "shared",
+        message: `${namesList(names)} share extension ${extension}, so the receptionist asks which of them is calling.`,
+      });
+    }
+  }
+  return warnings;
+}
+
 const isPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
 
 const departmentRows = z
@@ -442,6 +509,18 @@ export function makeSchema(isSuper: boolean) {
     email_trigger: z.enum(["all", "action_required"]),
     departments: departmentRows,
     staff: staffRows,
+    staff_extension_length: z
+      .string()
+      .trim()
+      .refine(
+        (v) => !v || (/^\d{1,2}$/.test(v) && Number(v) >= EXTENSION_LENGTH_MIN && Number(v) <= EXTENSION_LENGTH_MAX),
+        EXTENSION_LENGTH_MESSAGE,
+      ),
+    staff_strip_prefixes: z
+      .string()
+      .refine(prefixesValid, PREFIXES_MESSAGE)
+      .refine((v) => parsePrefixes(v).length <= MAX_PREFIXES, `Up to ${MAX_PREFIXES} prefixes.`),
+    staff_match_caller_name: z.boolean(),
   }).refine((v) => !v.dial_out_enabled || PREFIX_RE.test(v.outside_line_prefix.trim()), {
     message: PREFIX_MESSAGE,
     path: ["outside_line_prefix"],
@@ -496,6 +575,9 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
       departmentRow(name, extension, tenant.department_options?.[name]),
     ),
     staff: (tenant.staff_directory ?? []).map((p) => staffRow(p.name, p.extension, p.department ?? "")),
+    staff_extension_length: tenant.staff_extension_length ? String(tenant.staff_extension_length) : "",
+    staff_strip_prefixes: (tenant.staff_strip_prefixes ?? []).join(", "),
+    staff_match_caller_name: tenant.staff_match_caller_name ?? false,
   };
 }
 
@@ -583,6 +665,9 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     // Sent with the departments, so a renamed one keeps its options and a removed one takes them with it.
     department_options: departmentOptionsDict(values.departments),
     staff_directory: staffList(values.staff),
+    staff_extension_length: values.staff_extension_length.trim() ? Number(values.staff_extension_length.trim()) : null,
+    staff_strip_prefixes: parsePrefixes(values.staff_strip_prefixes),
+    staff_match_caller_name: values.staff_match_caller_name,
   };
   const body = Object.fromEntries(
     Object.entries(all).filter(([field]) => canEditField(me, field)),
@@ -639,6 +724,9 @@ const FIELD_CAPS: Record<string, Capability> = {
   department_extensions: "settings.departments",
   department_options: "settings.departments",
   staff_directory: "settings.departments",
+  staff_extension_length: "settings.departments",
+  staff_strip_prefixes: "settings.departments",
+  staff_match_caller_name: "settings.departments",
   dial_out_enabled: "dial_out.manage",
   outside_line_prefix: "dial_out.manage",
 };
@@ -675,6 +763,9 @@ const DIRECT_FIELDS = [
   "dial_out_enabled",
   "allow_live_transfer",
   "outside_line_prefix",
+  "staff_extension_length",
+  "staff_strip_prefixes",
+  "staff_match_caller_name",
   "time_zone",
   "retention_days",
   "ai_fallback_extension",
@@ -716,6 +807,9 @@ const FIELD_LABELS: Record<string, string> = {
   sip_extension: "AI receptionist's extension",
   sip_password: "SIP password",
   department_extensions: "Departments",
+  staff_extension_length: "Extension length",
+  staff_strip_prefixes: "Prefixes to take off",
+  staff_match_caller_name: "Recognise staff by the caller ID name",
 };
 const DEPT_PREFIX = "department_extensions.";
 const OPTIONS_PREFIX = "department_options.";

@@ -233,6 +233,28 @@ describe("CallDetailRoute", () => {
     expect(ended.nextElementSibling).toHaveTextContent(words);
   });
 
+  it.each([
+    [{ staff_match: "recognised", staff_match_names: ["John Smith"], staff_match_rule: "prefix" }, "Recognised as John Smith (by their extension after a prefix)"],
+    [{ staff_match: "ambiguous", staff_match_names: ["John Smith", "Sam Lee"], staff_match_rule: "extension" }, "Shared extension: John Smith or Sam Lee (by their extension)"],
+    [{ staff_match: "not_recognised" }, "Not recognised"],
+    [{ staff_match: "unavailable" }, "Not recognised: the staff list wasn't loaded"],
+  ] as const)("shows the caller ID received and who it matched on the staff list (%o)", async (fields, words) => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ caller_id: "91023", caller_id_name: "John Smith", ...fields, staff_match_names: "staff_match_names" in fields ? [...fields.staff_match_names] : null }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Caller ID received").nextElementSibling).toHaveTextContent(/^91023 \(John Smith\)$/);
+    expect(within(dialog).getByText("Staff").nextElementSibling).toHaveTextContent(new RegExp(`^${words.replace(/[()]/g, "\\$&")}$`));
+  });
+
+  it("says nothing about staff on calls from before it was recorded", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail());
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).queryByText("Caller ID received")).not.toBeInTheDocument();
+  });
+
   it("names the receptionist in the transcript, or says Receptionist when it has no name", async () => {
     mockCallLogList();
     mockCallLogDetail(makeCallLogDetail({ receptionist_name: "Keeva" }));
