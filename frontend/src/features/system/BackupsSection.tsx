@@ -1,8 +1,8 @@
-// System page → Backups: the last run, the copies kept and the next nightly run, with "Back up now". The API only
-// says a backup has started (202), so a run started here, or one a 409 says is already running, is followed: the
-// page asks every few seconds until the last backup changes, then announces how it went.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+// System page → Backups: the last run, the copies kept and the next nightly run, with Back up now (BackUpNow.tsx:
+// a dialog with what to include, where it goes, a label and Keep). A run started here, one a 409 says is already
+// running, or one the status says is running, is followed: the page asks every few seconds and shows its step and
+// size so far until the last backup changes, then announces how it went.
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { cn } from "cn";
 import { StateWord } from "@/components/common/badges";
@@ -10,67 +10,15 @@ import { Section } from "@/components/common/Section";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { errorMessage, isStatus } from "@/lib/errors";
 import { formatDateTimeWithZone, formatSize } from "@/lib/format";
-import type { BackupRun, BackupStatus } from "@/types/api";
-import { backupsQuery, systemApi, systemKeys } from "./api";
-
-const FOLLOW_EVERY_MS = 3_000;
-/** Longer than any backup should take; after it the page stops asking (the server may have restarted mid-run). */
-const FOLLOW_FOR_MS = 15 * 60_000;
-/** The API refuses a second "Back up now" within 10 minutes, a 409 included. */
-const AGAIN_LATER = "You can start another backup in a few minutes.";
-
-type Notice =
-  /** Waiting for a run to report. `since` is the last backup's time when it was asked for; `found`: a 409's. */
-  | { kind: "following"; since: string | null; found: boolean }
-  | { kind: "done"; run: BackupRun }
-  | { kind: "no_result" };
+import type { BackupStatus } from "@/types/api";
+import { BackUpNowPanel } from "./BackUpNow";
+import { useBackUpNow } from "./use-back-up-now";
 
 export function BackupsSection() {
-  const queryClient = useQueryClient();
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const following = notice?.kind === "following" ? notice : null;
-  const backups = useQuery({ ...backupsQuery(), refetchInterval: following ? FOLLOW_EVERY_MS : false });
+  const now = useBackUpNow();
+  const { backups, notice } = now;
   const last = backups.data?.last ?? null;
-
-  // The followed run has reported: the last backup is no longer the one shown when it was asked for.
-  if (following && last && last.at !== following.since) setNotice({ kind: "done", run: last });
-
-  useEffect(() => {
-    if (!following) return;
-    const timer = setTimeout(() => setNotice({ kind: "no_result" }), FOLLOW_FOR_MS);
-    return () => clearTimeout(timer);
-  }, [following]);
-
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: systemKeys.backups });
-  const run = useMutation({
-    mutationFn: (_since: string | null) => systemApi.runBackup(),
-    meta: { handlesErrors: true },
-    onSuccess: (_started, since) => {
-      setNotice({ kind: "following", since, found: false });
-      refresh();
-    },
-    onError: (err, since) => {
-      refresh();
-      // One already running (the nightly run, another super admin): follow that one instead.
-      if (isStatus(err, 409) && /running/i.test(errorMessage(err))) {
-        setNotice({ kind: "following", since, found: true });
-        return;
-      }
-      setError(isStatus(err, 429) ? AGAIN_LATER : errorMessage(err));
-    },
-  });
-  const busy = run.isPending || following !== null;
-
-  const backUpNow = () => {
-    if (busy) return; // one at a time; the button says so with aria-disabled
-    setNotice(null);
-    setError(null);
-    run.mutate(last?.at ?? null);
-  };
 
   return (
     <Section
@@ -100,30 +48,12 @@ export function BackupsSection() {
           {last?.detail && !(notice?.kind === "done" && notice.run.at === last.at) && (
             <p className="text-sm break-words text-muted-foreground">{last.detail}</p>
           )}
-          <div className="space-y-2 border-t pt-4">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button
-                variant="outline"
-                onClick={backUpNow}
-                aria-disabled={busy || undefined}
-                className={cn(busy && "cursor-not-allowed opacity-50 hover:bg-background dark:hover:bg-input/30")}
-              >
-                {run.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-                Back up now
-              </Button>
-              <p className="text-sm text-muted-foreground">Besides the scheduled ones. A backup can be started every 10 minutes.</p>
-            </div>
-            {/* Announced as it changes: started, then how it went. */}
-            <div role="status" className="space-y-1 text-sm">
-              {run.isPending && <span className="sr-only">Starting a backup…</span>}
-              {notice && <NoticeLines notice={notice} />}
-              {backups.isError && <CouldntRefresh />}
-            </div>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
+          <div className="border-t pt-4">
+            <BackUpNowPanel
+              now={now}
+              caption="Besides the scheduled ones: everything or one organisation, saved or downloaded. One every 10 minutes."
+              stale={backups.isError && <CouldntRefresh />}
+            />
           </div>
         </div>
       )}
@@ -158,33 +88,6 @@ function Facts({ status }: { status: BackupStatus }) {
         {status.next_run_at ? <time dateTime={status.next_run_at}>{formatDateTimeWithZone(status.next_run_at)}</time> : "—"}
       </Fact>
     </dl>
-  );
-}
-
-function NoticeLines({ notice }: { notice: Notice }) {
-  if (notice.kind === "following") {
-    return (
-      <p className="flex flex-wrap items-center gap-x-2">
-        <StateWord tone="progress">{notice.found ? "A backup is already running." : "Backing up…"}</StateWord>
-        <span className="text-muted-foreground">Its result shows here when it's done.</span>
-      </p>
-    );
-  }
-  if (notice.kind === "no_result") {
-    return (
-      <p className="flex flex-wrap items-center gap-x-2">
-        <StateWord tone="warning">No result after 15 minutes.</StateWord>
-        <span className="text-muted-foreground">It may still be running: reload this page later, or check the server log.</span>
-      </p>
-    );
-  }
-  return (
-    <>
-      <p>
-        {notice.run.ok ? <StateWord tone="success">Backup finished</StateWord> : <StateWord tone="danger">Backup failed</StateWord>}
-      </p>
-      {notice.run.detail && <p className="pl-3.5 break-words text-muted-foreground">{notice.run.detail}</p>}
-    </>
   );
 }
 

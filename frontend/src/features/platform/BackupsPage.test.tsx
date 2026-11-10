@@ -164,6 +164,79 @@ describe("BackupsPage", () => {
     expect(sent.restores).toEqual([{ current_password: "C0rrect!Horse99" }]);
   });
 
+  it("marks manual and kept backups, filters them, keeps and unpins, and links each download", async () => {
+    mockPage();
+    const pins: string[] = [];
+    let kept = true;
+    const MANUAL = "keevah-org-harbourline-20261110T091500Z.tar.gz.age";
+    server.use(
+      http.get("/api/system/backups/list", () =>
+        HttpResponse.json({
+          location: "the backup folder /srv/backups",
+          error: null,
+          kept: kept ? 1 : 0,
+          kept_max: 10,
+          items: [
+            {
+              name: MANUAL, at: "2026-11-10T09:15:00", size_bytes: 2_000_000, ok: true, trigger: "requested", manual: true,
+              label: "Before moving to the new server", by: "Rana", kept, scope: "organisation", organisation: "Harbourline",
+              sha256: "cd".repeat(32),
+            },
+            {
+              name: "keevah-backup-20261109T023000Z.tar.gz.age", at: "2026-11-09T02:30:00", size_bytes: 12_000_000, ok: true,
+              trigger: "nightly", manual: false, label: null, by: null, kept: false, scope: "everything", organisation: null, sha256: null,
+            },
+          ],
+        }),
+      ),
+      http.put("/api/system/backups/archives/:name/keep", ({ params }) => {
+        pins.push(`keep ${String(params.name)}`);
+        return HttpResponse.json({ detail: "10 backups are kept already, the most there can be. Unpin one you no longer need, then try again." }, { status: 409 });
+      }),
+      http.delete("/api/system/backups/archives/:name/keep", ({ params }) => {
+        pins.push(`unpin ${String(params.name)}`);
+        kept = false;
+        return HttpResponse.json({ kept: false });
+      }),
+    );
+    const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
+
+    expect(await screen.findByRole("region", { name: "Back up now" })).toBeInTheDocument();
+    const list = await screen.findByRole("region", { name: "Backups" });
+    const manual = (await within(list).findByText("“Before moving to the new server”")).closest("li")!;
+    expect(manual).toHaveTextContent("Manual");
+    expect(manual).toHaveTextContent("by Rana");
+    expect(manual).toHaveTextContent("Harbourline only");
+    expect(manual).toHaveTextContent("Kept");
+    expect(manual).toHaveTextContent(`SHA-256 ${"cd".repeat(32)}`);
+    expect(within(manual).getByRole("link", { name: /Download/ })).toHaveAttribute(
+      "href",
+      `/api/system/backups/archives/${MANUAL}/download`,
+    );
+    // A backup of one organisation can't be restored on its own.
+    expect(within(manual).queryByRole("button", { name: "Restore…" })).not.toBeInTheDocument();
+    expect(list).toHaveTextContent("1 of 10 kept out of automatic clean-up.");
+
+    await user.click(within(list).getByRole("radio", { name: "Scheduled" }));
+    expect(within(list).queryByText("“Before moving to the new server”")).not.toBeInTheDocument();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(within(list).getByRole("radio", { name: "Kept" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(within(list).getByRole("radio", { name: "All" }));
+
+    const nightly = within(list).getByText("Scheduled", { selector: "span" }).closest("li")!;
+    await user.click(within(nightly).getByRole("button", { name: /^Keep the backup/ }));
+    expect(await within(list).findByRole("alert")).toHaveTextContent("Unpin one you no longer need");
+
+    await user.click(within(list).getByRole("button", { name: /^Unpin the backup/ }));
+    await waitFor(() => expect(pins).toEqual([
+      "keep keevah-backup-20261109T023000Z.tar.gz.age",
+      `unpin ${MANUAL}`,
+    ]));
+    await user.click(within(list).getByRole("radio", { name: "Kept" }));
+    expect(await within(list).findByText("No kept backups. Keep one to leave it out of automatic clean-up.")).toBeInTheDocument();
+  });
+
   it("without a restore helper, says how to restore by hand", async () => {
     mockPage({ restore: { ...RESTORE, helper: null } });
     renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });

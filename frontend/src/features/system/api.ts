@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, request } from "@/lib/api";
-import type { BackupStatus, Incidents, TestAlertResult } from "@/types/api";
+import { msSinceLastRefresh, refreshSession } from "@/lib/session";
+import type { BackupDestination, BackupScope, BackupStatus, Incidents, TestAlertResult } from "@/types/api";
 
 export type CheckStatus = "ok" | "warning" | "error" | "not_configured";
 
@@ -147,8 +148,10 @@ export const systemApi = {
   saveAiModels: (body: AiModels) => api.put<AiModels>("/api/system/ai-models", body),
   /** Checked with Google first: 422 (on api_key) when Google refuses it. Saved as entered when Google can't be reached. */
   saveGeminiKey: (apiKey: string) => api.put<GeminiKeyState>("/api/system/gemini-key", { api_key: apiKey }),
-  /** 202: the backup starts once the request is answered; GET /backups shows how it went. 409 while one runs. */
-  runBackup: () => api.post<{ started: boolean }>("/api/system/backups/run"),
+  /** 202: the backup starts once the request is answered; GET /backups shows its progress and how it went. 409
+   * while one runs, when 10 are kept already (asking to keep it) or there isn't room; 429 within 10 minutes of the
+   * last; 400 on a field. Without a body: everything, to the backup location. */
+  runBackup: (body?: BackupNowRequest) => api.post<{ started: boolean }>("/api/system/backups/run", body),
   /** Emails every active super admin, the way outage alerts go. */
   sendTestAlert: () => api.post<TestAlertResult>("/api/system/alerts/test"),
 };
@@ -312,6 +315,17 @@ export interface BackupListItem {
   ok: boolean;
   trigger: string | null;
   detail?: string | null;
+  /** Made with Back up now; otherwise scheduled (or no record of it, as with backups made before 1.13). */
+  manual?: boolean;
+  label?: string | null;
+  /** Who made it (a manual backup). */
+  by?: string | null;
+  /** Kept out of automatic clean-up until it's unpinned. */
+  kept?: boolean;
+  scope?: BackupScope;
+  /** The organisation, for a backup of one organisation. */
+  organisation?: string | null;
+  sha256?: string | null;
 }
 
 export interface BackupList {
@@ -319,6 +333,32 @@ export interface BackupList {
   items: BackupListItem[];
   /** The location couldn't be listed. */
   error: string | null;
+  kept?: number;
+  kept_max?: number;
+}
+
+export interface BackupNowRequest {
+  scope: BackupScope;
+  organisation_id?: number;
+  destination: BackupDestination;
+  label?: string;
+  keep: boolean;
+}
+
+/** Before Back up now: whether one may start, and whether it fits. */
+export interface BackupPreflight {
+  configured: boolean;
+  running: boolean;
+  /** Seconds until another may start (one every 10 minutes); null: now. */
+  wait_seconds: number | null;
+  kept: number;
+  kept_max: number;
+  /** About how big the backup will be; null when it can't be told. */
+  estimated_bytes: number | null;
+  places: Array<{ where: string; free_bytes: number | null; needed_bytes: number; enough: boolean }>;
+  enough: boolean;
+  /** Not enough room somewhere, or the location can't be reached. */
+  warning: string | null;
 }
 
 export interface RestoreSummary {
@@ -392,4 +432,17 @@ export const backupsApi = {
   /** 202: the restore helper stops Keevah, swaps the backup in and starts it again. 400 on current_password. */
   restore: (current_password: string) => api.post<{ id: string }>("/api/system/backups/restore", { current_password }),
   discard: () => api.delete<void>("/api/system/backups/restore"),
+  preflight: (choice: Pick<BackupNowRequest, "scope" | "organisation_id" | "destination">, signal?: AbortSignal) =>
+    api.get<BackupPreflight>("/api/system/backups/preflight", { ...choice }, signal),
+  /** Keep out of automatic clean-up (409 when 10 are kept already). */
+  keep: (name: string) => api.put<{ kept: boolean }>(`/api/system/backups/archives/${encodeURIComponent(name)}/keep`),
+  unpin: (name: string) => api.delete<{ kept: boolean }>(`/api/system/backups/archives/${encodeURIComponent(name)}/keep`),
+  /** The encrypted file, as an attachment (its sha256 in X-Checksum-SHA256). */
+  downloadUrl: (name: string) => `/api/system/backups/archives/${encodeURIComponent(name)}/download`,
 };
+
+/** Before following a download link (a plain navigation, so the browser saves the file as it arrives): renew the
+ * session if it hasn't been lately, so the link doesn't meet an expired sign-in. */
+export async function readyToDownload(): Promise<void> {
+  if (msSinceLastRefresh() > 60_000) await refreshSession();
+}

@@ -2,8 +2,10 @@
 // or upload a file in parts), check it with the private key (used once, never stored), then confirm with your
 // password. The restore helper then stops Keevah, swaps the files in and starts it again; the page follows it.
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { UploadIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { PinIcon, PinOffIcon, UploadIcon } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { cn } from "cn";
 import { StateWord } from "@/components/common/badges";
 import { useConfirm } from "@/components/common/confirm";
 import { CurrentPasswordField, PasswordInput } from "@/components/common/PasswordInput";
@@ -24,6 +26,7 @@ import {
   type RestoreState,
   type RestoreSummary,
 } from "@/features/system/api";
+import { DownloadLink } from "@/features/system/BackUpNow";
 
 const FOLLOW_EVERY_MS = 3_000;
 const TRIGGERS: Record<string, string> = {
@@ -36,11 +39,105 @@ const TRIGGERS: Record<string, string> = {
 
 type Source = { kind: "backup"; name: string; at: string | null } | { kind: "upload"; id: string; fileName: string };
 
+type Filter = "all" | "scheduled" | "manual" | "kept";
+const FILTERS: Array<{ value: Filter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "scheduled", label: "Scheduled" },
+  { value: "manual", label: "Manual" },
+  { value: "kept", label: "Kept" },
+];
+const EMPTY: Record<Filter, string> = {
+  all: "No backups yet.",
+  scheduled: "No scheduled backups here.",
+  manual: "No manual backups here. Make one with Back up now.",
+  kept: "No kept backups. Keep one to leave it out of automatic clean-up.",
+};
+
+function matches(item: BackupListItem, filter: Filter): boolean {
+  if (filter === "manual") return !!item.manual;
+  if (filter === "scheduled") return !item.manual;
+  if (filter === "kept") return !!item.kept;
+  return true;
+}
+
+/** Manual (who made it, its label, one organisation's) or how a scheduled one started; and a pin when kept. */
+function Kind({ item }: { item: BackupListItem }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      {item.manual ? (
+        <span className="font-medium text-foreground">Manual</span>
+      ) : (
+        <span>{item.trigger ? TRIGGERS[item.trigger] ?? item.trigger : "Scheduled"}</span>
+      )}
+      {item.manual && item.by && <span>by {item.by}</span>}
+      {item.scope === "organisation" && <span>· {item.organisation ? `${item.organisation} only` : "One organisation"}</span>}
+      {item.label && <span className="break-words text-foreground">“{item.label}”</span>}
+      {item.kept && (
+        <span className="inline-flex items-center gap-1 font-medium text-foreground">
+          <PinIcon className="size-3.5" aria-hidden="true" />
+          Kept
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ListFilter({ value, onChange }: { value: Filter; onChange: (value: Filter) => void }) {
+  const name = useId();
+  return (
+    <fieldset className="min-w-0">
+      <legend className="sr-only">Show</legend>
+      <div className="flex w-full overflow-hidden rounded-lg border bg-card sm:w-fit">
+        {FILTERS.map((choice) => (
+          <label
+            key={choice.value}
+            className={cn(
+              "flex min-h-11 flex-1 cursor-pointer items-center justify-center px-3 py-1.5 text-center text-sm whitespace-nowrap transition-colors sm:min-h-0 sm:flex-none sm:py-[5px]",
+              "has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-current",
+              choice.value === value
+                ? "bg-primary font-semibold text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <input
+              type="radio"
+              className="sr-only"
+              name={name}
+              value={choice.value}
+              checked={choice.value === value}
+              onChange={() => onChange(choice.value)}
+            />
+            {choice.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function BackupListSection() {
+  const queryClient = useQueryClient();
   const list = useQuery(backupListQuery());
   const restoreState = useQuery(restoreStateQuery());
   const [source, setSource] = useState<Source | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [pinError, setPinError] = useState<string | null>(null);
   const restoreRef = useRef<HTMLDivElement>(null);
+  const shown = (list.data?.items ?? []).filter((item) => matches(item, filter));
+
+  const pin = useMutation({
+    mutationFn: ({ name, keep }: { name: string; keep: boolean }) => (keep ? backupsApi.keep(name) : backupsApi.unpin(name)),
+    meta: { handlesErrors: true },
+    onMutate: () => setPinError(null),
+    onSuccess: (_result, { keep }) => {
+      toast.success(keep ? "Backup kept. Automatic clean-up leaves it alone until you unpin it." : "Backup unpinned.");
+      void queryClient.invalidateQueries({ queryKey: backupKeys.list });
+    },
+    onError: (error) => {
+      setPinError(errorMessage(error));
+      void queryClient.invalidateQueries({ queryKey: backupKeys.list });
+    },
+  });
 
   const pick = (item: BackupListItem) => {
     if (!item.name) return;
@@ -54,7 +151,7 @@ export function BackupListSection() {
       <Section
         id="backup-list"
         title="Backups"
-        description={list.data?.location ? `In ${list.data.location}, newest first.` : "Newest first."}
+        description={`${list.data?.location ? `In ${list.data.location}, newest first.` : "Newest first."}${list.data?.kept_max ? ` ${list.data.kept ?? 0} of ${list.data.kept_max} kept out of automatic clean-up.` : ""}`}
       >
         {list.isError ? (
           <ErrorState error={list.error} title="Couldn't list the backups" onRetry={() => void list.refetch()} />
@@ -70,28 +167,63 @@ export function BackupListSection() {
             {list.data.items.length === 0 ? (
               <p className="text-sm text-muted-foreground">No backups yet.</p>
             ) : (
-              <ul className="divide-y rounded-[4.8px] border">
-                {list.data.items.map((item, i) => (
-                  <li key={item.name ?? `failed-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
-                    <span className="min-w-[11rem] font-medium tabular-nums">
-                      {item.at ? <time dateTime={item.at}>{formatDateTimeWithZone(item.at)}</time> : "—"}
-                    </span>
-                    <span className="min-w-[5rem] tabular-nums text-muted-foreground">
-                      {item.size_bytes !== null ? formatSize(item.size_bytes) : "—"}
-                    </span>
-                    <span className="min-w-[6rem]">
-                      {item.ok ? <StateWord tone="success">Saved</StateWord> : <StateWord tone="danger">Failed</StateWord>}
-                    </span>
-                    <span className="flex-1 text-muted-foreground">{item.trigger ? TRIGGERS[item.trigger] ?? item.trigger : ""}</span>
-                    {item.ok && item.name && restoreState.data?.helper && (
-                      <Button type="button" variant="outline" size="sm" onClick={() => pick(item)}>
-                        Restore…
-                      </Button>
-                    )}
-                    {!item.ok && item.detail && <p className="w-full break-words text-muted-foreground">{item.detail}</p>}
-                  </li>
-                ))}
-              </ul>
+              <div className="space-y-3">
+                <ListFilter value={filter} onChange={setFilter} />
+                {pinError && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {pinError}
+                  </p>
+                )}
+                {shown.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{EMPTY[filter]}</p>
+                ) : (
+                  <ul className="divide-y rounded-[4.8px] border">
+                    {shown.map((item, i) => (
+                      <li key={item.name ?? `failed-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
+                        <span className="min-w-[11rem] font-medium tabular-nums">
+                          {item.at ? <time dateTime={item.at}>{formatDateTimeWithZone(item.at)}</time> : "—"}
+                        </span>
+                        <span className="min-w-[5rem] tabular-nums text-muted-foreground">
+                          {item.size_bytes !== null ? formatSize(item.size_bytes) : "—"}
+                        </span>
+                        <span className="min-w-[6rem]">
+                          {item.ok ? <StateWord tone="success">Saved</StateWord> : <StateWord tone="danger">Failed</StateWord>}
+                        </span>
+                        <span className="min-w-0 flex-1 text-muted-foreground">
+                          <Kind item={item} />
+                        </span>
+                        {item.ok && item.name && (
+                          <span className="flex flex-wrap items-center gap-2">
+                            <DownloadLink name={item.name} compact />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={pin.isPending}
+                              aria-label={`${item.kept ? "Unpin" : "Keep"} the backup of ${item.at ? formatDateTimeWithZone(item.at) : item.name}`}
+                              onClick={() => pin.mutate({ name: item.name as string, keep: !item.kept })}
+                            >
+                              {item.kept ? <PinOffIcon data-icon="inline-start" aria-hidden="true" /> : <PinIcon data-icon="inline-start" aria-hidden="true" />}
+                              {item.kept ? "Unpin" : "Keep"}
+                            </Button>
+                            {restoreState.data?.helper && item.scope !== "organisation" && (
+                              <Button type="button" variant="outline" size="sm" onClick={() => pick(item)}>
+                                Restore…
+                              </Button>
+                            )}
+                          </span>
+                        )}
+                        {item.ok && item.sha256 && (
+                          <p className="w-full text-xs text-muted-foreground">
+                            SHA-256 <span className="font-mono break-all">{item.sha256}</span>
+                          </p>
+                        )}
+                        {!item.ok && item.detail && <p className="w-full break-words text-muted-foreground">{item.detail}</p>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
           </>
         )}
