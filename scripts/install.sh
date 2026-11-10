@@ -298,7 +298,8 @@ pick_python() {
 
 install_packages() {
     step "Installing system packages"
-    local packages=(git curl ca-certificates openssl tzdata python3 python3-venv nginx)
+    # ffmpeg converts MP3, M4A and OGG waiting audio uploads for phone lines (WAV needs nothing extra).
+    local packages=(git curl ca-certificates openssl tzdata python3 python3-venv nginx ffmpeg)
     if [ "$WEB_MODE" = domain ]; then packages+=(certbot); fi
     if [ "$FIREWALL" = yes ]; then packages+=(ufw); fi
     if [ "$CALLS" = yes ]; then packages+=(asterisk); fi

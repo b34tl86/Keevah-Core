@@ -88,6 +88,7 @@ read-only where useful).
 | Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
 | AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. On by default; the organisation can switch it off (its own compliance decision). | Per organisation | Added |
+| AI receptionist | Waiting audio (#27): hold tone (default), built-in music (four generated tracks), an upload, or silence; waiting messages (typed, spoken in the receptionist's voice, or uploaded) every 15 to 300 seconds; uploads (MP3, WAV, M4A, OGG; 20 MB, 10 minutes; rights confirmation); previews; a test call; each department's own on the Departments page | Per organisation (Settings → Waiting audio) | Added |
 | Notifications | Include the transcript in summary emails (off for every organisation) | Per organisation (Settings → Email summaries) | Added |
 | Phone system | Trunk name and route name on Keevah's Asterisk, unique across organisations | Per organisation (super admin; Settings → Phone system) | Added |
 | Setup | Checklist of six required and two optional items, a dashboard banner, and test calls (one at a time, 5 an hour; admins ring extensions and UAE numbers only) | Per organisation (Settings → Organisation → Setup) | Added |
@@ -114,8 +115,8 @@ Navigation since the 2026-10-24 redesign:
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
   checklist and test calls, with "2 of 6" beside it until the required steps are done).
 - **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction), AI notice,
-  Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone) and Call
-  timing.
+  Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
+  timing and Waiting audio (what callers hear while they wait, its uploads and a test call).
 - **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
   Dialling out, and Dial-out contacts (admins and super admins: the numbers staff can dial out to).
 - **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
@@ -157,7 +158,7 @@ Settings → Departments. Each department has a name, an extension and three cho
 - **Existing departments are Warm with no notes**, so nothing changes for notes until someone edits them.
 - **Who can edit:** Owners, Admins and Managers (unless limited to some departments) of their organisation, and super admins. Staff can't open these pages. Changes appear in the audit log with the before and after.
 - **One try per department per call.** A department that didn't take the call, or didn't answer, isn't rung again in that call; the receptionist offers a message.
-- **What the caller hears on a warm transfer:** the receptionist says she's checking and a soft hold tone plays. If the colleague takes the call, the caller is put through. If not, the receptionist comes back and offers to take a message.
+- **What the caller hears on a warm transfer:** the receptionist says she's checking and the waiting audio plays (the department's own, or the organisation's; a soft hold tone unless changed). If the colleague takes the call, the caller is put through. If not, the receptionist comes back and offers to take a message.
 - **What the colleague hears:** the receptionist waits for a person to speak, says who's calling and why, and asks whether they'll take the call (and, on "Ask the colleague", whether they want the notes by email). Only a yes puts the caller through. She says nothing until she has heard the colleague's whole greeting. She's built to recognise voicemail, recorded menus, queue messages and music, count them as no answer and leave no caller details; no one speaking within a few seconds is no answer too. That check is the AI's own judgement with an English phrase list behind it. It catches the usual greetings but isn't a guarantee, so use Cold where a recording can answer. About 8 seconds of silence after she asks counts as a no. The colleague's words aren't recorded.
 - **Call logs** show each call's transfer attempts, for example "Sales didn't take it · Support no answer · message taken". The list shows the last outcome. "Didn't take it" also covers a caller who hung up while the colleague was being asked.
 - **Notes emails** go after the call, to the department's saved address only. They hold the same content as the call summary email, with the transcript only if the organisation includes transcripts. The subject is "Call notes: {caller} for {department}", with "[Test call] " in front for Setup's test call. A failure is recorded in the audit log as an email failure, and so are notes that can't go because the department has lost its notes address (or was renamed) since the call ("Notes not sent: the department has no notes address"). The logs name the department and the call, never the address.
@@ -169,7 +170,7 @@ Settings → Departments → Fallback extension → "Let staff send live calls t
 
 - **Who:** owners, admins, managers, receptionists and super admins (the `calls.take_over` capability), and any role with it. Staff can't.
 - **Where:** open a call in progress from Live calls on the dashboard → "Send to fallback (ext 100)" → confirm.
-- **What the caller hears:** Keeva says she's putting them through, then the hold tone while the fallback rings. The caller is connected only once someone answers. If nobody answers within the organisation's ring time, Keeva comes back and offers to take a message. It uses the warm-transfer wiring (`[keevah-consult]`) with no question asked, so nothing new is needed in `extensions.conf`.
+- **What the caller hears:** Keeva says she's putting them through, then the waiting audio (the hold tone unless the organisation chose otherwise) while the fallback rings. The caller is connected only once someone answers. If nobody answers within the organisation's ring time, Keeva comes back and offers to take a message. It uses the warm-transfer wiring (`[keevah-consult]`) with no question asked, so nothing new is needed in `extensions.conf`.
 - **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
 - **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
 - **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
@@ -188,7 +189,7 @@ turns this on: with it off, both buttons are hidden and the API refuses both.
   only, up to 15.
 - **Where:** open a call in progress from Live calls → "Take call (ext 204)". Someone without an extension is asked
   for one there; it's saved and the call is taken. The button says "Ringing your phone (ext 204)…" while it rings.
-- **What the caller hears:** as for the fallback: Keeva says she's putting them through, the hold tone plays while
+- **What the caller hears:** as for the fallback: Keeva says she's putting them through, the waiting audio plays while
   the extension rings, and the caller is connected once it's answered. Unanswered, Keeva comes back and offers to
   take a message.
 - **One person at a time,** shared with Send to fallback: whoever presses second gets "Already taken by Sam Lee".
@@ -341,6 +342,7 @@ The table below is the earlier, per-feature view; where it says "Admin" read Own
 | Usage: calls and minutes per month | any org | own org | |
 | AI cost: rates, per-organisation cost table, CSV (audited) | ✓ | | |
 | AI notice: on/off switch, wording, listen, reset (audited) | any org | own org | |
+| Waiting audio: the choice, each department's own, uploads, deletions (all audited), previews and its test call (`settings.reception`) | any org | own org | |
 | Include the transcript in summary emails (audited) | any org | own org | |
 | Setup checklist and dashboard banner | any org | own org | |
 | Place a test call (audited, with the number dialled, and how it ended) | any org, any number | own org; extensions (2–6 digits) and UAE numbers only, never `0900`/`+971 900` premium or international numbers (403 "Ask the platform operator to ring this number.") | |
@@ -536,6 +538,15 @@ Spec: `docs/superpowers/specs/2026-10-27-people-and-permissions-design.md`; plan
 - Giving roles is a subset rule (section 4). Settings → Roles & permissions makes the organisation's own roles.
 - Each person has an extension per organisation, and Take call rings it (section 3).
 - Knowledge is read only for a role with `knowledge.view` but not `knowledge.edit`.
+
+### Waiting audio (issue #27)
+
+- **Setting:** `tenants.waiting_audio` (JSON; null is the hold tone): `{"default": {source, track, file_id, messages, message_every}, "departments": {name: {source, track, file_id, messages: bool}}}`, schema in `backend/schemas/waiting_audio.py`. Saved through `PUT /api/tenants/{id}` with the other settings (`TENANT_FIELD_CAPS`: `settings.reception`, departments' own included); renamed or removed departments take their own with them. Audited as `tenant.waiting_audio_changed` with a summary (never the messages' words).
+- **Uploads:** `waiting_audio_files` rows (kind, name, sha256 key, length, rights confirmed, who). `backend/services/waiting_audio.py` checks the content (not the name), reads WAV with the standard library and anything else with `ffmpeg`, then trims, evens out and (for music) crossfades the loop, and keeps only the 8 kHz result in `WAITING_AUDIO_DIR/<tenant>/<key>.pcm`. Routes in `backend/routers/waiting_audio.py`: list (`settings.view`), upload, delete (409 while in use), play an upload, play a track or the tone, preview a typed message, and the test call (all `settings.reception`). Audited as `waiting_audio.uploaded` / `waiting_audio.deleted`.
+- **Built-in music:** `telephony/hold_music.py` generates the four tracks note by note at 8 kHz (no recordings, nothing to license), placed on a circle so the loop has no seam; the levels every waiting sound is brought to live there too.
+- **Typed messages** are recorded by the AI notice's job (`ai_notice.wanted`), keyed by words, voice and model, and kept by its tidy-up.
+- **Calls:** `/internal/config` sends the choice resolved to keys; `telephony/waiting.py` makes each wait's player (fallbacks: a missing upload is the hold tone, a missing message is left out) and `telephony/call_session.py` plays it in all three waits, fading 200 ms on answer, when Keeva speaks again, and into the first words she says. A test call (`test_calls.purpose = "waiting_audio"`) is claimed as usual, plays in `telephony/service.py`, hangs up and reports `/internal/test-calls/finished`; Setup's list leaves it out.
+- **Health, backups, removal:** System health → Waiting audio; `waiting_audio/` in whole-server and one-organisation backups (`waiting_audio_files` in `ORG_ROWS`); Remove organisation deletes the folder.
 
 ## 6. Verification
 
