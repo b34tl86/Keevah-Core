@@ -70,7 +70,7 @@ def test_the_first_run_env_file_has_every_required_key(tmp_path):
     assert len(values["INTERNAL_API_SECRET"]) >= 16
     assert values["ENVIRONMENT"] == "production"
     assert values["DATABASE_URL"] == "sqlite:///" + (tmp_path / "keevah.db").as_posix()
-    for key in ("KNOWLEDGE_DIR", "AI_NOTICE_DIR", "SCHEDULER_LOCK_FILE", "LOG_DIR"):
+    for key in ("KNOWLEDGE_DIR", "AI_NOTICE_DIR", "WAITING_AUDIO_DIR", "SCHEDULER_LOCK_FILE", "LOG_DIR"):
         assert Path(values[key]).is_absolute() and Path(values[key]).is_relative_to(tmp_path), key
     assert not any(key.startswith("SUPER_ADMIN") for key in values)  # the password is never written down
 
