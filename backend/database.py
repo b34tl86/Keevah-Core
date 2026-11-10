@@ -163,6 +163,14 @@ def run_migrations(eng: Engine) -> None:
         # comes from create_all; services/roles.py seeds the built-ins and fills role_id in at start-up.
         _ensure_column(conn, "memberships", "role_id", "INTEGER REFERENCES roles(id)")
         _ensure_column(conn, "memberships", "extension", "VARCHAR(15)")
+        # Staff recognition (issue #28): how the PBX shows an extension, and what each call's caller ID matched.
+        _ensure_column(conn, "tenants", "staff_extension_length", "INTEGER")
+        _ensure_column(conn, "tenants", "staff_strip_prefixes", "JSON NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "tenants", "staff_match_caller_name", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "call_logs", "caller_id_name", "VARCHAR(80)")
+        _ensure_column(conn, "call_logs", "staff_match", "VARCHAR(20)")
+        _ensure_column(conn, "call_logs", "staff_match_names", "JSON")
+        _ensure_column(conn, "call_logs", "staff_match_rule", "VARCHAR(20)")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

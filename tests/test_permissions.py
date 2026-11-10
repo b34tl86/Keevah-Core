@@ -114,7 +114,7 @@ def test_every_tenant_update_field_has_a_capability():
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c is None} == SUPER_ADMIN_TENANT_FIELDS
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c == Cap.SETTINGS_DEPARTMENTS} == {
         "department_extensions", "department_options", "ai_fallback_extension", "staff_directory",
-        "allow_live_transfer"}
+        "allow_live_transfer", "staff_extension_length", "staff_strip_prefixes", "staff_match_caller_name"}
     assert TENANT_FIELD_CAPS["opening_hours"] == Cap.SETTINGS_HOURS
     assert TENANT_FIELD_CAPS["ai_notice_template"] == Cap.SETTINGS_AI_NOTICE
     assert TENANT_FIELD_CAPS["time_zone"] == TENANT_FIELD_CAPS["pbx_host"] == Cap.SETTINGS_RECEPTION

@@ -58,6 +58,13 @@ class CallLog(Base):
     is_test: Mapped[bool] = mapped_column(default=False)
     # Why the call ended, as the telephony service saw it (caller_hangup, end_call, connect_failed, ...).
     end_reason: Mapped[str | None] = mapped_column(String(40))
+    # Who the caller ID belonged to on the staff list (issue #28): the caller ID name the phone system sent, then
+    # recognised / ambiguous / not_recognised / unavailable (no staff list), the people and the rule that matched.
+    # Null on calls from before it was recorded.
+    caller_id_name: Mapped[str | None] = mapped_column(String(80))
+    staff_match: Mapped[str | None] = mapped_column(String(20))
+    staff_match_names: Mapped[list[str] | None] = mapped_column(JSON)
+    staff_match_rule: Mapped[str | None] = mapped_column(String(20))
     # Every department the call was offered to, in order: [{department, style, outcome, notes_due}].
     transfer_attempts: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     # The caller tried to get the receptionist's instructions or settings out of it, or to override its rules.

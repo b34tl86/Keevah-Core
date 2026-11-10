@@ -25,6 +25,8 @@ from backend.schemas.tenant import (
     DepartmentOptions,
     HistoryCleared,
     PbxTestRequest,
+    RecognitionTest,
+    RecognitionTestOut,
     TenantCreate,
     TenantOut,
     TenantUpdate,
@@ -45,6 +47,7 @@ from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_value, encrypt_value
 from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
+from telephony.staff_calls import Rules, match
 
 PBX_TEST_LIMIT = "10/minute"
 # Listening to the AI notice can cost a Gemini recording; per person, so one admin's clicking holds up nobody else.
@@ -197,7 +200,7 @@ def get_tenant(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scop
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
-                   "sip_extension",
+                   "sip_extension", "staff_extension_length",
                    *WIRING_FIELDS}
 
 
@@ -360,6 +363,28 @@ async def preview_ai_notice(
     return Response(content=pcm_to_wav(pcm, 24000), media_type="audio/wav",
                     headers={"Cache-Control": "private, no-store",
                              "Content-Disposition": 'inline; filename="ai-notice.wav"'})
+
+
+@router.post("/{tenant_id}/staff-recognition/test", response_model=RecognitionTestOut)
+def test_staff_recognition(
+    body: RecognitionTest,
+    scope: OrgScope = Depends(org_scope(Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS)),
+):
+    """Who a call from this caller ID would be greeted as, by the telephony service's own match. Only the greeting:
+    dialling out always needs the person's PIN. Nothing is saved or audited."""
+    tenant, sent = scope.tenant, body.model_fields_set
+    staff = [p.model_dump() for p in body.staff_directory] if body.staff_directory is not None \
+        else list(tenant.staff_directory or [])
+    rules = Rules.of({
+        "staff_extension_length": body.staff_extension_length if "staff_extension_length" in sent
+        else tenant.staff_extension_length,
+        "staff_strip_prefixes": body.staff_strip_prefixes if body.staff_strip_prefixes is not None
+        else tenant.staff_strip_prefixes,
+        "staff_match_caller_name": body.staff_match_caller_name if body.staff_match_caller_name is not None
+        else tenant.staff_match_caller_name,
+    })
+    found = match(staff, body.caller_id, body.caller_name, rules)
+    return RecognitionTestOut(status=found.status, names=found.names, rule=found.rule, digits=found.number)
 
 
 @router.get("/{tenant_id}/setup", response_model=setup_checklist.Setup)

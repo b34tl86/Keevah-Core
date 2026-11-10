@@ -18,17 +18,16 @@ from backend.services.ami_service import AmiClient
 from telephony.backend_client import BackendClient
 from telephony.consult import ConsultContext, make_consult_bridge
 from telephony.gemini_audio_bridge import (
-    GREETING_PROMPT,
-    NOTICE_GREETING_PROMPT,
     Connector,
     GeminiLiveBridge,
     build_system_instruction,
     build_tools,
     gemini_connector,
+    opening_turn,
 )
 from telephony.hours import office_note, office_status
 from telephony.service import TelephonyService
-from telephony.staff_calls import recognise
+from telephony.staff_calls import match_call
 from telephony.summary import Generator, gemini_generator, summarize_call
 from telephony.warm_transfer import AsteriskTransferer
 
@@ -72,7 +71,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         staff = (config.get("staff_directory") or []) if is_open else []
         # Someone on the staff list calling from their extension: greeted by name at any hour, and offered dialling out
         # when the organisation allows it (the PIN, checked by the backend, decides whether anything is dialled).
-        caller_staff = recognise(config.get("staff_directory"), config.get("caller_number"))
+        # Worked out in code, by the same rules as Test recognition in the dashboard; the AI is told the result.
+        caller_staff = match_call(config, config.get("caller_number"), config.get("caller_name")).people
         dial_out = bool(config.get("dial_out_enabled")) and bool(caller_staff)
         contacts = (config.get("contacts") or []) if dial_out else []
         knowledge = bool(config.get("has_knowledge"))
@@ -95,7 +95,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
                         contacts=contacts),
             voice=config.get("ai_voice") or "Aoede",
-            greeting=NOTICE_GREETING_PROMPT if says_notice else GREETING_PROMPT,
+            # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
+            greeting=opening_turn(caller_staff, says_notice=says_notice),
             hold_caller_until_first_turn=says_notice,
         )
 

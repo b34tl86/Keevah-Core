@@ -31,7 +31,7 @@ from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, Con
 from telephony.guard import extraction_attempt
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
-from telephony.staff_calls import find_contact, recognise
+from telephony.staff_calls import Match, find_contact, match_call
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +118,15 @@ class CallContext:
     config: dict  # backend TelephonyConfig
     started_at: datetime  # naive UTC
     trunk: str = ""  # PJSIP endpoint of the tenant's PBX; needed to ring agents
+    caller_name: str = ""  # the caller ID name the phone system sent (agi_calleridname)
+    # Who the caller ID belongs to on the staff list (telephony/staff_calls.py); worked out once, when the call is
+    # registered. None: work it out from the config (a context made without it).
+    staff_match: Match | None = None
+
+    def recognition(self) -> Match:
+        if self.staff_match is None:
+            self.staff_match = match_call(self.config, self.caller_id, self.caller_name)
+        return self.staff_match
 
 
 @dataclass(frozen=True)
@@ -268,7 +277,8 @@ class CallSession:
         try:
             self._pacer = asyncio.create_task(self._pace_outbound(), name="pacer")  # first: the notice starts at once
             self._tasks = [self._pacer]
-            await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat())
+            await self._live(status="answered", caller_id=self._caller_id(), started_at=self.ctx.started_at.isoformat(),
+                             **self._recognition_fields())
             try:
                 await self._connect_bridge()
             except Exception:
@@ -1070,7 +1080,7 @@ class CallSession:
         """A member of staff calling from their extension asked to dial an outside UAE number. Nothing is dialled until
         the backend has checked the PIN they key in; two wrong PINs end dialling out for the call."""
         config = self.ctx.config
-        callers = recognise(config.get("staff_directory"), self.ctx.caller_id)
+        callers = self.ctx.recognition().people  # the greeting's match: it only says who to ask the PIN of
         if not (config.get("dial_out_enabled") and callers and self.ctx.trunk):
             return await self._refuse(call, "Dialling out isn't available on this call. Say so in one sentence.")
         names = [p["name"] for p in callers]
@@ -1195,6 +1205,17 @@ class CallSession:
         raw = (self.ctx.caller_id or "").strip()
         return raw[:64] if raw and raw.lower() != "unknown" else "unknown"
 
+    def _recognition_fields(self) -> dict:
+        """What the call log and the live card show about who the caller ID belongs to (issue #28)."""
+        found = self.ctx.recognition()
+        name = " ".join((self.ctx.caller_name or "").split())
+        return {
+            "caller_id_name": name[:80] if name and name.lower() != "unknown" else None,
+            "staff_match": found.status,
+            "staff_match_names": found.names[:10] or None,
+            "staff_match_rule": found.rule,
+        }
+
     async def _live(self, **fields) -> None:
         """The dashboard's live view. Best effort: whatever goes wrong here (not only a failed request) is logged and
         the call carries on, so it can never skip the teardown and leave the pacer running."""
@@ -1242,6 +1263,7 @@ class CallSession:
         payload = {
             "call_uuid": self.ctx.call_uuid,
             "caller_id": self._caller_id(),
+            **self._recognition_fields(),
             "caller_name": self.info.get("caller_name"),
             "caller_company": self.info.get("caller_company"),
             "reference_number": self.info.get("reference_number"),
