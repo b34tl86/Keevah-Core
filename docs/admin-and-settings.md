@@ -81,7 +81,8 @@ read-only where useful).
 | Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
 | Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
 | Knowledge | Couldn't answer: questions the receptionist couldn't answer, numbers blanked out | Per organisation | Added |
-| Knowledge | Ask Keevah: try a question and see its sources | Per organisation | Added |
+| Knowledge | URL links: See the pages and text, with View text on each page (exactly what was read from it) and "Little text" on pages that look built by JavaScript | Per organisation | Added |
+| Knowledge | Ask Keevah: try a question and see its sources and the passages its answer came from | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
 | Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
 | Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
