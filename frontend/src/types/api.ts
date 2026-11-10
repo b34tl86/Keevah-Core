@@ -257,6 +257,53 @@ export interface DepartmentOptions {
   send_notes: "always" | "ask" | "never";
 }
 
+// ---- Waiting audio (backend/schemas/waiting_audio.py): what callers hear while they wait.
+export type WaitingSource = "tone" | "music" | "custom" | "silence";
+
+/** One message between the music: typed (spoken in the receptionist's voice) or an uploaded recording. */
+export interface WaitingMessage {
+  text?: string | null;
+  file_id?: number | null;
+}
+
+export interface WaitingChoice {
+  source: WaitingSource;
+  /** A built-in track's id, with source "music". */
+  track?: string | null;
+  /** An upload's id, with source "custom". */
+  file_id?: number | null;
+}
+
+export interface WaitingAudioSetting {
+  default: WaitingChoice & { messages: WaitingMessage[]; message_every: number };
+  /** A department's own; messages: whether the organisation's messages play between it. */
+  departments: Record<string, WaitingChoice & { messages: boolean }>;
+}
+
+export interface WaitingFile {
+  id: number;
+  kind: "music" | "message";
+  name: string;
+  duration_ms: number;
+  rights_confirmed: boolean;
+  uploaded_by: string | null;
+  created_at: string;
+  /** Chosen somewhere: it can't be deleted until something else is. */
+  in_use: boolean;
+}
+
+export interface WaitingAudio {
+  files: WaitingFile[];
+  tracks: Array<{ id: string; name: string }>;
+  /** The file types this server can convert now: WAV always; MP3, M4A and OGG with ffmpeg. */
+  formats: string[];
+  max_bytes: number;
+  max_seconds: number;
+  message_max_seconds: number;
+  /** Typed messages not recorded yet (left out of calls until they are). */
+  unrecorded: string[];
+}
+
 /** TenantOut. The AMI and SMTP passwords are write-only and never returned. */
 export interface Tenant {
   id: number;
@@ -297,6 +344,8 @@ export interface Tenant {
   outside_line_prefix: string;
   /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
   staff_with_pin: string[];
+  /** What callers hear while they wait; null: the hold tone, no messages. */
+  waiting_audio?: WaitingAudioSetting | null;
   /** Who gets this organisation's call summaries; the email server is set on the System page. */
   notification_email?: string | null;
   email_trigger?: "all" | "action_required";
@@ -370,6 +419,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   allow_live_transfer?: boolean;
   /** "^[0-9]{0,4}$"; "" for none. */
   outside_line_prefix?: string;
+  /** Replaces the saved choice; null: back to the hold tone. */
+  waiting_audio?: WaitingAudioSetting | null;
   /** Super admins only; null clears. */
   asterisk_trunk?: string | null;
   asterisk_context?: string | null;

@@ -279,3 +279,22 @@ describe("dial-out, PIN and contact events", () => {
     ).toBe("Staff dial-out: off → on; Outside line prefix: none → 9");
   });
 });
+
+describe("waiting audio events", () => {
+  it("say what was chosen, uploaded or deleted", () => {
+    expect(eventLabel("tenant.waiting_audio_changed")).toBe("Changed the waiting audio");
+    expect(
+      eventSummary(event("tenant.waiting_audio_changed", {
+        before: { default: "tone", messages: 0, message_every: null, departments: {} },
+        after: { default: "music:calm-piano", messages: 2, message_every: 30, departments: { sales: "silence" } },
+      })),
+    ).toBe("Now: Calm piano · 2 messages · 1 department has their own");
+    expect(eventSummary(event("waiting_audio.uploaded", { name: "Jingle.mp3", kind: "music", seconds: 65 }))).toBe(
+      "Jingle.mp3 · music",
+    );
+    expect(eventLabel("waiting_audio.deleted")).toBe("Deleted waiting audio");
+    expect(eventSummary(event("test_call.requested", { target: "201", plays: "waiting_audio" }))).toBe(
+      "To 201 · the waiting audio",
+    );
+  });
+});
