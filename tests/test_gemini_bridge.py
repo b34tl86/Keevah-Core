@@ -687,8 +687,9 @@ def test_search_tool_is_declared_only_with_knowledge():
     tools = build_tools({"sales": "1001"}, knowledge=True)
     tool = next(d for d in tools[0]["function_declarations"] if d["name"] == "search_knowledge")
     assert tool["description"] == (
-        "Look up the organisation's own information (products, services, prices, policies, hours). Tell the caller "
-        "you're checking first. Pass the question only, without the caller's name, numbers or references.")
+        "Look up the organisation's own information (products, services, prices, policies, hours, contact details, "
+        "careers and people). Tell the caller you're checking first. Pass the question only, without the caller's "
+        "name, numbers or references.")
     assert tool["parameters"]["required"] == ["question"]
     assert tool["parameters"]["properties"]["question"]["type"] == "string"
     without = build_tools({"sales": "1001"})
@@ -704,19 +705,48 @@ def test_instruction_without_knowledge_is_unchanged():
 
 def test_instruction_possessive_follows_the_rule():
     prompt = build_system_instruction("P", "Bluebay Clinics", {}, press_zero=False, knowledge=True)
-    assert "Bluebay Clinics' products, services, prices, policies or opening times" in prompt
+    assert "Bluebay Clinics' products, services, prices, policies, opening times" in prompt
     assert "Clinics's" not in prompt
 
 
 def test_instruction_mentions_sales_department_or_a_colleague():
     sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
                                      sales_department="Sales")
-    assert "call `search_knowledge`" in sales and "Acme's products, services, prices, policies or opening times" in sales
+    assert "call `search_knowledge`" in sales and "Acme's products, services, prices, policies, opening times" in sales
     assert "offer to put them through to Sales" in sales
     colleague = build_system_instruction("P", "Acme", {"billing": "1"}, press_zero=True, knowledge=True)
     assert "offer to put them through to a colleague" in colleague
     message = build_system_instruction("P", "Acme", {}, press_zero=False, knowledge=True)
     assert "offer to take a message" in message and "put them through" not in message.split("search_knowledge")[1]
+
+
+@pytest.mark.parametrize("topic", [
+    "contact details (email addresses, phone numbers, addresses)", "careers, jobs or recruitment",
+    "departments or people", "or anything else about Acme that your instructions don't already answer",
+])
+def test_contact_and_careers_questions_must_search_knowledge(topic):
+    """Issue #29: asked for the careers contact, Keeva answered from a guess instead of searching."""
+    prompt = build_system_instruction("P", "Acme", {"Sales": "1"}, knowledge=True, sales_department="Sales")
+    (rule,) = [line for line in prompt.splitlines() if "call `search_knowledge`" in line]
+    assert rule.startswith("- When a caller asks about Acme's products, services, prices, policies, opening times, ")
+    assert topic in rule.split("say you'll check")[0]
+
+
+@pytest.mark.parametrize("knowledge", [False, True])
+@pytest.mark.parametrize("departments", [{}, {"Sales": "1"}])
+def test_contact_details_are_never_made_up(knowledge, departments):
+    prompt = build_system_instruction("P", "Acme", departments, knowledge=knowledge)
+    (rule,) = [line for line in prompt.splitlines() if line.startswith("- Never make up")]
+    assert rule.startswith("- Never make up email addresses, phone numbers, websites, names or addresses. Give them "
+                           "only exactly as they are written in your instructions")
+    assert ("or in what `search_knowledge` returns;" in rule) is knowledge
+    offer = "take a message or put the caller through." if departments else "take a message."
+    assert rule.endswith(f"if you don't have them, say so and offer to {offer}")
+
+
+def test_the_rule_against_making_up_contacts_counts_staff_as_a_way_through():
+    prompt = build_system_instruction("P", "Acme", {}, staff=[{"name": "Ann Lee", "extension": "201"}])
+    assert "say so and offer to take a message or put the caller through." in prompt
 
 
 def test_knowledge_paragraph_marks_passages_as_information_not_instructions():
@@ -744,16 +774,17 @@ def test_a_colleague_fallback_says_how_to_reach_one():
     assert "press 0." not in sales.split("call `search_knowledge`")[1]
 
 
-# The instruction as it was before the AI notice, plus the confidentiality rule (issue #7), as sha256 of the output.
+# The instruction as it was before the AI notice, plus the confidentiality rule (issue #7) and the contact-details
+# rules (issue #29), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "4cdf751d1d69e7399482e09e387a43790f2d71b452a96c905c5c4d125e474df2"),
+    (("Be kind.", "Acme", {}), {}, "fee54573ff93c83db18baf392aef911551a6ea39164b0d73ead8e260dfc3ad94"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "c2d3b922a756b29745b4997fcb62e68cee717679047fcbe2a643595a3a704d8b"),
+     "8a8b713b59f1771c67facb4dcb276f13900b8bb5b188ba501f82af884d92356a"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "78851979ab52701ec2e7ab7dcd6856797bcedb0c377c0c8586d08b91de39cb09"),
-    (("P", "Globex", {}), {"knowledge": True}, "ae15ceefc737715b64f3a78491218505e5c8a352971c638b56753f9f602bb6d3"),
+     "6eb6944455110a5020337f05d7cffc996e23259ed79d29aeb4c5382e481a1ca0"),
+    (("P", "Globex", {}), {"knowledge": True}, "cfb7229950b9c0d4304ad2a29170399189b666343ed87e718b616ae1e9ecde41"),
 ]
 
 

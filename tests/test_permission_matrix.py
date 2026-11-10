@@ -103,6 +103,7 @@ ROWS: list[Row] = [
     Row("POST", "/api/knowledge/questions/{question_id}/dismiss", outsider(MANAGERS, HIDDEN)),
     Row("DELETE", "/api/knowledge/sources/{source_id}", outsider(MANAGERS, HIDDEN)),  # past the guard: 409, the link is being read
     Row("GET", "/api/knowledge/sources/{source_id}/pages", outsider(MANAGERS, HIDDEN)),
+    Row("GET", "/api/knowledge/sources/{source_id}/pages/{page_id}/text", outsider(MANAGERS, HIDDEN)),  # View text
     # --- organisations
     Row("GET", "/api/tenants", outsider(SUPER, DENY)),
     Row("POST", "/api/tenants", outsider(SUPER, DENY)),

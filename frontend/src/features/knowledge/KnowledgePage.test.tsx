@@ -151,9 +151,17 @@ function mockKnowledge(initial: Knowledge = sample(), { tenant = makeTenant({ re
     http.get("/api/knowledge/sources/:id/pages", ({ request }) => {
       record(request);
       return HttpResponse.json([
-        { locator: "https://acme.ae/products/x200", title: "X-200", status: "read", reason: null },
-        { locator: "https://acme.ae/products/x200.pdf", title: null, status: "skipped", reason: "PDF link" },
+        { id: 11, locator: "https://acme.ae/products/x200", title: "X-200", status: "read", reason: null, warning: null, has_text: true },
+        { id: 12, locator: "https://acme.ae/products/x200.pdf", title: null, status: "skipped", reason: "PDF link", warning: null, has_text: false },
       ]);
+    }),
+    http.get("/api/knowledge/sources/:id/pages/:pageId/text", ({ request }) => {
+      record(request);
+      return HttpResponse.json({
+        locator: "https://acme.ae/products/x200",
+        title: "X-200",
+        text: "The X-200\nCareers: Email our recruitment team (hr@acme.ae)",
+      });
     }),
     http.post("/api/knowledge/links", async ({ request }) => {
       const body = (await request.json()) as { url: string };
@@ -197,7 +205,7 @@ function mockKnowledge(initial: Knowledge = sample(), { tenant = makeTenant({ re
       record(request, await request.json());
       return HttpResponse.json<AskAnswer>({
         answer: "Yes: the X-200 comes in stainless steel and brushed aluminium.",
-        sources: [{ title: "X-Series catalogue 2026.pdf", locator: "page 14", kind: "document" }],
+        sources: [{ title: "X-Series catalogue 2026.pdf", locator: "page 14", kind: "document", text: "The X-200 comes in stainless steel." }],
         found: true,
         ms: 1400,
       });
@@ -479,6 +487,49 @@ describe("KnowledgePage", () => {
     expect(within(skipped).getByText("PDF link")).toBeInTheDocument();
   });
 
+  it("View text shows what was read from a page, contact details included", async () => {
+    const api = mockKnowledge();
+    const { user } = await renderKnowledge();
+
+    await user.click(within(itemWith(region("URL links"), "acme.ae/products")).getByRole("button", { name: "See the pages and text from acme.ae/products" }));
+    const sheet = await screen.findByRole("dialog", { name: "Pages from acme.ae/products" });
+    const read = (await within(sheet).findByText("X-200")).closest("li")!;
+    const view = within(read).getByRole("button", { name: "View the text read from X-200" });
+    expect(view).toHaveAttribute("aria-expanded", "false");
+    // A skipped page has no text to show.
+    const skipped = within(sheet).getByText("acme.ae/products/x200.pdf").closest("li")!;
+    expect(within(skipped).queryByRole("button", { name: /text/ })).not.toBeInTheDocument();
+
+    await user.click(view);
+    const text = await within(read).findByRole("region", { name: "Text read from X-200" });
+    expect(text).toHaveTextContent("Careers: Email our recruitment team (hr@acme.ae)");
+    expect(within(read).getByRole("button", { name: "Hide the text read from X-200" })).toHaveAttribute("aria-expanded", "true");
+    expect(api.calls.map((c) => c.path)).toContain("/api/knowledge/sources/2/pages/11/text");
+    expect(within(sheet).getByText(/Only pages beneath the link are read/)).toBeInTheDocument();
+  });
+
+  it("flags a page that looks built by JavaScript, and asks for an update where no text was kept", async () => {
+    mockKnowledge();
+    server.use(
+      http.get("/api/knowledge/sources/:id/pages", () =>
+        HttpResponse.json([
+          { id: 21, locator: "https://acme.ae/products/app", title: "App", status: "read", reason: null, warning: "Little text found: this page may be built with JavaScript, which Keevah can't run", has_text: true },
+          { id: 22, locator: "https://acme.ae/products/old", title: "Old", status: "read", reason: null, warning: null, has_text: false },
+        ]),
+      ),
+    );
+    const { user } = await renderKnowledge();
+
+    await user.click(within(itemWith(region("URL links"), "acme.ae/products")).getByRole("button", { name: /See the pages/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Pages from acme.ae/products" });
+    const app = (await within(sheet).findByText("App")).closest("li")!;
+    expect(within(app).getByText("Little text")).toBeInTheDocument();
+    expect(within(app).getByText(/may be built with JavaScript/)).toBeInTheDocument();
+    const old = within(sheet).getByText("Old").closest("li")!;
+    expect(within(old).getByText("Update the link to see the text read from this page.")).toBeInTheDocument();
+    expect(within(old).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("closing the pages puts focus back on the link's See the pages", async () => {
     mockKnowledge();
     const { user } = await renderKnowledge();
@@ -591,6 +642,8 @@ describe("KnowledgePage", () => {
     const answer = await within(ask).findByText("Yes: the X-200 comes in stainless steel and brushed aluminium.");
     expect(answer.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
     expect(within(ask).getByText("From X-Series catalogue 2026.pdf, page 14 · answered in 1.4 s")).toBeInTheDocument();
+    await user.click(within(ask).getByText("Show the passage it came from"));
+    expect(within(ask).getByText("The X-200 comes in stainless steel.")).toBeVisible();
     expect(api.writes()).toEqual([
       { method: "POST", path: "/api/knowledge/ask", tenantId: "7", body: { question: "Does the X-200 come in stainless steel?" } },
     ]);
@@ -603,8 +656,8 @@ describe("KnowledgePage", () => {
         HttpResponse.json<AskAnswer>({
           answer: "The showroom is closed on Fridays.",
           sources: [
-            { title: "Note", locator: "note", kind: "note" },
-            { title: "acme.ae/products", locator: "https://acme.ae/products/showroom", kind: "link" },
+            { title: "Note", locator: "note", kind: "note", text: "The showroom is closed on Fridays." },
+            { title: "acme.ae/products", locator: "https://acme.ae/products/showroom", kind: "link", text: "Showroom: open Saturday to Thursday." },
           ],
           found: true,
           ms: 820,
@@ -619,6 +672,12 @@ describe("KnowledgePage", () => {
     expect(await within(ask).findByText("From a note")).toBeInTheDocument();
     expect(within(ask).getByText("From acme.ae/products/showroom")).toBeInTheDocument();
     expect(within(ask).getByText("Answered in 0.8 s")).toBeInTheDocument();
+    await user.click(within(ask).getByText("Show the 2 passages it came from"));
+    const passages = within(ask).getAllByRole("listitem").filter((li) => li.closest("details"));
+    expect(passages.map((li) => li.textContent)).toEqual([
+      "A noteThe showroom is closed on Fridays.",
+      "Acme.ae/products/showroomShowroom: open Saturday to Thursday.",
+    ]);
   });
 
   it("a name ending in s takes only an apostrophe", async () => {

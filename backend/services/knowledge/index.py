@@ -166,7 +166,7 @@ async def index_source(db: Session, source_id: int, embedder: Embedder, *, pages
         for loc, text in entries:
             db.add(KnowledgePage(
                 source_id=source.id, tenant_id=source.tenant_id, locator=loc,
-                status="read" if text else "failed", reason=None if text else no_text,
+                status="read" if text else "failed", reason=None if text else no_text, text=text or None,
             ))
         for ordinal, ((loc, piece), vector) in enumerate(zip(pieces, vectors)):
             db.add(KnowledgeChunk(
