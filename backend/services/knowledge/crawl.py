@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Protocol
-from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -64,6 +64,7 @@ class CrawledPage:
     url: str
     title: str
     text: str
+    warning: str | None = None  # LITTLE_TEXT when the page looks built by JavaScript
 
 
 @dataclass
@@ -326,10 +327,10 @@ def robots_allows(robots_txt: str, url: str) -> bool:
 
 # ---- HTML to text -----------------------------------------------------------
 
-_DROP = {
-    "script", "style", "noscript", "nav", "header", "footer", "aside", "form",
-    "svg", "template",
-}  # fmt: skip
+# Never read: code, styling and hidden parts. Cookie banners are dropped by their id or class.
+_DROP = {"script", "style", "noscript", "svg", "template"}
+# The site's furniture, repeated on every page: only its contact details are kept (see _contact_lines).
+_FURNITURE = {"nav", "header", "footer", "aside", "form"}
 _VOID = {
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
     "param", "source", "track", "wbr",
@@ -341,6 +342,85 @@ _BLOCK = {
     "td", "tfoot", "th", "thead", "tr", "ul",
 }  # fmt: skip
 _IMPLIED_CLOSE = {"p", "li", "td", "th", "tr", "dt", "dd"}
+_APP_ROOTS = {"root", "app", "__next", "__nuxt", "___gatsby"}  # where a JavaScript app draws its page
+
+CF_PROTECTION = "/cdn-cgi/l/email-protection"
+LITTLE_TEXT = "Little text found: this page may be built with JavaScript, which Keevah can't run"
+CONTACT_HEADING = "Contact details:"
+FEW_WORDS = 50
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"\+?\(?\d[\d\s().-]{5,}\d")
+_YEARS = re.compile(r"^(?:19|20)\d\d\s*-\s*(?:19|20)\d\d$")
+_ADDRESS = re.compile(
+    r"\b(?:p\.?\s?o\.?\s?box|street|st\.|road|rd\.|avenue|ave\.|boulevard|blvd|lane|suite|floor|building|tower|"
+    r"block|plot|district|postcode|zip)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def decode_cfemail(encoded: str) -> str | None:
+    """An address hidden by Cloudflare's email protection: hex bytes, each XORed with the first one (the key)."""
+    try:
+        data = bytes.fromhex(encoded.strip())
+    except ValueError:
+        return None
+    if len(data) < 2:
+        return None
+    key = data[0]
+    try:
+        email = unquote(bytes(b ^ key for b in data[1:]).decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+    return email if _EMAIL.fullmatch(email) else None
+
+
+def _is_phone(text: str) -> bool:
+    for match in _PHONE.finditer(text):
+        found = match.group(0).strip()
+        digits = sum(ch.isdigit() for ch in found)
+        if 7 <= digits <= 15 and not _YEARS.match(found):
+            return True
+    return False
+
+
+def _is_contact(line: str) -> bool:
+    """An email address, a phone number, or a line that reads like a postal address."""
+    if _EMAIL.search(line) or _is_phone(line):
+        return True
+    return bool(_ADDRESS.search(line)) and any(ch.isdigit() for ch in line) and len(line) <= 200
+
+
+def _link_target(href: str) -> str | None:
+    """The email address or phone number a mailto:, tel: or Cloudflare-protected link points at."""
+    href = href.strip()
+    lower = href.lower()
+    if lower.startswith("mailto:"):
+        address = unquote(href[7:].split("?", 1)[0]).strip()
+        return address if _EMAIL.fullmatch(address) else None
+    if lower.startswith("tel:"):
+        number = unquote(href[4:]).strip()
+        return number if sum(ch.isdigit() for ch in number) >= 3 else None
+    if CF_PROTECTION in lower and "#" in href:
+        return decode_cfemail(href.rsplit("#", 1)[1])
+    return None
+
+
+def _already_says(text: str, target: str) -> bool:
+    if "@" in target:
+        return target.lower() in text.lower()
+    digits = "".join(ch for ch in target if ch.isdigit())
+    return digits in "".join(ch for ch in text if ch.isdigit())
+
+
+@dataclass
+class _Open:
+    tag: str
+    dropped: bool = False
+    furniture: bool = False
+    hidden_email: bool = False  # Cloudflare's "[email protected]" stand-in, already replaced by the address
+    target: str | None = None  # a link's email address or phone number
+    text_from: int = 0  # where the link's text starts in its output
 
 
 class _TextParser(HTMLParser):
@@ -348,49 +428,96 @@ class _TextParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.title_parts: list[str] = []
         self.parts: list[str] = []
+        self.furniture: list[str] = []  # text of the nav, header, footer, aside and forms: only contacts are kept
         self.links: list[str] = []
-        self._stack: list[tuple[str, bool]] = []
+        self.script_count = 0
+        self.script_chars = 0
+        self.noscript = False
+        self.app_root = False
+        self._stack: list[_Open] = []
         self._open: dict[str, int] = {}
         self._skip_depth = 0
+        self._furniture_depth = 0
+        self._hidden_email_depth = 0
         self._in_title = False
         self._title_done = False
+        self._in_script = False
+
+    def _out(self, furniture: bool = False) -> list[str]:
+        return self.furniture if furniture or self._furniture_depth else self.parts
 
     def _pop_to(self, index: int) -> None:
-        for tag, dropped in self._stack[index:]:
-            self._open[tag] -= 1
-            if dropped:
+        for item in reversed(self._stack[index:]):
+            self._open[item.tag] -= 1
+            if item.dropped:
                 self._skip_depth -= 1
+            if item.furniture:
+                self._furniture_depth -= 1
+            if item.hidden_email:
+                self._hidden_email_depth -= 1
+            if item.target and not self._skip_depth:
+                # "Email us" keeps the address it points at: "Email us (hr@example.com)".
+                out = self._out(item.furniture)
+                said = "".join(out[item.text_from:])
+                if not _already_says(said, item.target):
+                    out.append(f" ({item.target})" if said.strip() else f" {item.target}")
         del self._stack[index:]
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
+        href = a.get("href", "")
         if (
             tag == "a"
-            and a.get("href")
+            and href
+            and CF_PROTECTION not in href.lower()
             and "nofollow" not in a.get("rel", "").lower().split()
         ):
-            self.links.append(a["href"])
+            self.links.append(href)
+        if tag == "script":
+            self.script_count += 1
+        elif tag == "noscript":
+            self.noscript = True
+        if a.get("id", "").lower() in _APP_ROOTS:
+            self.app_root = True
         if tag in _VOID:
             if tag in _BLOCK:
-                self.parts.append("\n")
+                self._out().append("\n")
             return
-        if tag in _IMPLIED_CLOSE and self._stack and self._stack[-1][0] == tag:
+        if tag in _IMPLIED_CLOSE and self._stack and self._stack[-1].tag == tag:
             self._pop_to(len(self._stack) - 1)
         marker = (a.get("id", "") + " " + a.get("class", "")).lower()
-        drop = (
-            tag in _DROP
-            or a.get("aria-hidden", "").lower() == "true"
-            or "cookie" in marker
-            or "consent" in marker
+        item = _Open(
+            tag,
+            dropped=(
+                tag in _DROP
+                or a.get("aria-hidden", "").lower() == "true"
+                or "cookie" in marker
+                or "consent" in marker
+            ),
+            furniture=tag in _FURNITURE,
         )
         if tag == "title" and not self._skip_depth and not self._title_done:
             self._in_title = True
-        self._stack.append((tag, drop))
+        self._in_script = tag == "script"
+        visible = not self._skip_depth and not item.dropped
+        if a.get("data-cfemail") and visible and not self._hidden_email_depth:
+            email = decode_cfemail(a["data-cfemail"])
+            if email:
+                self._out(item.furniture).append(email)
+                item.hidden_email = True
+        if tag == "a" and visible:
+            item.target = _link_target(href)
+            item.text_from = len(self._out(item.furniture))
+        self._stack.append(item)
         self._open[tag] = self._open.get(tag, 0) + 1
-        if drop:
+        if item.dropped:
             self._skip_depth += 1
+        if item.furniture:
+            self._furniture_depth += 1
+        if item.hidden_email:
+            self._hidden_email_depth += 1
         if tag in _BLOCK:
-            self.parts.append("\n")
+            self._out().append("\n")
 
     def handle_startendtag(self, tag, attrs):
         if tag in _VOID:
@@ -403,19 +530,23 @@ class _TextParser(HTMLParser):
         if tag == "title" and self._in_title:
             self._in_title = False
             self._title_done = True
+        if tag == "script":
+            self._in_script = False
         if self._open.get(tag):
             for i in range(len(self._stack) - 1, -1, -1):
-                if self._stack[i][0] == tag:
+                if self._stack[i].tag == tag:
                     self._pop_to(i)
                     break
         if tag in _BLOCK:
-            self.parts.append("\n")
+            self._out().append("\n")
 
     def handle_data(self, data):
+        if self._in_script:
+            self.script_chars += len(data)
         if self._in_title:
             self.title_parts.append(data)
-        elif not self._skip_depth:
-            self.parts.append(re.sub(r"\s+", " ", data))
+        elif not self._skip_depth and not self._hidden_email_depth:
+            self._out().append(re.sub(r"\s+", " ", data))
 
 
 def _parse(html: str) -> _TextParser:
@@ -434,15 +565,38 @@ def _title(parser: _TextParser) -> str:
     return re.sub(r"\s+", " ", "".join(parser.title_parts)).strip()
 
 
+def _contact_lines(parser: _TextParser) -> list[str]:
+    """The lines of the site's furniture (header, footer, nav, aside, forms) that hold contact details, once each."""
+    return list(dict.fromkeys(line for line in _clean(parser.furniture).split("\n") if _is_contact(line)))
+
+
+def _with_contacts(text: str, contacts: list[str]) -> str:
+    """The page's text, then the contact lines it doesn't already hold, under a heading of their own."""
+    extra = [line for line in contacts if line not in text]
+    if not extra:
+        return text
+    return "\n".join(part for part in (text, CONTACT_HEADING, *extra) if part)
+
+
+def _warning(parser: _TextParser, text: str) -> str | None:
+    """LITTLE_TEXT when the page has few words and the marks of one built by JavaScript."""
+    if len(text.split()) >= FEW_WORDS:
+        return None
+    scripted = parser.app_root or parser.noscript or parser.script_count >= 3 or parser.script_chars >= 2000
+    return LITTLE_TEXT if scripted else None
+
+
 def html_to_text(html: str) -> tuple[str, str]:
     parser = _parse(html)
-    return _title(parser), _clean(parser.parts)
+    return _title(parser), _with_contacts(_clean(parser.parts), _contact_lines(parser))
 
 
-def _read_page(fetched: FetchResult) -> tuple[str, str, list[str]]:
-    """(title, text, links). CPU-bound: the crawler runs it in a worker thread."""
+def _read_page(fetched: FetchResult) -> tuple[str, str, list[str], list[str], str | None]:
+    """(title, text, links, contact lines from the site's furniture, warning). CPU-bound: the crawler runs it in a
+    worker thread."""
     parser = _parse(_decode(fetched))
-    return _title(parser), _clean(parser.parts), parser.links
+    text = _clean(parser.parts)
+    return _title(parser), text, parser.links, _contact_lines(parser), _warning(parser, text)
 
 
 def _decode(result: FetchResult) -> str:
@@ -508,6 +662,7 @@ async def crawl(
         return robots[key]
 
     result = CrawlResult()
+    contacts_seen: set[str] = set()  # the site's footer is on every page: its contact lines are kept once
     visited = {start}
     queue: deque[str] = deque([start])
     state = {"discovered": 1, "scopes": [start]}
@@ -580,8 +735,10 @@ async def crawl(
             result.skipped.append((url, "not a web page"))
             return
 
-        title, text, links = await asyncio.to_thread(_read_page, fetched)
-        result.pages.append(CrawledPage(final, title, text))
+        title, text, links, contacts, warning = await asyncio.to_thread(_read_page, fetched)
+        fresh = [line for line in contacts if line not in contacts_seen]
+        contacts_seen.update(contacts)
+        result.pages.append(CrawledPage(final, title, _with_contacts(text, fresh), warning))
 
         for href in links:
             try:
