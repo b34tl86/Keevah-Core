@@ -1,10 +1,11 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
 import type { BackupStatus } from "@/types/api";
-import { systemKeys } from "./api";
+import { systemKeys, type BackupPreflight } from "./api";
 import { BackupsSection } from "./BackupsSection";
 
 const superMe = makeMe("super_admin", { tenant_id: null, tenant_name: null });
@@ -35,16 +36,29 @@ const JUST_NOW: BackupStatus = {
 
 const NOT_SET_UP: BackupStatus = { configured: false, last: null, next_run_at: null, keep: 14, copies: 0 };
 
+const PREFLIGHT: BackupPreflight = {
+  configured: true,
+  running: false,
+  wait_seconds: null,
+  kept: 0,
+  kept_max: 10,
+  estimated_bytes: 13_002_342,
+  places: [],
+  enough: true,
+  warning: null,
+};
+
 /**
- * GET /api/system/backups answers `status()`; POST /run answers each of `runs` in turn (the last one repeats).
- * Returns how many backups were asked for.
+ * GET /api/system/backups answers `status()`; POST /run answers each of `runs` in turn (the last one repeats);
+ * the dialog's preflight finds room. Returns the bodies of the backups asked for.
  */
 function mockBackups(status: () => BackupStatus, runs: Array<() => Response> = []) {
-  const posts: number[] = [];
+  const posts: unknown[] = [];
   server.use(
     http.get("/api/system/backups", () => HttpResponse.json(status())),
-    http.post("/api/system/backups/run", () => {
-      posts.push(posts.length);
+    http.get("/api/system/backups/preflight", () => HttpResponse.json(PREFLIGHT)),
+    http.post("/api/system/backups/run", async ({ request }) => {
+      posts.push(await request.json());
       const answer = runs[Math.min(posts.length, runs.length) - 1];
       return answer ? answer() : HttpResponse.json({ started: true }, { status: 202 });
     }),
@@ -59,6 +73,15 @@ function fact(section: HTMLElement, term: string) {
 
 async function backupsSection() {
   return screen.findByRole("region", { name: "Backups" });
+}
+
+/** Back up now, then Start backup with the dialog's defaults (everything, to the backup location). */
+async function startFromDialog(user: UserEvent, section: HTMLElement, beforeStart?: () => void) {
+  await user.click(await within(section).findByRole("button", { name: "Back up now" }));
+  const dialog = await screen.findByRole("dialog", { name: "Back up now" });
+  beforeStart?.();
+  await user.click(within(dialog).getByRole("button", { name: "Start backup" }));
+  return dialog;
 }
 
 afterEach(() => vi.useRealTimers());
@@ -114,7 +137,7 @@ describe("BackupsSection", () => {
     expect(within(section).queryByRole("button", { name: "Back up now" })).not.toBeInTheDocument();
   });
 
-  it("Back up now posts and announces; 429 shown inline", async () => {
+  it("Back up now opens a dialog, starts a backup, and announces it there and on the page; 429 shown in the dialog", async () => {
     let status = LAST_NIGHT;
     const posts = mockBackups(
       () => status,
@@ -128,23 +151,148 @@ describe("BackupsSection", () => {
     );
     const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
     const section = await backupsSection();
-    const button = await within(section).findByRole("button", { name: "Back up now" });
 
-    await user.click(button);
+    let dialog = await startFromDialog(user, section);
+    expect(await within(within(dialog).getByRole("status")).findByText("Backup finished")).toBeInTheDocument();
+    expect(posts).toEqual([{ scope: "everything", destination: "location", keep: false }]);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+
     const announced = within(section).getByRole("status");
-    expect(await within(announced).findByText("Backup finished")).toBeInTheDocument();
+    expect(within(announced).getByText("Backup finished")).toBeInTheDocument();
     expect(announced).toHaveTextContent("Saved 12.9 MB as keevah-backup-20261026T110400Z.tar.gz.age.");
     // Said once, in the announcement, not again beside the facts.
     expect(within(section).getAllByText("Saved 12.9 MB as keevah-backup-20261026T110400Z.tar.gz.age.")).toHaveLength(1);
-    expect(posts).toHaveLength(1);
     // The facts are the new run's, not last night's.
     expect(fact(section, "Last backup")).toHaveTextContent("26 Oct 2026, 11:04 UTC");
     expect(fact(section, "Copies kept")).toHaveTextContent("4 (up to 14)");
 
-    await user.click(button);
-    expect(await within(section).findByRole("alert")).toHaveTextContent("You can start another backup in a few minutes.");
+    dialog = await startFromDialog(user, section);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("You can start another backup in a few minutes.");
     expect(posts).toHaveLength(2);
-    expect(section).not.toHaveTextContent("Rate limit exceeded");
+    expect(dialog).not.toHaveTextContent("Rate limit exceeded");
+  });
+
+  it("the dialog sends what to include, where, the label and Keep", async () => {
+    const posts = mockBackups(() => LAST_NIGHT);
+    const preflights: Array<Record<string, string>> = [];
+    server.use(
+      http.get("/api/tenants", () =>
+        HttpResponse.json([
+          { id: 7, name: "Harbourline" },
+          { id: 9, name: "Desert Rose" },
+        ]),
+      ),
+      http.get("/api/system/backups/preflight", ({ request }) => {
+        preflights.push(Object.fromEntries(new URL(request.url).searchParams));
+        return HttpResponse.json({ ...PREFLIGHT, kept: 2 });
+      }),
+    );
+    const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
+    const section = await backupsSection();
+    await user.click(await within(section).findByRole("button", { name: "Back up now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Back up now" });
+
+    expect(within(dialog).getByRole("group", { name: "What to include" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Where to save it" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: /Everything/ })).toBeChecked();
+    expect(await within(dialog).findByText("About 12.4 MB to copy before compression.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Up to 10 can be kept; 2 are now/)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("radio", { name: /One organisation/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Start backup" }));
+    expect(within(dialog).getByText("Choose the organisation to back up.")).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+    const org = within(dialog).getByRole("combobox", { name: "Organisation" });
+    await within(dialog).findByRole("option", { name: "Desert Rose" });
+    await user.selectOptions(org, "Desert Rose");
+
+    // Download only can't be kept.
+    await user.click(within(dialog).getByRole("radio", { name: /Download to this computer/ }));
+    expect(within(dialog).getByRole("checkbox", { name: "Keep this backup" })).toBeDisabled();
+    expect(within(dialog).getByText("Only a backup saved to the backup location can be kept.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("radio", { name: "Both" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Keep this backup" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Label (optional)" }), "  Before changing its set-up ");
+    await user.click(within(dialog).getByRole("button", { name: "Start backup" }));
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      scope: "organisation",
+      organisation_id: 9,
+      destination: "both",
+      label: "Before changing its set-up",
+      keep: true,
+    });
+    expect(preflights.at(-1)).toMatchObject({ scope: "organisation", organisation_id: "9", destination: "both" });
+    expect(await within(dialog).findByText("You can close this: the backup carries on, and the page shows how it went.")).toBeInTheDocument();
+  });
+
+  it("the dialog says when there's no room or it's too soon, and offers to follow one that's running", async () => {
+    const posts = mockBackups(() => LAST_NIGHT);
+    let preflight: BackupPreflight = {
+      ...PREFLIGHT,
+      enough: false,
+      warning: "There isn't enough free space in the backup folder (/srv/b) for a backup.",
+    };
+    server.use(http.get("/api/system/backups/preflight", () => HttpResponse.json(preflight)));
+    const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
+    const section = await backupsSection();
+    await user.click(await within(section).findByRole("button", { name: "Back up now" }));
+    let dialog = await screen.findByRole("dialog", { name: "Back up now" });
+    expect(await within(dialog).findByText(/There isn't enough free space in the backup folder/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Start backup" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    preflight = { ...PREFLIGHT, wait_seconds: 420 };
+    await user.click(within(section).getByRole("button", { name: "Back up now" }));
+    dialog = await screen.findByRole("dialog", { name: "Back up now" });
+    expect(await within(dialog).findByText(/You can start another in 7 minutes/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    preflight = { ...PREFLIGHT, running: true };
+    await user.click(within(section).getByRole("button", { name: "Back up now" }));
+    dialog = await screen.findByRole("dialog", { name: "Back up now" });
+    await user.click(await within(dialog).findByRole("button", { name: "Follow it" }));
+    expect(within(within(dialog).getByRole("status")).getByText("A backup is already running.")).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("a running backup's step and size so far show on the page, then its download", async () => {
+    let status: BackupStatus = { ...LAST_NIGHT, running: { phase: "encrypting", bytes: 5_242_880, destination: "location" } };
+    mockBackups(() => status);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderPage(<BackupsSection />, { path: "/system", me: superMe });
+    const section = await backupsSection();
+    const announced = await within(section).findByRole("status");
+    expect(await within(announced).findByText("A backup is already running.")).toBeInTheDocument();
+    expect(announced).toHaveTextContent("Encrypting, 5.0 MB so far.");
+
+    status = { ...LAST_NIGHT, running: { phase: "saving", bytes: null, destination: "download" } };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(await within(announced).findByText("Getting the download ready.")).toBeInTheDocument();
+
+    status = {
+      ...JUST_NOW,
+      last: {
+        ...JUST_NOW.last!,
+        detail: "Made 12.9 MB as keevah-backup-20261026T110400Z.tar.gz.age, ready to download for an hour.",
+        download: {
+          name: "keevah-backup-20261026T110400Z.tar.gz.age",
+          sha256: "ab".repeat(32),
+          size_bytes: 13_526_630,
+          until: "2026-10-26T12:04:00",
+        },
+      },
+    };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(await within(announced).findByText("Backup finished")).toBeInTheDocument();
+    const link = within(announced).getByRole("link", { name: /Download/ });
+    expect(link).toHaveAttribute("href", "/api/system/backups/archives/keevah-backup-20261026T110400Z.tar.gz.age/download");
+    expect(announced).toHaveTextContent(`SHA-256 ${"ab".repeat(32)}`);
   });
 
   it("a backup already running is followed to its result, and a press while waiting starts nothing", async () => {
@@ -156,16 +304,20 @@ describe("BackupsSection", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
     const section = await backupsSection();
-    const button = await within(section).findByRole("button", { name: "Back up now" });
 
-    await user.click(button);
+    const dialog = await startFromDialog(user, section);
+    expect(await within(within(dialog).getByRole("status")).findByText("A backup is already running.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+
     const announced = within(section).getByRole("status");
-    expect(await within(announced).findByText("A backup is already running.")).toBeInTheDocument();
+    expect(within(announced).getByText("A backup is already running.")).toBeInTheDocument();
     expect(announced).toHaveTextContent("Its result shows here when it's done.");
-    expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
+    const button = within(section).getByRole("button", { name: "Back up now" });
     expect(button).toHaveAttribute("aria-disabled", "true");
 
     await user.click(button);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(posts).toHaveLength(1);
 
     status = JUST_NOW; // the nightly run finishes; the page asks again every few seconds
@@ -184,11 +336,13 @@ describe("BackupsSection", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
     const section = await backupsSection();
-    const button = await within(section).findByRole("button", { name: "Back up now" });
 
     // The run starts; every request after that fails for a while (the server is restarting, say).
-    answer = () => HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 });
-    await user.click(button);
+    const dialog = await startFromDialog(user, section, () => {
+      answer = () => HttpResponse.json({ detail: "The server hit a problem." }, { status: 500 });
+    });
+    expect(await within(dialog).findByText("Backing up…")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
     const announced = within(section).getByRole("status");
     expect(await within(announced).findByText("Couldn't refresh")).toBeInTheDocument();
     expect(announced).toHaveTextContent("What's shown may be out of date.");
@@ -243,20 +397,20 @@ describe("BackupsSection", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { user } = renderPage(<BackupsSection />, { path: "/system", me: superMe });
     const section = await backupsSection();
-    const button = await within(section).findByRole("button", { name: "Back up now" });
-    await user.click(button);
+    const dialog = await startFromDialog(user, section);
+    expect(await within(dialog).findByText("A backup is already running.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
     const announced = within(section).getByRole("status");
-    expect(await within(announced).findByText("A backup is already running.")).toBeInTheDocument();
 
     // No result in 15 minutes (the server restarted mid-run, say): the page stops waiting and says so.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15 * 60_000);
     });
     expect(announced).toHaveTextContent("No result after 15 minutes.");
-    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(within(section).getByRole("button", { name: "Back up now" })).not.toHaveAttribute("aria-disabled");
 
-    await user.click(button);
-    expect(await within(section).findByRole("alert")).toHaveTextContent("You can start another backup in a few minutes.");
+    const again = await startFromDialog(user, section);
+    expect(await within(again).findByRole("alert")).toHaveTextContent("You can start another backup in a few minutes.");
     expect(posts).toHaveLength(2);
   });
 });

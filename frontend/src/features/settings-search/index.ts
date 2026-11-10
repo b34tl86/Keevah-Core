@@ -408,6 +408,8 @@ export const SETTINGS: readonly Setting[] = [
   { ...BACKUPS, label: "Encryption key", id: "backup-key", words: ["age key", "public key", "backup key"] },
   { ...BACKUPS, label: "When and how many", id: "backup-schedule", words: ["backup schedule", "retention", "nightly", "weekly", "monthly"] },
   { ...BACKUPS, label: "Who hears how it went", id: "backup-notify", words: ["backup emails", "backup notifications"] },
+  { ...BACKUPS, label: "Back up now", id: "backup-now", words: ["manual backup", "backup one organisation", "download backup", "label", "keep backup", "pin backup"] },
+  { ...BACKUPS, label: "Backups", id: "backup-list", words: ["list of backups", "download a backup", "checksum", "kept backups", "unpin", "manual backups"] },
   { ...BACKUPS, label: "Restore", id: "backup-restore", words: ["restore a backup", "move server", "migrate", "upload backup"] },
 
   // ---- You → My account (everyone)

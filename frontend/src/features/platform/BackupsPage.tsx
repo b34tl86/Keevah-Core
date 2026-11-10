@@ -36,6 +36,8 @@ import {
   type BackupSettings,
   type BackupSettingsUpdate,
 } from "@/features/system/api";
+import { BackUpNowPanel } from "@/features/system/BackUpNow";
+import { useBackUpNow } from "@/features/system/use-back-up-now";
 import { BackupListSection } from "./BackupRestore";
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -194,6 +196,7 @@ export function BackupsPage() {
       ) : (
         <BackupSettingsForm saved={settings.data} />
       )}
+      <BackUpNowSection />
       <CopyProgress />
       <BackupListSection />
     </div>
@@ -719,6 +722,24 @@ function Segmented<T extends string>({
         ))}
       </div>
     </fieldset>
+  );
+}
+
+/** Back up now, as on System health: the button, the dialog, and the run followed to its result. */
+function BackUpNowSection() {
+  const now = useBackUpNow();
+  return (
+    <Section
+      id="backup-now"
+      title="Back up now"
+      description="A backup made now, besides the scheduled ones: of everything or one organisation, saved to the backup location, downloaded, or both. Give it a label, and keep it if it shouldn't be cleaned up."
+    >
+      {now.backups.data && !now.backups.data.configured ? (
+        <p className="text-sm text-muted-foreground">Choose where backups go and the key they're encrypted to above first.</p>
+      ) : (
+        <BackUpNowPanel now={now} caption="One every 10 minutes, and one at a time." />
+      )}
+    </Section>
   );
 }
 
