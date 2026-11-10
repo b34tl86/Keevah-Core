@@ -6,10 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Settings → Staff directory → Staff recognition (#28), for phone systems that dress up the extension:
+  - Prefixes to take off, such as a ring group's code or your main number, so `91023` or `+971 4 234 1023` is recognised as extension 1023.
+  - Extension length: a full number is matched by its last digits.
+  - Recognise staff by the caller ID name, when the number matches nobody (off by default).
+  - Test recognition: enter a caller ID and see who it would be greeted as, using the list and settings on the page, saved or not.
+- The Staff directory warns about extensions that are missing, not digits only, not the extension length, or shared.
+- Call logs show the caller ID received (with its caller ID name) and who it matched on the staff list: "Recognised as John Smith", "Shared extension", "Not recognised" or "the staff list wasn't loaded". A live call's card shows a recognised colleague, and its details show both. The telephony log records the raw caller ID and the result for each call.
+- The caller ID still only decides the greeting: dialling out always needs the person's PIN.
+
 ### Changed
 - System health → Updates: What's new keeps to a fixed height, so long release notes no longer stretch the page (#23). Notes that don't fit fade out, with a View release notes button (it says how many releases when there's more than one); short notes show in full.
 - The release notes open in a dialog: every release since the one installed, newest first, scrolling inside the dialog, with Update now and Schedule at the bottom. It fills the screen on a phone. See what's new on the dashboard opens the same dialog.
 - Closing the Update now and Schedule dialogs puts focus back on the button that opened them.
+
+### Fixed
+- Staff calling from their own extension are now greeted by first name every time (#28). Before, the receptionist sometimes answered them as an outside caller.
+  - The caller ID is read the same way whatever the phone system wraps it in, such as `sip:1023@pbx`, `"John Smith" <1023>` or `+971 4-234 1023`, and extensions saved with spaces or dashes still match.
+  - The colleague greeting ("Hi John") is now the receptionist's opening line itself, not only a rule she's given, including straight after the AI notice when she says it.
+  - A staff list entry the telephony service can't read no longer stops calls being answered: it's left out and logged.
 
 ## [1.13.0] - 2026-11-10
 

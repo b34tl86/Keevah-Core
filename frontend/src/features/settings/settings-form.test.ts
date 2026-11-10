@@ -20,7 +20,9 @@ import {
   makeSchema,
   noticeLength,
   normaliseDepartmentName,
+  parsePrefixes,
   resolveServerErrors,
+  staffWarnings,
   suggestedWiring,
   valuesFrom,
   visibleSections,
@@ -82,11 +84,11 @@ describe("valuesFrom", () => {
 
 describe("visibleSections", () => {
   it("gives a Manager only Departments, the fallback, the staff directory and Opening hours", () =>
-    expect(visibleSections(makeMe("manager")).map((s) => s.id)).toEqual(["hours", "departments", "fallback", "staff"]));
+    expect(visibleSections(makeMe("manager")).map((s) => s.id)).toEqual(["hours", "departments", "fallback", "staff", "staff-recognition"]));
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(12);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(13);
   });
 });
 
@@ -102,6 +104,9 @@ describe("buildPayload", () => {
       "department_options",
       "opening_hours",
       "staff_directory",
+      "staff_extension_length",
+      "staff_match_caller_name",
+      "staff_strip_prefixes",
     ]);
   });
 
@@ -151,6 +156,9 @@ describe("buildPayload", () => {
       department_extensions: { sales_team: "1003" },
       department_options: {},
       staff_directory: [],
+      staff_extension_length: null,
+      staff_strip_prefixes: [],
+      staff_match_caller_name: false,
     });
   });
 
@@ -546,5 +554,37 @@ describe("departmentChoices", () => {
   it("offers each department as it will be saved, once, in list order, blank and invalid names aside", () => {
     const rows = [dept("Sales Team", "1"), dept("", ""), dept("billing", "2"), dept("2nd floor", "3"), dept("sales_team", "4"), dept("", "5")];
     expect(departmentChoices(rows)).toEqual(["sales_team", "billing"]);
+  });
+});
+
+describe("staff recognition", () => {
+  it("reads prefixes as digits, a comma between them, each once", () => {
+    expect(parsePrefixes("9, +971 4-234 , (04) 234;9\n0")).toEqual(["9", "9714234", "04234", "0"]);
+    expect(parsePrefixes(" , ")).toEqual([]);
+  });
+
+  it("warns about missing, badly formatted, wrong-length and shared extensions", () => {
+    const rows = [
+      staffRow("John Smith", "1023"),
+      staffRow("Sam Lee", "1023"),
+      staffRow("Ali Noor", ""),
+      staffRow("Sara Khan", "10-24"),
+      staffRow("Mo Ali", "102"),
+      staffRow("", ""),
+    ];
+    expect(staffWarnings(rows, "").map((w) => w.kind)).toEqual(["missing", "format", "shared"]);
+    expect(staffWarnings(rows, "4").map((w) => w.kind)).toEqual(["missing", "format", "length", "shared"]);
+    expect(staffWarnings([staffRow("John Smith", "1023")], "4")).toEqual([]);
+  });
+
+  it("loads and saves the recognition settings", () => {
+    const tenant = makeTenant({ staff_extension_length: 4, staff_strip_prefixes: ["9", "9714234"], staff_match_caller_name: true });
+    const form = valuesFrom(tenant);
+    expect(form).toMatchObject({ staff_extension_length: "4", staff_strip_prefixes: "9, 9714234", staff_match_caller_name: true });
+    expect(buildPayload({ ...form, staff_extension_length: "" }, makeMe("manager"), tenant)).toMatchObject({
+      staff_extension_length: null,
+      staff_strip_prefixes: ["9", "9714234"],
+      staff_match_caller_name: true,
+    });
   });
 });
