@@ -1,6 +1,6 @@
 # Keevah
 
-Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then warm-transfers them to the right department or takes a message. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard.
+Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
 
 ---
 
