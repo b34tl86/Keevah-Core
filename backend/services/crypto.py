@@ -4,6 +4,7 @@ from functools import lru_cache
 
 from cryptography.fernet import Fernet
 
+from backend import log_safety
 from backend.config import settings
 
 
@@ -18,6 +19,13 @@ def encrypt_value(plain: str) -> str:
 
 def decrypt_value(token: str) -> str:
     return _fernet().decrypt(token.encode()).decode()
+
+
+def decrypt_secret(token: str) -> str:
+    """decrypt_value for a key or password: the value is also kept out of the logs from now on."""
+    value = decrypt_value(token)
+    log_safety.remember(value)
+    return value
 
 
 @lru_cache(maxsize=1)

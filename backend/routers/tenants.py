@@ -46,7 +46,7 @@ from backend.services import (
     waiting_audio,
 )
 from backend.services.ami_service import check_ami
-from backend.services.crypto import decrypt_value, encrypt_value
+from backend.services.crypto import decrypt_secret, encrypt_value
 from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
 from telephony.staff_calls import Rules, match
@@ -438,7 +438,7 @@ async def test_pbx_connection(
         secret = body.ami_password.strip()
     else:
         try:
-            secret = decrypt_value(tenant.ami_password_enc)
+            secret = decrypt_secret(tenant.ami_password_enc)
         except InvalidToken:
             return {"ok": False, "detail": "The stored AMI password could not be decrypted. Enter it again to test."}
 

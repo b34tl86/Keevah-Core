@@ -42,6 +42,10 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
+# Debug symbols: the package holds release builds only (Python's own, and the libraries' wheels), no .pdb files or
+# source maps; packaging/check_release_artifact.py checks every package before it is uploaded. The binaries are not
+# stripped further (strip=False): strip is known to corrupt libraries that wheels patched with patchelf (numpy's),
+# and on macOS it breaks the binaries' signatures. What it would remove is symbol names, not code or secrets.
 exe = EXE(
     pyz,
     a.scripts,
@@ -49,6 +53,7 @@ exe = EXE(
     exclude_binaries=True,
     name="keevah",
     console=True,
+    strip=False,
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="keevah", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="keevah", strip=False, upx=False)

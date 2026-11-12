@@ -13,6 +13,7 @@ from contextlib import suppress
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from backend import log_safety
 from backend.config import Settings, settings
 from backend.services.ami_service import AmiClient
 from telephony.backend_client import BackendClient
@@ -53,7 +54,9 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     connectors: dict[str, Connector] = {}
 
     def api_key(config: dict | None) -> str:
-        return (config or {}).get("gemini_api_key") or cfg.gemini_api_key
+        key = (config or {}).get("gemini_api_key") or cfg.gemini_api_key
+        log_safety.remember(key)  # the dashboard's key, never shown in the telephony log
+        return key
 
     def connector_for(config: dict | None) -> Connector:
         key = api_key(config)
@@ -132,12 +135,10 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
 def configure_logging() -> None:
     log_dir = Path(settings.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     file_handler = RotatingFileHandler(log_dir / "telephony.log", maxBytes=10_000_000, backupCount=5, encoding="utf-8")
     console = logging.StreamHandler(sys.stderr)
-    for handler in (file_handler, console):
-        handler.setFormatter(fmt)
-    logging.basicConfig(level=logging.INFO, handlers=[file_handler, console])
+    # Keys and passwords are taken out of every line; the level is LOG_LEVEL's (INFO when unset).
+    log_safety.configure(settings, handlers=[file_handler, console])
 
 
 async def main() -> None:

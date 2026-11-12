@@ -39,6 +39,7 @@ python3.13 -m venv /tmp/keevah-build
 (cd frontend && npm ci && npm run build)
 /tmp/keevah-build/bin/pyinstaller --noconfirm --clean packaging/keevah.spec
 /tmp/keevah-build/bin/python packaging/smoke_test.py dist/keevah/keevah
+python3 packaging/check_release_artifact.py dist/keevah   # no source maps, debug symbols or development files
 ```
 
 The smoke test picks a free port, gives the telephony listeners free ports of their own, and uses a temporary data
@@ -81,7 +82,9 @@ folder that it deletes afterwards. It never touches a Keevah already running on 
    - it checks that the tag and `pyproject.toml` say the same version, and that both CHANGELOGs (this one and the
      showcase's) have the version's section. If not, it stops in its first minute, before any package is built;
    - it builds and smoke-tests the packages on Linux, macOS and Windows, and zips them as
-     `keevah-1.0.1-linux.zip`, `keevah-1.0.1-macos.zip` and `keevah-1.0.1-windows.zip`, with `SHA256SUMS.txt`;
+     `keevah-1.0.1-linux.zip`, `keevah-1.0.1-macos.zip` and `keevah-1.0.1-windows.zip`, with `SHA256SUMS.txt`.
+     It stops if the dashboard or a package holds a source map, debug symbols (`.pdb`) or development files
+     (`packaging/check_release_artifact.py`);
    - it creates the release here, with the notes from CHANGELOG's `## [1.0.1]` section. If you created the release
      yourself first, with hand-written notes, it only adds the files and keeps your notes. Publish such a release
      before you tag: if it is still a draft, the run stops with an error and nothing is published or mirrored;

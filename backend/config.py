@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     # The telephony log, and call records the telephony service couldn't deliver to the backend (failed_ingest/).
     # A relative path is from the Keevah folder; the packaged app points it into its data folder.
     log_dir: str = "logs"
+    # DEBUG, INFO, WARNING, ERROR or CRITICAL; empty: INFO. Keys and passwords are taken out of every log line
+    # whatever the level (backend/log_safety.py).
+    log_level: str = ""
 
     # Backups: set in Settings → Backups (backend/services/backup/options.py); these are the fallback until saved
     # there. The archive is encrypted to this age public key; its private key never comes near the server.
@@ -141,6 +144,14 @@ class Settings(BaseSettings):
     @classmethod
     def _from_the_project_folder(cls, value: str) -> str:
         return _anchored(value)
+
+    @field_validator("log_level")
+    @classmethod
+    def _a_log_level(cls, value: str) -> str:
+        value = value.strip().upper()
+        if value and value not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+            raise ValueError("LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL (or empty for INFO)")
+        return value
 
     @field_validator("backup_dir")
     @classmethod
