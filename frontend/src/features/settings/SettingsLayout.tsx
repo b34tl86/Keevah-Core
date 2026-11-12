@@ -96,6 +96,7 @@ function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
               { path: "/settings/platform-usage", label: "AI cost" },
               { path: "/settings/security", label: "Sign-in security" },
               { path: "/settings/backups", label: "Backups" },
+              { path: "/settings/version", label: "Version" },
             ],
           },
         ]

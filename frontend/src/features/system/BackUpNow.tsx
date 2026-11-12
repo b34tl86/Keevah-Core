@@ -404,7 +404,7 @@ function Preflight({
 }
 
 /** A radio group: a fieldset with its legend, one native radio per choice (arrow keys move between them). */
-function Choices<T extends string>({
+export function Choices<T extends string>({
   legend,
   name,
   value,

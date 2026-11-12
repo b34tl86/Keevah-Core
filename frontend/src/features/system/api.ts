@@ -165,7 +165,10 @@ export interface ReleaseNote {
   body: string;
 }
 
-export type UpdateStep = "fetching" | "installing" | "rolling_back" | "done";
+/** "checking": a rollback's first checks; "restoring": its backup being restored; "health": the health check. */
+export type UpdateStep = "checking" | "fetching" | "installing" | "restoring" | "health" | "rolling_back" | "done";
+/** An update, or a rollback to an earlier version (Settings → Version). Runs from before 1.15 have none. */
+export type RunAction = "update" | "rollback";
 export type UpdateOutcome = "succeeded" | "rolled_back" | "failed";
 
 /** GET /api/system/updates. Times are UTC without a zone, as everywhere in the API. */
@@ -177,12 +180,23 @@ export interface UpdatesView {
   /** The newest release, when it's newer than what's installed. */
   latest: string | null;
   notes: ReleaseNote[];
-  scheduled: { at: string; version: string; by: string | null } | null;
-  /** Backing up, then waiting for the updater to start; `error` when it stopped there. */
-  preparing: { version: string; step: "backing_up" | "requesting" | "waiting" | "stopped"; error: string | null; at: string } | null;
+  scheduled: { at: string; version: string; by: string | null; backup: UpdateBackupChoice | null } | null;
+  /** Backing up, then waiting for the updater to start; `error` when it stopped there. "download": the backup is
+   * waiting to be downloaded, and the update carries on once it has been (`continue`). */
+  preparing: {
+    version: string;
+    step: "backing_up" | "requesting" | "download" | "waiting" | "stopped";
+    error: string | null;
+    at: string;
+    backup: UpdateBackupChoice | null;
+    action?: RunAction;
+  } | null;
+  /** The backup taken before the last update. */
+  backup_for: UpdateBackupTaken | null;
   /** The updater's current or last run. */
   run: {
     id: string;
+    action?: RunAction | null;
     from: string | null;
     to: string | null;
     step: UpdateStep;
@@ -199,7 +213,99 @@ export interface UpdatesView {
   github_token: { configured: boolean; last4: string | null };
 }
 
+/** Back up first: to the backup location, a one-off backup to download (Update now only), or none. */
+export type UpdateBackupMode = "location" | "download" | "none";
+
+export interface UpdateBackupChoice {
+  mode: UpdateBackupMode;
+  also_download: boolean;
+  /** Booked without backups set up: one is taken if they're set up by the time it runs. */
+  if_set_up: boolean;
+}
+
+export interface UpdateBackupTaken {
+  version: string;
+  name: string;
+  label: string;
+  at: string;
+  /** Where it was saved ("the backup folder /srv/backups"); null for a backup that was only downloaded. */
+  where: string | null;
+  kept: boolean;
+  download: { name: string; sha256: string | null; size_bytes: number | null } | null;
+}
+
+/** GET /api/system/updates/backup-plan: what Back up first would do. */
+export interface UpdateBackupPlan {
+  configured: boolean;
+  /** The location's name, never its credentials. */
+  location: string | null;
+  free_bytes: number | null;
+  needed_bytes: number | null;
+  enough: boolean;
+  warning: string | null;
+  /** The last full backup to the location. */
+  last_backup_at: string | null;
+  /** An age public key is saved, so a one-off backup to download needs none typed in. */
+  has_key: boolean;
+  kept: number;
+  kept_max: number;
+}
+
+export interface UpdateRequest {
+  current_password: string;
+  at?: string;
+  backup?: UpdateBackupMode;
+  also_download?: boolean;
+  age_recipient?: string;
+  confirm_no_backup?: boolean;
+}
+
+/** Rolling back: keep today's data (the code only), or restore the backup taken before the update. */
+export type RollbackData = "keep" | "restore";
+
+export interface RollbackTarget {
+  version: string;
+  installed_at: string | null;
+  by: string | null;
+  /** Runs on today's data; otherwise only restoring the backup goes back to it (`reason` says why). */
+  compatible: boolean;
+  reason: string | null;
+  /** The backup taken when this version was updated away from. */
+  backup: { name: string; label: string | null; at: string | null } | null;
+  /** Calls since that backup: what restoring it loses. */
+  calls_since: number | null;
+}
+
+/** GET /api/system/updates/versions: Settings → Version. */
+export interface VersionsView {
+  /** The installer's updater is set up; otherwise roll back by installing the previous package. */
+  available: boolean;
+  installed: string;
+  installed_at: string | null;
+  targets: RollbackTarget[];
+  auto_rollback: boolean;
+  /** The restore helper is installed, so a backup can be restored as part of a rollback. */
+  restore_helper: boolean;
+  releases_url: string;
+}
+
+export const versionsKey = ["system", "updates", "versions"] as const;
+export const versionsQuery = () =>
+  queryOptions({
+    queryKey: versionsKey,
+    queryFn: ({ signal }) => api.get<VersionsView>("/api/system/updates/versions", undefined, signal),
+    staleTime: 0,
+  });
+
 export const updatesKey = ["system", "updates"] as const;
+export const updateBackupPlanKey = ["system", "updates", "backup-plan"] as const;
+
+export const updateBackupPlanQuery = () =>
+  queryOptions({
+    queryKey: updateBackupPlanKey,
+    queryFn: ({ signal }) => api.get<UpdateBackupPlan>("/api/system/updates/backup-plan", undefined, signal),
+    staleTime: 30_000,
+  });
 
 export const updatesQuery = () =>
   queryOptions({
@@ -211,8 +317,17 @@ export const updatesQuery = () =>
 export const updatesApi = {
   /** Asks GitHub now (10 a minute). */
   check: () => api.post<UpdatesView>("/api/system/updates/check"),
-  /** Now, or at `at` (UTC ISO). 400 on current_password, 422 on at, 409 when up to date or one is under way. */
-  update: (body: { current_password: string; at?: string }) => api.post<UpdatesView>("/api/system/updates", body),
+  /** Now, or at `at` (UTC ISO). 400 on current_password, 422 on at or a backup field, 409 when up to date or one
+   * is under way. */
+  update: (body: UpdateRequest) => api.post<UpdatesView>("/api/system/updates", body),
+  /** The backup was downloaded: go on with the update (409 while it's still waiting to be downloaded). */
+  continueAfterDownload: () => api.post<UpdatesView>("/api/system/updates/continue"),
+  /** Cancel an update waiting for its backup to be downloaded, or dismiss one that stopped. */
+  cancelPreparing: () => api.delete<UpdatesView>("/api/system/updates/preparing"),
+  /** 202: back to an earlier version. Restoring checks the backup with its key first (422 on key), which takes a while. */
+  rollback: (body: { version: string; data: RollbackData; key?: string; current_password: string }) =>
+    request<UpdatesView>("/api/system/updates/rollback", { method: "POST", body, timeoutMs: 15 * 60_000 }),
+  setAutoRollback: (enabled: boolean) => api.put<VersionsView>("/api/system/updates/auto-rollback", { enabled }),
   cancelScheduled: () => api.delete<void>("/api/system/updates/scheduled"),
   /** Tried with GitHub first (422 on token when GitHub turns it away), then the releases are checked with it. */
   saveToken: (token: string) => api.put<UpdatesView>("/api/system/updates/github-token", { token }),

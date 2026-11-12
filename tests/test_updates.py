@@ -261,7 +261,7 @@ def test_starting_writes_the_request_once_the_backup_is_done(db, factory, super_
     assert order == ["backup", "request"]
     assert updates.pending_request()["requested_by"] == super_admin.id
     assert _audits(db) == [("system.update_started", {"from": updates.installed_version(), "to": "1.5.0",
-                                                     "trigger": "requested"})]
+                                                     "trigger": "requested", "backup": "location"})]
 
 
 def test_a_failed_backup_stops_the_update(db, factory, super_admin, update_dir, monkeypatch):
@@ -345,3 +345,151 @@ def test_the_check_is_stored_with_the_notes(db, monkeypatch, update_dir):
     assert not result["ok"] and result["error"] == "Couldn't reach GitHub."
     # What was found last time is kept, so the page can still offer it.
     assert result["latest"] == "1.5.0" and result["last_ok_at"] == NOW.isoformat()
+
+
+# ------------------------------------------------------------------ back up first (#31)
+
+
+def _ok_backup(calls, *, download=False, saved=True):
+    def run_backup(*_a, **kw):
+        calls.append(kw)
+        return updates.backups.BackupResult(ok=True, at=NOW, size_bytes=10, name="keevah-20261105T120000Z.tar.gz.age",
+                                            detail="ok", where="the backup folder /b", sha256="abc",
+                                            download=download, saved=saved)
+    return run_backup
+
+
+def test_a_backup_to_the_location_is_labelled_and_kept(db, factory, super_admin, update_dir, monkeypatch):
+    calls = []
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: True)
+    monkeypatch.setattr(updates.backups, "run_backup", _ok_backup(calls))
+    updates.start(db, super_admin, "v1.5.0", now=NOW, backup={"mode": "location"})
+    updates.prepare(factory, "v1.5.0", super_admin.id, NOW)
+
+    manual = calls[0]["manual"]
+    assert (manual.destination, manual.label, manual.keep) == ("location", "Before update to 1.5.0", True)
+    assert calls[0]["trigger"] == "update"
+    assert updates.pending_request()["tag"] == "v1.5.0"
+    db.expire_all()
+    state = updates.read_state(db)
+    assert state["preparing"]["step"] == "waiting"
+    assert state["backup_for"]["label"] == "Before update to 1.5.0"
+    assert state["backup_for"]["where"] == "the backup folder /b" and state["backup_for"]["download"] is None
+
+
+def test_a_backup_to_download_pauses_the_update_until_it_is_downloaded(db, factory, super_admin, update_dir,
+                                                                        monkeypatch):
+    calls = []
+    waiting = {"keevah-20261105T120000Z.tar.gz.age"}
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
+    monkeypatch.setattr(updates.backups, "run_backup", _ok_backup(calls, download=True, saved=False))
+    monkeypatch.setattr(updates.backups, "waiting_download", lambda name: update_dir if name in waiting else None)
+    updates.start(db, super_admin, "v1.5.0", now=NOW, backup={"mode": "download", "recipient": "age1xyz"})
+    updates.prepare(factory, "v1.5.0", super_admin.id, NOW)
+
+    assert calls[0]["manual"].destination == "download" and calls[0]["recipient"] == "age1xyz"
+    assert updates.pending_request() is None
+    db.expire_all()
+    assert updates.read_state(db)["preparing"]["step"] == "download"
+    assert updates.busy(updates.read_state(db))
+
+    with pytest.raises(updates.UpdateError, match="Download the backup first"):
+        updates.continue_update(db, super_admin, NOW)
+    waiting.clear()  # downloaded: the file is removed once it's been sent
+    updates.continue_update(db, super_admin, NOW + timedelta(minutes=2))
+    assert updates.pending_request()["tag"] == "v1.5.0"
+    assert updates.read_state(db)["preparing"]["step"] == "waiting"
+
+
+def test_a_backup_not_downloaded_within_the_hour_stops_the_update(db, factory, super_admin, update_dir, monkeypatch):
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
+    monkeypatch.setattr(updates.backups, "run_backup", _ok_backup([], download=True, saved=False))
+    updates.start(db, super_admin, "v1.5.0", now=NOW, backup={"mode": "download"})
+    updates.prepare(factory, "v1.5.0", super_admin.id, NOW)
+    updates.tick(factory, NOW + timedelta(minutes=61))
+    db.expire_all()
+    preparing = updates.read_state(db)["preparing"]
+    assert preparing["step"] == "stopped" and "within an hour" in preparing["error"]
+    assert updates.pending_request() is None
+
+
+def test_an_update_waiting_for_its_download_can_be_cancelled(db, factory, super_admin, update_dir, monkeypatch):
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
+    monkeypatch.setattr(updates.backups, "run_backup", _ok_backup([], download=True, saved=False))
+    assert updates.cancel_preparing(db, super_admin) is False
+    updates.start(db, super_admin, "v1.5.0", now=NOW, backup={"mode": "download"})
+    updates.prepare(factory, "v1.5.0", super_admin.id, NOW)
+    db.expire_all()
+    assert updates.cancel_preparing(db, super_admin) is True
+    assert updates.read_state(db)["preparing"] is None and not updates.busy(updates.read_state(db))
+    assert _audits(db)[-1][0] == "system.update_cancelled"
+
+
+def test_no_backup_takes_none(db, factory, super_admin, update_dir, monkeypatch):
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: True)
+    monkeypatch.setattr(updates.backups, "run_backup", lambda *a, **kw: pytest.fail("no backup was wanted"))
+    updates.start(db, super_admin, "v1.5.0", now=NOW, backup={"mode": "none"})
+    updates.prepare(factory, "v1.5.0", super_admin.id, NOW)
+    assert updates.pending_request()["tag"] == "v1.5.0"
+    db.expire_all()
+    assert updates.read_state(db)["backup_for"] is None
+
+
+def test_a_schedule_booked_without_backups_takes_one_if_they_are_set_up_by_then(db, factory, super_admin,
+                                                                                 update_dir, monkeypatch):
+    calls = []
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
+    updates.schedule(db, super_admin, "v1.5.0", NOW + timedelta(hours=3), now=NOW,
+                     backup={"mode": "none", "if_set_up": True})
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: True)
+    monkeypatch.setattr(updates.backups, "run_backup", _ok_backup(calls))
+    updates.tick(factory, NOW + timedelta(hours=3, seconds=10))
+    assert calls and calls[0]["manual"].keep
+    assert updates.pending_request()["tag"] == "v1.5.0"
+
+
+def test_backups_gone_by_a_scheduled_update_stop_it(db, factory, super_admin, update_dir, monkeypatch):
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: True)
+    updates.schedule(db, super_admin, "v1.5.0", NOW + timedelta(hours=3), now=NOW, backup={"mode": "location"})
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
+    updates.tick(factory, NOW + timedelta(hours=3, seconds=10))
+    assert updates.pending_request() is None
+    db.expire_all()
+    assert "Backups aren't set up" in updates.read_state(db)["preparing"]["error"]
+
+
+def test_a_scheduled_update_is_reminded_once_an_hour_before(db, factory, super_admin, update_dir, monkeypatch):
+    from backend.services import notifications
+
+    sent = []
+    monkeypatch.setattr(notifications, "notify_operators", lambda _db, notice: sent.append(notice) or [])
+    monkeypatch.setattr(updates.backups, "configured", lambda _db=None: False)
+    updates.schedule(db, super_admin, "v1.5.0", NOW + timedelta(hours=5), now=NOW,
+                     backup={"mode": "none", "if_set_up": True})
+    updates.tick(factory, NOW + timedelta(hours=3))
+    assert sent == []
+    updates.tick(factory, NOW + timedelta(hours=4, minutes=1))
+    updates.tick(factory, NOW + timedelta(hours=4, minutes=2))
+    assert len(sent) == 1
+    assert sent[0].severity == "warning"
+    assert any("no backup will be taken" in line for line in sent[0].lines)
+
+
+def test_a_schedule_booked_within_the_hour_is_not_reminded(db, factory, super_admin, update_dir, monkeypatch):
+    from backend.services import notifications
+
+    sent = []
+    monkeypatch.setattr(notifications, "notify_operators", lambda _db, notice: sent.append(notice) or [])
+    updates.schedule(db, super_admin, "v1.5.0", NOW + timedelta(minutes=30), now=NOW, backup={"mode": "none"})
+    updates.tick(factory, NOW + timedelta(minutes=10))
+    assert sent == []
+
+
+@pytest.mark.parametrize(("choice", "configured", "words"), [
+    ({"mode": "location"}, True, "A full backup is taken first"),
+    ({"mode": "none", "if_set_up": True}, True, "A full backup is taken first"),
+    ({"mode": "none", "if_set_up": True}, False, "Backups aren't set up"),
+    ({"mode": "none"}, True, "booked without one"),
+])
+def test_the_reminder_says_what_happens_about_the_backup(choice, configured, words):
+    assert words in updates.backup_sentence(choice, configured, "the backup folder /b")

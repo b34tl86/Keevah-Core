@@ -111,6 +111,9 @@ function withApi({
   server.use(
     // Super admins see a line when a newer release is out (System health → Updates).
     http.get("/api/system/updates", () => HttpResponse.json(updates)),
+    http.get("/api/system/updates/backup-plan", () =>
+      HttpResponse.json({ configured: true, location: "the backup folder /b", free_bytes: null, needed_bytes: null, enough: true, warning: null, last_backup_at: null, has_key: true, kept: 0, kept_max: 10 }),
+    ),
     http.get("/api/dashboard", ({ request }) => {
       asked.push(new URL(request.url).searchParams);
       return HttpResponse.json(data);
