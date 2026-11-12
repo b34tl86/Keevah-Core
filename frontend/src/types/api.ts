@@ -90,6 +90,10 @@ export interface LiveCall {
   staff_match_rule?: StaffMatchRule | null;
   /** Someone on the dashboard is putting the call through now (their name). */
   taken_by?: string | null;
+  /** The caller is frustrated or stuck (issue #42): a receptionist may want to take the call. */
+  needs_attention?: boolean | null;
+  /** Why, in a few words ("Asked for a person"). */
+  attention_reason?: string | null;
 }
 
 /** backend/schemas/call_log.py StaffMatch: unavailable is a call that came without a staff list. */
@@ -193,8 +197,13 @@ export interface CallLog {
   is_test: boolean;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
+  /** The caller was frustrated or stuck, and Keeva flagged the call (issue #42). */
+  needs_attention?: boolean;
   created_at: string;
 }
+
+/** Notice frustrated callers: "offer" a person, or "transfer" (put them through straight away). */
+export type FrustrationAction = "offer" | "transfer";
 
 export interface SecurityFlag {
   kind: "asked_for_instructions";
@@ -224,6 +233,8 @@ export interface CallLogDetail extends CallLog {
   staff_match_rule?: StaffMatchRule | null;
   /** What the caller said when they asked for the instructions; text is null when only the summary noticed. */
   security_flags?: SecurityFlag[] | null;
+  /** Why the call needed attention, in a few words ("Asked for a person"); absent when it didn't. */
+  attention_reason?: string | null;
   /** The organisation's receptionist name now (calls don't record it); null when it has none. */
   receptionist_name: string | null;
   transcripts: TranscriptEntry[];
@@ -243,6 +254,7 @@ export interface CallLogFilters {
   q?: string;
   disposition?: Disposition;
   flagged?: boolean;
+  needs_attention?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;
@@ -386,6 +398,10 @@ export interface Tenant {
   dial_out_enabled: boolean;
   /** Staff may send a call in progress to the fallback extension from the dashboard. */
   allow_live_transfer?: boolean;
+  /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
+  frustration_detection?: boolean;
+  /** What she does then: offer a person, or put them through straight away. */
+  frustration_action?: FrustrationAction;
   /** 0–4 digits put in front of every outside number, for a PBX that needs "9" for an outside line. */
   outside_line_prefix: string;
   /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
@@ -468,6 +484,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   staff_match_caller_name?: boolean;
   dial_out_enabled?: boolean;
   allow_live_transfer?: boolean;
+  frustration_detection?: boolean;
+  frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */
   outside_line_prefix?: string;
   /** Replaces the saved choice; null: back to the hold tone. */

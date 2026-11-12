@@ -49,6 +49,8 @@ read-only where useful).
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
+| AI receptionist | Notice frustrated callers (on by default), and what Keeva does then: Offer to put them through · Put them through automatically | Per organisation (Edit reception settings) | Added (#42) |
+| Call logs | Calls where the caller was frustrated or stuck are marked "Needs attention", with the reason; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#42) |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
@@ -118,7 +120,8 @@ Navigation since the 2026-10-24 redesign:
 
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
   checklist and test calls, with "2 of 6" beside it until the required steps are done).
-- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction), AI notice,
+- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, frustrated
+  callers), AI notice,
   Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
   timing and Waiting audio (what callers hear while they wait, its uploads and a test call).
 - **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
@@ -178,6 +181,29 @@ Settings → Departments → Fallback extension → "Let staff send live calls t
 - **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
 - **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
 - **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
+
+### Frustrated callers (issue #42)
+
+Settings → Voice and greeting → "Notice frustrated callers". On by default, for each organisation. Changing it needs
+"Edit reception settings" (`settings.reception`) and is audited like the other reception settings.
+
+- **The signs:** the caller asks for a person, repeats themselves, says they're unhappy, sounds upset, or Keeva
+  couldn't help them twice. Keeva notices these herself and flags the call. Keevah also reads the transcript for a
+  caller asking for a real person (a human, an agent, a manager; asking for a department doesn't count), the same
+  request said twice, and Keeva saying twice that she doesn't have the information. Calls from a colleague on the staff
+  list aren't checked this way. A raised voice isn't measured, because phone lines even out the volume; Keeva hears the
+  caller's tone.
+- **What Keeva does then** ("What the receptionist does then"):
+  - **Offer to put them through** (default): she apologises and offers a person, or an urgent message.
+  - **Put them through automatically**: she puts them through at once, to the department that fits if she knows it,
+    otherwise to the fallback extension (rung once, like Send to fallback, with the waiting audio).
+  - Either way, if nobody answers, the office is closed or the line can't transfer, she takes an urgent message.
+- **Live calls:** the call shows a red **Needs attention** badge with an icon and the reason, and its dialog asks a
+  receptionist to take the call or send it to the fallback. It stays until the call ends.
+- **Call logs:** a **Needs attention** badge, "Why it needed attention" on the call's page, the filter "Only calls that
+  needed attention" (`?needs_attention=true`, with the call-log read permission) and a `needs_attention` CSV column.
+  The reason is kept encrypted, like the transcript.
+- **Records:** a put-through to the fallback reads "Sent to the fallback by Keeva" (or the receptionist's name).
 
 ### Taking a live call to your own phone (issue #17)
 

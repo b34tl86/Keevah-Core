@@ -119,6 +119,8 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
         contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id)]
         if tenant.dial_out_enabled else [],
+        frustration_detection=tenant.frustration_detection is not False,
+        frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,

@@ -72,6 +72,8 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
         <VoicePicker form={form} />
 
         <NoiseReductionField form={form} />
+
+        <FrustratedCallersField form={form} />
       </FieldGroup>
     </SettingsSection>
   );
@@ -147,6 +149,53 @@ export function NoticeSection({ form, tenant }: { form: UseFormReturn<SettingsVa
     >
       <NoticeField form={form} tenant={tenant} />
     </SettingsSection>
+  );
+}
+
+/**
+ * Notice frustrated callers (issue #42): the receptionist watches for a caller who asks for a person, repeats
+ * themselves or is unhappy, flags the call on the dashboard, and offers a person or puts them through.
+ */
+function FrustratedCallersField({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "frustration_detection" }) ?? true;
+  return (
+    <div className="grid gap-4">
+      <Field orientation="horizontal" className="items-start gap-3">
+        <Checkbox
+          id="frustration-detection"
+          className="mt-0.5"
+          checked={on}
+          aria-describedby="frustration-detection-description"
+          onCheckedChange={(checked) => form.setValue("frustration_detection", checked === true, { shouldDirty: true })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="frustration-detection" className="cursor-pointer">
+            Notice frustrated callers
+          </FieldLabel>
+          <FieldDescription id="frustration-detection-description">
+            Recommended. When a caller asks for a person, repeats themselves, sounds upset, or the receptionist
+            can't help them, the call shows Needs attention on the dashboard and in Call logs.
+          </FieldDescription>
+        </div>
+      </Field>
+      {on && (
+        <Field className="sm:max-w-sm">
+          <FieldLabel htmlFor="frustration-action">What the receptionist does then</FieldLabel>
+          <NativeSelect
+            id="frustration-action"
+            aria-describedby="frustration-action-description"
+            {...form.register("frustration_action")}
+          >
+            <option value="offer">Offer to put them through</option>
+            <option value="transfer">Put them through automatically</option>
+          </NativeSelect>
+          <FieldDescription id="frustration-action-description">
+            To the right department if it knows which one, otherwise the fallback extension. If nobody can take the
+            call, it takes an urgent message.
+          </FieldDescription>
+        </Field>
+      )}
+    </div>
   );
 }
 

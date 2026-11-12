@@ -88,6 +88,9 @@ class CallLogIngest(BaseModel):
     unanswered_questions: Annotated[list[ShortText], Field(max_length=20)] = Field(default_factory=list)
     transfer_attempts: Annotated[list[TransferAttempt], Field(max_length=10)] = Field(default_factory=list)
     security_flags: Annotated[list[SecurityFlag], Field(max_length=10)] = Field(default_factory=list)
+    # A frustrated or stuck caller (issue #42), and why in a few words; left out by a telephony service older than it.
+    needs_attention: bool = False
+    attention_reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
 
     @field_validator("call_uuid")
     @classmethod
@@ -124,6 +127,7 @@ class CallLogOut(BaseModel):
     returned_at: datetime | None
     is_test: bool
     flagged: bool = False
+    needs_attention: bool = False  # the caller was frustrated or stuck (issue #42)
     created_at: datetime
 
 
@@ -156,6 +160,7 @@ class CallLogDetail(CallLogOut):
     staff_match_names: list[str] | None = None
     staff_match_rule: str | None = None
     security_flags: list[SecurityFlag] | None = None
+    attention_reason: str | None = None  # why it needed attention, in a few words: like the summary, always shown
     transcripts: list[TranscriptOut]
     receptionist_name: str | None = None  # the organisation's current receptionist name, not as of the call
     transcripts_hidden: bool = False  # True: transcripts == [] because the person can't read transcripts
