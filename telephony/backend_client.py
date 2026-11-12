@@ -9,6 +9,22 @@ SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
 CLAIM_DEADLINE = 3.0  # seconds: the person who answered a test call is waiting
 
 
+def why_refused(resp: httpx.Response) -> str:
+    """The backend's reason for refusing a request, for the log. Never the body itself: a validation error echoes
+    what was sent, which may be a call's transcript."""
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    if isinstance(detail, str):
+        return detail[:200]
+    if isinstance(detail, list):
+        problems = [f"{'.'.join(str(p) for p in e.get('loc', []))}: {e.get('msg', '')}"
+                    for e in detail[:5] if isinstance(e, dict)]
+        return "; ".join(problems)[:300]
+    return f"{len(resp.content)} bytes"
+
+
 class BackendClient:
     def __init__(self, base_url: str, secret: str, *, http: httpx.AsyncClient | None = None,
                  retries: int = 4, backoff: float = 0.5) -> None:
@@ -36,7 +52,7 @@ class BackendClient:
         try:
             resp = await self._http.post("/internal/calls/live", json=update, headers=self._headers, timeout=2.0)
             if resp.status_code >= 400:
-                log.warning("Live update rejected (HTTP %s): %s", resp.status_code, resp.text[:200])
+                log.warning("Live update rejected (HTTP %s): %s", resp.status_code, why_refused(resp))
         except httpx.HTTPError:
             log.warning("Live update not delivered", exc_info=True)
 
@@ -102,7 +118,7 @@ class BackendClient:
                 if resp.status_code < 300:
                     return True
                 if resp.status_code < 500:
-                    log.error("Ingest rejected (HTTP %s): %s", resp.status_code, resp.text[:500])
+                    log.error("Ingest rejected (HTTP %s): %s", resp.status_code, why_refused(resp))
                     return False
                 log.warning("Ingest attempt %d/%d got HTTP %s", attempt, self._retries, resp.status_code)
             if attempt < self._retries:

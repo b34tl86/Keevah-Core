@@ -122,6 +122,8 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm ci --no-audit --no-fund && npm run build
+      - name: No source maps in the dashboard
+        run: python3 packaging/check_release_artifact.py frontend/dist
       - name: Licence notices of the dashboard's packages
         run: python3 packaging/third_party_notices.py npm frontend/package-lock.json frontend/node_modules --out frontend/THIRD-PARTY-NPM.txt
       - uses: actions/upload-artifact@v7
@@ -192,6 +194,8 @@ jobs:
           esac
           cd ..
           "$PY" -c "import hashlib, os, sys; z = sys.argv[1]; print(hashlib.sha256(open(z, 'rb').read()).hexdigest(), z, f'{os.path.getsize(z) / 1e6:.1f} MB')" "$PACKAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: No source maps, debug symbols or development files in the package
+        run: '"$PY" packaging/check_release_artifact.py "build/$PACKAGE"'
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PACKAGE }}
