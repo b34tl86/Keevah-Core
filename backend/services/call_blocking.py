@@ -3,7 +3,8 @@
 Every call is screened before the AI answers (POST /internal/calls/screen, from the telephony service's AGI step):
 a number on the organisation's blocklist, or on the platform's (kept by super admins), is turned away as the
 organisation chose (hang up, a short recorded message, or the fallback extension) and logged as a blocked call,
-which is never counted as AI usage. Staff extensions, saved dial-out contacts and the organisation's allow list are
+which is never counted as AI usage. Staff extensions, contacts an admin added or staff dialled (not callers saved From
+a call, issue #41) and the organisation's allow list are
 never blocked, whatever the lists say.
 
 Numbers are compared as `number_key` makes them: digits only, whatever the phone system wrapped them in. An
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.models import CallBlockEntry, CallLog, Contact, Disposition, Tenant
+from backend.models.contact import SOURCE_ADMIN, SOURCE_DIAL_OUT
 from backend.services import ai_notice, call_tally
 from backend.services.errors import field_error
 from telephony.staff_calls import AMBIGUOUS, RECOGNISED, caller_digits, match_call
@@ -183,8 +185,10 @@ def exempt_reason(db: Session, tenant: Tenant | None, key: str) -> str | None:
                         "staff_strip_prefixes": tenant.staff_strip_prefixes or []}, key)
     if found.status in (RECOGNISED, AMBIGUOUS):
         return "staff"
+    # Only contacts an admin added or staff dialled: a caller saved "From a call" (issue #41) is just a caller who
+    # gave a name, and a spammer who once did must stay blockable.
     if any(same_number(number_key(n), key) for n in db.scalars(select(Contact.number).where(
-            Contact.tenant_id == tenant.id))):
+            Contact.tenant_id == tenant.id, Contact.source.in_((SOURCE_ADMIN, SOURCE_DIAL_OUT))))):
         return "contact"
     if any(entry_matches(e, key) for e in db.scalars(select(CallBlockEntry).where(
             CallBlockEntry.tenant_id == tenant.id, CallBlockEntry.list == ALLOW))):
@@ -344,7 +348,7 @@ def add(db: Session, tenant: Tenant | None, *, list_name: str, kind: str, number
         if why is not None:
             raise field_error("number", {
                 "staff": "That's a staff extension. Staff are never blocked.",
-                "contact": "That number is a saved dial-out contact. Contacts are never blocked.",
+                "contact": "That number is saved in Contacts. Contacts staff dial or an admin added are never blocked.",
                 "allow": "That number is on the allow list. Remove it there first.",
             }[why], 409)
     entry = CallBlockEntry(tenant_id=tenant_id, list=list_name, kind=kind, value=key, label=label,

@@ -126,7 +126,8 @@ class TelephonyService:
             log.info("Call %s for tenant %s blocked: %s", call_uuid, tenant_id,
                      f"to the fallback extension {extension}" if extension else "hung up")
             return {"FALLBACK_EXT": str(extension)} if extension else {HANGUP: "1"}
-        config = await self.backend.get_config(tenant_id)
+        # With the caller ID, so the settings say whether it's a returning caller (issue #41); a test call is never one.
+        config = await self.backend.get_config(tenant_id, caller=None if token else env.get("agi_callerid") or None)
         if config is None:
             if screened is not None:
                 return {HANGUP: "1"}  # blocked: no settings means no message to play, never the fallback

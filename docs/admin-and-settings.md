@@ -49,6 +49,8 @@ read-only where useful).
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
+| AI receptionist | Notice frustrated callers (on by default), and what Keeva does then: Offer to put them through · Put them through automatically | Per organisation (Edit reception settings) | Added (#42) |
+| Call logs | Calls where the caller was frustrated or stuck are marked "Needs attention", with the reason; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#42) |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
@@ -118,11 +120,13 @@ Navigation since the 2026-10-24 redesign:
 
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
   checklist and test calls, with "2 of 6" beside it until the required steps are done).
-- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction), AI notice,
+- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, frustrated
+  callers), AI notice,
   Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
   timing and Waiting audio (what callers hear while they wait, its uploads and a test call).
 - **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
-  Dialling out, and Dial-out contacts (admins and super admins: the numbers staff can dial out to).
+  Dialling out, and Contacts (admins and super admins: callers saved from calls, the numbers staff can dial out to,
+  and returning caller settings).
 - **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
   Usage (admins and super admins).
 - **Access:** Members (Owners, Admins and super admins: invite people, their role and access, switch off,
@@ -178,6 +182,29 @@ Settings → Departments → Fallback extension → "Let staff send live calls t
 - **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
 - **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
 - **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
+
+### Frustrated callers (issue #42)
+
+Settings → Voice and greeting → "Notice frustrated callers". On by default, for each organisation. Changing it needs
+"Edit reception settings" (`settings.reception`) and is audited like the other reception settings.
+
+- **The signs:** the caller asks for a person, repeats themselves, says they're unhappy, sounds upset, or Keeva
+  couldn't help them twice. Keeva notices these herself and flags the call. Keevah also reads the transcript for a
+  caller asking for a real person (a human, an agent, a manager; asking for a department doesn't count), the same
+  request said twice, and Keeva saying twice that she doesn't have the information. Calls from a colleague on the staff
+  list aren't checked this way. A raised voice isn't measured, because phone lines even out the volume; Keeva hears the
+  caller's tone.
+- **What Keeva does then** ("What the receptionist does then"):
+  - **Offer to put them through** (default): she apologises and offers a person, or an urgent message.
+  - **Put them through automatically**: she puts them through at once, to the department that fits if she knows it,
+    otherwise to the fallback extension (rung once, like Send to fallback, with the waiting audio).
+  - Either way, if nobody answers, the office is closed or the line can't transfer, she takes an urgent message.
+- **Live calls:** the call shows a red **Needs attention** badge with an icon and the reason, and its dialog asks a
+  receptionist to take the call or send it to the fallback. It stays until the call ends.
+- **Call logs:** a **Needs attention** badge, "Why it needed attention" on the call's page, the filter "Only calls that
+  needed attention" (`?needs_attention=true`, with the call-log read permission) and a `needs_attention` CSV column.
+  The reason is kept encrypted, like the transcript.
+- **Records:** a put-through to the fallback reads "Sent to the fallback by Keeva" (or the receptionist's name).
 
 ### Taking a live call to your own phone (issue #17)
 
@@ -280,12 +307,25 @@ Each saved person in Staff has a **Dial-out PIN** line: "PIN set" or "No PIN", a
 
 ### Contacts
 
-Settings → **Contacts** (admins and super admins). The outside numbers staff can ask Keevah to dial by name.
+Settings → **Contacts** (admins and super admins). Callers who gave their name on a call, the outside numbers staff can ask Keevah to dial by name, and contacts an admin added.
 
-- **The list** shows each contact's name, number (as dialled in the UAE: 050 123 4567, 04 234 5678), when it was last dialled and by whom, and how many times. Search finds a contact by name or by number however it's typed.
-- **Filled in by calls:** each number staff dial is saved with the name they gave, or as the number when they gave none. Dialling it again updates its count; it's never added twice.
-- **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. Delete asks first. Up to 1,000 contacts per organisation. A deleted number dialled again is saved again.
-- **The audit log** records `contact.created`, `contact.updated` and `contact.deleted` with the name and number.
+- **The list** shows each contact's name, where it came from (**From a call**, **Dial-out** or **Added by an admin**), its number (as dialled in the UAE: 050 123 4567, 04 234 5678; other countries as +44…), the numbers merged into it, its last call and number of calls, and when it was last dialled, by whom and how many times. Search finds a contact by name or by any of its numbers however it's typed; the filter shows one source at a time.
+- **Their calls:** the number of calls, and **See their calls** in the row's menu, open Call logs filtered to the contact's number.
+- **Filled in by dial-outs:** each number staff dial is saved with the name they gave, or as the number when they gave none, marked Dial-out. Dialling it again updates its count; it's never added twice.
+- **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. A contact saved from a call keeps its own number (from any country) when only its name changes. Delete asks first. Up to 1,000 contacts added by admins or dialled by staff per organisation; contacts from calls don't count towards that (up to 5,000 of them). A deleted number dialled again is saved again.
+- **Merge:** two contacts for the same person become one. The one you opened keeps its name and number; the other's numbers, calls and dial-outs move to it, and the other is deleted. Calls from any of its numbers are recognised as the contact.
+- **The audit log** records `contact.created`, `contact.updated`, `contact.merged` and `contact.deleted` with the name and number, and `contacts.caller_settings_changed` with what changed.
+
+### Returning callers (issue #41)
+
+The **Returning callers** card at the top of Settings → Contacts (admins and super admins).
+
+- **Recognise returning callers** (on by default): at the start of a call, Keevah looks the caller's number up in Contacts first, then in the organisation's calls from the last **30 days** (7 days to a year). A contact is recognised however long ago they last called, and after data retention has deleted their calls.
+- **What Keeva is told:** the caller's name, if known, and whether a message they left is still waiting to be returned (which day, and which department has it). Never what was said, never a transcript. Calls from a recognised staff extension aren't treated as returning callers.
+- **What Keeva does with it:** caller ID can be faked, so she treats it as unconfirmed. She may check once ("Is that Sara?" or "Welcome back, is that Sara?"), mentions the open message only if the caller asks about it or it's clearly why they're calling ("it's still with Sales"), never says what the message said, and never shares call details or anything private because of the caller ID.
+- **Save callers as contacts** (on by default): after a call where the caller gave their name, the name and number are saved as a contact marked From a call. A number that's already a contact keeps its name: the new name shows under it as a suggestion (**Use it** or **Keep**), and a name you kept isn't suggested again. Staff extensions and blocked numbers are never saved; test calls aren't either.
+- **Country code for local numbers** (971, the UAE, by default): numbers are matched in international form, so 050 123 4567, 0501234567 and +971 50 123 4567 are the same caller.
+- **Data retention:** with a retention period set, contacts from calls whose caller hasn't called within the period are deleted with the old calls (audited as `contacts.purged`). Dial-out and admin contacts stay.
 
 ### Blocked numbers (issue #35)
 
@@ -295,12 +335,15 @@ Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Recep
 - **Add a number:** a number or a prefix ("Every number starting with it"), on the blocklist or, for a whole number,
   the allow list, with an optional note. Typed with digits, spaces, `+`, `-`, brackets or dots: 3 to 15 digits for a
   number, 2 to 12 for a prefix. Up to 2,000 entries. The page refuses a staff extension ("Staff are never blocked."),
-  a dial-out contact, a number on the allow list, and a number already listed.
+  a contact an admin added or staff dialled, a number on the allow list, and a number already listed.
 - **Matching:** numbers are compared as digits, whatever the phone system wraps them in. `00` and `+` are the same;
   a local number with its leading 0 (`050 123 4567`) matches the same number with a country code of up to 3 digits
   (`+971 50 123 4567`). A prefix matches the start of the number as it arrives.
-- **Never blocked:** staff on the staff list (by number; a caller ID name can be made up), dial-out contacts, and the
-  allow list, which also beats a prefix and the platform's list.
+- **Never blocked:** staff on the staff list (by number; a caller ID name can be made up), contacts an admin added or
+  staff dialled (Added by an admin, Dial-out), and the allow list, which also beats a prefix and the platform's list.
+  A contact saved **From a call** (returning callers, #41) is not protected: a spam caller who once gave a name can
+  still be blocked, and a blocked number is never saved or counted as a contact.
+- **Webhooks** (#40): a blocked call sends no `call.started` or `call.ended`; it never reached the receptionist.
 - **Block this number** on a call's details (Call logs), and **Block** on rows flagged as likely spam. Both ask first.
   A call that showed no number can't be blocked.
 - **The lists** show each entry, its note, when and how it was added (here, from a call, or auto-blocked) and by whom,

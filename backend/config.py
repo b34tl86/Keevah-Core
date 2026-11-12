@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     # Held by the one process that runs the timed jobs (retention, checks, backups). A relative path is from the
     # Keevah folder, so every process takes the same lock whatever directory it was started in.
     scheduler_lock_file: str = "data/scheduler.lock"
+    # Webhooks (issue #40) never go to private, loopback or link-local addresses. Set true only on a development
+    # machine, to try a webhook against a receiver on this computer or network.
+    webhooks_allow_private_targets: bool = False
     # The telephony log, and call records the telephony service couldn't deliver to the backend (failed_ingest/).
     # A relative path is from the Keevah folder; the packaged app points it into its data folder.
     log_dir: str = "logs"

@@ -439,7 +439,7 @@ class Backend:
     def __init__(self, config):
         self.config, self.live, self.ingested = config, [], []
 
-    async def get_config(self, tenant_id):
+    async def get_config(self, tenant_id, caller=None):
         return self.config
 
     async def post_live(self, update):

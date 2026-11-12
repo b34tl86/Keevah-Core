@@ -37,9 +37,11 @@ class BackendClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def get_config(self, tenant_id: int) -> dict | None:
+    async def get_config(self, tenant_id: int, caller: str | None = None) -> dict | None:
+        """The organisation's settings for a call; with the caller ID, whether it's a returning caller too."""
+        params = {"caller": caller[:200]} if caller else None
         try:
-            resp = await self._http.get(f"/internal/config/{tenant_id}", headers=self._headers)
+            resp = await self._http.get(f"/internal/config/{tenant_id}", headers=self._headers, params=params)
         except httpx.HTTPError:
             log.exception("Backend unreachable fetching config for tenant %s", tenant_id)
             return None

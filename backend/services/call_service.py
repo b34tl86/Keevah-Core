@@ -1,3 +1,4 @@
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -9,8 +10,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_blocking, call_tally, local_time, test_calls
+from backend.services import call_blocking, call_tally, local_time, returning_callers, test_calls
 from backend.services.knowledge import questions as knowledge_questions
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from backend.services.scope import OrgScope
@@ -30,6 +33,7 @@ class CallLogFilters:
     date_from: date | None = None
     date_to: date | None = None
     flagged: bool | None = None  # only calls where the caller asked for the instructions (issue #7)
+    needs_attention: bool | None = None  # only calls with a frustrated or stuck caller (issue #42)
     spam: bool | None = None  # only calls flagged as likely spam (issue #35)
 
 
@@ -107,6 +111,8 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.flagged.is_(True))
     if filters.spam:
         query = query.where(CallLog.spam_reason.is_not(None))
+    if filters.needs_attention:
+        query = query.where(CallLog.needs_attention.is_(True))
     start, end = local_time.day_bounds(filters.date_from, filters.date_to, scope.zone)
     if start:
         query = query.where(CallLog.started_at >= start)
@@ -153,6 +159,16 @@ def get_call_log(db: Session, scope: "OrgScope", call_id: int, detail: str = CAL
     return log
 
 
+def _remember_caller(db: Session, tenant_id: int, log: CallLog) -> None:
+    """Count the call on the caller's contact, or save them as one (issue #41). Its own savepoint: a problem here is
+    logged and never loses the call."""
+    try:
+        with db.begin_nested():
+            returning_callers.after_call(db, db.get(Tenant, tenant_id), log)
+    except Exception:
+        logger.exception("Couldn't update the contact for call %s", log.call_uuid)
+
+
 def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallLog, bool]:
     """Store a finished call. Returns (log, created); re-sending the same call_uuid is a no-op."""
     if data.call_uuid:
@@ -164,6 +180,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     if data.security_flags:
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
+    log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
     # neither usage nor a question for "Couldn't answer".
@@ -181,6 +198,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     if test is not None:
         db.flush()  # the call's id, for the test
         test_calls.finish(db, test, log)
+    _remember_caller(db, tenant_id, log)
     db.commit()
     db.refresh(log)
     return log, True

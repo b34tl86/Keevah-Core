@@ -113,6 +113,9 @@ export const routes: RouteObject[] = [
               // The old Users page: an organisation's people are its Members now.
               { path: "users", element: <LegacyRedirect to="/settings/members" /> },
               { element: <RequireCap cap="usage.view" />, children: [{ path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) }] },
+              // Integrations (#40): webhooks and API tokens.
+              { element: <RequireCap cap="integrations.manage" />, children: [{ path: "webhooks", lazy: async () => ({ Component: (await import("@/features/integrations/WebhooksPage")).WebhooksPage }) }] },
+              { element: <RequireCap cap="integrations.manage" />, children: [{ path: "api-tokens", lazy: async () => ({ Component: (await import("@/features/integrations/ApiTokensPage")).ApiTokensPage }) }] },
               {
                 element: <RequireRole />,
                 children: [

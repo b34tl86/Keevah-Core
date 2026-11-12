@@ -13,12 +13,13 @@ from fastapi import (
     Response,
     status,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.dependencies import get_db
 from backend.middleware.rate_limit import limiter
-from backend.models import Tenant
+from backend.models import CallLog, Disposition, Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import (
     DialOutRequest,
@@ -40,10 +41,12 @@ from backend.services import (
     call_blocking,
     contacts,
     gemini_key,
+    returning_callers,
     staff_pins,
     test_calls,
     transfer_audio,
     waiting_audio,
+    webhooks,
 )
 from backend.services.phone_numbers import dial_string, uae_number
 from backend.services.call_service import ingest_call
@@ -96,9 +99,21 @@ def _staff_list(tenant: Tenant) -> list[dict]:
     return people
 
 
+def _returning_caller(db: Session, tenant: Tenant, caller: str | None) -> dict | None:
+    """Who a call's caller ID belongs to (issue #41). A failure here never costs the call its settings."""
+    if not caller:
+        return None
+    try:
+        return returning_callers.context(db, tenant, caller)
+    except Exception:
+        log.exception("Tenant %s: couldn't look up a returning caller", tenant.id)
+        return None
+
+
 @router.get("/config/{tenant_id}", response_model=TelephonyConfig)
 @limiter.exempt
-def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
+def telephony_config(tenant_id: int, request: Request, caller: str | None = Query(None, max_length=200),
+                     db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
     models = ai_models.get_models(db)
     notice = ai_notice.for_tenant(tenant, models.live_model) if tenant.ai_notice_enabled else None
@@ -120,8 +135,10 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         staff_strip_prefixes=list(tenant.staff_strip_prefixes or []),
         staff_match_caller_name=bool(tenant.staff_match_caller_name),
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
-        contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id)]
+        contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id, contacts.DIALLABLE)]
         if tenant.dial_out_enabled else [],
+        frustration_detection=tenant.frustration_detection is not False,
+        frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,
@@ -130,6 +147,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
         waiting_audio=transfer_audio.with_classes(
             tenant, waiting_audio.telephony_config(db, tenant, models.live_model)),
+        returning_caller=_returning_caller(db, tenant, caller),
     )
 
 
@@ -158,15 +176,45 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
 
 @router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
 @limiter.exempt
-def live_call_update(body: LiveCallUpdate, request: Request):
+def live_call_update(body: LiveCallUpdate, request: Request, db: Session = Depends(get_db)):
     if body.status == "ended":
         registry.end(body.call_uuid)
         return {"accepted": True}
+    starting = not registry.has(body.call_uuid)
     fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
     if body.started_at is not None:
         fields["started_at"] = body.started_at.isoformat()
     registry.upsert(body.call_uuid, body.tenant_id, **fields)
+    if starting:
+        _call_started(db, body)
     return {"accepted": True}
+
+
+def _call_started(db: Session, body: LiveCallUpdate) -> None:
+    """Webhooks (#40): call.started, the first time the telephony service tells us about a call. Never for a test
+    call from Setup. A failure is logged and never fails the update."""
+    try:
+        # Nor for a blocked caller (issue #35): the screen logged it, and it never reached the receptionist.
+        blocked = db.scalar(select(CallLog.id).where(CallLog.call_uuid == body.call_uuid,
+                                                     CallLog.disposition == Disposition.blocked))
+        if blocked is None and test_calls.claimed_by(db, body.tenant_id, body.call_uuid) is None:
+            webhooks.notify_call_started(db, body.tenant_id, body.call_uuid, started_at=body.started_at,
+                                         caller_number=body.caller_id, caller_name=body.caller_name)
+            db.commit()
+    except Exception:
+        log.exception("Couldn't queue the call.started webhook for a call of tenant %s", body.tenant_id)
+        db.rollback()
+
+
+def _call_stored(db: Session, call) -> None:
+    """Webhooks (#40): call.ended, and message.taken or call.transferred when they apply. The call is already saved:
+    a failure here is logged and never loses it."""
+    try:
+        webhooks.notify_call_stored(db, call)
+        db.commit()
+    except Exception:
+        log.exception("Couldn't queue the webhooks for call %s", call.id)
+        db.rollback()
 
 
 @router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)
@@ -184,6 +232,7 @@ def ingest(
     if not created:
         response.status_code = status.HTTP_200_OK
     else:
+        _call_stored(db, log)
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
         due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
                             if a.get("notes_due") and a.get("department"))

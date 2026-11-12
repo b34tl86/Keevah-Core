@@ -151,6 +151,23 @@ export function FilterBar({
             </Field>
             <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
               <Checkbox
+                id="call-filter-needs-attention"
+                className="mt-0.5"
+                checked={filters.needs_attention === true}
+                aria-describedby="call-filter-needs-attention-description"
+                onCheckedChange={(checked) => onChange({ needs_attention: checked === true ? true : undefined })}
+              />
+              <div className="grid gap-1">
+                <FieldLabel htmlFor="call-filter-needs-attention" className="cursor-pointer">
+                  Only calls that needed attention
+                </FieldLabel>
+                <FieldDescription id="call-filter-needs-attention-description">
+                  The caller seemed frustrated or stuck: they asked for a person, repeated themselves, or were unhappy.
+                </FieldDescription>
+              </div>
+            </Field>
+            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+              <Checkbox
                 id="call-filter-spam"
                 className="mt-0.5"
                 checked={filters.spam === true}

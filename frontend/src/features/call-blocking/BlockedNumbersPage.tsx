@@ -84,7 +84,7 @@ function OrganisationBlocking({ tenantId }: { tenantId: number }) {
     <div className="space-y-6">
       <PageHeader
         title="Blocked numbers"
-        description="Callers on the blocklist never reach the receptionist, and their calls don't count as AI usage. Staff extensions, dial-out contacts and numbers on the allow list are never blocked."
+        description="Callers on the blocklist never reach the receptionist, and their calls don't count as AI usage. Staff extensions, contacts staff dial or an admin added, and numbers on the allow list are never blocked."
       />
       {blocking.isError ? (
         <ErrorState
