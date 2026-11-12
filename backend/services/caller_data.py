@@ -4,7 +4,7 @@ A caller is found by their phone number, read as E.164 with the organisation's c
 same contact (issue #41) is the same caller. A name search only lists the numbers that gave that name, to pick one.
 
 Each place a caller's data can be is a *finder* (FINDERS below): what the page lists, what the export file holds and
-what Erase deletes. Calendar bookings (#39) and call recordings (#32) are each one more finder there.
+what Erase deletes. Call recordings (#32), once they exist, are one more finder there.
 
 Erasing keeps what the organisation itself decided (contacts its staff added or dialled, its block and allow lists),
 for a person to remove by hand, and the hourly call tally, which holds anonymous counts only, so the dashboard's
@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.database import utcnow
 from backend.models import (
+    Appointment,
     AuditEvent,
     CallBlockEntry,
     CallerOptOut,
@@ -106,9 +107,7 @@ class Caller:
     def calls(self) -> list[CallLog]:
         """Every call from one of their numbers, newest first, however the caller ID was written."""
         found: dict[int, CallLog] = {}
-        digits = CallLog.caller_id
-        for separator in " -().":  # "+971 50 123 4567" holds the same last nine digits once these go
-            digits = func.replace(digits, separator, "")
+        digits = _digits(CallLog.caller_id)
         for number in self.numbers:
             candidates = self.db.scalars(select(CallLog).where(
                 CallLog.tenant_id == self.tenant.id, digits.contains(tail(number), autoescape=True)))
@@ -119,6 +118,29 @@ class Caller:
     def contacts(self) -> list[Contact]:
         found = {c.id: c for n in self.numbers if (c := contacts.by_number(self.db, self.tenant.id, n)) is not None}
         return list(found.values())
+
+    @cached_property
+    def appointments(self) -> list[Appointment]:
+        """Bookings (#39) under one of their numbers, or made on one of their calls; newest first."""
+        uuids = {c.call_uuid for c in self.calls if c.call_uuid}
+        digits = _digits(Appointment.caller_number)
+        found: dict[int, Appointment] = {}
+        for number in self.numbers:
+            candidates = self.db.scalars(select(Appointment).where(
+                Appointment.tenant_id == self.tenant.id, digits.contains(tail(number), autoescape=True)))
+            found.update((a.id, a) for a in candidates if self.is_theirs(a.caller_number))
+        if uuids:
+            found.update((a.id, a) for a in self.db.scalars(select(Appointment).where(
+                Appointment.tenant_id == self.tenant.id, Appointment.call_uuid.in_(uuids))))
+        return sorted(found.values(), key=lambda a: (a.start_at, a.id), reverse=True)
+
+
+def _digits(column):
+    """The column without the separators a number is written with: "+971 50 123 4567" then holds the same last nine
+    digits as "0501234567"."""
+    for separator in " -().":
+        column = func.replace(column, separator, "")
+    return column
 
 
 def find_caller(db: Session, tenant: Tenant, typed: str) -> Caller | None:
@@ -272,6 +294,36 @@ def _erase_contacts(caller: Caller) -> int:
     return len(ids)
 
 
+# --- appointments (#39): Keevah's record of bookings made on calls. The event itself is in the organisation's own
+# Google or Microsoft calendar, which Keevah doesn't change here: staff delete it there.
+
+CALENDAR_EVENTS_STAY = ("The events stay in your organisation's calendar (Google or Outlook): Erase removes Keevah's "
+                        "record of them only, so delete them in the calendar too.")
+
+
+def _find_appointments(caller: Caller) -> Found:
+    appointments = caller.appointments
+    items = [_item(when=a.start_at, title=a.type_name,
+                   detail=" · ".join(filter(None, ("Cancelled" if a.status == "cancelled" else "Booked",
+                                                   a.calendar_label))),
+                   tags=[t for t in (a.caller_name, a.caller_email) if t]) for a in appointments[:LISTED]]
+    return Found(count=len(appointments), items=items, summary=CALENDAR_EVENTS_STAY if appointments else None)
+
+
+def _export_appointments(caller: Caller) -> list:
+    return [{"type": a.type_name, "start": a.start_at, "end": a.end_at, "time_zone": a.time_zone,
+             "status": a.status, "caller_name": a.caller_name, "caller_number": a.caller_number,
+             "caller_email": a.caller_email, "notes": a.notes, "calendar": a.calendar_label,
+             "booked_at": a.created_at} for a in caller.appointments]
+
+
+def _erase_appointments(caller: Caller) -> int:
+    ids = [a.id for a in caller.appointments]
+    for chunk in _ids_in_chunks(ids):
+        caller.db.execute(delete(Appointment).where(Appointment.id.in_(chunk)))
+    return len(ids)
+
+
 # --- block and allow lists (kept: the organisation's own decision)
 
 
@@ -399,11 +451,26 @@ def _blanked(value, caller: Caller):
     return value if all(out[k] is value[k] for k in value) else out
 
 
+def _booking_blanked(details: dict, caller: Caller) -> dict:
+    """An appointment's audit line (#39) names the caller, not the number: blanked when the booking is theirs."""
+    ids = {a.id for a in caller.appointments}
+    if details.get("appointment_id") not in ids:
+        return details
+    out = {k: ERASED if k in ("caller_name", "caller_email") and isinstance(v, str) else v for k, v in details.items()}
+    return details if out == details else out
+
+
 def _audit_lines(caller: Caller) -> list[tuple[int, dict]]:
     table = AuditEvent.__table__
-    rows = caller.db.execute(select(table.c.id, table.c.details).where(
-        table.c.tenant_id == caller.tenant.id, or_(*_AUDIT_ACTIONS)))
-    return [(row_id, new) for row_id, details in rows if (new := _blanked(details or {}, caller)) is not details]
+    rows = caller.db.execute(select(table.c.id, table.c.action, table.c.details).where(
+        table.c.tenant_id == caller.tenant.id, or_(*_AUDIT_ACTIONS, table.c.action.like("appointment.%"))))
+    lines = []
+    for row_id, action, details in rows:
+        details = details or {}
+        new = _booking_blanked(details, caller) if action.startswith("appointment.") else _blanked(details, caller)
+        if new is not details:
+            lines.append((row_id, new))
+    return lines
 
 
 def _find_audit_lines(caller: Caller) -> Found:
@@ -423,10 +490,10 @@ def _erase_audit_lines(caller: Caller) -> int:
 
 
 # Every place a caller's data can be, in the order the page lists them. Erase does the calls last: the webhook
-# deliveries are found by the ids of the calls they name. Call recordings (#32) and calendar bookings (#39, the
-# appointments table: match its caller number with caller.is_theirs) each go here as one more Finder.
+# deliveries and appointments are found by the calls they name. Call recordings (#32) go here as one more Finder.
 FINDERS: tuple[Finder, ...] = (
     Finder("calls", "Calls, transcripts, summaries and messages", _find_calls, _export_calls, _erase_calls),
+    Finder("appointments", "Appointments", _find_appointments, _export_appointments, _erase_appointments),
     Finder("contacts", "Contacts", _find_contacts, _export_contacts, _erase_contacts),
     Finder("block_list", "Blocked and allowed numbers", _find_block_entries),
     Finder("webhook_deliveries", "Webhook deliveries", _find_deliveries, None, _erase_deliveries),

@@ -38,6 +38,7 @@ class Cap(StrEnum):
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
+    APPOINTMENTS_MANAGE = "appointments.manage"  # booking on calls: connected calendars, appointment types and hours
     CALLS_BLOCK = "calls.block"  # block and unblock callers, and keep the allow list (#35)
     INTEGRATIONS_MANAGE = "integrations.manage"  # webhooks and API tokens for other systems (#40)
     CALLER_DATA = "callers.data_requests"  # find, export and erase one caller's data (#37), in every department
@@ -86,6 +87,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.SETTINGS_HOURS: CapInfo("Reception", "Edit opening hours", "When staff take transferred calls."),
     Cap.DIAL_OUT_MANAGE: CapInfo("Reception", "Manage dialling out",
                                  "Whether staff can have Keeva ring outside numbers, their PINs and the contacts."),
+    Cap.APPOINTMENTS_MANAGE: CapInfo("Reception", "Manage appointments",
+                                     "Connect calendars and choose what callers can book, and when."),
     Cap.SETUP_RUN: CapInfo("Reception", "Run setup", "The setup checklist and test calls."),
     Cap.MEMBERS_VIEW: CapInfo("People", "View people", "See who uses Keevah here and their roles."),
     Cap.MEMBERS_INVITE: CapInfo("People", "Invite people", "Invite someone, with a role they could give."),

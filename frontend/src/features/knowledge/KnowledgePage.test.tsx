@@ -252,10 +252,10 @@ describe("KnowledgePage", () => {
       ),
     ).toBeInTheDocument();
 
-    // The Settings menu lists it with the receptionist's pages, between AI notice and Opening hours.
+    // The Settings menu lists it with the receptionist's pages, between AI notice and Appointments.
     const menu = screen.getByRole("navigation", { name: "Settings" });
     const labels = within(menu).getAllByRole("link").map((a) => a.textContent);
-    expect(labels.slice(0, 5)).toEqual(["Setup", "Voice and greeting", "AI notice", "Knowledge", "Opening hours"]);
+    expect(labels.slice(0, 5)).toEqual(["Setup", "Voice and greeting", "AI notice", "Knowledge", "Appointments"]);
     expect(within(menu).getByRole("link", { name: "Knowledge" })).toHaveAttribute("aria-current", "page");
 
     expect(region("Ask Keevah")).toBeInTheDocument();

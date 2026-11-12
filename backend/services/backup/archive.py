@@ -325,14 +325,19 @@ ORG_ROWS: dict[str, str] = {
     "knowledge_questions": "tenant_id = :t",
     "audit_events": "tenant_id = :t",
     "waiting_audio_files": "tenant_id = :t",
+    # Appointment booking (issue #39): its connected calendars, booking settings and the appointments Keeva booked.
+    "calendar_connections": "tenant_id = :t",
+    "booking_settings": "tenant_id = :t",
+    "appointments": "tenant_id = :t",
     "call_block_entries": "tenant_id = :t",  # its block and allow lists (#35); never the platform's
     "webhooks": "tenant_id = :t",  # #40; the signing secret and address stay encrypted with the server's key
     "webhook_deliveries": "tenant_id = :t",
     "caller_opt_outs": "tenant_id = :t",  # #37: hashes of numbers not to transcribe, never the numbers
 }
-# Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, and backups' own records.
+# Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, calendar sign-ins still in
+# progress, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",
-                          "user_factors", "recovery_codes", "backup_records",
+                          "user_factors", "recovery_codes", "backup_records", "calendar_oauth_states",
                           "api_tokens"})  # #40: credentials, like sessions; make new ones after a move
 ORG_SCOPE = "organisation"
 ORG_MANIFEST_VERSION = 3  # older restores refuse it outright (they'd take it for a whole server's backup)

@@ -217,6 +217,18 @@ ROWS: list[Row] = [
         body={"recognise_callers": True, "recognise_days": 0, "save_caller_contacts": True, "country_code": "971"}),
     Row("PUT", "/api/tenants/{tenant_id}/staff-pins", outsider(ADMINS, HIDDEN), body={"name": "Nobody", "pin": "2580"}),  # past the guard: 422, no such person
     Row("DELETE", "/api/tenants/{tenant_id}/staff-pins/{name}", outsider(ADMINS, HIDDEN)),
+    # --- appointment booking (issue #39): appointments.manage is Owners and Admins only; viewing is calls.view
+    Row("GET", "/api/system/calendar-apps", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/calendar-apps", outsider(SUPER, DENY), body={}),
+    Row("GET", "/api/tenants/{tenant_id}/calendars", outsider(ADMINS, HIDDEN)),
+    # Past the guard: 400, no calendar app is set up on this server.
+    Row("POST", "/api/tenants/{tenant_id}/calendars/connect", outsider(ADMINS, HIDDEN), body={"provider": "google"}),
+    Row("DELETE", "/api/tenants/{tenant_id}/calendars/{calendar_id}", outsider(ADMINS, HIDDEN)),
+    # Any signed-in person: the state names the organisation and must be theirs. Past the guard: 400, no such state.
+    Row("POST", "/api/calendars/oauth/finish", {**EVERYONE, "outsider": ALLOW}, body={"state": "not a state"}),
+    Row("GET", "/api/tenants/{tenant_id}/appointment-settings", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/appointment-settings", outsider(ADMINS, HIDDEN), body={}),
+    Row("GET", "/api/appointments", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),
@@ -295,6 +307,25 @@ def _nothing_leaves_the_machine(monkeypatch):
         return "no_answer"  # the telephony service, which isn't running here
 
     monkeypatch.setattr("backend.services.telephony_control.put_through", no_answer)
+
+    import httpx
+
+    # Google and Microsoft: disconnecting a calendar revokes its token there.
+    monkeypatch.setattr("backend.services.calendar.providers.transport",
+                        httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+
+
+@pytest.fixture(autouse=True)
+def _a_connected_calendar(world, db):
+    """Harbourline has a Google calendar connected (issue #39)."""
+    from backend.models import CalendarConnection
+    from backend.services.crypto import encrypt_value
+
+    conn = CalendarConnection(tenant_id=world.tenant_a.id, provider="google", owner_kind="organisation",
+                              account="desk@harbourline.test", refresh_token_enc=encrypt_value("refresh"))
+    db.add(conn)
+    db.commit()
+    world.ids["calendar_id"] = conn.id
 
 
 @pytest.fixture(autouse=True)

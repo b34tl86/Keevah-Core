@@ -15,6 +15,7 @@ from backend.routers import caller_data as caller_data_router
 from backend.routers import (
     account,
     alerts,
+    appointments,
     audit,
     auth,
     call_logs,
@@ -23,6 +24,7 @@ from backend.routers import (
     first_run,
     integrations,
     internal,
+    internal_booking,
     invites,
     knowledge,
     live_calls,
@@ -121,6 +123,7 @@ def create_app() -> FastAPI:
     app.include_router(voices.router)
     app.include_router(call_logs.router)
     app.include_router(internal.router)
+    app.include_router(internal_booking.router)
     app.include_router(dashboard.router)
     app.include_router(live_calls.router)
     app.include_router(audit.router)
@@ -131,6 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge.router)
     app.include_router(usage.router)
     app.include_router(alerts.router)
+    app.include_router(appointments.router)
     app.include_router(call_blocking_router.router)
     app.include_router(integrations.router)
     app.include_router(public_api.router)

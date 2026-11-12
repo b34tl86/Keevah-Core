@@ -308,6 +308,7 @@ function EraseCaller({
   const [optOut, setOptOut] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const kept = caller.sources.reduce((sum, s) => sum + s.kept, 0);
+  const appointments = caller.sources.find((s) => s.key === "appointments")?.count ?? 0;
   const erase = useMutation({
     mutationFn: () => callerDataApi.erase(tenantId, { number, confirm: confirm.trim(), opt_out: optOut }),
     meta: { handlesErrors: true },
@@ -337,10 +338,12 @@ function EraseCaller({
       title="Erase this caller's data"
       description={
         <>
-          Deletes their calls with the transcripts, summaries and messages, contacts saved from their calls, webhook
-          deliveries about them and calls not saved yet. Audit lines that named the number keep what happened, with the
-          number blanked. Dashboard and usage numbers don&apos;t change: they only count calls.
-          {kept > 0 && ` ${pluralize(kept, "thing")} your staff added (marked Kept above) ${kept === 1 ? "stays" : "stay"}: remove ${kept === 1 ? "it" : "them"} by hand if needed.`}{" "}
+          Deletes their calls with the transcripts, summaries and messages, Keevah&apos;s record of their appointments,
+          contacts saved from their calls, webhook deliveries about them and calls not saved yet. Audit lines that named
+          them keep what happened, with the number and name blanked. Dashboard and usage numbers don&apos;t change: they
+          only count calls.
+          {kept > 0 && ` ${pluralize(kept, "thing")} your staff added (marked Kept above) ${kept === 1 ? "stays" : "stay"}: remove ${kept === 1 ? "it" : "them"} by hand if needed.`}
+          {appointments > 0 && " Their appointments stay in your organisation's calendar (Google or Outlook): delete them there too."}{" "}
           Copies already emailed, sent to other systems or in earlier backups aren&apos;t reachable from here. This
           can&apos;t be undone.
         </>

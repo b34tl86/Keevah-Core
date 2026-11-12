@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  CalendarCheckIcon,
   LayoutDashboardIcon,
   ListIcon,
   ScrollTextIcon,
@@ -31,6 +32,7 @@ export const SETTINGS_CAPS: readonly Capability[] = [
   "usage.view",
   "setup.run",
   "dial_out.manage",
+  "appointments.manage",
   "calls.block", // Blocked numbers (issue #35): receptionists unblock here
 ];
 
@@ -48,6 +50,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { to: "/", label: "Group dashboard", icon: LayoutDashboardIcon, superOnly: true, end: true },
       { to: "/", label: "Overview", icon: LayoutDashboardIcon, membersOnly: true, cap: "dashboard.view", end: true },
       { to: "/call-logs", label: "Call logs", icon: ListIcon, cap: "calls.view" },
+      { to: "/appointments", label: "Appointments", icon: CalendarCheckIcon, cap: "calls.view" },
     ],
   },
   {

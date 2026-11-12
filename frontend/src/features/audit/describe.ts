@@ -114,6 +114,17 @@ const LABELS: Record<string, string> = {
   "contact.created": "Added a contact",
   "contact.updated": "Changed a contact",
   "contact.deleted": "Deleted a contact",
+  "calendar.apps_updated": "Changed the calendar app settings",
+  "calendar.connected": "Connected a calendar",
+  "calendar.reconnected": "Reconnected a calendar",
+  "calendar.disconnected": "Disconnected a calendar",
+  "calendar.needs_reconnect": "A calendar stopped working and needs reconnecting",
+  "calendar.connect_failed": "Couldn't connect a calendar",
+  "appointments.settings_updated": "Changed the appointment settings",
+  "appointment.booked": "Booked an appointment",
+  "appointment.rescheduled": "Rescheduled an appointment",
+  "appointment.cancelled": "Cancelled an appointment",
+  "appointment.email_failed": "Couldn't email an appointment confirmation",
   // Spam and robocall blocking (issue #35).
   "call_block.added": "Blocked a number",
   "call_block.removed": "Unblocked a number",
@@ -138,6 +149,8 @@ const LABELS: Record<string, string> = {
   "caller_data.opt_out_added": "Stopped recording and transcribing a number",
   "caller_data.opt_out_removed": "Started recording and transcribing a number again",
 };
+
+const CALENDAR_PROVIDERS: Record<string, string> = { google: "Google", microsoft: "Microsoft 365" };
 
 // Field names as the settings pages label them; anything else is humanised.
 const FIELD_LABELS: Record<string, string> = {
@@ -374,6 +387,23 @@ export function eventSummary(event: AuditEvent): string {
     return typeof d.number === "string" ? `${d.name} · ${formatUaeNational(d.number)}` : d.name;
   }
   if (event.action.startsWith("caller_data.")) return describeCallerData(d);
+  // A calendar: which one, from which service, signed in as whom (and why it failed, when it did).
+  if (event.action.startsWith("calendar.") && event.action !== "calendar.apps_updated") {
+    const provider = typeof d.provider === "string" ? (CALENDAR_PROVIDERS[d.provider] ?? humanize(d.provider)) : null;
+    const label = typeof d.label === "string" && d.label ? d.label : null;
+    const account = typeof d.account === "string" && d.account ? d.account : null;
+    const reason = typeof d.detail === "string" ? d.detail : typeof d.reason === "string" ? d.reason : null;
+    const line = [label, provider, account].filter(Boolean).join(" · ");
+    if (line || reason) return [line, reason].filter(Boolean).join(": ");
+  }
+  // An appointment: what, when (in the organisation's zone), and for whom.
+  if (event.action.startsWith("appointment.")) {
+    const type = typeof d.type === "string" && d.type ? d.type : null;
+    const start = typeof d.start === "string" && d.start ? formatDateTimeWithZone(d.start) : null;
+    const caller = typeof d.caller_name === "string" && d.caller_name ? `for ${d.caller_name}` : null;
+    const line = [type, start, caller].filter(Boolean).join(" · ");
+    if (line) return line;
+  }
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
   const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];
