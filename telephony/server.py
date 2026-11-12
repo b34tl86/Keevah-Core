@@ -79,6 +79,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         dial_out = bool(config.get("dial_out_enabled")) and bool(caller_staff)
         contacts = (config.get("contacts") or []) if dial_out else []
         knowledge = bool(config.get("has_knowledge"))
+        booking = config.get("booking") or None  # appointment booking (issue #39), when the organisation set it up
         sales_department = pick_sales_department(departments)
         persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
         # The AI notice: its recording opened the call, or (missing) the AI says it first, word for word, asked to by
@@ -97,9 +98,9 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      knowledge=knowledge, sales_department=sales_department,
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,
-                                     returning_caller=config.get("returning_caller")),
+                                     returning_caller=config.get("returning_caller"), booking=booking),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
-                        contacts=contacts, frustration=frustration),
+                        contacts=contacts, frustration=frustration, booking=booking),
             voice=config.get("ai_voice") or "Aoede",
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),
