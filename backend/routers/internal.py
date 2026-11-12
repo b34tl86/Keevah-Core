@@ -41,6 +41,7 @@ from backend.services import (
     test_calls,
     transfer_audio,
     waiting_audio,
+    webhooks,
 )
 from backend.services.phone_numbers import dial_string, uae_number
 from backend.services.call_service import ingest_call
@@ -157,15 +158,42 @@ async def knowledge_search(tenant_id: int, request: Request, q: str = Query("", 
 
 @router.post("/calls/live", status_code=status.HTTP_202_ACCEPTED)
 @limiter.exempt
-def live_call_update(body: LiveCallUpdate, request: Request):
+def live_call_update(body: LiveCallUpdate, request: Request, db: Session = Depends(get_db)):
     if body.status == "ended":
         registry.end(body.call_uuid)
         return {"accepted": True}
+    starting = not registry.has(body.call_uuid)
     fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
     if body.started_at is not None:
         fields["started_at"] = body.started_at.isoformat()
     registry.upsert(body.call_uuid, body.tenant_id, **fields)
+    if starting:
+        _call_started(db, body)
     return {"accepted": True}
+
+
+def _call_started(db: Session, body: LiveCallUpdate) -> None:
+    """Webhooks (#40): call.started, the first time the telephony service tells us about a call. Never for a test
+    call from Setup. A failure is logged and never fails the update."""
+    try:
+        if test_calls.claimed_by(db, body.tenant_id, body.call_uuid) is None:
+            webhooks.notify_call_started(db, body.tenant_id, body.call_uuid, started_at=body.started_at,
+                                         caller_number=body.caller_id, caller_name=body.caller_name)
+            db.commit()
+    except Exception:
+        log.exception("Couldn't queue the call.started webhook for a call of tenant %s", body.tenant_id)
+        db.rollback()
+
+
+def _call_stored(db: Session, call) -> None:
+    """Webhooks (#40): call.ended, and message.taken or call.transferred when they apply. The call is already saved:
+    a failure here is logged and never loses it."""
+    try:
+        webhooks.notify_call_stored(db, call)
+        db.commit()
+    except Exception:
+        log.exception("Couldn't queue the webhooks for call %s", call.id)
+        db.rollback()
 
 
 @router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)
@@ -183,6 +211,7 @@ def ingest(
     if not created:
         response.status_code = status.HTTP_200_OK
     else:
+        _call_stored(db, log)
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
         due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
                             if a.get("notes_due") and a.get("department"))

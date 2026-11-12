@@ -28,6 +28,8 @@ const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", 
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
+const WEBHOOKS: Page = { page: "Webhooks", path: "/settings/webhooks", who: "integrations.manage", scoped: true };
+const API_TOKENS: Page = { page: "API tokens", path: "/settings/api-tokens", who: "integrations.manage", scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
 const ACCOUNTS: Page = { page: "Accounts", path: "/settings/accounts", who: "operators" };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", who: "operators" };
@@ -390,6 +392,10 @@ export const SETTINGS: readonly Setting[] = [
   whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
   whole(ROLES, ["roles", "permissions", "access", "custom role", "receptionist", "templates", "what people can do"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
+
+  // ---- Organisation → Integrations
+  whole(WEBHOOKS, ["integrations", "zapier", "make", "crm", "helpdesk", "events", "notify another system", "signing secret"]),
+  whole(API_TOKENS, ["api", "integrations", "access token", "api key", "developer", "zapier", "crm"]),
 
   // ---- Platform (super admins)
   whole(ORGANISATIONS, ["tenants", "clients", "customers", "add organisation", "new organisation"]),
