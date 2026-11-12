@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-11-12
+
+Back up before every update, roll back from the dashboard, and keep secrets out of the logs.
+
 ### Added
 - `LOG_LEVEL` setting: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; empty means `INFO` (#11). The README has a new section, "Logs".
 - The release checks every package, and the dashboard build, for source maps, debug symbols (`.pdb`) and development files (`__pycache__`, `.env`, `.git`, `node_modules`), and stops if it finds any (`packaging/check_release_artifact.py`, #11). The CI build of the dashboard runs the same check.
