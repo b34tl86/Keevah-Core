@@ -151,6 +151,7 @@ class FakeTransferer:
         self.on_bridge = on_bridge
         self.consults = None  # the call's consult registry, as Asterisk reaches the service's (see link())
         self.redirects, self.cold_calls, self.consult_calls, self.ring_timeouts = [], [], [], []
+        self.moh = []  # (kind, extension, the waiting audio class set for Asterisk), issue #30
         self.leg_results = []  # what the colleague's dialplan was told: "accept" or "decline"
         self.cancelled = False
         self._legs = set()
@@ -187,12 +188,14 @@ class FakeTransferer:
             if self.on_bridge:
                 self.on_bridge()
 
-    async def redirect(self, channel, extension):
+    async def redirect(self, channel, extension, *, moh=None):
         self.redirects.append((channel, extension))
+        self.moh.append(("redirect", extension, moh))
         return self.ok
 
-    async def cold_transfer(self, channel, extension):
+    async def cold_transfer(self, channel, extension, *, moh=None):
         self.cold_calls.append((channel, extension))
+        self.moh.append(("cold", extension, moh))
         return self.ok
 
 
@@ -1179,7 +1182,7 @@ async def test_pressing_0_while_an_agent_is_ringing_still_reaches_the_fallback()
 class YesDuringTheRedirect(FakeTransferer):
     """The colleague's yes reaches /consult-result while the fallback Redirect is still on its way to Asterisk."""
 
-    async def redirect(self, channel, extension):
+    async def redirect(self, channel, extension, *, moh=None):
         (consult,) = self.consults.opened.values()
         self.closed_at_redirect = consult.closed
         consult.settle(ConsultResult("accepted"))
@@ -1491,7 +1494,7 @@ async def test_pressing_0_lets_the_notice_finish_before_the_transfer():
     session, reader, writer = build(bridge, notice=notice_audio(40))
 
     class Watching(FakeTransferer):
-        async def redirect(self, channel, extension):
+        async def redirect(self, channel, extension, *, moh=None):
             self.heard_by_then = audio_frames(writer).count(NOTICE_FRAME)
             return await super().redirect(channel, extension)
 
@@ -1656,6 +1659,47 @@ def with_options(session, **options):
     session.ctx.config["department_options"] = options
 
 
+WAITING_CLASSES = {  # as the backend sends it when it writes Asterisk's music on hold (issue #30)
+    "default": {"source": "music", "track": "calm-piano", "moh": "keevah-7"},
+    "departments": {"billing": {"source": "custom", "file": "a" * 64, "moh": "keevah-7-billing-0a1b2c3d"},
+                    "support": {"source": "silence", "moh": ""}},
+}
+
+
+@pytest.mark.parametrize("department, moh", [("billing", "keevah-7-billing-0a1b2c3d"), ("support", ""),
+                                             ("sales", "keevah-7")])
+async def test_cold_transfer_sets_the_departments_waiting_audio_for_asterisk(department, moh):
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)
+    session.ctx.config["department_extensions"] = {"billing": "1001", "support": "1002", "sales": "1003"}
+    session.ctx.config["department_options"] = {d: {"transfer": "cold", "send_notes": "never"}
+                                                for d in ("billing", "support", "sales")}
+    session.ctx.config["waiting_audio"] = WAITING_CLASSES
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department=department, reason="Invoice")
+    await asyncio.wait_for(task, 3)
+    extension = session.ctx.config["department_extensions"][department]
+    assert transferer.moh == [("cold", extension, moh)]
+
+
+async def test_the_fallback_sets_the_organisations_waiting_audio_for_asterisk():
+    transferer = FakeTransferer(ok=True)
+    session, _reader, _ = build(FakeBridge(fail_connect=True), transferer=transferer)
+    session.ctx.config["waiting_audio"] = WAITING_CLASSES
+    await asyncio.wait_for(session.run(), 3)
+    assert transferer.moh == [("redirect", "100", "keevah-7")]
+
+
+async def test_without_classes_from_the_backend_the_dialplans_own_is_left():
+    """Keevah doesn't write Asterisk's configuration (ASTERISK_CONFIG_DIR unset): no class is sent, none is set."""
+    transferer = FakeTransferer(ok=True)
+    session, _reader, _ = build(FakeBridge(fail_connect=True), transferer=transferer)
+    session.ctx.config["waiting_audio"] = {"default": {"source": "music", "track": "calm-piano"}, "departments": {}}
+    await asyncio.wait_for(session.run(), 3)
+    assert transferer.moh == [("redirect", "100", None)]
+
+
 async def test_cold_transfer_redirects_without_whisper():
     bridge = FakeBridge()
     transferer = FakeTransferer()
@@ -1812,7 +1856,7 @@ async def test_failed_cold_transfer_keeps_the_calls_own_ending():
     assert payload["end_reason"] == "no_input" and signal.calls  # the dialplan still hangs up, as it would have
 
     class TimeRunsOut(FakeTransferer):
-        async def cold_transfer(self, channel, extension):
+        async def cold_transfer(self, channel, extension, *, moh=None):
             session._end_reason = "max_duration"  # set while the Redirect was in flight
             return False
 
@@ -1833,7 +1877,7 @@ async def test_cold_attempt_recorded_when_asterisk_takes_the_caller_before_the_a
     session, reader, _ = build(bridge)
 
     class TakesTheChannel(FakeTransferer):
-        async def cold_transfer(self, channel, extension):
+        async def cold_transfer(self, channel, extension, *, moh=None):
             self.cold_calls.append((channel, extension))
             reader.feed_eof()
             await asyncio.sleep(0.2)  # the reply and Logoff still in flight

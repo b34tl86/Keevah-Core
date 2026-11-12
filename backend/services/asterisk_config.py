@@ -11,10 +11,14 @@ privilege beyond writing that folder.
 
 Every value written is one the schemas already restrict to safe characters (names, digits, a host name, a SIP
 password without ";" or spaces); this module checks again, so no value can add a line of its own.
+
+Each wired organisation's waiting audio is written alongside, as Asterisk music on hold (transfer_audio.py,
+<dir>/musiconhold.conf and <dir>/moh/), so callers hear it on the transfers Asterisk handles (issue #30).
 """
 import logging
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from cryptography.fernet import InvalidToken
@@ -24,6 +28,7 @@ from sqlalchemy.orm import Session
 from backend.config import PROJECT_DIR, settings
 from backend.database import utcnow
 from backend.models import Tenant
+from backend.services import transfer_audio
 from backend.services.crypto import decrypt_value
 
 log = logging.getLogger(__name__)
@@ -41,6 +46,7 @@ _SAFE = {
     "fallback": re.compile(r"^[0-9]{1,32}$"),
     "tenant_id": re.compile(r"^[0-9]{1,10}$"),
     "password": re.compile(r"^[!-:<-~]{1,128}$"),
+    "moh": re.compile(r"^(?:keevah-[a-z0-9-]{1,72})?$"),  # empty: ringing
 }
 
 
@@ -97,16 +103,20 @@ def render_trunk(tenant: Tenant, password: str) -> str:
 
 
 def render_route(tenant: Tenant) -> str:
+    """The organisation's route. AI_MOH_CLASS is its waiting audio's music on hold class (transfer_audio), which the
+    fallback Dial() plays when the telephony service can't be reached; empty (silence) rings."""
+    moh = transfer_audio.classes(tenant)["default"]
     _check(trunk=tenant.asterisk_trunk, route=tenant.asterisk_context, tenant_id=str(tenant.id),
-           fallback=tenant.ai_fallback_extension)
+           fallback=tenant.ai_fallback_extension, moh=moh)
     text = _fill(_route_template(), ("from-acme", "@@ROUTE@@"), ("acme-pbx", "@@TRUNK@@"),
                  ("Set(TENANT_ID=1)", "Set(TENANT_ID=@@TENANT@@)"),
-                 ("Set(FALLBACK_EXT=100)", "Set(FALLBACK_EXT=@@FALLBACK@@)"))
-    marks = ("[@@ROUTE@@]", "TENANT_ID=@@TENANT@@", "FALLBACK_EXT=@@FALLBACK@@", "@@TRUNK@@")
+                 ("Set(FALLBACK_EXT=100)", "Set(FALLBACK_EXT=@@FALLBACK@@)"),
+                 ("Set(AI_MOH_CLASS=default)", "Set(AI_MOH_CLASS=@@MOH@@)"))
+    marks = ("[@@ROUTE@@]", "TENANT_ID=@@TENANT@@", "FALLBACK_EXT=@@FALLBACK@@", "@@TRUNK@@", "AI_MOH_CLASS=@@MOH@@")
     if not all(mark in text for mark in marks):
         raise ExampleChanged("asterisk/extensions.conf.example has changed: asterisk_config.py needs updating to match")
     return _fill(text, ("@@ROUTE@@", tenant.asterisk_context), ("@@TRUNK@@", tenant.asterisk_trunk),
-                 ("@@TENANT@@", str(tenant.id)), ("@@FALLBACK@@", tenant.ai_fallback_extension))
+                 ("@@TENANT@@", str(tenant.id)), ("@@FALLBACK@@", tenant.ai_fallback_extension), ("@@MOH@@", moh))
 
 
 def is_wired(tenant: Tenant) -> bool:
@@ -133,11 +143,11 @@ def host_clash(db: Session, tenant: Tenant) -> str | None:
     return HOST_CLASH if any(_host(other) == _host(tenant) for other in others) else None
 
 
-def render(db: Session) -> tuple[str, str]:
-    """The two files' text: every wired organisation, in id order. One that can't be written (a password that no
-    longer decrypts, or a PBX address an earlier organisation has) is left out, with a log line, rather than stopping
-    everyone else's."""
-    trunks, routes, hosts = [HEADER], [HEADER], set()
+def _render(db: Session) -> tuple[str, str, list[Tenant]]:
+    """The two files' text, and the organisations in them: every wired organisation, in id order. One that can't be
+    written (a password that no longer decrypts, or a PBX address an earlier organisation has) is left out, with a
+    log line, rather than stopping everyone else's."""
+    trunks, routes, hosts, wired = [HEADER], [HEADER], set(), []
     for tenant in db.scalars(select(Tenant).order_by(Tenant.id)):
         if not is_wired(tenant):
             continue
@@ -153,7 +163,14 @@ def render(db: Session) -> tuple[str, str]:
         trunks.append("\n" + trunk)
         routes.append("\n" + route)
         hosts.add(_host(tenant))
-    return "".join(trunks), "".join(routes)
+        wired.append(tenant)
+    return "".join(trunks), "".join(routes), wired
+
+
+def render(db: Session) -> tuple[str, str]:
+    """The two files' text (see _render)."""
+    pjsip, dialplan, _ = _render(db)
+    return pjsip, dialplan
 
 
 def _write(path: Path, text: str) -> None:
@@ -167,20 +184,36 @@ def _write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def sync_with(session_factory: Callable[[], Session]) -> str | None:
+    """sync() in a session of its own: after the response, or from a timed job (typed waiting messages just recorded
+    go into the waiting audio for transfers)."""
+    if not enabled():
+        return None
+    with session_factory() as db:
+        return sync(db)
+
+
 def sync(db: Session) -> str | None:
-    """Rewrites both files from the database and asks for a reload when either changed. Returns why it couldn't (a
-    plain sentence, also logged), or None. Off (None) without ASTERISK_CONFIG_DIR."""
+    """Rewrites both files from the database, and each wired organisation's waiting audio for transfers
+    (transfer_audio: musiconhold.conf and its files), and asks for a reload when a configuration file changed.
+    Returns why it couldn't (a plain sentence, also logged), or None. Off (None) without ASTERISK_CONFIG_DIR."""
     if not enabled():
         return None
     folder = Path(settings.asterisk_config_dir)
+    problem = None
     try:
-        pjsip, dialplan = render(db)
+        pjsip, dialplan, wired = _render(db)
         changed = False
         for name, text in ((PJSIP_FILE, pjsip), (DIALPLAN_FILE, dialplan)):
             path = folder / name
             if not path.is_file() or path.read_text(encoding="utf-8") != text:
                 _write(path, text)
                 changed = True
+        try:
+            changed = transfer_audio.sync(db, wired) or changed
+        except (OSError, ValueError) as exc:  # the trunks and routes are still reloaded
+            log.error("Couldn't write the waiting audio for transfers in %s: %s", folder, exc)
+            problem = f"Keevah couldn't write the waiting audio for transfers in {folder}."
         if changed:
             (folder / RELOAD_FILE).write_text(utcnow().isoformat() + "\n", encoding="utf-8")
     except (OSError, ExampleChanged) as exc:
@@ -188,4 +221,4 @@ def sync(db: Session) -> str | None:
         return f"Keevah couldn't update Asterisk's configuration in {folder}."
     if changed:
         log.info("Asterisk's configuration in %s rewritten; reload requested", folder)
-    return None
+    return problem
