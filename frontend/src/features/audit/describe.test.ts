@@ -245,6 +245,9 @@ describe("dial-out, PIN and contact events", () => {
     ["contact.created", "Added a contact"],
     ["contact.updated", "Changed a contact"],
     ["contact.deleted", "Deleted a contact"],
+    ["contact.merged", "Merged two contacts"],
+    ["contacts.purged", "Deleted callers' contacts (data retention)"],
+    ["contacts.caller_settings_changed", "Changed returning caller settings"],
   ])("%s reads %s", (action, label) => {
     expect(eventLabel(action)).toBe(label);
   });
@@ -271,6 +274,18 @@ describe("dial-out, PIN and contact events", () => {
     expect(eventSummary(event("contact.deleted", { name: "Ahmed at Emaar", number: "+971501234567" }))).toBe(
       "Ahmed at Emaar · 050 123 4567",
     );
+  });
+
+  it("say which contacts were merged, and how many callers retention removed", () => {
+    expect(
+      eventSummary(event("contact.merged", { name: "Ahmed Ali", number: "+971501234567", merged: "Ahmed mobile" })),
+    ).toBe("Ahmed mobile merged into Ahmed Ali");
+    expect(eventSummary(event("contacts.purged", { deleted: 2, retention_days: 30 }))).toBe(
+      "2 callers who hadn't called in 30 days",
+    );
+    expect(
+      eventSummary(event("contacts.caller_settings_changed", { changes: { recognise_days: [30, 90] } })),
+    ).toBe("Days to look back in calls: 30 → 90");
   });
 
   it("label the dial-out settings in an organisation change", () => {

@@ -1,17 +1,19 @@
 """Data retention: each organisation can have call history deleted once it is older than a set number of days.
 
-No period set (the default) keeps everything. The scheduler runs it once an hour; each deletion is written
+No period set (the default) keeps everything. Contacts saved from calls go too, once their caller hasn't called within
+the period. The scheduler runs it once an hour; each deletion is written
 to the organisation's audit log.
 """
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import CallLog, Tenant, Transcript
+from backend.models import CallLog, Contact, Tenant, Transcript
+from backend.models.contact import SOURCE_CALL
 from backend.services import audit_service
 
 log = logging.getLogger(__name__)
@@ -42,7 +44,23 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
                                  details={"deleted": count, "retention_days": tenant.retention_days})
             db.commit()
             deleted[tenant.id] = count
+        _purge_caller_contacts(db, tenant, now)
     return deleted
+
+
+def _purge_caller_contacts(db: Session, tenant: Tenant, now: datetime) -> int:
+    """Contacts saved from calls (issue #41) whose caller hasn't called within the retention period. Contacts an admin
+    added or staff dialled are the organisation's own list, and stay."""
+    cutoff = now - timedelta(days=tenant.retention_days)
+    expired = delete(Contact).where(
+        Contact.tenant_id == tenant.id, Contact.source == SOURCE_CALL,
+        func.coalesce(Contact.last_called_at, Contact.created_at) < cutoff)
+    count = db.execute(expired).rowcount or 0
+    if count:
+        audit_service.record(db, "contacts.purged", tenant_id=tenant.id,
+                             details={"deleted": count, "retention_days": tenant.retention_days})
+    db.commit()
+    return count
 
 
 def purge_once(session_factory: Callable[[], Session]) -> dict[int, int]:

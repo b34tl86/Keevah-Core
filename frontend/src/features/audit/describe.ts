@@ -121,6 +121,9 @@ const LABELS: Record<string, string> = {
   "webhook.disabled": "Webhook switched off after failing for a day",
   "api_token.created": "Created an API token",
   "api_token.revoked": "Revoked an API token",
+  "contact.merged": "Merged two contacts",
+  "contacts.purged": "Deleted callers' contacts (data retention)",
+  "contacts.caller_settings_changed": "Changed returning caller settings",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -158,6 +161,10 @@ const FIELD_LABELS: Record<string, string> = {
   outside_line_prefix: "Outside line prefix",
   frustration_detection: "Notice frustrated callers",
   frustration_action: "When a caller is frustrated",
+  recognise_callers: "Recognise returning callers",
+  recognise_days: "Days to look back in calls",
+  save_caller_contacts: "Save callers as contacts",
+  country_code: "Country code for local numbers",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {
@@ -338,6 +345,12 @@ export function eventSummary(event: AuditEvent): string {
   }
   if (event.action.startsWith("api_token.") && typeof d.name === "string") {
     return typeof d.prefix === "string" ? `${d.name} (${d.prefix}…)` : d.name;
+  }
+  if (event.action === "contact.merged" && typeof d.name === "string" && typeof d.merged === "string") {
+    return `${d.merged} merged into ${d.name}`;
+  }
+  if (event.action === "contacts.purged" && typeof d.deleted === "number") {
+    return `${d.deleted.toLocaleString()} ${d.deleted === 1 ? "caller" : "callers"} who hadn't called in ${d.retention_days} days`;
   }
   if (event.action.startsWith("contact.") && typeof d.name === "string") {
     return typeof d.number === "string" ? `${d.name} · ${formatUaeNational(d.number)}` : d.name;

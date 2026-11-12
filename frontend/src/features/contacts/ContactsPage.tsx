@@ -1,9 +1,19 @@
-// Settings → Organisation → Contacts: the outside numbers staff can ask Keevah to dial by name. Each number staff
-// dial is saved here with the name they gave; admins add, rename, change and delete them. Admins see their own
-// organisation's; a super admin picks one with ?tenant_id=.
+// Settings → Routing → Contacts: callers who gave their name on a call (Keeva recognises them next time), the outside
+// numbers staff can ask Keevah to dial by name, and contacts an admin added. Admins filter them by where they came from,
+// add, rename, merge and delete them, accept or dismiss a name a later caller gave, and set how returning callers are
+// recognised. Admins see their own organisation's; a super admin picks one with ?tenant_id=.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookUserIcon, EllipsisIcon, PencilIcon, PlusIcon, SearchXIcon, Trash2Icon } from "lucide-react";
-import { useRef, useState } from "react";
+import {
+  BookUserIcon,
+  CombineIcon,
+  EllipsisIcon,
+  PencilIcon,
+  PhoneIcon,
+  PlusIcon,
+  SearchXIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
@@ -20,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
-import { SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
+import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
 import { useTableControls } from "@/hooks/use-table-controls";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
@@ -28,25 +38,45 @@ import { formatDateTime, parseUtc } from "@/lib/format";
 import { parseTenantId } from "@/lib/params";
 import { formatUaeNational } from "@/lib/phone";
 import { isSuper as isSuperRole } from "@/lib/roles";
-import type { Contact } from "@/types/api";
+import type { Contact, ContactSource } from "@/types/api";
 import { contactApi, contactKeys, contactsQuery } from "./api";
+import { CallerSettingsCard } from "./CallerSettingsCard";
 import { ContactDialog } from "./ContactDialog";
+import { MergeDialog } from "./MergeDialog";
 
-type SortKey = "name" | "lastDialled" | "times";
+type SortKey = "name" | "lastCall" | "calls";
+type SourceFilter = "all" | ContactSource;
+
+const SOURCE_LABELS: Record<ContactSource, string> = {
+  call: "From a call",
+  dial_out: "Dial-out",
+  admin: "Added by an admin",
+};
+const SOURCE_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: string }> = [
+  { value: "all", label: "All contacts" },
+  { value: "call", label: SOURCE_LABELS.call },
+  { value: "dial_out", label: SOURCE_LABELS.dial_out },
+  { value: "admin", label: SOURCE_LABELS.admin },
+];
 
 // Module-level so useTableControls' memo isn't invalidated every render. A number is found however it's typed:
 // "050 123", "0501234567" or "+97150…".
 const searchText = (c: Contact) => {
-  const national = formatUaeNational(c.number);
-  return `${c.name} ${c.number} ${national} ${national.replace(/\s/g, "")}`;
+  const numbers = [c.number, ...(c.other_numbers ?? [])].map((n) => {
+    const national = formatUaeNational(n);
+    return `${n} ${national} ${national.replace(/\s/g, "")}`;
+  });
+  return `${c.name} ${numbers.join(" ")}`;
 };
 const sorters: Record<SortKey, (c: Contact) => string | number | null> = {
   name: (c) => c.name,
-  lastDialled: (c) => parseUtc(c.last_dialled_at)?.getTime() ?? null,
-  times: (c) => c.times_dialled,
+  lastCall: (c) => parseUtc(c.last_called_at)?.getTime() ?? null,
+  calls: (c) => c.times_called,
 };
 
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
+/** The last nine digits: in every form a caller ID is stored in, so the call log's caller filter finds them all. */
+const callerFilter = (number: string) => number.replace(/\D/g, "").slice(-9);
 
 export function ContactsPage() {
   const user = useUser();
@@ -88,18 +118,25 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   const organisation = (isSuper ? tenant.data?.name : user.tenant_name) ?? "this organisation";
   const queryClient = useQueryClient();
   const confirm = useConfirm();
+  const [source, setSource] = useState<SourceFilter>("all");
 
+  const all = contacts.data;
+  const fromSource = useMemo(
+    () => (source === "all" ? (all ?? []) : (all ?? []).filter((c) => c.source === source)),
+    [all, source],
+  );
   const table = useTableControls<Contact, SortKey>({
-    rows: contacts.data ?? [],
+    rows: fromSource,
     searchText,
     sorters,
     initialSort: { key: "name", direction: "asc" },
   });
   const rows = table.visible;
-  const total = contacts.data?.length ?? 0;
+  const total = all?.length ?? 0;
 
   // `contact` survives closing so the dialog doesn't blank out mid-animation.
   const [dialog, setDialog] = useState<{ open: boolean; contact: Contact | null }>({ open: false, contact: null });
+  const [merging, setMerging] = useState<{ open: boolean; contact: Contact | null }>({ open: false, contact: null });
   const returnFocus = useRef<HTMLElement | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -108,13 +145,18 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
     returnFocus.current = trigger;
     setDialog({ open: true, contact });
   };
-  // The dialog has no Radix trigger, so send focus back to whatever opened it.
+  const openMerge = (contact: Contact, trigger: HTMLElement | null) => {
+    returnFocus.current = trigger;
+    setMerging({ open: true, contact });
+  };
+  // The dialogs have no Radix trigger, so send focus back to whatever opened them.
   const onDialogCloseAutoFocus = (event: Event) => {
     const target = returnFocus.current?.isConnected ? returnFocus.current : addButton.current;
     if (!target) return;
     event.preventDefault();
     target.focus();
   };
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: contactKeys.list(tenantId) });
 
   const remove = useMutation({
     mutationFn: (contact: Contact) => contactApi.remove(tenantId, contact.id),
@@ -124,19 +166,39 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
       // Already gone: the list catches up, and that's all that was wanted.
       if (!isStatus(error, 404)) toast.error(errorMessage(error));
     },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: contactKeys.list(tenantId) }),
+    onSettled: refresh,
+  });
+
+  const suggestion = useMutation({
+    mutationFn: ({ contact, accept }: { contact: Contact; accept: boolean }) =>
+      contactApi.answerSuggestion(tenantId, contact.id, accept),
+    meta: { handlesErrors: true },
+    onSuccess: (saved, { accept }) => toast.success(accept ? `Renamed to ${saved.name}` : `Kept ${saved.name}`),
+    onError: (error) => {
+      if (!isStatus(error, 404) && !isStatus(error, 409)) toast.error(errorMessage(error));
+    },
+    onSettled: refresh,
   });
 
   const onDelete = async (contact: Contact, trigger: HTMLElement | null) => {
     const ok = await confirm({
       title: `Delete ${contact.name}?`,
-      description: `Staff can't ask for ${contact.name} by name any more. If they dial ${formatUaeNational(contact.number)} again, it's saved again.`,
+      description:
+        contact.source === "call"
+          ? `Keeva won't know ${contact.name} by name any more. If they call again and give their name, they're saved again.`
+          : `Staff can't ask for ${contact.name} by name any more. If they dial ${formatUaeNational(contact.number)} again, it's saved again.`,
       confirmLabel: "Delete",
       destructive: true,
     });
     // After a delete the row has gone, so focus goes to the search box instead.
     refocusSoon(ok ? searchInput.current : trigger);
     if (ok) remove.mutate(contact);
+  };
+
+  const callsHref = (contact: Contact) => {
+    const query = new URLSearchParams({ caller_id: callerFilter(contact.number) });
+    if (isSuper) query.set("tenant_id", String(tenantId));
+    return `/call-logs?${query.toString()}`;
   };
 
   const addLabel = (
@@ -149,8 +211,8 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Dial-out contacts"
-        description={`Outside numbers staff at ${organisation} can ask Keevah to dial by name. Every number staff dial is saved here with the name they gave.`}
+        title="Contacts"
+        description={`People and numbers ${organisation} knows: callers who gave their name, outside numbers staff dial through Keevah, and contacts you add.`}
         actions={
           <Button ref={addButton} onClick={(event) => openDialog(null, event.currentTarget)}>
             {addLabel}
@@ -165,6 +227,8 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
         , and only with their own PIN.
       </p>
 
+      <CallerSettingsCard tenantId={tenantId} />
+
       <Card className="gap-0 py-0">
         {contacts.isError ? (
           <ErrorState
@@ -176,12 +240,12 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
           <EmptyState
             icon={BookUserIcon}
             title="No contacts yet"
-            description="Numbers staff dial through Keevah are saved here. You can add them yourself too."
+            description="Callers who give their name and numbers staff dial through Keevah are saved here. You can add them yourself too."
             action={<Button onClick={(event) => openDialog(null, event.currentTarget)}>{addLabel}</Button>}
           />
         ) : (
           <>
-            <div className="border-b p-(--card-spacing)">
+            <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
               <SearchInput
                 label="Search contacts"
                 placeholder="Search by name or number"
@@ -189,6 +253,13 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 onChange={table.setQuery}
                 inputRef={searchInput}
                 className="sm:max-w-xs"
+              />
+              <FilterSelect
+                label="Filter by where they came from"
+                value={source}
+                onChange={setSource}
+                options={SOURCE_OPTIONS}
+                className="sm:w-48"
               />
             </div>
 
@@ -203,12 +274,17 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
               <EmptyState
                 icon={SearchXIcon}
                 title="No contacts match"
-                description={`Nothing matches “${table.query.trim()}”.`}
+                description={
+                  table.query.trim()
+                    ? `Nothing matches “${table.query.trim()}”.`
+                    : `No contacts are marked ${SOURCE_LABELS[source as ContactSource]}.`
+                }
                 action={
                   <Button
                     variant="outline"
                     onClick={() => {
                       table.setQuery("");
+                      setSource("all");
                       searchInput.current?.focus();
                     }}
                   >
@@ -225,19 +301,25 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                     </SortableHead>
                     <TableHead scope="col">Number</TableHead>
                     <SortableHead
-                      sort={table.ariaSort("lastDialled")}
-                      onSort={() => table.toggleSort("lastDialled")}
+                      sort={table.ariaSort("lastCall")}
+                      onSort={() => table.toggleSort("lastCall")}
                       className="hidden md:table-cell"
                     >
-                      Last dialled
+                      Last call
                     </SortableHead>
                     <SortableHead
-                      sort={table.ariaSort("times")}
-                      onSort={() => table.toggleSort("times")}
+                      sort={table.ariaSort("calls")}
+                      onSort={() => table.toggleSort("calls")}
                       className="hidden md:table-cell"
                     >
-                      Times dialled
+                      Calls
                     </SortableHead>
+                    <TableHead scope="col" className="hidden lg:table-cell">
+                      Last dialled
+                    </TableHead>
+                    <TableHead scope="col" className="hidden lg:table-cell">
+                      Times dialled
+                    </TableHead>
                     <TableHead scope="col" className="w-12 pr-(--card-spacing)">
                       <span className="sr-only">Actions</span>
                     </TableHead>
@@ -250,17 +332,46 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                         <div className="font-medium break-words" dir="auto">
                           {contact.name}
                         </div>
-                        {/* Phones: the dialling history in one line, where its columns don't fit. */}
+                        <div className="text-xs text-muted-foreground">{SOURCE_LABELS[contact.source] ?? contact.source}</div>
+                        {/* Phones: the history in a line or two, where its columns don't fit. */}
                         <div className="text-xs text-muted-foreground md:hidden">
-                          {contact.last_dialled_at
-                            ? `Dialled ${times(contact.times_dialled)}, last on ${formatDateTime(contact.last_dialled_at)}`
-                            : "Not dialled yet"}
+                          {contact.last_called_at
+                            ? `Called ${times(contact.times_called)}, last on ${formatDateTime(contact.last_called_at)}`
+                            : contact.source === "call"
+                              ? null
+                              : contact.last_dialled_at
+                                ? `Dialled ${times(contact.times_dialled)}, last on ${formatDateTime(contact.last_dialled_at)}`
+                                : "Not dialled yet"}
                         </div>
+                        {contact.suggested_name && (
+                          <Suggestion
+                            contact={contact}
+                            busy={suggestion.isPending}
+                            onAnswer={(accept) => suggestion.mutate({ contact, accept })}
+                          />
+                        )}
                       </TableCell>
                       <TableCell className="font-mono whitespace-nowrap tabular-nums">
-                        {formatUaeNational(contact.number)}
+                        <div>{formatUaeNational(contact.number)}</div>
+                        {contact.other_numbers?.map((other) => (
+                          <div key={other} className="text-xs text-muted-foreground">
+                            {formatUaeNational(other)}
+                          </div>
+                        ))}
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
+                        {contact.last_called_at ? formatDateTime(contact.last_called_at) : "No calls yet"}
+                      </TableCell>
+                      <TableCell className="hidden tabular-nums md:table-cell">
+                        {contact.times_called > 0 ? (
+                          <Link to={callsHref(contact)} aria-label={`See calls from ${contact.name}`}>
+                            {contact.times_called}
+                          </Link>
+                        ) : (
+                          contact.times_called
+                        )}
+                      </TableCell>
+                      <TableCell className="hidden text-muted-foreground tabular-nums lg:table-cell">
                         {contact.last_dialled_at ? (
                           <>
                             <div>{formatDateTime(contact.last_dialled_at)}</div>
@@ -270,11 +381,14 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                           "Never"
                         )}
                       </TableCell>
-                      <TableCell className="hidden tabular-nums md:table-cell">{contact.times_dialled}</TableCell>
+                      <TableCell className="hidden tabular-nums lg:table-cell">{contact.times_dialled}</TableCell>
                       <TableCell className="pr-(--card-spacing) text-right">
                         <RowActions
                           contact={contact}
+                          callsHref={callsHref(contact)}
+                          canMerge={total > 1}
                           onEdit={(trigger) => openDialog(contact, trigger)}
+                          onMerge={(trigger) => openMerge(contact, trigger)}
                           onDelete={(trigger) => void onDelete(contact, trigger)}
                         />
                       </TableCell>
@@ -283,7 +397,9 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 </TableBody>
               </Table>
             )}
-            {contacts.isSuccess && <TableSummary shown={rows.length} total={total} noun={["contact", "contacts"]} />}
+            {contacts.isSuccess && (
+              <TableSummary shown={rows.length} total={total} noun={["contact", "contacts"]} />
+            )}
           </>
         )}
       </Card>
@@ -295,17 +411,70 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
         contact={dialog.contact}
         onCloseAutoFocus={onDialogCloseAutoFocus}
       />
+      <MergeDialog
+        open={merging.open}
+        onOpenChange={(open) => setMerging((m) => ({ ...m, open }))}
+        tenantId={tenantId}
+        contact={merging.contact}
+        contacts={all ?? []}
+        onCloseAutoFocus={onDialogCloseAutoFocus}
+      />
+    </div>
+  );
+}
+
+/** A later caller on this number gave a different name: never applied by itself. */
+function Suggestion({
+  contact,
+  busy,
+  onAnswer,
+}: {
+  contact: Contact;
+  busy: boolean;
+  onAnswer: (accept: boolean) => void;
+}) {
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs">
+      <span>
+        A caller gave the name <span dir="auto">“{contact.suggested_name}”</span>.
+      </span>
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto p-0 text-xs"
+        disabled={busy}
+        aria-label={`Rename ${contact.name} to ${contact.suggested_name}`}
+        onClick={() => onAnswer(true)}
+      >
+        Use it
+      </Button>
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto p-0 text-xs"
+        disabled={busy}
+        aria-label={`Keep the name ${contact.name}`}
+        onClick={() => onAnswer(false)}
+      >
+        Keep {contact.name}
+      </Button>
     </div>
   );
 }
 
 function RowActions({
   contact,
+  callsHref,
+  canMerge,
   onEdit,
+  onMerge,
   onDelete,
 }: {
   contact: Contact;
+  callsHref: string;
+  canMerge: boolean;
   onEdit: (trigger: HTMLElement | null) => void;
+  onMerge: (trigger: HTMLElement | null) => void;
   onDelete: (trigger: HTMLElement | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -340,6 +509,23 @@ function RowActions({
         >
           <PencilIcon aria-hidden="true" />
           Edit
+        </DropdownMenuItem>
+        {canMerge && (
+          <DropdownMenuItem
+            onSelect={() => {
+              handOff.current = true;
+              onMerge(trigger.current);
+            }}
+          >
+            <CombineIcon aria-hidden="true" />
+            Merge…
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem asChild>
+          <Link to={callsHref}>
+            <PhoneIcon aria-hidden="true" />
+            See their calls
+          </Link>
         </DropdownMenuItem>
         <DropdownMenuItem
           variant="destructive"

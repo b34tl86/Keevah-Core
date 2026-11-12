@@ -1,3 +1,4 @@
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -9,8 +10,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_tally, local_time, test_calls
+from backend.services import call_tally, local_time, returning_callers, test_calls
 from backend.services.knowledge import questions as knowledge_questions
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from backend.services.scope import OrgScope
@@ -153,6 +156,16 @@ def get_call_log(db: Session, scope: "OrgScope", call_id: int, detail: str = CAL
     return log
 
 
+def _remember_caller(db: Session, tenant_id: int, log: CallLog) -> None:
+    """Count the call on the caller's contact, or save them as one (issue #41). Its own savepoint: a problem here is
+    logged and never loses the call."""
+    try:
+        with db.begin_nested():
+            returning_callers.after_call(db, db.get(Tenant, tenant_id), log)
+    except Exception:
+        logger.exception("Couldn't update the contact for call %s", log.call_uuid)
+
+
 def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallLog, bool]:
     """Store a finished call. Returns (log, created); re-sending the same call_uuid is a no-op."""
     if data.call_uuid:
@@ -178,6 +191,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     if test is not None:
         db.flush()  # the call's id, for the test
         test_calls.finish(db, test, log)
+    _remember_caller(db, tenant_id, log)
     db.commit()
     db.refresh(log)
     return log, True

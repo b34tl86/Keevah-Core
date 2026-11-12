@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { describe, expect, it } from "vitest";
 import { fieldError, server } from "@/test/msw";
 import { makeMe, makeTenant, renderPage } from "@/test/render";
-import type { Contact, ContactInput, Me } from "@/types/api";
+import type { CallerSettings, Contact, ContactInput, Me } from "@/types/api";
 import { ContactsPage } from "./ContactsPage";
 
 afterEach(() => {
@@ -21,6 +21,11 @@ function makeContact(overrides: Partial<Contact> = {}): Contact {
     last_dialled_at: "2026-11-05T10:00:00",
     last_dialled_by: "John Smith",
     times_dialled: 3,
+    source: "dial_out",
+    last_called_at: null,
+    times_called: 0,
+    suggested_name: null,
+    other_numbers: null,
     ...overrides,
   };
 }
@@ -35,8 +40,30 @@ const CONTACTS: Contact[] = [
     last_dialled_at: null,
     last_dialled_by: null,
     times_dialled: 0,
+    source: "admin",
   }),
 ];
+
+const SARA = makeContact({
+  id: 3,
+  name: "Sara Khan",
+  number: "+971559876543",
+  created_by: null,
+  last_dialled_at: null,
+  last_dialled_by: null,
+  times_dialled: 0,
+  source: "call",
+  last_called_at: "2026-11-10T08:00:00",
+  times_called: 4,
+  suggested_name: "Sara K",
+});
+
+const CALLER_SETTINGS: CallerSettings = {
+  recognise_callers: true,
+  recognise_days: 30,
+  save_caller_contacts: true,
+  country_code: "971",
+};
 
 /** The contacts API for organisation `tenantId`; bodies sent are recorded. */
 function mockContacts({
@@ -51,10 +78,40 @@ function mockContacts({
   update?: (body: ContactInput) => Response;
 } = {}) {
   let list = [...contacts];
-  const sent = { created: [] as ContactInput[], updated: [] as Array<[string, ContactInput]>, deleted: [] as string[] };
+  const sent = {
+    created: [] as ContactInput[],
+    updated: [] as Array<[string, ContactInput]>,
+    deleted: [] as string[],
+    suggestions: [] as Array<[string, boolean]>,
+    merged: [] as Array<[string, number]>,
+    settings: [] as CallerSettings[],
+  };
   const base = `/api/tenants/${tenantId}/contacts`;
   server.use(
     http.get(base, () => HttpResponse.json(list)),
+    http.get(`/api/tenants/${tenantId}/caller-settings`, () => HttpResponse.json(CALLER_SETTINGS)),
+    http.put(`/api/tenants/${tenantId}/caller-settings`, async ({ request }) => {
+      const body = (await request.json()) as CallerSettings;
+      sent.settings.push(body);
+      return HttpResponse.json(body);
+    }),
+    http.post(`${base}/:id/suggestion`, async ({ request, params }) => {
+      const { accept } = (await request.json()) as { accept: boolean };
+      sent.suggestions.push([String(params.id), accept]);
+      list = list.map((c) =>
+        String(c.id) === params.id ? { ...c, name: accept ? (c.suggested_name ?? c.name) : c.name, suggested_name: null } : c,
+      );
+      return HttpResponse.json(list.find((c) => String(c.id) === params.id));
+    }),
+    http.post(`${base}/:id/merge`, async ({ request, params }) => {
+      const { other_id } = (await request.json()) as { other_id: number };
+      sent.merged.push([String(params.id), other_id]);
+      const other = list.find((c) => c.id === other_id);
+      list = list
+        .filter((c) => c.id !== other_id)
+        .map((c) => (String(c.id) === params.id ? { ...c, other_numbers: other ? [other.number] : null } : c));
+      return HttpResponse.json(list.find((c) => String(c.id) === params.id));
+    }),
     http.post(base, async ({ request }) => {
       const body = (await request.json()) as ContactInput;
       sent.created.push(body);
@@ -92,7 +149,7 @@ describe("ContactsPage: the list", () => {
     mockContacts();
     await renderContacts();
 
-    expect(screen.getByRole("heading", { level: 1, name: "Dial-out contacts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Contacts" })).toBeInTheDocument();
     const ahmed = screen.getByRole("row", { name: /Ahmed at Emaar/ });
     expect(within(ahmed).getByText("050 123 4567")).toBeInTheDocument();
     expect(within(ahmed).getByText("by John Smith")).toBeInTheDocument();
@@ -136,7 +193,7 @@ describe("ContactsPage: the list", () => {
     mockContacts({ tenantId: 9 });
     await renderContacts({ me: makeMe("super_admin"), path: "/settings/contacts?tenant_id=9" });
     expect(screen.getByRole("row", { name: /Ahmed at Emaar/ })).toBeInTheDocument();
-    expect(await screen.findByText(/Outside numbers staff at Globex/)).toBeInTheDocument();
+    expect(await screen.findByText(/People and numbers Globex knows/)).toBeInTheDocument();
   });
 });
 
@@ -230,5 +287,88 @@ describe("ContactsPage: add, edit and delete", () => {
     await waitFor(() => expect(screen.queryByRole("row", { name: /Ahmed at Emaar/ })).not.toBeInTheDocument());
     expect(sent.deleted).toEqual(["1"]);
     expect(await screen.findByText("Ahmed at Emaar deleted")).toBeInTheDocument();
+  });
+});
+
+describe("ContactsPage: callers", () => {
+  it("filters by where a contact came from, and shows a caller's calls", async () => {
+    mockContacts({ contacts: [...CONTACTS, SARA] });
+    const { user } = await renderContacts();
+
+    const sara = screen.getByRole("row", { name: /Sara Khan/ });
+    expect(within(sara).getByText("From a call")).toBeInTheDocument();
+    expect(within(sara).getByRole("link", { name: "See calls from Sara Khan" })).toHaveAttribute(
+      "href",
+      "/call-logs?caller_id=559876543",
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Filter by where they came from" }));
+    await user.click(await screen.findByRole("option", { name: "From a call" }));
+    expect(screen.getByRole("row", { name: /Sara Khan/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Ahmed at Emaar/ })).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 3 contacts")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "Filter by where they came from" }));
+    await user.click(await screen.findByRole("option", { name: "Added by an admin" }));
+    expect(screen.getByRole("row", { name: /Dubai Municipality/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Sara Khan/ })).not.toBeInTheDocument();
+  });
+
+  it("uses or dismisses a name a later caller gave, never by itself", async () => {
+    const sent = mockContacts({ contacts: [SARA] });
+    const { user } = await renderContacts();
+
+    expect(screen.getByText(/A caller gave the name/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Rename Sara Khan to Sara K" }));
+    expect(await screen.findByText("Renamed to Sara K")).toBeInTheDocument();
+    expect(sent.suggestions).toEqual([["3", true]]);
+    await waitFor(() => expect(screen.queryByText(/A caller gave the name/)).not.toBeInTheDocument());
+  });
+
+  it("merges two contacts for the same person", async () => {
+    const sent = mockContacts({ contacts: [...CONTACTS, SARA] });
+    const { user } = await renderContacts();
+
+    await user.click(screen.getByRole("button", { name: "Actions for Sara Khan" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Merge…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge into Sara Khan" });
+    await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+    expect(within(dialog).getByText("Choose the contact to merge.")).toBeInTheDocument();
+
+    await user.selectOptions(within(dialog).getByLabelText("Contact to merge"), "Ahmed at Emaar · 050 123 4567");
+    await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent.merged).toEqual([["3", 1]]);
+    expect(await screen.findByText("Ahmed at Emaar merged into Sara Khan")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Ahmed at Emaar/ })).not.toBeInTheDocument());
+    expect(within(screen.getByRole("row", { name: /Sara Khan/ })).getByText("050 123 4567")).toBeInTheDocument();
+  });
+
+  it("saves the returning caller settings", async () => {
+    const sent = mockContacts();
+    const { user } = await renderContacts();
+
+    const card = screen.getByRole("region", { name: "Returning callers" });
+    const save = await within(card).findByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.click(within(card).getByRole("checkbox", { name: "Save callers as contacts" }));
+    await user.selectOptions(within(card).getByLabelText("Look back in calls for"), "90 days");
+    const code = within(card).getByLabelText("Country code for local numbers");
+    await user.clear(code);
+    await user.type(code, "+44");
+    await user.click(save);
+
+    expect(await screen.findByText("Returning caller settings saved")).toBeInTheDocument();
+    expect(sent.settings).toEqual([
+      { recognise_callers: true, recognise_days: 90, save_caller_contacts: false, country_code: "44" },
+    ]);
+  });
+
+  it("hides the look-back period while recognition is off", async () => {
+    mockContacts();
+    const { user } = await renderContacts();
+    const card = screen.getByRole("region", { name: "Returning callers" });
+    await user.click(await within(card).findByRole("checkbox", { name: "Recognise returning callers" }));
+    expect(within(card).queryByLabelText("Look back in calls for")).not.toBeInTheDocument();
   });
 });
