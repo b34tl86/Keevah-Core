@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Settings → Voice and greeting: the ten voice cards are now one compact **Receptionist voice** list (#20). Voices are grouped by Female and Male, each shown as name, gender and style (for example "Kore — Female · Firm"), with the default marked "(Default)". Under the list is the picked voice's gender, style and description. **Preview** plays the voice picked in the list, before you save; callers keep hearing the saved voice until you press **Save**, and the page says so.
+
 ## [1.14.1] - 2026-11-10
 
 The receptionist gives contact details exactly as your website has them, and never makes them up.
