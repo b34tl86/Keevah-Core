@@ -26,3 +26,7 @@ __all__ = ["ApiToken", "AuditEvent", "BackupRecord", "CallLog", "CallTally", "Ca
 from backend.models.call_block import CallBlockEntry  # noqa: E402 - spam and robocall blocking (issue #35)
 
 __all__ += ["CallBlockEntry"]
+
+from backend.models.caller_privacy import CallerOptOut  # noqa: E402 - caller data requests (issue #37)
+
+__all__ += ["CallerOptOut"]

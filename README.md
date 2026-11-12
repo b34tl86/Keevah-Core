@@ -422,6 +422,7 @@ organisation.
 | Roles & permissions: make and change the organisation's own roles | ✓ | ✓ | | | |
 | Usage, Setup and test calls, the audit log | ✓ | ✓ | | | |
 | Webhooks and API tokens (Settings → Integrations) | ✓ | ✓ | | | |
+| Caller data requests: find, export and erase one caller's data (Settings → Privacy) | ✓ | ✓ | | | |
 
 Owners and admins can also make the organisation's own roles under **Settings → Roles & permissions**: start from a
 built-in (or from empty), name it, and tick what it can do, each permission explained in a line. Built-in roles
@@ -909,6 +910,28 @@ Receptionists can use it (the **Block callers** permission).
   dashboard.
 - Super admins also have Settings → Platform → **Blocked numbers** for numbers blocked for every organisation.
 - The audit log records each block, unblock, auto-block and change to what blocked callers get.
+
+### Caller data requests
+
+Settings → Privacy → **Caller data requests** (#37) is for when a caller asks what Keevah holds about them, or asks for
+it to be deleted. Owners and Admins can use it (the **Handle caller data requests** permission); a department-limited
+person can't, since one caller's calls span every department. *This is not legal advice: check how you handle these
+requests with your own adviser.*
+
+- **Find a caller** by phone number, written any way (numbers merged into the same contact are found too), or by name
+  to see which numbers gave it. The page lists their calls (date, outcome, department, and whether there's a
+  transcript, summary or message), contacts, block list entries, webhook deliveries about them and calls not saved yet.
+- **Download (JSON)**: their calls with summaries, messages and transcripts, and their contacts.
+- **Erase**, after typing the number again: their calls with transcripts, summaries and messages, contacts saved from
+  their calls, webhook deliveries about them and their unsaved call records. Contacts your staff added and the block
+  lists stay (shown as Kept, to remove by hand). Older audit lines that named the number keep what happened, with the
+  number blanked. Dashboard and usage numbers don't change. Emails already sent, what other systems received, and
+  earlier backups aren't reachable from here.
+- **Don't record or transcribe this number**: its calls keep only when they were and how they ended, and it's never
+  saved as a contact. Only a keyed hash of the number is stored.
+- Every search, download, erase and change is in the audit log with a request id, who and when, and counts, never the
+  number or name: only a keyed reference, so requests about the same caller can be matched up. Details in
+  [docs/admin-and-settings.md](docs/admin-and-settings.md#caller-data-requests-issue-37).
 
 ### Usage and AI cost
 

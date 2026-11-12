@@ -152,7 +152,7 @@ describe("the list of settings", () => {
       "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
       "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
       "/settings/blocked-numbers", "/settings/platform-blocked-numbers",
-      "/settings/webhooks", "/settings/api-tokens", "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
+      "/settings/webhooks", "/settings/api-tokens", "/settings/caller-data", "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
     }
@@ -202,6 +202,7 @@ describe("the words people use", () => {
     ["welcome back", "admin", "Returning callers"],
     ["outside line prefix", "admin", "Outside line prefix"],
     ["zapier", "admin", "Webhooks"],
+    ["right to be forgotten", "admin", "Caller data requests"],
     ["api token", "admin", "API tokens"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);

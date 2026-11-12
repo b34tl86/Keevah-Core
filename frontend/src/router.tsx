@@ -116,6 +116,8 @@ export const routes: RouteObject[] = [
               // Integrations (#40): webhooks and API tokens.
               { element: <RequireCap cap="integrations.manage" />, children: [{ path: "webhooks", lazy: async () => ({ Component: (await import("@/features/integrations/WebhooksPage")).WebhooksPage }) }] },
               { element: <RequireCap cap="integrations.manage" />, children: [{ path: "api-tokens", lazy: async () => ({ Component: (await import("@/features/integrations/ApiTokensPage")).ApiTokensPage }) }] },
+              // Privacy (#37): caller data requests.
+              { element: <RequireCap cap="callers.data_requests" />, children: [{ path: "caller-data", lazy: async () => ({ Component: (await import("@/features/caller-data/CallerDataPage")).CallerDataPage }) }] },
               {
                 element: <RequireRole />,
                 children: [

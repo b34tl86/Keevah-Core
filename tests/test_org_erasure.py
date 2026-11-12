@@ -24,6 +24,7 @@ from backend.models import (
     CallTally,
     CallTallyBreakdown,
     CallBlockEntry,
+    CallerOptOut,
     Contact,
     Disposition,
     Incident,
@@ -145,6 +146,7 @@ def populate(db, tenant, tag: str) -> dict:
         Contact(tenant_id=tenant.id, name="Ahmed at Emaar", number="+971501234567", created_by="John Smith"),
         StaffPin(tenant_id=tenant.id, name="John Smith", pin_hash="hash"),
         CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="447700900123", label="+44 7700 900123"),
+        CallerOptOut(tenant_id=tenant.id, number_hash=uuid.uuid4().hex),  # #37
         WaitingAudioFile(tenant_id=tenant.id, kind="music", name="Jingle.wav", key="ab" * 32, duration_ms=2000,
                          rights_confirmed=True),
         AuditEvent(action="tenant.created", tenant_id=tenant.id, target_type="tenant", target_id=str(tenant.id),

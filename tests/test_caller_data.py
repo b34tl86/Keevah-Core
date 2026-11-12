@@ -1,0 +1,312 @@
+"""Caller data requests (issue #37): find, export and erase one caller's data; Don't record or transcribe."""
+import json
+import uuid
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from backend.config import settings
+from backend.database import utcnow
+from backend.models import (
+    AuditEvent,
+    CallBlockEntry,
+    CallerOptOut,
+    CallLog,
+    Contact,
+    Disposition,
+    KnowledgeQuestion,
+    Transcript,
+    Webhook,
+    WebhookDelivery,
+)
+from backend.permissions import Access, Cap, RoleSpec, effective_caps
+from backend.services import audit_service, caller_data, system_status
+from backend.services.crypto import encrypt_value
+from backend.services.live_calls import registry
+from tests.conftest import authenticate, make_call_log, make_member, make_tenant
+
+SECRET = {"X-Internal-Secret": settings.internal_api_secret}
+CSRF = {"X-CSRF-Token": "test-csrf-token"}
+NUMBER = "+971501234567"
+MERGED = "+971509998888"  # merged into the caller's contact: the same person
+OTHER = "+971551112222"
+NOW = utcnow()
+
+
+@pytest.fixture(autouse=True)
+def _no_live_calls():
+    registry.clear()
+    yield
+    registry.clear()
+
+
+def url(tenant, action: str) -> str:
+    return f"/api/tenants/{tenant.id}/caller-data/{action}"
+
+
+def post(client, tenant, action, **body):
+    return client.post(url(tenant, action), json=body, headers=CSRF)
+
+
+def ingest(client, tenant, caller_id=NUMBER, **body):
+    payload = {"call_uuid": str(uuid.uuid4()), "caller_id": caller_id, "disposition": "completed",
+               "started_at": (NOW - timedelta(minutes=30)).isoformat(), "duration_seconds": 75,
+               "caller_name": "Sara Khan", "ai_summary": "Asked about the boiler.",
+               "transcripts": [{"speaker": "caller", "text": "My boiler is leaking.", "timestamp_ms": 0}], **body}
+    response = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", json=payload, headers=SECRET)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def dead_letter(tenant, caller_id):
+    folder = system_status.FAILED_INGEST_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{uuid.uuid4()}.json.enc"
+    record = {"tenant_id": tenant.id, "payload": {"caller_id": caller_id, "caller_name": "Sara Khan"}}
+    path.write_text(encrypt_value(json.dumps(record)), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def owner_api(app, owner):
+    return authenticate(TestClient(app), owner)
+
+
+@pytest.fixture
+def caller(client, db, tenant):
+    """Sara: calls in three spellings of her number and one from a number merged into her contact, a message, a
+    contact saved from a call, an audit line and a webhook delivery naming her number. And another caller."""
+    spellings = ("0501234567", "+971 50 123 4567", '"Sara" <sip:971501234567@pbx>')
+    ids = [ingest(client, tenant, caller_id=c) for c in spellings]
+    ids.append(ingest(client, tenant, caller_id=MERGED, disposition="voicemail",
+                      voicemail_message="Please ring me back about the boiler."))
+    other_id = ingest(client, tenant, caller_id=OTHER, caller_name="Omar Ali")
+    contact = db.scalar(select(Contact).where(Contact.number == NUMBER))
+    contact.other_numbers = [MERGED]
+    db.delete(db.scalar(select(Contact).where(Contact.number == MERGED)))
+    hook = Webhook(tenant_id=tenant.id, url="https://crm.example/hook", events=["call.ended"], secret="whsec_x")
+    db.add(hook)
+    db.flush()
+    db.add_all([
+        WebhookDelivery(tenant_id=tenant.id, webhook_id=hook.id, event="call.ended", event_id="evt_1",
+                        payload={"data": {"call_id": ids[0], "caller_number": "0501234567"}}, status="pending"),
+        WebhookDelivery(tenant_id=tenant.id, webhook_id=hook.id, event="call.started", event_id="evt_2",
+                        payload={"data": {"caller_number": NUMBER, "caller_name": "Sara Khan"}}, status="delivered"),
+        WebhookDelivery(tenant_id=tenant.id, webhook_id=hook.id, event="call.ended", event_id="evt_3",
+                        payload={"data": {"call_id": other_id, "caller_number": OTHER}}, status="pending"),
+    ])
+    audit_service.record(db, "contact.updated", tenant_id=tenant.id,
+                         details={"before": {"name": "Sara", "number": NUMBER},
+                                  "after": {"name": "Sara Khan", "number": NUMBER}})
+    audit_service.record(db, "contact.created", tenant_id=tenant.id, details={"name": "Omar Ali", "number": OTHER})
+    db.commit()
+    return {"call_ids": ids, "other_id": other_id, "contact_id": contact.id}
+
+
+def _sources(body) -> dict:
+    return {s["key"]: s for s in body["caller"]["sources"]}
+
+
+# ------------------------------------------------------------------ search
+
+
+def test_search_by_number_finds_every_spelling_and_merged_numbers(owner_api, tenant, caller):
+    response = post(owner_api, tenant, "search", number="050 123 4567")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["caller"]["numbers"] == ["050 123 4567", "050 999 8888"]
+    found = _sources(body)
+    assert found["calls"]["count"] == 4
+    assert [i["title"] for i in found["calls"]["items"]].count("Message taken") == 1
+    assert {t for i in found["calls"]["items"] for t in i["tags"]} >= {"Transcript", "Summary", "Message"}
+    assert found["calls"]["summary"].startswith("4 calls · 4 with a transcript · 4 with a summary · 1 message")
+    assert found["contacts"]["count"] == 1 and found["contacts"]["kept"] == 0
+    assert found["webhook_deliveries"]["count"] == 2
+    assert found["audit_lines"]["count"] == 1
+    assert body["caller"]["opted_out"] is False and body["caller"]["on_call_now"] is False
+
+
+def test_search_by_name_lists_the_numbers_that_gave_it(owner_api, tenant, caller):
+    body = post(owner_api, tenant, "search", name="sara").json()
+    assert body["caller"] is None
+    numbers = {m["number"]: m for m in body["matches"]}
+    assert numbers["050 123 4567"]["calls"] == 3 and "Sara Khan" in numbers["050 123 4567"]["names"]
+    assert "055 111 2222" not in numbers
+
+
+def test_search_needs_a_number_or_a_name(owner_api, tenant):
+    assert post(owner_api, tenant, "search", number="hello").status_code == 422
+    assert post(owner_api, tenant, "search", name="a").status_code == 422
+
+
+def test_another_organisations_callers_are_never_found(owner_api, client, db, tenant, caller):
+    other = make_tenant(db, "Other Ltd", "other")
+    ingest(client, other, caller_id=NUMBER)
+    body = post(owner_api, tenant, "search", number=NUMBER).json()
+    assert _sources(body)["calls"]["count"] == 4
+    assert post(owner_api, other, "search", number=NUMBER).status_code == 404
+
+
+def test_searches_are_audited_without_the_number_or_the_name(owner_api, db, tenant, caller):
+    post(owner_api, tenant, "search", number=NUMBER)
+    post(owner_api, tenant, "search", name="Sara")
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action == "caller_data.searched")
+                       .order_by(AuditEvent.id)).all()
+    assert len(lines) == 2
+    text = json.dumps([line.details for line in lines])
+    assert "501234567" not in text and "Sara" not in text
+    assert lines[0].details["caller_ref"] == caller_data.caller_ref(tenant.id, NUMBER)
+    assert lines[0].details["found"]["calls"] == 4
+    assert lines[0].details["request_id"].startswith("req_")
+
+
+# ------------------------------------------------------------------ export
+
+
+def test_export_holds_calls_transcripts_summaries_messages_and_contacts(owner_api, db, tenant, caller):
+    path = dead_letter(tenant, "0501234567")
+    response = post(owner_api, tenant, "export", number=NUMBER)
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].startswith('attachment; filename="caller-data-req_')
+    data = response.json()
+    assert len(data["calls"]) == 4 and data["numbers"] == [NUMBER, MERGED]
+    assert {c["summary"] for c in data["calls"]} == {"Asked about the boiler."}
+    assert any(c["message"] == "Please ring me back about the boiler." for c in data["calls"])
+    assert data["calls"][0]["transcript"] == [{"speaker": "caller", "text": "My boiler is leaking.", "at_ms": 0}]
+    assert [c["name"] for c in data["contacts"]] == ["Sara Khan"]
+    assert len(data["unsaved_calls"]) == 1 and path.exists()  # exporting deletes nothing
+    assert "Omar" not in response.text
+    line = db.scalar(select(AuditEvent).where(AuditEvent.action == "caller_data.exported"))
+    assert line.details["exported"] == {"calls": 4, "contacts": 1, "unsaved_calls": 1}
+    assert line.details["request_id"] == data["request_id"] and "501234567" not in json.dumps(line.details)
+
+
+# ------------------------------------------------------------------ erase
+
+
+def _count(db, model, *where) -> int:
+    return db.scalar(select(func.count()).select_from(model).where(*where))
+
+
+def test_erase_deletes_the_caller_everywhere_and_keeps_the_dashboard_counts(owner_api, db, tenant, caller):
+    letter, others_letter = dead_letter(tenant, NUMBER), dead_letter(tenant, OTHER)
+    stats_before = owner_api.get("/api/dashboard", params={"range": "7d"}).json()["stats"]
+
+    response = post(owner_api, tenant, "erase", number="0501234567", confirm="+971 50 123 4567")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["erased"] == {"calls": 4, "contacts": 1, "webhook_deliveries": 2, "unsaved_calls": 1,
+                              "audit_lines": 1}
+    db.expire_all()
+    assert _count(db, CallLog, CallLog.id.in_(caller["call_ids"])) == 0
+    assert _count(db, Transcript, Transcript.call_log_id.in_(caller["call_ids"])) == 0
+    assert _count(db, Contact, Contact.id == caller["contact_id"]) == 0
+    assert not letter.exists() and others_letter.exists()
+    # The other caller is untouched.
+    assert db.get(CallLog, caller["other_id"]) is not None
+    assert _count(db, Contact, Contact.number == OTHER) == 1
+    assert _count(db, WebhookDelivery) == 1
+    # Dashboard counts come from the anonymous tally: the same after the erase.
+    assert owner_api.get("/api/dashboard", params={"range": "7d"}).json()["stats"] == stats_before
+    # The earlier audit line keeps what happened, with the number blanked; one about someone else is untouched.
+    updated = db.scalar(select(AuditEvent).where(AuditEvent.action == "contact.updated"))
+    assert updated.details == {"before": {"name": "(erased)", "number": "(erased)"},
+                               "after": {"name": "(erased)", "number": "(erased)"}}
+    created = db.scalar(select(AuditEvent).where(AuditEvent.action == "contact.created"))
+    assert created.details == {"name": "Omar Ali", "number": OTHER}
+    line = db.scalar(select(AuditEvent).where(AuditEvent.action == "caller_data.erased"))
+    assert "501234567" not in json.dumps(line.details) and "Sara" not in json.dumps(line.details)
+    assert line.actor_id is not None and line.details["erased"]["calls"] == 4
+    # Searching again finds nothing left to erase.
+    found = _sources(post(owner_api, tenant, "search", number=NUMBER).json())
+    assert all(s["count"] == 0 for s in found.values())
+
+
+def test_contacts_staff_added_are_kept_and_shown(owner_api, db, tenant):
+    db.add(Contact(tenant_id=tenant.id, name="Sara Khan", number=NUMBER, source="admin"))
+    db.add(CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="0501234567", label="050 123 4567"))
+    db.commit()
+    found = _sources(post(owner_api, tenant, "search", number=NUMBER).json())
+    assert found["contacts"]["kept"] == 1 and found["contacts"]["items"][0]["kept"]
+    assert found["block_list"]["count"] == 1 and found["block_list"]["kept"] == 1
+    body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
+    assert body["erased"]["contacts"] == 0 and body["kept"] == {"contacts": 1, "block_list": 1}
+    assert _count(db, Contact) == 1 and _count(db, CallBlockEntry) == 1
+
+
+def test_erase_needs_the_number_typed_again(owner_api, db, tenant, caller):
+    response = post(owner_api, tenant, "erase", number=NUMBER, confirm="0501234568")
+    assert response.status_code == 422
+    assert _count(db, CallLog, CallLog.id.in_(caller["call_ids"])) == 4
+
+
+def test_erase_waits_while_the_caller_is_on_a_call(owner_api, db, tenant, caller):
+    registry.upsert(str(uuid.uuid4()), tenant.id, status="in_progress", caller_id="0501234567")
+    response = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER)
+    assert response.status_code == 409
+    assert _count(db, CallLog, CallLog.id.in_(caller["call_ids"])) == 4
+
+
+# ------------------------------------------------------------------ Don't record or transcribe this number
+
+
+def test_an_opted_out_number_keeps_only_the_time_and_outcome(owner_api, client, db, tenant):
+    response = owner_api.put(url(tenant, "opt-out"), json={"number": "050 123 4567", "opted_out": True}, headers=CSRF)
+    assert response.status_code == 200 and response.json()["opted_out"] is True
+    assert _count(db, CallerOptOut) == 1
+    stored = db.scalar(select(CallerOptOut))
+    assert "501234567" not in stored.number_hash
+
+    call_id = ingest(client, tenant, unanswered_questions=["Do you open on Sunday?"], caller_company="Globex",
+                     disposition="voicemail", voicemail_message="Ring me back.")
+    call = db.get(CallLog, call_id)
+    assert (call.caller_name, call.caller_company, call.ai_summary, call.voicemail_message) == (None,) * 4
+    assert call.disposition == Disposition.voicemail and call.duration_seconds == 75
+    assert _count(db, Transcript, Transcript.call_log_id == call_id) == 0
+    assert _count(db, Contact) == 0  # never saved as a contact
+    assert _count(db, KnowledgeQuestion) == 0
+    # Another number is transcribed as usual.
+    other = ingest(client, tenant, caller_id=OTHER)
+    assert db.get(CallLog, other).ai_summary == "Asked about the boiler."
+
+    response = owner_api.put(url(tenant, "opt-out"), json={"number": NUMBER, "opted_out": False}, headers=CSRF)
+    assert response.json()["opted_out"] is False and _count(db, CallerOptOut) == 0
+    actions = db.scalars(select(AuditEvent.action).where(AuditEvent.action.like("caller_data.opt_out%"))).all()
+    assert actions == ["caller_data.opt_out_added", "caller_data.opt_out_removed"]
+
+
+def test_erase_can_opt_the_number_out_too(owner_api, client, db, tenant, caller):
+    body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER, opt_out=True).json()
+    assert body["opted_out"] is True
+    assert caller_data.is_opted_out(db, tenant.id, NUMBER) and caller_data.is_opted_out(db, tenant.id, MERGED)
+    call_id = ingest(client, tenant, caller_id="0509998888")
+    assert db.get(CallLog, call_id).ai_summary is None
+
+
+# ------------------------------------------------------------------ who may
+
+
+def test_department_limited_people_never_get_it():
+    role = RoleSpec(id=None, key=None, name="Privacy desk", caps=frozenset({Cap.CALLER_DATA, Cap.CALLS_VIEW}))
+    assert Cap.CALLER_DATA in effective_caps(role, Access(True, True, None))
+    assert Cap.CALLER_DATA not in effective_caps(role, Access(True, True, frozenset({"support"})))
+
+
+def test_managers_and_staff_are_refused(app, db, tenant):
+    from backend.models import MemberRole
+
+    for role in (MemberRole.manager, MemberRole.staff):
+        person = make_member(db, tenant, f"{role.value}-x@test.com", role)
+        client = authenticate(TestClient(app), person)
+        assert post(client, tenant, "search", number=NUMBER).status_code == 403
+
+
+def test_a_number_from_another_country_is_found_by_its_international_form(db, tenant):
+    make_call_log(db, tenant, caller_id="+15550001111")
+    make_call_log(db, tenant, caller_id="+15550001112")
+    found = caller_data.find_caller(db, tenant, "+1 555 000 1111")
+    assert [c.caller_id for c in found.calls] == ["+15550001111"]
+    assert caller_data.find_caller(db, tenant, "1234") is None  # an extension, not a caller
