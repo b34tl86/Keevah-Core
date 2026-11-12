@@ -179,6 +179,22 @@ def run_migrations(eng: Engine) -> None:
         # View text, and pages that look built by JavaScript (issue #29): what each page read, encrypted like chunks.
         _ensure_column(conn, "knowledge_pages", "text", "TEXT")
         _ensure_column(conn, "knowledge_pages", "warning", "VARCHAR(500)")
+        # Returning callers (issue #41): the organisation's switches, and where each contact came from. Contacts saved
+        # before then that staff have dialled are marked Dial-out; the rest were added by an admin.
+        _ensure_column(conn, "tenants", "recognise_callers", "BOOLEAN NOT NULL DEFAULT 1")
+        _ensure_column(conn, "tenants", "recognise_days", "INTEGER NOT NULL DEFAULT 30")
+        _ensure_column(conn, "tenants", "save_caller_contacts", "BOOLEAN NOT NULL DEFAULT 1")
+        _ensure_column(conn, "tenants", "country_code", "VARCHAR(3) NOT NULL DEFAULT '971'")
+        contact_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contacts)")).fetchall()}
+        if contact_cols and "source" not in contact_cols:
+            _ensure_column(conn, "contacts", "source", "VARCHAR(10) NOT NULL DEFAULT 'admin'")
+            conn.execute(text("UPDATE contacts SET source = 'dial_out' WHERE times_dialled > 0"))
+            conn.commit()
+        _ensure_column(conn, "contacts", "last_called_at", "DATETIME")
+        _ensure_column(conn, "contacts", "times_called", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "contacts", "suggested_name", "VARCHAR(80)")
+        _ensure_column(conn, "contacts", "dismissed_name", "VARCHAR(80)")
+        _ensure_column(conn, "contacts", "other_numbers", "JSON")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

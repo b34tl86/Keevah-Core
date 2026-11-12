@@ -122,7 +122,8 @@ Navigation since the 2026-10-24 redesign:
   Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
   timing and Waiting audio (what callers hear while they wait, its uploads and a test call).
 - **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
-  Dialling out, and Dial-out contacts (admins and super admins: the numbers staff can dial out to).
+  Dialling out, and Contacts (admins and super admins: callers saved from calls, the numbers staff can dial out to,
+  and returning caller settings).
 - **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
   Usage (admins and super admins).
 - **Access:** Members (Owners, Admins and super admins: invite people, their role and access, switch off,
@@ -280,12 +281,25 @@ Each saved person in Staff has a **Dial-out PIN** line: "PIN set" or "No PIN", a
 
 ### Contacts
 
-Settings → **Contacts** (admins and super admins). The outside numbers staff can ask Keevah to dial by name.
+Settings → **Contacts** (admins and super admins). Callers who gave their name on a call, the outside numbers staff can ask Keevah to dial by name, and contacts an admin added.
 
-- **The list** shows each contact's name, number (as dialled in the UAE: 050 123 4567, 04 234 5678), when it was last dialled and by whom, and how many times. Search finds a contact by name or by number however it's typed.
-- **Filled in by calls:** each number staff dial is saved with the name they gave, or as the number when they gave none. Dialling it again updates its count; it's never added twice.
-- **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. Delete asks first. Up to 1,000 contacts per organisation. A deleted number dialled again is saved again.
-- **The audit log** records `contact.created`, `contact.updated` and `contact.deleted` with the name and number.
+- **The list** shows each contact's name, where it came from (**From a call**, **Dial-out** or **Added by an admin**), its number (as dialled in the UAE: 050 123 4567, 04 234 5678; other countries as +44…), the numbers merged into it, its last call and number of calls, and when it was last dialled, by whom and how many times. Search finds a contact by name or by any of its numbers however it's typed; the filter shows one source at a time.
+- **Their calls:** the number of calls, and **See their calls** in the row's menu, open Call logs filtered to the contact's number.
+- **Filled in by dial-outs:** each number staff dial is saved with the name they gave, or as the number when they gave none, marked Dial-out. Dialling it again updates its count; it's never added twice.
+- **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. A contact saved from a call keeps its own number (from any country) when only its name changes. Delete asks first. Up to 1,000 contacts added by admins or dialled by staff per organisation; contacts from calls don't count towards that (up to 5,000 of them). A deleted number dialled again is saved again.
+- **Merge:** two contacts for the same person become one. The one you opened keeps its name and number; the other's numbers, calls and dial-outs move to it, and the other is deleted. Calls from any of its numbers are recognised as the contact.
+- **The audit log** records `contact.created`, `contact.updated`, `contact.merged` and `contact.deleted` with the name and number, and `contacts.caller_settings_changed` with what changed.
+
+### Returning callers (issue #41)
+
+The **Returning callers** card at the top of Settings → Contacts (admins and super admins).
+
+- **Recognise returning callers** (on by default): at the start of a call, Keevah looks the caller's number up in Contacts first, then in the organisation's calls from the last **30 days** (7 days to a year). A contact is recognised however long ago they last called, and after data retention has deleted their calls.
+- **What Keeva is told:** the caller's name, if known, and whether a message they left is still waiting to be returned (which day, and which department has it). Never what was said, never a transcript. Calls from a recognised staff extension aren't treated as returning callers.
+- **What Keeva does with it:** caller ID can be faked, so she treats it as unconfirmed. She may check once ("Is that Sara?" or "Welcome back, is that Sara?"), mentions the open message only if the caller asks about it or it's clearly why they're calling ("it's still with Sales"), never says what the message said, and never shares call details or anything private because of the caller ID.
+- **Save callers as contacts** (on by default): after a call where the caller gave their name, the name and number are saved as a contact marked From a call. A number that's already a contact keeps its name: the new name shows under it as a suggestion (**Use it** or **Keep**), and a name you kept isn't suggested again. Staff extensions and blocked numbers are never saved; test calls aren't either.
+- **Country code for local numbers** (971, the UAE, by default): numbers are matched in international form, so 050 123 4567, 0501234567 and +971 50 123 4567 are the same caller.
+- **Data retention:** with a retention period set, contacts from calls whose caller hasn't called within the period are deleted with the old calls (audited as `contacts.purged`). Dial-out and admin contacts stay.
 
 ## 4. Permission matrix (enforced by the API)
 
