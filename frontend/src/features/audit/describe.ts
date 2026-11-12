@@ -149,6 +149,13 @@ const FIELD_LABELS: Record<string, string> = {
   dial_out_enabled: "Staff dial-out",
   allow_live_transfer: "Send live calls to the fallback",
   outside_line_prefix: "Outside line prefix",
+  frustration_detection: "Notice frustrated callers",
+  frustration_action: "When a caller is frustrated",
+};
+// Notice frustrated callers: what the receptionist does then.
+const FRUSTRATION_ACTIONS: Record<string, string> = {
+  offer: "offer to put them through",
+  transfer: "put them through automatically",
 };
 const fieldLabel = (field: string) => FIELD_LABELS[field] ?? humanize(field);
 
@@ -197,6 +204,8 @@ function showField(field: string, value: unknown): string {
   if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";
   if (field === "staff_extension_length" && value === null) return "none";
   if (field === "outside_line_prefix" && value === "") return "none";
+  if (field === "frustration_detection" && typeof value === "boolean") return value ? "on" : "off";
+  if (field === "frustration_action" && typeof value === "string") return FRUSTRATION_ACTIONS[value] ?? value;
   return show(value);
 }
 

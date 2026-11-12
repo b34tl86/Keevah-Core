@@ -50,6 +50,9 @@ class TelephonyConfig(BaseModel):
     dial_out_enabled: bool = False
     outside_line_prefix: str = ""
     contacts: list[ContactEntry] = []
+    # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
+    frustration_detection: bool = True
+    frustration_action: Literal["offer", "transfer"] = "offer"
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15
@@ -88,6 +91,9 @@ class LiveCallUpdate(BaseModel):
     department: Annotated[str, StringConstraints(max_length=50)] | None = None
     status: LiveStatus | None = None
     started_at: JsonDatetime | None = None
+    # A frustrated or stuck caller (issue #42): the live card shows Needs attention, and why.
+    needs_attention: bool | None = None
+    attention_reason: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class TestCallClaim(BaseModel):

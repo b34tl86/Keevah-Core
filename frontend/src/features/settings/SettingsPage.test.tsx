@@ -335,6 +335,8 @@ describe("SettingsPage: saving", () => {
       receptionist_name: "",
       ai_notice_enabled: true,
       noise_reduction: true,
+      frustration_detection: true,
+      frustration_action: "offer",
       time_zone: "UTC",
       opening_hours: null,
       retention_days: null,
@@ -538,6 +540,27 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ noise_reduction: false });
+  });
+
+  it("notices frustrated callers by default, and saves putting them through automatically (issue #42)", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    expect(await screen.findByRole("checkbox", { name: "Notice frustrated callers" })).toBeChecked();
+    const action = screen.getByLabelText("What the receptionist does then");
+    expect(action).toHaveValue("offer");
+    await user.selectOptions(action, "transfer");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ frustration_detection: true, frustration_action: "transfer" });
+  });
+
+  it("hides what the receptionist does once noticing frustrated callers is off", async () => {
+    mockTenantApi();
+    const { user } = renderSettings();
+    await user.click(await screen.findByRole("checkbox", { name: "Notice frustrated callers" }));
+    expect(screen.queryByLabelText("What the receptionist does then")).not.toBeInTheDocument();
   });
 
   it("sends a typed password, then clears the field after saving", async () => {

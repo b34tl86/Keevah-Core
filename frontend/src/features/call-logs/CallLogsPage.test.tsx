@@ -153,6 +153,23 @@ describe("CallLogsPage", () => {
     expect(chips).toHaveTextContent("Asked for instructions: Yes");
   });
 
+  it("marks and filters calls that needed attention (issue #42)", async () => {
+    const requests = mockCallLogList([
+      makeCallLog(),
+      makeCallLog({ id: 102, caller_name: "Upset caller", needs_attention: true }),
+    ]);
+    const { user } = renderCallLogs();
+    const table = await screen.findByRole("table", { name: "2 calls" });
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first!).queryByText("Needs attention")).not.toBeInTheDocument();
+    expect(within(second!).getByText("Needs attention")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "More filters" }));
+    await user.click(screen.getByRole("checkbox", { name: "Only calls that needed attention" }));
+    await waitFor(() => expect(requests.at(-1)!.get("needs_attention")).toBe("true"));
+    expect(screen.getByRole("list", { name: "Active filters" })).toHaveTextContent("Needs attention: Yes");
+  });
+
   it("writes the search to the URL once typing pauses", async () => {
     const requests = mockCallLogList();
     const { user, router } = renderCallLogs();

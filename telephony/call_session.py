@@ -27,7 +27,9 @@ from telephony.audio import (
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
 from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, ConsultResult
+from telephony import frustration
 from telephony.guard import extraction_attempt
+from telephony.hours import office_status
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
 from telephony.staff_calls import Match, find_contact, match_call
@@ -45,7 +47,11 @@ CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model"
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 # The tools that move or end the call: refused while someone on the dashboard is putting the call through.
-TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dial_out", "end_call"})
+TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dial_out", "end_call",
+                             "flag_needs_attention"})
+# A caller who needs attention (issue #42) and can't be put through to anyone right now.
+URGENT_MESSAGE = ("Nobody can be put through right now. Apologise briefly and offer to take an urgent message: start it "
+                  "with \"Urgent:\", read it back with a callback number, then call leave_voicemail_note.")
 # The model sometimes asks "anything else?" and calls end_call in the same breath. That hang-up is refused
 # until the caller answers; after this many refusals it is obeyed, so the model can't get stuck retrying.
 MAX_REFUSED_HANG_UPS = 3
@@ -249,6 +255,11 @@ class CallSession:
         # Caller turns that tried to get the instructions out of the receptionist (telephony/guard.py).
         self.security_flags: list[dict] = []
         self._flagged_turns: set[int] = set()
+        # A frustrated or stuck caller (issue #42): why the call needs attention, once noticed; for the live card and
+        # the call log.
+        self.attention_reason: str | None = None
+        self._attention_put_through = False  # Keeva already tried to put them through because of it
+        self._failed_lookups = 0  # knowledge searches that found nothing: each a time Keeva couldn't help
 
         self._end_reason: str | None = None
         self._notice = bytearray(notice or b"")  # played before _outbuf; never cleared
@@ -375,6 +386,8 @@ class CallSession:
         silence = asyncio.create_task(self._watch_silence(), name="silence")
         # Never ends the call, so it is not waited on below; teardown cancels it with the rest.
         self._tasks.append(asyncio.create_task(self._watch_extraction(), name="extraction"))
+        if self._noticing_frustration():  # likewise never ends the call
+            self._tasks.append(asyncio.create_task(self._watch_frustration(), name="frustration"))
         self._tasks += [inbound, model_audio, tools, silence]
         done, _ = await asyncio.wait([inbound, model_audio, tools, silence], timeout=self.timing.max_call,
                                      return_when=asyncio.FIRST_COMPLETED)
@@ -639,6 +652,7 @@ class CallSession:
             "end_call": self._on_end_call,
             "search_knowledge": self._on_search_knowledge,
             "dial_out": self._on_dial_out,
+            "flag_needs_attention": self._on_needs_attention,
         }
         while True:
             call = await self.bridge.get_tool_call()
@@ -688,6 +702,7 @@ class CallSession:
         else:
             # None means the lookup failed: an outage is not a gap in the knowledge base, so it is not recorded.
             key = _question_key(question)
+            self._failed_lookups += 1
             if passages is not None and key and len(self.unanswered) < 20 \
                     and key not in {_question_key(q) for q in self.unanswered}:
                 self.unanswered.append(question)
@@ -1006,11 +1021,13 @@ class CallSession:
         task.add_done_callback(self._side_tasks.discard)
         return task
 
-    async def put_through_on_request(self, extension: str, *, by: str, reason: str) -> str:
+    async def put_through_on_request(self, extension: str, *, by: str, reason: str,
+                                     call: ToolCall | None = None) -> str:
         """Someone on the dashboard sends this call to `extension`: the fallback (issue #16), or their own phone (#17).
         Keeva says she's putting the caller through, the caller hears the hold tone while the extension rings, and
         only once someone answers is the caller bridged to them. Nobody answers: Keeva comes back and offers to take a
-        message. `by` is who pressed the button; `reason` is "fallback" or "taken".
+        message. `by` is who pressed the button; `reason` is "fallback" or "taken". `call`: Keeva's own tool call that
+        asked for it (a caller who needs attention, issue #42); she hears what to say in its result instead of a notice.
 
         Returns "put_through", "no_answer", "busy" (Keeva is already transferring, or the call is ending) or
         "unavailable" (this line can't do it)."""
@@ -1025,9 +1042,14 @@ class CallSession:
         consult = None
         try:
             await self._live(status="transferring")
-            await self._tell_ai("[System notice: a colleague is taking over this call now. Tell the caller in one "
-                                "short sentence that you're putting them through, then stop speaking. Don't call any "
-                                "tools.]")
+            if call is not None:
+                await self.bridge.send_tool_result(call, {"transferring": True, "instructions": (
+                    "Tell the caller in one short sentence that you're putting them through to a colleague now, then "
+                    "stop speaking. Don't promise that anyone will answer.")})
+            else:
+                await self._tell_ai("[System notice: a colleague is taking over this call now. Tell the caller in one "
+                                    "short sentence that you're putting them through, then stop speaking. Don't call "
+                                    "any tools.]")
             await self._drain(wait_for_speech=True)
             # The warm-transfer path without the question: the colleague's leg reaches /consult, which settles it as
             # accepted, and /consult-result runs on_bridge and marks the caller before Bridge() takes them.
@@ -1065,8 +1087,9 @@ class CallSession:
             self._record_attempt(None, "takeover", "no_answer", False, by=by, reason=reason)
             await self._live(status="in_progress")
             notified = time.monotonic()
+            message = "an urgent message" if call is not None else "a message"
             await self._tell_ai("[System notice: nobody answered, so the caller is still with you. Apologise briefly "
-                                "and offer to take a message.]")
+                                f"and offer to take {message}.]")
             await self._until_the_ai_speaks(notified)  # the hold tone carries on until Keeva is back
             return "no_answer"
         finally:
@@ -1096,6 +1119,88 @@ class CallSession:
             if contact:
                 attempt["contact"] = contact
         self.transfer_attempts.append(attempt)
+
+    # ------------------------------------------------------------ a frustrated or stuck caller (issue #42)
+
+    def _noticing_frustration(self) -> bool:
+        """Notice frustrated callers is on for the organisation (an older backend sends nothing: off)."""
+        return bool(self.ctx.config.get("frustration_detection"))
+
+    async def _flag_attention(self, reason: str) -> None:
+        """The call needs attention: the live card says so at once, and the call log keeps the reason. The first
+        reason noticed stays."""
+        if self.attention_reason:
+            return
+        self.attention_reason = reason
+        log.info("Call %s needs attention", self.ctx.call_uuid)  # not the reason: it may echo the caller
+        await self._live(needs_attention=True, attention_reason=reason)
+
+    async def _watch_frustration(self) -> None:
+        """Keevah's own look at the transcript, besides Keeva's: a caller asking for a human, the same request said
+        twice, or Keeva unable to help twice (telephony/frustration.py). The first sign flags the call and asks Keeva
+        to act on it; then this stops. Colleagues calling from their extension ask for people all the time, so their
+        calls aren't watched."""
+        if self.ctx.recognition().people:
+            return
+        while not self.attention_reason:
+            await asyncio.sleep(self.timing.silence_poll)
+            reason = frustration.signal(getattr(self.bridge, "transcripts", None) or [], self._failed_lookups)
+            if reason is None or self.attention_reason:
+                continue
+            await self._flag_attention(reason)
+            if not (self._transferring or self._taking_over or self._asking or self._end_reason
+                    or self.transferred_to):
+                await self._tell_ai(f"[System notice: the caller may be frustrated or stuck ({reason.lower()}). Call "
+                                    "flag_needs_attention now with a short reason, and do what it tells you.]")
+
+    def _can_put_through(self) -> bool:
+        """Someone could take the call now: the office is open, the line can transfer, and there is somewhere to ring."""
+        config = self.ctx.config
+        somewhere = config.get("department_extensions") or (config.get("ai_fallback_extension") or "").strip()
+        return bool(somewhere and self.ctx.trunk and self.consults is not None
+                    and office_status(config.get("opening_hours"), config.get("time_zone")).open)
+
+    async def _on_needs_attention(self, call: ToolCall) -> bool:
+        """Keeva noticed a frustrated or stuck caller. The call is flagged; then, as the organisation chose, she offers
+        a person (and calls again with put_through once the caller says yes), or puts them through straight away."""
+        await self._flag_attention(_clean(call.args.get("reason"), 200) or "Seemed frustrated")
+        automatic = self.ctx.config.get("frustration_action") == "transfer" and not self._attention_put_through
+        if call.args.get("put_through") in (True, "true") or automatic:
+            self._attention_put_through = True
+            return await self._put_through_for_attention(call)
+        if self._can_put_through():
+            guidance = ("The call is flagged for the team. Apologise briefly and sincerely, then offer to put the "
+                        "caller through to a person now, or to take an urgent message. If they say yes to a person, "
+                        "call flag_needs_attention again with put_through set to true, and the department that fits "
+                        "if you know it. If they'd rather leave a message, start it with \"Urgent:\" and call "
+                        "leave_voicemail_note.")
+        else:
+            guidance = f"The call is flagged for the team. {URGENT_MESSAGE}"
+        await self.bridge.send_tool_result(call, {"flagged": True, "guidance": guidance})
+        return False
+
+    async def _put_through_for_attention(self, call: ToolCall) -> bool:
+        """The department that fits, when Keeva named one and it hasn't been tried; otherwise the fallback extension,
+        rung once, the way a colleague sends a call there from the dashboard. Nobody can take it: an urgent message."""
+        if not self._can_put_through():
+            await self.bridge.send_tool_result(call, {"transferring": False, "instructions": URGENT_MESSAGE})
+            return False
+        config = self.ctx.config
+        departments: dict[str, str] = config.get("department_extensions") or {}
+        department = _clean(call.args.get("department"), 50)
+        if department in departments and not self._tried(department=department):
+            reason = f"Needs attention: {self.attention_reason}"[:200]
+            return await self._on_transfer(ToolCall(call.id, call.name, {"department": department,
+                                                                         "urgency": "urgent", "reason": reason}))
+        fallback = (config.get("ai_fallback_extension") or "").strip()
+        rang = any(a["style"] == "takeover" and a.get("reason") == "fallback" for a in self.transfer_attempts)
+        if fallback and not rang:
+            by = _clean(config.get("receptionist_name"), 40) or "Keeva"
+            if await self.put_through_on_request(fallback, by=by, reason="fallback", call=call) in ("put_through",
+                                                                                                    "no_answer"):
+                return False  # put through (the caller is with a colleague now), or Keeva offers a message
+        await self.bridge.send_tool_result(call, {"transferring": False, "instructions": URGENT_MESSAGE})
+        return False
 
     # ------------------------------------------------------------ staff dialling out
 
@@ -1319,6 +1424,9 @@ class CallSession:
             payload["unanswered_questions"] = self.unanswered[:20]
         if self.security_flags:  # likewise
             payload["security_flags"] = self.security_flags[:10]
+        if self.attention_reason:  # likewise: a caller who needed attention (issue #42)
+            payload["needs_attention"] = True
+            payload["attention_reason"] = self.attention_reason[:200]
         try:
             if not await self.backend.ingest(self.ctx.tenant_id, payload):
                 self._dead_letter(payload)

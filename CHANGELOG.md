@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Notice frustrated callers** (#42), in Settings → Voice and greeting, on by default. When a caller asks for a person, repeats themselves, says they're unhappy, sounds upset, or Keeva can't help them twice, she flags the call and offers a person.
+  - **What the receptionist does then:** **Offer to put them through** (the default), or **Put them through automatically**: to the right department if she knows it, otherwise the fallback extension. If nobody answers, or the office is closed, she takes an urgent message.
+  - Keeva notices the signs herself. Keevah also checks the transcript for a caller asking for a real person, the same request said twice, and Keeva saying twice that she doesn't have the information. A raised voice isn't measured; Keeva hears the caller's tone.
+  - **Live calls** on the dashboard shows **Needs attention** with the reason (a red badge with an icon and the words), so a receptionist can take the call. Screen readers hear how many calls need attention.
+  - **Call logs**: a **Needs attention** badge, the reason on the call's page, a filter "Only calls that needed attention", and a `needs_attention` column in the CSV export.
+
 ## [1.15.0] - 2026-11-12
 
 Back up before every update, roll back from the dashboard, and keep secrets out of the logs.
