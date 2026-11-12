@@ -29,7 +29,7 @@ from backend.config import PROJECT_DIR, settings
 from backend.database import utcnow
 from backend.models import Tenant
 from backend.services import transfer_audio
-from backend.services.crypto import decrypt_value
+from backend.services.crypto import decrypt_secret
 
 log = logging.getLogger(__name__)
 EXAMPLES = PROJECT_DIR / "asterisk"
@@ -155,7 +155,7 @@ def _render(db: Session) -> tuple[str, str, list[Tenant]]:
             log.warning("Organisation %s left out of Asterisk's configuration: another has its PBX address", tenant.id)
             continue
         try:
-            password = decrypt_value(tenant.sip_password_enc)
+            password = decrypt_secret(tenant.sip_password_enc)
             trunk, route = render_trunk(tenant, password), render_route(tenant)
         except (InvalidToken, ValueError) as exc:
             log.warning("Organisation %s left out of Asterisk's configuration: %s", tenant.id, exc)

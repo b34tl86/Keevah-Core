@@ -219,7 +219,7 @@ the user's own: `%LOCALAPPDATA%\Keevah` on Windows, `~/Library/Application Suppo
 `$XDG_DATA_HOME/keevah` or `~/.local/share/keevah` on Linux. `keevah --help` lists the options (`--port`,
 `--data-dir`, `--no-browser`, `--telephony`), and `keevah setup` changes the Gemini key. The packages aren't signed
 yet, so Windows and macOS warn before the first start. Each one includes `THIRD-PARTY-NOTICES.txt`, the licences of
-the open-source software inside it.
+the open-source software inside it. They hold no source maps or debug symbols: the release stops if one does.
 
 How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
@@ -385,6 +385,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `WAITING_AUDIO_DIR` | Where each organisation's waiting audio uploads are kept, converted for phone lines (default `data/waiting-audio`). A relative path is from the Keevah folder. The backend writes it, the telephony service plays it. Backed up. |
 | `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
 | `LOG_DIR` | The telephony service's log (`telephony.log`) and the call records it couldn't deliver to the backend (`failed_ingest/`; see `scripts/replay_failed_ingest.py`). Default `logs`; a relative path is from the Keevah folder. The packaged app sets it inside its data folder. |
+| `LOG_LEVEL` | How much the backend and the telephony service log: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. Empty (the default): `INFO`. Use `DEBUG` only while looking into a problem. Keys and passwords are left out whatever the level (see *Logs*). |
 | `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. A relative path is from the Keevah folder. Empty (the default) means no backups. |
 | `BACKUP_AGE_RECIPIENT` | The age **public** key (`age1…`) backups are encrypted to. Make the key pair off the server with `age-keygen`; the private key never goes in `.env`. Backups need this and `BACKUP_DIR`. |
 | `BACKUP_KEEP` | How many archives to keep in `BACKUP_DIR`: a count, not days (default 14). After each successful backup, older `keevah-backup-*.tar.gz.age` files beyond that count are deleted, nothing else; a failed run deletes nothing. |
@@ -626,6 +627,24 @@ WantedBy=multi-user.target
 | AI notice recordings | `AI_NOTICE_DIR` (default `data/ai-notice`). Remade automatically; not backed up. |
 | Waiting audio uploads | `WAITING_AUDIO_DIR` (default `data/waiting-audio`), one folder per organisation. Backed up. MP3, M4A and OGG uploads need `ffmpeg` on the server (`sudo apt install ffmpeg`; the installer adds it); WAV works without. |
 | Someone lost their authenticator app and recovery codes | An Owner or Admin resets it from Settings → Members → edit → Reset two-step sign-in (a super admin, for someone who also belongs to another organisation). If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
+
+### Logs
+
+The backend and the telephony service take secrets out of every log line before it is written, including error
+tracebacks and the web server's request lines. These become `[REDACTED]`:
+
+- API keys and tokens: Google/Gemini (`AIza…`), OpenAI and Anthropic (`sk-…`), GitHub (`ghp_…`, `github_pat_…`),
+  AWS access keys, age secret keys (`AGE-SECRET-KEY-…`), private keys, JWTs and `Bearer …`;
+- `password=`, `secret=`, `token=`, `api_key=` and similar, in links, forms and JSON, and the password in
+  `user:password@` links;
+- the exact values of the secret settings (`JWT_SECRET_KEY`, `DB_ENCRYPT_KEY`, `INTERNAL_API_SECRET`,
+  `ASTERISK_AMI_SECRET`, `SMTP_PASSWORD`, `GEMINI_API_KEY`, …), and of keys and passwords saved in the dashboard once
+  Keevah has used them. Values shorter than 8 characters are only caught by the patterns above.
+
+The AI's instructions, the knowledge base and call transcripts are never logged: only call ids, counts and sizes.
+
+The level is `INFO` unless `LOG_LEVEL` says otherwise. Libraries that would print whole requests (httpx, websockets,
+google-genai) stay at `WARNING` even with `LOG_LEVEL=DEBUG`.
 
 ### Updating
 

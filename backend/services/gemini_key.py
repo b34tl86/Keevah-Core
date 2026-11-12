@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.models import SystemSetting, User
-from backend.services.crypto import decrypt_value, encrypt_value
+from backend.services.crypto import decrypt_secret, encrypt_value
 
 log = logging.getLogger(__name__)
 KEY = "gemini_api_key"
@@ -48,7 +48,7 @@ def _stored(db: Session) -> str:
     if row is None or not row.value.get("key_enc"):
         return ""
     try:
-        return decrypt_value(row.value["key_enc"])
+        return decrypt_secret(row.value["key_enc"])
     except InvalidToken:
         log.warning("The stored Gemini API key can't be decrypted (DB_ENCRYPT_KEY changed?); using .env's")
         return ""

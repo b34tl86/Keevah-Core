@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.models import SystemSetting, User
 from backend.schemas.common import STRICT_INPUT, Hostname, LowerEmail, Port
-from backend.services.crypto import decrypt_value, encrypt_value
+from backend.services.crypto import decrypt_secret, decrypt_value, encrypt_value
 
 log = logging.getLogger(__name__)
 KEY = "backup_settings"
@@ -310,7 +310,7 @@ def _secret(location: dict, name: str) -> str:
     if not enc:
         return ""
     try:
-        return decrypt_value(enc)
+        return decrypt_secret(enc)
     except InvalidToken:
         from backend.services.backup.targets import LocationUnreachable
 
