@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { FolderPlusIcon, HardDriveIcon, PlugZapIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { StateWord } from "@/components/common/badges";
@@ -186,12 +187,25 @@ function toUpdate(d: Draft): BackupSettingsUpdate {
 
 export function BackupsPage() {
   const settings = useQuery(backupSettingsQuery());
+  // Opened from the update dialog's "Set up backups": the way back to the update once they're set up.
+  const [params] = useSearchParams();
+  const fromUpdate = params.get("then") === "update";
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader
         title="Backups"
         description="Where Keevah keeps its encrypted backups, when it makes them, how many it keeps and who hears how they went. System health shows the last backup."
       />
+      {fromUpdate && (
+        <p role="status" className="rounded-lg border bg-muted/40 px-4 py-3 text-sm">
+          {settings.data?.configured
+            ? "Backups are set up. "
+            : "Set up where backups go and the key they're encrypted to, then save. "}
+          <Link to="/system#updates" className="font-medium underline underline-offset-4">
+            Back to the update
+          </Link>
+        </p>
+      )}
       {settings.isError ? (
         <ErrorState error={settings.error} title="Couldn't load the backup settings" onRetry={() => void settings.refetch()} />
       ) : settings.isPending ? (

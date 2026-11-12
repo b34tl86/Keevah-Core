@@ -195,6 +195,12 @@ ROWS: list[Row] = [
     Row("POST", "/api/system/updates/check", outsider(SUPER, DENY)),  # past the guard: 409, no updater in tests
     Row("POST", "/api/system/updates", outsider(SUPER, DENY), body={"current_password": "x"}),  # past the guard: 409
     Row("DELETE", "/api/system/updates/scheduled", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/updates/backup-plan", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/updates/continue", outsider(SUPER, DENY)),  # past the guard: 409, nothing waiting
+    Row("DELETE", "/api/system/updates/preparing", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/updates/versions", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/updates/rollback", outsider(SUPER, DENY)),  # past the guard: 422, no body
+    Row("PUT", "/api/system/updates/auto-rollback", outsider(SUPER, DENY)),  # past the guard: 422, no body
     Row("PUT", "/api/system/updates/github-token", outsider(SUPER, DENY), body={"token": "x"}),  # past the guard: 422
     Row("DELETE", "/api/system/updates/github-token", outsider(SUPER, DENY)),
     # --- contacts and dial-out PINs
