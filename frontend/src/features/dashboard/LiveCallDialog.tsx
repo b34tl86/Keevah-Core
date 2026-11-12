@@ -1,6 +1,6 @@
 import { ArrowRightIcon, ClockIcon } from "lucide-react";
 import { Link } from "react-router";
-import { ToneBadge } from "@/components/common/badges";
+import { NeedsAttentionBadge, ToneBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
@@ -38,6 +38,16 @@ export function LiveCallDialog({
         {call && <LiveCallDetails call={call} isSummarizing={isSummarizing} matchingLogId={matchingLogId} />}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** "Needs attention · Asked for a person": the caller is frustrated or stuck, so a receptionist may take the call. */
+export function AttentionLine({ reason }: { reason?: string | null }) {
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <NeedsAttentionBadge />
+      {reason && <span className="text-xs font-medium [overflow-wrap:anywhere] text-tone-danger-fg">{reason}</span>}
+    </p>
   );
 }
 
@@ -101,6 +111,14 @@ function LiveCallDetails({
           {elapsed}
         </span>
       </div>
+      {call.needs_attention && !isSummarizing && (
+        <div className="space-y-1 rounded-lg border border-tone-danger-fg/40 bg-tone-danger-bg/40 px-3 py-2">
+          <AttentionLine reason={call.attention_reason} />
+          <p className="text-xs text-muted-foreground">
+            The caller seems frustrated or stuck. Take the call, or send it to the fallback, if you can.
+          </p>
+        </div>
+      )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">

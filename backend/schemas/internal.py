@@ -28,6 +28,17 @@ class ContactEntry(BaseModel):
     number: str  # E.164
 
 
+class OpenMessage(BaseModel):
+    when: str  # "today", "yesterday", "on Monday", "on 3 November"
+    department: str | None = None
+
+
+class ReturningCaller(BaseModel):
+    """What the receptionist may know about a caller from their caller ID alone: never what they said."""
+    name: str | None = None
+    open_message: OpenMessage | None = None
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -50,6 +61,9 @@ class TelephonyConfig(BaseModel):
     dial_out_enabled: bool = False
     outside_line_prefix: str = ""
     contacts: list[ContactEntry] = []
+    # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
+    frustration_detection: bool = True
+    frustration_action: Literal["offer", "transfer"] = "offer"
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15
@@ -69,6 +83,9 @@ class TelephonyConfig(BaseModel):
     ai_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     # What callers hear while they wait, resolved for calls (backend/services/waiting_audio.py telephony_config).
     waiting_audio: dict | None = None
+    # A returning caller (issue #41), for a config asked for with the call's caller ID: their name and any message
+    # still waiting. None: not recognised, or the organisation has it turned off.
+    returning_caller: ReturningCaller | None = None
 
 
 class LiveCallUpdate(BaseModel):
@@ -88,6 +105,9 @@ class LiveCallUpdate(BaseModel):
     department: Annotated[str, StringConstraints(max_length=50)] | None = None
     status: LiveStatus | None = None
     started_at: JsonDatetime | None = None
+    # A frustrated or stuck caller (issue #42): the live card shows Needs attention, and why.
+    needs_attention: bool | None = None
+    attention_reason: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class TestCallClaim(BaseModel):

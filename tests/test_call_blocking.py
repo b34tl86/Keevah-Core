@@ -324,3 +324,69 @@ def test_one_organisation_cant_remove_anothers_entry(admin_client, db, tenant):
     resp = admin_client.delete(f"/api/tenants/{tenant.id}/call-blocking/entries/{entry.id}", headers=CSRF)
     assert resp.status_code == 404
     assert db.get(CallBlockEntry, entry.id) is not None
+
+
+# ------------------------------------------------------------------ with returning callers (#41) and webhooks (#40)
+
+
+def _named_call(client, tenant, n, caller="0501234567", name="Sara Khan", seconds=60):
+    resp = client.post("/internal/calls/ingest", params={"tenant_id": tenant.id}, headers=SECRET, json={
+        "call_uuid": f"00000000-0000-4000-9000-{n:012d}", "caller_id": caller, "caller_name": name,
+        "disposition": "completed", "duration_seconds": seconds, "started_at": f"2026-10-23T1{n}:00:00",
+        "transcripts": [{"speaker": "caller", "text": "Hi, it's Sara.", "timestamp_ms": 100}]})
+    assert resp.status_code == 201, resp.text
+
+
+def test_returning_callers_ask_the_real_blocklist(db, tenant):
+    from backend.services import returning_callers
+
+    assert not returning_callers.is_blocked(db, tenant.id, "+971501234567")
+    block(db, tenant, "050 123 4567")
+    assert returning_callers.is_blocked(db, tenant.id, "+971501234567")
+
+
+def test_a_blocked_number_is_never_saved_or_counted_as_a_contact(client, db, tenant):
+    block(db, tenant, "+971 50 123 4567")
+    _named_call(client, tenant, 1)  # a call ingested anyway (from before the block, say)
+    assert db.query(Contact).count() == 0
+
+
+def test_an_auto_blocked_caller_isnt_saved_as_a_contact(client, db, tenant):
+    tenant.call_blocking = {"action": "hang_up", "auto_block": True}
+    db.commit()
+    for n in range(3):
+        _named_call(client, tenant, n, seconds=5)
+    # The third short call auto-blocks the number before the contact is updated, so it isn't counted again.
+    contact = db.query(Contact).one()
+    assert contact.source == "call" and contact.times_called == 2
+    assert is_blocked(db, tenant.id, "+971501234567")
+
+
+def test_a_contact_saved_from_a_call_can_still_be_blocked(client, db, tenant, admin_client):
+    _named_call(client, tenant, 1)
+    contact = db.query(Contact).one()
+    assert contact.source == "call"
+    url = f"/api/tenants/{tenant.id}/call-blocking/entries"
+    assert admin_client.post(url, headers=CSRF, json={"number": "050 123 4567"}).status_code == 201
+    assert is_blocked(db, tenant.id, "+971501234567")
+    db.add(Contact(tenant_id=tenant.id, name="Ahmed", number="+971502223333", source="dial_out"))
+    db.commit()
+    assert admin_client.post(url, headers=CSRF, json={"number": "050 222 3333"}).status_code == 409
+
+
+def test_a_blocked_call_sends_no_webhooks(client, db, tenant):
+    from backend.models import Webhook, WebhookDelivery
+    from backend.services import webhooks
+
+    db.add(Webhook(tenant_id=tenant.id, url="https://crm.example.com/hooks", events=list(webhooks.EVENTS),
+                   secret="whsec_test-secret-value"))
+    db.commit()
+    block(db, tenant)
+    assert screen(client, tenant).json()["blocked"] is True
+    # Even if a live update came for it, a blocked call never sends call.started.
+    client.post("/internal/calls/live", headers=SECRET, json={
+        "call_uuid": UUID, "tenant_id": tenant.id, "caller_id": SPAMMER, "status": "in_progress"})
+    call = db.scalar(select(CallLog).where(CallLog.call_uuid == UUID))
+    webhooks.notify_call_stored(db, call)
+    db.commit()
+    assert db.query(WebhookDelivery).count() == 0

@@ -2,6 +2,7 @@ import { waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { ComponentType } from "react";
 import { AccountPage } from "@/features/account/AccountPage";
+import { ContactsPage } from "@/features/contacts/ContactsPage";
 import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
 import { BackupsPage } from "@/features/platform/BackupsPage";
@@ -40,6 +41,10 @@ function mockApi() {
       }),
     ),
     http.get("/api/tenants/:id/test-calls", () => HttpResponse.json([])),
+    http.get("/api/tenants/:id/contacts", () => HttpResponse.json([])),
+    http.get("/api/tenants/:id/caller-settings", () =>
+      HttpResponse.json({ recognise_callers: true, recognise_days: 30, save_caller_contacts: true, country_code: "971" }),
+    ),
     http.get("/api/tenants/:id/waiting-audio", () =>
       HttpResponse.json({ files: [], tracks: [], formats: ["wav"], max_bytes: 20971520, max_seconds: 600, message_max_seconds: 60, unrecorded: [] }),
     ),
@@ -113,6 +118,7 @@ const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
     (p): [string, ComponentType, string] => [p.path, () => <SettingsPage page={p} />, `${p.path}?tenant_id=7`],
   ),
   ["/settings/knowledge", KnowledgePage, "/settings/knowledge?tenant_id=7"],
+  ["/settings/contacts", ContactsPage, "/settings/contacts?tenant_id=7"],
   ["/settings/email", EmailServerPage, "/settings/email"],
   ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
   ["/settings/platform-usage", PlatformUsagePage, "/settings/platform-usage"],
@@ -146,6 +152,7 @@ describe("the list of settings", () => {
       "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
       "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
       "/settings/blocked-numbers", "/settings/platform-blocked-numbers",
+      "/settings/webhooks", "/settings/api-tokens", "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
     }
@@ -189,10 +196,13 @@ describe("the words people use", () => {
     ["outside numbers", "admin", "Staff can dial outside numbers through Keevah"],
     ["dial out", "admin", "Dial-out PIN"],
     ["PIN", "admin", "Dial-out PIN"],
-    ["contacts", "admin", "Dial-out contacts"],
     ["spam", "admin", "Blocked numbers"],
     ["unblock", "admin", "Blocked numbers"],
+    ["contacts", "admin", "Contacts"],
+    ["welcome back", "admin", "Returning callers"],
     ["outside line prefix", "admin", "Outside line prefix"],
+    ["zapier", "admin", "Webhooks"],
+    ["api token", "admin", "API tokens"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);
   });

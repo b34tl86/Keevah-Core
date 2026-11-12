@@ -7,7 +7,7 @@ import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
 import { boardQuery, type BoardRow } from "@/features/board/api";
 import { OrgPlate } from "@/features/board/parts";
-import { DispositionBadge, FlaggedBadge, SpamBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, TestBadge } from "@/components/common/badges";
 import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -350,6 +350,7 @@ function CallLogRow({
           {log.spam_reason && <SpamBadge />}
           {/* Likely spam: block it from the row, above the row's stretched link. */}
           {log.spam_reason && <BlockCallerButton call={log} compact />}
+          {log.needs_attention && <NeedsAttentionBadge />}
         </span>
         {/* How the last try at putting the caller through went; the call's sheet has every try. */}
         {transfer && (

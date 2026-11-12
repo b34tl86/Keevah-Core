@@ -658,6 +658,16 @@ def world(db, harbourline, bluebay) -> World:
     desk = Role(tenant_id=a.id, name="Front desk", description="", caps=["calls.view"], is_builtin=False)
     db.add(desk)
     db.commit()
+    from backend.models import ApiToken, Webhook, WebhookDelivery
+
+    hook = Webhook(tenant_id=a.id, url="https://crm.harbourline.test/hooks", events=["call.ended"], secret="whsec_x")
+    db.add(hook)
+    db.commit()
+    delivery = WebhookDelivery(tenant_id=a.id, webhook_id=hook.id, event="call.ended", event_id="evt_1",
+                               payload={"event": "call.ended"}, status="delivered", attempts=1)
+    api_token = ApiToken(tenant_id=a.id, name="CRM", lookup="0123456789ab", token_hash="0" * 64, scopes=["calls:read"])
+    db.add_all([delivery, api_token])
+    db.commit()
     ids = {
         "tenant_id": a.id, "call_id": billing.id, "support_call_id": support.id, "voicemail_id": voicemail.id,
         "source_id": link.id, "note_id": note.id, "page_id": page.id, "question_id": question.id, "test_id": test.id,
@@ -666,5 +676,6 @@ def world(db, harbourline, bluebay) -> World:
         "role_id": desk.id,  # Harbourline's own role, which nobody has
         "file_id": jingle.id, "track": "calm-piano", "waiting_test_id": waiting_test.id,
         "entry_id": blocked.id, "platform_entry_id": platform_blocked.id,
+        "webhook_id": hook.id, "delivery_id": delivery.id, "token_id": api_token.id,  # webhooks and API tokens (#40)
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

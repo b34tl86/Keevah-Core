@@ -1,6 +1,7 @@
-"""An organisation's contact list: names and UAE numbers its staff dial out to. Admins add and edit them in the
-dashboard; a number staff have Keevah dial is saved here with the name they gave, so next time they can ask for it by
-name. Numbers are unique per organisation, and so are names (ignoring case)."""
+"""An organisation's contact list: names and numbers. Admins add and edit them in the dashboard; a number staff have
+Keevah dial is saved here with the name they gave, so next time they can ask for it by name; and a caller who gives
+their name on a call is saved too (services/returning_callers.py), so Keeva knows them next time. Numbers are unique
+per organisation (a merged contact's other numbers included), and so are names (ignoring case)."""
 import unicodedata
 from datetime import datetime
 
@@ -8,16 +9,20 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.models import Contact
+from backend.models.contact import SOURCE_ADMIN, SOURCE_CALL, SOURCE_DIAL_OUT
 from backend.services.errors import field_error
-from backend.services.phone_numbers import national, uae_number
+from backend.services.phone_numbers import e164 as to_e164
+from backend.services.phone_numbers import readable, uae_number
 
-MAX_CONTACTS = 1000
+MAX_CONTACTS = 1000  # added by an admin or dialled by staff
+MAX_CALLER_CONTACTS = 5000  # saved from calls; data retention keeps the list to the organisation's recent callers
 NAME_MAX = 80
 NAME_EXTRA = set(" .'-&,()")
 NO_NAME = "Enter a name."
 BAD_NAME = "Use letters, digits, spaces and . ' - & , ( ) only, up to 80 characters."
 BAD_NUMBER = "Enter a UAE mobile or landline number, like 050 123 4567."
 TOO_MANY = "Up to 1,000 contacts."
+DIALLABLE = (SOURCE_ADMIN, SOURCE_DIAL_OUT)
 
 
 def tidy(name: str | None) -> str:
@@ -32,37 +37,50 @@ def name_problem(name: str) -> str | None:
     return None if ok else BAD_NAME
 
 
-def listed(db: Session, tenant_id: int) -> list[Contact]:
-    return list(db.scalars(select(Contact).where(Contact.tenant_id == tenant_id).order_by(func.lower(Contact.name))))
+def listed(db: Session, tenant_id: int, sources: tuple[str, ...] | None = None) -> list[Contact]:
+    query = select(Contact).where(Contact.tenant_id == tenant_id)
+    if sources is not None:
+        query = query.where(Contact.source.in_(sources))
+    return list(db.scalars(query.order_by(func.lower(Contact.name))))
 
 
 def _by_name(db: Session, tenant_id: int, name: str) -> Contact | None:
     return db.scalar(select(Contact).where(Contact.tenant_id == tenant_id, func.lower(Contact.name) == name.lower()))
 
 
-def _by_number(db: Session, tenant_id: int, number: str) -> Contact | None:
-    return db.scalar(select(Contact).where(Contact.tenant_id == tenant_id, Contact.number == number))
+def by_number(db: Session, tenant_id: int, number: str) -> Contact | None:
+    """The contact with this E.164 number, as its own number or one merged into it. Caller data search, export and
+    erase (#37) find a caller's contact here."""
+    found = db.scalar(select(Contact).where(Contact.tenant_id == tenant_id, Contact.number == number))
+    if found is not None:
+        return found
+    merged = db.scalars(select(Contact).where(Contact.tenant_id == tenant_id, Contact.other_numbers.is_not(None)))
+    return next((c for c in merged if number in (c.other_numbers or [])), None)
 
 
 def checked(db: Session, tenant_id: int, name: str, number: str, *, editing: Contact | None = None) -> tuple[str, str]:
-    """(name, E.164 number), or a 422 under the field that's wrong."""
+    """(name, E.164 number), or a 422 under the field that's wrong. A new number must be a UAE one (staff may dial
+    it); a contact saved from a call keeps its own number, from any country, when only its name changes."""
     name = tidy(name)
     if problem := name_problem(name):
         raise field_error("name", problem, 422)
     e164 = uae_number(number)
+    if e164 is None and editing is not None and to_e164(number) == editing.number:
+        e164 = editing.number
     if e164 is None:
         raise field_error("number", BAD_NUMBER, 422)
     same_name = _by_name(db, tenant_id, name)
     if same_name is not None and same_name is not editing:
         raise field_error("name", f"There's already a contact called {same_name.name}.", 422)
-    same_number = _by_number(db, tenant_id, e164)
+    same_number = by_number(db, tenant_id, e164)
     if same_number is not None and same_number is not editing:
-        raise field_error("number", f"{national(e164)} is already saved as {same_number.name}.", 422)
+        raise field_error("number", f"{readable(e164)} is already saved as {same_number.name}.", 422)
     return name, e164
 
 
-def count(db: Session, tenant_id: int) -> int:
-    return db.scalar(select(func.count()).select_from(Contact).where(Contact.tenant_id == tenant_id)) or 0
+def count(db: Session, tenant_id: int, sources: tuple[str, ...] = DIALLABLE) -> int:
+    return db.scalar(select(func.count()).select_from(Contact).where(
+        Contact.tenant_id == tenant_id, Contact.source.in_(sources))) or 0
 
 
 def find(db: Session, tenant_id: int, contact_id: int) -> Contact | None:
@@ -70,22 +88,43 @@ def find(db: Session, tenant_id: int, contact_id: int) -> Contact | None:
     return contact if contact is not None and contact.tenant_id == tenant_id else None
 
 
+def unique_name(db: Session, tenant_id: int, name: str | None, number: str) -> str:
+    """The name to save a new contact under: as given, or with the number after it when another contact has it (or
+    just the number when there's no usable name)."""
+    given = tidy(name)
+    if not given or name_problem(given) or _by_name(db, tenant_id, given):
+        given = f"{given} ({readable(number)})" if given and not name_problem(given) else readable(number)
+        given = given[:NAME_MAX]
+    return given
+
+
 def record_dialled(db: Session, tenant_id: int, number: str, name: str | None, staff: str,
                    now: datetime) -> str | None:
     """Staff had Keevah dial `number` (E.164): count it on its contact, or save a new one with the name they gave
     (or the number itself). The contact's name, or None when the list is full (the call is still made)."""
-    contact = _by_number(db, tenant_id, number)
+    contact = by_number(db, tenant_id, number)
     if contact is None:
         if count(db, tenant_id) >= MAX_CONTACTS:
             return None
-        given = tidy(name)
-        if not given or name_problem(given) or _by_name(db, tenant_id, given):
-            # No usable name, or another number has it: keep both told apart by the number.
-            given = f"{given} ({national(number)})" if given and not name_problem(given) else national(number)
-            given = given[:NAME_MAX]
-        contact = Contact(tenant_id=tenant_id, name=given, number=number, created_by=staff)
+        contact = Contact(tenant_id=tenant_id, name=unique_name(db, tenant_id, name, number), number=number,
+                          created_by=staff, source=SOURCE_DIAL_OUT)
         db.add(contact)
     contact.last_dialled_at, contact.last_dialled_by = now, staff
     contact.times_dialled = (contact.times_dialled or 0) + 1
     db.flush()
     return contact.name
+
+
+def merge(contact: Contact, other: Contact) -> None:
+    """Fold `other` (the same person on another number) into `contact`: its numbers are recognised as `contact`, and
+    its calls and dial-outs are counted there. The caller deletes `other`."""
+    numbers = [n for n in [*(contact.other_numbers or []), other.number, *(other.other_numbers or [])]
+               if n != contact.number]
+    contact.other_numbers = list(dict.fromkeys(numbers)) or None
+    contact.times_called = (contact.times_called or 0) + (other.times_called or 0)
+    contact.times_dialled = (contact.times_dialled or 0) + (other.times_dialled or 0)
+    contact.last_called_at = max(filter(None, (contact.last_called_at, other.last_called_at)), default=None)
+    if other.last_dialled_at and (contact.last_dialled_at is None or other.last_dialled_at > contact.last_dialled_at):
+        contact.last_dialled_at, contact.last_dialled_by = other.last_dialled_at, other.last_dialled_by
+    if contact.suggested_name is None and other.suggested_name and other.suggested_name.lower() != contact.name.lower():
+        contact.suggested_name = other.suggested_name

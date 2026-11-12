@@ -245,6 +245,9 @@ describe("dial-out, PIN and contact events", () => {
     ["contact.created", "Added a contact"],
     ["contact.updated", "Changed a contact"],
     ["contact.deleted", "Deleted a contact"],
+    ["contact.merged", "Merged two contacts"],
+    ["contacts.purged", "Deleted callers' contacts (data retention)"],
+    ["contacts.caller_settings_changed", "Changed returning caller settings"],
   ])("%s reads %s", (action, label) => {
     expect(eventLabel(action)).toBe(label);
   });
@@ -273,6 +276,18 @@ describe("dial-out, PIN and contact events", () => {
     );
   });
 
+  it("say which contacts were merged, and how many callers retention removed", () => {
+    expect(
+      eventSummary(event("contact.merged", { name: "Ahmed Ali", number: "+971501234567", merged: "Ahmed mobile" })),
+    ).toBe("Ahmed mobile merged into Ahmed Ali");
+    expect(eventSummary(event("contacts.purged", { deleted: 2, retention_days: 30 }))).toBe(
+      "2 callers who hadn't called in 30 days",
+    );
+    expect(
+      eventSummary(event("contacts.caller_settings_changed", { changes: { recognise_days: [30, 90] } })),
+    ).toBe("Days to look back in calls: 30 → 90");
+  });
+
   it("label the dial-out settings in an organisation change", () => {
     expect(
       eventSummary(event("tenant.updated", { changes: { dial_out_enabled: [false, true], outside_line_prefix: ["", "9"] } })),
@@ -295,6 +310,36 @@ describe("waiting audio events", () => {
     expect(eventLabel("waiting_audio.deleted")).toBe("Deleted waiting audio");
     expect(eventSummary(event("test_call.requested", { target: "201", plays: "waiting_audio" }))).toBe(
       "To 201 · the waiting audio",
+    );
+  });
+});
+
+describe("webhook and API token events (#40)", () => {
+  it.each([
+    ["webhook.created", "Added a webhook"],
+    ["webhook.updated", "Changed a webhook"],
+    ["webhook.deleted", "Deleted a webhook"],
+    ["webhook.secret_rotated", "Made a new webhook signing secret"],
+    ["webhook.disabled", "Webhook switched off after failing for a day"],
+    ["api_token.created", "Created an API token"],
+    ["api_token.revoked", "Revoked an API token"],
+  ])("%s reads %s", (action, label) => {
+    expect(eventLabel(action)).toBe(label);
+  });
+
+  it("say which webhook, what changed, and why Keevah switched one off", () => {
+    expect(eventSummary(event("webhook.created", { webhook: "CRM", site: "https://crm.example.com" }))).toBe("CRM");
+    expect(
+      eventSummary(event("webhook.updated", { webhook: "CRM", changes: { events: [[], []], on: [true, false] } })),
+    ).toBe("CRM · changed events, on or off");
+    expect(eventSummary(event("webhook.disabled", { webhook: "CRM", reason: "Its receiver failed" }))).toBe(
+      "CRM · Its receiver failed",
+    );
+  });
+
+  it("name a token by its name and prefix", () => {
+    expect(eventSummary(event("api_token.revoked", { name: "CRM", prefix: "kv_0123456789ab" }))).toBe(
+      "CRM (kv_0123456789ab…)",
     );
   });
 });

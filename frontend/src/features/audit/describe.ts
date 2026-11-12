@@ -121,6 +121,16 @@ const LABELS: Record<string, string> = {
   "call_block.settings_changed": "Changed what blocked callers get",
   "call_block.platform_added": "Blocked a number for every organisation",
   "call_block.platform_removed": "Unblocked a number for every organisation",
+  "webhook.created": "Added a webhook",
+  "webhook.updated": "Changed a webhook",
+  "webhook.deleted": "Deleted a webhook",
+  "webhook.secret_rotated": "Made a new webhook signing secret",
+  "webhook.disabled": "Webhook switched off after failing for a day",
+  "api_token.created": "Created an API token",
+  "api_token.revoked": "Revoked an API token",
+  "contact.merged": "Merged two contacts",
+  "contacts.purged": "Deleted callers' contacts (data retention)",
+  "contacts.caller_settings_changed": "Changed returning caller settings",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -156,6 +166,17 @@ const FIELD_LABELS: Record<string, string> = {
   dial_out_enabled: "Staff dial-out",
   allow_live_transfer: "Send live calls to the fallback",
   outside_line_prefix: "Outside line prefix",
+  frustration_detection: "Notice frustrated callers",
+  frustration_action: "When a caller is frustrated",
+  recognise_callers: "Recognise returning callers",
+  recognise_days: "Days to look back in calls",
+  save_caller_contacts: "Save callers as contacts",
+  country_code: "Country code for local numbers",
+};
+// Notice frustrated callers: what the receptionist does then.
+const FRUSTRATION_ACTIONS: Record<string, string> = {
+  offer: "offer to put them through",
+  transfer: "put them through automatically",
 };
 const fieldLabel = (field: string) => FIELD_LABELS[field] ?? humanize(field);
 
@@ -204,6 +225,8 @@ function showField(field: string, value: unknown): string {
   if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";
   if (field === "staff_extension_length" && value === null) return "none";
   if (field === "outside_line_prefix" && value === "") return "none";
+  if (field === "frustration_detection" && typeof value === "boolean") return value ? "on" : "off";
+  if (field === "frustration_action" && typeof value === "string") return FRUSTRATION_ACTIONS[value] ?? value;
   return show(value);
 }
 
@@ -324,6 +347,22 @@ export function eventSummary(event: AuditEvent): string {
     // "+44 7700 900123 · allow list", "+234 (prefix)"; an allow-list entry says so, a block is what's expected.
     const what = `${d.number}${d.kind === "prefix" ? " (prefix)" : ""}${d.list === "allow" ? " · allow list" : ""}`;
     return event.action === "call_block.auto_added" ? `${what} · likely spam` : what;
+  }
+  // Webhooks and API tokens (#40): which one. Never a secret or a token: the backend doesn't record them.
+  if (event.action.startsWith("webhook.") && typeof d.webhook === "string") {
+    if (typeof d.reason === "string") return `${d.webhook} · ${d.reason}`;
+    const changed = d.changes && typeof d.changes === "object" ? Object.keys(d.changes as object) : [];
+    const words: Record<string, string> = { site: "address", description: "name", events: "events", transcript: "transcript", on: "on or off" };
+    return changed.length ? `${d.webhook} · changed ${changed.map((k) => words[k] ?? humanize(k)).join(", ")}` : d.webhook;
+  }
+  if (event.action.startsWith("api_token.") && typeof d.name === "string") {
+    return typeof d.prefix === "string" ? `${d.name} (${d.prefix}…)` : d.name;
+  }
+  if (event.action === "contact.merged" && typeof d.name === "string" && typeof d.merged === "string") {
+    return `${d.merged} merged into ${d.name}`;
+  }
+  if (event.action === "contacts.purged" && typeof d.deleted === "number") {
+    return `${d.deleted.toLocaleString()} ${d.deleted === 1 ? "caller" : "callers"} who hadn't called in ${d.retention_days} days`;
   }
   if (event.action.startsWith("contact.") && typeof d.name === "string") {
     return typeof d.number === "string" ? `${d.name} · ${formatUaeNational(d.number)}` : d.name;

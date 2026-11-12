@@ -8,8 +8,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 CSRF_COOKIE = "csrf_token"
 CSRF_HEADER = "x-csrf-token"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-# /internal/* is authenticated by a shared-secret header, never by cookies.
-EXEMPT_PREFIXES = ("/internal/",)
+# /internal/* is authenticated by a shared-secret header, and /api/v1/* (the public API) by an API token in the
+# Authorization header: neither ever reads the cookies, so a forged cross-site request has nothing to ride on.
+EXEMPT_PREFIXES = ("/internal/", "/api/v1/")
 
 
 def new_csrf_token() -> str:

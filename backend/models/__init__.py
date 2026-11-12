@@ -5,6 +5,7 @@ from backend.models.call_tally import CallTally
 from backend.models.call_tally_breakdown import CallTallyBreakdown
 from backend.models.contact import Contact
 from backend.models.incident import Incident
+from backend.models.integration import ApiToken, Webhook, WebhookDelivery
 from backend.models.knowledge import KnowledgeChunk, KnowledgePage, KnowledgeQuestion, KnowledgeSource
 from backend.models.membership import MemberRole, Membership
 from backend.models.role import Role
@@ -18,9 +19,9 @@ from backend.models.user import User, UserRole
 from backend.models.verification_code import VerificationCode
 from backend.models.waiting_audio import WaitingAudioFile
 
-__all__ = ["AuditEvent", "BackupRecord", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
+__all__ = ["ApiToken", "AuditEvent", "BackupRecord", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
            "Tenant", "TestCall", "Transcript", "User", "UserFactor", "UserRole", "UserSession", "VerificationCode",
-           "WaitingAudioFile"]
+           "WaitingAudioFile", "Webhook", "WebhookDelivery"]
 
 from backend.models.call_block import CallBlockEntry  # noqa: E402 - spam and robocall blocking (issue #35)
 

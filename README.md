@@ -149,6 +149,8 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 
+   **Returning callers** (Settings → Contacts, on by default): with the call's settings, the backend looks the caller's number up in Contacts first, then in the organisation's calls from the last 30 days (numbers matched in international form, so 050… and +971 50… are the same caller). The receptionist is told only the caller's name and whether a message they left is still waiting (which day, which department), never what was said. Caller ID can be faked, so she checks before using the name ("Is that Sara?"), mentions the message only when it's relevant, and never shares call details because of it. After a call where the caller gave their name, they're saved as a contact marked **From a call**; an existing contact's name is only ever changed by an admin, from a suggestion on the Contacts page. Staff extensions and blocked numbers are never saved, and with data retention on, callers who haven't called within the period are removed.
+
    Outside the organisation's opening hours the transfer tools aren't offered and nobody is offered by name; staff calling in can still dial out. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
 
    Callers can press 0 at any time to be put through to the fallback extension. During opening hours the AI mentions this when it can't help or the caller wants a person. If the caller goes silent, the AI asks after 15 seconds whether they're still there, and ends the call after 30 more seconds of silence.
@@ -384,6 +386,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
 | `WAITING_AUDIO_DIR` | Where each organisation's waiting audio uploads are kept, converted for phone lines (default `data/waiting-audio`). A relative path is from the Keevah folder. The backend writes it, the telephony service plays it. Backed up. |
 | `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
+| `WEBHOOKS_ALLOW_PRIVATE_TARGETS` | `false` (the default): webhooks never go to private, loopback or link-local addresses. Set `true` only on a development machine, to try a webhook against a receiver on that computer or network. |
 | `LOG_DIR` | The telephony service's log (`telephony.log`) and the call records it couldn't deliver to the backend (`failed_ingest/`; see `scripts/replay_failed_ingest.py`). Default `logs`; a relative path is from the Keevah folder. The packaged app sets it inside its data folder. |
 | `LOG_LEVEL` | How much the backend and the telephony service log: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. Empty (the default): `INFO`. Use `DEBUG` only while looking into a problem. Keys and passwords are left out whatever the level (see *Logs*). |
 | `BACKUP_DIR` | Where encrypted nightly backups go: an existing folder, or a NAS mounted there, owned by the service user, mode 700. A relative path is from the Keevah folder. Empty (the default) means no backups. |
@@ -418,6 +421,7 @@ organisation.
 | Members: invite people, change their role and access, switch off, remove | ✓ | ✓ (not Owners) | | | |
 | Roles & permissions: make and change the organisation's own roles | ✓ | ✓ | | | |
 | Usage, Setup and test calls, the audit log | ✓ | ✓ | | | |
+| Webhooks and API tokens (Settings → Integrations) | ✓ | ✓ | | | |
 
 Owners and admins can also make the organisation's own roles under **Settings → Roles & permissions**: start from a
 built-in (or from empty), name it, and tick what it can do, each permission explained in a line. Built-in roles
@@ -485,10 +489,20 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 
 **Upgrading from before the 768-number search:** sources read before this change aren't searched until they are read again. Press **Update** on each URL link, upload each document again and save each note again. Until then, calls for that organisation get no knowledge tool. There is no re-index button.
 
+## Webhooks and API
+
+Other systems (a CRM, a helpdesk, Zapier or Make) can hear about calls and read them. Owners and Admins set this up in **Settings → Integrations**:
+
+- **Webhooks:** Keevah sends a signed POST to an address when a call starts, a call ends, a caller leaves a message, a call is put through to staff, or an appointment is booked. Each request carries the call's details, summary and action items, and the transcript only when **Include transcript** is on. Failed requests are tried again for about a day; the delivery log shows each one, with **Resend**.
+- **API tokens:** read calls and messages, and mark messages returned, through `/api/v1`. Each token has only the access ticked for it, can expire, and can be revoked.
+
+[docs/api.md](docs/api.md) is the reference, with examples and how to check a webhook's signature.
+
 ## Security model
 
 - **Sessions:** JWT access token (15 min by default) and refresh token (7 days by default, scoped to `/auth`; both set in Settings → Sign-in security), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. My account lists each device by name ("Chrome on macOS", parsed from the browser; never the raw user agent) and address, and can sign out one or all of the others. Changing a password or email, turning two-step sign-in on or off, or deactivating a user ends every other session immediately. The live dashboard stream re-checks the session every 15 seconds.
-- **CSRF:** double-submit cookie. Every POST, PUT or DELETE must send an `X-CSRF-Token` header that matches the `csrf_token` cookie.
+- **CSRF:** double-submit cookie. Every POST, PUT or DELETE must send an `X-CSRF-Token` header that matches the `csrf_token` cookie. The public API (`/api/v1`) is the exception: it accepts only an API token in the `Authorization` header and never reads cookies.
+- **API tokens and webhooks:** a token is shown once and stored only as a SHA-256 hash; each is limited to its own organisation and scopes, and to 120 requests a minute. Webhook signing secrets are encrypted at rest. Webhooks never go to private, loopback or link-local addresses: the address is checked when it's sent to, the request goes to the address checked, and redirects aren't followed. Tokens (`kv_…`) and secrets (`whsec_…`) are taken out of the logs.
 - **Two-step sign-in:** optional for everyone; super admins can require it for admins and super admins (Settings → Sign-in security), and must have it on themselves first. It uses an authenticator app (RFC 6238 codes, 30-second steps, each code works once) plus ten one-time recovery codes. After the right password the browser gets only a short-lived challenge cookie (10 minutes, five tries, sent only to `/auth/login…`), never a session: no session exists until the code is right. Wrong codes count toward the account lockout. When the rule is switched on, admins without it are signed out at their next session refresh and set it up at their next sign-in. Authenticator secrets are Fernet-encrypted; recovery and emailed codes are stored only as keyed hashes. An administrator can reset someone's two-step sign-in (lost phone); if nobody can sign in to do that, run `python -m scripts.reset_two_step <email>` on the server.
 - **Password reset and email changes:** "Forgot password?" emails a 6-digit code (15 minutes, five tries) and appears only when an email server is set up. It answers the same whether or not the address has an account, signs out every device, and leaves two-step sign-in in place. Changing your own email needs your password and, with an email server, a code sent to the new address; the old address gets a notice.
 - **Security notices:** with an email server set up, people are emailed when their password is changed or reset, their email address changes (to the old address), two-step sign-in is turned on, off or reset, or new recovery codes are made, whether they did it or an administrator did.
@@ -851,6 +865,14 @@ The backend records it in the organisation's voice into `AI_NOTICE_DIR` (default
 
 If the recording is missing or unreadable, that call still opens with the notice: the AI is told to say it as its first words, word for word, and a warning is logged. System health shows "AI notice audio missing for <organisation>" until it is remade (at start-up, then hourly, and whenever the wording, name, organisation name, voice or live model changes).
 
+### Frustrated callers
+
+Keeva notices when a caller is frustrated or stuck: they ask for a person, repeat themselves, say they're unhappy, sound upset, or she couldn't help them twice. She flags the call and offers to put them through to a person, or takes an urgent message. Settings → Voice and greeting → **Notice frustrated callers** (on by default) also lets her **put them through automatically**: to the right department if she knows it, otherwise the fallback extension.
+
+Keevah checks the transcript as well, for a caller asking for a real person, the same request said twice, and Keeva saying twice she doesn't have the information. A raised voice isn't measured (phone lines even out the volume); Keeva hears the tone herself.
+
+A flagged call shows **Needs attention**, with the reason, on the dashboard's Live calls, so a receptionist can take it. Call logs marks it too, with a filter for those calls.
+
 ### Waiting audio
 
 What callers hear while they wait for someone: during a warm transfer, while a call is sent to the fallback, while a receptionist's own phone rings to take it, and while the extension rings after a cold transfer, after the caller presses 0, or after a problem sends the call to the fallback. Set in Settings → Receptionist → Waiting audio, by anyone with "Edit reception settings":
@@ -872,7 +894,9 @@ Receptionists can use it (the **Block callers** permission).
   spam also have a **Block** button in the list. Numbers are matched however the phone system writes them, so
   `+44 7700 900123`, `0044 7700 900123` and `447700900123` are the same number, and `050 123 4567` matches
   `+971 50 123 4567`. A prefix matches the start of the number (`+234` blocks every Nigerian number).
-- **Never blocked:** staff extensions on the staff list, dial-out contacts and numbers on the allow list.
+- **Never blocked:** staff extensions on the staff list, contacts an admin added or staff dialled, and numbers on the
+  allow list. A contact saved **From a call** can still be blocked, and a blocked number is never saved as a contact.
+  A blocked call sends no webhooks.
 - **What blocked callers get** (Owners and Admins): **hang up** (the default), **a short message** in the
   receptionist's voice (recorded once, like the AI notice; until it is recorded the caller is hung up on), or the
   **fallback extension**. The telephony service asks the backend about each call before the AI starts, so a blocked
