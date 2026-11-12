@@ -179,6 +179,11 @@ def run_migrations(eng: Engine) -> None:
         # View text, and pages that look built by JavaScript (issue #29): what each page read, encrypted like chunks.
         _ensure_column(conn, "knowledge_pages", "text", "TEXT")
         _ensure_column(conn, "knowledge_pages", "warning", "VARCHAR(500)")
+        # Frustrated callers (issue #42): the organisation's switch and what Keeva does, and each call's flag.
+        _ensure_column(conn, "tenants", "frustration_detection", "BOOLEAN NOT NULL DEFAULT 1")
+        _ensure_column(conn, "tenants", "frustration_action", "VARCHAR(16) NOT NULL DEFAULT 'offer'")
+        _ensure_column(conn, "call_logs", "needs_attention", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "call_logs", "attention_reason", "TEXT")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

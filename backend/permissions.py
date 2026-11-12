@@ -181,6 +181,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
+    "frustration_detection": Cap.SETTINGS_RECEPTION, "frustration_action": Cap.SETTINGS_RECEPTION,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

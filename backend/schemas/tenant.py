@@ -100,6 +100,8 @@ def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> s
 
 
 EmailTrigger =Literal["all", "action_required"]
+# What Keeva does when she notices a frustrated caller (issue #42): offer a person, or put them through at once.
+FrustrationAction = Literal["offer", "transfer"]
 RECEPTIONIST_NAME_MAX = 40
 WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
@@ -263,6 +265,8 @@ class TenantUpdate(BaseModel):
     staff_match_caller_name: bool | None = None
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
+    frustration_detection: bool | None = None
+    frustration_action: FrustrationAction | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
     # What callers hear while they wait (Settings -> Waiting audio, and each department's own); null: the hold tone.
     waiting_audio: WaitingAudioSettings | None = None
@@ -342,6 +346,9 @@ class TenantOut(BaseModel):
     dial_out_enabled: bool = False
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
     allow_live_transfer: bool = False
+    # Notice frustrated callers (issue #42), and what Keeva does then.
+    frustration_detection: bool = True
+    frustration_action: str = "offer"
     outside_line_prefix: str = ""
     waiting_audio: dict | None = None  # backend/schemas/waiting_audio.py WaitingAudioSettings; null: the hold tone
     # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.

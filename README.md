@@ -850,6 +850,14 @@ The backend records it in the organisation's voice into `AI_NOTICE_DIR` (default
 
 If the recording is missing or unreadable, that call still opens with the notice: the AI is told to say it as its first words, word for word, and a warning is logged. System health shows "AI notice audio missing for <organisation>" until it is remade (at start-up, then hourly, and whenever the wording, name, organisation name, voice or live model changes).
 
+### Frustrated callers
+
+Keeva notices when a caller is frustrated or stuck: they ask for a person, repeat themselves, say they're unhappy, sound upset, or she couldn't help them twice. She flags the call and offers to put them through to a person, or takes an urgent message. Settings → Voice and greeting → **Notice frustrated callers** (on by default) also lets her **put them through automatically**: to the right department if she knows it, otherwise the fallback extension.
+
+Keevah checks the transcript as well, for a caller asking for a real person, the same request said twice, and Keeva saying twice she doesn't have the information. A raised voice isn't measured (phone lines even out the volume); Keeva hears the tone herself.
+
+A flagged call shows **Needs attention**, with the reason, on the dashboard's Live calls, so a receptionist can take it. Call logs marks it too, with a filter for those calls.
+
 ### Waiting audio
 
 What callers hear while they wait for someone: during a warm transfer, while a call is sent to the fallback, while a receptionist's own phone rings to take it, and while the extension rings after a cold transfer, after the caller presses 0, or after a problem sends the call to the fallback. Set in Settings → Receptionist → Waiting audio, by anyone with "Edit reception settings":

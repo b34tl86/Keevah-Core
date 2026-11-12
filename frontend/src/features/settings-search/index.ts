@@ -147,6 +147,13 @@ export const SETTINGS: readonly Setting[] = [
     words: ["noise reduction", "echo", "hiss", "audio quality"],
   },
   {
+    ...VOICE,
+    label: "Notice frustrated callers",
+    section: "Voice and greeting",
+    id: "frustration-detection",
+    words: ["needs attention", "angry", "upset", "unhappy", "complaint", "human", "escalate", "frustration"],
+  },
+  {
     ...DEPARTMENTS,
     label: "Fallback extension",
     section: "Fallback extension",
