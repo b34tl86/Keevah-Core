@@ -71,6 +71,11 @@ folder that it deletes afterwards. It never touches a Keevah already running on 
 3. In the showcase, `b34tl86/Keevah`, add a `## [1.0.1] - YYYY-MM-DD` section to its `CHANGELOG.md`, written for the
    public: no customer or organisation names, no internal process, no links into this repository. It becomes the
    showcase release's notes.
+
+   In the same commit, bring the showcase's **README features, roadmap and changed screenshots** up to date with
+   the release: the *Key features* list and the "New in" line, the roadmap table in `README.md`, `ROADMAP.md` and
+   `brand/roadmap-light.svg` / `roadmap-dark.svg` (with their alt text), and any screenshot whose screen changed,
+   retaken with demo data at the same size. The same rules apply: nothing internal, no links into this repository.
 4. Tag the merge on `master` and push the tag:
 
    ```bash
