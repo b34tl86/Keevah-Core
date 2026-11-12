@@ -131,6 +131,12 @@ const LABELS: Record<string, string> = {
   "contact.merged": "Merged two contacts",
   "contacts.purged": "Deleted callers' contacts (data retention)",
   "contacts.caller_settings_changed": "Changed returning caller settings",
+  // Caller data requests (#37). Never the caller's number or name: a reference that's the same for the same caller.
+  "caller_data.searched": "Searched for a caller's data",
+  "caller_data.exported": "Exported a caller's data",
+  "caller_data.erased": "Erased a caller's data",
+  "caller_data.opt_out_added": "Stopped recording and transcribing a number",
+  "caller_data.opt_out_removed": "Started recording and transcribing a number again",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -367,6 +373,7 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action.startsWith("contact.") && typeof d.name === "string") {
     return typeof d.number === "string" ? `${d.name} · ${formatUaeNational(d.number)}` : d.name;
   }
+  if (event.action.startsWith("caller_data.")) return describeCallerData(d);
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];
   const credentials = Array.isArray(d.credentials_updated) ? (d.credentials_updated as string[]) : [];
@@ -396,4 +403,28 @@ function waitingChoice(value: string | undefined): string {
   if (value === "silence") return "silence";
   if (value.startsWith("music:")) return humanize(value.slice("music:".length).replace(/-/g, " "));
   return "an upload";
+}
+
+const CALLER_DATA_WORDS: Record<string, [string, string]> = {
+  calls: ["call", "calls"],
+  contacts: ["contact", "contacts"],
+  webhook_deliveries: ["webhook delivery", "webhook deliveries"],
+  unsaved_calls: ["unsaved call", "unsaved calls"],
+  audit_lines: ["audit line blanked", "audit lines blanked"],
+};
+
+/** Caller data requests (#37): which caller (a reference, never the number), and how much was found or erased. */
+function describeCallerData(d: Record<string, unknown>): string {
+  if (d.by === "name") {
+    const n = (d.found as { numbers?: number } | undefined)?.numbers ?? 0;
+    return `By name · ${n} ${n === 1 ? "number" : "numbers"} found`;
+  }
+  const ref = typeof d.caller_ref === "string" ? `Caller ${d.caller_ref.slice(0, 8)}` : "";
+  const counts = (d.erased ?? d.exported ?? d.found) as Record<string, number> | undefined;
+  const parts = Object.entries(counts ?? {}).flatMap(([key, n]) => {
+    const words = CALLER_DATA_WORDS[key];
+    return words && typeof n === "number" && n > 0 ? [`${n} ${words[n === 1 ? 0 : 1]}`] : [];
+  });
+  const verb = d.erased ? "erased " : "";
+  return [ref, parts.length ? verb + parts.join(", ") : null].filter(Boolean).join(" · ");
 }

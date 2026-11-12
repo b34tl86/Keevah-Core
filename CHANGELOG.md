@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Caller data requests** (#37), in a new **Settings → Privacy** group: find, export and erase one caller's data without touching anyone else's. *Not legal advice: check your process with your own adviser.*
+  - **Find a caller** by number (any spelling, and numbers merged into the same contact) or by name. It lists their calls (date, outcome, department, transcript, summary, message), contacts, block list entries, webhook deliveries about them and calls not saved yet.
+  - **Download** everything as a JSON file: calls with transcripts, summaries and messages, and contacts.
+  - **Erase**, after typing the number again: calls with their transcripts, summaries and messages, contacts saved from calls, webhook deliveries about them and unsaved call records. Contacts staff added and the block lists stay, shown as Kept. Earlier audit lines that named the number keep what happened, with the number blanked. Dashboard and usage counts don't change.
+  - **Don't record or transcribe this number**: its calls keep only the time and outcome, and it's never saved as a contact. Only a keyed hash of the number is stored.
+  - A new permission, **Handle caller data requests** (`callers.data_requests`), for Owners and Admins, never for department-limited people. Every request is audited with a request id, who and when, never the caller's number or name.
 - **Spam and robocall blocking** (#35). Blocked callers never reach the AI and don't count as AI usage.
   - **Settings → Blocked numbers**: each organisation's blocklist and allow list, by whole number or by prefix (such as `+234`). Numbers are matched however the phone system writes them (`+44…`, `0044…`, `050…` or `+971 50…`). Staff extensions, contacts an admin added or staff dialled, and numbers on the allow list are never blocked; a contact saved From a call (#41) can still be blocked, and a blocked number is never saved as one.
   - **Block this number** in a call's details in Call logs, and a **Block** button on calls flagged as likely spam. Unblock in Settings → Blocked numbers.

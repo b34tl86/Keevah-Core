@@ -343,3 +343,25 @@ describe("webhook and API token events (#40)", () => {
     );
   });
 });
+
+describe("caller data request events (#37)", () => {
+  it.each([
+    ["caller_data.searched", "Searched for a caller's data"],
+    ["caller_data.exported", "Exported a caller's data"],
+    ["caller_data.erased", "Erased a caller's data"],
+    ["caller_data.opt_out_added", "Stopped recording and transcribing a number"],
+    ["caller_data.opt_out_removed", "Started recording and transcribing a number again"],
+  ])("%s reads %s", (action, label) => {
+    expect(eventLabel(action)).toBe(label);
+  });
+
+  it("name the caller by a reference and say how much, never the number", () => {
+    const ref = "0123456789abcdef";
+    expect(
+      eventSummary(event("caller_data.erased", { caller_ref: ref, erased: { calls: 4, contacts: 1, unsaved_calls: 0 } })),
+    ).toBe("Caller 01234567 · erased 4 calls, 1 contact");
+    expect(eventSummary(event("caller_data.exported", { caller_ref: ref, exported: { calls: 1 } }))).toBe("Caller 01234567 · 1 call");
+    expect(eventSummary(event("caller_data.searched", { by: "name", found: { numbers: 2 } }))).toBe("By name · 2 numbers found");
+    expect(eventSummary(event("caller_data.opt_out_added", { caller_ref: ref }))).toBe("Caller 01234567");
+  });
+});

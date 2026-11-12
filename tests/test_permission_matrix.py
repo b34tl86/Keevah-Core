@@ -245,6 +245,12 @@ ROWS: list[Row] = [
     Row("GET", "/api/tenants/{tenant_id}/api-tokens", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/api-tokens", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
     Row("DELETE", "/api/tenants/{tenant_id}/api-tokens/{token_id}", outsider(ADMINS, HIDDEN)),
+    # --- caller data requests (#37): callers.data_requests (Owners, Admins and operators; never department-limited).
+    # No body: past the guard each answers 422, and nothing is searched, exported or erased.
+    Row("POST", "/api/tenants/{tenant_id}/caller-data/search", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/caller-data/export", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/caller-data/erase", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/caller-data/opt-out", outsider(ADMINS, HIDDEN)),
 ]
 
 # The public API (/api/v1) answers API tokens only, never a session: nobody's cookies get past its guard, whatever

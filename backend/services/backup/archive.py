@@ -328,6 +328,7 @@ ORG_ROWS: dict[str, str] = {
     "call_block_entries": "tenant_id = :t",  # its block and allow lists (#35); never the platform's
     "webhooks": "tenant_id = :t",  # #40; the signing secret and address stay encrypted with the server's key
     "webhook_deliveries": "tenant_id = :t",
+    "caller_opt_outs": "tenant_id = :t",  # #37: hashes of numbers not to transcribe, never the numbers
 }
 # Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",

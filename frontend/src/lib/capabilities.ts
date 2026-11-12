@@ -29,7 +29,8 @@ export type Capability =
   | "audit.view"
   | "dial_out.manage"
   | "calls.block"
-  | "integrations.manage";
+  | "integrations.manage"
+  | "callers.data_requests";
 
 /** Operators may do everything; a member, what the active organisation's membership gives them. */
 export function can(me: Me | null | undefined, cap: Capability): boolean {

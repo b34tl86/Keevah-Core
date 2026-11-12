@@ -47,7 +47,7 @@ describe("Settings: a page per job", () => {
     const groups = within(nav).getAllByRole("group").map((g) => g.getAttribute("aria-labelledby"));
     const names = groups.map((id) => document.getElementById(id!)!.textContent);
     expect(names).toEqual([
-      "Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Integrations", "Platform", "You",
+      "Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Integrations", "Privacy", "Platform", "You",
     ]);
     const receptionist = within(nav).getByRole("group", { name: "Receptionist" });
     expect(within(receptionist).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
