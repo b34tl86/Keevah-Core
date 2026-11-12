@@ -111,7 +111,7 @@ function ContactForm({ tenantId, contact, onDone }: { tenantId: number; contact:
       <DialogHeader>
         <DialogTitle>{contact ? `Edit ${contact.name}` : "Add contact"}</DialogTitle>
         <DialogDescription>
-          Staff can ask for a contact by name when they call Keevah to dial out.
+          Keeva knows a caller from this number by this name, and staff can ask for it by name when they dial out.
         </DialogDescription>
       </DialogHeader>
 

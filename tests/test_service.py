@@ -19,7 +19,7 @@ class Backend:
         self.config = config
         self.live, self.ingested = [], []
 
-    async def get_config(self, tenant_id):
+    async def get_config(self, tenant_id, caller=None):
         return self.config if self.config and tenant_id == self.config["tenant_id"] else None
 
     async def post_live(self, update):
@@ -347,7 +347,7 @@ class DownBackend(ClaimingBackend):
         super().__init__(None)
         self.config_asked = 0
 
-    async def get_config(self, tenant_id):  # None: no config
+    async def get_config(self, tenant_id, caller=None):  # None: no config
         self.config_asked += 1
 
 

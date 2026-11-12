@@ -115,7 +115,8 @@ class TelephonyService:
                             str(claim.get("reason") or "no reason given")[:200])
                 return {HANGUP: "1"}
             log.info("Call %s is a test call for tenant %s", call_uuid, tenant_id)
-        config = await self.backend.get_config(tenant_id)
+        # With the caller ID, so the settings say whether it's a returning caller (issue #41); a test call is never one.
+        config = await self.backend.get_config(tenant_id, caller=None if token else env.get("agi_callerid") or None)
         if config is None:
             return {}  # a confirmed test call is this organisation's: its own fallback is right
         if token and isinstance(claim.get("waiting_test"), dict):

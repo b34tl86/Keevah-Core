@@ -37,6 +37,7 @@ from backend.services import (
     audit_service,
     contacts,
     gemini_key,
+    returning_callers,
     staff_pins,
     test_calls,
     transfer_audio,
@@ -94,9 +95,21 @@ def _staff_list(tenant: Tenant) -> list[dict]:
     return people
 
 
+def _returning_caller(db: Session, tenant: Tenant, caller: str | None) -> dict | None:
+    """Who a call's caller ID belongs to (issue #41). A failure here never costs the call its settings."""
+    if not caller:
+        return None
+    try:
+        return returning_callers.context(db, tenant, caller)
+    except Exception:
+        log.exception("Tenant %s: couldn't look up a returning caller", tenant.id)
+        return None
+
+
 @router.get("/config/{tenant_id}", response_model=TelephonyConfig)
 @limiter.exempt
-def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get_db)):
+def telephony_config(tenant_id: int, request: Request, caller: str | None = Query(None, max_length=200),
+                     db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
     models = ai_models.get_models(db)
     notice = ai_notice.for_tenant(tenant, models.live_model) if tenant.ai_notice_enabled else None
@@ -118,7 +131,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         staff_strip_prefixes=list(tenant.staff_strip_prefixes or []),
         staff_match_caller_name=bool(tenant.staff_match_caller_name),
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
-        contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id)]
+        contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id, contacts.DIALLABLE)]
         if tenant.dial_out_enabled else [],
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
@@ -130,6 +143,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
         waiting_audio=transfer_audio.with_classes(
             tenant, waiting_audio.telephony_config(db, tenant, models.live_model)),
+        returning_caller=_returning_caller(db, tenant, caller),
     )
 
 

@@ -208,6 +208,12 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN), body={"name": "Sara", "number": "050 765 4321"}),
     Row("PUT", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN), body={"name": "Ahmed", "number": "050 123 4567"}),
     Row("DELETE", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN)),
+    # Returning callers (issue #41): past the guard, no suggestion is waiting (409) and no such contact to merge (422).
+    Row("POST", "/api/tenants/{tenant_id}/contacts/{contact_id}/suggestion", outsider(ADMINS, HIDDEN), body={"accept": True}),
+    Row("POST", "/api/tenants/{tenant_id}/contacts/{contact_id}/merge", outsider(ADMINS, HIDDEN), body={"other_id": 0}),
+    Row("GET", "/api/tenants/{tenant_id}/caller-settings", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/caller-settings", outsider(ADMINS, HIDDEN),
+        body={"recognise_callers": True, "recognise_days": 0, "save_caller_contacts": True, "country_code": "971"}),
     Row("PUT", "/api/tenants/{tenant_id}/staff-pins", outsider(ADMINS, HIDDEN), body={"name": "Nobody", "pin": "2580"}),  # past the guard: 422, no such person
     Row("DELETE", "/api/tenants/{tenant_id}/staff-pins/{name}", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),

@@ -73,6 +73,13 @@ class Tenant(Base):
     # (put them through straight away: the right department if she knows it, else the fallback).
     frustration_detection: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     frustration_action: Mapped[str] = mapped_column(String(16), default="offer", server_default="offer")
+    # Returning callers (issue #41): Keeva is told a returning caller's name and any message still waiting, from the
+    # contacts and the last recognise_days of calls; callers who give their name are saved as contacts. Local numbers
+    # are read with country_code ("971": the UAE) so local and international forms match.
+    recognise_callers: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    recognise_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    save_caller_contacts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    country_code: Mapped[str] = mapped_column(String(3), default="971", server_default="971")
     # Digits the PBX needs before an outside number ("9", say); empty for none.
     outside_line_prefix: Mapped[str] = mapped_column(String(4), default="", server_default="")
     # What callers hear while they wait (warm transfers, the fallback and takeovers): {"default": choice,

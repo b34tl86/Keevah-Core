@@ -24,7 +24,7 @@ const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "set
 const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
-const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
+const CONTACTS: Page = { page: "Contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
@@ -388,7 +388,13 @@ export const SETTINGS: readonly Setting[] = [
   },
 
   // ---- Organisation → Contacts, Users, Usage
-  whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
+  whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial", "callers"]),
+  {
+    ...CONTACTS,
+    label: "Returning callers",
+    id: "returning-callers",
+    words: ["recognise callers", "welcome back", "caller id", "save callers as contacts", "look back", "country code"],
+  },
   whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
   whole(ROLES, ["roles", "permissions", "access", "custom role", "receptionist", "templates", "what people can do"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
