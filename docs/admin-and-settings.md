@@ -368,6 +368,56 @@ Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Recep
   that should leave blocked numbers alone. The telephony service asks `POST /internal/calls/screen` at the AGI step;
   no answer within 2 seconds lets the call through.
 
+### Caller data requests (issue #37)
+
+Settings → **Privacy → Caller data requests** (`callers.data_requests`, **Handle caller data requests**: Owners and
+Admins, custom roles that are given it, and super admins with `?tenant_id=`). A department-limited person never has it,
+even in a custom role: one caller's calls span every department. *Not legal advice: check your process with your own
+adviser.*
+
+- **Find a caller** by phone number (any spelling: `050 123 4567`, `+971 50 123 4567`, `00971…`, a SIP caller ID; read
+  with the organisation's country code) or by name. A number also finds the numbers merged into the same contact. A
+  name (at least two letters, any case) lists the numbers that gave it on a call or are saved under it; **Open** one to
+  see that caller. Caller names are stored as typed, so this is a plain search of the last 500 matching calls; calls
+  that showed no number can't be told apart and aren't listed.
+- **What it lists**, each with a count: calls (date, outcome, department, and whether there's a transcript, summary or
+  message; each links to the call), appointments booked under their number or on their calls (#39), contacts, block
+  and allow list entries, webhook deliveries about them (queued and
+  logged), calls not saved yet (the telephony service's unsaved call records), and earlier audit lines that named the
+  number. Up to 200 of each are listed; downloads and erases always cover all of them. "On a call now" shows while the
+  caller is on a call.
+- **Download (JSON)**: their calls with times, outcome, department, name and company given, summary, action items,
+  message, callback number and the transcript; their appointments (type, times, status, name, number, email, notes,
+  calendar); their contacts; and calls not saved yet. Times are UTC.
+- **Erase this caller's data**: type the number again to confirm. Deletes their calls with the transcripts, summaries
+  and messages, Keevah's record of their appointments, contacts saved **From a call**, webhook deliveries about them
+  (queued or logged, `appointment.*` included), and their unsaved call records. **The appointments' events stay in the
+  organisation's Google or Outlook calendar**: Keevah doesn't touch them here, and the page says to delete them there.
+  Earlier `appointment.*` audit lines for those bookings keep what happened, with the caller's name blanked. **Kept**, and shown as such: contacts an admin added or staff dialled, and the block and allow lists
+  (the organisation's own decisions; remove them by hand on Contacts or Blocked numbers). Earlier audit lines that named
+  the number (contacts, block lists, dialling out) keep what happened, who and when, with the number and the name
+  beside it replaced by "(erased)". Refused while the caller is on a call.
+- **Dashboard and usage numbers don't change**: they come from the hourly call tally, which counted each call when it
+  was saved and holds no caller details. A department-limited person's dashboard is worked out from the calls
+  themselves, so like data retention an erase takes those calls out of it.
+- **Not reachable from here:** summary emails already sent, what other systems received from webhooks or the API, and
+  earlier backups (they go once the last `BACKUP_KEEP` backups have been replaced).
+- **Don't record or transcribe this number** (on its own, or ticked when erasing): calls from that number (and its
+  merged numbers) keep only when they were, how long, how they ended, the kind of call (such as billing) and where they
+  went, and the number, so a message can still be returned. No transcript, summary, message text, name, company, reference or notes are kept, its
+  questions don't go to Couldn't answer, and it's never saved as a contact. Keevah has no call recording yet (#32); when
+  it does, the same switch covers it. Only a keyed hash of the number is stored (HMAC with the server's
+  `DB_ENCRYPT_KEY`), so the list can't be read back: the page shows how many numbers are on it, and typing a number shows
+  whether it is. Changing `DB_ENCRYPT_KEY` loses the list.
+- **The audit log** records `caller_data.searched`, `caller_data.exported`, `caller_data.erased`,
+  `caller_data.opt_out_added` and `caller_data.opt_out_removed`, each with a request id, who, when and counts, and never
+  the number or the name: only `caller_ref`, a keyed hash of the number, so requests about the same caller can be
+  matched up. The download's file carries the same request id. Search is limited to 30 a minute; export, erase and the
+  switch to 10.
+- **For developers:** `backend/services/caller_data.py` lists every place a caller's data can be as `FINDERS`: what the
+  page shows, what the export holds and what Erase does (appointments are one). Call recordings (#32) will add one
+  `Finder` there; the page shows whatever the API sends.
+
 ### Appointment booking
 
 Issue #39. The receptionist books, moves and cancels appointments in Google Calendar or Microsoft 365 during calls.
@@ -475,6 +525,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `members.change_role`: change people's role, switches and extension, switch them off, remove them, and (for people only here) their sign-in details | ✓ | ✓ | | | |
 | `roles.manage`: Settings → Roles & permissions | ✓ | ✓ | | | |
 | `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | | |
+| `callers.data_requests`: Settings → Privacy → Caller data requests (find, export, erase, don't record); never for department-limited people | ✓ | ✓ | | | |
 
 An organisation's own roles hold whichever of these they're given. `PUT /api/tenants/{id}` checks only the fields
 whose value actually changes, each against its capability (`TENANT_FIELD_CAPS`); name, subdomain, status, server
