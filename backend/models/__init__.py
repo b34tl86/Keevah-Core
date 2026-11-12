@@ -22,3 +22,7 @@ from backend.models.waiting_audio import WaitingAudioFile
 __all__ = ["ApiToken", "AuditEvent", "BackupRecord", "CallLog", "CallTally", "CallTallyBreakdown", "Contact", "Disposition", "Incident", "KnowledgeChunk", "KnowledgePage", "KnowledgeQuestion", "KnowledgeSource", "LoginChallenge", "MemberRole", "Membership", "RecoveryCode", "Role", "Speaker", "StaffPin", "SystemSetting",
            "Tenant", "TestCall", "Transcript", "User", "UserFactor", "UserRole", "UserSession", "VerificationCode",
            "WaitingAudioFile", "Webhook", "WebhookDelivery"]
+
+from backend.models.call_block import CallBlockEntry  # noqa: E402 - spam and robocall blocking (issue #35)
+
+__all__ += ["CallBlockEntry"]

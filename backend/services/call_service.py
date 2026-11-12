@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_tally, local_time, returning_callers, test_calls
+from backend.services import call_blocking, call_tally, local_time, returning_callers, test_calls
 from backend.services.knowledge import questions as knowledge_questions
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ class CallLogFilters:
     date_to: date | None = None
     flagged: bool | None = None  # only calls where the caller asked for the instructions (issue #7)
     needs_attention: bool | None = None  # only calls with a frustrated or stuck caller (issue #42)
+    spam: bool | None = None  # only calls flagged as likely spam (issue #35)
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
@@ -108,6 +109,8 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.disposition == filters.disposition)
     if filters.flagged:
         query = query.where(CallLog.flagged.is_(True))
+    if filters.spam:
+        query = query.where(CallLog.spam_reason.is_not(None))
     if filters.needs_attention:
         query = query.where(CallLog.needs_attention.is_(True))
     start, end = local_time.day_bounds(filters.date_from, filters.date_to, scope.zone)
@@ -132,7 +135,7 @@ def list_call_logs(
 def compute_metrics(db: Session, scope: "OrgScope", active_calls: int) -> dict:
     today = local_time.today(scope.zone)
     todays = scoped_query(scope, CallLogFilters(date_from=today)).where(
-        CallLog.is_test.is_(False)).subquery()
+        CallLog.is_test.is_(False), CallLog.disposition != Disposition.blocked).subquery()
     total, avg_duration, transferred = db.execute(select(
         func.count(),
         func.avg(todays.c.duration_seconds),
@@ -183,8 +186,12 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     # neither usage nor a question for "Couldn't answer".
     test = test_calls.claimed_by(db, tenant_id, data.call_uuid)
     log.is_test = test is not None
+    tenant = db.get(Tenant, tenant_id)
+    # Likely spam (issue #35), judged before the call is added so its counts are of earlier calls.
+    call_blocking.assess_spam(db, tenant, log, said_anything=any(
+        t.speaker.value == "caller" and t.text.strip() for t in data.transcripts))
     db.add(log)
-    call_tally.record(db, db.get(Tenant, tenant_id), log)
+    call_tally.record(db, tenant, log)
     if not log.is_test:
         for question in data.unanswered_questions:  # same transaction as the call; replays returned above
             knowledge_questions.record(db, tenant_id, question, data.disposition.value)

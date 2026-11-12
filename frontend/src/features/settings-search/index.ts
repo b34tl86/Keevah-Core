@@ -24,6 +24,8 @@ const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "set
 const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
+const BLOCKED: Page = { page: "Blocked numbers", path: "/settings/blocked-numbers", who: "calls.block", scoped: true };
+const PLATFORM_BLOCKED: Page = { page: "Blocked numbers (all organisations)", path: "/settings/platform-blocked-numbers", who: "operators" };
 const CONTACTS: Page = { page: "Contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
@@ -388,6 +390,7 @@ export const SETTINGS: readonly Setting[] = [
   },
 
   // ---- Organisation → Contacts, Users, Usage
+  whole(BLOCKED, ["spam", "robocalls", "block", "blocklist", "unblock", "allow list", "nuisance calls", "auto-block"]),
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial", "callers"]),
   {
     ...CONTACTS,
@@ -429,6 +432,7 @@ export const SETTINGS: readonly Setting[] = [
     words: ["fallback"],
   },
 
+  whole(PLATFORM_BLOCKED, ["spam", "robocalls", "blocklist", "every organisation", "platform-wide"]),
   whole(PLATFORM_USAGE, ["ai cost", "spend", "billing", "every organisation"]),
   { ...PLATFORM_USAGE, label: "AI cost rates", id: "rates", words: ["pricing", "price"] },
   { ...PLATFORM_USAGE, label: "Currency", section: "AI cost rates", id: "rates-currency", words: ["usd"] },

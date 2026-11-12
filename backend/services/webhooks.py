@@ -247,7 +247,7 @@ def _transfers(call: CallLog) -> list[dict]:
 def notify_call_stored(db: Session, call: CallLog) -> None:
     """A finished call was saved: call.ended, and message.taken and call.transferred when they apply. Test calls
     from Setup send nothing. Adds rows; the caller commits."""
-    if call.is_test:
+    if call.is_test or call.disposition == Disposition.blocked:  # a blocked caller (#35) never reached Keeva
         return
     data = call_payload(call)
     emit(db, call.tenant_id, "call.ended", data)

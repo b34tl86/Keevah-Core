@@ -28,6 +28,7 @@ export type Capability =
   | "setup.run"
   | "audit.view"
   | "dial_out.manage"
+  | "calls.block"
   | "integrations.manage";
 
 /** Operators may do everything; a member, what the active organisation's membership gives them. */

@@ -325,6 +325,7 @@ ORG_ROWS: dict[str, str] = {
     "knowledge_questions": "tenant_id = :t",
     "audit_events": "tenant_id = :t",
     "waiting_audio_files": "tenant_id = :t",
+    "call_block_entries": "tenant_id = :t",  # its block and allow lists (#35); never the platform's
     "webhooks": "tenant_id = :t",  # #40; the signing secret and address stay encrypted with the server's key
     "webhook_deliveries": "tenant_id = :t",
 }

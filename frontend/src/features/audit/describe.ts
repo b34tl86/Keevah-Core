@@ -114,6 +114,13 @@ const LABELS: Record<string, string> = {
   "contact.created": "Added a contact",
   "contact.updated": "Changed a contact",
   "contact.deleted": "Deleted a contact",
+  // Spam and robocall blocking (issue #35).
+  "call_block.added": "Blocked a number",
+  "call_block.removed": "Unblocked a number",
+  "call_block.auto_added": "Auto-blocked a likely spam number",
+  "call_block.settings_changed": "Changed what blocked callers get",
+  "call_block.platform_added": "Blocked a number for every organisation",
+  "call_block.platform_removed": "Unblocked a number for every organisation",
   "webhook.created": "Added a webhook",
   "webhook.updated": "Changed a webhook",
   "webhook.deleted": "Deleted a webhook",
@@ -335,6 +342,11 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action.startsWith("staff.pin_")) {
     const person = typeof d.person === "string" ? d.person : "";
     return event.action === "staff.pin_locked" && person ? `${person} can't dial out for an hour` : person;
+  }
+  if (event.action.startsWith("call_block.") && typeof d.number === "string") {
+    // "+44 7700 900123 · allow list", "+234 (prefix)"; an allow-list entry says so, a block is what's expected.
+    const what = `${d.number}${d.kind === "prefix" ? " (prefix)" : ""}${d.list === "allow" ? " · allow list" : ""}`;
+    return event.action === "call_block.auto_added" ? `${what} · likely spam` : what;
   }
   // Webhooks and API tokens (#40): which one. Never a secret or a token: the backend doesn't record them.
   if (event.action.startsWith("webhook.") && typeof d.webhook === "string") {

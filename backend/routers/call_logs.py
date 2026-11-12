@@ -57,10 +57,12 @@ def call_log_filters(
     date_to: Annotated[date | None, Blankable] = None,
     flagged: Annotated[bool | None, Blankable] = None,
     needs_attention: Annotated[bool | None, Blankable] = None,
+    spam: Annotated[bool | None, Blankable] = None,
 ) -> CallLogFilters:
     """The filters a person typed. ?tenant_id= isn't one of them: org_scope reads it."""
     return CallLogFilters(q, caller_id, caller_name, caller_company, reference_number,
-                          disposition, date_from, date_to, flagged or None, needs_attention or None)
+                          disposition, date_from, date_to, flagged or None, needs_attention or None,
+                          spam=spam or None)
 
 
 @router.get("", response_model=CallLogPage)

@@ -20,6 +20,7 @@ class MonthUsage:
     month: str
     calls: int
     minutes: int
+    blocked: int = 0  # calls turned away by a blocklist (issue #35): never in calls or minutes
 
 
 @dataclass(frozen=True)
@@ -63,10 +64,10 @@ def monthly(db: Session, tenant_id: int, months: int = 12, today: date | None = 
     wanted = recent_months(today, months)
     if earliest:
         wanted = [m for m in wanted if m >= earliest] or wanted[:1]
-    found = {m: (c, n) for m, c, n in db.execute(
-        select(month, func.sum(CallTally.calls), func.sum(CallTally.rounded_minutes))
+    found = {m: (c, n, b) for m, c, n, b in db.execute(
+        select(month, func.sum(CallTally.calls), func.sum(CallTally.rounded_minutes), func.sum(CallTally.blocked))
         .where(CallTally.tenant_id == tenant_id, month.in_(wanted)).group_by(month))}
-    return [MonthUsage(m, *(int(v) for v in found.get(m, (0, 0)))) for m in wanted]
+    return [MonthUsage(m, *(int(v or 0) for v in found.get(m, (0, 0, 0)))) for m in wanted]
 
 
 def by_organisation(db: Session, month: str) -> list[OrgUsage]:

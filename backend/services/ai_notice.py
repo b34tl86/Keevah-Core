@@ -285,7 +285,10 @@ def wanted(db: Session) -> list[Notice]:
     model = ai_models.get_models(db).live_model
     tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name, Tenant.id)).all()
     notices = [for_tenant(tenant, model) for tenant in tenants if tenant.ai_notice_enabled]
-    return notices + [notice for tenant in tenants for notice in waiting_audio.spoken(tenant, model)]
+    notices += [notice for tenant in tenants for notice in waiting_audio.spoken(tenant, model)]
+    from backend.services import call_blocking  # what blocked callers hear, when they get a message (issue #35)
+
+    return notices + [n for tenant in tenants if (n := call_blocking.message_notice(tenant, model)) is not None]
 
 
 def _tidy(keep: set[str], now: float) -> None:

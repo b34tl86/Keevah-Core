@@ -30,9 +30,10 @@ STAFF_MATCHES = ("recognised", "ambiguous")
 
 
 def is_blocked(db: Session, tenant_id: int, number: str) -> bool:
-    """Whether the organisation has blocked this number. Blocked numbers are never saved as contacts."""
-    # joined to #35's is_blocked after merge: return blocking.is_blocked(db, tenant_id, number)
-    return False
+    """Whether the organisation has blocked this number (issue #35). Blocked numbers are never saved as contacts."""
+    from backend.services import call_blocking
+
+    return call_blocking.is_blocked(db, tenant_id, number)
 
 
 def number_of(tenant: Tenant, caller_id: str | None) -> str | None:

@@ -13,17 +13,20 @@ from fastapi import (
     Response,
     status,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.dependencies import get_db
 from backend.middleware.rate_limit import limiter
-from backend.models import Tenant
+from backend.models import CallLog, Disposition, Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import (
     DialOutRequest,
     DialOutResult,
     LiveCallUpdate,
+    ScreenCall,
+    ScreenResult,
     StaffPerson,
     TelephonyConfig,
     TestCallClaim,
@@ -35,6 +38,7 @@ from backend.services import (
     ai_models,
     ai_notice,
     audit_service,
+    call_blocking,
     contacts,
     gemini_key,
     returning_callers,
@@ -190,7 +194,10 @@ def _call_started(db: Session, body: LiveCallUpdate) -> None:
     """Webhooks (#40): call.started, the first time the telephony service tells us about a call. Never for a test
     call from Setup. A failure is logged and never fails the update."""
     try:
-        if test_calls.claimed_by(db, body.tenant_id, body.call_uuid) is None:
+        # Nor for a blocked caller (issue #35): the screen logged it, and it never reached the receptionist.
+        blocked = db.scalar(select(CallLog.id).where(CallLog.call_uuid == body.call_uuid,
+                                                     CallLog.disposition == Disposition.blocked))
+        if blocked is None and test_calls.claimed_by(db, body.tenant_id, body.call_uuid) is None:
             webhooks.notify_call_started(db, body.tenant_id, body.call_uuid, started_at=body.started_at,
                                          caller_number=body.caller_id, caller_name=body.caller_name)
             db.commit()
@@ -293,3 +300,22 @@ def dial_out(body: DialOutRequest, request: Request, db: Session = Depends(get_d
     db.commit()
     return DialOutResult(ok=True, dial=dial_string(number, tenant.outside_line_prefix or ""), number=number,
                          contact=contact)
+
+
+@router.post("/calls/screen", response_model=ScreenResult, response_model_exclude_none=True)
+@limiter.exempt
+def screen_call(body: ScreenCall, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Spam and robocall blocking (issue #35): asked by the telephony service for every new call, before the AI
+    answers. A blocked call is logged here and never reaches the AI; what the caller gets is the organisation's
+    choice. A message that isn't recorded yet is recorded now, and this caller is hung up on instead."""
+    tenant = _active_tenant(db, body.tenant_id)
+    decision = call_blocking.screen(db, tenant, caller_id=body.caller_id, caller_name=body.caller_name,
+                                    call_uuid=body.call_uuid, live_model=ai_models.get_models(db).live_model)
+    db.commit()
+    if decision.unrecorded is not None:
+        notice = decision.unrecorded
+        background_tasks.add_task(ai_notice.ensure_audio, notice.text, notice.voice, notice.model)
+    if not decision.blocked:
+        return ScreenResult(blocked=False)
+    return ScreenResult(blocked=True, action=decision.action, message_key=decision.message_key,
+                        fallback_extension=decision.fallback_extension)

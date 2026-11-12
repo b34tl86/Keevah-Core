@@ -539,6 +539,33 @@ describe("CallDetailRoute", () => {
     expect(screen.queryByRole("button", { name: "Email to a member" })).not.toBeInTheDocument();
   });
 
+  it("says why a call looks like spam, and blocks its number after asking (issue #35)", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ spam_reason: "short_repeat" }));
+    const blocked: Array<string | null> = [];
+    server.use(
+      http.post("/api/call-logs/:id/block", ({ request, params }) => {
+        blocked.push(`${params.id as string}@${new URL(request.url).searchParams.get("tenant_id")}`);
+        return HttpResponse.json({ id: 3, list: "block", kind: "number", number: "+971501234567", note: null, source: "call", created_at: "2026-11-01T09:00:00", created_by: "Sam", blocked_calls: 0, last_blocked_at: null }, { status: 201 });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101", makeMe("receptionist"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Likely spam", { selector: "dt" }).nextElementSibling).toHaveTextContent(/Very short calls/);
+    await user.click(within(dialog).getByRole("button", { name: "Block this number" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Block +971 50 123 4567?" });
+    await user.click(within(confirm).getByRole("button", { name: "Block" }));
+    await waitFor(() => expect(blocked).toEqual(["101@7"]));
+  });
+
+  it("staff can't block numbers", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", makeMe("viewer"));
+    await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(screen.queryByRole("button", { name: "Block this number" })).not.toBeInTheDocument();
+  });
+
   it("reports a clipboard failure", async () => {
     mockCallLogList();
     mockCallLogDetail();

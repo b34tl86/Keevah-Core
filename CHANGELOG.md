@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Spam and robocall blocking** (#35). Blocked callers never reach the AI and don't count as AI usage.
+  - **Settings → Blocked numbers**: each organisation's blocklist and allow list, by whole number or by prefix (such as `+234`). Numbers are matched however the phone system writes them (`+44…`, `0044…`, `050…` or `+971 50…`). Staff extensions, contacts an admin added or staff dialled, and numbers on the allow list are never blocked; a contact saved From a call (#41) can still be blocked, and a blocked number is never saved as one.
+  - **Block this number** in a call's details in Call logs, and a **Block** button on calls flagged as likely spam. Unblock in Settings → Blocked numbers.
+  - **What blocked callers get** (owners and admins): hang up (the default), a short message in the receptionist's voice (recorded once, like the AI notice), or the fallback extension. The call is decided before the AI starts.
+  - **Likely spam**: a call where the caller said nothing, very short calls again and again from one number, or many calls from one number in an hour are flagged "Likely spam" with the reason. Call logs can filter on it. **Block likely spam automatically** is off by default.
+  - **Blocked calls** are logged as "Blocked" (Call logs filter by outcome), counted apart on Usage, and left out of calls, minutes, the dashboard and AI cost.
+  - **Settings → Platform → Blocked numbers**: super admins block numbers for every organisation.
+  - A new permission, **Block callers** (`calls.block`), for Owners, Admins, Managers and Receptionists. Blocking, unblocking, auto-blocking and changes to what blocked callers get are in the audit log.
 - **Notice frustrated callers** (#42), in Settings → Voice and greeting, on by default. When a caller asks for a person, repeats themselves, says they're unhappy, sounds upset, or Keeva can't help them twice, she flags the call and offers a person.
   - **What the receptionist does then:** **Offer to put them through** (the default), or **Put them through automatically**: to the right department if she knows it, otherwise the fallback extension. If nobody answers, or the office is closed, she takes an urgent message.
   - Keeva notices the signs herself. Keevah also checks the transcript for a caller asking for a real person, the same request said twice, and Keeva saying twice that she doesn't have the information. A raised voice isn't measured; Keeva hears the caller's tone.
