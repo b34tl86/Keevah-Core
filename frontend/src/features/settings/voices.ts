@@ -5,6 +5,9 @@ import { withActiveOrg } from "@/auth/active-org";
 import { api } from "@/lib/api";
 import type { VoiceInfo } from "@/types/api";
 
+/** What a new organisation gets; marked "(Default)" in the picker. */
+export const DEFAULT_VOICE = "Aoede";
+
 // Same list as backend/voice_catalog.py; shown until /api/voices answers.
 export const VOICE_OPTIONS: VoiceInfo[] = [
   { id: "Aoede", name: "Aoede", gender: "Female", tone: "Breezy", description: "Relaxed and easy-going; a friendly all-rounder." },

@@ -2,24 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useWatch, type Control, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type { Tenant } from "@/types/api";
 import { NoticeField } from "./NoticeField";
-import {
-  charCount,
-  describedBy,
-  formatCount,
-  PROMPT_MAX,
-  type SettingsValues,
-  type SupportedVoice,
-} from "./settings-form";
+import { charCount, describedBy, formatCount, PROMPT_MAX, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
-import { VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
+import { DEFAULT_VOICE, VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
 
 export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValues> }) {
   const { register } = form;
@@ -76,14 +69,7 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
         </Field>
 
-        <Field data-invalid={!!errors.ai_voice}>
-          <FieldLabel id="ai-voice-label">Receptionist voice</FieldLabel>
-          <FieldDescription id="ai-voice-description">
-            Choose the voice the AI receptionist uses when speaking with callers. Listen to a sample before saving.
-          </FieldDescription>
-          <VoicePicker form={form} />
-          <FieldError id="ai-voice-error">{errors.ai_voice?.message}</FieldError>
-        </Field>
+        <VoicePicker form={form} />
 
         <NoiseReductionField form={form} />
       </FieldGroup>
@@ -188,105 +174,78 @@ function NoiseReductionField({ form }: { form: UseFormReturn<SettingsValues> }) 
   );
 }
 
+/**
+ * A select grouped by gender, a Preview button for whichever voice is picked (before saving), and a line under it
+ * naming the picked voice, its gender, style and description (#20). Callers only hear a new voice once it's saved.
+ */
 function VoicePicker({ form }: { form: UseFormReturn<SettingsValues> }) {
   const { data: voices = VOICE_OPTIONS } = useQuery(voicesQuery());
-  const selectedVoice = useWatch({ control: form.control, name: "ai_voice" }) ?? "Aoede";
+  const selectedVoice = useWatch({ control: form.control, name: "ai_voice" }) ?? DEFAULT_VOICE;
+  const savedVoice = form.formState.defaultValues?.ai_voice;
+  const error = form.formState.errors.ai_voice;
   const { playingVoice, play } = useVoicePreview();
 
+  const voice = voices.find((v) => v.id === selectedVoice);
+  const name = voice?.name ?? selectedVoice;
+  const isPlaying = playingVoice === selectedVoice;
+  const genders = [...new Set(voices.map((v) => v.gender))];
+  const unsaved = !!savedVoice && savedVoice !== selectedVoice;
+
   return (
-    <div
-      id="ai-voice"
-      role="radiogroup"
-      aria-labelledby="ai-voice-label"
-      aria-describedby="ai-voice-description"
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-    >
-      {voices.map((voice) => {
-        const isSelected = selectedVoice === voice.id;
-        const isPlaying = playingVoice === voice.id;
-
-        return (
-          <div
-            key={voice.id}
-            role="radio"
-            aria-checked={isSelected}
-            tabIndex={0}
-            onClick={() =>
-              form.setValue("ai_voice", voice.id as SupportedVoice, { shouldDirty: true, shouldValidate: true })
-            }
-            onKeyDown={(e) => {
-              if (e.key === " " || e.key === "Enter") {
-                e.preventDefault();
-                form.setValue("ai_voice", voice.id as SupportedVoice, { shouldDirty: true, shouldValidate: true });
-              }
-            }}
-            className={cn(
-              "group relative flex flex-col justify-between rounded-xl border p-3.5 text-left transition-[border-color,background-color,box-shadow] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 select-none",
-              isSelected
-                ? "border-primary bg-primary/[0.04] shadow-xs ring-1 ring-primary/40"
-                : "border-border bg-card hover:border-muted-foreground/30 hover:bg-muted/40",
-            )}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-heading text-sm font-semibold text-foreground tracking-tight">
-                    {voice.name}
-                  </span>
-                  {voice.id === "Aoede" && (
-                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-medium text-primary border-primary/30">
-                      Default
-                    </Badge>
-                  )}
-                  <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal">
-                    {voice.gender}
-                  </Badge>
-                </div>
-                <div
-                  className={cn(
-                    "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-                    isSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
-                  )}
-                  aria-hidden="true"
-                >
-                  {isSelected && <div className="size-1.5 rounded-full bg-background" />}
-                </div>
-              </div>
-
-              <p className="mt-1.5 text-xs font-medium text-foreground/80">{voice.tone}</p>
-              <p className="mt-1 text-xs text-muted-foreground leading-relaxed line-clamp-2">{voice.description}</p>
-            </div>
-
-            <Button
-              type="button"
-              variant={isPlaying ? "default" : "outline"}
-              size="sm"
-              className={cn(
-                "mt-3 h-7 w-full gap-1.5 text-xs font-medium transition-colors",
-                isPlaying ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-card hover:bg-muted",
-              )}
-              aria-label={isPlaying ? `Stop preview for ${voice.name}` : `Listen to ${voice.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                play(voice.id);
-              }}
-            >
-              {isPlaying ? (
-                <>
-                  <SquareIcon className="size-3 fill-current" aria-hidden="true" />
-                  <span>Stop sample</span>
-                </>
-              ) : (
-                <>
-                  <PlayIcon className="size-3 fill-current" aria-hidden="true" />
-                  <span>Preview voice</span>
-                </>
-              )}
-            </Button>
-          </div>
-        );
-      })}
-    </div>
+    <Field data-invalid={!!error}>
+      <FieldLabel htmlFor="ai-voice">Receptionist voice</FieldLabel>
+      <div className="flex items-center gap-2">
+        <NativeSelect
+          id="ai-voice"
+          className="sm:max-w-xs"
+          aria-invalid={!!error}
+          aria-describedby={describedBy("ai-voice-description", error && "ai-voice-error")}
+          {...form.register("ai_voice")}
+        >
+          {genders.map((gender) => (
+            <optgroup key={gender} label={gender}>
+              {voices
+                .filter((v) => v.gender === gender)
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} — {v.gender} · {v.tone}
+                    {v.id === DEFAULT_VOICE ? " (Default)" : ""}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </NativeSelect>
+        <Button
+          type="button"
+          variant="outline"
+          className="shrink-0 gap-1.5"
+          aria-label={isPlaying ? `Stop ${name} sample` : `Preview ${name}`}
+          onClick={() => play(selectedVoice)}
+        >
+          {isPlaying ? (
+            <SquareIcon className="size-3 fill-current" aria-hidden="true" />
+          ) : (
+            <PlayIcon className="size-3 fill-current" aria-hidden="true" />
+          )}
+          {isPlaying ? "Stop" : "Preview"}
+        </Button>
+      </div>
+      <FieldDescription id="ai-voice-description">
+        {voice ? (
+          <>
+            <span className="font-medium text-foreground">{voice.name}</span> · {voice.gender} · {voice.tone} —{" "}
+            {voice.description}
+          </>
+        ) : (
+          name
+        )}
+        {unsaved && ` Callers hear ${savedVoice} until you save.`}
+      </FieldDescription>
+      <span className="sr-only" aria-live="polite">
+        {isPlaying ? `Playing the ${name} sample.` : ""}
+      </span>
+      <FieldError id="ai-voice-error">{error?.message}</FieldError>
+    </Field>
   );
 }
 
