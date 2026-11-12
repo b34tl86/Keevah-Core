@@ -44,6 +44,11 @@ export function FlaggedBadge() {
   return <ToneBadge tone="warning">Asked for instructions</ToneBadge>;
 }
 
+/** The call looks like spam (issue #35); the reason is in the call's sheet. */
+export function SpamBadge() {
+  return <ToneBadge tone="warning">Likely spam</ToneBadge>;
+}
+
 /** A member role ("Owner"), "Operator", or a legacy account role until those go. An unknown role (a custom one, or an
  * account whose roles live on its memberships) shows its own name, never a crash. */
 export function RoleBadge({ role, label }: { role: Role | RoleKey | "operator" | (string & {}); label?: string }) {

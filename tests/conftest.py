@@ -629,6 +629,12 @@ def world(db, harbourline, bluebay) -> World:
                             created_at=long_ago, updated_at=long_ago)
     db.add_all([link, note, question, test, contact, jingle, waiting_test])
     db.commit()
+    from backend.models import CallBlockEntry  # spam blocking (issue #35): one of Harbourline's, one platform-wide
+
+    blocked = CallBlockEntry(tenant_id=a.id, list="block", kind="number", value="447700900123", label="+44 7700 900123")
+    platform_blocked = CallBlockEntry(tenant_id=None, list="block", kind="prefix", value="882", label="+882")
+    db.add_all([blocked, platform_blocked])
+    db.commit()
     page = KnowledgePage(source_id=link.id, tenant_id=a.id, locator="https://harbourline.test/faq", title="FAQ",
                          status="read", text="Parking is free after 6 pm.")
     db.add(page)
@@ -659,5 +665,6 @@ def world(db, harbourline, bluebay) -> World:
         "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99",  # a call in progress, put in the live registry by tests
         "role_id": desk.id,  # Harbourline's own role, which nobody has
         "file_id": jingle.id, "track": "calm-piano", "waiting_test_id": waiting_test.id,
+        "entry_id": blocked.id, "platform_entry_id": platform_blocked.id,
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

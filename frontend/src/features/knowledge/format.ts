@@ -69,6 +69,7 @@ const OUTCOMES: Record<Disposition, string> = {
   voicemail: "message taken",
   completed: "call continued",
   abandoned: "caller hung up",
+  blocked: "caller blocked",
 };
 
 /** "Asked 3 times · last on 22 Oct 2026 · put through to staff". */

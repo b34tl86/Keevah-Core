@@ -38,6 +38,7 @@ class Cap(StrEnum):
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
+    CALLS_BLOCK = "calls.block"  # block and unblock callers, and keep the allow list (#35)
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.CALLS_EXPORT: CapInfo("Call logs", "Export call logs", "Download calls as a spreadsheet (CSV)."),
     Cap.CALLS_RESEND_EMAIL: CapInfo("Call logs", "Email and share calls",
                                     "Send a call's summary again, or share a call with a colleague."),
+    Cap.CALLS_BLOCK: CapInfo("Call logs", "Block callers",
+                             "Block a number from the call log, unblock it, and keep numbers that are never blocked."),
     Cap.CALLS_MARK_RETURNED: CapInfo("Messages", "Mark messages as returned",
                                      "Tick off a message once the caller has been called back."),
     Cap.KNOWLEDGE_VIEW: CapInfo("Knowledge", "View knowledge", "See what the receptionist knows and ask it questions."),
@@ -134,9 +137,10 @@ class BuiltinRole:
 _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT,
                          Cap.CALLS_MARK_RETURNED})
 _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE})
+                                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE,
+                                Cap.CALLS_BLOCK})  # they see the spam first (#35)
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
-                               Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT}
+                               Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK}
 
 # In the order roles are offered, highest first.
 BUILTIN_ROLES: dict[str, BuiltinRole] = {

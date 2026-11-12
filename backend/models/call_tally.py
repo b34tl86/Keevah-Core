@@ -23,3 +23,5 @@ class CallTally(Base):
     seconds: Mapped[int] = mapped_column(default=0)
     after_hours: Mapped[int] = mapped_column(default=0)  # calls that came while the office was closed
     rounded_minutes: Mapped[int] = mapped_column(default=0)  # each call rounded up to a whole minute, summed
+    # Calls turned away by a blocklist (issue #35): counted here only, never in calls, minutes or usage.
+    blocked: Mapped[int] = mapped_column(default=0, server_default="0")

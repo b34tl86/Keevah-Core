@@ -13,6 +13,8 @@ class Disposition(str, enum.Enum):
     transferred = "transferred"
     voicemail = "voicemail"
     abandoned = "abandoned"
+    # On a blocklist (issue #35): turned away before the AI answered. Never usage; counted apart in the tally.
+    blocked = "blocked"
 
 
 class Speaker(str, enum.Enum):
@@ -71,6 +73,8 @@ class CallLog(Base):
     flagged: Mapped[bool] = mapped_column(default=False, server_default="0", index=True)
     # What they said, as [{kind, text, timestamp_ms}]; encrypted like the transcript.
     security_flags: Mapped[list[dict] | None] = mapped_column(EncryptedJSON)
+    # Likely spam (issue #35): "no_speech", "short_repeat" or "many_calls"; null when it doesn't look like spam.
+    spam_reason: Mapped[str | None] = mapped_column(String(20), default=None)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     transcripts: Mapped[list[Transcript]] = relationship(

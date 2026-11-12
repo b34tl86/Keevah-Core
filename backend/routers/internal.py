@@ -24,6 +24,8 @@ from backend.schemas.internal import (
     DialOutRequest,
     DialOutResult,
     LiveCallUpdate,
+    ScreenCall,
+    ScreenResult,
     StaffPerson,
     TelephonyConfig,
     TestCallClaim,
@@ -35,6 +37,7 @@ from backend.services import (
     ai_models,
     ai_notice,
     audit_service,
+    call_blocking,
     contacts,
     gemini_key,
     staff_pins,
@@ -248,3 +251,22 @@ def dial_out(body: DialOutRequest, request: Request, db: Session = Depends(get_d
     db.commit()
     return DialOutResult(ok=True, dial=dial_string(number, tenant.outside_line_prefix or ""), number=number,
                          contact=contact)
+
+
+@router.post("/calls/screen", response_model=ScreenResult, response_model_exclude_none=True)
+@limiter.exempt
+def screen_call(body: ScreenCall, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Spam and robocall blocking (issue #35): asked by the telephony service for every new call, before the AI
+    answers. A blocked call is logged here and never reaches the AI; what the caller gets is the organisation's
+    choice. A message that isn't recorded yet is recorded now, and this caller is hung up on instead."""
+    tenant = _active_tenant(db, body.tenant_id)
+    decision = call_blocking.screen(db, tenant, caller_id=body.caller_id, caller_name=body.caller_name,
+                                    call_uuid=body.call_uuid, live_model=ai_models.get_models(db).live_model)
+    db.commit()
+    if decision.unrecorded is not None:
+        notice = decision.unrecorded
+        background_tasks.add_task(ai_notice.ensure_audio, notice.text, notice.voice, notice.model)
+    if not decision.blocked:
+        return ScreenResult(blocked=False)
+    return ScreenResult(blocked=True, action=decision.action, message_key=decision.message_key,
+                        fallback_extension=decision.fallback_extension)

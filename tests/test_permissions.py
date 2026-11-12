@@ -23,10 +23,11 @@ from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantUpdate
 MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
            Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT,
            Cap.CALLS_TAKE_OVER,  # sending a live call to the fallback (issue #16)
-           Cap.CALLS_TAKE}  # and taking it to their own phone (issue #17)
+           Cap.CALLS_TAKE,  # and taking it to their own phone (issue #17)
+           Cap.CALLS_BLOCK}  # blocking spam callers (issue #35)
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE}
+                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK}
 
 
 def builtin(key: str) -> RoleSpec:

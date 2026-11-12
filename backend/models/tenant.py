@@ -74,6 +74,9 @@ class Tenant(Base):
     # What callers hear while they wait (warm transfers, the fallback and takeovers): {"default": choice,
     # "departments": {name: choice}}, as backend/schemas/waiting_audio.py. None: the hold tone, no messages.
     waiting_audio: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    # Spam and robocall blocking (issue #35): {"action": "hang_up"|"message"|"fallback", "message": str|None,
+    # "auto_block": bool}, as backend/services/call_blocking.py reads it. None: hang up, no auto-block.
+    call_blocking: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Its admins and viewers see server status on their dashboard (plain states only); set by super admins.
     show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)

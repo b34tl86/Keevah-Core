@@ -94,6 +94,13 @@ class CallLogIngest(BaseModel):
     def _uuid(cls, v: str | None) -> str | None:
         return None if v is None else str(UUID(v))
 
+    @field_validator("disposition")
+    @classmethod
+    def _not_blocked(cls, v: Disposition) -> Disposition:
+        if v == Disposition.blocked:  # only the backend's own screening logs a blocked call (issue #35)
+            raise ValueError("a call the AI answered can't be a blocked call")
+        return v
+
 
 class TranscriptOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -124,6 +131,7 @@ class CallLogOut(BaseModel):
     returned_at: datetime | None
     is_test: bool
     flagged: bool = False
+    spam_reason: str | None = None  # likely spam (issue #35): "no_speech", "short_repeat" or "many_calls"
     created_at: datetime
 
 

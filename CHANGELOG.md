@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Spam and robocall blocking** (#35). Blocked callers never reach the AI and don't count as AI usage.
+  - **Settings → Blocked numbers**: each organisation's blocklist and allow list, by whole number or by prefix (such as `+234`). Numbers are matched however the phone system writes them (`+44…`, `0044…`, `050…` or `+971 50…`). Staff extensions, dial-out contacts and numbers on the allow list are never blocked.
+  - **Block this number** in a call's details in Call logs, and a **Block** button on calls flagged as likely spam. Unblock in Settings → Blocked numbers.
+  - **What blocked callers get** (owners and admins): hang up (the default), a short message in the receptionist's voice (recorded once, like the AI notice), or the fallback extension. The call is decided before the AI starts.
+  - **Likely spam**: a call where the caller said nothing, very short calls again and again from one number, or many calls from one number in an hour are flagged "Likely spam" with the reason. Call logs can filter on it. **Block likely spam automatically** is off by default.
+  - **Blocked calls** are logged as "Blocked" (Call logs filter by outcome), counted apart on Usage, and left out of calls, minutes, the dashboard and AI cost.
+  - **Settings → Platform → Blocked numbers**: super admins block numbers for every organisation.
+  - A new permission, **Block callers** (`calls.block`), for Owners, Admins, Managers and Receptionists. Blocking, unblocking, auto-blocking and changes to what blocked callers get are in the audit log.
+
 ## [1.15.0] - 2026-11-12
 
 Back up before every update, roll back from the dashboard, and keep secrets out of the logs.

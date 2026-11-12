@@ -278,6 +278,7 @@ describe("SettingsPage: which organisation", () => {
       "/settings/staff",
       "/settings/dial-out",
       "/settings/contacts",
+      "/settings/blocked-numbers",
       "/settings/email-summaries",
       "/settings/retention",
       "/settings/usage",
@@ -2306,7 +2307,7 @@ describe("SettingsPage: what each person can change", () => {
     const pages = within(nav)
       .getAllByRole("link", { hidden: true })
       .map((l) => l.textContent);
-    expect(pages).toEqual(["Knowledge", "Opening hours", "Departments", "Staff directory", "My account"]);
+    expect(pages).toEqual(["Knowledge", "Opening hours", "Departments", "Staff directory", "Blocked numbers", "My account"]);
     expect(screen.queryByRole("heading", { name: "PBX connection" })).toBeNull();
 
     await openPage(user, "Opening hours");

@@ -11,6 +11,7 @@ export const FILTER_KEYS = [
   "q",
   "disposition",
   "flagged",
+  "spam",
   "date_from",
   "date_to",
   "caller_id",
@@ -28,6 +29,7 @@ export const FILTER_LABELS: Record<FilterKey, string> = {
   q: "Search",
   disposition: "Outcome",
   flagged: "Asked for instructions",
+  spam: "Likely spam",
   date_from: "From",
   date_to: "To",
   caller_id: "Caller number",
@@ -75,6 +77,7 @@ export function parseCallLogFilters(params: URLSearchParams, canFilterTenant: bo
   const disposition = params.get("disposition")?.trim();
   if (disposition && isDisposition(disposition)) filters.disposition = disposition;
   if (params.get("flagged")?.trim() === "true") filters.flagged = true;
+  if (params.get("spam")?.trim() === "true") filters.spam = true;
 
   const from = params.get("date_from")?.trim();
   const to = params.get("date_to")?.trim();
