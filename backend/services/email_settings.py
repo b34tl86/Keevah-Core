@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend.config import settings
 from backend.models import SystemSetting, User
 from backend.schemas.common import STRICT_INPUT, Hostname, Port
-from backend.services.crypto import decrypt_value, encrypt_value
+from backend.services.crypto import decrypt_secret, encrypt_value
 
 log = logging.getLogger(__name__)
 KEY = "email_settings"
@@ -113,7 +113,7 @@ def get_decrypted_smtp_password(raw: dict) -> str | None:
     if not enc:
         return None
     try:
-        return decrypt_value(enc)
+        return decrypt_secret(enc)
     except InvalidToken:
         log.warning("Failed to decrypt system SMTP password")
         return None

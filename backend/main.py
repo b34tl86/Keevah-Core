@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from fastapi import FastAPI
 
-from backend import models  # noqa: F401  (registers tables)
+from backend import log_safety, models  # noqa: F401  (models registers the tables)
 from backend.config import settings
 from backend.database import Base, SessionLocal, engine, run_migrations
 from backend.middleware.csrf import CSRFMiddleware
@@ -47,6 +47,9 @@ from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.services.test_calls import jobs as test_call_jobs
 from backend.spa import register_spa
+
+# Before the app starts: keys and passwords are taken out of every log line, and the level is LOG_LEVEL's (INFO).
+log_safety.configure(settings)
 
 
 @asynccontextmanager

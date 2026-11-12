@@ -57,3 +57,5 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: No source maps in the build
+        run: python3 ../packaging/check_release_artifact.py dist
