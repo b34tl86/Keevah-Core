@@ -182,6 +182,7 @@ ROWS: list[Row] = [
     Row("GET", "/api/system/backups/settings", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/backups/settings", outsider(SUPER, DENY)),  # past the guard: 422, no body
     Row("POST", "/api/system/backups/test-location", outsider(SUPER, DENY)),  # past the guard: 422, no body
+    Row("POST", "/api/system/backups/create-folder", outsider(SUPER, DENY)),  # past the guard: 422, no body
     Row("POST", "/api/system/backups/copy", outsider(SUPER, DENY)),  # past the guard: 409, no earlier location
     Row("GET", "/api/system/backups/restore", outsider(SUPER, DENY)),
     Row("DELETE", "/api/system/backups/restore", outsider(SUPER, DENY)),

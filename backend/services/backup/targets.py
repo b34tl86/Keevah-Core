@@ -33,10 +33,23 @@ PART_PATTERN = re.compile(NAME_PATTERN.pattern + r"\.part")  # one being written
 COPY_CHUNK = 1024 * 1024
 PROBE_BODY = b"Keevah checks it can write here. This file is removed straight away.\n"
 NETWORK_TIMEOUT = 15  # seconds, for SMB and S3 connections
+# Where Linux lists the mount points it should have, and those it has now. Missing on Windows and macOS: then no
+# folder is taken for a NAS mount point.
+FSTAB = Path("/etc/fstab")
+MOUNTS = Path("/proc/mounts")
+NAS_NOT_MOUNTED = "This looks like a NAS mount point that isn't mounted. Mount the NAS, then test again."
 
 
 class LocationUnreachable(BackupError):
-    """The location can't be reached or used (missing folder, wrong password, no network)."""
+    """The location can't be reached or used (missing folder, wrong password, no network).
+
+    `code` names a folder's case for the dashboard, each with its own next step: folder_missing (Keevah may create
+    it when `can_create`), parent_missing, parent_not_writable, not_allowed, nas_not_mounted, not_a_folder,
+    not_writable, invalid_path. None for shares and buckets."""
+
+    def __init__(self, message: str, code: str | None = None, can_create: bool = False):
+        super().__init__(message)
+        self.code, self.can_create = code, can_create
 
 
 class LocationFull(BackupError):
@@ -122,31 +135,94 @@ class FolderTarget:
         self.root = Path(root)
         self.label = f"the backup folder {self.root}"
 
-    def _folder(self) -> Path:
+    def _fix(self) -> str:
         user = _service_user()
-        fix = f"sudo chown {user}:{user} {self.root} && sudo chmod 700 {self.root}"
+        return f"sudo chown {user}:{user} {self.root} && sudo chmod 700 {self.root}"
+
+    def _folder(self) -> Path:
         try:
             info = self.root.stat()
         except PermissionError:
-            # Usually a folder inside someone's home folder: Ubuntu makes /home/<name> private to that person.
-            raise LocationUnreachable(
-                f"Keevah isn't allowed into {self.root}: it runs as the user {user}, and a folder it sits in is "
-                f"closed to that user. Folders in someone's home folder are private to them. Use a folder such as "
-                f"/var/backups/keevah instead: sudo mkdir -p /var/backups/keevah && sudo chown {user}:{user} "
-                f"/var/backups/keevah && sudo chmod 700 /var/backups/keevah") from None
-        except OSError:
-            raise LocationUnreachable(f"The backup folder {self.root} doesn't exist. Create it and give it to Keevah "
-                                      f"(sudo mkdir -p {self.root} && {fix}), or mount the NAS there.") from None
+            raise self._not_allowed() from None
+        except (FileNotFoundError, NotADirectoryError):
+            raise self._missing() from None
+        except OSError as exc:
+            raise LocationUnreachable(f"Keevah can't open the backup folder {self.root}: "
+                                      f"{exc.strerror or type(exc).__name__}") from None
         if not stat.S_ISDIR(info.st_mode):
-            raise LocationUnreachable(f"{self.root} is a file, not a folder. Choose a folder.")
+            raise LocationUnreachable(f"{self.root} is a file, not a folder. Choose a folder.", code="not_a_folder")
         if not os.access(self.root, os.W_OK | os.X_OK):
             raise LocationUnreachable(f"Keevah can't write to the backup folder {self.root}: it runs as the user "
-                                      f"{user}, who doesn't own it. Give it to Keevah: {fix}")
-        mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o077:
-            log.warning("Backups: the backup folder %s is open to other users (mode %o); set it to 700",
-                        self.root, mode)
+                                      f"{_service_user()}, who doesn't own it. Give it to Keevah: {self._fix()}",
+                                      code="not_writable")
+        if self.open_to_others():
+            log.warning("Backups: the backup folder %s is open to other users; set it to 700", self.root)
         return self.root
+
+    def _not_allowed(self) -> LocationUnreachable:
+        # Usually a folder inside someone's home folder: Ubuntu makes /home/<name> private to that person.
+        user = _service_user()
+        return LocationUnreachable(
+            f"Keevah isn't allowed into {self.root}: it runs as the user {user}, and a folder it sits in is "
+            f"closed to that user. Folders in someone's home folder are private to them. Use a folder such as "
+            f"/var/backups/keevah instead: sudo mkdir -p /var/backups/keevah && sudo chown {user}:{user} "
+            f"/var/backups/keevah && sudo chmod 700 /var/backups/keevah", code="not_allowed")
+
+    def _missing(self) -> LocationUnreachable:
+        """Why a folder that isn't there can't be used, and whether Keevah may create it: only the last part of
+        the path, in a folder it can write to, and never where a NAS should be mounted."""
+        if unmounted_mount_point(self.root) is not None:
+            return LocationUnreachable(f"{NAS_NOT_MOUNTED} ({self.root})", code="nas_not_mounted")
+        parent = self.root.parent
+        by_hand = f"sudo mkdir {self.root} && {self._fix()}"
+        try:
+            parent_info = parent.stat()
+        except PermissionError:
+            return self._not_allowed()
+        except OSError:
+            return LocationUnreachable(f"Neither the backup folder {self.root} nor the folder it would be in "
+                                       f"({parent}) exists. Check the path, or create them by hand: "
+                                       f"sudo mkdir -p {self.root} && {self._fix()}", code="parent_missing")
+        if not stat.S_ISDIR(parent_info.st_mode):
+            return LocationUnreachable(f"{parent} is a file, not a folder. Check the path.", code="parent_missing")
+        if not os.access(parent, os.W_OK | os.X_OK):
+            return LocationUnreachable(f"The backup folder {self.root} doesn't exist, and Keevah can't create it "
+                                       f"in {parent}. Create it by hand: {by_hand}", code="parent_not_writable")
+        return LocationUnreachable(f"The backup folder {self.root} doesn't exist. Keevah can create it for you "
+                                   f"(Create folder), or create it by hand: {by_hand}. If a NAS should be mounted "
+                                   f"there, mount it instead.", code="folder_missing", can_create=True)
+
+    def open_to_others(self) -> bool:
+        """Whether other users on the server can look in the folder (its mode is wider than 700)."""
+        if os.name == "nt":  # Windows has no such mode bits
+            return False
+        try:
+            return bool(stat.S_IMODE(self.root.stat().st_mode) & 0o077)
+        except OSError:
+            return False
+
+    def create(self) -> bool:
+        """Create the missing folder, mode 700, owned by the user Keevah runs as: only the last part of the path,
+        and only when _missing() allows it. False when it was already there and fine."""
+        if not self.root.is_absolute() or ".." in self.root.parts:
+            raise LocationUnreachable("Enter the folder's full path, without .. in it.", code="invalid_path")
+        try:
+            self._folder()
+            return False
+        except LocationUnreachable as exc:
+            if not exc.can_create:
+                raise
+        try:
+            os.mkdir(self.root, 0o700)  # the umask can only narrow this; chmod makes it exact
+            os.chmod(self.root, 0o700)
+        except FileExistsError:
+            self._folder()  # made a moment ago (another click): fine if it can be used
+            return False
+        except OSError as exc:
+            raise LocationUnreachable(f"Keevah couldn't create {self.root}: {exc.strerror or type(exc).__name__}",
+                                      code="parent_not_writable") from exc
+        log.info("Backups: created the backup folder %s", self.root)
+        return True
 
     def free_bytes(self) -> int | None:
         """Space left where archives are written (a missing folder is LocationUnreachable). None when the mount
@@ -231,6 +307,40 @@ class FolderTarget:
                     log.warning("Backups: removed %s, left by a run that stopped half way", entry.name)
             except OSError as exc:
                 log.warning("Backups: couldn't remove %s (%s)", entry.name, exc.strerror or type(exc).__name__)
+
+
+def _unescape(field: str) -> str:
+    """fstab and /proc/mounts write a space in a path as \\040 (and a tab as \\011)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def _mount_points(path: Path) -> set[str]:
+    """The mount points (second field) in an fstab-style file; none when there's no such file."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    found = set()
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and not fields[0].startswith("#") and fields[1].startswith("/"):
+            found.add(os.path.normpath(_unescape(fields[1])))
+    return found
+
+
+def unmounted_mount_point(folder: Path, fstab: Path | None = None, mounts: Path | None = None) -> str | None:
+    """The folder, or a folder it's in, that /etc/fstab says should have something mounted on it but hasn't now
+    (a NAS that isn't mounted); None otherwise, and always on a system without /etc/fstab."""
+    listed = _mount_points(fstab or FSTAB) - {"/"}
+    if not listed:
+        return None
+    mounted = _mount_points(mounts or MOUNTS)
+    here = Path(os.path.normpath(str(folder)))
+    for candidate in (here, *here.parents):
+        point = str(candidate)
+        if point in listed and point not in mounted and not os.path.ismount(point):
+            return point
+    return None
 
 
 def _sync_folder(folder: Path) -> None:

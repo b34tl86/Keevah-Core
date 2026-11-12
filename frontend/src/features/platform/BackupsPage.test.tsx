@@ -245,3 +245,96 @@ describe("BackupsPage", () => {
     expect(screen.queryByRole("button", { name: "Restore…" })).not.toBeInTheDocument();
   });
 });
+
+describe("BackupsPage: choosing a folder (#24)", () => {
+  const FOLDER: BackupSettings = { ...SMB, location: { kind: "folder", path: "/var/backups/keevah" } };
+  const MISSING = {
+    ok: false,
+    detail: "The backup folder /var/backups/keevah doesn't exist. Keevah can create it for you (Create folder), or create it by hand.",
+    free_bytes: null,
+    needed_bytes: null,
+    code: "folder_missing",
+    can_create: true,
+    warning: null,
+  };
+  const PASSED = { ok: true, detail: "Keevah can reach and write to the backup folder /var/backups/keevah, 50 GB free.", free_bytes: 5e10, needed_bytes: 1e8, code: null, can_create: false, warning: null };
+
+  function mockFolder(results: object[], create: () => Response = () => HttpResponse.json({ created: true, path: "/var/backups/keevah" })) {
+    const sent = mockPage({ settings: FOLDER });
+    const created: unknown[] = [];
+    let tests = 0;
+    server.use(
+      http.post("/api/system/backups/test-location", async ({ request }) => {
+        sent.tested.push(await request.json());
+        return HttpResponse.json(results[Math.min(tests++, results.length - 1)]);
+      }),
+      http.post("/api/system/backups/create-folder", async ({ request }) => {
+        created.push(await request.json());
+        return create();
+      }),
+    );
+    return { sent, created };
+  }
+
+  it("offers Create folder for a missing folder, asks first, creates it and tests again", async () => {
+    const { sent, created } = mockFolder([MISSING, PASSED]);
+    const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
+
+    expect(await screen.findByLabelText("Folder on this server")).toHaveValue("/var/backups/keevah");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/Test connection failed: The backup folder \/var\/backups\/keevah doesn't exist/)).toBeInTheDocument();
+
+    // Cancel: nothing is created.
+    await user.click(screen.getByRole("button", { name: "Create folder" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/Create \/var\/backups\/keevah on the Keevah server for backups\?/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(created).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Create folder" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Create folder" }));
+    expect(await screen.findByText(/50 GB free/)).toBeInTheDocument();
+    expect(created).toEqual([{ location: { kind: "folder", path: "/var/backups/keevah" } }]);
+    expect(sent.tested).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Create folder" })).not.toBeInTheDocument();
+  });
+
+  it("offers no Create folder where a NAS should be mounted", async () => {
+    mockFolder([
+      { ...MISSING, code: "nas_not_mounted", can_create: false, detail: "This looks like a NAS mount point that isn't mounted. Mount the NAS, then test again. (/mnt/nas/keevah)" },
+    ]);
+    const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/Mount the NAS, then test again/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create folder" })).not.toBeInTheDocument();
+  });
+
+  it("offers no Create folder when Keevah isn't allowed into the folder it would be in", async () => {
+    mockFolder([{ ...MISSING, code: "not_allowed", can_create: false, detail: "Keevah isn't allowed into /home/you/Backups." }]);
+    const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/isn't allowed into/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create folder" })).not.toBeInTheDocument();
+  });
+
+  it("says why the folder couldn't be created", async () => {
+    const { sent } = mockFolder([MISSING], () =>
+      HttpResponse.json({ detail: "This looks like a NAS mount point that isn't mounted." }, { status: 409 }),
+    );
+    const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    await user.click(await screen.findByRole("button", { name: "Create folder" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Create folder" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't create the folder: This looks like a NAS mount point");
+    expect(sent.tested).toHaveLength(1);
+  });
+
+  it("warns about a folder open to other users on a test that passed", async () => {
+    mockFolder([{ ...PASSED, warning: { code: "open_to_others", detail: "The folder is open to other users on the server. Close it to them: chmod 700 /var/backups/keevah" } }]);
+    const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/50 GB free/)).toBeInTheDocument();
+    expect(screen.getByText(/chmod 700 \/var\/backups\/keevah/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create folder" })).not.toBeInTheDocument();
+  });
+});

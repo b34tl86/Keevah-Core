@@ -2,12 +2,13 @@
 // many are kept and who's told; then the list of backups and restoring one. A location is saved only once it
 // passes Test connection (the API tests it again when it changed). Saved passwords and keys never come back: the
 // field shows "Saved" with a Change button.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { HardDriveIcon, PlugZapIcon } from "lucide-react";
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { FolderPlusIcon, HardDriveIcon, PlugZapIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { StateWord } from "@/components/common/badges";
+import { useConfirm } from "@/components/common/confirm";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
@@ -24,6 +25,7 @@ import { timeZones } from "@/features/settings/settings-form";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, type ApiError } from "@/lib/errors";
 import { pluralize } from "@/lib/format";
+import { TONE_CLASSES } from "@/lib/status";
 import {
   backupKeys,
   backupSettingsQuery,
@@ -35,6 +37,7 @@ import {
   type BackupLocationKind,
   type BackupSettings,
   type BackupSettingsUpdate,
+  type LocationTestResult,
 } from "@/features/system/api";
 import { BackUpNowPanel } from "@/features/system/BackUpNow";
 import { useBackUpNow } from "@/features/system/use-back-up-now";
@@ -318,6 +321,7 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               </p>
             </div>
             <TestResult test={test} pending="Testing the location…" failure="Test connection failed" />
+            <FolderNextStep test={test} />
           </div>
         </div>
       </Section>
@@ -518,6 +522,67 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
   );
 }
 
+type LocationTest = UseMutationResult<LocationTestResult, Error, BackupLocationInput>;
+
+/**
+ * After Test connection on a folder: Create folder when it's missing and Keevah may create it (never where a NAS
+ * should be mounted), then the test runs again; or a warning on a test that passed.
+ */
+function FolderNextStep({ test }: { test: LocationTest }) {
+  const confirm = useConfirm();
+  const create = useMutation({
+    mutationFn: (path: string) => backupsApi.createFolder(path),
+    meta: { handlesErrors: true },
+  });
+  const tested = test.variables;
+  const result = test.status === "success" ? test.data : undefined;
+  if (!result || tested?.kind !== "folder") return null;
+  const path = tested.path;
+  // Only a failure from after the last test: a new test clears it.
+  const createFailed = create.isError && create.submittedAt > test.submittedAt;
+
+  const onCreate = async () => {
+    const ok = await confirm({
+      title: "Create the backup folder?",
+      description: `Create ${path} on the Keevah server for backups? Only Keevah's service user will be able to open it.`,
+      confirmLabel: "Create folder",
+    });
+    if (!ok) return;
+    create.mutate(path, { onSuccess: () => test.mutate({ kind: "folder", path }) });
+  };
+
+  if (result.ok) {
+    return result.warning ? (
+      <p className={cn("flex items-start gap-2 rounded-lg px-3 py-2 text-sm", TONE_CLASSES.warning)}>
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">{result.warning.detail}</span>
+      </p>
+    ) : null;
+  }
+  if (!result.can_create && !createFailed) return null;
+  return (
+    <div className="grid gap-2">
+      {result.can_create && (
+        <div>
+          <Button type="button" size="sm" disabled={create.isPending || test.isPending} onClick={() => void onCreate()}>
+            {create.isPending ? (
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+            ) : (
+              <FolderPlusIcon data-icon="inline-start" aria-hidden="true" />
+            )}
+            {create.isPending ? "Creating…" : "Create folder"}
+          </Button>
+        </div>
+      )}
+      {createFailed && (
+        <p role="alert" className={cn("rounded-lg px-3 py-2 text-sm", TONE_CLASSES.danger)}>
+          Couldn't create the folder: {errorMessage(create.error)}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type SetField = <K extends keyof Draft>(key: K, value: Draft[K]) => void;
 
 function LocationFields({ draft, errors, set }: { draft: Draft; errors: Record<string, string>; set: SetField }) {
@@ -531,7 +596,7 @@ function LocationFields({ draft, errors, set }: { draft: Draft; errors: Record<s
         error={errors.path}
         mono
         placeholder="/var/backups/keevah"
-        description="It must already exist and belong to the keevah user (sudo chown keevah:keevah). Not inside a home folder like /home/you: Keevah can't open those. For NFS, mount the share on the server and pick its folder here."
+        description="It must belong to the keevah user (mode 700). If it doesn't exist yet, Test connection offers to create it. Not inside a home folder like /home/you: Keevah can't open those. For a NAS (NFS or SMB), mount it on the server first and pick its folder here."
       />
     );
   }
