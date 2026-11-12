@@ -5,6 +5,7 @@ import { server } from "@/test/msw";
 import { withCaps } from "@/test/caps";
 import { makeCallLog, makeCallLogDetail, makeMe, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
+import { makeAppointment } from "@/features/appointments/test-utils";
 import { CallDetailRoute } from "./CallDetailSheet";
 import { TRANSCRIPT_HIDDEN } from "./copy";
 import { CallLogsPage } from "./CallLogsPage";
@@ -549,5 +550,52 @@ describe("CallDetailRoute", () => {
     await waitFor(() =>
       expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Couldn't copy the link"),
     );
+  });
+});
+
+describe("CallDetailRoute: appointments", () => {
+  it("shows what the call did to each appointment", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const requests: URLSearchParams[] = [];
+    const uuid = makeCallLogDetail().call_uuid;
+    server.use(
+      http.get("/api/appointments", ({ request }) => {
+        requests.push(new URL(request.url).searchParams);
+        return HttpResponse.json({
+          items: [
+            makeAppointment({
+              history: [
+                { action: "booked", at: "2026-11-01T08:00:00", call_uuid: "an-earlier-call" },
+                { action: "rescheduled", at: "2026-11-12T08:00:00", call_uuid: uuid, from: "2026-11-17T05:00:00" },
+              ],
+            }),
+          ],
+          total: 1,
+          page: 1,
+          page_size: 25,
+        });
+      }),
+    );
+    renderCallLogs("/call-logs/101");
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    const appointments = await within(dialog).findByRole("region", { name: "Appointments" });
+    expect(appointments).toHaveTextContent("Consultation");
+    expect(appointments).toHaveTextContent(/Wed 18 Nov( 2026)?, 10:30/);
+    expect(appointments).toHaveTextContent("Booked");
+    expect(appointments).toHaveTextContent(/On this call: rescheduled from Tue 17 Nov( 2026)?, 09:00/);
+    expect(requests[0]!.get("call_id")).toBe("101");
+    expect(requests[0]!.get("tenant_id")).toBe("7");
+    expect(requests[0]!.get("when")).toBe("all");
+  });
+
+  it("shows nothing when the call booked none", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("Transcript");
+    expect(within(dialog).queryByRole("region", { name: "Appointments" })).not.toBeInTheDocument();
   });
 });

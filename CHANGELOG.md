@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Appointment booking** with Google Calendar and Microsoft 365 / Outlook (#39). The receptionist finds free times, books, moves and cancels appointments during calls, reading the details back before confirming.
+  - **Settings → Integrations** (super admins): the server's own Google and Microsoft OAuth apps, with the redirect address to register and step-by-step setup in `docs/admin-and-settings.md`. Client secrets are encrypted.
+  - **Settings → Appointments** (new `appointments.manage` permission, Owners and Admins): connect calendars (the organisation's, a department's or a person's) with a secure sign-in (PKCE, a one-off state tied to your session), appointment types with length and buffers, bookable hours, how far ahead, minimum notice and start-time step. Off until a calendar is connected and a type books into it.
+  - Never double-books: the calendar is checked again right before each booking, one booking at a time per calendar, and a retried booking never makes a second event.
+  - Tokens refresh automatically; a calendar that stops working shows **Reconnect** and booking pauses for it.
+  - Callers can move or cancel bookings made by phone, found by their number and the day. A caller who gives an email gets a confirmation.
+  - **Appointments** page, and bookings on the call's page. Every connection, setting change and booking is in the audit log.
+
 ## [1.15.0] - 2026-11-12
 
 Back up before every update, roll back from the dashboard, and keep secrets out of the logs.

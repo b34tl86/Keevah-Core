@@ -7,6 +7,7 @@ import httpx
 log = logging.getLogger(__name__)
 SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
 CLAIM_DEADLINE = 3.0  # seconds: the person who answered a test call is waiting
+APPOINTMENT_DEADLINE = 20.0  # seconds: a calendar check and an event, maybe a token refresh first
 
 
 def why_refused(resp: httpx.Response) -> str:
@@ -142,3 +143,24 @@ class BackendClient:
         except ValueError:
             return None
         return answer if isinstance(answer, dict) else None
+
+    async def appointments(self, tenant_id: int, action: str, body: dict) -> dict | None:
+        """Booking tools (issue #39): action is slots, book, reschedule or cancel. The backend's answer, always a dict
+        with "ok"; None when it couldn't be reached. Tried twice on a network failure: the backend makes each booking
+        once however often it's asked (keyed by call, type and start)."""
+        for attempt in (1, 2):
+            try:
+                resp = await self._http.post(f"/internal/appointments/{tenant_id}/{action}", json=body,
+                                             headers=self._headers, timeout=APPOINTMENT_DEADLINE)
+            except httpx.HTTPError as exc:
+                log.warning("Booking %s attempt %d failed (%s)", action, attempt, type(exc).__name__)
+                continue
+            if resp.status_code != 200:
+                log.warning("Booking %s rejected (HTTP %s): %s", action, resp.status_code, why_refused(resp))
+                return None
+            try:
+                answer = resp.json()
+            except ValueError:
+                return None
+            return answer if isinstance(answer, dict) and isinstance(answer.get("ok"), bool) else None
+        return None

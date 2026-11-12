@@ -22,10 +22,12 @@ export function mockCallLogList(items: CallLog[] = [makeCallLog()], total = item
   return requests;
 }
 
-/** GET /api/call-logs/:id. Pass a status to answer with an error instead. Returns the requested ids. */
+/** GET /api/call-logs/:id. Pass a status to answer with an error instead. Returns the requested ids. The call's
+ * appointments (GET /api/appointments?call_id=) are none, unless a test serves its own after this. */
 export function mockCallLogDetail(detail: CallLogDetail | { status: number; detail?: string } = makeCallLogDetail()) {
   const ids: string[] = [];
   server.use(
+    http.get("/api/appointments", () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 25 })),
     http.get("/api/call-logs/:id", ({ params }) => {
       ids.push(String(params.id));
       if ("status" in detail) return HttpResponse.json({ detail: detail.detail ?? "Error" }, { status: detail.status });

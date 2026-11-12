@@ -298,3 +298,46 @@ describe("waiting audio events", () => {
     );
   });
 });
+
+describe("calendar and appointment events", () => {
+  it.each([
+    ["calendar.apps_updated", "Changed the calendar app settings"],
+    ["calendar.connected", "Connected a calendar"],
+    ["calendar.disconnected", "Disconnected a calendar"],
+    ["calendar.needs_reconnect", "A calendar stopped working and needs reconnecting"],
+    ["calendar.connect_failed", "Couldn't connect a calendar"],
+    ["appointments.settings_updated", "Changed the appointment settings"],
+    ["appointment.booked", "Booked an appointment"],
+    ["appointment.rescheduled", "Rescheduled an appointment"],
+    ["appointment.cancelled", "Cancelled an appointment"],
+  ])("%s reads %s", (action, label) => {
+    expect(eventLabel(action)).toBe(label);
+  });
+
+  it("say which calendar, from which service and account", () => {
+    expect(
+      eventSummary(event("calendar.connected", { provider: "google", label: "Front desk", account: "desk@acme.test" })),
+    ).toBe("Front desk · Google · desk@acme.test");
+    expect(eventSummary(event("calendar.needs_reconnect", { provider: "microsoft", label: "Sales" }))).toBe(
+      "Sales · Microsoft 365",
+    );
+    expect(eventSummary(event("calendar.connect_failed", { provider: "google", detail: "Access was refused." }))).toBe(
+      "Google: Access was refused.",
+    );
+  });
+
+  it("say what was booked, when and for whom", () => {
+    expect(
+      eventSummary(
+        event("appointment.booked", {
+          type: "Consultation",
+          start: "2026-11-18T06:30:00",
+          caller_name: "Alice Wong",
+          appointment_id: 4,
+          call_uuid: "abc",
+        }),
+      ),
+    ).toBe("Consultation · 18 Nov 2026, 06:30 UTC · for Alice Wong");
+    expect(eventSummary(event("appointment.cancelled", { type: "Consultation" }))).toBe("Consultation");
+  });
+});

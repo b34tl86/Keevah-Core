@@ -27,7 +27,8 @@ export type Capability =
   | "usage.view"
   | "setup.run"
   | "audit.view"
-  | "dial_out.manage";
+  | "dial_out.manage"
+  | "appointments.manage";
 
 /** Operators may do everything; a member, what the active organisation's membership gives them. */
 export function can(me: Me | null | undefined, cap: Capability): boolean {

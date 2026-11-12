@@ -3,14 +3,17 @@ import { http, HttpResponse } from "msw";
 import type { ComponentType } from "react";
 import { AccountPage } from "@/features/account/AccountPage";
 import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
+import { AppointmentsSettingsPage } from "@/features/appointments/AppointmentsSettingsPage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
 import { BackupsPage } from "@/features/platform/BackupsPage";
 import { EmailServerPage } from "@/features/platform/EmailServerPage";
+import { IntegrationsPage } from "@/features/platform/IntegrationsPage";
 import { SecurityPage } from "@/features/platform/SecurityPage";
 import { FORM_PAGES } from "@/features/settings/pages";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { SetupPage } from "@/features/setup/SetupPage";
 import { PlatformUsagePage } from "@/features/usage/PlatformUsagePage";
+import { mockAppointmentApi } from "@/features/appointments/test-utils";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderPage } from "@/test/render";
 import { SETTINGS } from "./index";
@@ -21,6 +24,7 @@ const tenant = makeTenant();
 
 /** Everything the pages below ask for, answered as their own tests answer it. */
 function mockApi() {
+  mockAppointmentApi();
   server.use(
     http.get("/api/tenants", () => HttpResponse.json([tenant])),
     http.get("/api/tenants/:id", () => HttpResponse.json(tenant)),
@@ -113,8 +117,10 @@ const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
     (p): [string, ComponentType, string] => [p.path, () => <SettingsPage page={p} />, `${p.path}?tenant_id=7`],
   ),
   ["/settings/knowledge", KnowledgePage, "/settings/knowledge?tenant_id=7"],
+  ["/settings/appointments", AppointmentsSettingsPage, "/settings/appointments?tenant_id=7"],
   ["/settings/email", EmailServerPage, "/settings/email"],
   ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
+  ["/settings/integrations", IntegrationsPage, "/settings/integrations"],
   ["/settings/platform-usage", PlatformUsagePage, "/settings/platform-usage"],
   ["/settings/security", SecurityPage, "/settings/security"],
   ["/settings/backups", BackupsPage, "/settings/backups"],
@@ -142,8 +148,8 @@ describe("the list of settings", () => {
   it("has every page of the Settings menu", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
-      "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
-      "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
+      "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/appointments", "/settings/contacts",
+      "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/integrations",
       "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);

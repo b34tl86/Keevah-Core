@@ -287,6 +287,81 @@ Settings → **Contacts** (admins and super admins). The outside numbers staff c
 - **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. Delete asks first. Up to 1,000 contacts per organisation. A deleted number dialled again is saved again.
 - **The audit log** records `contact.created`, `contact.updated` and `contact.deleted` with the name and number.
 
+### Appointment booking
+
+Issue #39. The receptionist books, moves and cancels appointments in Google Calendar or Microsoft 365 during calls.
+
+#### Settings → Integrations (super admins, once per server)
+
+Keevah is self-hosted, so each server uses its own OAuth apps. The page shows the **Redirect URI** to register:
+`<PUBLIC_BASE_URL>/calendar/callback` (without `PUBLIC_BASE_URL`, the address the page was opened on; set it so the
+address is the one people really use, and use `https` everywhere except `localhost`). Client secrets are encrypted
+with `DB_ENCRYPT_KEY`, never shown again (leave the box blank to keep the saved one), and need entering again after
+moving to a new server. Changes are audited as `calendar.apps_updated`, never with the secrets.
+
+**Google**
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (or pick one).
+2. **APIs & Services → Library**: enable the **Google Calendar API**.
+3. **OAuth consent screen**: choose External (or Internal for a Google Workspace organisation), fill in the app name
+   and support email, and add the scopes `https://www.googleapis.com/auth/calendar.events` and
+   `https://www.googleapis.com/auth/calendar.readonly`. While the app is in Testing, add each Google account that will
+   connect as a test user (or publish the app; Google may ask to verify it).
+4. **Credentials → Create credentials → OAuth client ID**: type **Web application**; under **Authorised redirect URIs**
+   add the Redirect URI from the Integrations page exactly.
+5. Copy the **Client ID** and **Client secret** into Settings → Integrations → Google and save.
+
+**Microsoft 365 / Outlook**
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), **Applications → App registrations → New
+   registration**. Supported account types: this organisation only, or any organisation (and personal accounts, if
+   wanted). Redirect URI: platform **Web**, the Redirect URI from the Integrations page.
+2. **Certificates & secrets → New client secret**; copy its **Value** (not its ID). It expires: note the date and enter
+   a new one before then.
+3. **API permissions → Add a permission → Microsoft Graph → Delegated**: `Calendars.ReadWrite` and `offline_access`.
+   Grant admin consent if your tenant requires it.
+4. From **Overview**, copy the **Application (client) ID**, and the **Directory (tenant) ID** for a single-tenant
+   app (otherwise leave **Directory** as `common`, or `organizations`). Enter them with the secret and save.
+
+#### Settings → Appointments (Owners and Admins: `appointments.manage`)
+
+- **Calendars**: **Connect a calendar** picks Google or Microsoft 365 (only those set up on the server) and whose
+  calendar it is: the organisation's, a department's or a person's on the staff list. The browser goes to Google or
+  Microsoft to sign in and comes back to `/calendar/callback`, which finishes the connection. The sign-in uses the
+  authorization code flow with PKCE; its `state` is single-use, expires after 10 minutes and only works in the
+  browser session that started it. Refresh tokens are encrypted and access tokens renewed automatically. When a
+  calendar stops working (access removed, password changed, token expired) it shows **Reconnect**, the audit log
+  records `calendar.needs_reconnect`, and types booking into it aren't offered until it's reconnected.
+  **Disconnect** revokes Keevah's access at Google (Microsoft: remove it under the account's app permissions) and
+  leaves the types that used it without a calendar. Up to 50 calendars per organisation.
+- **Appointment types** (up to 20): name, length (5–480 minutes), buffer before and after (0–240 minutes; the buffers
+  must be clear in the calendar but may run outside the bookable hours), and which calendar it books into.
+- **Bookable hours**: up to three periods a day, in the organisation's time zone (Voice and greeting → Time zone). An
+  appointment must fit inside a period. Daylight saving changes are handled: a start the clocks skip is never offered.
+- **Booking rules**: how far ahead (1–365 days), the minimum notice, and start times every 15, 30 or 60 minutes.
+- **Let Keevah book appointments on calls**: booking is offered to callers only when this is on, a calendar is
+  connected and working, and a type books into it. The page says what's missing.
+
+Audited: `calendar.connected`, `calendar.reconnected`, `calendar.disconnected`, `calendar.connect_failed`,
+`calendar.needs_reconnect`, `appointments.settings_updated`, and each `appointment.booked`, `appointment.rescheduled`
+and `appointment.cancelled` (type, start, caller name, call), plus `appointment.email_failed`.
+
+#### On a call
+
+The receptionist gets four tools only when booking is ready: find free times (by type, day and preferred time),
+book, reschedule and cancel. She offers two or three times, reads back the type, day, date, time, name and number,
+and books only after the caller agrees. Right before creating or moving the event the calendar's busy times are read
+again, together with what Keevah has booked into it, and each calendar takes one booking at a time, so two callers
+can't get the same time. A retried request (same call, type and start) returns the booking already made, and the
+event's id is derived from the same key, so a retry never makes a second event. Callers can move or cancel only
+bookings Keevah made, found by the number they're calling from and the day (or a number they give together with the
+name it was booked under). A caller who gives an email address gets a confirmation (booked, moved or cancelled)
+through the platform's email server, only over an encrypted connection.
+
+**Appointments** (sidebar, `calls.view`): upcoming, past or all bookings, each linked to the call it was made on. A
+call's page shows the bookings made, moved or cancelled on it. Someone limited to some departments sees only bookings
+made on calls they can see.
+
 ## 4. Permission matrix (enforced by the API)
 
 Each organisation route needs a capability (`org_scope(Cap…)` in `backend/dependencies.py`); platform routes need
@@ -310,6 +385,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | | |
 | `settings.ai_notice`: notice wording, on/off, Listen | ✓ | ✓ | | | |
 | `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, contacts | ✓ | ✓ | | | |
+| `appointments.manage`: Settings → Appointments: connect and disconnect calendars, appointment types, bookable hours, booking rules (viewing appointments is `calls.view`) | ✓ | ✓ | | | |
 | `knowledge.view`: knowledge, Couldn't answer, Ask Keevah (read only without `knowledge.edit`) | ✓ | ✓ | ✓ | | |
 | `knowledge.edit`: upload, add, change and remove knowledge; answer or dismiss questions | ✓ | ✓ | ✓ | | |
 | `members.view`: the Members page and the roles list | ✓ | ✓ | | | |

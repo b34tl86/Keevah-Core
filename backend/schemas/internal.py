@@ -69,6 +69,9 @@ class TelephonyConfig(BaseModel):
     ai_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     # What callers hear while they wait, resolved for calls (backend/services/waiting_audio.py telephony_config).
     waiting_audio: dict | None = None
+    # Appointment booking (issue #39): {"types": [{"name", "minutes"}], "time_zone"} when the organisation has it set
+    # up; None: Keeva isn't offered the booking tools.
+    booking: dict | None = None
 
 
 class LiveCallUpdate(BaseModel):

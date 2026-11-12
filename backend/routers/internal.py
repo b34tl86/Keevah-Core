@@ -44,6 +44,7 @@ from backend.services import (
 )
 from backend.services.phone_numbers import dial_string, uae_number
 from backend.services.call_service import ingest_call
+from backend.services.calendar import booking as calendar_booking
 from backend.services.email_service import (
     send_call_summary_job,
     send_department_notes_job,
@@ -127,6 +128,7 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
         waiting_audio=transfer_audio.with_classes(
             tenant, waiting_audio.telephony_config(db, tenant, models.live_model)),
+        booking=calendar_booking.telephony_config(db, tenant),
     )
 
 
