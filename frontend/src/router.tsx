@@ -64,7 +64,16 @@ export const routes: RouteObject[] = [
           },
         ],
       },
+      {
+        path: "appointments",
+        lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsPage")).AppointmentsPage }),
+      },
         ],
+      },
+      // Where Google or Microsoft send the browser back after connecting a calendar. The API checks who may.
+      {
+        path: "calendar/callback",
+        lazy: async () => ({ Component: (await import("@/features/appointments/CalendarCallbackPage")).CalendarCallbackPage }),
       },
       { path: "account", lazy: async () => ({ Component: (await import("@/features/account/AccountPage")).AccountPage }) },
       {
@@ -106,6 +115,7 @@ export const routes: RouteObject[] = [
                 })),
               },
               { element: <RequireCap cap="knowledge.view" />, children: [{ path: "knowledge", lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }) }] },
+              { element: <RequireCap cap="appointments.manage" />, children: [{ path: "appointments", lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsSettingsPage")).AppointmentsSettingsPage }) }] },
               { element: <RequireCap cap="dial_out.manage" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
               { element: <RequireCap cap="members.view" />, children: [{ path: "members", lazy: async () => ({ Component: (await import("@/features/members/MembersPage")).MembersPage }) }] },
               { element: <RequireCap cap="roles.manage" />, children: [{ path: "roles", lazy: async () => ({ Component: (await import("@/features/roles/RolesPage")).RolesPage }) }] },
@@ -127,6 +137,10 @@ export const routes: RouteObject[] = [
                   {
                     path: "ai-models",
                     lazy: async () => ({ Component: (await import("@/features/platform/AiModelsPage")).AiModelsPage }),
+                  },
+                  {
+                    path: "integrations",
+                    lazy: async () => ({ Component: (await import("@/features/platform/IntegrationsPage")).IntegrationsPage }),
                   },
                   {
                     path: "platform-usage",

@@ -38,6 +38,7 @@ class Cap(StrEnum):
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
+    APPOINTMENTS_MANAGE = "appointments.manage"  # booking on calls: connected calendars, appointment types and hours
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.SETTINGS_HOURS: CapInfo("Reception", "Edit opening hours", "When staff take transferred calls."),
     Cap.DIAL_OUT_MANAGE: CapInfo("Reception", "Manage dialling out",
                                  "Whether staff can have Keeva ring outside numbers, their PINs and the contacts."),
+    Cap.APPOINTMENTS_MANAGE: CapInfo("Reception", "Manage appointments",
+                                     "Connect calendars and choose what callers can book, and when."),
     Cap.SETUP_RUN: CapInfo("Reception", "Run setup", "The setup checklist and test calls."),
     Cap.MEMBERS_VIEW: CapInfo("People", "View people", "See who uses Keevah here and their roles."),
     Cap.MEMBERS_INVITE: CapInfo("People", "Invite people", "Invite someone, with a role they could give."),

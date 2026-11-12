@@ -24,7 +24,9 @@ const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "set
 const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
-const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
+const APPOINTMENTS: Page = { page: "Appointments", path: "/settings/appointments", who: "appointments.manage", scoped: true };
+const INTEGRATIONS: Page = { page: "Integrations", path: "/settings/integrations", who: "operators" };
+const CONTACTS: Page ={ page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
@@ -378,6 +380,39 @@ export const SETTINGS: readonly Setting[] = [
     words: ["unanswered questions", "gaps", "missing answers"],
   },
 
+  // ---- Organisation → Appointments
+  whole(APPOINTMENTS, [
+    "booking",
+    "appointments",
+    "calendar",
+    "google calendar",
+    "outlook",
+    "microsoft 365",
+    "appointment types",
+    "slots",
+  ]),
+  {
+    ...APPOINTMENTS,
+    label: "Let Keevah book appointments on calls",
+    section: "Booking on calls",
+    id: "appointments-enabled",
+    words: ["booking", "turn on booking", "book appointments"],
+  },
+  { ...APPOINTMENTS, label: "Calendars", id: "calendars", words: ["connect a calendar", "google calendar", "outlook", "reconnect"] },
+  {
+    ...APPOINTMENTS,
+    label: "Appointment types",
+    id: "appointment-types",
+    words: ["services", "length", "duration", "buffer"],
+  },
+  { ...APPOINTMENTS, label: "Bookable hours", id: "bookable-hours", words: ["availability", "booking hours", "slots"] },
+  {
+    ...APPOINTMENTS,
+    label: "Booking rules",
+    id: "booking-rules",
+    words: ["how far ahead", "minimum notice", "start times", "slots"],
+  },
+
   // ---- Organisation → Contacts, Users, Usage
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
   whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
@@ -410,7 +445,17 @@ export const SETTINGS: readonly Setting[] = [
     words: ["fallback"],
   },
 
-  whole(PLATFORM_USAGE, ["ai cost", "spend", "billing", "every organisation"]),
+  whole(INTEGRATIONS, ["google", "microsoft", "outlook", "oauth", "calendar apps", "client id"]),
+  { ...INTEGRATIONS, label: "Redirect URI", id: "redirect-uri", words: ["callback url", "oauth"] },
+  { ...INTEGRATIONS, label: "Google Calendar", id: "calendar-google", words: ["google cloud", "client id", "client secret"] },
+  {
+    ...INTEGRATIONS,
+    label: "Microsoft 365 (Outlook)",
+    id: "calendar-microsoft",
+    words: ["entra", "azure", "outlook", "client id", "client secret", "tenant id"],
+  },
+
+  whole(PLATFORM_USAGE,["ai cost", "spend", "billing", "every organisation"]),
   { ...PLATFORM_USAGE, label: "AI cost rates", id: "rates", words: ["pricing", "price"] },
   { ...PLATFORM_USAGE, label: "Currency", section: "AI cost rates", id: "rates-currency", words: ["usd"] },
   { ...PLATFORM_USAGE, label: "Per minute", section: "AI cost rates", id: "rates-per_minute", words: ["price", "rate"] },

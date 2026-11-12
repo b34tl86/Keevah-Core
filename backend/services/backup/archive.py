@@ -325,10 +325,15 @@ ORG_ROWS: dict[str, str] = {
     "knowledge_questions": "tenant_id = :t",
     "audit_events": "tenant_id = :t",
     "waiting_audio_files": "tenant_id = :t",
+    # Appointment booking (issue #39): its connected calendars, booking settings and the appointments Keeva booked.
+    "calendar_connections": "tenant_id = :t",
+    "booking_settings": "tenant_id = :t",
+    "appointments": "tenant_id = :t",
 }
-# Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, and backups' own records.
+# Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, calendar sign-ins still in
+# progress, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",
-                          "user_factors", "recovery_codes", "backup_records"})
+                          "user_factors", "recovery_codes", "backup_records", "calendar_oauth_states"})
 ORG_SCOPE = "organisation"
 ORG_MANIFEST_VERSION = 3  # older restores refuse it outright (they'd take it for a whole server's backup)
 ORG_RESTORE_REFUSED = "This is a backup of one organisation. Restoring a single organisation isn't available yet."

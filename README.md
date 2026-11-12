@@ -484,6 +484,15 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 
 **Upgrading from before the 768-number search:** sources read before this change aren't searched until they are read again. Press **Update** on each URL link, upload each document again and save each note again. Until then, calls for that organisation get no knowledge tool. There is no re-index button.
 
+### Appointment booking
+
+The receptionist can book, move and cancel appointments in an organisation's **Google Calendar** or **Microsoft 365 / Outlook** calendar during a call.
+
+1. **Once per server**, a super admin registers a Google OAuth app and a Microsoft (Entra ID) app and enters them in **Settings → Integrations** (steps in [docs/admin-and-settings.md](docs/admin-and-settings.md#appointment-booking)). Keevah is self-hosted, so every server uses its own apps. Set `PUBLIC_BASE_URL` so the redirect address is the one people use.
+2. **Each organisation** (Owners and Admins) opens **Settings → Appointments**, connects a calendar (the organisation's, a department's or a person's), adds appointment types (name, length, buffer before and after, which calendar), sets the bookable hours, how far ahead and how much notice, and switches booking on.
+
+On a call, the receptionist finds free times, offers two or three, reads the details back and books only once the caller says yes. Just before booking she checks the calendar again, so a time taken meanwhile is never double-booked. Callers can move or cancel bookings made by phone, found by the number they're calling from and the day. A caller who gives an email address gets a confirmation email; otherwise the details are read back. Bookings show on the call's page and in **Appointments**. A calendar that stops working (access removed) shows **Reconnect** and the receptionist stops offering bookings until it's fixed.
+
 ## Security model
 
 - **Sessions:** JWT access token (15 min by default) and refresh token (7 days by default, scoped to `/auth`; both set in Settings → Sign-in security), both in `HttpOnly`, `SameSite=Strict` cookies (`Secure` in production). Each sign-in is its own device session, so a user can be signed in on several devices. Refresh tokens rotate on every use. A refresh racing another within 30 seconds is accepted; replaying an older one ends that device's session. Signing out ends only the current device. My account lists each device by name ("Chrome on macOS", parsed from the browser; never the raw user agent) and address, and can sign out one or all of the others. Changing a password or email, turning two-step sign-in on or off, or deactivating a user ends every other session immediately. The live dashboard stream re-checks the session every 15 seconds.
