@@ -24,6 +24,8 @@ const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "set
 const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
+const APPOINTMENTS: Page = { page: "Appointments", path: "/settings/appointments", who: "appointments.manage", scoped: true };
+const CALENDAR_APPS: Page = { page: "Calendar apps", path: "/settings/calendar-apps", who: "operators" };
 const BLOCKED: Page = { page: "Blocked numbers", path: "/settings/blocked-numbers", who: "calls.block", scoped: true };
 const PLATFORM_BLOCKED: Page = { page: "Blocked numbers (all organisations)", path: "/settings/platform-blocked-numbers", who: "operators" };
 const CONTACTS: Page = { page: "Contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
@@ -390,6 +392,39 @@ export const SETTINGS: readonly Setting[] = [
     words: ["unanswered questions", "gaps", "missing answers"],
   },
 
+  // ---- Organisation → Appointments
+  whole(APPOINTMENTS, [
+    "booking",
+    "appointments",
+    "calendar",
+    "google calendar",
+    "outlook",
+    "microsoft 365",
+    "appointment types",
+    "slots",
+  ]),
+  {
+    ...APPOINTMENTS,
+    label: "Let Keevah book appointments on calls",
+    section: "Booking on calls",
+    id: "appointments-enabled",
+    words: ["booking", "turn on booking", "book appointments"],
+  },
+  { ...APPOINTMENTS, label: "Calendars", id: "calendars", words: ["connect a calendar", "google calendar", "outlook", "reconnect"] },
+  {
+    ...APPOINTMENTS,
+    label: "Appointment types",
+    id: "appointment-types",
+    words: ["services", "length", "duration", "buffer"],
+  },
+  { ...APPOINTMENTS, label: "Bookable hours", id: "bookable-hours", words: ["availability", "booking hours", "slots"] },
+  {
+    ...APPOINTMENTS,
+    label: "Booking rules",
+    id: "booking-rules",
+    words: ["how far ahead", "minimum notice", "start times", "slots"],
+  },
+
   // ---- Organisation → Contacts, Users, Usage
   whole(BLOCKED, ["spam", "robocalls", "block", "blocklist", "unblock", "allow list", "nuisance calls", "auto-block"]),
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial", "callers"]),
@@ -434,6 +469,16 @@ export const SETTINGS: readonly Setting[] = [
     section: "Models",
     id: "model-summary_fallback_model",
     words: ["fallback"],
+  },
+
+  whole(CALENDAR_APPS, ["google", "microsoft", "outlook", "oauth", "calendar apps", "client id"]),
+  { ...CALENDAR_APPS, label: "Redirect URI", id: "redirect-uri", words: ["callback url", "oauth"] },
+  { ...CALENDAR_APPS, label: "Google Calendar", id: "calendar-google", words: ["google cloud", "client id", "client secret"] },
+  {
+    ...CALENDAR_APPS,
+    label: "Microsoft 365 (Outlook)",
+    id: "calendar-microsoft",
+    words: ["entra", "azure", "outlook", "client id", "client secret", "tenant id"],
   },
 
   whole(PLATFORM_BLOCKED, ["spam", "robocalls", "blocklist", "every organisation", "platform-wide"]),

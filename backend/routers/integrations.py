@@ -31,7 +31,8 @@ EVERY_DEPARTMENT = ("Only someone who sees every department's calls can set this
                     "them.")
 NO_TRANSCRIPTS = "You can't read transcripts, so you can't send them to another system."
 
-Event = Literal["call.started", "call.ended", "message.taken", "call.transferred", "appointment.booked"]
+Event = Literal["call.started", "call.ended", "message.taken", "call.transferred", "appointment.booked",
+                "appointment.rescheduled", "appointment.cancelled"]
 Scope = Literal["calls:read", "messages:read", "messages:write"]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Url = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]

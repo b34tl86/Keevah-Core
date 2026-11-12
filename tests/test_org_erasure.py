@@ -157,6 +157,23 @@ def populate(db, tenant, tag: str) -> dict:
     db.add(desk)
     db.flush()
     roles.assign(staff.memberships[0], desk)
+    # Appointment booking (issue #39): a connected calendar, a sign-in in progress, the settings and a booking.
+    from backend.models import Appointment, BookingSettings, CalendarConnection, CalendarOAuthState
+
+    calendar = CalendarConnection(tenant_id=tenant.id, provider="google", owner_kind="organisation",
+                                  refresh_token_enc=encrypt_value("refresh"))
+    db.add(calendar)
+    db.flush()
+    db.add_all([
+        CalendarOAuthState(state=uuid.uuid4().hex, tenant_id=tenant.id, user_id=staff.id, session_id="s",
+                           provider="google", owner_kind="organisation", code_verifier_enc=encrypt_value("v"),
+                           redirect_uri="https://keevah.test/calendar/callback", expires_at=FUTURE),
+        BookingSettings(tenant_id=tenant.id, value={"enabled": True}),
+        Appointment(tenant_id=tenant.id, connection_id=calendar.id, provider="google", type_id="a1",
+                    type_name="Consultation", start_at=FUTURE, end_at=FUTURE, time_zone="UTC",
+                    caller_name="John Smith", caller_number="+15550001111", booking_key=uuid.uuid4().hex,
+                    history=[]),
+    ])
     source = KnowledgeSource(tenant_id=tenant.id, kind="document", title="Price list", file_name="prices.pdf",
                              status="ready")
     db.add(source)

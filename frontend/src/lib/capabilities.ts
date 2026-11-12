@@ -28,6 +28,7 @@ export type Capability =
   | "setup.run"
   | "audit.view"
   | "dial_out.manage"
+  | "appointments.manage"
   | "calls.block"
   | "integrations.manage"
   | "callers.data_requests";

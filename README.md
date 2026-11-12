@@ -490,6 +490,15 @@ An organisation with no knowledge gets the receptionist unchanged: no lookup, an
 
 **Upgrading from before the 768-number search:** sources read before this change aren't searched until they are read again. Press **Update** on each URL link, upload each document again and save each note again. Until then, calls for that organisation get no knowledge tool. There is no re-index button.
 
+### Appointment booking
+
+The receptionist can book, move and cancel appointments in an organisation's **Google Calendar** or **Microsoft 365 / Outlook** calendar during a call.
+
+1. **Once per server**, a super admin registers a Google OAuth app and a Microsoft (Entra ID) app and enters them in **Settings → Calendar apps** (steps in [docs/admin-and-settings.md](docs/admin-and-settings.md#appointment-booking)). Keevah is self-hosted, so every server uses its own apps. Set `PUBLIC_BASE_URL` so the redirect address is the one people use.
+2. **Each organisation** (Owners and Admins) opens **Settings → Appointments**, connects a calendar (the organisation's, a department's or a person's), adds appointment types (name, length, buffer before and after, which calendar), sets the bookable hours, how far ahead and how much notice, and switches booking on.
+
+On a call, the receptionist finds free times, offers two or three, reads the details back and books only once the caller says yes. Just before booking she checks the calendar again, so a time taken meanwhile is never double-booked. Callers can move or cancel bookings made by phone, found by the number they're calling from and the day. A caller who gives an email address gets a confirmation email; otherwise the details are read back. Bookings show on the call's page and in **Appointments**. A calendar that stops working (access removed) shows **Reconnect** and the receptionist stops offering bookings until it's fixed.
+
 ## Webhooks and API
 
 Other systems (a CRM, a helpdesk, Zapier or Make) can hear about calls and read them. Owners and Admins set this up in **Settings → Integrations**:
@@ -920,11 +929,13 @@ requests with your own adviser.*
 
 - **Find a caller** by phone number, written any way (numbers merged into the same contact are found too), or by name
   to see which numbers gave it. The page lists their calls (date, outcome, department, and whether there's a
-  transcript, summary or message), contacts, block list entries, webhook deliveries about them and calls not saved yet.
-- **Download (JSON)**: their calls with summaries, messages and transcripts, and their contacts.
-- **Erase**, after typing the number again: their calls with transcripts, summaries and messages, contacts saved from
-  their calls, webhook deliveries about them and their unsaved call records. Contacts your staff added and the block
-  lists stay (shown as Kept, to remove by hand). Older audit lines that named the number keep what happened, with the
+  transcript, summary or message), appointments, contacts, block list entries, webhook deliveries about them and calls
+  not saved yet.
+- **Download (JSON)**: their calls with summaries, messages and transcripts, their appointments and their contacts.
+- **Erase**, after typing the number again: their calls with transcripts, summaries and messages, Keevah's record of
+  their appointments, contacts saved from their calls, webhook deliveries about them and their unsaved call records.
+  Contacts your staff added and the block lists stay (shown as Kept, to remove by hand). Appointment events stay in
+  your Google or Outlook calendar: delete them there. Older audit lines that named the number keep what happened, with the
   number blanked. Dashboard and usage numbers don't change. Emails already sent, what other systems received, and
   earlier backups aren't reachable from here.
 - **Don't record or transcribe this number**: its calls keep only when they were and how they ended, and it's never

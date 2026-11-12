@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from backend.config import settings
 from backend.database import utcnow
 from backend.models import (
+    Appointment,
     AuditEvent,
     CallBlockEntry,
     CallerOptOut,
@@ -179,7 +180,7 @@ def test_export_holds_calls_transcripts_summaries_messages_and_contacts(owner_ap
     assert len(data["unsaved_calls"]) == 1 and path.exists()  # exporting deletes nothing
     assert "Omar" not in response.text
     line = db.scalar(select(AuditEvent).where(AuditEvent.action == "caller_data.exported"))
-    assert line.details["exported"] == {"calls": 4, "contacts": 1, "unsaved_calls": 1}
+    assert line.details["exported"] == {"calls": 4, "appointments": 0, "contacts": 1, "unsaved_calls": 1}
     assert line.details["request_id"] == data["request_id"] and "501234567" not in json.dumps(line.details)
 
 
@@ -199,7 +200,7 @@ def test_erase_deletes_the_caller_everywhere_and_keeps_the_dashboard_counts(owne
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["erased"] == {"calls": 4, "contacts": 1, "webhook_deliveries": 2, "unsaved_calls": 1,
-                              "audit_lines": 1}
+                              "audit_lines": 1, "appointments": 0}
     db.expire_all()
     assert _count(db, CallLog, CallLog.id.in_(caller["call_ids"])) == 0
     assert _count(db, Transcript, Transcript.call_log_id.in_(caller["call_ids"])) == 0
@@ -235,6 +236,40 @@ def test_contacts_staff_added_are_kept_and_shown(owner_api, db, tenant):
     body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
     assert body["erased"]["contacts"] == 0 and body["kept"] == {"contacts": 1, "block_list": 1}
     assert _count(db, Contact) == 1 and _count(db, CallBlockEntry) == 1
+
+
+def _appointment(db, tenant, number, name, key, call_uuid=None):
+    appt = Appointment(tenant_id=tenant.id, provider="google", type_id="service", type_name="Boiler service",
+                       start_at=NOW + timedelta(days=2), end_at=NOW + timedelta(days=2, hours=1), time_zone="Asia/Dubai",
+                       caller_name=name, caller_number=number, caller_email="sara@example.com", booking_key=key,
+                       call_uuid=call_uuid)
+    db.add(appt)
+    db.flush()
+    audit_service.record(db, "appointment.booked", tenant_id=tenant.id, target_type="appointment",
+                         target_id=appt.id, details={"appointment_id": appt.id, "type": "Boiler service",
+                                                     "caller_name": name, "call_uuid": call_uuid})
+    db.commit()
+    return appt
+
+
+def test_appointments_are_found_exported_and_erased(owner_api, db, tenant):
+    mine = _appointment(db, tenant, "+971 50 123 4567", "Sara Khan", "k1").id
+    others = _appointment(db, tenant, OTHER, "Omar Ali", "k2").id
+    found = _sources(post(owner_api, tenant, "search", number=NUMBER).json())["appointments"]
+    assert found["count"] == 1 and found["items"][0]["title"] == "Boiler service"
+    assert "stay in your organisation's calendar" in found["summary"]
+    exported = post(owner_api, tenant, "export", number=NUMBER).json()["appointments"]
+    assert [(a["caller_name"], a["caller_email"]) for a in exported] == [("Sara Khan", "sara@example.com")]
+
+    body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
+
+    assert body["erased"]["appointments"] == 1 and body["erased"]["audit_lines"] == 1
+    db.expire_all()
+    assert db.get(Appointment, mine) is None and db.get(Appointment, others) is not None
+    lines = {e.target_id: e.details for e in db.scalars(select(AuditEvent).where(
+        AuditEvent.action == "appointment.booked"))}
+    assert lines[str(mine)]["caller_name"] == "(erased)" and lines[str(mine)]["type"] == "Boiler service"
+    assert lines[str(others)]["caller_name"] == "Omar Ali"
 
 
 def test_erase_needs_the_number_typed_again(owner_api, db, tenant, caller):

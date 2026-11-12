@@ -42,6 +42,14 @@ function makeCaller(overrides: Partial<CallerFound> = {}): CallerFound {
           { when: null, title: "Sara Khan", detail: "050 123 4567", tags: ["Added by your staff"], link: null, kept: "Added by your staff: remove it on Contacts if it should go" },
         ],
       },
+      {
+        key: "appointments",
+        label: "Appointments",
+        count: 1,
+        kept: 0,
+        summary: "The events stay in your organisation's calendar (Google or Outlook)",
+        items: [{ when: "2026-11-20T09:00:00", title: "Boiler service", detail: "Booked", tags: [], link: null, kept: null }],
+      },
       { key: "webhook_deliveries", label: "Webhook deliveries", count: 0, kept: 0, summary: null, items: [] },
     ],
     ...overrides,
@@ -114,6 +122,7 @@ describe("CallerDataPage", () => {
     const user = await searchFor("050 123 4567");
     const erase = await screen.findByRole("region", { name: "Erase this caller's data" });
     expect(erase).toHaveTextContent("1 thing your staff added");
+    expect(erase).toHaveTextContent("Their appointments stay in your organisation's calendar (Google or Outlook)");
     await user.click(within(erase).getByRole("button", { name: "Erase this caller's data" }));
     expect(within(erase).getByText("Type the number to confirm.")).toBeInTheDocument();
     expect(sent.erased).toHaveLength(0);

@@ -271,6 +271,7 @@ describe("SettingsPage: which organisation", () => {
       "/settings/receptionist",
       "/settings/ai-notice",
       "/settings/knowledge",
+      "/settings/appointments",
       "/settings/hours",
       "/settings/call-timing",
       "/settings/waiting-audio",
