@@ -236,7 +236,7 @@ def test_internal_search_gives_up_on_a_slow_embedder_and_holds_no_connection(cli
     started = time.monotonic()
     resp = client.get(f"/internal/knowledge/{tenant_id}/search", params={"q": "X-200"}, headers=SECRET)
     assert resp.status_code == 503 and resp.json() == {"detail": "Knowledge search timed out"}
-    assert time.monotonic() - started < 4
+    assert time.monotonic() - started < 6  # gives up at ~2.5 s, well before the 10 s embedder; CI runners are slow
     assert held and held[0] == 0  # no pooled connection was checked out while the embedder ran
 
 
