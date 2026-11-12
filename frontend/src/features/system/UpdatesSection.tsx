@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClockIcon, DownloadIcon, RefreshCwIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useForm } from "react-hook-form";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { z } from "zod";
 import { StateWord } from "@/components/common/badges";
@@ -20,6 +21,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { updatesApi, updatesKey, updatesQuery, type UpdatesView } from "./api";
+import { DownloadLink } from "./BackUpNow";
 import { ReleaseNotesDialog, WhatsNew } from "./ReleaseNotes";
 import { UpdateDialog, type UpdateMode } from "./UpdateDialog";
 import { formatLocal, underWay } from "./updates";
@@ -179,7 +181,8 @@ function Available({
               <CalendarClockIcon aria-hidden="true" className="size-4 text-muted-foreground" />
               <p className="min-w-0 flex-1">
                 Keevah {scheduled.version} will be installed on <strong className="font-medium">{formatLocal(scheduled.at)}</strong>
-                {scheduled.by && <span className="text-muted-foreground">, scheduled by {scheduled.by}</span>}.
+                {scheduled.by && <span className="text-muted-foreground">, scheduled by {scheduled.by}</span>}.{" "}
+                <ScheduledBackup view={view} />
               </p>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={onSchedule}>
@@ -207,6 +210,26 @@ function Available({
       )}
     </div>
   );
+}
+
+/** What a scheduled update does about a backup. */
+function ScheduledBackup({ view }: { view: UpdatesView }) {
+  const choice = view.scheduled?.backup;
+  if (!choice || choice.mode === "location" || (choice.if_set_up && view.backups)) {
+    return <span className="text-muted-foreground">A backup is taken first.</span>;
+  }
+  if (choice.if_set_up) {
+    return (
+      <span className="font-medium text-destructive">
+        Backups aren&apos;t set up, so no backup will be taken first.{" "}
+        <Link to="/settings/backups?then=update" className="underline underline-offset-4">
+          Set them up
+        </Link>{" "}
+        before then and one is.
+      </span>
+    );
+  }
+  return <span className="font-medium text-destructive">No backup will be taken first.</span>;
 }
 
 const tokenSchema = z.object({
@@ -310,28 +333,51 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
 }
 
 const STEPS = [
-  { key: "backing_up", label: "Backing up" },
+  { key: "backing_up", label: "Backing up first" },
+  { key: "download", label: "Downloading the backup" },
   { key: "fetching", label: "Getting the release" },
   { key: "installing", label: "Installing and restarting" },
 ] as const;
 
+/** Whether this update backs up first, and whether it waits for a download. */
+function backupSteps(view: UpdatesView, version: string | null | undefined) {
+  const choice = view.preparing?.backup;
+  const taken = view.backup_for && view.backup_for.version === version ? view.backup_for : null;
+  if (!choice) return { backsUp: view.preparing ? view.backups : !!taken, download: !!taken?.download };
+  return {
+    backsUp: choice.mode !== "none" || (choice.if_set_up && view.backups),
+    download: choice.mode === "download" || choice.also_download,
+  };
+}
+
 function Progress({ view, restarting }: { view: UpdatesView; restarting: boolean }) {
   const { preparing, run } = view;
   const version = run?.to ?? preparing?.version;
-  const current = run?.step === "rolling_back" ? "rolling_back" : (run?.step ?? (preparing?.step === "backing_up" ? "backing_up" : "fetching"));
+  const current =
+    run?.step === "rolling_back"
+      ? "rolling_back"
+      : (run?.step ?? (preparing?.step === "backing_up" || preparing?.step === "download" ? preparing.step : "fetching"));
   const order = STEPS.map((step) => step.key as string);
-  const steps = view.backups ? STEPS : STEPS.filter((step) => step.key !== "backing_up");
+  const { backsUp, download } = backupSteps(view, version);
+  const steps = STEPS.filter((step) => (step.key !== "backing_up" || backsUp) && (step.key !== "download" || download));
+  const waiting = preparing?.step === "download" && !run;
   const status = restarting
     ? "Keevah is restarting. This page carries on once it's back."
     : current === "rolling_back"
       ? "The install failed. Putting the previous version back."
-      : `Updating to Keevah ${version}. The dashboard is unavailable for a minute or two while Keevah restarts.`;
+      : current === "backing_up"
+        ? `Backing up first, before updating to Keevah ${version}. Nothing changes until the backup is done.`
+        : `Updating to Keevah ${version}. The dashboard is unavailable for a minute or two while Keevah restarts.`;
   return (
     <div className="space-y-4">
-      <p role="status" className="flex items-center gap-2 text-sm font-medium">
-        <Spinner aria-hidden="true" />
-        {status}
-      </p>
+      {waiting ? (
+        <DownloadStep view={view} />
+      ) : (
+        <p role="status" className="flex items-center gap-2 text-sm font-medium">
+          <Spinner aria-hidden="true" />
+          {status}
+        </p>
+      )}
       <ol className="space-y-1.5 text-sm" aria-label="Update steps">
         {steps.map((step) => {
           const index = order.indexOf(step.key);
@@ -350,13 +396,79 @@ function Progress({ view, restarting }: { view: UpdatesView; restarting: boolean
   );
 }
 
+/** The backup is ready: download it, then the update carries on (or cancel it; the backup stays). */
+function DownloadStep({ view }: { view: UpdatesView }) {
+  const queryClient = useQueryClient();
+  const taken = view.backup_for;
+  const go = useMutation({
+    mutationFn: updatesApi.continueAfterDownload,
+    meta: { handlesErrors: true },
+    onSuccess: (next) => queryClient.setQueryData(updatesKey, next),
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  const stop = useMutation({
+    mutationFn: updatesApi.cancelPreparing,
+    meta: { handlesErrors: true },
+    onSuccess: (next) => {
+      queryClient.setQueryData(updatesKey, next);
+      toast.success("The update was cancelled. Nothing was changed.");
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  return (
+    <div className="space-y-3 rounded-lg border bg-muted/40 p-4 text-sm">
+      <p role="status" className="font-medium">
+        The backup is ready. Download it, then carry on with the update to Keevah {view.preparing?.version}.
+      </p>
+      <p className="text-muted-foreground">
+        {taken?.where ? `It's also saved to ${taken.where}. ` : ""}It waits here for an hour; after that the update is
+        stopped and nothing is changed.
+      </p>
+      {taken?.download && <DownloadLink name={taken.download.name} sha256={taken.download.sha256} size={taken.download.size_bytes} compact />}
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={go.isPending} onClick={() => go.mutate()}>
+          {go.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+          I&apos;ve downloaded it: update now
+        </Button>
+        <Button variant="outline" disabled={stop.isPending} onClick={() => stop.mutate()}>
+          Cancel the update
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** "Backup taken first: “Before update to 1.5.0”, in the backup folder /srv/backups (kept)." */
+function BackupUsed({ view, version }: { view: UpdatesView; version: string | null }) {
+  const taken = view.backup_for;
+  if (!taken || taken.version !== version) return null;
+  const where = taken.where ? `in ${taken.where}${taken.kept ? " (kept)" : ""}` : "downloaded to this computer";
+  return (
+    <p className="text-sm text-muted-foreground">
+      Backup taken first: &ldquo;{taken.label}&rdquo;, {where}.
+    </p>
+  );
+}
+
 function LastOutcome({ view }: { view: UpdatesView }) {
+  const queryClient = useQueryClient();
+  const dismiss = useMutation({
+    mutationFn: updatesApi.cancelPreparing,
+    meta: { handlesErrors: true },
+    onSuccess: (next) => queryClient.setQueryData(updatesKey, next),
+    onError: (error) => toast.error(errorMessage(error)),
+  });
   const { run, preparing } = view;
   if (preparing?.error) {
     return (
       <Alert variant="destructive">
         <AlertTitle>The update to Keevah {preparing.version} didn&apos;t start</AlertTitle>
-        <AlertDescription>{preparing.error}</AlertDescription>
+        <AlertDescription>
+          <p>{preparing.error}</p>
+          <Button variant="outline" size="sm" className="mt-2" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>
+            Dismiss
+          </Button>
+        </AlertDescription>
       </Alert>
     );
   }
@@ -364,18 +476,21 @@ function LastOutcome({ view }: { view: UpdatesView }) {
   if (run.outcome === "succeeded") {
     const fresh = run.to === view.installed;
     return (
-      <p className="text-sm text-muted-foreground">
-        Updated from Keevah {run.from} to {run.to} on {formatLocal(run.finished_at)}.
-        {fresh && (
-          <>
-            {" "}
-            <Button variant="link" className="h-auto p-0" onClick={() => window.location.reload()}>
-              Reload the page
-            </Button>{" "}
-            if it still shows the old version.
-          </>
-        )}
-      </p>
+      <div className="space-y-1">
+        <p className="text-sm text-muted-foreground">
+          Updated from Keevah {run.from} to {run.to} on {formatLocal(run.finished_at)}.
+          {fresh && (
+            <>
+              {" "}
+              <Button variant="link" className="h-auto p-0" onClick={() => window.location.reload()}>
+                Reload the page
+              </Button>{" "}
+              if it still shows the old version.
+            </>
+          )}
+        </p>
+        <BackupUsed view={view} version={run.to} />
+      </div>
     );
   }
   return (

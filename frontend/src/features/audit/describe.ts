@@ -97,6 +97,7 @@ const LABELS: Record<string, string> = {
   "system.update_failed": "An update failed",
   "system.update_missed": "A scheduled update was missed",
   "system.update_refused": "Update refused: wrong password",
+  "system.update_backup_skipped": "Chose to update without a backup first",
   "system.github_token_updated": "Saved the GitHub token for updates",
   "system.github_token_removed": "Removed the GitHub token for updates",
   "alert.test_sent": "Sent a test alert",

@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
-import type { UpdatesView } from "./api";
+import type { UpdateBackupPlan, UpdatesView } from "./api";
 import { localInputToUtc } from "./updates";
 import { UpdatesSection } from "./UpdatesSection";
 
@@ -21,8 +21,26 @@ const UP_TO_DATE: UpdatesView = {
   log: [],
   live_calls: 0,
   backups: true,
+  backup_for: null,
   github_token: { configured: false, last4: null },
 };
+
+/** A naive UTC time `days` ago, as the API sends them. */
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000 - 60_000).toISOString().replace("Z", "");
+
+const PLAN_SET_UP: UpdateBackupPlan = {
+  configured: true,
+  location: "the backup folder /srv/backups",
+  free_bytes: 5 * 1024 ** 3,
+  needed_bytes: 1024 ** 3,
+  enough: true,
+  warning: null,
+  last_backup_at: daysAgo(3),
+  has_key: true,
+  kept: 1,
+  kept_max: 10,
+};
+const PLAN_NONE: UpdateBackupPlan = { ...PLAN_SET_UP, configured: false, location: null, free_bytes: null, needed_bytes: null, last_backup_at: null, has_key: false };
 
 const AVAILABLE: UpdatesView = {
   ...UP_TO_DATE,
@@ -38,10 +56,17 @@ const RUNNING: UpdatesView = {
   log: ["12:00:01 Getting the releases from GitHub", "12:00:05 Installing v1.5.0"],
 };
 
-function mockUpdates(view: () => UpdatesView | Response, post?: (body: unknown) => Response) {
+function mockUpdates(view: () => UpdatesView | Response, post?: (body: unknown) => Response, plan: UpdateBackupPlan = PLAN_SET_UP) {
   const posts: unknown[] = [];
   const deletes: number[] = [];
+  const continued: number[] = [];
   server.use(
+    http.get("/api/system/updates/backup-plan", () => HttpResponse.json(plan)),
+    http.post("/api/system/updates/continue", () => {
+      continued.push(1);
+      return HttpResponse.json(RUNNING);
+    }),
+    http.delete("/api/system/updates/preparing", () => HttpResponse.json(AVAILABLE)),
     http.get("/api/system/updates", () => {
       const answer = view();
       return answer instanceof Response ? answer : HttpResponse.json(answer);
@@ -57,7 +82,7 @@ function mockUpdates(view: () => UpdatesView | Response, post?: (body: unknown) 
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { posts, deletes };
+  return { posts, deletes, continued };
 }
 
 const render = () => renderPage(<UpdatesSection />, { path: "/system", me: superMe });
@@ -115,7 +140,10 @@ describe("UpdatesSection", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Update to Keevah 1.5.0 now?" });
     expect(dialog).toHaveTextContent("2 calls are in progress. They get 20 seconds to finish, then go to the fallback extension.");
-    expect(dialog).toHaveTextContent("Backups aren't set up, so no backup is taken first.");
+    expect(dialog).toHaveTextContent("A full backup is saved to the backup folder /srv/backups (5.0 GB free) before updating.");
+    expect(dialog).toHaveTextContent("labelled “Before update to 1.5.0”");
+    expect(dialog).toHaveTextContent("Last backup: 3 days ago.");
+    expect(within(dialog).getByRole("checkbox", { name: /Back up first/ })).toBeChecked();
     expect(dialog).toHaveTextContent("If the install fails, the version you have now is put back.");
 
     await user.click(within(dialog).getByRole("button", { name: "Update now" }));
@@ -132,7 +160,10 @@ describe("UpdatesSection", () => {
     await user.type(password, "right one");
     await user.click(within(dialog).getByRole("button", { name: "Update now" }));
     expect(await screen.findByText(/Updating to Keevah 1.5.0. The dashboard is unavailable/)).toBeInTheDocument();
-    expect(posts).toEqual([{ current_password: "wrong" }, { current_password: "right one" }]);
+    expect(posts).toEqual([
+      { current_password: "wrong", backup: "location" },
+      { current_password: "right one", backup: "location" },
+    ]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -142,7 +173,15 @@ describe("UpdatesSection", () => {
       () => view,
       (body) => {
         const at = (body as { at: string }).at;
-        view = { ...AVAILABLE, scheduled: { at: at.replace("Z", "").replace(/\.\d+$/, ""), version: "1.5.0", by: "Sam Super" } };
+        view = {
+          ...AVAILABLE,
+          scheduled: {
+            at: at.replace("Z", "").replace(/\.\d+$/, ""),
+            version: "1.5.0",
+            by: "Sam Super",
+            backup: { mode: "location", also_download: false, if_set_up: false },
+          },
+        };
         return HttpResponse.json(view, { status: 202 });
       },
     );
@@ -161,7 +200,8 @@ describe("UpdatesSection", () => {
     const region = await section();
     expect(await within(region).findByText(/will be installed on/)).toBeInTheDocument();
     expect(region).toHaveTextContent("scheduled by Sam Super");
-    expect(posts).toEqual([{ current_password: "pw", at: new Date("2026-11-07T03:30").toISOString() }]);
+    expect(region).toHaveTextContent("A backup is taken first.");
+    expect(posts).toEqual([{ current_password: "pw", at: new Date("2026-11-07T03:30").toISOString(), backup: "location" }]);
 
     view = AVAILABLE;
     await user.click(within(region).getByRole("button", { name: "Cancel update" }));
@@ -213,11 +253,117 @@ describe("UpdatesSection", () => {
   });
 
   it("says when the update stopped before it started, and why", async () => {
-    mockUpdates(() => ({ ...AVAILABLE, preparing: { version: "1.5.0", step: "stopped", error: "The backup failed, so nothing was changed: disk full", at: "2026-11-05T12:00:00" } }));
+    mockUpdates(() => ({
+      ...AVAILABLE,
+      preparing: { version: "1.5.0", step: "stopped", error: "The backup failed, so nothing was changed: disk full", at: "2026-11-05T12:00:00", backup: null },
+    }));
     render();
     const alert = await within(await section()).findByRole("alert");
     expect(alert).toHaveTextContent("The update to Keevah 1.5.0 didn't start");
     expect(alert).toHaveTextContent("The backup failed, so nothing was changed: disk full");
+  });
+
+  it("unticking Back up first needs the I understand box", async () => {
+    const { posts } = mockUpdates(() => AVAILABLE);
+    const { user } = render();
+    await user.click(await within(await section()).findByRole("button", { name: "Update now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Update to Keevah 1.5.0 now?" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Back up first/ }));
+    expect(dialog).toHaveTextContent("Without a backup there's no way back");
+    await user.type(within(dialog).getByLabelText("Current password"), "pw");
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    expect(await within(dialog).findByText("Tick this to update without a backup.")).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("checkbox", { name: "I understand I can't roll back without a backup" }));
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    await waitFor(() => expect(posts).toEqual([{ current_password: "pw", backup: "none", confirm_no_backup: true }]));
+  });
+
+  it("also downloads a copy when asked", async () => {
+    const { posts } = mockUpdates(() => AVAILABLE);
+    const { user } = render();
+    await user.click(await within(await section()).findByRole("button", { name: "Update now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Update to Keevah 1.5.0 now?" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Also download a copy/ }));
+    await user.type(within(dialog).getByLabelText("Current password"), "pw");
+    await user.click(within(dialog).getByRole("button", { name: "Update now" }));
+    await waitFor(() => expect(posts).toEqual([{ current_password: "pw", backup: "location", also_download: true }]));
+  });
+
+  it("without backups, offers a backup to download (with a key), setting them up, or going without", async () => {
+    const { posts } = mockUpdates(() => AVAILABLE, undefined, PLAN_NONE);
+    const { user } = render();
+    await user.click(await within(await section()).findByRole("button", { name: "Update now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Update to Keevah 1.5.0 now?" });
+    expect(await within(dialog).findByText(/Backups aren't set up, so nothing is saved automatically/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("No full backup has been taken yet.");
+    expect(within(dialog).getByRole("radio", { name: /Download a backup to this computer, then update/ })).toBeChecked();
+
+    await user.click(within(dialog).getByRole("radio", { name: /Set up backups/ }));
+    expect(within(dialog).getByRole("link", { name: "Set up backups" })).toHaveAttribute("href", "/settings/backups?then=update");
+    expect(within(dialog).queryByLabelText("Current password")).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("radio", { name: /Download a backup/ }));
+    await user.type(within(dialog).getByLabelText("Current password"), "pw");
+    await user.click(within(dialog).getByRole("button", { name: "Back up, then update" }));
+    expect(await within(dialog).findByText("Paste the public key; it starts with age1.")).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText("Public key to encrypt it to"), "age1abc");
+    await user.click(within(dialog).getByRole("button", { name: "Back up, then update" }));
+    await waitFor(() => expect(posts).toEqual([{ current_password: "pw", backup: "download", age_recipient: "age1abc" }]));
+  });
+
+  it("a schedule without backups can't download, and says it takes one if they're set up by then", async () => {
+    mockUpdates(() => AVAILABLE, undefined, PLAN_NONE);
+    const { user } = render();
+    await user.click(await within(await section()).findByRole("button", { name: "Schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "Schedule the update to Keevah 1.5.0" });
+    expect(await within(dialog).findByText(/If they're set up before the update runs, a backup is taken first/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("radio", { name: /Download a backup/ })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: /Set up backups/ })).toBeChecked();
+  });
+
+  it("waits for the backup to be downloaded, then carries on", async () => {
+    const { continued } = mockUpdates(() => ({
+      ...AVAILABLE,
+      preparing: { version: "1.5.0", step: "download", error: null, at: "2026-11-05T12:00:00", backup: { mode: "download", also_download: false, if_set_up: false } },
+      backup_for: {
+        version: "1.5.0",
+        name: "keevah-20261105T120000Z.tar.gz.age",
+        label: "Before update to 1.5.0",
+        at: "2026-11-05T12:00:00",
+        where: null,
+        kept: false,
+        download: { name: "keevah-20261105T120000Z.tar.gz.age", sha256: "abc", size_bytes: 2048 },
+      },
+    }));
+    const { user } = render();
+    const region = await section();
+    expect(await within(region).findByText(/The backup is ready. Download it/)).toBeInTheDocument();
+    expect(within(region).getByRole("link", { name: /Download \(2.0 KB\)/ })).toBeInTheDocument();
+    const steps = within(region).getByRole("list", { name: "Update steps" });
+    expect(within(steps).getByText(/Downloading the backup/)).toHaveAttribute("aria-current", "step");
+    await user.click(within(region).getByRole("button", { name: "I've downloaded it: update now" }));
+    await waitFor(() => expect(continued).toHaveLength(1));
+  });
+
+  it("after the update, shows the backup taken first", async () => {
+    mockUpdates(() => ({
+      ...UP_TO_DATE,
+      installed: "1.5.0",
+      run: { ...RUNNING.run!, step: "done", outcome: "succeeded", detail: "Updated to 1.5.0.", finished_at: "2026-11-05T12:03:00" },
+      backup_for: {
+        version: "1.5.0",
+        name: "keevah-20261105T120000Z.tar.gz.age",
+        label: "Before update to 1.5.0",
+        at: "2026-11-05T12:00:00",
+        where: "the backup folder /srv/backups",
+        kept: true,
+        download: null,
+      },
+    }));
+    render();
+    expect(await within(await section()).findByText("Backup taken first: “Before update to 1.5.0”, in the backup folder /srv/backups (kept).")).toBeInTheDocument();
   });
 });
 
@@ -400,7 +546,7 @@ describe("What's new", () => {
     await user.type(within(again).getByLabelText("Current password"), "pw");
     await user.click(within(again).getByRole("button", { name: "Update now" }));
     expect(await screen.findByText(/Updating to Keevah 1.5.0. The dashboard is unavailable/)).toBeInTheDocument();
-    expect(posts).toEqual([{ current_password: "pw" }]);
+    expect(posts).toEqual([{ current_password: "pw", backup: "location" }]);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 

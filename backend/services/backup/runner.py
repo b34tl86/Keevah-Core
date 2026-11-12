@@ -700,10 +700,11 @@ def _notify(session_factory: Callable[[], Session], result: BackupResult, trigge
     what, about = "backup", []
     if manual is not None:
         what = f"backup of {manual.organisation.name}" if manual.organisation else "backup of everything"
-        about.append(f"Started by {manual.user_name or 'a super admin'} with Back up now.")
+        about.append(f"Taken before an update, started by {manual.user_name or 'a super admin'}." if trigger == "update"
+                     else f"Started by {manual.user_name or 'a super admin'} with Back up now.")
         if manual.label:
             about.append(f"Label: {manual.label}")
-    kind = "manual" if manual is not None else trigger
+    kind = "manual" if manual is not None and trigger != "update" else trigger
     if result.ok:
         notice = Notice(subject="Keevah backup finished", severity="info",
                         lines=[f"The {kind} {what} at {_when(result.at)} finished.", *about, result.detail],
