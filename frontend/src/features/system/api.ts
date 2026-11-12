@@ -300,11 +300,29 @@ export interface BackupSettingsSaved {
   moved_from: { location: string | null; copies: number } | null;
 }
 
+/** Why a folder can't be used, each with its own next step (Create folder only for folder_missing). */
+export type LocationProblem =
+  | "folder_missing"
+  | "parent_missing"
+  | "parent_not_writable"
+  | "not_allowed"
+  | "nas_not_mounted"
+  | "not_a_folder"
+  | "not_writable"
+  | "invalid_path"
+  | "no_room";
+
 export interface LocationTestResult {
   ok: boolean;
   detail: string;
   free_bytes: number | null;
   needed_bytes: number | null;
+  /** Older servers leave these out. */
+  code?: LocationProblem | null;
+  /** The folder is missing and Keevah may create it (POST /create-folder). */
+  can_create?: boolean;
+  /** A test that passed, with something to fix (a folder open to other users). */
+  warning?: { code: "open_to_others"; detail: string } | null;
 }
 
 export interface BackupListItem {
@@ -416,6 +434,11 @@ export const backupsApi = {
   /** Reaches the location, writes and removes a probe file, checks its free space. 10 a minute. */
   testLocation: (location: BackupLocationInput) =>
     api.post<LocationTestResult>("/api/system/backups/test-location", { location }),
+  /** Create folder: makes the missing backup folder (mode 700) on the Keevah server. */
+  createFolder: (path: string) =>
+    api.post<{ created: boolean; path: string }>("/api/system/backups/create-folder", {
+      location: { kind: "folder", path },
+    }),
   /** 202: copies the previous location's backups here, in the background (GET /backups shows progress). */
   copyPrevious: () => api.post<{ started: boolean }>("/api/system/backups/copy"),
   startUpload: (size: number) => api.post<{ id: string }>("/api/system/backups/restore/uploads", { size }),

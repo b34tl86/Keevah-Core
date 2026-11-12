@@ -263,6 +263,198 @@ def test_admins_cannot_see_or_change_backup_settings(admin_client, viewer_client
         assert other.post("/api/system/backups/test-location", headers=H, json={}).status_code == 403
 
 
+# ------------------------------------------------------------------ choosing a folder: each case, and Create folder (#24)
+
+
+def folder_test(client, path) -> dict:
+    resp = client.post("/api/system/backups/test-location", headers=H,
+                       json={"location": {"kind": "folder", "path": str(path)}})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def create_folder(client, path):
+    return client.post("/api/system/backups/create-folder", headers=H,
+                       json={"location": {"kind": "folder", "path": str(path)}})
+
+
+@pytest.fixture
+def no_fstab(monkeypatch, tmp_path):
+    from backend.services.backup import targets
+    monkeypatch.setattr(targets, "FSTAB", tmp_path / "no-fstab")
+    monkeypatch.setattr(targets, "MOUNTS", tmp_path / "no-mounts")
+
+
+def fake_fstab(monkeypatch, tmp_path, listed: list[str], mounted: list[str]) -> None:
+    from backend.services.backup import targets
+
+    def line(path: str, options: str) -> str:
+        return f"//nas/backups {path.replace(' ', chr(92) + '040')} cifs {options} 0 0\n"  # a space is \040
+
+    (tmp_path / "fstab").write_text("# static file system information\nUUID=abc / ext4 defaults 0 1\n"
+                                    + "".join(line(p, "credentials=/root/.nas") for p in listed))
+    (tmp_path / "mounts").write_text("/dev/sda1 / ext4 rw 0 0\n" + "".join(line(p, "rw") for p in mounted))
+    monkeypatch.setattr(targets, "FSTAB", tmp_path / "fstab")
+    monkeypatch.setattr(targets, "MOUNTS", tmp_path / "mounts")
+
+
+def created_events(db) -> list:
+    return db.scalars(select(AuditEvent).where(AuditEvent.action == "backup.folder_created")).all()
+
+
+def test_a_missing_folder_can_be_created_from_the_dashboard(super_admin_client, db, tmp_path, no_fstab):
+    folder = tmp_path / "backups"
+    result = folder_test(super_admin_client, folder)
+    assert result["ok"] is False and result["code"] == "folder_missing" and result["can_create"] is True
+    assert "doesn't exist" in result["detail"] and not folder.exists()  # testing never creates it
+
+    resp = create_folder(super_admin_client, folder)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"created": True, "path": str(folder)}
+    assert folder.is_dir()
+    if os.name != "nt":
+        assert (folder.stat().st_mode & 0o777) == 0o700
+        assert folder.stat().st_uid == os.geteuid()  # the user Keevah runs as
+    [event] = created_events(db)
+    assert event.details == {"path": str(folder)}
+
+    again = folder_test(super_admin_client, folder)
+    assert again["ok"] is True and again["warning"] is None
+    # Pressed twice: nothing to do, nothing more in the audit log.
+    assert create_folder(super_admin_client, folder).json()["created"] is False
+    assert len(created_events(db)) == 1
+
+
+def test_create_folder_ignores_a_wide_umask(super_admin_client, tmp_path, no_fstab):
+    if os.name == "nt":
+        pytest.skip("no mode bits on Windows")
+    old = os.umask(0)
+    try:
+        assert create_folder(super_admin_client, tmp_path / "backups").status_code == 200
+    finally:
+        os.umask(old)
+    assert ((tmp_path / "backups").stat().st_mode & 0o777) == 0o700
+
+
+def test_create_folder_makes_only_the_last_part(super_admin_client, db, tmp_path, no_fstab):
+    folder = tmp_path / "missing" / "backups"
+    result = folder_test(super_admin_client, folder)
+    assert result["code"] == "parent_missing" and result["can_create"] is False
+    assert "sudo mkdir -p" in result["detail"]
+    resp = create_folder(super_admin_client, folder)
+    assert resp.status_code == 409 and not (tmp_path / "missing").exists()
+    assert created_events(db) == []
+
+
+@pytest.mark.parametrize("path", ["relative/backups", "/tmp/../keevah-climbed"])
+def test_create_folder_refuses_relative_and_climbing_paths(super_admin_client, db, path, no_fstab):
+    resp = create_folder(super_admin_client, path)
+    assert resp.status_code in (409, 422), resp.text
+    assert not Path("/keevah-climbed").exists() and created_events(db) == []
+
+
+def test_create_folder_needs_a_folder_location(super_admin_client):
+    resp = super_admin_client.post("/api/system/backups/create-folder", headers=H,
+                                   json={"location": {"kind": "s3", "bucket": "b", "access_key_id": "k"}})
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("listed", ["the folder", "a folder it's in"])
+def test_no_folder_is_created_where_a_nas_should_be_mounted(super_admin_client, db, tmp_path, monkeypatch, listed):
+    nas = tmp_path / "nas share"  # with a space, written \040 in fstab
+    nas.mkdir()
+    folder = nas / "keevah"
+    fake_fstab(monkeypatch, tmp_path, [str(folder if listed == "the folder" else nas)], [])
+    result = folder_test(super_admin_client, folder)
+    assert result["ok"] is False and result["code"] == "nas_not_mounted" and result["can_create"] is False
+    assert "This looks like a NAS mount point that isn't mounted. Mount the NAS, then test again." in result["detail"]
+    resp = create_folder(super_admin_client, folder)
+    assert resp.status_code == 409 and "Mount the NAS" in resp.text
+    assert not folder.exists() and created_events(db) == []  # never a local folder where the NAS should be
+
+
+def test_a_folder_on_a_mounted_nas_can_be_created(super_admin_client, tmp_path, monkeypatch):
+    nas = tmp_path / "nas"
+    nas.mkdir()
+    fake_fstab(monkeypatch, tmp_path, [str(nas)], [str(nas)])
+    result = folder_test(super_admin_client, nas / "keevah")
+    assert result["code"] == "folder_missing" and result["can_create"] is True
+    assert create_folder(super_admin_client, nas / "keevah").json()["created"] is True
+
+
+def test_a_parent_keevah_cant_write_to_needs_the_folder_made_by_hand(super_admin_client, tmp_path, monkeypatch,
+                                                                    no_fstab):
+    from backend.services.backup import targets
+    folder = tmp_path / "backups"
+    real_access = os.access
+    monkeypatch.setattr(targets.os, "access",
+                        lambda p, mode, **kw: False if Path(p) == tmp_path else real_access(p, mode, **kw))
+    monkeypatch.setattr(targets, "_service_user", lambda: "keevah")
+    result = folder_test(super_admin_client, folder)
+    assert result["code"] == "parent_not_writable" and result["can_create"] is False
+    assert f"sudo mkdir {folder} && sudo chown keevah:keevah {folder} && sudo chmod 700 {folder}" in result["detail"]
+    assert create_folder(super_admin_client, folder).status_code == 409 and not folder.exists()
+
+
+def test_a_parent_keevah_isnt_allowed_into_has_its_own_code_and_no_create(super_admin_client, tmp_path,
+                                                                          monkeypatch, no_fstab):
+    home = tmp_path / "home" / "techadmin"
+    home.mkdir(parents=True)
+    folder = home / "Backups"
+    real_stat = Path.stat
+
+    def closed(self, *a, **kw):
+        if self in (home, folder):
+            raise PermissionError(13, "Permission denied")
+        return real_stat(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "stat", closed)
+    result = folder_test(super_admin_client, folder)
+    assert result["code"] == "not_allowed" and result["can_create"] is False
+    assert "/var/backups/keevah" in result["detail"]
+    assert create_folder(super_admin_client, folder).status_code == 409
+
+
+def test_other_folder_cases_have_their_own_codes(super_admin_client, tmp_path, monkeypatch, no_fstab):
+    from backend.services.backup import targets
+    file = tmp_path / "a-file"
+    file.write_text("x")
+    assert folder_test(super_admin_client, file)["code"] == "not_a_folder"
+    assert folder_test(super_admin_client, file / "backups")["code"] == "parent_missing"
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    monkeypatch.setattr(targets.os, "access", lambda *a, **kw: False)
+    result = folder_test(super_admin_client, folder)
+    assert result["code"] == "not_writable" and result["can_create"] is False
+
+
+def test_a_folder_open_to_other_users_passes_with_a_warning(super_admin_client, tmp_path, no_fstab):
+    if os.name == "nt":
+        pytest.skip("no mode bits on Windows")
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    folder.chmod(0o755)
+    result = folder_test(super_admin_client, folder)
+    assert result["ok"] is True and result["code"] is None
+    assert result["warning"]["code"] == "open_to_others" and f"chmod 700 {folder}" in result["warning"]["detail"]
+    folder.chmod(0o700)
+    assert folder_test(super_admin_client, folder)["warning"] is None
+
+
+def test_without_fstab_no_folder_is_taken_for_a_nas(tmp_path):
+    from backend.services.backup.targets import unmounted_mount_point
+    none = tmp_path / "none"
+    assert unmounted_mount_point(tmp_path / "x", fstab=none, mounts=none) is None
+    (tmp_path / "fstab").write_text("# nothing\n\nproc /proc proc defaults 0 0\n/swapfile none swap sw 0 0\n")
+    assert unmounted_mount_point(Path("/proc/x"), fstab=tmp_path / "fstab", mounts=none) is None  # /proc is mounted
+
+
+def test_admins_cannot_create_backup_folders(admin_client, viewer_client, tmp_path):
+    for other in (admin_client, viewer_client):
+        assert create_folder(other, tmp_path / "backups").status_code == 403
+    assert not (tmp_path / "backups").exists()
+
+
 # ------------------------------------------------------------------ schedules
 
 

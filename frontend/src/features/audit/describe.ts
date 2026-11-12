@@ -82,6 +82,7 @@ const LABELS: Record<string, string> = {
   "backup.failed": "A backup failed",
   "backup.settings_changed": "Changed the backup settings",
   "backup.location_tested": "Tested the backup location",
+  "backup.folder_created": "Created the backup folder",
   "backup.copy_requested": "Copied backups to the new location",
   "backup.restore_checked": "Checked a backup to restore",
   "backup.restore_refused": "Restore refused: wrong password",
@@ -277,6 +278,7 @@ export function eventSummary(event: AuditEvent): string {
   }
   if ((event.action === "backup.failed" || event.action === "backup.restore_failed" || event.action === "backup.location_tested") &&
       typeof d.detail === "string") return d.detail;
+  if (event.action === "backup.folder_created" && typeof d.path === "string") return d.path;
   if ((event.action === "backup.restore_requested" || event.action === "backup.restore_checked") && typeof d.created_at === "string") {
     return `The backup from ${formatDateTimeWithZone(d.created_at)}${d.same_server === false ? " · from another server" : ""}`;
   }
