@@ -33,6 +33,7 @@ export const SETTINGS_CAPS: readonly Capability[] = [
   "setup.run",
   "dial_out.manage",
   "appointments.manage",
+  "calls.block", // Blocked numbers (issue #35): receptionists unblock here
 ];
 
 export function navItemVisible(item: NavItem, me: Me): boolean {

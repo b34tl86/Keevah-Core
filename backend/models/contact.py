@@ -1,10 +1,14 @@
-"""An organisation's contact list: the outside numbers its staff have had Keevah dial, and any an admin added."""
+"""An organisation's contact list: the outside numbers its staff have had Keevah dial, any an admin added, and callers
+who gave their name on a call (issue #41)."""
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base, utcnow
+
+# Where a contact came from: an admin added it, staff dialled it, or a caller gave their name on a call.
+SOURCE_ADMIN, SOURCE_DIAL_OUT, SOURCE_CALL = "admin", "dial_out", "call"
 
 
 class Contact(Base):
@@ -20,3 +24,12 @@ class Contact(Base):
     last_dialled_at: Mapped[datetime | None] = mapped_column(default=None)
     last_dialled_by: Mapped[str | None] = mapped_column(String(50), default=None)
     times_dialled: Mapped[int] = mapped_column(default=0)
+    source: Mapped[str] = mapped_column(String(10), default=SOURCE_ADMIN, server_default=SOURCE_ADMIN)
+    # Calls from this number (or one merged into it) since it was saved, for recognising returning callers.
+    last_called_at: Mapped[datetime | None] = mapped_column(default=None)
+    times_called: Mapped[int] = mapped_column(default=0, server_default="0")
+    # A different name a later caller gave: an admin accepts or dismisses it; a call never changes a contact's name.
+    suggested_name: Mapped[str | None] = mapped_column(String(80), default=None)
+    dismissed_name: Mapped[str | None] = mapped_column(String(80), default=None)
+    # The numbers of contacts merged into this one (E.164), recognised as this contact too.
+    other_numbers: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), default=None)

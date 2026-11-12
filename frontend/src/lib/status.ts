@@ -1,5 +1,5 @@
 // Labels and badge tones for every status-like value, in one place.
-import type { Disposition, LiveStatus, MemberRole, Role } from "@/types/api";
+import type { Disposition, LiveStatus, MemberRole, Role, SpamReason } from "@/types/api";
 
 export type Tone = "success" | "info" | "warning" | "danger" | "violet" | "indigo" | "neutral";
 
@@ -18,9 +18,17 @@ export const DISPOSITIONS: Record<Disposition, { label: string; tone: Tone; desc
   transferred: { label: "Transferred", tone: "info", description: "Warm-transferred to staff" },
   voicemail: { label: "Message taken", tone: "warning", description: "Caller left a message" },
   abandoned: { label: "Abandoned", tone: "danger", description: "Caller hung up early" },
+  blocked: { label: "Blocked", tone: "neutral", description: "On a blocklist: turned away before the AI answered" },
 };
 
-export const DISPOSITION_ORDER: Disposition[] = ["completed", "transferred", "voicemail", "abandoned"];
+export const DISPOSITION_ORDER: Disposition[] = ["completed", "transferred", "voicemail", "abandoned", "blocked"];
+
+/** Why a call looks like spam (issue #35), in plain words. */
+export const SPAM_REASONS: Record<SpamReason, string> = {
+  no_speech: "The caller said nothing",
+  short_repeat: "Very short calls, again and again, from this number",
+  many_calls: "Many calls from this number in a short time",
+};
 
 export const ROLES: Record<Role, { label: string; tone: Tone; description: string }> = {
   super_admin: { label: "Super admin", tone: "violet", description: "Platform-wide access" },

@@ -67,7 +67,7 @@ def start(db: Session, tenant: Tenant, user: User, session_id: str, *, provider:
     app = apps.get_app(db, provider)
     if app is None:
         raise ConnectError(f"{'Google' if provider == 'google' else 'Microsoft 365'} calendars aren't set up on this "
-                           "server. A super admin can add them in Settings → Integrations.")
+                           "server. A super admin can add them in Settings → Calendar apps.")
     hint = None
     if reconnect_id is not None:
         old = find(db, tenant.id, reconnect_id)

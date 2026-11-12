@@ -147,6 +147,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
         Disposition.transferred: f"Transferred (Ext {log.transferred_to_extension or 'Unknown'})",
         Disposition.voicemail: "Voicemail recorded",
         Disposition.abandoned: "Caller hung up",
+        Disposition.blocked: "Blocked",
     }
     disp_text = disposition_map.get(log.disposition, str(log.disposition))
 

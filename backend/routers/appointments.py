@@ -1,6 +1,6 @@
 """Appointment booking in the dashboard (issue #39).
 
-Settings → Integrations (operators): the server's Google and Microsoft OAuth apps. Settings → Appointments
+Settings → Calendar apps (operators): the server's Google and Microsoft OAuth apps. Settings → Appointments
 (Cap.APPOINTMENTS_MANAGE): connected calendars and booking settings. Appointments (Cap.CALLS_VIEW): what Keeva booked.
 """
 from datetime import datetime

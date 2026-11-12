@@ -5,7 +5,9 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge, FlaggedBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, TestBadge } from "@/components/common/badges";
+import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
+import { SPAM_REASONS } from "@/lib/status";
 import { PhoneNumber } from "@/components/common/PhoneNumber";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -43,6 +45,9 @@ const END_REASONS: Record<string, string> = {
   max_duration: "The call reached the time limit",
   shutdown: "The phone service restarted",
   error: "A system error ended the call",
+  blocked_hang_up: "Blocked: hung up before the AI answered",
+  blocked_message: "Blocked: heard the blocked-caller message, then hung up",
+  blocked_fallback: "Blocked: sent to the fallback extension, not the AI",
 };
 
 const describeEndReason = (reason: string) => END_REASONS[reason] ?? humanize(reason);
@@ -198,12 +203,18 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       mono: Boolean(call.callback_number),
     },
     ...(call.end_reason ? [{ label: "How it ended", value: describeEndReason(call.end_reason) }] : []),
+    // Why it looks like spam (issue #35).
+    ...(call.spam_reason ? [{ label: "Likely spam", value: SPAM_REASONS[call.spam_reason] ?? humanize(call.spam_reason), wide: true }] : []),
     // What the phone system sent and who it matched on the staff list (issue #28); not on calls from before.
     ...(call.staff_match
       ? [
           { label: "Caller ID received", value: callerIdReceived(call.caller_id, call.caller_id_name) ?? "—", mono: true },
           { label: "Staff", value: staffMatchDetail(call.staff_match, call.staff_match_names, call.staff_match_rule) },
         ]
+      : []),
+    // Why the caller needed attention: frustrated or stuck (issue #42).
+    ...(call.needs_attention
+      ? [{ label: "Why it needed attention", value: call.attention_reason || "The caller seemed frustrated", wide: true }]
       : []),
     // What the caller said when they tried to get the instructions out of the receptionist (issue #7).
     ...(call.security_flags?.length
@@ -219,12 +230,15 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
           {call.flagged && <FlaggedBadge />}
+          {call.spam_reason && <SpamBadge />}
+          {call.needs_attention && <NeedsAttentionBadge />}
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
           <CopyLinkButton />
           <ResendSummaryButton callId={call.id} />
           <ShareCallButton callId={call.id} />
+          <BlockCallerButton call={call} />
           {call.disposition === "voicemail" && <ReturnedControl call={call} />}
         </div>
       </SheetHeader>

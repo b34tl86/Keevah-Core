@@ -28,6 +28,17 @@ class ContactEntry(BaseModel):
     number: str  # E.164
 
 
+class OpenMessage(BaseModel):
+    when: str  # "today", "yesterday", "on Monday", "on 3 November"
+    department: str | None = None
+
+
+class ReturningCaller(BaseModel):
+    """What the receptionist may know about a caller from their caller ID alone: never what they said."""
+    name: str | None = None
+    open_message: OpenMessage | None = None
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -50,6 +61,9 @@ class TelephonyConfig(BaseModel):
     dial_out_enabled: bool = False
     outside_line_prefix: str = ""
     contacts: list[ContactEntry] = []
+    # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
+    frustration_detection: bool = True
+    frustration_action: Literal["offer", "transfer"] = "offer"
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15
@@ -72,6 +86,9 @@ class TelephonyConfig(BaseModel):
     # Appointment booking (issue #39): {"types": [{"name", "minutes"}], "time_zone"} when the organisation has it set
     # up; None: Keeva isn't offered the booking tools.
     booking: dict | None = None
+    # A returning caller (issue #41), for a config asked for with the call's caller ID: their name and any message
+    # still waiting. None: not recognised, or the organisation has it turned off.
+    returning_caller: ReturningCaller | None = None
 
 
 class LiveCallUpdate(BaseModel):
@@ -91,6 +108,9 @@ class LiveCallUpdate(BaseModel):
     department: Annotated[str, StringConstraints(max_length=50)] | None = None
     status: LiveStatus | None = None
     started_at: JsonDatetime | None = None
+    # A frustrated or stuck caller (issue #42): the live card shows Needs attention, and why.
+    needs_attention: bool | None = None
+    attention_reason: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class TestCallClaim(BaseModel):
@@ -149,3 +169,22 @@ class DialOutResult(BaseModel):
     dial: str | None = None  # what the PBX dials: the outside-line prefix, then the national number
     number: str | None = None  # E.164
     contact: str | None = None  # the contact it's saved as
+
+
+class ScreenCall(BaseModel):
+    """A new call, before the AI answers: is its caller blocked (issue #35)?"""
+    model_config = STRICT_INPUT
+
+    tenant_id: int
+    call_uuid: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+    caller_id: Annotated[str, StringConstraints(max_length=256)] = ""
+    caller_name: Annotated[str, StringConstraints(max_length=256)] | None = None
+
+
+class ScreenResult(BaseModel):
+    blocked: bool
+    # What the blocked caller gets: hung up on, a short recorded message (the recording's key, as the AI notice's),
+    # or the fallback extension.
+    action: Literal["hang_up", "message", "fallback"] | None = None
+    message_key: str | None = None
+    fallback_extension: str | None = None

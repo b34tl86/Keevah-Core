@@ -85,7 +85,7 @@ export function CalendarsSection({ tenantId, data }: { tenantId: number; data: C
   const notSetUp = (
     <p className="max-w-prose text-sm text-muted-foreground">
       Calendar connections aren&apos;t set up on this server yet. A super admin sets them up in{" "}
-      {user.is_super_admin ? <Link to="/settings/integrations">Settings → Integrations</Link> : "Settings → Integrations"}.
+      {user.is_super_admin ? <Link to="/settings/calendar-apps">Settings → Calendar apps</Link> : "Settings → Calendar apps"}.
     </p>
   );
 

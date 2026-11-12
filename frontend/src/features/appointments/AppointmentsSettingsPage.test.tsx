@@ -94,18 +94,18 @@ describe("AppointmentsSettingsPage: what's set", () => {
     mockAppointmentApi({ calendars: makeCalendars({ providers: { google: false, microsoft: false }, calendars: [] }) });
     await renderAppointments();
     expect(screen.queryByRole("button", { name: "Connect a calendar" })).not.toBeInTheDocument();
-    expect(screen.getByText(/A super admin sets them up in/)).toHaveTextContent("Settings → Integrations");
-    expect(screen.queryByRole("link", { name: "Settings → Integrations" })).not.toBeInTheDocument();
+    expect(screen.getByText(/A super admin sets them up in/)).toHaveTextContent("Settings → Calendar apps");
+    expect(screen.queryByRole("link", { name: "Settings → Calendar apps" })).not.toBeInTheDocument();
   });
 
-  it("links a super admin to Integrations, on the organisation in the address", async () => {
+  it("links a super admin to Calendar apps, on the organisation in the address", async () => {
     mockAppointmentApi({ calendars: makeCalendars({ providers: { google: false, microsoft: false } }) });
     const requested: string[] = [];
     server.events.on("request:start", ({ request }) => {
       requested.push(new URL(request.url).pathname);
     });
     await renderAppointments({ me: makeMe("super_admin"), path: "/settings/appointments?tenant_id=9" });
-    expect(screen.getByRole("link", { name: "Settings → Integrations" })).toHaveAttribute("href", "/settings/integrations");
+    expect(screen.getByRole("link", { name: "Settings → Calendar apps" })).toHaveAttribute("href", "/settings/calendar-apps");
     expect(requested).toContain("/api/tenants/9/calendars");
     server.events.removeAllListeners();
   });

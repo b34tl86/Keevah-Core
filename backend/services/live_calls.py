@@ -44,6 +44,10 @@ class LiveCallRegistry:
         self._publish({"type": "call_update", "call": snapshot}, tenant_id)
         return snapshot
 
+    def has(self, call_uuid: str) -> bool:
+        with self._lock:
+            return call_uuid in self._calls
+
     def claim(self, call_uuid: str, who: str) -> tuple[dict | None, str | None]:
         """One person at a time puts a call through from the dashboard: (the call, None) when `who` now holds it,
         (the call, the holder's name) when someone else already does, (None, None) when the call isn't live."""

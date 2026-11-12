@@ -43,6 +43,9 @@ SECRETS = {
     "smtp password": ("SMTP smtp_password=mailpass99 rejected", "mailpass99"),
     "smtp auth": ("send: 'AUTH PLAIN AGFAYi5jAHBhc3M='", "AGFAYi5jAHBhc3M="),
     "url credentials": ("connecting to postgresql://keevah:dbpass77@db:5432/keevah", "dbpass77"),
+    "keevah api token": ("request with kv_0123456789ab_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_xyz refused",
+                         "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+    "keevah webhook secret": ("signing with whsec_Zx9yy88Qq-_abcdefghijklmnop", "Zx9yy88Qq-_abcdefghijklmnop"),
     "private key": ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----", "MIIEvQIBADANBg"),
 }
 

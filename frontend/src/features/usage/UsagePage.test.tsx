@@ -121,25 +121,29 @@ describe("Settings menu", () => {
       ["Departments", "/settings/departments?tenant_id=7"],
       ["Staff directory", "/settings/staff?tenant_id=7"],
       ["Dialling out", "/settings/dial-out?tenant_id=7"],
-      ["Dial-out contacts", "/settings/contacts?tenant_id=7"],
+      ["Contacts", "/settings/contacts?tenant_id=7"],
+      ["Blocked numbers", "/settings/blocked-numbers?tenant_id=7"],
       ["Email summaries", "/settings/email-summaries?tenant_id=7"],
       ["Data retention", "/settings/retention?tenant_id=7"],
       ["Usage", "/settings/usage?tenant_id=7"],
       ["Members", "/settings/members?tenant_id=7"],
       ["Roles & permissions", "/settings/roles?tenant_id=7"],
       ["Phone system", "/settings/phone-system?tenant_id=7"],
+      ["Webhooks", "/settings/webhooks?tenant_id=7"],
+      ["API tokens", "/settings/api-tokens?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
       ["Accounts", "/settings/accounts"],
       ["Email server", "/settings/email"],
       ["AI models", "/settings/ai-models"],
-      ["Integrations", "/settings/integrations"],
+      ["Calendar apps", "/settings/calendar-apps"],
       ["AI cost", "/settings/platform-usage"],
+      ["Blocked numbers", "/settings/platform-blocked-numbers"],
       ["Sign-in security", "/settings/security"],
       ["Backups", "/settings/backups"],
       ["Version", "/settings/version"],
       ["My account", "/account"],
     ]);
-    for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]) {
+    for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Integrations", "Platform", "You"]) {
       expect(within(nav).getByRole("group", { name: group })).toBeInTheDocument();
     }
   });
@@ -161,13 +165,16 @@ describe("Settings menu", () => {
       "Departments",
       "Staff directory",
       "Dialling out",
-      "Dial-out contacts",
+      "Contacts",
+      "Blocked numbers",
       "Email summaries",
       "Data retention",
       "Usage",
       "Members",
       "Roles & permissions",
       "Phone system",
+      "Webhooks",
+      "API tokens",
       "My account",
     ]);
     expect(within(nav).queryByText("Platform")).not.toBeInTheDocument();

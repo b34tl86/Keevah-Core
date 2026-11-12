@@ -5,7 +5,7 @@ import type { CalendarAppsUpdate } from "@/features/appointments/api";
 import { makeCalendarApps, mockAppointmentApi } from "@/features/appointments/test-utils";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
-import { IntegrationsPage } from "./IntegrationsPage";
+import { CalendarAppsPage } from "./CalendarAppsPage";
 
 const superMe = makeMe("super_admin");
 
@@ -30,16 +30,16 @@ function mockSave() {
   return sent;
 }
 
-async function renderIntegrations() {
-  const utils = renderPage(<IntegrationsPage />, { path: "/settings/integrations", me: superMe });
+async function renderCalendarApps() {
+  const utils = renderPage(<CalendarAppsPage />, { path: "/settings/calendar-apps", me: superMe });
   await screen.findByRole("form", { name: "Google Calendar" });
   return utils;
 }
 
-describe("IntegrationsPage", () => {
+describe("CalendarAppsPage", () => {
   it("shows the redirect URI to copy, and which services are set up, never a secret", async () => {
     mockAppointmentApi();
-    await renderIntegrations();
+    await renderCalendarApps();
 
     expect(screen.getByRole("textbox", { name: "Redirect URI" })).toHaveValue("https://keevah.acme.test/calendar/callback");
     const google = screen.getByRole("form", { name: "Google Calendar" });
@@ -59,7 +59,7 @@ describe("IntegrationsPage", () => {
   it("sets up Microsoft 365, and asks for the secret the first time", async () => {
     mockAppointmentApi();
     const sent = mockSave();
-    const { user } = await renderIntegrations();
+    const { user } = await renderCalendarApps();
     const microsoft = screen.getByRole("form", { name: "Microsoft 365 (Outlook)" });
 
     await user.type(within(microsoft).getByLabelText("Application (client) ID"), "0000-app");
@@ -83,7 +83,7 @@ describe("IntegrationsPage", () => {
   it("keeps the saved secret when it's left blank", async () => {
     mockAppointmentApi();
     const sent = mockSave();
-    const { user } = await renderIntegrations();
+    const { user } = await renderCalendarApps();
     const google = screen.getByRole("form", { name: "Google Calendar" });
 
     await user.clear(within(google).getByLabelText("Client ID"));
@@ -96,7 +96,7 @@ describe("IntegrationsPage", () => {
   it("asks before removing a service", async () => {
     mockAppointmentApi();
     const sent = mockSave();
-    const { user } = await renderIntegrations();
+    const { user } = await renderCalendarApps();
     const google = screen.getByRole("form", { name: "Google Calendar" });
 
     await user.click(within(google).getByRole("button", { name: "Remove" }));
@@ -117,7 +117,7 @@ describe("IntegrationsPage", () => {
         ),
       ),
     );
-    const { user } = await renderIntegrations();
+    const { user } = await renderCalendarApps();
     const google = screen.getByRole("form", { name: "Google Calendar" });
 
     await user.type(within(google).getByLabelText("Client ID"), "x");

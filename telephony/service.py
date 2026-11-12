@@ -2,7 +2,9 @@
 
 1. Dialplan runs AGI(agi://.../session,<tenant_id>)  -> register(): fetch tenant config, mint CALL_UUID. A test
    call from Setup carries a one-off token (KEEVAH_TEST), claimed with the backend here; a refused claim (the
-   route brought it to another organisation), or one that can't be made after a second try, is hung up.
+   route brought it to another organisation), or one that can't be made after a second try, is hung up. Every other
+   call is screened first (spam blocking, issue #35): a blocked caller is hung up on, sent to the fallback extension,
+   or played a short recorded message, and never reaches the AI.
 2. Dialplan runs AudioSocket(${CALL_UUID},...)       -> handle_audiosocket(): look the call up, run it, opening with
    the AI notice's recording (or, when it is missing, with the AI told to say the notice itself).
 3. Dialplan runs AGI(agi://.../ended,${CALL_UUID})   -> call_ended(): did the AI end it on purpose? If not
@@ -24,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from telephony import notice
+from telephony.audio import FRAME_BYTES
 from telephony.audiosocket import KIND_AUDIO, KIND_HANGUP, KIND_UUID, encode_frame, parse_uuid, read_frame
 from telephony.call_session import CallContext, CallSession, Summarizer, Timing, Transferer
 from telephony.waiting import FADE_FRAMES, WaitingAudio, hold_tone_player
@@ -115,9 +118,23 @@ class TelephonyService:
                             str(claim.get("reason") or "no reason given")[:200])
                 return {HANGUP: "1"}
             log.info("Call %s is a test call for tenant %s", call_uuid, tenant_id)
-        config = await self.backend.get_config(tenant_id)
+        # Spam and robocall blocking (issue #35): decided before anything else, so a blocked caller never reaches the
+        # AI. A test call is never screened.
+        screened = None if token else await self._screen(tenant_id, call_uuid, env)
+        if screened is not None and screened.get("action") != "message":
+            extension = screened.get("fallback_extension") if screened.get("action") == "fallback" else None
+            log.info("Call %s for tenant %s blocked: %s", call_uuid, tenant_id,
+                     f"to the fallback extension {extension}" if extension else "hung up")
+            return {"FALLBACK_EXT": str(extension)} if extension else {HANGUP: "1"}
+        # With the caller ID, so the settings say whether it's a returning caller (issue #41); a test call is never one.
+        config = await self.backend.get_config(tenant_id, caller=None if token else env.get("agi_callerid") or None)
         if config is None:
+            if screened is not None:
+                return {HANGUP: "1"}  # blocked: no settings means no message to play, never the fallback
             return {}  # a confirmed test call is this organisation's: its own fallback is right
+        if screened is not None:
+            log.info("Call %s for tenant %s blocked: playing the blocked-caller message", call_uuid, tenant_id)
+            config = {**config, "blocked_message": screened.get("message_key") or ""}
         if token and isinstance(claim.get("waiting_test"), dict):
             # A test of the waiting audio (Settings -> Waiting audio): it plays, then hangs up; no receptionist.
             config = {**config, "waiting_test": claim["waiting_test"]}
@@ -147,6 +164,19 @@ class TelephonyService:
         if config.get("ai_fallback_extension"):
             variables["FALLBACK_EXT"] = config["ai_fallback_extension"]
         return variables
+
+    async def _screen(self, tenant_id: int, call_uuid: str, env: dict[str, str]) -> dict | None:
+        """The backend's answer for a blocked caller ({"action", "message_key", "fallback_extension"}); None to let
+        the call go ahead: not blocked, or the backend couldn't say (a backend older than blocking, a fake in tests)."""
+        screen = getattr(self.backend, "screen_call", None)
+        if screen is None:
+            return None
+        try:
+            answer = await screen(tenant_id, call_uuid, env.get("agi_callerid", ""), env.get("agi_calleridname", ""))
+        except Exception:
+            log.exception("Call %s: screening failed; letting the call through", call_uuid)
+            return None
+        return answer if isinstance(answer, dict) and answer.get("blocked") is True else None
 
     def _prune(self) -> None:
         now = time.monotonic()
@@ -304,6 +334,9 @@ class TelephonyService:
             if isinstance(ctx.config.get("waiting_test"), dict):
                 await self._play_waiting_test(ctx, reader, writer)
                 return
+            if "blocked_message" in ctx.config:
+                await self._play_blocked_message(ctx, reader, writer)
+                return
             recording = await self._notice_recording(ctx)
             bridge = self.bridge_factory({**ctx.config, "caller_number": ctx.caller_id, "caller_name": ctx.caller_name,
                                           "notice_played": recording is not None})
@@ -367,6 +400,39 @@ class TelephonyService:
             await self.backend.finish_test_call(ctx.tenant_id, ctx.call_uuid)
         except Exception:
             log.exception("Call %s: couldn't tell the backend the waiting audio test finished", ctx.call_uuid)
+
+    async def _play_blocked_message(self, ctx: CallContext, reader: asyncio.StreamReader,
+                                    writer: asyncio.StreamWriter) -> None:
+        """A blocked caller (issue #35) hears the organisation's short recorded message, then the call hangs up. No
+        AI, no call record (the backend logged the call when it blocked it). A missing recording just hangs up."""
+        key = ctx.config.get("blocked_message")
+        recording = None
+        if key and self.notice_dir is not None:
+            try:
+                recording = await asyncio.to_thread(notice.load, key, self.notice_dir)
+            except Exception:
+                log.exception("Call %s: couldn't read the blocked-caller message", ctx.call_uuid)
+        task = asyncio.current_task()
+        self._active.add(task)
+        gone = asyncio.create_task(_until_hang_up(reader))
+        loop = asyncio.get_running_loop()
+        tick = self.timing.frame_interval
+        audio = bytes(recording or b"")
+        next_tick = loop.time()
+        try:
+            for start in range(0, len(audio), FRAME_BYTES):
+                if gone.done():
+                    break
+                next_tick += tick
+                await asyncio.sleep(max(0.0, next_tick - loop.time()))
+                writer.write(encode_frame(KIND_AUDIO, audio[start:start + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")))
+                await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            gone.cancel()
+            self._active.discard(task)
+        self._mark_hung_up(ctx.call_uuid)  # the dialplan hangs up, rather than ringing the fallback
 
     async def _notice_recording(self, ctx: CallContext) -> bytes | None:
         """The AI notice's recording for this call, at 8 kHz. Read and converted in a worker thread the first time
