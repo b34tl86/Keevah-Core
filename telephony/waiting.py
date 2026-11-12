@@ -4,7 +4,11 @@ each department may choose its own; the backend sends the choice with the call's
 
     {"default": choice, "departments": {"sales": choice, ...}}
     choice = {"source": "tone" | "music" | "custom" | "silence", "track": "calm-piano" | None,
-              "file": "<key of an upload>" | None, "messages": [{"spoken": key} | {"upload": key}], "every": seconds}
+              "file": "<key of an upload>" | None, "messages": [{"spoken": key} | {"upload": key}], "every": seconds,
+              "moh": "<Asterisk music on hold class>" | ""}   (moh only when the backend writes Asterisk's configuration)
+
+Once Asterisk has the caller (a cold transfer, press 0, the fallback), Asterisk plays it: transfer_class() picks the
+class the backend wrote for it (backend/services/transfer_audio.py), which the transferer sets on the channel.
 
 Uploads are already phone-ready (8 kHz 16-bit mono PCM, evened out, a seamless loop) in WAITING_AUDIO_DIR/<tenant id>/
 <key>.pcm; spoken messages are recordings in AI_NOTICE_DIR named by key, as the AI notice is (telephony/notice.py).
@@ -115,6 +119,26 @@ class WaitingPlayer:
         if self._music is None:
             return None
         return self._ramp(self._music_chunk(), 1.0)
+
+
+RING = ""  # AI_MOH_CLASS empty: the dialplan rings instead of playing music (Silence, staff dialling out)
+_MOH_CLASS = re.compile(r"(?:keevah-[a-z0-9-]{1,72})?")
+
+
+def transfer_class(config: dict, department: str | None = None) -> str | None:
+    """What the caller hears once Asterisk has the call (a cold transfer, press 0, the fallback): the Asterisk music
+    on hold class the backend wrote for the department's waiting audio, or the organisation's
+    (backend/services/transfer_audio.py); RING for ringing. None: the backend doesn't write Asterisk's configuration,
+    so the channel is left as the dialplan set it."""
+    settings = config.get("waiting_audio")
+    if not isinstance(settings, dict):
+        return None
+    departments = settings.get("departments") if isinstance(settings.get("departments"), dict) else {}
+    choice = departments.get(department) if department else None
+    if not isinstance(choice, dict) or "moh" not in choice:
+        choice = settings.get("default")
+    moh = choice.get("moh") if isinstance(choice, dict) else None
+    return moh if isinstance(moh, str) and _MOH_CLASS.fullmatch(moh) else None
 
 
 def mix(speech: bytes, under: bytes) -> bytes:

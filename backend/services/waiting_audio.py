@@ -403,13 +403,19 @@ def check(db: Session):
     from backend.services import ai_models
     from backend.services.system_status import Check
 
+    from backend.services import asterisk_config, transfer_audio
+
     name, label = "waiting_audio", "Waiting audio"
-    tenants = [t for t in db.scalars(select(Tenant).where(Tenant.is_active.is_(True), Tenant.waiting_audio.is_not(None))
-                                     .order_by(Tenant.name, Tenant.id)) if t.waiting_audio]
-    if not tenants:
+    active = list(db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name, Tenant.id)))
+    tenants = [t for t in active if t.waiting_audio]
+    # The files Asterisk plays on cold transfers, press 0 and the fallback (transfer_audio.py). Without one, Asterisk
+    # plays its own music on hold to the organisation's transferred callers.
+    problems = [f"{t.name}: the waiting audio for transfers couldn't be written, so transferred callers hear the "
+                f"phone system's own music" for t in active
+                if transfer_audio.enabled() and asterisk_config.is_wired(t) and transfer_audio.missing(t)]
+    if not tenants and not problems:
         return Check(name, label, "ok", "Every organisation uses the hold tone")
     model = ai_models.get_models(db).live_model
-    problems = []
     for tenant in tenants:
         chosen = parse(tenant.waiting_audio)
         files = {f.id: f for f in db.scalars(select(WaitingAudioFile).where(WaitingAudioFile.tenant_id == tenant.id))}

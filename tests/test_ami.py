@@ -275,7 +275,7 @@ def test_example_dialplan_dials_cold_transfers_without_a_time_limit():
     dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
     assert "[ai-transfer-cold]" not in dialplan
     block = dialplan.split("\n[ai-transfer]\n")[1].split("\n[")[0]
-    assert 'Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},m)' in block
+    assert 'Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},${KEEVAH_WAIT})' in block
 
 
 async def test_cold_transfer_clears_the_cold_variable_when_the_redirect_fails(tmp_path):
@@ -311,3 +311,57 @@ def test_the_dialplan_hangs_up_a_caller_marked_with_keevah_end():
     ended = route.index("AGI(${NG_FASTAGI_ENDED}")
     check = route.index('GotoIf($["${KEEVAH_END}" = "hangup"]?done)')
     assert ended < check < route.index("n(fallback)")
+
+
+# ------------------------------------------------------------------ waiting audio on transfers (issue #30)
+
+
+def _setvars(server):
+    return [(a["Variable"], a["Value"]) for a in server.actions if a["Action"] == "Setvar"]
+
+
+async def test_cold_transfer_sets_the_waiting_audio_class_before_the_redirect(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/a-1", "1001", moh="keevah-3-sales-1a2b3c4d")
+    assert [a["Action"] for a in ami.actions if a["Action"] in ("Setvar", "Redirect")][-1] == "Redirect"
+    assert ("AI_MOH_CLASS", "keevah-3-sales-1a2b3c4d") in _setvars(ami)
+
+
+async def test_dialling_out_sets_ringing(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/a-1", "0501234567", moh="")
+    assert ("AI_MOH_CLASS", "") in _setvars(ami)
+
+
+async def test_fallback_redirect_sets_the_waiting_audio_class_before_the_redirect(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).redirect("PJSIP/a-1", "100", moh="keevah-3")
+    assert [a["Action"] for a in ami.actions if a["Action"] in ("Setvar", "Redirect")] == ["Setvar", "Redirect"]
+    assert _setvars(ami) == [("AI_MOH_CLASS", "keevah-3")]
+
+
+async def test_without_a_class_the_dialplans_own_is_left_alone(ami, tmp_path):
+    assert await transferer_for(ami, tmp_path).redirect("PJSIP/a-1", "100", moh=None)
+    assert await transferer_for(ami, tmp_path).cold_transfer("PJSIP/a-1", "1001")
+    assert all(variable != "AI_MOH_CLASS" for variable, _ in _setvars(ami))
+
+
+@pytest.mark.parametrize("moh", ["default", "keevah-1,AI_TRANSFER_COLD=1", "keevah-1\r\nAction: Originate", "KEEVAH-1"])
+async def test_a_class_that_isnt_keevahs_is_never_set(ami, tmp_path, moh):
+    assert await transferer_for(ami, tmp_path).redirect("PJSIP/a-1", "100", moh=moh)
+    assert all(variable != "AI_MOH_CLASS" for variable, _ in _setvars(ami))
+
+
+async def test_a_class_that_cant_be_set_still_transfers(tmp_path):
+    server = FakeAmi(fail={"Setvar"})
+    server.port = await server.start()
+    assert await transferer_for(server, tmp_path).redirect("PJSIP/a-1", "100", moh="keevah-3") is True
+    assert await transferer_for(server, tmp_path).cold_transfer("PJSIP/a-1", "1001", moh="keevah-3") is True
+    await server.stop()
+
+
+def test_example_dialplan_plays_the_waiting_audio_class_or_rings():
+    dialplan = (Path(__file__).parent.parent / "asterisk" / "extensions.conf.example").read_text()
+    wait = '${IF($["${AI_MOH_CLASS}" = ""]?r:m(${AI_MOH_CLASS}))}'
+    transfer = dialplan.split("\n[ai-transfer]\n")[1].split("\n[")[0]
+    assert f"Set(KEEVAH_WAIT={wait})" in transfer
+    route = dialplan.split("[from-acme]", 1)[1].split("\n\n", 1)[0]
+    assert "Set(AI_MOH_CLASS=default)" in route  # a dialplan set up by hand: Asterisk's own music on hold
+    assert f"Dial(PJSIP/${{FALLBACK_EXT}}@${{TENANT_TRUNK}},30,{wait})" in route
