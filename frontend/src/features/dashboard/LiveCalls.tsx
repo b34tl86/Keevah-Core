@@ -1,5 +1,6 @@
 import { ArrowRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { cn } from "cn";
 import { ToneBadge } from "@/components/common/badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -11,7 +12,7 @@ import { liveStatus } from "@/lib/status";
 import { staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
 import { count } from "./figures";
-import { LiveCallDialog } from "./LiveCallDialog";
+import { AttentionLine, LiveCallDialog } from "./LiveCallDialog";
 import { SectionHead } from "./SectionHead";
 import type { LiveState } from "./use-live-calls";
 
@@ -40,7 +41,7 @@ export function LiveCalls({
   const activeCount = calls.length;
   const summarizingList = Array.from(summarizingCalls.values());
   const totalCount = activeCount + summarizingList.length;
-  const announced = useAnnouncedCount(activeCount, status);
+  const announced = useAnnouncedCount(activeCount, status, calls.filter((c) => c.needs_attention).length);
 
   // Selected call can be either currently active or transitioning in summarizing state
   const selected = calls.find((c) => c.call_uuid === open) ?? (open ? summarizingCalls.get(open) ?? null : null);
@@ -128,14 +129,15 @@ function LiveIndicator({ status }: { status: LiveState }) {
   );
 }
 
-/** Announces only the active-call count, debounced, so screen readers aren't flooded. */
-function useAnnouncedCount(count: number, status: LiveState) {
+/** Announces only the active-call count, and how many need attention, debounced, so screen readers aren't flooded. */
+function useAnnouncedCount(count: number, status: LiveState, attention = 0) {
   const [announced, setAnnounced] = useState("");
   useEffect(() => {
     if (status !== "live") return;
-    const timer = setTimeout(() => setAnnounced(count ? `${pluralize(count, "active call")}` : "No active calls"), 1500);
+    const words = count ? pluralize(count, "active call") : "No active calls";
+    const timer = setTimeout(() => setAnnounced(attention ? `${words}, ${attention} needing attention` : words), 1500);
     return () => clearTimeout(timer);
-  }, [count, status]);
+  }, [count, status, attention]);
   return announced;
 }
 
@@ -180,10 +182,15 @@ function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisat
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+      className={cn(
+        "flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none",
+        // A frustrated or stuck caller stands out: a red edge, and the badge says it in words.
+        call.needs_attention && "border-l-4 border-l-tone-danger-fg bg-tone-danger-bg/30 pl-3",
+      )}
     >
       <div className="min-w-0 space-y-1.5">
         <OrganisationLine name={organisation} />
+        {call.needs_attention && <AttentionLine reason={call.attention_reason} />}
         <p className="truncate text-sm font-medium">{name}</p>
         {sub && <p className="truncate text-xs text-muted-foreground">{sub}</p>}
         <div className="flex flex-wrap items-center gap-2">

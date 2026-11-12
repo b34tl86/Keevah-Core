@@ -3,7 +3,8 @@
 import type { Capability } from "@/lib/capabilities";
 
 export type Role = "super_admin" | "admin" | "viewer";
-export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned";
+/** "blocked": on a blocklist, turned away before the AI answered (issue #35); never usage. */
+export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned" | "blocked";
 export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
@@ -90,6 +91,10 @@ export interface LiveCall {
   staff_match_rule?: StaffMatchRule | null;
   /** Someone on the dashboard is putting the call through now (their name). */
   taken_by?: string | null;
+  /** The caller is frustrated or stuck (issue #42): a receptionist may want to take the call. */
+  needs_attention?: boolean | null;
+  /** Why, in a few words ("Asked for a person"). */
+  attention_reason?: string | null;
 }
 
 /** backend/schemas/call_log.py StaffMatch: unavailable is a call that came without a staff list. */
@@ -150,16 +155,35 @@ export interface Contact {
   number: string;
   created_at: string;
   /** The member of staff who first dialled it, or the admin who added it. */
-  created_by: string;
+  created_by: string | null;
   last_dialled_at: string | null;
   last_dialled_by: string | null;
   times_dialled: number;
+  /** Added by an admin, dialled by staff, or saved from a call (issue #41). */
+  source: ContactSource;
+  last_called_at: string | null;
+  times_called: number;
+  /** A different name a later caller gave: the admin accepts or dismisses it. */
+  suggested_name: string | null;
+  /** Numbers of contacts merged into this one (E.164). */
+  other_numbers: string[] | null;
 }
+
+export type ContactSource = "admin" | "dial_out" | "call";
 
 /** POST and PUT /api/tenants/{id}/contacts. */
 export interface ContactInput {
   name: string;
   number: string;
+}
+
+/** GET and PUT /api/tenants/{id}/caller-settings: returning callers (issue #41). */
+export interface CallerSettings {
+  recognise_callers: boolean;
+  recognise_days: number;
+  save_caller_contacts: boolean;
+  /** Digits of the country code local numbers are read with: "971" for the UAE. */
+  country_code: string;
 }
 
 /** One person callers can ask for by name (backend StaffMember). */
@@ -193,8 +217,52 @@ export interface CallLog {
   is_test: boolean;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
+  /** Likely spam (issue #35), and why; null or absent when the call doesn't look like spam. */
+  spam_reason?: SpamReason | null;
+  /** The caller was frustrated or stuck, and Keeva flagged the call (issue #42). */
+  needs_attention?: boolean;
   created_at: string;
 }
+
+export type SpamReason = "no_speech" | "short_repeat" | "many_calls";
+
+/** One number or prefix on an organisation's block or allow list, or the platform's blocklist (issue #35). */
+export interface BlockEntry {
+  id: number;
+  list: "block" | "allow";
+  kind: "number" | "prefix";
+  /** As it was typed (or as the call showed it). */
+  number: string;
+  note: string | null;
+  /** Typed in Settings, blocked from a call, or added by auto-block. */
+  source: "manual" | "call" | "auto";
+  created_at: string;
+  created_by: string | null;
+  blocked_calls: number;
+  last_blocked_at: string | null;
+}
+
+export type BlockedCallAction = "hang_up" | "message" | "fallback";
+
+export interface BlockingSettings {
+  action: BlockedCallAction;
+  /** The organisation's wording for the message; null means default_message. */
+  message: string | null;
+  default_message: string;
+  auto_block: boolean;
+  has_fallback: boolean;
+}
+
+/** GET /api/tenants/{id}/call-blocking */
+export interface CallBlocking {
+  entries: BlockEntry[];
+  settings: BlockingSettings;
+  /** Numbers and prefixes the platform blocks for every organisation. */
+  platform_entries: number;
+}
+
+/** Notice frustrated callers: "offer" a person, or "transfer" (put them through straight away). */
+export type FrustrationAction = "offer" | "transfer";
 
 export interface SecurityFlag {
   kind: "asked_for_instructions";
@@ -224,6 +292,8 @@ export interface CallLogDetail extends CallLog {
   staff_match_rule?: StaffMatchRule | null;
   /** What the caller said when they asked for the instructions; text is null when only the summary noticed. */
   security_flags?: SecurityFlag[] | null;
+  /** Why the call needed attention, in a few words ("Asked for a person"); absent when it didn't. */
+  attention_reason?: string | null;
   /** The organisation's receptionist name now (calls don't record it); null when it has none. */
   receptionist_name: string | null;
   transcripts: TranscriptEntry[];
@@ -243,6 +313,9 @@ export interface CallLogFilters {
   q?: string;
   disposition?: Disposition;
   flagged?: boolean;
+  /** Only calls flagged as likely spam. */
+  spam?: boolean;
+  needs_attention?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;
@@ -386,6 +459,10 @@ export interface Tenant {
   dial_out_enabled: boolean;
   /** Staff may send a call in progress to the fallback extension from the dashboard. */
   allow_live_transfer?: boolean;
+  /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
+  frustration_detection?: boolean;
+  /** What she does then: offer a person, or put them through straight away. */
+  frustration_action?: FrustrationAction;
   /** 0–4 digits put in front of every outside number, for a PBX that needs "9" for an outside line. */
   outside_line_prefix: string;
   /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
@@ -468,6 +545,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   staff_match_caller_name?: boolean;
   dial_out_enabled?: boolean;
   allow_live_transfer?: boolean;
+  frustration_detection?: boolean;
+  frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */
   outside_line_prefix?: string;
   /** Replaces the saved choice; null: back to the hold tone. */
@@ -639,6 +718,8 @@ export interface UsageMonth {
   calls: number;
   /** Each call rounded up to a whole minute. */
   minutes: number;
+  /** Calls turned away by a blocklist (issue #35): never in calls or minutes. */
+  blocked?: number;
 }
 
 export interface OrganisationUsage {

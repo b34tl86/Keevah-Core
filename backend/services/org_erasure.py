@@ -39,6 +39,7 @@ from backend.models import (
     TestCall,
     User,
     UserRole,
+    WebhookDelivery,
 )
 from backend.services import ai_models, ai_notice, audit_service, system_status, waiting_audio
 from backend.services.crypto import decrypt_value
@@ -68,6 +69,7 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
             "dead_letters": len(dead_letters),
         }
         _delete(db, CallTallyBreakdown, tenant_id)  # usage too: the counts by intent and department
+        _delete(db, WebhookDelivery, tenant_id)  # webhook deliveries carry the calls' details (#40)
         audit_service.record(db, "tenant.history_cleared", actor=actor, actor_role="super_admin", request=request,
                              tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id, details={"erased": erased})

@@ -62,6 +62,7 @@ def build_board(db: Session, scope: "OrgScope") -> Board:
     tenants = db.scalars(query).all()
     ids = [t.id for t in tenants]
     mine = in_scope(scope)  # a department-limited person counts only their departments' calls
+    mine.append(CallLog.disposition != "blocked")  # a blocked call (issue #35) never reached the receptionist
 
     ai_problems = _per_tenant(db, select(CallLog.tenant_id, func.count()).where(
         CallLog.tenant_id.in_(ids), CallLog.is_test.is_(False), CallLog.started_at >= since,

@@ -2,12 +2,13 @@ import { waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { ComponentType } from "react";
 import { AccountPage } from "@/features/account/AccountPage";
+import { ContactsPage } from "@/features/contacts/ContactsPage";
 import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 import { AppointmentsSettingsPage } from "@/features/appointments/AppointmentsSettingsPage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
 import { BackupsPage } from "@/features/platform/BackupsPage";
 import { EmailServerPage } from "@/features/platform/EmailServerPage";
-import { IntegrationsPage } from "@/features/platform/IntegrationsPage";
+import { CalendarAppsPage } from "@/features/platform/CalendarAppsPage";
 import { SecurityPage } from "@/features/platform/SecurityPage";
 import { FORM_PAGES } from "@/features/settings/pages";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -44,6 +45,10 @@ function mockApi() {
       }),
     ),
     http.get("/api/tenants/:id/test-calls", () => HttpResponse.json([])),
+    http.get("/api/tenants/:id/contacts", () => HttpResponse.json([])),
+    http.get("/api/tenants/:id/caller-settings", () =>
+      HttpResponse.json({ recognise_callers: true, recognise_days: 30, save_caller_contacts: true, country_code: "971" }),
+    ),
     http.get("/api/tenants/:id/waiting-audio", () =>
       HttpResponse.json({ files: [], tracks: [], formats: ["wav"], max_bytes: 20971520, max_seconds: 600, message_max_seconds: 60, unrecorded: [] }),
     ),
@@ -118,9 +123,10 @@ const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
   ),
   ["/settings/knowledge", KnowledgePage, "/settings/knowledge?tenant_id=7"],
   ["/settings/appointments", AppointmentsSettingsPage, "/settings/appointments?tenant_id=7"],
+  ["/settings/contacts", ContactsPage, "/settings/contacts?tenant_id=7"],
   ["/settings/email", EmailServerPage, "/settings/email"],
   ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
-  ["/settings/integrations", IntegrationsPage, "/settings/integrations"],
+  ["/settings/calendar-apps", CalendarAppsPage, "/settings/calendar-apps"],
   ["/settings/platform-usage", PlatformUsagePage, "/settings/platform-usage"],
   ["/settings/security", SecurityPage, "/settings/security"],
   ["/settings/backups", BackupsPage, "/settings/backups"],
@@ -149,8 +155,10 @@ describe("the list of settings", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
       "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/appointments", "/settings/contacts",
-      "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/integrations",
+      "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/calendar-apps",
       "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
+      "/settings/blocked-numbers", "/settings/platform-blocked-numbers",
+      "/settings/webhooks", "/settings/api-tokens", "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
     }
@@ -194,8 +202,13 @@ describe("the words people use", () => {
     ["outside numbers", "admin", "Staff can dial outside numbers through Keevah"],
     ["dial out", "admin", "Dial-out PIN"],
     ["PIN", "admin", "Dial-out PIN"],
-    ["contacts", "admin", "Dial-out contacts"],
+    ["spam", "admin", "Blocked numbers"],
+    ["unblock", "admin", "Blocked numbers"],
+    ["contacts", "admin", "Contacts"],
+    ["welcome back", "admin", "Returning callers"],
     ["outside line prefix", "admin", "Outside line prefix"],
+    ["zapier", "admin", "Webhooks"],
+    ["api token", "admin", "API tokens"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);
   });

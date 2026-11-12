@@ -1,5 +1,5 @@
 """The server's own Google and Microsoft OAuth apps. Keevah is self-hosted, so each server's operator registers their
-own and enters them in Settings → Integrations; kept as SystemSetting "calendar_apps", client secrets encrypted."""
+own and enters them in Settings → Calendar apps; kept as SystemSetting "calendar_apps", client secrets encrypted."""
 import logging
 from dataclasses import dataclass
 from typing import Annotated

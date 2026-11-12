@@ -373,6 +373,62 @@ async def test_listeners_hear_each_change_before_it_is_committed(db, tenant, rea
     assert db.get(Appointment, appt.id).status == "cancelled"  # a failing listener never undoes the change
 
 
+def _webhook(db, tenant, events):
+    from backend.models import Webhook
+
+    db.add(Webhook(tenant_id=tenant.id, url="https://crm.example.com/hook", events=events, secret="whsec_x"))
+    db.commit()
+
+
+def _queued(db):
+    from backend.models import WebhookDelivery
+
+    db.expire_all()
+    return list(db.scalars(select(WebhookDelivery).order_by(WebhookDelivery.id)))
+
+
+async def test_each_booking_change_queues_its_webhook_event_with_it(db, tenant, ready, fake):
+    _webhook(db, tenant, ["appointment.booked", "appointment.rescheduled", "appointment.cancelled"])
+    appt, _ = await _book(db, tenant, caller_email="alice@example.com")
+    await booking.reschedule(db, tenant, call_uuid="call-2", caller_id="+971501234567", number=None, name=None,
+                             day="2026-11-17", at=None, new_start="2026-11-17T11:00", now=NOW)
+    await booking.cancel(db, tenant, call_uuid="call-3", caller_id="+971501234567", number=None, name=None,
+                         day="2026-11-17", at=None, now=NOW)
+    queued = _queued(db)
+    assert [d.event for d in queued] == ["appointment.booked", "appointment.rescheduled", "appointment.cancelled"]
+    data = queued[0].payload["data"]
+    assert data == {"id": appt.id, "status": "booked", "type": "Consultation", "start": "2026-11-17T06:00:00Z",
+                    "end": "2026-11-17T06:30:00Z", "time_zone": "Asia/Dubai", "caller_name": "Alice Wong",
+                    "caller_number": "+971501234567", "caller_email": "alice@example.com", "call_uuid": "call-1",
+                    "call_id": None, "calendar_provider": "google", "calendar": tenant.name}
+    assert queued[1].payload["data"]["start"] == "2026-11-17T07:00:00Z"
+    assert queued[2].payload["data"]["status"] == "cancelled"
+
+
+async def test_a_failing_webhook_never_breaks_a_booking(db, tenant, ready, fake, monkeypatch):
+    _webhook(db, tenant, ["appointment.booked"])
+
+    def down(*args, **kwargs):
+        raise RuntimeError("webhooks down")
+
+    monkeypatch.setattr(booking.webhooks, "emit", down)
+    appt, new = await _book(db, tenant)
+    assert new and db.get(Appointment, appt.id).status == "booked" and _queued(db) == []
+
+
+async def test_finding_times_to_move_a_booking_to_ignores_the_booking_itself(db, tenant, ready, fake):
+    await _book(db, tenant)  # 10:00-10:30 in Dubai, with 10 minutes either side
+    plain = await booking.find_slots(db, tenant, "Consultation", "2026-11-17", "10:30", now=NOW)
+    assert "2026-11-17T10:30" not in [s["start"] for s in plain["slots"]]
+    moving = await booking.find_slots(db, tenant, None, "2026-11-17", "10:30", now=NOW, caller_id="0501234567",
+                                      moving_day="2026-11-17")
+    assert moving["slots"][0]["start"] == "2026-11-17T10:30" and moving["type"] == "Consultation"
+    # Someone else's number moves nothing: their booking isn't found, so it still blocks the time.
+    other = await booking.find_slots(db, tenant, "Consultation", "2026-11-17", "10:30", now=NOW,
+                                     caller_id="+971559999999", moving_day="2026-11-17")
+    assert "2026-11-17T10:30" not in [s["start"] for s in other["slots"]]
+
+
 def test_parse_time_reads_both_providers():
     assert providers.parse_time("2026-11-17T10:00:00+04:00") == datetime(2026, 11, 17, 6, 0)
     assert providers.parse_time("2026-11-17T06:00:00.1234567") == datetime(2026, 11, 17, 6, 0, 0, 123456)

@@ -94,6 +94,8 @@ export function UsagePage() {
 
 function MonthsTable({ months }: { months: UsageMonth[] }) {
   const [now] = months;
+  // Calls turned away by a blocklist (issue #35): shown apart, never in calls or minutes; only once there are some.
+  const anyBlocked = months.some((m) => (m.blocked ?? 0) > 0);
   return (
     <section aria-labelledby={TABLE_HEADING_ID} className="space-y-3">
       <div className="space-y-1">
@@ -103,6 +105,7 @@ function MonthsTable({ months }: { months: UsageMonth[] }) {
         {now && (
           <p className="text-sm text-muted-foreground tabular-nums">
             This month so far: {calls(now.calls)} and {minutes(now.minutes)}.
+            {anyBlocked && " Blocked calls never reach the receptionist and don't count."}
           </p>
         )}
       </div>
@@ -117,6 +120,11 @@ function MonthsTable({ months }: { months: UsageMonth[] }) {
               <TableHead scope="col" className="text-right">
                 Minutes
               </TableHead>
+              {anyBlocked && (
+                <TableHead scope="col" className="text-right">
+                  Blocked calls
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -133,6 +141,7 @@ function MonthsTable({ months }: { months: UsageMonth[] }) {
                 </th>
                 <TableCell className="text-right">{formatCount(m.calls)}</TableCell>
                 <TableCell className="text-right">{formatCount(m.minutes)}</TableCell>
+                {anyBlocked && <TableCell className="text-right">{formatCount(m.blocked ?? 0)}</TableCell>}
               </TableRow>
             ))}
           </TableBody>

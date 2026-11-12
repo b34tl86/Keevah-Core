@@ -1,4 +1,4 @@
-// Settings → Platform → Integrations (super admins): the Google and Microsoft 365 apps organisations connect their
+// Settings → Platform → Calendar apps (super admins): the Google and Microsoft 365 apps organisations connect their
 // calendars through. Secrets are write-only: the page only knows whether one is saved.
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,7 +29,7 @@ import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 
-export function IntegrationsPage() {
+export function CalendarAppsPage() {
   const apps = useQuery(calendarAppsQuery());
   // One guard for both forms: a router has room for one blocker.
   const [dirty, setDirty] = useState<Record<CalendarProvider, boolean>>({ google: false, microsoft: false });
@@ -38,11 +38,11 @@ export function IntegrationsPage() {
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader
-        title="Integrations"
+        title="Calendar apps"
         description="Set up Google and Microsoft 365 once here, and every organisation can connect its calendars for booking appointments."
       />
       {apps.isError ? (
-        <ErrorState error={apps.error} title="Couldn't load the integrations" onRetry={() => void apps.refetch()} />
+        <ErrorState error={apps.error} title="Couldn't load the calendar apps" onRetry={() => void apps.refetch()} />
       ) : apps.isPending ? (
         <Skeleton className="h-96" aria-hidden="true" />
       ) : (

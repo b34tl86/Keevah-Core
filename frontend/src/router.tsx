@@ -117,11 +117,15 @@ export const routes: RouteObject[] = [
               { element: <RequireCap cap="knowledge.view" />, children: [{ path: "knowledge", lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }) }] },
               { element: <RequireCap cap="appointments.manage" />, children: [{ path: "appointments", lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsSettingsPage")).AppointmentsSettingsPage }) }] },
               { element: <RequireCap cap="dial_out.manage" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
+              { element: <RequireCap cap="calls.block" />, children: [{ path: "blocked-numbers", lazy: async () => ({ Component: (await import("@/features/call-blocking/BlockedNumbersPage")).BlockedNumbersPage }) }] },
               { element: <RequireCap cap="members.view" />, children: [{ path: "members", lazy: async () => ({ Component: (await import("@/features/members/MembersPage")).MembersPage }) }] },
               { element: <RequireCap cap="roles.manage" />, children: [{ path: "roles", lazy: async () => ({ Component: (await import("@/features/roles/RolesPage")).RolesPage }) }] },
               // The old Users page: an organisation's people are its Members now.
               { path: "users", element: <LegacyRedirect to="/settings/members" /> },
               { element: <RequireCap cap="usage.view" />, children: [{ path: "usage", lazy: async () => ({ Component: (await import("@/features/usage/UsagePage")).UsagePage }) }] },
+              // Integrations (#40): webhooks and API tokens.
+              { element: <RequireCap cap="integrations.manage" />, children: [{ path: "webhooks", lazy: async () => ({ Component: (await import("@/features/integrations/WebhooksPage")).WebhooksPage }) }] },
+              { element: <RequireCap cap="integrations.manage" />, children: [{ path: "api-tokens", lazy: async () => ({ Component: (await import("@/features/integrations/ApiTokensPage")).ApiTokensPage }) }] },
               {
                 element: <RequireRole />,
                 children: [
@@ -139,12 +143,16 @@ export const routes: RouteObject[] = [
                     lazy: async () => ({ Component: (await import("@/features/platform/AiModelsPage")).AiModelsPage }),
                   },
                   {
-                    path: "integrations",
-                    lazy: async () => ({ Component: (await import("@/features/platform/IntegrationsPage")).IntegrationsPage }),
+                    path: "calendar-apps",
+                    lazy: async () => ({ Component: (await import("@/features/platform/CalendarAppsPage")).CalendarAppsPage }),
                   },
                   {
                     path: "platform-usage",
                     lazy: async () => ({ Component: (await import("@/features/usage/PlatformUsagePage")).PlatformUsagePage }),
+                  },
+                  {
+                    path: "platform-blocked-numbers",
+                    lazy: async () => ({ Component: (await import("@/features/call-blocking/BlockedNumbersPage")).PlatformBlockedNumbersPage }),
                   },
                   {
                     path: "security",

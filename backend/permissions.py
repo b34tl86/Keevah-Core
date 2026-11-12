@@ -39,6 +39,8 @@ class Cap(StrEnum):
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
     APPOINTMENTS_MANAGE = "appointments.manage"  # booking on calls: connected calendars, appointment types and hours
+    CALLS_BLOCK = "calls.block"  # block and unblock callers, and keep the allow list (#35)
+    INTEGRATIONS_MANAGE = "integrations.manage"  # webhooks and API tokens for other systems (#40)
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,8 @@ class CapInfo:
 # The Roles page's list, in its order: every capability, its group and a line saying what it allows. Platform work
 # (organisations, AI models, the email server, backups, AI cost, system health) is for operators and isn't a
 # capability, so it never appears here.
-CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports")
+CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports",
+              "Integrations")
 CAP_INFO: dict[Cap, CapInfo] = {
     Cap.DASHBOARD_VIEW: CapInfo("Dashboard", "View the dashboard",
                                 "See today's numbers and the calls in progress."),
@@ -65,6 +68,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.CALLS_EXPORT: CapInfo("Call logs", "Export call logs", "Download calls as a spreadsheet (CSV)."),
     Cap.CALLS_RESEND_EMAIL: CapInfo("Call logs", "Email and share calls",
                                     "Send a call's summary again, or share a call with a colleague."),
+    Cap.CALLS_BLOCK: CapInfo("Call logs", "Block callers",
+                             "Block a number from the call log, unblock it, and keep numbers that are never blocked."),
     Cap.CALLS_MARK_RETURNED: CapInfo("Messages", "Mark messages as returned",
                                      "Tick off a message once the caller has been called back."),
     Cap.KNOWLEDGE_VIEW: CapInfo("Knowledge", "View knowledge", "See what the receptionist knows and ask it questions."),
@@ -92,6 +97,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
                               "Create, change and delete this organisation's roles."),
     Cap.USAGE_VIEW: CapInfo("Reports", "View usage", "Minutes and calls used each month."),
     Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
+    Cap.INTEGRATIONS_MANAGE: CapInfo("Integrations", "Manage webhooks and API tokens",
+                                     "Send call events to other systems and let them read calls and messages."),
 }
 
 
@@ -137,9 +144,10 @@ class BuiltinRole:
 _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT,
                          Cap.CALLS_MARK_RETURNED})
 _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE})
+                                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE,
+                                Cap.CALLS_BLOCK})  # they see the spam first (#35)
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
-                               Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT}
+                               Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK}
 
 # In the order roles are offered, highest first.
 BUILTIN_ROLES: dict[str, BuiltinRole] = {
@@ -184,6 +192,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
+    "frustration_detection": Cap.SETTINGS_RECEPTION, "frustration_action": Cap.SETTINGS_RECEPTION,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

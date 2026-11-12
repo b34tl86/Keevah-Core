@@ -5,7 +5,7 @@
 
 - the message, after its %-arguments are filled in, and the traceback of a logged exception;
 - known patterns: Google/Gemini keys (AIza…), OpenAI/Anthropic keys (sk-…), GitHub tokens (ghp_…, github_pat_…),
-  "Bearer …", JWTs, age secret keys, AWS access keys, private keys, user:password@ in URLs, "AUTH PLAIN …", and
+  Keevah API tokens (kv_…) and webhook secrets (whsec_…), "Bearer …", JWTs, age secret keys, AWS access keys, private keys, user:password@ in URLs, "AUTH PLAIN …", and
   password=/secret=/token=/api_key=… in query strings, forms, JSON and Python reprs;
 - the exact values of the secret settings (JWT_SECRET_KEY, DB_ENCRYPT_KEY, …), and secrets read from the database
   when they are decrypted (`remember`).
@@ -51,6 +51,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),  # OpenAI and Anthropic (sk-ant-…, sk-proj-…)
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"), REDACTED),
     (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), REDACTED),  # AWS access key ids
+    (re.compile(r"\bkv_[0-9a-f]{12}_[A-Za-z0-9_-]{8,}"), REDACTED),  # Keevah API tokens (#40)
+    (re.compile(r"\bwhsec_[A-Za-z0-9_-]{8,}"), REDACTED),  # Keevah webhook signing secrets (#40)
     (re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), REDACTED),  # JWTs
     (re.compile(r"(?i)\b(authorization[\"']?\s*[:=]\s*[\"']?)(?:(?:bearer|basic|token|digest)\s+)?[^\s\"',;]+"),
      rf"\1{REDACTED}"),

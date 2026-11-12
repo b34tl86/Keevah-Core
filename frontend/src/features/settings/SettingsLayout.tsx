@@ -57,7 +57,8 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/departments", label: "Departments", scoped: true, form: "departments" },
       { path: "/settings/staff", label: "Staff directory", scoped: true, form: "staff" },
       { path: "/settings/dial-out", label: "Dialling out", scoped: true, form: "dial-out" },
-      { path: "/settings/contacts", label: "Dial-out contacts", scoped: true, cap: "dial_out.manage" },
+      { path: "/settings/contacts", label: "Contacts", scoped: true, cap: "dial_out.manage" },
+      { path: "/settings/blocked-numbers", label: "Blocked numbers", scoped: true, cap: "calls.block" },
     ],
   },
   {
@@ -74,6 +75,13 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/members", label: "Members", scoped: true, cap: "members.view" },
       { path: "/settings/roles", label: "Roles & permissions", scoped: true, cap: "roles.manage" },
       { path: "/settings/phone-system", label: "Phone system", scoped: true, form: "phone-system" },
+    ],
+  },
+  {
+    label: "Integrations",
+    items: [
+      { path: "/settings/webhooks", label: "Webhooks", scoped: true, cap: "integrations.manage" },
+      { path: "/settings/api-tokens", label: "API tokens", scoped: true, cap: "integrations.manage" },
     ],
   },
 ];
@@ -94,8 +102,9 @@ function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
               { path: "/settings/accounts", label: "Accounts" },
               { path: "/settings/email", label: "Email server" },
               { path: "/settings/ai-models", label: "AI models" },
-              { path: "/settings/integrations", label: "Integrations" },
+              { path: "/settings/calendar-apps", label: "Calendar apps" },
               { path: "/settings/platform-usage", label: "AI cost" },
+              { path: "/settings/platform-blocked-numbers", label: "Blocked numbers" },
               { path: "/settings/security", label: "Sign-in security" },
               { path: "/settings/backups", label: "Backups" },
               { path: "/settings/version", label: "Version" },

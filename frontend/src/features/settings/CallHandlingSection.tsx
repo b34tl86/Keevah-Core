@@ -91,7 +91,7 @@ export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }
         <>
           Calls go out at the organisation&apos;s cost, so this is off until you turn it on. Each person needs a PIN,
           set in the <Link to={staff}>Staff directory</Link>. Numbers they dial are saved to{" "}
-          <Link to={contacts}>Dial-out contacts</Link>.
+          <Link to={contacts}>Contacts</Link>.
         </>
       }
     >

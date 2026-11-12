@@ -8,6 +8,7 @@ log = logging.getLogger(__name__)
 SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
 CLAIM_DEADLINE = 3.0  # seconds: the person who answered a test call is waiting
 APPOINTMENT_DEADLINE = 20.0  # seconds: a calendar check and an event, maybe a token refresh first
+SCREEN_DEADLINE = 2.0  # seconds: every caller waits on it, so a slow answer lets the call through
 
 
 def why_refused(resp: httpx.Response) -> str:
@@ -37,9 +38,11 @@ class BackendClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def get_config(self, tenant_id: int) -> dict | None:
+    async def get_config(self, tenant_id: int, caller: str | None = None) -> dict | None:
+        """The organisation's settings for a call; with the caller ID, whether it's a returning caller too."""
+        params = {"caller": caller[:200]} if caller else None
         try:
-            resp = await self._http.get(f"/internal/config/{tenant_id}", headers=self._headers)
+            resp = await self._http.get(f"/internal/config/{tenant_id}", headers=self._headers, params=params)
         except httpx.HTTPError:
             log.exception("Backend unreachable fetching config for tenant %s", tenant_id)
             return None
@@ -125,6 +128,26 @@ class BackendClient:
             if attempt < self._retries:
                 await asyncio.sleep(self._backoff * 2 ** (attempt - 1))
         return False
+
+    async def screen_call(self, tenant_id: int, call_uuid: str, caller_id: str, caller_name: str) -> dict | None:
+        """Is this new call's caller blocked (issue #35)? {"blocked": bool, "action", "message_key",
+        "fallback_extension"}. None when the backend can't say in time: the call goes ahead, as it would without
+        blocking (a backend that can't answer this can't give the call its settings either)."""
+        try:
+            resp = await self._http.post("/internal/calls/screen", headers=self._headers, timeout=SCREEN_DEADLINE,
+                                         json={"tenant_id": tenant_id, "call_uuid": call_uuid,
+                                               "caller_id": caller_id[:256], "caller_name": caller_name[:256]})
+        except httpx.HTTPError as exc:
+            log.warning("Couldn't screen a call for tenant %s (%s); letting it through", tenant_id, type(exc).__name__)
+            return None
+        if resp.status_code != 200:
+            log.warning("Call screening refused (HTTP %s); letting the call through", resp.status_code)
+            return None
+        try:
+            answer = resp.json()
+        except ValueError:
+            return None
+        return answer if isinstance(answer, dict) and isinstance(answer.get("blocked"), bool) else None
 
     async def dial_out(self, request: dict) -> dict | None:
         """Ask the backend to check a staff member's PIN and, if it's right, save the number and say what to dial.

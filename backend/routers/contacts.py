@@ -1,4 +1,5 @@
-"""Settings → Contacts, and each person's dial-out PIN (Owners, Admins and operators: Cap.DIAL_OUT_MANAGE)."""
+"""Settings → Contacts, returning callers, and each person's dial-out PIN (Owners, Admins and operators:
+Cap.DIAL_OUT_MANAGE)."""
 from datetime import datetime
 from typing import Annotated
 
@@ -14,6 +15,7 @@ from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["contacts"])
 MANAGE = org_scope(Cap.DIAL_OUT_MANAGE)
+NOT_FOUND = "Contact not found"
 
 
 class ContactIn(BaseModel):
@@ -32,6 +34,30 @@ class ContactOut(BaseModel):
     last_dialled_at: datetime | None
     last_dialled_by: str | None
     times_dialled: int
+    source: str  # "admin" | "dial_out" | "call"
+    last_called_at: datetime | None
+    times_called: int
+    suggested_name: str | None
+    other_numbers: list[str] | None
+
+
+class MergeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    other_id: int  # merged into the contact in the path, then deleted
+
+
+class SuggestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    accept: bool
+
+
+class CallerSettings(BaseModel):
+    """Returning callers (issue #41): an organisation's switches."""
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+    recognise_callers: bool
+    recognise_days: Annotated[int, Field(ge=1, le=365)]
+    save_caller_contacts: bool
+    country_code: Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,2}$")]
 
 
 class PinIn(BaseModel):
@@ -49,6 +75,13 @@ def _audit(db: Session, scope: OrgScope, request: Request, action: str, details:
                          target_type="tenant", target_id=scope.tenant_id, details=details)
 
 
+def _found(db: Session, scope: OrgScope, contact_id: int) -> contacts.Contact:
+    contact = contacts.find(db, scope.tenant_id, contact_id)
+    if contact is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+    return contact
+
+
 @router.get("/contacts", response_model=list[ContactOut])
 def list_contacts(db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
     return contacts.listed(db, scope.tenant_id)
@@ -59,7 +92,8 @@ def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db)
     if contacts.count(db, scope.tenant_id) >= contacts.MAX_CONTACTS:
         raise HTTPException(status.HTTP_409_CONFLICT, contacts.TOO_MANY)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number)
-    contact = contacts.Contact(tenant_id=scope.tenant_id, name=name, number=number, created_by=_who(scope))
+    contact = contacts.Contact(tenant_id=scope.tenant_id, name=name, number=number, created_by=_who(scope),
+                               source=contacts.SOURCE_ADMIN)
     db.add(contact)
     _audit(db, scope, request, "contact.created", {"name": name, "number": number})
     db.commit()
@@ -70,13 +104,55 @@ def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db)
 @router.put("/contacts/{contact_id}", response_model=ContactOut)
 def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session = Depends(get_db),
                  scope: OrgScope = Depends(MANAGE)):
-    contact = contacts.find(db, scope.tenant_id, contact_id)
-    if contact is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Contact not found")
+    contact = _found(db, scope, contact_id)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number, editing=contact)
     before = {"name": contact.name, "number": contact.number}
     contact.name, contact.number = name, number
+    if contact.suggested_name and contact.suggested_name.lower() == name.lower():
+        contact.suggested_name = None
     _audit(db, scope, request, "contact.updated", {"before": before, "after": {"name": name, "number": number}})
+    db.commit()
+    db.refresh(contact)
+    return contact
+
+
+@router.post("/contacts/{contact_id}/suggestion", response_model=ContactOut)
+def answer_suggestion(contact_id: int, body: SuggestionIn, request: Request, db: Session = Depends(get_db),
+                      scope: OrgScope = Depends(MANAGE)):
+    """A later caller gave a different name: use it, or keep the contact's name and stop suggesting that one."""
+    contact = _found(db, scope, contact_id)
+    suggested = contact.suggested_name
+    if suggested is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "There's no suggested name for this contact any more.")
+    if body.accept:
+        name, _ = contacts.checked(db, scope.tenant_id, suggested, contact.number, editing=contact)
+        _audit(db, scope, request, "contact.updated",
+               {"before": {"name": contact.name, "number": contact.number},
+                "after": {"name": name, "number": contact.number}, "suggested": True})
+        contact.name = name
+    else:
+        contact.dismissed_name = suggested
+    contact.suggested_name = None
+    db.commit()
+    db.refresh(contact)
+    return contact
+
+
+@router.post("/contacts/{contact_id}/merge", response_model=ContactOut)
+def merge_contacts(contact_id: int, body: MergeIn, request: Request, db: Session = Depends(get_db),
+                   scope: OrgScope = Depends(MANAGE)):
+    """Two contacts for the same person: `other_id` is folded into this one (its numbers, calls and dial-outs), then
+    deleted. This contact keeps its name and number."""
+    contact = _found(db, scope, contact_id)
+    other = contacts.find(db, scope.tenant_id, body.other_id)
+    if other is None:
+        raise field_error("other_id", "That contact has been deleted.", 422)
+    if other is contact:
+        raise field_error("other_id", "Choose a different contact to merge.", 422)
+    contacts.merge(contact, other)
+    _audit(db, scope, request, "contact.merged",
+           {"name": contact.name, "number": contact.number, "merged": other.name, "merged_number": other.number})
+    db.delete(other)
     db.commit()
     db.refresh(contact)
     return contact
@@ -85,13 +161,31 @@ def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session
 @router.delete("/contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_contact(contact_id: int, request: Request, db: Session = Depends(get_db),
                    scope: OrgScope = Depends(MANAGE)):
-    contact = contacts.find(db, scope.tenant_id, contact_id)
-    if contact is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Contact not found")
+    contact = _found(db, scope, contact_id)
     _audit(db, scope, request, "contact.deleted", {"name": contact.name, "number": contact.number})
     db.delete(contact)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/caller-settings", response_model=CallerSettings)
+def get_caller_settings(scope: OrgScope = Depends(MANAGE)):
+    return scope.tenant
+
+
+@router.put("/caller-settings", response_model=CallerSettings)
+def set_caller_settings(body: CallerSettings, request: Request, db: Session = Depends(get_db),
+                        scope: OrgScope = Depends(MANAGE)):
+    tenant = scope.tenant
+    changes = {}
+    for field, value in body.model_dump().items():
+        if getattr(tenant, field) != value:
+            changes[field] = [getattr(tenant, field), value]
+            setattr(tenant, field, value)
+    if changes:
+        _audit(db, scope, request, "contacts.caller_settings_changed", {"changes": changes})
+    db.commit()
+    return tenant
 
 
 @router.put("/staff-pins", status_code=status.HTTP_204_NO_CONTENT)

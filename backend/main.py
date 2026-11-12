@@ -10,6 +10,7 @@ from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.routers import backups as backups_router
+from backend.routers import call_blocking as call_blocking_router
 from backend.routers import (
     account,
     alerts,
@@ -20,6 +21,7 @@ from backend.routers import (
     contacts,
     dashboard,
     first_run,
+    integrations,
     internal,
     internal_booking,
     invites,
@@ -27,6 +29,7 @@ from backend.routers import (
     live_calls,
     members,
     password_reset,
+    public_api,
     roles,
     system,
     tenants,
@@ -48,6 +51,7 @@ from backend.services.knowledge import jobs as knowledge_jobs
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.services.test_calls import jobs as test_call_jobs
+from backend.services import webhooks
 from backend.spa import register_spa
 
 # Before the app starts: keys and passwords are taken out of every log line, and the level is LOG_LEVEL's (INFO).
@@ -76,6 +80,8 @@ async def lifespan(_app: FastAPI):
     for job in update_service.jobs(SessionLocal):  # only where the installer set the updater up
         scheduler.add(job)
     for job in ai_notice.jobs(SessionLocal):  # every active organisation's notice recorded at start-up, then hourly
+        scheduler.add(job)
+    for job in webhooks.jobs(SessionLocal):  # sending webhook events: only where the timed jobs run
         scheduler.add(job)
     if await scheduler.start():
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
@@ -128,6 +134,9 @@ def create_app() -> FastAPI:
     app.include_router(usage.router)
     app.include_router(alerts.router)
     app.include_router(appointments.router)
+    app.include_router(call_blocking_router.router)
+    app.include_router(integrations.router)
+    app.include_router(public_api.router)
 
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)

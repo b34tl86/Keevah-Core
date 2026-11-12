@@ -25,11 +25,15 @@ const RETENTION = org("Data retention", "/settings/retention", "settings.recepti
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
 const APPOINTMENTS: Page = { page: "Appointments", path: "/settings/appointments", who: "appointments.manage", scoped: true };
-const INTEGRATIONS: Page = { page: "Integrations", path: "/settings/integrations", who: "operators" };
-const CONTACTS: Page ={ page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
+const CALENDAR_APPS: Page = { page: "Calendar apps", path: "/settings/calendar-apps", who: "operators" };
+const BLOCKED: Page = { page: "Blocked numbers", path: "/settings/blocked-numbers", who: "calls.block", scoped: true };
+const PLATFORM_BLOCKED: Page = { page: "Blocked numbers (all organisations)", path: "/settings/platform-blocked-numbers", who: "operators" };
+const CONTACTS: Page = { page: "Contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
+const WEBHOOKS: Page = { page: "Webhooks", path: "/settings/webhooks", who: "integrations.manage", scoped: true };
+const API_TOKENS: Page = { page: "API tokens", path: "/settings/api-tokens", who: "integrations.manage", scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
 const ACCOUNTS: Page = { page: "Accounts", path: "/settings/accounts", who: "operators" };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", who: "operators" };
@@ -147,6 +151,13 @@ export const SETTINGS: readonly Setting[] = [
     section: "Voice and greeting",
     id: "noise-reduction",
     words: ["noise reduction", "echo", "hiss", "audio quality"],
+  },
+  {
+    ...VOICE,
+    label: "Notice frustrated callers",
+    section: "Voice and greeting",
+    id: "frustration-detection",
+    words: ["needs attention", "angry", "upset", "unhappy", "complaint", "human", "escalate", "frustration"],
   },
   {
     ...DEPARTMENTS,
@@ -414,10 +425,21 @@ export const SETTINGS: readonly Setting[] = [
   },
 
   // ---- Organisation → Contacts, Users, Usage
-  whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
+  whole(BLOCKED, ["spam", "robocalls", "block", "blocklist", "unblock", "allow list", "nuisance calls", "auto-block"]),
+  whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial", "callers"]),
+  {
+    ...CONTACTS,
+    label: "Returning callers",
+    id: "returning-callers",
+    words: ["recognise callers", "welcome back", "caller id", "save callers as contacts", "look back", "country code"],
+  },
   whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
   whole(ROLES, ["roles", "permissions", "access", "custom role", "receptionist", "templates", "what people can do"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
+
+  // ---- Organisation → Integrations
+  whole(WEBHOOKS, ["integrations", "zapier", "make", "crm", "helpdesk", "events", "notify another system", "signing secret"]),
+  whole(API_TOKENS, ["api", "integrations", "access token", "api key", "developer", "zapier", "crm"]),
 
   // ---- Platform (super admins)
   whole(ORGANISATIONS, ["tenants", "clients", "customers", "add organisation", "new organisation"]),
@@ -445,17 +467,18 @@ export const SETTINGS: readonly Setting[] = [
     words: ["fallback"],
   },
 
-  whole(INTEGRATIONS, ["google", "microsoft", "outlook", "oauth", "calendar apps", "client id"]),
-  { ...INTEGRATIONS, label: "Redirect URI", id: "redirect-uri", words: ["callback url", "oauth"] },
-  { ...INTEGRATIONS, label: "Google Calendar", id: "calendar-google", words: ["google cloud", "client id", "client secret"] },
+  whole(CALENDAR_APPS, ["google", "microsoft", "outlook", "oauth", "calendar apps", "client id"]),
+  { ...CALENDAR_APPS, label: "Redirect URI", id: "redirect-uri", words: ["callback url", "oauth"] },
+  { ...CALENDAR_APPS, label: "Google Calendar", id: "calendar-google", words: ["google cloud", "client id", "client secret"] },
   {
-    ...INTEGRATIONS,
+    ...CALENDAR_APPS,
     label: "Microsoft 365 (Outlook)",
     id: "calendar-microsoft",
     words: ["entra", "azure", "outlook", "client id", "client secret", "tenant id"],
   },
 
-  whole(PLATFORM_USAGE,["ai cost", "spend", "billing", "every organisation"]),
+  whole(PLATFORM_BLOCKED, ["spam", "robocalls", "blocklist", "every organisation", "platform-wide"]),
+  whole(PLATFORM_USAGE, ["ai cost", "spend", "billing", "every organisation"]),
   { ...PLATFORM_USAGE, label: "AI cost rates", id: "rates", words: ["pricing", "price"] },
   { ...PLATFORM_USAGE, label: "Currency", section: "AI cost rates", id: "rates-currency", words: ["usd"] },
   { ...PLATFORM_USAGE, label: "Per minute", section: "AI cost rates", id: "rates-per_minute", words: ["price", "rate"] },

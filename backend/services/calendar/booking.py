@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.models import Appointment, CalendarConnection, Tenant
-from backend.services import audit_service
+from backend.services import audit_service, webhooks
 from backend.services.calendar import connections, providers, slots
 from backend.services.calendar.settings import AppointmentSettingsIn, AppointmentType, bookable_types, stored
 
@@ -54,6 +54,15 @@ def _changed(db: Session, appt: Appointment, action: str) -> None:
             listener(db, appt, action)
         except Exception:
             log.exception("A booking listener failed for appointment %s", appt.id)
+
+
+def _webhook(db: Session, appt: Appointment, action: str) -> None:
+    """appointment.booked, appointment.rescheduled or appointment.cancelled to the organisation's webhooks (#40),
+    queued in the same commit as the change."""
+    webhooks.emit(db, appt.tenant_id, f"appointment.{action}", payload(db, appt))
+
+
+listeners.append(_webhook)
 
 
 class BookingProblem(Exception):
@@ -200,8 +209,17 @@ def _range(setup: Setup, now: datetime, day: date | None) -> tuple[datetime, dat
 
 
 async def find_slots(db: Session, tenant: Tenant, type_name: str | None, day: str | None, near: str | None,
-                     *, now: datetime | None = None, skip: Appointment | None = None) -> dict:
+                     *, now: datetime | None = None, skip: Appointment | None = None, caller_id: str | None = None,
+                     moving_day: str | None = None, moving_time: str | None = None) -> dict:
+    """Free times. When rescheduling, moving_day (and moving_time) name the caller's booking being moved: its own
+    time doesn't count as busy, so a time overlapping it (say half an hour later) can be offered."""
     now = now or utcnow()
+    if skip is None and moving_day:
+        moving = find_bookings(db, tenant, caller_id=caller_id, number=None, name=None, day=moving_day,
+                               at=moving_time, now=now)
+        skip = moving[0] if len(moving) == 1 else None
+        if skip is not None and not type_name:
+            type_name = skip.type_name
     setup = _setup(db, tenant, type_name)
     wanted = _parse_day(day)
     start, end, rules = _range(setup, now, wanted)

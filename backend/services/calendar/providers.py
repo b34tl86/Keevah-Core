@@ -97,7 +97,7 @@ async def _token_request(provider: str, directory: str, form: dict) -> Tokens:
         if error == "invalid_grant":
             raise Revoked(f"{_name(provider)} no longer accepts this connection")
         if error in ("invalid_client", "unauthorized_client"):
-            raise CalendarError(f"{_name(provider)} refused this server's app: check Settings → Integrations")
+            raise CalendarError(f"{_name(provider)} refused this server's app: check Settings → Calendar apps")
         raise CalendarError(f"{_name(provider)} refused the sign-in ({error or resp.status_code})")
     if not isinstance(body, dict) or not body.get("access_token"):
         raise CalendarError(f"{_name(provider)} gave no access token")

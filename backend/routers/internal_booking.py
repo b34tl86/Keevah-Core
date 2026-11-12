@@ -26,6 +26,10 @@ class SlotsIn(BaseModel):
     type: Text | None = None
     day: Text | None = None  # YYYY-MM-DD, local
     time: Text | None = None  # HH:MM, local: closest first
+    # Rescheduling: the caller's booking being moved (its day, and time if they have several), found by caller_id.
+    caller_id: Text | None = None
+    moving_day: Text | None = None
+    moving_time: Text | None = None
 
 
 class BookIn(BaseModel):
@@ -66,7 +70,9 @@ def _confirmation(tasks: BackgroundTasks, db: Session, appt, action: str) -> str
 async def find_slots(tenant_id: int, body: SlotsIn, request: Request, db: Session = Depends(get_db)):
     tenant = _active_tenant(db, tenant_id)
     try:
-        return {"ok": True, **await booking.find_slots(db, tenant, body.type, body.day, body.time)}
+        return {"ok": True, **await booking.find_slots(
+            db, tenant, body.type, body.day, body.time, caller_id=body.caller_id, moving_day=body.moving_day,
+            moving_time=body.moving_time)}
     except booking.BookingProblem as problem:
         return _refused(problem)
 
