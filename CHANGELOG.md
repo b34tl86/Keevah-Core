@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Returning callers** (#41): Keeva knows when a number has called before.
+  - At the start of a call the number is looked up in Contacts first, then in the organisation's recent calls. Numbers are matched in international form (+971…), so local and international forms are the same caller.
+  - Keeva is told only the caller's name, if known, and whether a message they left is still waiting (which day, which department). She treats caller ID as unconfirmed: she checks before using the name ("Is that Sara?"), mentions the message only when the caller asks or it's clearly why they're calling, and never shares call details or private information because of it.
+  - Callers who give their name are saved as contacts marked **From a call**. A number that's already a contact keeps its name; the new one is shown as a suggestion to use or keep. Staff extensions, blocked numbers and test calls are never saved.
+  - Settings → Contacts → **Returning callers**: Recognise returning callers (on; look back 30 days), Save callers as contacts (on), and the country code for local numbers (971).
+  - **Contacts** (was Dial-out contacts): filter by From a call, Dial-out or Added by an admin; merge two contacts for the same person; each contact shows its last call and number of calls, with a link to its calls in Call logs. Merges are in the audit log.
+  - Contacts from calls follow data retention: removed when the caller hasn't called within the retention period.
+
 ## [1.15.0] - 2026-11-12
 
 Back up before every update, roll back from the dashboard, and keep secrets out of the logs.

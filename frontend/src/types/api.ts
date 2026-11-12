@@ -150,16 +150,35 @@ export interface Contact {
   number: string;
   created_at: string;
   /** The member of staff who first dialled it, or the admin who added it. */
-  created_by: string;
+  created_by: string | null;
   last_dialled_at: string | null;
   last_dialled_by: string | null;
   times_dialled: number;
+  /** Added by an admin, dialled by staff, or saved from a call (issue #41). */
+  source: ContactSource;
+  last_called_at: string | null;
+  times_called: number;
+  /** A different name a later caller gave: the admin accepts or dismisses it. */
+  suggested_name: string | null;
+  /** Numbers of contacts merged into this one (E.164). */
+  other_numbers: string[] | null;
 }
+
+export type ContactSource = "admin" | "dial_out" | "call";
 
 /** POST and PUT /api/tenants/{id}/contacts. */
 export interface ContactInput {
   name: string;
   number: string;
+}
+
+/** GET and PUT /api/tenants/{id}/caller-settings: returning callers (issue #41). */
+export interface CallerSettings {
+  recognise_callers: boolean;
+  recognise_days: number;
+  save_caller_contacts: boolean;
+  /** Digits of the country code local numbers are read with: "971" for the UAE. */
+  country_code: string;
 }
 
 /** One person callers can ask for by name (backend StaffMember). */

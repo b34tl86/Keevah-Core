@@ -28,6 +28,17 @@ class ContactEntry(BaseModel):
     number: str  # E.164
 
 
+class OpenMessage(BaseModel):
+    when: str  # "today", "yesterday", "on Monday", "on 3 November"
+    department: str | None = None
+
+
+class ReturningCaller(BaseModel):
+    """What the receptionist may know about a caller from their caller ID alone: never what they said."""
+    name: str | None = None
+    open_message: OpenMessage | None = None
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -69,6 +80,9 @@ class TelephonyConfig(BaseModel):
     ai_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     # What callers hear while they wait, resolved for calls (backend/services/waiting_audio.py telephony_config).
     waiting_audio: dict | None = None
+    # A returning caller (issue #41), for a config asked for with the call's caller ID: their name and any message
+    # still waiting. None: not recognised, or the organisation has it turned off.
+    returning_caller: ReturningCaller | None = None
 
 
 class LiveCallUpdate(BaseModel):

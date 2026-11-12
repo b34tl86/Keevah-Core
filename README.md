@@ -149,6 +149,8 @@ Caller ──► Grandstream / Yeastar PBX ──SIP──► Asterisk (on the A
    - `leave_voicemail_note` records a message and callback number.
    - `end_call` ends the call after the AI says goodbye.
 
+   **Returning callers** (Settings → Contacts, on by default): with the call's settings, the backend looks the caller's number up in Contacts first, then in the organisation's calls from the last 30 days (numbers matched in international form, so 050… and +971 50… are the same caller). The receptionist is told only the caller's name and whether a message they left is still waiting (which day, which department), never what was said. Caller ID can be faked, so she checks before using the name ("Is that Sara?"), mentions the message only when it's relevant, and never shares call details because of it. After a call where the caller gave their name, they're saved as a contact marked **From a call**; an existing contact's name is only ever changed by an admin, from a suggestion on the Contacts page. Staff extensions and blocked numbers are never saved, and with data retention on, callers who haven't called within the period are removed.
+
    Outside the organisation's opening hours the transfer tools aren't offered and nobody is offered by name; staff calling in can still dial out. The receptionist takes a message instead and tells the caller when the office reopens. The AI is told the local date and time at the start of every call.
 
    Callers can press 0 at any time to be put through to the fallback extension. During opening hours the AI mentions this when it can't help or the caller wants a person. If the caller goes silent, the AI asks after 15 seconds whether they're still there, and ends the call after 30 more seconds of silence.
