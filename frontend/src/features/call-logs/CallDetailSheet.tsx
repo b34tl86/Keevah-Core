@@ -5,7 +5,7 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge, FlaggedBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, TestBadge } from "@/components/common/badges";
 import { PhoneNumber } from "@/components/common/PhoneNumber";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -204,6 +204,10 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           { label: "Staff", value: staffMatchDetail(call.staff_match, call.staff_match_names, call.staff_match_rule) },
         ]
       : []),
+    // Why the caller needed attention: frustrated or stuck (issue #42).
+    ...(call.needs_attention
+      ? [{ label: "Why it needed attention", value: call.attention_reason || "The caller seemed frustrated", wide: true }]
+      : []),
     // What the caller said when they tried to get the instructions out of the receptionist (issue #7).
     ...(call.security_flags?.length
       ? [{ label: "Asked for instructions", value: <AskedForInstructions flags={call.security_flags} />, wide: true }]
@@ -218,6 +222,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
           {call.flagged && <FlaggedBadge />}
+          {call.needs_attention && <NeedsAttentionBadge />}
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">

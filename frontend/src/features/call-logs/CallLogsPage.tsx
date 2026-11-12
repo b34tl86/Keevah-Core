@@ -7,7 +7,7 @@ import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
 import { boardQuery, type BoardRow } from "@/features/board/api";
 import { OrgPlate } from "@/features/board/parts";
-import { DispositionBadge, FlaggedBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, TestBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
 import { EmptyState, ErrorState } from "@/components/common/states";
@@ -346,6 +346,7 @@ function CallLogRow({
           <DispositionBadge value={log.disposition} />
           {log.is_test && <TestBadge />}
           {log.flagged && <FlaggedBadge />}
+          {log.needs_attention && <NeedsAttentionBadge />}
         </span>
         {/* How the last try at putting the caller through went; the call's sheet has every try. */}
         {transfer && (

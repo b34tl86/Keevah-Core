@@ -1,3 +1,4 @@
+import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { DISPOSITIONS, MEMBER_ROLES, ROLES, roleLabel, TONE_CLASSES, type Tone } from "@/lib/status";
@@ -42,6 +43,19 @@ export function TestBadge() {
 /** The caller tried to get the receptionist's instructions out of it: amber, since an admin may want to look. */
 export function FlaggedBadge() {
   return <ToneBadge tone="warning">Asked for instructions</ToneBadge>;
+}
+
+/**
+ * The caller was frustrated or stuck (issue #42). Red with an alert icon and the words themselves, so it never relies
+ * on colour alone.
+ */
+export function NeedsAttentionBadge({ className }: { className?: string }) {
+  return (
+    <ToneBadge tone="danger" className={className}>
+      <TriangleAlertIcon aria-hidden="true" className="size-3" />
+      Needs attention
+    </ToneBadge>
+  );
 }
 
 /** A member role ("Owner"), "Operator", or a legacy account role until those go. An unknown role (a custom one, or an

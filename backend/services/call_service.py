@@ -30,6 +30,7 @@ class CallLogFilters:
     date_from: date | None = None
     date_to: date | None = None
     flagged: bool | None = None  # only calls where the caller asked for the instructions (issue #7)
+    needs_attention: bool | None = None  # only calls with a frustrated or stuck caller (issue #42)
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
@@ -104,6 +105,8 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.disposition == filters.disposition)
     if filters.flagged:
         query = query.where(CallLog.flagged.is_(True))
+    if filters.needs_attention:
+        query = query.where(CallLog.needs_attention.is_(True))
     start, end = local_time.day_bounds(filters.date_from, filters.date_to, scope.zone)
     if start:
         query = query.where(CallLog.started_at >= start)
@@ -161,6 +164,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     if data.security_flags:
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
+    log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
     # neither usage nor a question for "Couldn't answer".
