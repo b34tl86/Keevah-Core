@@ -114,6 +114,13 @@ const LABELS: Record<string, string> = {
   "contact.created": "Added a contact",
   "contact.updated": "Changed a contact",
   "contact.deleted": "Deleted a contact",
+  "webhook.created": "Added a webhook",
+  "webhook.updated": "Changed a webhook",
+  "webhook.deleted": "Deleted a webhook",
+  "webhook.secret_rotated": "Made a new webhook signing secret",
+  "webhook.disabled": "Webhook switched off after failing for a day",
+  "api_token.created": "Created an API token",
+  "api_token.revoked": "Revoked an API token",
 };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -312,6 +319,16 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action.startsWith("staff.pin_")) {
     const person = typeof d.person === "string" ? d.person : "";
     return event.action === "staff.pin_locked" && person ? `${person} can't dial out for an hour` : person;
+  }
+  // Webhooks and API tokens (#40): which one. Never a secret or a token: the backend doesn't record them.
+  if (event.action.startsWith("webhook.") && typeof d.webhook === "string") {
+    if (typeof d.reason === "string") return `${d.webhook} · ${d.reason}`;
+    const changed = d.changes && typeof d.changes === "object" ? Object.keys(d.changes as object) : [];
+    const words: Record<string, string> = { site: "address", description: "name", events: "events", transcript: "transcript", on: "on or off" };
+    return changed.length ? `${d.webhook} · changed ${changed.map((k) => words[k] ?? humanize(k)).join(", ")}` : d.webhook;
+  }
+  if (event.action.startsWith("api_token.") && typeof d.name === "string") {
+    return typeof d.prefix === "string" ? `${d.name} (${d.prefix}…)` : d.name;
   }
   if (event.action.startsWith("contact.") && typeof d.name === "string") {
     return typeof d.number === "string" ? `${d.name} · ${formatUaeNational(d.number)}` : d.name;

@@ -144,7 +144,7 @@ describe("the list of settings", () => {
     for (const path of [
       "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
       "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
-      "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
+      "/settings/webhooks", "/settings/api-tokens", "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
     }
@@ -190,6 +190,8 @@ describe("the words people use", () => {
     ["PIN", "admin", "Dial-out PIN"],
     ["contacts", "admin", "Dial-out contacts"],
     ["outside line prefix", "admin", "Outside line prefix"],
+    ["zapier", "admin", "Webhooks"],
+    ["api token", "admin", "API tokens"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);
   });

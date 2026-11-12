@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Webhooks and an API for other systems** (#40), in a new **Settings → Integrations** group, for Owners and Admins (a new permission, *Manage webhooks and API tokens*, for custom roles). [docs/api.md](docs/api.md) is the reference, with curl examples and how to check a signature in Python and Node.
+  - **Webhooks:** an address, the events to send (`call.started`, `call.ended`, `message.taken`, `call.transferred`, `appointment.booked`) and a signing secret, shown once and replaceable. Each request carries the call's id, times, caller number, outcome, summary and action items; the transcript only with **Include transcript** on, which only someone who reads transcripts can switch on. Requests are signed (`Keevah-Signature: t=…,v1=…`, HMAC-SHA256 of the time and the body).
+  - Events are queued with the change they describe and sent by a background job: 10-second timeout, retried with growing gaps for about a day, then marked failed. Each webhook has a delivery log (result, tries, status code, time taken, a short reason) with **Resend** and **Send test**. A webhook failing for more than a day is switched off and its owners are emailed.
+  - Webhooks only go to `https://` addresses in production, never to private, loopback or link-local ones: the address is checked each time it's sent to, and redirects aren't followed. `WEBHOOKS_ALLOW_PRIVATE_TARGETS=true` lifts that on a development machine.
+  - **API tokens:** a name, what it can do (`calls:read`, `messages:read`, `messages:write`), and an expiry of 30, 90 or 365 days or never. Shown once and stored only as a hash; revoke at any time; the list shows when each was last used. Nobody can give a token more than they can do.
+  - **`/api/v1`:** list calls (dates, outcome, caller number, pages) and get one, list messages (waiting, returned or all), mark a message returned. `Authorization: Bearer kv_…` only, never cookies; 120 requests a minute per token; a token only ever sees its own organisation.
+  - The audit log records webhooks added, changed, switched off and deleted, new secrets, and tokens made and revoked, never a secret or token. Tokens and secrets are taken out of the logs. Clear history also erases what webhooks sent about the calls.
+
 ## [1.15.0] - 2026-11-12
 
 Back up before every update, roll back from the dashboard, and keep secrets out of the logs.

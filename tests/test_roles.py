@@ -98,7 +98,7 @@ def test_receptionist_mirrors_staff_for_older_readers(db, tenant, receptionist):
 def test_the_permissions_list_is_grouped_and_explained(staff_client):
     groups = staff_client.get("/api/permissions").json()
     assert [g["label"] for g in groups] == ["Dashboard", "Live calls", "Call logs", "Messages", "Knowledge",
-                                            "Reception", "People", "Reports"]
+                                            "Reception", "People", "Reports", "Integrations"]
     listed = [p["key"] for g in groups for p in g["permissions"]]
     assert sorted(listed) == sorted(c.value for c in Cap) and len(listed) == len(CAP_INFO)
     assert all(p["explanation"] for g in groups for p in g["permissions"])
