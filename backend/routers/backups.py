@@ -21,7 +21,14 @@ from backend.schemas.common import STRICT_INPUT
 from backend.services import account_service, audit_service
 from backend.services.backup import BackupError, archive, options, restore
 from backend.services.backup import runner as backups
-from backend.services.backup.targets import archive_org, archive_time, describe, is_archive_name
+from backend.services.backup.targets import (
+    FolderTarget,
+    LocationUnreachable,
+    archive_org,
+    archive_time,
+    describe,
+    is_archive_name,
+)
 from backend.services.errors import field_error
 
 router = APIRouter(prefix="/api/system/backups", tags=["backups"])
@@ -38,19 +45,26 @@ def _test(location: dict) -> dict:
         target = options.target_for(location)
         free = target.probe()
     except BackupError as exc:
-        return {"ok": False, "detail": str(exc), "free_bytes": None, "needed_bytes": None}
+        return {"ok": False, "detail": str(exc), "free_bytes": None, "needed_bytes": None,
+                "code": getattr(exc, "code", None), "can_create": getattr(exc, "can_create", False), "warning": None}
     try:
         needed = backups._data_size(archive.Sources.from_settings()) + backups.SPACE_MARGIN
     except BackupError:
         needed = None
     where = describe(target)
     if free is not None and needed is not None and free < needed:
-        return {"ok": False, "free_bytes": free, "needed_bytes": needed,
+        return {"ok": False, "free_bytes": free, "needed_bytes": needed, "code": "no_room", "can_create": False,
+                "warning": None,
                 "detail": f"Keevah can write to {where}, but it has {backups._size(free)} free and a backup needs "
                           f"about {backups._size(needed)}."}
     room = f", {backups._size(free)} free" if free is not None else ""
-    return {"ok": True, "free_bytes": free, "needed_bytes": needed,
-            "detail": f"Keevah can reach and write to {where}{room}."}
+    warning = None
+    if isinstance(target, FolderTarget) and target.open_to_others():
+        warning = {"code": "open_to_others",
+                   "detail": f"The folder is open to other users on the server. Close it to them: "
+                             f"chmod 700 {target.root}"}
+    return {"ok": True, "free_bytes": free, "needed_bytes": needed, "code": None, "can_create": False,
+            "warning": warning, "detail": f"Keevah can reach and write to {where}{room}."}
 
 
 # ------------------------------------------------------------------ status and "Back up now"
@@ -361,6 +375,33 @@ def test_location(
                          details={"location": options.public_location(location), "detail": result["detail"]})
     db.commit()
     return result
+
+
+class FolderCreate(BaseModel):
+    model_config = STRICT_INPUT
+
+    location: options.FolderLocationIn
+
+
+@router.post("/create-folder")
+@limiter.limit(EXTERNAL_CHECK_LIMIT)
+def create_folder(
+    request: Request, body: FolderCreate,
+    db: Session = Depends(get_db), user: User = Depends(SUPER),
+):
+    """Create folder, after a Test connection that offered it: makes the missing backup folder (only its last
+    part, mode 700, owned by the user Keevah runs as). Refused where a NAS should be mounted, where the folder it
+    would be in is missing or closed to Keevah, and for a path with .. in it. The dashboard then tests again."""
+    path = body.location.path
+    try:
+        created = FolderTarget(Path(path)).create()
+    except LocationUnreachable as exc:
+        raise HTTPException(409, str(exc)) from None
+    if created:
+        audit_service.record(db, "backup.folder_created", tenant_id=None, actor=user, actor_role="super_admin",
+                             request=request, details={"path": path})
+        db.commit()
+    return {"created": created, "path": path}
 
 
 @router.post("/copy", status_code=202)

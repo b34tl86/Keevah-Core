@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Settings → Voice and greeting: the ten voice cards are now one compact **Receptionist voice** list (#20). Voices are grouped by Female and Male, each shown as name, gender and style (for example "Kore — Female · Firm"), with the default marked "(Default)". Under the list is the picked voice's gender, style and description. **Preview** plays the voice picked in the list, before you save; callers keep hearing the saved voice until you press **Save**, and the page says so.
 
+### Fixed
+- Settings → Backups: a backup folder that doesn't exist can now be created from the dashboard (#24). When Test connection says the folder is missing and Keevah can write to the folder it would be in, the page offers **Create folder**. It asks first, creates only that folder (mode 700, owned by Keevah's service user), records it in the audit log and tests again.
+  - Keevah never creates a folder where a NAS should be: if the folder, or a folder it's in, is listed in `/etc/fstab` but isn't mounted, it says "This looks like a NAS mount point that isn't mounted. Mount the NAS, then test again." and offers no Create folder. Backups still never fall back to the local disk.
+  - Each problem has its own message and next step: the folder is missing, the folder it would be in is missing, Keevah can't create it there, Keevah isn't allowed into it (such as a home folder), a NAS isn't mounted, it's a file, or Keevah can't write to it.
+  - A folder open to other users passes the test with a warning and the command to close it (`chmod 700`).
+  - The README has a new section, "Choosing a backup folder", with the commands to create the folder by hand and to mount a NAS.
+
 ## [1.14.1] - 2026-11-10
 
 The receptionist gives contact details exactly as your website has them, and never makes them up.

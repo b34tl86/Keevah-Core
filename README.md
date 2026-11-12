@@ -679,11 +679,54 @@ Super admins set backups up in **Settings → Backups** (Platform). Until they'r
 
 1. On a machine that is **not** the Keevah server, make a key pair: `age-keygen -o keevah-backup.key`. It prints the public key (`age1…`). Keep the file, which holds the private key (the line starting `AGE-SECRET-KEY-1`), in a password manager and on paper. It is the only thing that opens a backup, and Keevah never stores it.
 2. In Settings → Backups, paste the public key, and choose where backups go:
-   - **Folder**: a folder on the server that already exists, owned by the service user (mode 700). Keevah doesn't create it, so a NAS that isn't mounted fails loudly instead of filling the local disk. Don't use a folder inside a home folder such as `/home/you/Backups`: Ubuntu keeps home folders private, so Keevah can't open it. Make one for it instead: `sudo mkdir -p /var/backups/keevah && sudo chown keevah:keevah /var/backups/keevah && sudo chmod 700 /var/backups/keevah`. For **NFS**, mount the share on the server and choose its folder here.
+   - **Folder**: a folder on the server, owned by the service user (mode 700), or a NAS mounted on the server. See [Choosing a backup folder](#choosing-a-backup-folder).
    - **Network share**: an SMB share (Windows, most NAS boxes, Samba), reached by Keevah itself: server, share, a folder in it, username and password. Nothing is mounted.
    - **Cloud storage**: any S3-compatible bucket (Amazon S3, Wasabi, MinIO, Backblaze B2…): endpoint (empty for Amazon), region, bucket, a folder in it, access key and secret key.
 3. **Test connection** reaches the location, writes and removes a small file, and checks there's room for a backup. Saving a new location runs it again, and nothing is saved if it fails. Saved passwords and keys are stored encrypted and never shown again: the page says "Saved", with Change.
 4. Choose when (daily, weekly on a day, or monthly on a date, at a time in a time zone; it applies at once, no restart), how many to keep (the last N, or those from the last N days; the one just made is always kept), and who is emailed (addresses you list, or every super admin; on every run or failures only). Settings changes and tests are in the audit log, never with a secret.
+
+#### Choosing a backup folder
+
+Keevah runs as the user `keevah` (on a server set up by `install.sh`), so the backup folder must belong to that user. Use a folder such as `/var/backups/keevah`. Don't use a folder inside a home folder such as `/home/you/Backups`: Ubuntu keeps home folders private, so Keevah can't open it.
+
+**Create the folder by hand:**
+
+```bash
+sudo mkdir -p /var/backups/keevah
+sudo chown keevah:keevah /var/backups/keevah
+sudo chmod 700 /var/backups/keevah
+```
+
+**Or from the dashboard.** When Test connection says the folder doesn't exist, and Keevah can write to the folder it would be in, the page offers **Create folder**. It asks first, creates only the last folder in the path (mode 700, owned by `keevah`), records it in the audit log (`backup.folder_created`) and tests again. `/var/backups` itself belongs to root, so for `/var/backups/keevah` use the commands above.
+
+**A NAS.** Mount it on the server first, then choose its folder. Add it to `/etc/fstab` so it's mounted after a restart. For NFS:
+
+```bash
+sudo apt install nfs-common
+sudo mkdir -p /mnt/nas
+echo 'nas.local:/volume1/backups /mnt/nas nfs defaults,_netdev 0 0' | sudo tee -a /etc/fstab
+sudo mount /mnt/nas
+sudo mkdir -p /mnt/nas/keevah && sudo chown keevah:keevah /mnt/nas/keevah && sudo chmod 700 /mnt/nas/keevah
+```
+
+For an SMB share, use **Network share** in Settings → Backups instead: Keevah reaches it itself, with nothing to mount.
+
+Keevah never creates a folder where a NAS should be. If the folder, or a folder it's in, is listed in `/etc/fstab` but isn't mounted, Test connection says "This looks like a NAS mount point that isn't mounted. Mount the NAS, then test again." and offers no Create folder (run `sudo mount -a`, then test again). Backups don't fall back to the local disk.
+
+What Test connection says, and what to do:
+
+| Says | Do |
+|---|---|
+| The folder doesn't exist | Press **Create folder**, or create it by hand (above). |
+| Neither the folder nor the folder it would be in exists | Check the path, or create both by hand. |
+| Keevah can't create it in the folder it would be in | Create it by hand (the command is in the message). |
+| Keevah isn't allowed into the folder | Choose a folder outside home folders, such as `/var/backups/keevah`. |
+| A NAS mount point that isn't mounted | Mount the NAS (`sudo mount -a`), then test again. |
+| It's a file, not a folder | Choose a folder. |
+| Keevah can't write to the folder | `sudo chown keevah:keevah <folder> && sudo chmod 700 <folder>` |
+| Passed, but the folder is open to other users | `sudo chmod 700 <folder>` (a warning only: backups still work). |
+
+On Windows and macOS (the packaged app) there's no `/etc/fstab`, so that check is skipped, and the folder only needs to be one Keevah can write to.
 
 **Changing the location** sends new backups to the new place and never deletes the old ones. After saving, the page offers to copy the existing backups there (in the background; the page shows the progress).
 
