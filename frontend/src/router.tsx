@@ -140,6 +140,10 @@ export const routes: RouteObject[] = [
                     path: "backups",
                     lazy: async () => ({ Component: (await import("@/features/platform/BackupsPage")).BackupsPage }),
                   },
+                  {
+                    path: "version",
+                    lazy: async () => ({ Component: (await import("@/features/system/VersionPage")).VersionPage }),
+                  },
                 ],
               },
             ],

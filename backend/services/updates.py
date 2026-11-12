@@ -18,6 +18,11 @@ A failed backup stops the update and changes nothing. A backup waiting to be dow
 stops. What was taken is kept as state "backup_for", so the result can show it once the update has run.
 A scheduled update emails the super admins an hour before it runs, saying whether a backup will be taken.
 
+Rolling back (#19, services/rollback.py) uses the same request file with "action": "rollback". An update's request
+also names the backup taken first (recorded in the updater's history, for a rollback to restore) and whether to roll
+the code back by itself when the new version fails its health check (state "auto_rollback", off by default). A
+finished rollback, or an update the updater put back, is audited and emailed to the super admins.
+
 A private repository needs a GitHub token (System health → Updates → GitHub access), kept encrypted as SystemSetting
 "github_token". Only the backend uses it: checking fetches the release's tag into the checkout, so the updater
 installs it from there and never needs the token. git gets the token from its environment through a credential
@@ -57,6 +62,7 @@ MIN_AHEAD = timedelta(minutes=1)
 MAX_AHEAD = timedelta(days=30)
 REMIND_BEFORE = timedelta(hours=1)  # the reminder email before a scheduled update
 BACKUP_MODES = ("location", "download", "none")
+AUTO_ROLLBACK_KEY = "auto_rollback"  # in the state: roll the code back by itself when an update fails its checks
 NOT_SET_UP = "Backups aren't set up. Choose where they go in Settings → Backups, or choose another option."
 UNREACHABLE = "Couldn't reach GitHub. Check the server's internet connection, then try again."
 NO_ACCESS = ("GitHub didn't let this server in: the repository is private. Add a GitHub token under GitHub access "
@@ -244,15 +250,16 @@ def pending_request() -> dict | None:
     return _read_json(folder / "request" / REQUEST_NAME) if folder else None
 
 
-def write_request(tag: str, user_id: int | None, now: datetime) -> None:
-    """Whole or not at all: written beside it, then renamed into place, so the updater never reads half a file."""
+def write_request(tag: str, user_id: int | None, now: datetime, extra: dict | None = None) -> None:
+    """Whole or not at all: written beside it, then renamed into place, so the updater never reads half a file.
+    `extra`: the action ("update" or "rollback"), the backup taken first, automatic rollback, the restore's id."""
     folder = update_dir()
     if folder is None:
         raise UpdateError("Updates aren't set up on this installation.")
     requests = folder / "request"
     if requests.is_symlink() or not requests.is_dir():
         raise UpdateError("The updater's request folder is missing. Run the installer again.")
-    body = json.dumps({"tag": tag, "requested_by": user_id, "at": now.isoformat()})
+    body = json.dumps({"tag": tag, "requested_by": user_id, "at": now.isoformat(), **(extra or {})})
     handle, temp = tempfile.mkstemp(dir=requests, prefix=".update-", suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -390,6 +397,13 @@ def _take_backup(session_factory: Callable[[], Session], tag: str, user_id: int 
     return taken, None
 
 
+def _update_extra(state: dict, taken: dict | None) -> dict:
+    """What the updater records and does beside the tag: the backup in the location (the one a rollback can
+    restore), and whether to roll the code back by itself when the new version fails its health check."""
+    return {"action": "update", "backup": taken["name"] if taken and taken.get("where") else None,
+            "auto_rollback": bool(state.get(AUTO_ROLLBACK_KEY))}
+
+
 def prepare(session_factory: Callable[[], Session], tag: str, user_id: int | None, now: datetime) -> None:
     """Back up as chosen, then hand the request to the updater. A failed backup changes nothing; a backup waiting
     to be downloaded pauses the update until it's downloaded (`continue_update`)."""
@@ -398,8 +412,10 @@ def prepare(session_factory: Callable[[], Session], tag: str, user_id: int | Non
     taken, error = _take_backup(session_factory, tag, user_id, now, choice)
     waiting = bool(taken and taken.get("download"))
     if error is None and not waiting:
+        with session_factory() as db:
+            extra = _update_extra(read_state(db), taken)
         try:
-            write_request(tag, user_id, now)
+            write_request(tag, user_id, now, extra)
         except UpdateError as exc:
             error = str(exc)
     with session_factory() as db:
@@ -428,7 +444,7 @@ def continue_update(db: Session, user: User, now: datetime) -> None:
     waiting = ((state.get("backup_for") or {}).get("download") or {}).get("name")
     if waiting and backups.waiting_download(waiting) is not None:
         raise UpdateError("Download the backup first. The update carries on once you have it.")
-    write_request(preparing["tag"], user.id, now)
+    write_request(preparing["tag"], user.id, now, _update_extra(state, state.get("backup_for")))
     state["preparing"] = {**preparing, "step": "waiting", "requested_at": now.isoformat()}
     _save_state(db, state, user)
     db.commit()
@@ -545,13 +561,27 @@ def tick(session_factory: Callable[[], Session], now: datetime) -> None:
                 _remind(db, scheduled)
 
         run = read_run()
+        notice = None
         if run and run.get("outcome") in _OUTCOME_ACTIONS and run.get("id") != state.get("recorded_run"):
             state["recorded_run"] = run.get("id")
             changed = True
             actor = db.get(User, run["requested_by"]) if isinstance(run.get("requested_by"), int) else None
-            audit_service.record(db, _OUTCOME_ACTIONS[run["outcome"]], actor=actor, tenant_id=None,
-                                 outcome="success" if run["outcome"] == "succeeded" else "failure",
-                                 details={"from": run.get("from"), "to": run.get("to"), "detail": run.get("detail")})
+            ok = run["outcome"] == "succeeded"
+            details = {"from": run.get("from"), "to": run.get("to"), "detail": run.get("detail")}
+            if run.get("action") == "rollback":
+                audit_service.record(db, "system.rollback_succeeded" if ok else "system.rollback_failed",
+                                     actor=actor, tenant_id=None, outcome="success" if ok else "failure",
+                                     details=details)
+                notice = (f"Keevah is back on {run.get('to')}" if ok else
+                          f"Keevah couldn't roll back to {run.get('to')}",
+                          [run.get("detail") or "", "See Settings → Version, and the log in System health."],
+                          "info" if ok else "critical")
+            else:
+                audit_service.record(db, _OUTCOME_ACTIONS[run["outcome"]], actor=actor, tenant_id=None,
+                                     outcome="success" if ok else "failure", details=details)
+                if run["outcome"] == "rolled_back":
+                    notice = (f"The update to Keevah {run.get('to')} failed, so {run.get('from')} was put back",
+                              [run.get("detail") or "", "See the log on System health → Updates."], "warning")
 
         preparing = state.get("preparing")
         if preparing and not preparing.get("error"):
@@ -576,11 +606,62 @@ def tick(session_factory: Callable[[], Session], now: datetime) -> None:
         if changed:
             _save_state(db, state)
             db.commit()
+        if notice:
+            _tell(db, *notice)
         if due:
             actor = db.get(User, due["by"]) if due.get("by") is not None else None
             start(db, actor, due["tag"], now=now, trigger="scheduled", backup=due.get("backup"))
     if due:
         prepare(session_factory, due["tag"], due.get("by"), now)
+
+
+# ------------------------------------------------------------------ rolling back (#19; see services/rollback.py)
+
+
+def _tell(db: Session, subject: str, lines: list[str], severity: str = "info") -> None:
+    """Email every super admin, the way outage alerts go (the alert engine's delivery). Never raises."""
+    from backend.services.notifications import Notice, notify_operators
+    from backend.services.public_links import public_url
+
+    try:
+        notify_operators(db, Notice(subject=subject, lines=[line for line in lines if line], severity=severity,
+                                    link=public_url("/settings/version")))
+    except Exception:
+        log.exception("Updates: couldn't email the super admins: %s", subject)
+
+
+def tell_later(session_factory: Callable[[], Session], subject: str, lines: list[str], severity: str = "info") -> None:
+    """`_tell` as a background task, after the request is answered."""
+    with session_factory() as db:
+        _tell(db, subject, lines, severity)
+
+
+def request_rollback(db: Session, user: User, version: str, *, data: str, backup: str | None,
+                     restore_id: str | None, now: datetime) -> None:
+    """Ask the updater for the earlier version (it checks again that it was installed here), and audit it. The
+    caller has checked the version is on offer, the data choice, and the backup (when restoring)."""
+    tag = f"v{version}"
+    write_request(tag, user.id, now, {"action": "rollback", "restore": restore_id})
+    state = read_state(db)
+    state["preparing"] = {"tag": tag, "action": "rollback", "data": data, "at": now.isoformat(), "by": user.id,
+                          "backup": None, "step": "waiting", "error": None, "requested_at": now.isoformat()}
+    state["scheduled"] = None
+    _save_state(db, state, user)
+    audit_service.record(db, "system.rollback_requested", actor=user, actor_role="super_admin", tenant_id=None,
+                         details={"from": installed_version(), "to": version, "data": data,
+                                  "backup": backup if data == "restore" else None})
+    db.commit()
+
+
+def set_auto_rollback(db: Session, user: User, enabled: bool) -> None:
+    state = read_state(db)
+    if bool(state.get(AUTO_ROLLBACK_KEY)) == enabled:
+        return
+    state[AUTO_ROLLBACK_KEY] = enabled
+    _save_state(db, state, user)
+    audit_service.record(db, "system.auto_rollback_changed", actor=user, actor_role="super_admin", tenant_id=None,
+                         details={"enabled": enabled})
+    db.commit()
 
 
 def jobs(session_factory: Callable[[], Session]) -> list[Job]:

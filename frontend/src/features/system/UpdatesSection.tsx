@@ -24,7 +24,7 @@ import { updatesApi, updatesKey, updatesQuery, type UpdatesView } from "./api";
 import { DownloadLink } from "./BackUpNow";
 import { ReleaseNotesDialog, WhatsNew } from "./ReleaseNotes";
 import { UpdateDialog, type UpdateMode } from "./UpdateDialog";
-import { formatLocal, underWay } from "./updates";
+import { formatLocal, isRollback, underWay } from "./updates";
 
 const FOLLOW_EVERY_MS = 3_000;
 
@@ -81,7 +81,7 @@ export function UpdatesSection() {
       ) : (
         <div className="space-y-5">
           {busy ? (
-            <Progress view={view} restarting={updates.isError} />
+            <UpdateProgress view={view} restarting={updates.isError} />
           ) : (
             <>
               <LastOutcome view={view} />
@@ -337,7 +337,16 @@ const STEPS = [
   { key: "download", label: "Downloading the backup" },
   { key: "fetching", label: "Getting the release" },
   { key: "installing", label: "Installing and restarting" },
+  { key: "health", label: "Checking Keevah is healthy" },
 ] as const;
+
+const ROLLBACK_STEPS = [
+  { key: "checking", label: "Checking the version was installed here before" },
+  { key: "installing", label: "Installing it and restarting" },
+  { key: "restoring", label: "Restoring the backup taken before the update" },
+  { key: "health", label: "Checking Keevah is healthy" },
+] as const;
+
 
 /** Whether this update backs up first, and whether it waits for a download. */
 function backupSteps(view: UpdatesView, version: string | null | undefined) {
@@ -350,24 +359,34 @@ function backupSteps(view: UpdatesView, version: string | null | undefined) {
   };
 }
 
-function Progress({ view, restarting }: { view: UpdatesView; restarting: boolean }) {
+/** An update or a rollback under way: its steps, where it is, and the log. Also on Settings → Version. */
+export function UpdateProgress({ view, restarting }: { view: UpdatesView; restarting: boolean }) {
   const { preparing, run } = view;
-  const version = run?.to ?? preparing?.version;
+  const live = run && !run.outcome ? run : null;
+  const version = live?.to ?? preparing?.version ?? run?.to;
+  const back = isRollback(view);
   const current =
-    run?.step === "rolling_back"
+    live?.step === "rolling_back"
       ? "rolling_back"
-      : (run?.step ?? (preparing?.step === "backing_up" || preparing?.step === "download" ? preparing.step : "fetching"));
-  const order = STEPS.map((step) => step.key as string);
+      : (live?.step ?? (preparing?.step === "backing_up" || preparing?.step === "download" ? preparing.step : back ? "checking" : "fetching"));
+  const all: ReadonlyArray<{ key: string; label: string }> = back ? ROLLBACK_STEPS : STEPS;
+  const order = all.map((step) => step.key);
   const { backsUp, download } = backupSteps(view, version);
-  const steps = STEPS.filter((step) => (step.key !== "backing_up" || backsUp) && (step.key !== "download" || download));
-  const waiting = preparing?.step === "download" && !run;
+  const steps = back
+    ? all.filter((step) => step.key !== "restoring" || current === "restoring")
+    : all.filter((step) => (step.key !== "backing_up" || backsUp) && (step.key !== "download" || download));
+  const waiting = preparing?.step === "download" && !live;
   const status = restarting
     ? "Keevah is restarting. This page carries on once it's back."
     : current === "rolling_back"
-      ? "The install failed. Putting the previous version back."
+      ? back
+        ? `Keevah ${version} didn't come up healthy. Putting the version you had back.`
+        : "The new version didn't install or start properly. Putting the previous version back."
       : current === "backing_up"
         ? `Backing up first, before updating to Keevah ${version}. Nothing changes until the backup is done.`
-        : `Updating to Keevah ${version}. The dashboard is unavailable for a minute or two while Keevah restarts.`;
+        : back
+          ? `Rolling back to Keevah ${version}. The dashboard is unavailable for a few minutes while Keevah restarts; calls go to the fallback extension meanwhile.`
+          : `Updating to Keevah ${version}. The dashboard is unavailable for a minute or two while Keevah restarts.`;
   return (
     <div className="space-y-4">
       {waiting ? (
@@ -378,7 +397,7 @@ function Progress({ view, restarting }: { view: UpdatesView; restarting: boolean
           {status}
         </p>
       )}
-      <ol className="space-y-1.5 text-sm" aria-label="Update steps">
+      <ol className="space-y-1.5 text-sm" aria-label={back ? "Rollback steps" : "Update steps"}>
         {steps.map((step) => {
           const index = order.indexOf(step.key);
           const at = current === "rolling_back" ? order.length : order.indexOf(current);
@@ -462,7 +481,9 @@ function LastOutcome({ view }: { view: UpdatesView }) {
   if (preparing?.error) {
     return (
       <Alert variant="destructive">
-        <AlertTitle>The update to Keevah {preparing.version} didn&apos;t start</AlertTitle>
+        <AlertTitle>
+          {preparing.action === "rollback" ? "The rollback to" : "The update to"} Keevah {preparing.version} didn&apos;t start
+        </AlertTitle>
         <AlertDescription>
           <p>{preparing.error}</p>
           <Button variant="outline" size="sm" className="mt-2" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>
@@ -473,12 +494,13 @@ function LastOutcome({ view }: { view: UpdatesView }) {
     );
   }
   if (!run?.outcome || !run.finished_at) return null;
+  const back = run.action === "rollback";
   if (run.outcome === "succeeded") {
     const fresh = run.to === view.installed;
     return (
       <div className="space-y-1">
         <p className="text-sm text-muted-foreground">
-          Updated from Keevah {run.from} to {run.to} on {formatLocal(run.finished_at)}.
+          {back ? "Rolled back" : "Updated"} from Keevah {run.from} to {run.to} on {formatLocal(run.finished_at)}.
           {fresh && (
             <>
               {" "}
@@ -489,16 +511,28 @@ function LastOutcome({ view }: { view: UpdatesView }) {
             </>
           )}
         </p>
-        <BackupUsed view={view} version={run.to} />
+        {!back && <BackupUsed view={view} version={run.to} />}
+        {!back && fresh && (
+          <p className="text-sm text-muted-foreground">
+            Problems with Keevah {run.to}?{" "}
+            <Link to="/settings/version" className="font-medium text-foreground underline underline-offset-4">
+              Roll back to {run.from}
+            </Link>
+          </p>
+        )}
       </div>
     );
   }
   return (
     <Alert variant="destructive">
       <AlertTitle>
-        {run.outcome === "rolled_back"
-          ? `The update to Keevah ${run.to} failed, so Keevah ${run.from} was put back`
-          : `The update to Keevah ${run.to} failed`}
+        {back
+          ? run.outcome === "rolled_back"
+            ? `Rolling back to Keevah ${run.to} failed, so Keevah ${run.from} was put back`
+            : `Rolling back to Keevah ${run.to} failed`
+          : run.outcome === "rolled_back"
+            ? `The update to Keevah ${run.to} failed, so Keevah ${run.from} was put back`
+            : `The update to Keevah ${run.to} failed`}
       </AlertTitle>
       <AlertDescription>
         <p>{run.detail}</p>
