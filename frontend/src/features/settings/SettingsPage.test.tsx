@@ -1663,60 +1663,67 @@ describe("SettingsPage: persona prompt", () => {
 });
 
 describe("SettingsPage: voice selection", () => {
-  it("shows all 5 voice options with the current voice selected", async () => {
-    mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
+  const voiceSelect = () => screen.findByRole("combobox", { name: "Receptionist voice" });
+
+  it("shows the current voice, its gender, style and description without opening the picker", async () => {
+    mockTenantApi({ tenant: makeTenant({ ai_voice: "Kore" }) });
     renderSettings();
 
-    const aoedeRadio = await screen.findByRole("radio", { name: /Aoede/i });
-    expect(aoedeRadio).toBeInTheDocument();
-    expect(aoedeRadio).toHaveAttribute("aria-checked", "true");
-
-    const charonRadio = screen.getByRole("radio", { name: /Charon/i });
-    expect(charonRadio).toBeInTheDocument();
-    expect(charonRadio).toHaveAttribute("aria-checked", "false");
+    const select = await voiceSelect();
+    expect(select).toHaveValue("Kore");
+    expect(select).toHaveAccessibleDescription(
+      "Kore · Female · Firm — Clear and assured; sounds composed and in control.",
+    );
+    expect(screen.queryByRole("radio", { name: /Kore/ })).not.toBeInTheDocument();
   });
 
-  it("offers ten voices and saves one of the newer ones", async () => {
+  it("offers ten voices grouped by gender, each with gender and style, and marks the default", async () => {
+    mockTenantApi({ tenant: makeTenant({ ai_voice: "Kore" }) });
+    renderSettings();
+
+    const select = await voiceSelect();
+    const options = within(select).getAllByRole("option");
+    expect(options).toHaveLength(10);
+    expect(within(select).getByRole("option", { name: "Kore — Female · Firm" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "Aoede — Female · Breezy (Default)" })).toBeInTheDocument();
+    expect(options.filter((o) => o.textContent?.includes("(Default)"))).toHaveLength(1);
+    expect(within(select).getAllByRole("group").map((g) => g.getAttribute("label"))).toEqual(["Female", "Male"]);
+  });
+
+  it("doesn't save a newly picked voice until Save is pressed", async () => {
     const { puts } = mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
     const { user } = renderSettings();
 
-    await screen.findByRole("radio", { name: /Aoede/i });
-    expect(screen.getAllByRole("radio", { name: /Aoede|Kore|Leda|Sulafat|Despina|Charon|Fenrir|Puck|Achird|Algieba/ }))
-      .toHaveLength(10);
-    await user.click(screen.getByRole("radio", { name: /Sulafat/i }));
-    await user.click(saveButton());
-
-    await screen.findByText(SAVED);
-    expect(puts[0]?.ai_voice).toBe("Sulafat");
-  });
-
-  it("selects a new voice and includes it in the saved payload", async () => {
-    const { puts } = mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
-    const { user } = renderSettings();
-
-    const charonRadio = await screen.findByRole("radio", { name: /Charon/i });
-    await user.click(charonRadio);
-    expect(charonRadio).toHaveAttribute("aria-checked", "true");
+    const select = await voiceSelect();
+    await user.selectOptions(select, "Charon");
+    expect(select).toHaveAccessibleDescription(/^Charon · Male · Informative — .* Callers hear Aoede until you save\.$/);
+    expect(puts).toHaveLength(0);
 
     await user.click(saveButton());
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
     expect(puts).toHaveLength(1);
     expect(puts[0]?.ai_voice).toBe("Charon");
+    expect(select).not.toHaveAccessibleDescription(/until you save/);
   });
 
-  it("toggles voice sample preview on button click", async () => {
-    mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
+  it("previews the voice picked in the select, before saving, and stops it", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    const { puts } = mockTenantApi({ tenant: makeTenant({ ai_voice: "Aoede" }) });
     const { user } = renderSettings();
 
-    const previewBtn = await screen.findByRole("button", { name: "Listen to Aoede" });
-    expect(previewBtn).toBeInTheDocument();
+    const select = await voiceSelect();
+    await user.selectOptions(select, "Sulafat");
+    await user.click(screen.getByRole("button", { name: "Preview Sulafat" }));
 
-    await user.click(previewBtn);
-    expect(await screen.findByRole("button", { name: "Stop preview for Aoede" })).toBeInTheDocument();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect((play.mock.contexts[0] as HTMLAudioElement).src).toMatch(/\/api\/voices\/Sulafat\/preview/);
+    expect(screen.getByText("Playing the Sulafat sample.")).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
 
-    const stopBtn = screen.getByRole("button", { name: "Stop preview for Aoede" });
-    await user.click(stopBtn);
-    expect(await screen.findByRole("button", { name: "Listen to Aoede" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stop Sulafat sample" }));
+    expect(await screen.findByRole("button", { name: "Preview Sulafat" })).toBeInTheDocument();
+    expect(screen.queryByText("Playing the Sulafat sample.")).not.toBeInTheDocument();
+    play.mockRestore();
   });
 });
 
