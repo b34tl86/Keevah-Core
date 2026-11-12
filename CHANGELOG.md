@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- System health → Updates: **Back up first**, in both Update now and Schedule, ticked by default (#31).
+  - With backups set up, a full backup goes to the backup location before updating. The dialog names the location (never its credentials) with its free space. The backup is kept out of automatic clean-up and labelled "Before update to X". Update now can also download a copy; the update waits until it's downloaded.
+  - Without backups set up, the dialog offers: **Download a backup to this computer, then update** (a one-off encrypted backup, to the saved age key or a public key pasted in the dialog), **Set up backups** (opens Settings → Backups, with a link back), or **Update without a backup**.
+  - Updating without a backup needs "I understand I can't roll back without a backup" ticked, and is recorded in the audit log ("Chose to update without a backup first").
+  - The dialog shows when the last backup was taken ("Last backup: 3 days ago").
+  - A scheduled update booked without backups says so. It takes a backup after all if they're set up by then. Every super admin gets a reminder email an hour before it runs, saying whether a backup will be taken.
+  - The progress shows **Backing up first**. After the update, the page shows the backup's label and where it is. A failed backup still stops the update, with the reason.
+
 ## [1.14.2] - 2026-11-12
 
 Callers hear your waiting audio on every transfer, backup folders can be created from the dashboard, and the voice picker is one short list.

@@ -1,5 +1,5 @@
 // Helpers for System health → Updates, shared by its section and the dashboard's notice.
-import { parseUtc } from "@/lib/format";
+import { parseUtc, pluralize } from "@/lib/format";
 import type { UpdatesView } from "./api";
 
 
@@ -30,6 +30,18 @@ export function localInputToUtc(value: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/** "just now", "5 minutes ago", "3 hours ago", "3 days ago": how long since the last backup. */
+export function agoText(utc: string | null | undefined, now = Date.now()): string | null {
+  const at = parseUtc(utc);
+  if (!at) return null;
+  const minutes = Math.max(0, Math.floor((now - at.getTime()) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${pluralize(minutes, "minute")} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${pluralize(hours, "hour")} ago`;
+  return `${pluralize(Math.floor(hours / 24), "day")} ago`;
 }
 
 /** Tomorrow at 02:00 in this browser's time, as a `datetime-local` value: a quiet hour to start from. */

@@ -73,6 +73,7 @@ read-only where useful).
 | Audit | Audit log of sign-ins and administration | Per organisation / platform | Added |
 | System | Version, environment, models, health checks (including AI problems and failed emails in the last 24 h) | Platform (super admin) | Added (System health) |
 | System | Updates: the newest release and what's in it; update now or at a chosen time, with a backup first and the old version put back if it fails | Platform (super admin, System health → Updates, on installer-set-up servers) | Added |
+| System | Back up first before an update: ticked by default; to the backup location (kept, labelled "Before update to X", optional copy to download), or without backups set up a one-off backup to download, set up backups, or no backup (confirmed and audited); last backup shown; a reminder email an hour before a scheduled update | Platform (super admin, update dialog) | Added |
 | System | GitHub access: a GitHub token for checking and downloading releases from a private repository, tried with GitHub before it's saved, kept encrypted | Platform (super admin, System health → Updates → GitHub access) | Added |
 | Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
 | Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
