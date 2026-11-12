@@ -284,6 +284,8 @@ describe("SettingsPage: which organisation", () => {
       "/settings/members",
       "/settings/roles",
       "/settings/phone-system",
+      "/settings/webhooks",
+      "/settings/api-tokens",
       "/account",
     ]);
     expect(within(nav).getByRole("link", { name: "Voice and greeting" })).toHaveAttribute("aria-current", "page");

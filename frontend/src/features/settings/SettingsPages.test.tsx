@@ -46,7 +46,9 @@ describe("Settings: a page per job", () => {
     // Each group is a labelled group of links, so screen readers name it.
     const groups = within(nav).getAllByRole("group").map((g) => g.getAttribute("aria-labelledby"));
     const names = groups.map((id) => document.getElementById(id!)!.textContent);
-    expect(names).toEqual(["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Platform", "You"]);
+    expect(names).toEqual([
+      "Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Integrations", "Platform", "You",
+    ]);
     const receptionist = within(nav).getByRole("group", { name: "Receptionist" });
     expect(within(receptionist).getByRole("link", { name: "Opening hours" })).toHaveAttribute("aria-current", "page");
     // Only the current page's group carries the marker.

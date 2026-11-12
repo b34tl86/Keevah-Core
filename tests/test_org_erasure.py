@@ -18,6 +18,7 @@ from sqlalchemy.pool import StaticPool
 from backend.config import settings
 from backend.database import Base, utcnow
 from backend.models import (
+    ApiToken,
     AuditEvent,
     CallLog,
     CallTally,
@@ -46,6 +47,8 @@ from backend.models import (
     UserSession,
     VerificationCode,
     WaitingAudioFile,
+    Webhook,
+    WebhookDelivery,
 )
 from backend.services import (
     activity,
@@ -159,6 +162,16 @@ def populate(db, tenant, tag: str) -> dict:
         KnowledgeChunk(source_id=source.id, tenant_id=tenant.id, ordinal=0, text="A call-out costs 80.",
                        locator="page 1", embedding=b"\x00" * 8, embedding_model=embedding_tag()),
     ])
+    # Webhooks, what they sent about the calls, and an API token (#40).
+    hook = Webhook(tenant_id=tenant.id, url="https://example.com/hook", events=["call.ended"], secret="whsec_x")
+    db.add(hook)
+    db.flush()
+    db.add_all([
+        WebhookDelivery(tenant_id=tenant.id, webhook_id=hook.id, event="call.ended", event_id=f"evt_{tag}",
+                        payload={"data": {"caller_name": "John Smith"}}, status="delivered"),
+        ApiToken(tenant_id=tenant.id, name="CRM", lookup=uuid.uuid4().hex[:12], token_hash="0" * 64,
+                 scopes=["calls:read"]),
+    ])
     db.commit()
     return {
         "staff": staff, "call_ids": [call.id, voicemail.id, test_log.id],
@@ -211,13 +224,15 @@ def test_clear_history_erases_calls_questions_usage_tests_and_dead_letters_only(
                                       "dead_letters": 1}}
     db.expire_all()
     counts = _counts(db, org.id)
-    for table in ("call_logs", "knowledge_questions", "call_tallies", "call_tally_breakdowns", "test_calls"):
+    for table in ("call_logs", "knowledge_questions", "call_tallies", "call_tally_breakdowns", "test_calls",
+                  "webhook_deliveries"):
         assert counts[table] == 0, table
     assert _transcripts(db, made["call_ids"]) == 0
     assert not made["dead_letter"].exists()
     # Kept: the organisation and its settings, its people, what it taught the receptionist, its incidents.
     assert _settings_of(db, org.id) == settings_before
-    for table in ("users", "knowledge_sources", "knowledge_pages", "knowledge_chunks", "incidents"):
+    for table in ("users", "knowledge_sources", "knowledge_pages", "knowledge_chunks", "incidents", "webhooks",
+                  "api_tokens"):
         assert counts[table] >= 1, table
     assert db.scalar(select(func.count()).select_from(UserSession).where(UserSession.user_id == made["staff"].id)) == 1
     assert has_knowledge(db, org.id)
