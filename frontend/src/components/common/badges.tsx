@@ -45,6 +45,11 @@ export function FlaggedBadge() {
   return <ToneBadge tone="warning">Asked for instructions</ToneBadge>;
 }
 
+/** The call looks like spam (issue #35); the reason is in the call's sheet. */
+export function SpamBadge() {
+  return <ToneBadge tone="warning">Likely spam</ToneBadge>;
+}
+
 /**
  * The caller was frustrated or stuck (issue #42). Red with an alert icon and the words themselves, so it never relies
  * on colour alone.

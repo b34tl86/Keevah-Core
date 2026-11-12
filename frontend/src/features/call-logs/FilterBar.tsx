@@ -166,6 +166,23 @@ export function FilterBar({
                 </FieldDescription>
               </div>
             </Field>
+            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+              <Checkbox
+                id="call-filter-spam"
+                className="mt-0.5"
+                checked={filters.spam === true}
+                aria-describedby="call-filter-spam-description"
+                onCheckedChange={(checked) => onChange({ spam: checked === true ? true : undefined })}
+              />
+              <div className="grid gap-1">
+                <FieldLabel htmlFor="call-filter-spam" className="cursor-pointer">
+                  Only calls that look like spam
+                </FieldLabel>
+                <FieldDescription id="call-filter-spam-description">
+                  The caller said nothing, or the same number kept making very short calls or rang many times.
+                </FieldDescription>
+              </div>
+            </Field>
           </div>
         </form>
       </CardContent>

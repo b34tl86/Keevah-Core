@@ -413,6 +413,7 @@ organisation.
 | Read transcripts | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
 | Export call logs to CSV | ✓ | ✓ | switch (on) | | switch (off) |
 | Take a live call to their own extension; send one to the fallback | ✓ | ✓ | ✓ | ✓ | |
+| Block and unblock callers; the allow list | ✓ | ✓ | ✓ | ✓ | |
 | Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | | |
 | Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ | ✓ | ✓ | | |
 | Read the reception settings | ✓ | ✓ | ✓ | | |
@@ -883,6 +884,31 @@ What callers hear while they wait for someone: during a warm transfer, while a c
 - **On the line:** music sits at about the hold tone's level, well below speech, loops without a seam and fades out over 200 ms when the call is answered or the receptionist comes back. If an upload is missing or can't be read, the caller hears the hold tone and System health → Waiting audio names the organisation.
 - **Test call:** rings an extension through the organisation's line and plays the saved waiting audio (the organisation's or a department's) for about 45 seconds, or until the first message has played, then hangs up. It counts towards the test call limits (one at a time, five an hour).
 - **Transfers Asterisk handles** (cold transfers, press 0, the fallback after a problem; #30): once the caller is handed to Asterisk, Asterisk plays the waiting audio. With `ASTERISK_CONFIG_DIR` set (the installer sets it), Keevah writes each organisation's waiting audio, and each department's own, as an Asterisk music on hold class: a phone-ready file in `ASTERISK_CONFIG_DIR/moh/<class>/wait.sln` with the waiting messages mixed in at the set interval, and the class in `ASTERISK_CONFIG_DIR/musiconhold.conf`. Classes are named `keevah-<organisation id>` and `keevah-<organisation id>-<department>-<code>`. They're written again at start-up, when the waiting audio or departments are saved, and once a typed message is recorded; a new class makes Asterisk reload its music on hold, without a restart. Before each transfer the telephony service sets `AI_MOH_CLASS` on the caller's channel, and `[ai-transfer]` dials with `m(${AI_MOH_CLASS})`. **Silence** with no messages rings instead. **Staff dialling out** to an outside number always hear ringing, like any outgoing call. If an upload can't be read, the hold tone is written instead; if the file can't be written at all, System health → Waiting audio names the organisation.
+
+### Spam and robocall blocking
+
+Settings → **Blocked numbers** keeps an organisation's blocklist and allow list (#35). Owners, Admins, Managers and
+Receptionists can use it (the **Block callers** permission).
+
+- **Block a number or a prefix** there, or press **Block this number** on a call in Call logs. Calls flagged as likely
+  spam also have a **Block** button in the list. Numbers are matched however the phone system writes them, so
+  `+44 7700 900123`, `0044 7700 900123` and `447700900123` are the same number, and `050 123 4567` matches
+  `+971 50 123 4567`. A prefix matches the start of the number (`+234` blocks every Nigerian number).
+- **Never blocked:** staff extensions on the staff list, contacts an admin added or staff dialled, and numbers on the
+  allow list. A contact saved **From a call** can still be blocked, and a blocked number is never saved as a contact.
+  A blocked call sends no webhooks.
+- **What blocked callers get** (Owners and Admins): **hang up** (the default), **a short message** in the
+  receptionist's voice (recorded once, like the AI notice; until it is recorded the caller is hung up on), or the
+  **fallback extension**. The telephony service asks the backend about each call before the AI starts, so a blocked
+  caller never reaches Gemini. If the backend can't answer within 2 seconds, the call goes ahead as normal.
+- **Likely spam:** a call is flagged when the caller said nothing on a call of 10 seconds or more, when one number has
+  made three calls under 15 seconds in a day, or when one number has called five times in an hour. Staff, contacts and
+  allowed numbers are never flagged. **Block likely spam automatically** (off by default) blocks a number for the last
+  two.
+- **Blocked calls** show as "Blocked" in Call logs and on Usage, and never count as calls, minutes, AI cost or on the
+  dashboard.
+- Super admins also have Settings → Platform → **Blocked numbers** for numbers blocked for every organisation.
+- The audit log records each block, unblock, auto-block and change to what blocked callers get.
 
 ### Usage and AI cost
 

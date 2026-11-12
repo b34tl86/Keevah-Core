@@ -327,6 +327,47 @@ The **Returning callers** card at the top of Settings → Contacts (admins and s
 - **Country code for local numbers** (971, the UAE, by default): numbers are matched in international form, so 050 123 4567, 0501234567 and +971 50 123 4567 are the same caller.
 - **Data retention:** with a retention period set, contacts from calls whose caller hasn't called within the period are deleted with the old calls (audited as `contacts.purged`). Dial-out and admin contacts stay.
 
+### Blocked numbers (issue #35)
+
+Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Receptionists, and super admins with
+`?tenant_id=`). Spam and robocalls are turned away before the AI answers.
+
+- **Add a number:** a number or a prefix ("Every number starting with it"), on the blocklist or, for a whole number,
+  the allow list, with an optional note. Typed with digits, spaces, `+`, `-`, brackets or dots: 3 to 15 digits for a
+  number, 2 to 12 for a prefix. Up to 2,000 entries. The page refuses a staff extension ("Staff are never blocked."),
+  a contact an admin added or staff dialled, a number on the allow list, and a number already listed.
+- **Matching:** numbers are compared as digits, whatever the phone system wraps them in. `00` and `+` are the same;
+  a local number with its leading 0 (`050 123 4567`) matches the same number with a country code of up to 3 digits
+  (`+971 50 123 4567`). A prefix matches the start of the number as it arrives.
+- **Never blocked:** staff on the staff list (by number; a caller ID name can be made up), contacts an admin added or
+  staff dialled (Added by an admin, Dial-out), and the allow list, which also beats a prefix and the platform's list.
+  A contact saved **From a call** (returning callers, #41) is not protected: a spam caller who once gave a name can
+  still be blocked, and a blocked number is never saved or counted as a contact.
+- **Webhooks** (#40): a blocked call sends no `call.started` or `call.ended`; it never reached the receptionist.
+- **Block this number** on a call's details (Call logs), and **Block** on rows flagged as likely spam. Both ask first.
+  A call that showed no number can't be blocked.
+- **The lists** show each entry, its note, when and how it was added (here, from a call, or auto-blocked) and by whom,
+  and how many calls it has blocked. Removing one asks first.
+- **What blocked callers get** (`settings.reception`, Owners and Admins; others see it read only): **Hang up**
+  (default), **Play a short message, then hang up** (up to 160 characters, `{organisation}` filled in; empty means
+  "Sorry, {organisation} can't take your call. Goodbye."; recorded in the receptionist's voice like the AI notice, and
+  until it is, callers are hung up on), or **Send to the fallback extension** (hang up when there isn't one).
+- **Block likely spam automatically** (off by default): a number flagged for very short repeat calls, or many calls in
+  an hour, goes on the blocklist as "Auto-blocked as likely spam".
+- **Likely spam** on a call (Call logs badge, a line in the details saying why, and a "Only calls that look like spam"
+  filter): the caller said nothing on a call of 10 seconds or more (not put through and no message left); or three
+  calls under 15 seconds from one number within 24 hours; or five calls from one number within an hour.
+- **Blocked calls** are logged with the outcome "Blocked" and how they ended (hung up, message, fallback). They are
+  counted apart in the hourly tally (`call_tallies.blocked`), shown as "Blocked calls" on Usage, and never counted as
+  calls, minutes, AI cost, or on the dashboard and group board. No summary email is sent for them.
+- **Platform list:** Settings → Platform → **Blocked numbers** (super admins) blocks numbers and prefixes for every
+  organisation. It has no allow list; each organisation's allow list, staff and contacts still get through.
+- **The audit log** records `call_block.added`, `call_block.removed`, `call_block.auto_added`,
+  `call_block.settings_changed`, `call_block.platform_added` and `call_block.platform_removed`, with the number.
+- **For developers:** `backend/services/call_blocking.py` has `is_blocked(db, tenant_id, number)` for other features
+  that should leave blocked numbers alone. The telephony service asks `POST /internal/calls/screen` at the AGI step;
+  no answer within 2 seconds lets the call through.
+
 ## 4. Permission matrix (enforced by the API)
 
 Each organisation route needs a capability (`org_scope(Cap…)` in `backend/dependencies.py`); platform routes need
@@ -344,6 +385,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
 | `calls.take_over`: send a live call to the fallback extension | ✓ | ✓ | ✓ | ✓ | |
+| `calls.block`: block and unblock callers (Blocked numbers, Block this number), the allow list | ✓ | ✓ | ✓ | ✓ | |
 | `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | | |
 | `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | | |
 | `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | | |

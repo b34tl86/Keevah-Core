@@ -5,7 +5,9 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, TestBadge } from "@/components/common/badges";
+import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
+import { SPAM_REASONS } from "@/lib/status";
 import { PhoneNumber } from "@/components/common/PhoneNumber";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -42,6 +44,9 @@ const END_REASONS: Record<string, string> = {
   max_duration: "The call reached the time limit",
   shutdown: "The phone service restarted",
   error: "A system error ended the call",
+  blocked_hang_up: "Blocked: hung up before the AI answered",
+  blocked_message: "Blocked: heard the blocked-caller message, then hung up",
+  blocked_fallback: "Blocked: sent to the fallback extension, not the AI",
 };
 
 const describeEndReason = (reason: string) => END_REASONS[reason] ?? humanize(reason);
@@ -197,6 +202,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       mono: Boolean(call.callback_number),
     },
     ...(call.end_reason ? [{ label: "How it ended", value: describeEndReason(call.end_reason) }] : []),
+    // Why it looks like spam (issue #35).
+    ...(call.spam_reason ? [{ label: "Likely spam", value: SPAM_REASONS[call.spam_reason] ?? humanize(call.spam_reason), wide: true }] : []),
     // What the phone system sent and who it matched on the staff list (issue #28); not on calls from before.
     ...(call.staff_match
       ? [
@@ -222,6 +229,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
           {call.flagged && <FlaggedBadge />}
+          {call.spam_reason && <SpamBadge />}
           {call.needs_attention && <NeedsAttentionBadge />}
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
@@ -229,6 +237,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <CopyLinkButton />
           <ResendSummaryButton callId={call.id} />
           <ShareCallButton callId={call.id} />
+          <BlockCallerButton call={call} />
           {call.disposition === "voicemail" && <ReturnedControl call={call} />}
         </div>
       </SheetHeader>

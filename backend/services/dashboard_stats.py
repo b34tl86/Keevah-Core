@@ -232,7 +232,7 @@ def _call_rows(db: Session, tenants: list[Tenant], windows: dict[int, _Window],
     for tenant in tenants:
         w, tz = windows[tenant.id], local_time.zone(tenant.time_zone)
         calls = db.scalars(select(CallLog).where(
-            CallLog.tenant_id == tenant.id, CallLog.is_test.is_(False),
+            CallLog.tenant_id == tenant.id, CallLog.is_test.is_(False), CallLog.disposition != "blocked",
             CallLog.started_at >= local_time.start_of_day(w.prev_first, tz),
             CallLog.started_at < local_time.start_of_day(w.last + timedelta(days=1), tz),
             department_clause(tenant, departments)))

@@ -150,6 +150,8 @@ describe("the list of settings", () => {
     for (const path of [
       "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/contacts",
       "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models",
+      "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
+      "/settings/blocked-numbers", "/settings/platform-blocked-numbers",
       "/settings/webhooks", "/settings/api-tokens", "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
     ]) {
       expect(pages).toContain(path);
@@ -194,6 +196,8 @@ describe("the words people use", () => {
     ["outside numbers", "admin", "Staff can dial outside numbers through Keevah"],
     ["dial out", "admin", "Dial-out PIN"],
     ["PIN", "admin", "Dial-out PIN"],
+    ["spam", "admin", "Blocked numbers"],
+    ["unblock", "admin", "Blocked numbers"],
     ["contacts", "admin", "Contacts"],
     ["welcome back", "admin", "Returning callers"],
     ["outside line prefix", "admin", "Outside line prefix"],

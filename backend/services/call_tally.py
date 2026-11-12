@@ -81,6 +81,13 @@ def record(db: Session, tenant: Tenant, log: CallLog) -> None:
     if log.is_test:
         return  # a test of the set-up is not usage
     local_date, hour = local_slot(log.started_at, local_time.zone(tenant.time_zone))
+    if log.disposition.value == "blocked":  # turned away before the AI answered (issue #35): counted apart, not usage
+        stmt = insert(CallTally).values(tenant_id=tenant.id, local_date=local_date, hour=hour, calls=0, completed=0,
+                                        transferred=0, voicemail=0, abandoned=0, seconds=0, after_hours=0,
+                                        rounded_minutes=0, blocked=1)
+        db.execute(stmt.on_conflict_do_update(index_elements=["tenant_id", "local_date", "hour"],
+                                              set_={"blocked": CallTally.blocked + 1}))
+        return
     outcome = log.disposition.value
     outcomes = {"completed": 0, "transferred": 0, "voicemail": 0, "abandoned": 0, outcome: 1}
     seconds = log.duration_seconds
