@@ -510,11 +510,11 @@ class FakeAsterisk:
             await asyncio.sleep(0.01)  # GotoIf, then Bridge()
             self.caller_reader.feed_eof()
 
-    async def redirect(self, channel, extension):
+    async def redirect(self, channel, extension, *, moh=None):
         self.redirects.append((channel, extension))
         return True
 
-    async def cold_transfer(self, channel, extension):
+    async def cold_transfer(self, channel, extension, *, moh=None):
         return True
 
     async def end_after_bridge(self, channel):

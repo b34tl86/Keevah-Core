@@ -182,6 +182,19 @@ async def test_a_right_pin_dials_the_number_and_records_it(caplog):
     assert "2580" not in caplog.text
 
 
+async def test_dialling_out_rings_whatever_the_waiting_audio(caplog):
+    """Issue #30: an outside number sounds like an outgoing call: ringing (AI_MOH_CLASS empty), never the waiting
+    audio's music."""
+    waiting = {"default": {"source": "music", "track": "calm-piano", "moh": "keevah-7"}, "departments": {}}
+    session, reader, bridge, transferer = build(waiting_audio=waiting)
+    task = asyncio.create_task(session.run())
+    ask_dial_out(bridge, number="050 123 4567", name="Ahmed at Emaar")
+    await until(lambda: any(n == "dial_out" for n, _ in bridge.tool_results))
+    key_in(reader, "2580#")
+    await asyncio.wait_for(task, 3)
+    assert transferer.moh == [("cold", "90501234567", "")]
+
+
 async def test_a_saved_contact_is_dialled_by_name():
     backend = DialBackend()
     session, reader, bridge, transferer = build(backend=backend)

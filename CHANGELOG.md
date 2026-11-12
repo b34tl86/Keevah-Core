@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Cold transfers, the caller pressing 0 and the fallback after a problem now play the waiting audio that's set, instead of the phone system's default music or plain ringing (#30).
+  - The department's own waiting audio plays when it has one, otherwise the organisation's, with the waiting messages at the set interval. Hold tone, built-in music and your own audio all play as chosen. Silence rings.
+  - Staff dialling out to an outside number hear ringing, like any outgoing call.
+  - Keevah writes each organisation's waiting audio as Asterisk music on hold (`ASTERISK_CONFIG_DIR/musiconhold.conf` and `moh/`), again whenever it changes. A change takes effect on the next call, without restarting Asterisk.
+  - If an upload can't be read, callers hear the hold tone. If the audio can't be written, System health → Waiting audio says so.
+- **Upgrading:** run the installer again (updating from System health does this). It adds the music on hold folder and its `#include`, and updates the `[ai-transfer]` it wrote. Set up by hand: copy the new `[ai-transfer]`, and the `Set(AI_MOH_CLASS=…)` and fallback `Dial(…)` lines of `[from-acme]`, from `asterisk/extensions.conf.example`, then run `asterisk -rx "dialplan reload"`. Until then transferred callers hear Asterisk's default music, as before.
+
 ## [1.14.1] - 2026-11-10
 
 The receptionist gives contact details exactly as your website has them, and never makes them up.

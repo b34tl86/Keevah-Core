@@ -36,6 +36,11 @@ NG_AUDIOSOCKET=127.0.0.1:9092
 ; No answer (service down or restarted, or it lost the call) = the caller goes to a person.
 ; Calls that ended in other ways never reach these lines: when the caller hangs up the dialplan
 ; stops by itself, and cold transfers, fallback and press-0 redirect the call to [ai-transfer].
+; AI_MOH_CLASS is what the caller hears while an extension rings after Keeva hands the call on: the
+; organisation's waiting audio, as an Asterisk music on hold class Keevah writes (keevah-<TENANT_ID>, in
+; keevah/musiconhold.conf). Empty: ringing (the waiting audio is Silence). The telephony service sets it
+; again for each transfer (a department's own waiting audio, or ringing when staff dial out). Set up by
+; hand without Keevah's musiconhold.conf: leave it as "default", Asterisk's own music on hold.
 ; A warm transfer's caller would come back here when the colleague hangs up first (Asterisk restarts
 ; a bridged channel in its dialplan): Bridge()'s x option hangs them up instead, and the telephony
 ; service also sets KEEVAH_END=hangup on their channel first, for dialplans written before x.
@@ -45,6 +50,7 @@ exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
  same => n,Set(TENANT_ID=1)
  same => n,Set(TENANT_TRUNK=acme-pbx)
  same => n,Set(FALLBACK_EXT=100)
+ same => n,Set(AI_MOH_CLASS=default)
  same => n,Answer()
  same => n,AGI(${NG_FASTAGI},${TENANT_ID},${TENANT_TRUNK})
  same => n,GotoIf($["${CALL_UUID}" = ""]?fallback)
@@ -52,7 +58,7 @@ exten => _X!,1,NoOp(Keevah AI receptionist: ${CALLERID(all)} -> ${EXTEN})
  same => n,AGI(${NG_FASTAGI_ENDED},${CALL_UUID})
  same => n,GotoIf($["${KEEVAH_END}" = "hangup"]?done)
  same => n(fallback),NoOp(AI receptionist unavailable\; ringing ${FALLBACK_EXT})
- same => n,Dial(PJSIP/${FALLBACK_EXT}@${TENANT_TRUNK},30)
+ same => n,Dial(PJSIP/${FALLBACK_EXT}@${TENANT_TRUNK},30,${IF($["${AI_MOH_CLASS}" = ""]?r:m(${AI_MOH_CLASS}))})
  same => n(done),Hangup()
 
 ; Copy [from-acme] for each additional tenant, e.g. [from-globex] with TENANT_ID=2.
@@ -89,8 +95,12 @@ exten => s,1,NoOp(Warm transfer: asking before putting ${AI_CALLER_CHANNEL} thro
 ;   the caller's channel, so there is no time limit, and a ring group, queue or menu on the PBX
 ;   decides what happens when nobody answers. An old dialplan ignores the variable and rings for
 ;   30 seconds, which is safe.
+; While it rings, the caller hears the music on hold class in AI_MOH_CLASS (the waiting audio set for
+; the department or the organisation, its waiting messages included), or ringing when it is empty
+; (Silence, or staff dialling out to an outside number).
 ; -------------------------------------------------------------------------------------------
 [ai-transfer]
 exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
- same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},m)
+ same => n,Set(KEEVAH_WAIT=${IF($["${AI_MOH_CLASS}" = ""]?r:m(${AI_MOH_CLASS}))})
+ same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},${KEEVAH_WAIT})
  same => n,Hangup()

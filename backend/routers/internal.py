@@ -39,6 +39,7 @@ from backend.services import (
     gemini_key,
     staff_pins,
     test_calls,
+    transfer_audio,
     waiting_audio,
 )
 from backend.services.phone_numbers import dial_string, uae_number
@@ -124,7 +125,8 @@ def telephony_config(tenant_id: int, request: Request, db: Session = Depends(get
         summary_fallback_model=models.summary_fallback_model, gemini_api_key=gemini_key.current(db) or None,
         has_knowledge=has_knowledge(db, tenant.id),
         ai_notice_text=notice.text if notice else None, ai_notice_key=notice.key if notice else None,
-        waiting_audio=waiting_audio.telephony_config(db, tenant, models.live_model),
+        waiting_audio=transfer_audio.with_classes(
+            tenant, waiting_audio.telephony_config(db, tenant, models.live_model)),
     )
 
 
