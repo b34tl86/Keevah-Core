@@ -45,8 +45,10 @@ from backend.models import (
 
 log = logging.getLogger(__name__)
 
-# appointment.booked comes from calendar booking (#39), which calls emit() when Keeva books one.
-EVENTS = ("call.started", "call.ended", "message.taken", "call.transferred", "appointment.booked")
+# The appointment events come from calendar booking (#39): backend/services/calendar/booking.py emits them with each
+# booking change, in the same commit.
+EVENTS = ("call.started", "call.ended", "message.taken", "call.transferred", "appointment.booked",
+          "appointment.rescheduled", "appointment.cancelled")
 TEST_EVENT = "webhook.test"  # Send test: only ever to the one webhook
 
 MAX_WEBHOOKS = 10

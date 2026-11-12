@@ -2,7 +2,14 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
-export type WebhookEvent = "call.started" | "call.ended" | "message.taken" | "call.transferred" | "appointment.booked";
+export type WebhookEvent =
+  | "call.started"
+  | "call.ended"
+  | "message.taken"
+  | "call.transferred"
+  | "appointment.booked"
+  | "appointment.rescheduled"
+  | "appointment.cancelled";
 export type TokenScope = "calls:read" | "messages:read" | "messages:write";
 
 /** In the order the API documents them. */
@@ -12,6 +19,8 @@ export const EVENTS: Array<{ value: WebhookEvent; label: string }> = [
   { value: "message.taken", label: "A caller leaves a message" },
   { value: "call.transferred", label: "A call is put through to staff" },
   { value: "appointment.booked", label: "An appointment is booked" },
+  { value: "appointment.rescheduled", label: "An appointment is moved" },
+  { value: "appointment.cancelled", label: "An appointment is cancelled" },
 ];
 
 export const SCOPES: Array<{ value: TokenScope; label: string; hint: string }> = [

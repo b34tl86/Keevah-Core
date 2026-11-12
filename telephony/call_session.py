@@ -52,6 +52,9 @@ TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dia
 # A caller who needs attention (issue #42) and can't be put through to anyone right now.
 URGENT_MESSAGE = ("Nobody can be put through right now. Apologise briefly and offer to take an urgent message: start it "
                   "with \"Urgent:\", read it back with a callback number, then call leave_voicemail_note.")
+# The booking tools (issue #39) and what each asks the backend to do.
+BOOKING_ACTIONS = {"find_appointment_slots": "slots", "book_appointment": "book",
+                   "reschedule_appointment": "reschedule", "cancel_appointment": "cancel"}
 # The model sometimes asks "anything else?" and calls end_call in the same breath. That hang-up is refused
 # until the caller answers; after this many refusals it is obeyed, so the model can't get stuck retrying.
 MAX_REFUSED_HANG_UPS = 3
@@ -114,6 +117,7 @@ class Backend(Protocol):
     async def ingest(self, tenant_id: int, payload: dict) -> bool: ...
     async def search_knowledge(self, tenant_id: int, question: str) -> list[dict]: ...
     async def dial_out(self, request: dict) -> dict | None: ...
+    async def appointments(self, tenant_id: int, action: str, body: dict) -> dict | None: ...
 
 
 @dataclass
@@ -653,6 +657,7 @@ class CallSession:
             "search_knowledge": self._on_search_knowledge,
             "dial_out": self._on_dial_out,
             "flag_needs_attention": self._on_needs_attention,
+            **dict.fromkeys(BOOKING_ACTIONS, self._on_booking),
         }
         while True:
             call = await self.bridge.get_tool_call()
@@ -711,6 +716,34 @@ class CallSession:
                 "website, name or address. Say so plainly, then make the offer your instructions give for questions "
                 "you can't answer.")}
         await self.bridge.send_tool_result(call, result)
+        return False
+
+    async def _on_booking(self, call: ToolCall) -> bool:
+        """Appointment booking (issue #39): the backend finds times and books, moves or cancels, keyed to this call.
+        Its answer, with the guidance the AI follows, is the tool's result."""
+        args, action = call.args, BOOKING_ACTIONS[call.name]
+        if action == "slots":
+            body = {k: _clean(args.get(k), 200) for k in ("type", "day", "time", "moving_day", "moving_time")}
+            if body["moving_day"]:  # rescheduling: the backend finds the booking by the number calling
+                body["caller_id"] = _clean(self.ctx.caller_id, 64)
+        elif action == "book":
+            body = {"call_uuid": self.ctx.call_uuid, "type": _clean(args.get("type"), 200),
+                    "start": _clean(args.get("start"), 200), "caller_name": _clean(args.get("caller_name"), 200),
+                    "caller_number": _clean(args.get("caller_number"), 64) or _clean(self.ctx.caller_id, 64),
+                    "caller_email": _clean(args.get("caller_email"), 254), "notes": _clean(args.get("notes"), 1000)}
+        else:
+            body = {"call_uuid": self.ctx.call_uuid, "caller_id": _clean(self.ctx.caller_id, 64),
+                    **{k: _clean(args.get(k), 200) for k in ("day", "time", "number", "name")}}
+            if action == "reschedule":
+                body["new_start"] = _clean(args.get("new_start"), 200)
+        answer = await self.backend.appointments(self.ctx.tenant_id, action, body)
+        if answer is None:
+            answer = {"ok": False, "reason": "unavailable", "guidance": (
+                "The booking system can't be reached right now. Nothing was booked or changed. Apologise and offer "
+                "to take a message so the team can sort it out.")}
+        elif answer.get("ok") and action == "book" and body["caller_name"] and not self.info.get("caller_name"):
+            self.info["caller_name"] = body["caller_name"]
+        await self.bridge.send_tool_result(call, answer)
         return False
 
     async def _on_voicemail(self, call: ToolCall) -> bool:

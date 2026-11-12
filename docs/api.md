@@ -22,7 +22,9 @@ A webhook is an address Keevah sends a `POST` request to each time one of the ev
 | `call.ended` | A call finished and was saved. |
 | `message.taken` | A call ended with a message for someone (a voicemail to ring back). |
 | `call.transferred` | A call ended after being put through to staff. Its data has `transfers`, each department or person it was offered to and what happened. |
-| `appointment.booked` | The receptionist booked an appointment. |
+| `appointment.booked` | The receptionist booked an appointment on a call. |
+| `appointment.rescheduled` | A caller moved an appointment the receptionist booked. |
+| `appointment.cancelled` | A caller cancelled an appointment the receptionist booked. |
 
 Test calls made from Settings → Setup send nothing. **Send test** sends a `webhook.test` event to that one webhook.
 
@@ -67,8 +69,19 @@ The body is JSON:
   call has no `call_id` until it ends. Match it to the later events by `call_uuid`.
 - **The transcript** is added as `"transcript": [{"speaker": "caller", "text": "…", "at_ms": 1500}, …]` only when the
   webhook's **Include transcript** is on. Only someone who can read transcripts can switch it on.
-- `appointment.booked` carries the appointment's details (when, for whom, the call it came from); see the
-  calendar booking notes in the changelog for its fields.
+- The appointment events carry the appointment as it is after the change, the same fields for all three:
+  `id` (the same for an appointment's booked, rescheduled and cancelled events), `status` (`booked` or `cancelled`),
+  `type` (the appointment type's name), `start` and `end` (UTC), `time_zone` (the organisation's, for showing the
+  time), `caller_name`, `caller_number`, `caller_email` (or null), `call_uuid` (the call it was booked on),
+  `call_id` (usually null: a call is only saved when it ends; match it to `call.ended` by `call_uuid`),
+  `calendar_provider` (`google` or `microsoft`) and `calendar` (whose calendar it is in). For example:
+
+  ```json
+  {"id": 12, "status": "booked", "type": "Consultation", "start": "2026-11-17T06:00:00Z",
+   "end": "2026-11-17T06:30:00Z", "time_zone": "Asia/Dubai", "caller_name": "Alice Wong",
+   "caller_number": "+971501234567", "caller_email": null, "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60",
+   "call_id": null, "calendar_provider": "google", "calendar": "Front desk"}
+  ```
 
 Each request also has these headers:
 

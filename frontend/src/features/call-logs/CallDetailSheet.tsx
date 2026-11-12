@@ -15,6 +15,7 @@ import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/em
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { CallAppointments } from "@/features/appointments/CallAppointments";
 import { dashboardKeys } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
 import { callReasonLabel } from "@/lib/callReasons";
@@ -285,6 +286,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
             </ul>
           </DetailSection>
         )}
+
+        <CallAppointments callId={call.id} callUuid={call.call_uuid} tenantId={call.tenant_id} />
 
         {call.voicemail_message && (
           <DetailSection title="Message left">
