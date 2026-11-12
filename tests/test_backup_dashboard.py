@@ -902,3 +902,14 @@ def test_the_helper_step_applies_the_staged_backup_and_reports(dashboard, super_
     restore.report_outcome(db)
     events = db.scalars(select(AuditEvent).where(AuditEvent.action == "backup.restore_completed")).all()
     assert len(events) == 1 and events[0].actor_id == super_admin.id
+
+
+def test_an_existing_folder_where_a_nas_should_be_mounted_is_refused(super_admin_client, tmp_path, monkeypatch):
+    """An empty mount point exists even when the NAS isn't mounted: backups there would fill the local disk."""
+    folder = tmp_path / "nas"
+    folder.mkdir()
+    fake_fstab(monkeypatch, tmp_path, [str(folder)], [])
+    result = folder_test(super_admin_client, folder)
+    assert result["ok"] is False and result["code"] == "nas_not_mounted"
+    fake_fstab(monkeypatch, tmp_path, [str(folder)], [str(folder)])  # mounted: fine
+    assert folder_test(super_admin_client, folder)["ok"] is True

@@ -151,6 +151,8 @@ class FolderTarget:
                                       f"{exc.strerror or type(exc).__name__}") from None
         if not stat.S_ISDIR(info.st_mode):
             raise LocationUnreachable(f"{self.root} is a file, not a folder. Choose a folder.", code="not_a_folder")
+        if unmounted_mount_point(self.root) is not None:  # an empty mount point: writing here fills the local disk
+            raise LocationUnreachable(f"{NAS_NOT_MOUNTED} ({self.root})", code="nas_not_mounted")
         if not os.access(self.root, os.W_OK | os.X_OK):
             raise LocationUnreachable(f"Keevah can't write to the backup folder {self.root}: it runs as the user "
                                       f"{_service_user()}, who doesn't own it. Give it to Keevah: {self._fix()}",
