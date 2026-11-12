@@ -429,6 +429,46 @@ with SessionLocal() as db:
 # organisation's trunk and route are #included from $AST_KEEVAH, which the backend writes from the dashboard.
 pjsip_transport() { awk '/^; -+ Tenant/ {exit} {print}' "$APP_DIR/asterisk/pjsip.conf.example"; }
 dialplan_base() { awk '/^\[from-acme\]/ {skip = 1} skip && /^$/ {skip = 0; next} !skip' "$APP_DIR/asterisk/extensions.conf.example"; }
+# A context's lines, from its [heading] to the first empty line or the next heading.
+context_of() { awk -v name="[$1]" '$0 == name {on = 1; print; next} on && (/^$/ || /^\[/) {exit} on' "$2"; }
+
+# Older installs: their extensions.conf (the installer's) has the old [ai-transfer], which played
+# Asterisk's default music on transfers instead of the organisation's waiting audio (AI_MOH_CLASS). Brought up to
+# date with the example's; one the installer didn't write is left alone, with a warning.
+refresh_transfer_context() {
+    local file=$AST_ETC/extensions.conf wanted updated
+    wanted=$(context_of ai-transfer "$APP_DIR/asterisk/extensions.conf.example")
+    if [ "$(context_of ai-transfer "$file")" = "$wanted" ]; then return 0; fi
+    if ! asterisk_files_are_ours; then
+        warn "Your own $file: copy [ai-transfer] from asterisk/extensions.conf.example into it (it plays each
+    organisation's waiting audio on transfers), then run: asterisk -rx \"dialplan reload\""
+        return 0
+    fi
+    updated=$(KEEVAH_BLOCK="$wanted" awk '
+        $0 == "[ai-transfer]" {print ENVIRON["KEEVAH_BLOCK"]; skip = 1; next}
+        skip && (/^$/ || /^\[/) {skip = 0}
+        !skip' "$file")
+    printf '%s\n' "$updated" | put "$file" 640 root:asterisk
+    asterisk -rx "dialplan reload" >/dev/null 2>&1 || true
+    ok "[ai-transfer] updated: transfers play each organisation's waiting audio"
+}
+
+# Each organisation's waiting audio as Asterisk music on hold, written by the backend into $AST_KEEVAH
+# (backend/services/transfer_audio.py), so cold transfers, press 0 and the fallback play it (issue #30).
+music_on_hold() {
+    local moh=$AST_ETC/musiconhold.conf
+    install -d -m 2750 -o "$SERVICE_USER" -g asterisk "$AST_KEEVAH/moh"
+    if [ ! -f "$AST_KEEVAH/musiconhold.conf" ]; then  # the backend fills it in when it starts
+        printf '; Written by Keevah from the dashboard. No organisation is wired yet.\n' |
+            put "$AST_KEEVAH/musiconhold.conf" 640 "$SERVICE_USER:asterisk"
+    fi
+    if ! grep -q '^#include keevah/musiconhold.conf' "$moh" 2>/dev/null; then
+        { if [ -f "$moh" ]; then cat "$moh"; else printf '[default]\nmode=files\ndirectory=moh\n'; fi
+          printf '\n; Each organisation'"'"'s waiting audio, written by Keevah from the dashboard.\n#include keevah/musiconhold.conf\n'
+        } | put "$moh" 640 root:asterisk
+        asterisk -rx "module reload res_musiconhold.so" >/dev/null 2>&1 || true  # Asterisk not running: read at start
+    fi
+}
 
 wait_for_asterisk() {
     for _ in $(seq 1 30); do
@@ -455,6 +495,7 @@ Type=oneshot
 ExecStart=$asterisk -rx "module reload res_pjsip.so"
 ExecStart=$asterisk -rx "module reload res_pjsip_outbound_registration.so"
 ExecStart=$asterisk -rx "dialplan reload"
+ExecStart=$asterisk -rx "module reload res_musiconhold.so"
 EOF
 }
 
@@ -487,6 +528,7 @@ configure_asterisk() {
         fi
     done
     if ! runuser -u "$SERVICE_USER" -- test -x "$AST_ETC"; then usermod -aG asterisk "$SERVICE_USER"; fi
+    music_on_hold
 
     if ! asterisk_files_include_keevah; then
         manager=$(fill "$(cat "$APP_DIR/asterisk/manager.conf.example")" CHANGE_ME_LOCAL_AMI_SECRET "$(env_get ASTERISK_AMI_SECRET)")
@@ -506,6 +548,7 @@ configure_asterisk() {
         systemctl restart asterisk
     else
         systemctl start asterisk
+        refresh_transfer_context
     fi
     reload_unit | put /etc/systemd/system/keevah-asterisk-reload.service
     reload_path | put /etc/systemd/system/keevah-asterisk-reload.path

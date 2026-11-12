@@ -326,6 +326,10 @@ def jobs(session_factory: Callable[[], Session]) -> list:
     from backend.services.scheduler import Job
 
     async def record_missing() -> None:
+        from backend.services import asterisk_config
+
         await record_all(session_factory)
+        # Typed waiting messages just recorded go into the waiting audio Asterisk plays on transfers (issue #30).
+        await asyncio.to_thread(asterisk_config.sync_with, session_factory)
 
     return [Job("ai_notice", record_missing, every=RERECORD_EVERY)]

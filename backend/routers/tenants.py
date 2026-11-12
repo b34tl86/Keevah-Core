@@ -42,6 +42,7 @@ from backend.services import (
     org_erasure,
     setup_checklist,
     staff_pins,
+    transfer_audio,
     waiting_audio,
 )
 from backend.services.ami_service import check_ami
@@ -222,7 +223,7 @@ def _record_waiting_messages(db: Session, tenant: Tenant, background: Background
     missing = [n for n in waiting_audio.spoken(tenant, ai_models.get_models(db).live_model)
                if not ai_notice.audio_ready(n.key)]
     if missing:
-        background.add_task(waiting_audio.record, missing)
+        background.add_task(transfer_audio.record_then_write, missing, db.get_bind())
 
 
 def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:

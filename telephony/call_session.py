@@ -31,7 +31,7 @@ from telephony.guard import extraction_attempt
 from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
 from telephony.noise import NoiseSuppressor
 from telephony.staff_calls import Match, find_contact, match_call
-from telephony.waiting import WaitingAudio, WaitingPlayer, hold_tone_player, mix
+from telephony.waiting import RING, WaitingAudio, WaitingPlayer, hold_tone_player, mix, transfer_class
 
 log = logging.getLogger(__name__)
 
@@ -80,12 +80,13 @@ class Transferer(Protocol):
         without [keevah-consult] usually rings and answers anyway: True, and the leg never reaches the consult."""
         ...
 
-    async def redirect(self, channel: str, extension: str) -> bool:
-        """Blind transfer, used when the AI itself is unavailable."""
+    async def redirect(self, channel: str, extension: str, *, moh: str | None = None) -> bool:
+        """Blind transfer, used when the AI itself is unavailable. `moh`: the waiting audio's music on hold class the
+        caller hears while it rings (telephony/waiting.py transfer_class); "" rings; None leaves the dialplan's."""
         ...
 
-    async def cold_transfer(self, channel: str, extension: str) -> bool:
-        """Put the caller straight through to a department, with no check that anyone answers."""
+    async def cold_transfer(self, channel: str, extension: str, *, moh: str | None = None) -> bool:
+        """Put the caller straight through to a department, with no check that anyone answers. `moh` as redirect."""
         ...
 
     async def end_after_bridge(self, channel: str) -> bool:
@@ -972,7 +973,8 @@ class CallSession:
         self.transferred_to, self.transfer_warm, self._end_reason = extension, False, "transferred"
         self._record_attempt(department, "cold", "put_through", notes_due, person)
         try:
-            done = await self.transferer.cold_transfer(self.ctx.channel, extension)
+            done = await self.transferer.cold_transfer(self.ctx.channel, extension,
+                                                       moh=transfer_class(self.ctx.config, department))
         except Exception:
             log.exception("Call %s: cold transfer to %s failed", self.ctx.call_uuid, extension)
             done = False
@@ -1197,7 +1199,7 @@ class CallSession:
         self.transferred_to, self.transfer_warm, self._end_reason = dial, False, "transferred"
         self._record_attempt(None, "cold", "put_through", False, staff, dialled=number, contact=contact)
         try:
-            done = await self.transferer.cold_transfer(self.ctx.channel, dial)
+            done = await self.transferer.cold_transfer(self.ctx.channel, dial, moh=RING)  # an outgoing call: ringing
         except Exception:
             log.exception("Call %s: dialling out failed", self.ctx.call_uuid)
             done = False
@@ -1222,7 +1224,7 @@ class CallSession:
         if not extension:
             return
         try:
-            if await self.transferer.redirect(self.ctx.channel, extension):
+            if await self.transferer.redirect(self.ctx.channel, extension, moh=transfer_class(self.ctx.config)):
                 self.transferred_to = extension
                 self.transfer_warm = False
                 log.warning("Call %s sent to fallback extension %s", self.ctx.call_uuid, extension)

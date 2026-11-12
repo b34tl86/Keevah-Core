@@ -21,6 +21,10 @@ log = logging.getLogger(__name__)
 FALLBACK_CONTEXT = "ai-transfer"
 CONSULT_CONTEXT = "keevah-consult"
 COLD_VARIABLE = "AI_TRANSFER_COLD"
+# On the caller's channel: the music on hold class [ai-transfer]'s Dial() plays while the extension rings (the waiting
+# audio set for the department or organisation, telephony/waiting.py transfer_class); empty: ringing.
+MOH_VARIABLE = "AI_MOH_CLASS"
+_MOH = re.compile(r"^(?:keevah-[a-z0-9-]{1,72})?$")
 # On the caller's channel: the dialplan after AudioSocket() hangs up instead of ringing the fallback (see
 # end_after_bridge). The same variable /ended sets for calls the AI ended on purpose.
 END_VARIABLE = "KEEVAH_END"
@@ -92,12 +96,27 @@ class AsteriskTransferer:
         else:
             log.info("Stopped extension %s ringing: the warm transfer was given up", extension)
 
-    async def redirect(self, channel: str, extension: str) -> bool:
+    async def _set_moh(self, ami: AmiClient, channel: str, moh: str | None) -> None:
+        """Best effort: what the caller hears while [ai-transfer] rings (MOH_VARIABLE). None: left as the dialplan set
+        it. A failure is logged; the caller then hears the organisation's waiting audio (the route sets it)."""
+        if moh is None:
+            return
+        if not _MOH.fullmatch(moh):
+            log.error("Not setting the waiting audio class %r on %s: not a Keevah class", moh, channel)
+            return
+        try:
+            await ami.action("Setvar", Channel=channel, Variable=MOH_VARIABLE, Value=moh)
+        except (AmiError, OSError, TimeoutError):
+            log.warning("Could not set the waiting audio for %s's transfer; it plays the organisation's", channel)
+
+    async def redirect(self, channel: str, extension: str, *, moh: str | None = None) -> bool:
+        """Blind AMI Redirect into [ai-transfer] (the fallback, press 0), with `moh` as the waiting audio class."""
         if not channel or not _EXTENSION.match(extension):
             log.error("Cannot redirect %r to %r", channel, extension)
             return False
         try:
             async with self._ami() as ami:
+                await self._set_moh(ami, channel, moh)
                 await ami.action("Redirect", Channel=channel, Context=FALLBACK_CONTEXT, Exten=extension, Priority="1")
         except (AmiError, OSError, TimeoutError):
             log.exception("AMI redirect of %s to %s failed", channel, extension)
@@ -105,17 +124,19 @@ class AsteriskTransferer:
         log.info("Redirected %s to %s,%s", channel, FALLBACK_CONTEXT, extension)
         return True
 
-    async def cold_transfer(self, channel: str, extension: str) -> bool:
+    async def cold_transfer(self, channel: str, extension: str, *, moh: str | None = None) -> bool:
         """Put the caller straight through: mark the channel cold (AI_TRANSFER_COLD=1), then AMI Redirect into
         [ai-transfer], which then dials with no time limit so the PBX's own no-answer handling (ring group, queue,
         voicemail) applies. If the marker cannot be set the redirect still goes, and the caller gets the normal
         30-second dial. If the redirect fails the marker is cleared again (best effort), so a later press 0 or
-        fallback redirect of the same channel keeps its time limit. True = Asterisk took the channel."""
+        fallback redirect of the same channel keeps its time limit. `moh`: the waiting audio class the caller hears
+        while it rings (RING, "", for ringing; None leaves the dialplan's). True = Asterisk took the channel."""
         if not channel or not _SAFE_TOKEN.match(channel) or not _EXTENSION.match(extension):
             log.error("Cannot cold transfer %r to %r", channel, extension)
             return False
         try:
             async with self._ami() as ami:
+                await self._set_moh(ami, channel, moh)
                 marked = False
                 try:
                     await ami.action("Setvar", Channel=channel, Variable=COLD_VARIABLE, Value="1")
