@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Caller data requests** (#37), in a new **Settings → Privacy** group: find, export and erase one caller's data without touching anyone else's. *Not legal advice: check your process with your own adviser.*
+  - **Find a caller** by number (any spelling, and numbers merged into the same contact) or by name. It lists their calls (date, outcome, department, transcript, summary, message), appointments (#39), contacts, block list entries, webhook deliveries about them and calls not saved yet.
+  - **Download** everything as a JSON file: calls with transcripts, summaries and messages, appointments and contacts.
+  - **Erase**, after typing the number again: calls with their transcripts, summaries and messages, Keevah's record of their appointments, contacts saved from calls, webhook deliveries about them and unsaved call records. Contacts staff added and the block lists stay, shown as Kept. Appointment events stay in the organisation's Google or Outlook calendar, to delete there. Earlier audit lines that named the number keep what happened, with the number blanked. Dashboard and usage counts don't change.
+  - **Don't record or transcribe this number**: its calls keep only the time and outcome, and it's never saved as a contact. Only a keyed hash of the number is stored.
+  - A new permission, **Handle caller data requests** (`callers.data_requests`), for Owners and Admins, never for department-limited people. Every request is audited with a request id, who and when, never the caller's number or name.
 - **Appointment booking** with Google Calendar and Microsoft 365 / Outlook (#39). The receptionist finds free times, books, moves and cancels appointments during calls, reading the details back before confirming.
   - **Settings → Calendar apps** (super admins): the server's own Google and Microsoft OAuth apps, with the redirect address to register and step-by-step setup in `docs/admin-and-settings.md`. Client secrets are encrypted.
   - **Settings → Appointments** (new `appointments.manage` permission, Owners and Admins): connect calendars (the organisation's, a department's or a person's) with a secure sign-in (PKCE, a one-off state tied to your session), appointment types with length and buffers, bookable hours, how far ahead, minimum notice and start-time step. Off until a calendar is connected and a type books into it.

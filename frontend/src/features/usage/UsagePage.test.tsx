@@ -131,6 +131,7 @@ describe("Settings menu", () => {
       ["Phone system", "/settings/phone-system?tenant_id=7"],
       ["Webhooks", "/settings/webhooks?tenant_id=7"],
       ["API tokens", "/settings/api-tokens?tenant_id=7"],
+      ["Caller data requests", "/settings/caller-data?tenant_id=7"],
       ["Organisations", "/settings/organisations"],
       ["Accounts", "/settings/accounts"],
       ["Email server", "/settings/email"],
@@ -143,7 +144,7 @@ describe("Settings menu", () => {
       ["Version", "/settings/version"],
       ["My account", "/account"],
     ]);
-    for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Integrations", "Platform", "You"]) {
+    for (const group of ["Organisation", "Receptionist", "Routing", "Alerts and records", "Access", "Integrations", "Privacy", "Platform", "You"]) {
       expect(within(nav).getByRole("group", { name: group })).toBeInTheDocument();
     }
   });
@@ -175,6 +176,7 @@ describe("Settings menu", () => {
       "Phone system",
       "Webhooks",
       "API tokens",
+      "Caller data requests",
       "My account",
     ]);
     expect(within(nav).queryByText("Platform")).not.toBeInTheDocument();

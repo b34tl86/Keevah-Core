@@ -41,6 +41,7 @@ class Cap(StrEnum):
     APPOINTMENTS_MANAGE = "appointments.manage"  # booking on calls: connected calendars, appointment types and hours
     CALLS_BLOCK = "calls.block"  # block and unblock callers, and keep the allow list (#35)
     INTEGRATIONS_MANAGE = "integrations.manage"  # webhooks and API tokens for other systems (#40)
+    CALLER_DATA = "callers.data_requests"  # find, export and erase one caller's data (#37), in every department
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ class CapInfo:
 # (organisations, AI models, the email server, backups, AI cost, system health) is for operators and isn't a
 # capability, so it never appears here.
 CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports",
-              "Integrations")
+              "Integrations", "Privacy")
 CAP_INFO: dict[Cap, CapInfo] = {
     Cap.DASHBOARD_VIEW: CapInfo("Dashboard", "View the dashboard",
                                 "See today's numbers and the calls in progress."),
@@ -99,6 +100,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
     Cap.INTEGRATIONS_MANAGE: CapInfo("Integrations", "Manage webhooks and API tokens",
                                      "Send call events to other systems and let them read calls and messages."),
+    Cap.CALLER_DATA: CapInfo("Privacy", "Handle caller data requests",
+                             "Find, export and erase everything about one caller, across every department."),
 }
 
 
@@ -226,8 +229,8 @@ def effective_caps(role: RoleSpec, access: Access) -> frozenset[Cap]:
         caps = caps - {Cap.CALLS_TRANSCRIPTS}
     if not access.can_export:
         caps = caps - {Cap.CALLS_EXPORT}
-    if access.departments is not None:
-        caps = caps - {Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS}
+    if access.departments is not None:  # caller data requests span every department
+        caps = caps - {Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLER_DATA}
     return caps
 
 

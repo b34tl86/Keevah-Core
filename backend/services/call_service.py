@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_blocking, call_tally, local_time, returning_callers, test_calls
+from backend.services import call_blocking, call_tally, caller_data, local_time, returning_callers, test_calls
 from backend.services.knowledge import questions as knowledge_questions
+from backend.services.phone_numbers import e164
 
 logger = logging.getLogger(__name__)
 
@@ -182,23 +183,29 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
+    tenant = db.get(Tenant, tenant_id)
+    # A number that asked not to be recorded or transcribed (issue #37): the call keeps its time and outcome only,
+    # its questions aren't kept, and the caller is never saved as a contact.
+    private = caller_data.is_opted_out(db, tenant_id, e164(data.caller_id, tenant.country_code))
+    if private:
+        caller_data.keep_private(log)
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
     # neither usage nor a question for "Couldn't answer".
     test = test_calls.claimed_by(db, tenant_id, data.call_uuid)
     log.is_test = test is not None
-    tenant = db.get(Tenant, tenant_id)
     # Likely spam (issue #35), judged before the call is added so its counts are of earlier calls.
     call_blocking.assess_spam(db, tenant, log, said_anything=any(
         t.speaker.value == "caller" and t.text.strip() for t in data.transcripts))
     db.add(log)
     call_tally.record(db, tenant, log)
-    if not log.is_test:
+    if not log.is_test and not private:
         for question in data.unanswered_questions:  # same transaction as the call; replays returned above
             knowledge_questions.record(db, tenant_id, question, data.disposition.value)
     if test is not None:
         db.flush()  # the call's id, for the test
         test_calls.finish(db, test, log)
-    _remember_caller(db, tenant_id, log)
+    if not private:
+        _remember_caller(db, tenant_id, log)
     db.commit()
     db.refresh(log)
     return log, True

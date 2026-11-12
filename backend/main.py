@@ -11,6 +11,7 @@ from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 from backend.routers import backups as backups_router
 from backend.routers import call_blocking as call_blocking_router
+from backend.routers import caller_data as caller_data_router
 from backend.routers import (
     account,
     alerts,
@@ -137,6 +138,7 @@ def create_app() -> FastAPI:
     app.include_router(call_blocking_router.router)
     app.include_router(integrations.router)
     app.include_router(public_api.router)
+    app.include_router(caller_data_router.router)
 
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)

@@ -34,6 +34,7 @@ const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who:
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
 const WEBHOOKS: Page = { page: "Webhooks", path: "/settings/webhooks", who: "integrations.manage", scoped: true };
 const API_TOKENS: Page = { page: "API tokens", path: "/settings/api-tokens", who: "integrations.manage", scoped: true };
+const CALLER_DATA: Page = { page: "Caller data requests", path: "/settings/caller-data", who: "callers.data_requests", scoped: true };
 const ORGANISATIONS: Page = { page: "Organisations", path: "/settings/organisations", who: "operators" };
 const ACCOUNTS: Page = { page: "Accounts", path: "/settings/accounts", who: "operators" };
 const EMAIL: Page = { page: "Email server", path: "/settings/email", who: "operators" };
@@ -440,6 +441,9 @@ export const SETTINGS: readonly Setting[] = [
   // ---- Organisation → Integrations
   whole(WEBHOOKS, ["integrations", "zapier", "make", "crm", "helpdesk", "events", "notify another system", "signing secret"]),
   whole(API_TOKENS, ["api", "integrations", "access token", "api key", "developer", "zapier", "crm"]),
+
+  // ---- Organisation → Privacy
+  whole(CALLER_DATA, ["privacy", "gdpr", "data request", "subject access", "erase", "delete a caller", "right to be forgotten", "export a caller", "don't record", "opt out"]),
 
   // ---- Platform (super admins)
   whole(ORGANISATIONS, ["tenants", "clients", "customers", "add organisation", "new organisation"]),

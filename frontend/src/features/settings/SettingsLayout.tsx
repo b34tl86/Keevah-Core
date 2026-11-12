@@ -84,6 +84,10 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/api-tokens", label: "API tokens", scoped: true, cap: "integrations.manage" },
     ],
   },
+  {
+    label: "Privacy",
+    items: [{ path: "/settings/caller-data", label: "Caller data requests", scoped: true, cap: "callers.data_requests" }],
+  },
 ];
 
 /** The pages that are about one organisation, so switching organisation keeps you on them. */
