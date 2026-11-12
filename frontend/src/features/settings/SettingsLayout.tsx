@@ -75,6 +75,13 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/phone-system", label: "Phone system", scoped: true, form: "phone-system" },
     ],
   },
+  {
+    label: "Integrations",
+    items: [
+      { path: "/settings/webhooks", label: "Webhooks", scoped: true, cap: "integrations.manage" },
+      { path: "/settings/api-tokens", label: "API tokens", scoped: true, cap: "integrations.manage" },
+    ],
+  },
 ];
 
 /** The pages that are about one organisation, so switching organisation keeps you on them. */

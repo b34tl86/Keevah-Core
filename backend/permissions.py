@@ -38,6 +38,7 @@ class Cap(StrEnum):
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
+    INTEGRATIONS_MANAGE = "integrations.manage"  # webhooks and API tokens for other systems (#40)
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,8 @@ class CapInfo:
 # The Roles page's list, in its order: every capability, its group and a line saying what it allows. Platform work
 # (organisations, AI models, the email server, backups, AI cost, system health) is for operators and isn't a
 # capability, so it never appears here.
-CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports")
+CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports",
+              "Integrations")
 CAP_INFO: dict[Cap, CapInfo] = {
     Cap.DASHBOARD_VIEW: CapInfo("Dashboard", "View the dashboard",
                                 "See today's numbers and the calls in progress."),
@@ -89,6 +91,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
                               "Create, change and delete this organisation's roles."),
     Cap.USAGE_VIEW: CapInfo("Reports", "View usage", "Minutes and calls used each month."),
     Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
+    Cap.INTEGRATIONS_MANAGE: CapInfo("Integrations", "Manage webhooks and API tokens",
+                                     "Send call events to other systems and let them read calls and messages."),
 }
 
 

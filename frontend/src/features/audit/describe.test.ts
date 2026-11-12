@@ -298,3 +298,33 @@ describe("waiting audio events", () => {
     );
   });
 });
+
+describe("webhook and API token events (#40)", () => {
+  it.each([
+    ["webhook.created", "Added a webhook"],
+    ["webhook.updated", "Changed a webhook"],
+    ["webhook.deleted", "Deleted a webhook"],
+    ["webhook.secret_rotated", "Made a new webhook signing secret"],
+    ["webhook.disabled", "Webhook switched off after failing for a day"],
+    ["api_token.created", "Created an API token"],
+    ["api_token.revoked", "Revoked an API token"],
+  ])("%s reads %s", (action, label) => {
+    expect(eventLabel(action)).toBe(label);
+  });
+
+  it("say which webhook, what changed, and why Keevah switched one off", () => {
+    expect(eventSummary(event("webhook.created", { webhook: "CRM", site: "https://crm.example.com" }))).toBe("CRM");
+    expect(
+      eventSummary(event("webhook.updated", { webhook: "CRM", changes: { events: [[], []], on: [true, false] } })),
+    ).toBe("CRM · changed events, on or off");
+    expect(eventSummary(event("webhook.disabled", { webhook: "CRM", reason: "Its receiver failed" }))).toBe(
+      "CRM · Its receiver failed",
+    );
+  });
+
+  it("name a token by its name and prefix", () => {
+    expect(eventSummary(event("api_token.revoked", { name: "CRM", prefix: "kv_0123456789ab" }))).toBe(
+      "CRM (kv_0123456789ab…)",
+    );
+  });
+});

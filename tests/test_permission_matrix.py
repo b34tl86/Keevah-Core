@@ -213,7 +213,29 @@ ROWS: list[Row] = [
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),
+    # --- webhooks and API tokens (#40): integrations.manage (Owners, Admins and operators)
+    Row("GET", "/api/tenants/{tenant_id}/webhooks", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/webhooks", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
+    Row("PATCH", "/api/tenants/{tenant_id}/webhooks/{webhook_id}", outsider(ADMINS, HIDDEN)),  # 422, no body
+    Row("DELETE", "/api/tenants/{tenant_id}/webhooks/{webhook_id}", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/webhooks/{webhook_id}/secret", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/webhooks/{webhook_id}/test", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/webhooks/{webhook_id}/deliveries", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/webhooks/{webhook_id}/deliveries/{delivery_id}/resend",
+        outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/api-tokens", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/api-tokens", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no body
+    Row("DELETE", "/api/tenants/{tenant_id}/api-tokens/{token_id}", outsider(ADMINS, HIDDEN)),
 ]
+
+# The public API (/api/v1) answers API tokens only, never a session: nobody's cookies get past its guard, whatever
+# their role (test_token_routes_refuse_every_session). tests/test_public_api.py checks the tokens themselves.
+TOKEN_ROUTES = {
+    ("GET", "/api/v1/calls"),
+    ("GET", "/api/v1/calls/{call_id}"),
+    ("GET", "/api/v1/messages"),
+    ("POST", "/api/v1/messages/{call_id}/returned"),
+}
 
 
 def _row_id(row: Row) -> str:
@@ -281,7 +303,20 @@ def test_matrix(app, world, row, person):
 def test_every_api_route_is_in_the_matrix(app):
     # FastAPI 0.161 nests included routers, so app.routes has no APIRoute for /api; the schema lists them all
     served = {(m.upper(), p) for p, ops in app.openapi()["paths"].items() if p.startswith("/api/") for m in ops}
-    assert served == {(r.method, r.path) for r in ROWS}
+    assert served == {(r.method, r.path) for r in ROWS} | TOKEN_ROUTES
+    assert all(path.startswith("/api/v1/") for _method, path in TOKEN_ROUTES)
+    assert not any(r.path.startswith("/api/v1/") for r in ROWS)
+
+
+@pytest.mark.parametrize("route", sorted(TOKEN_ROUTES), ids=lambda r: f"{r[0]} {r[1]}")
+@pytest.mark.parametrize("person", PEOPLE)
+def test_token_routes_refuse_every_session(app, world, route, person):
+    """A dashboard session is no way into the public API, with or without the CSRF header (which it doesn't check)."""
+    method, path = route
+    client = authenticate(TestClient(app), world.people[person])
+    url = path.format(call_id=world.ids["voicemail_id"])
+    assert client.request(method, url).status_code == 401
+    assert client.request(method, url, headers={"X-CSRF-Token": "test-csrf-token"}).status_code == 401
 
 
 def test_every_row_names_everyone():
