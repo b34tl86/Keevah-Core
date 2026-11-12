@@ -98,6 +98,11 @@ const LABELS: Record<string, string> = {
   "system.update_missed": "A scheduled update was missed",
   "system.update_refused": "Update refused: wrong password",
   "system.update_backup_skipped": "Chose to update without a backup first",
+  "system.rollback_requested": "Asked to roll back to an earlier version",
+  "system.rollback_succeeded": "Rolled back to an earlier version",
+  "system.rollback_failed": "A rollback failed",
+  "system.rollback_refused": "Rollback refused: wrong password",
+  "system.auto_rollback_changed": "Changed automatic rollback",
   "system.github_token_updated": "Saved the GitHub token for updates",
   "system.github_token_removed": "Removed the GitHub token for updates",
   "alert.test_sent": "Sent a test alert",
@@ -282,6 +287,13 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action === "backup.folder_created" && typeof d.path === "string") return d.path;
   if ((event.action === "backup.restore_requested" || event.action === "backup.restore_checked") && typeof d.created_at === "string") {
     return `The backup from ${formatDateTimeWithZone(d.created_at)}${d.same_server === false ? " · from another server" : ""}`;
+  }
+  if (event.action === "system.auto_rollback_changed" && typeof d.enabled === "boolean") return d.enabled ? "Turned on" : "Turned off";
+  if (event.action.startsWith("system.rollback_") && typeof d.from === "string" && typeof d.to === "string") {
+    const versions = `${d.from} → ${d.to}`;
+    if (d.data === "restore") return `${versions} · restoring the backup taken before the update`;
+    if (d.data === "keep") return `${versions} · keeping today's data`;
+    return typeof d.detail === "string" && event.action === "system.rollback_failed" ? `${versions} · ${d.detail}` : versions;
   }
   if (event.action.startsWith("system.update_") && typeof d.from === "string" && typeof d.to === "string") {
     const versions = `${d.from} → ${d.to}`;

@@ -623,9 +623,41 @@ configure_updates() {
     rm -f "$tmp"
     update_unit | put /etc/systemd/system/keevah-update.service
     update_path | put /etc/systemd/system/keevah-update.path
+    seed_history
     systemctl daemon-reload
     systemctl enable --now keevah-update.path >/dev/null 2>&1
     ok "Super admins can update Keevah from System health → Updates"
+}
+
+# The versions installed here (UPDATE_DIR/history.json, root's), which Settings → Version offers to roll back to.
+# The updater adds to it. Started here when there's none yet: when an updater from before 1.15 is running this
+# installer for an update, its status names the version being left, so that one can be rolled back to as well.
+seed_history() {
+    [ -e "$UPDATE_DIR/history.json" ] && return 0
+    python3 -I - "$UPDATE_DIR" "$(sed -n 's/^version = "\(.*\)"$/\1/p' "$APP_DIR/pyproject.toml" | head -n 1)" <<'PY'
+import json, os, sys, tempfile
+from datetime import datetime, timezone
+folder, version = sys.argv[1:3]
+now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+installs = []
+try:
+    with open(os.path.join(folder, "status.json")) as source:
+        status = json.load(source)
+except (OSError, ValueError):
+    status = {}
+if isinstance(status, dict) and status.get("to") == version and not status.get("outcome") and status.get("from"):
+    by = status.get("requested_by")
+    installs = [{"version": status["from"], "at": None, "by": None, "how": "before", "backup": None},
+                {"version": version, "at": now, "by": by if isinstance(by, int) else None, "how": "update",
+                 "backup": None}]
+elif version:
+    installs = [{"version": version, "at": now, "by": None, "how": "install", "backup": None}]
+handle, temp = tempfile.mkstemp(dir=folder, prefix=".history-", suffix=".tmp")
+with os.fdopen(handle, "w") as out:
+    json.dump({"installs": installs}, out)
+os.chmod(temp, 0o644)
+os.replace(temp, os.path.join(folder, "history.json"))
+PY
 }
 
 restore_unit() {

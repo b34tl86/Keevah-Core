@@ -35,6 +35,7 @@ const AI_MODELS: Page = { page: "AI models", path: "/settings/ai-models", who: "
 const PLATFORM_USAGE: Page = { page: "AI cost", path: "/settings/platform-usage", who: "operators" };
 const SECURITY: Page = { page: "Sign-in security", path: "/settings/security", who: "operators" };
 const BACKUPS: Page = { page: "Backups", path: "/settings/backups", who: "operators" };
+const VERSION: Page = { page: "Version", path: "/settings/version", who: "operators" };
 const ACCOUNT: Page = { page: "My account", path: "/account", who: "everyone" };
 
 /** The page itself: found by its name, opened at the top. Its place is the Settings menu, or "You" for your own account. */
@@ -479,6 +480,7 @@ export const SETTINGS: readonly Setting[] = [
   { ...BACKUPS, label: "Back up now", id: "backup-now", words: ["manual backup", "backup one organisation", "download backup", "label", "keep backup", "pin backup"] },
   { ...BACKUPS, label: "Backups", id: "backup-list", words: ["list of backups", "download a backup", "checksum", "kept backups", "unpin", "manual backups"] },
   { ...BACKUPS, label: "Restore", id: "backup-restore", words: ["restore a backup", "move server", "migrate", "upload backup"] },
+  whole(VERSION, ["roll back", "rollback", "downgrade", "previous version", "undo update", "installed version", "automatic rollback", "earlier versions"]),
 
   // ---- You → My account (everyone)
   whole(ACCOUNT, ["profile", "my details", "me"], "You"),

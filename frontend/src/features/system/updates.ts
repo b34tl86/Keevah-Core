@@ -10,6 +10,11 @@ export function underWay(view: UpdatesView | undefined): boolean {
   return !!view.run && !view.run.outcome;
 }
 
+/** A rollback under way: asked for (waiting for the updater) or running. */
+export function isRollback(view: UpdatesView): boolean {
+  return (view.run && !view.run.outcome ? view.run.action : view.preparing?.action) === "rollback";
+}
+
 // Scheduled times are picked and shown in this browser's time zone (super admins otherwise see UTC).
 const localFormat = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",

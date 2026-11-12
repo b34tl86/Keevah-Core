@@ -347,6 +347,25 @@ describe("UpdatesSection", () => {
     await waitFor(() => expect(continued).toHaveLength(1));
   });
 
+  it("follows a rollback, and after an update offers one", async () => {
+    let view: UpdatesView = {
+      ...UP_TO_DATE,
+      installed: "1.5.0",
+      run: { id: "r2", action: "rollback", from: "1.5.0", to: "1.4.0", step: "health", outcome: null, detail: null, started_at: "2026-11-05T12:00:00", finished_at: null },
+    };
+    mockUpdates(() => view);
+    const { unmount } = render();
+    const region = await section();
+    expect(await within(region).findByText(/Rolling back to Keevah 1.4.0/)).toBeInTheDocument();
+    const steps = within(region).getByRole("list", { name: "Rollback steps" });
+    expect(within(steps).getByText(/Checking Keevah is healthy/)).toHaveAttribute("aria-current", "step");
+    unmount();
+
+    view = { ...UP_TO_DATE, installed: "1.5.0", run: { ...RUNNING.run!, step: "done", outcome: "succeeded", finished_at: "2026-11-05T12:03:00" } };
+    render();
+    expect(await within(await section()).findByRole("link", { name: "Roll back to 1.4.0" })).toHaveAttribute("href", "/settings/version");
+  });
+
   it("after the update, shows the backup taken first", async () => {
     mockUpdates(() => ({
       ...UP_TO_DATE,
