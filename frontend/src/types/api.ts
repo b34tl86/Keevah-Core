@@ -3,7 +3,8 @@
 import type { Capability } from "@/lib/capabilities";
 
 export type Role = "super_admin" | "admin" | "viewer";
-export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned";
+/** "blocked": on a blocklist, turned away before the AI answered (issue #35); never usage. */
+export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned" | "blocked";
 export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
@@ -193,7 +194,46 @@ export interface CallLog {
   is_test: boolean;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
+  /** Likely spam (issue #35), and why; null or absent when the call doesn't look like spam. */
+  spam_reason?: SpamReason | null;
   created_at: string;
+}
+
+export type SpamReason = "no_speech" | "short_repeat" | "many_calls";
+
+/** One number or prefix on an organisation's block or allow list, or the platform's blocklist (issue #35). */
+export interface BlockEntry {
+  id: number;
+  list: "block" | "allow";
+  kind: "number" | "prefix";
+  /** As it was typed (or as the call showed it). */
+  number: string;
+  note: string | null;
+  /** Typed in Settings, blocked from a call, or added by auto-block. */
+  source: "manual" | "call" | "auto";
+  created_at: string;
+  created_by: string | null;
+  blocked_calls: number;
+  last_blocked_at: string | null;
+}
+
+export type BlockedCallAction = "hang_up" | "message" | "fallback";
+
+export interface BlockingSettings {
+  action: BlockedCallAction;
+  /** The organisation's wording for the message; null means default_message. */
+  message: string | null;
+  default_message: string;
+  auto_block: boolean;
+  has_fallback: boolean;
+}
+
+/** GET /api/tenants/{id}/call-blocking */
+export interface CallBlocking {
+  entries: BlockEntry[];
+  settings: BlockingSettings;
+  /** Numbers and prefixes the platform blocks for every organisation. */
+  platform_entries: number;
 }
 
 export interface SecurityFlag {
@@ -243,6 +283,8 @@ export interface CallLogFilters {
   q?: string;
   disposition?: Disposition;
   flagged?: boolean;
+  /** Only calls flagged as likely spam. */
+  spam?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;
@@ -639,6 +681,8 @@ export interface UsageMonth {
   calls: number;
   /** Each call rounded up to a whole minute. */
   minutes: number;
+  /** Calls turned away by a blocklist (issue #35): never in calls or minutes. */
+  blocked?: number;
 }
 
 export interface OrganisationUsage {

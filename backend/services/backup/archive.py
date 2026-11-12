@@ -325,6 +325,7 @@ ORG_ROWS: dict[str, str] = {
     "knowledge_questions": "tenant_id = :t",
     "audit_events": "tenant_id = :t",
     "waiting_audio_files": "tenant_id = :t",
+    "call_block_entries": "tenant_id = :t",  # its block and allow lists (#35); never the platform's
 }
 # Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",

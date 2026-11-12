@@ -25,6 +25,8 @@ const RETENTION = org("Data retention", "/settings/retention", "settings.recepti
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
 const CONTACTS: Page = { page: "Dial-out contacts", path: "/settings/contacts", who: "dial_out.manage", scoped: true };
+const BLOCKED: Page = { page: "Blocked numbers", path: "/settings/blocked-numbers", who: "calls.block", scoped: true };
+const PLATFORM_BLOCKED: Page = { page: "Blocked numbers (all organisations)", path: "/settings/platform-blocked-numbers", who: "operators" };
 const MEMBERS: Page = { page: "Members", path: "/settings/members", who: "members.view", scoped: true };
 const ROLES: Page = { page: "Roles & permissions", path: "/settings/roles", who: "roles.manage", scoped: true };
 const USAGE: Page = { page: "Usage", path: "/settings/usage", who: "usage.view", scoped: true };
@@ -380,6 +382,7 @@ export const SETTINGS: readonly Setting[] = [
 
   // ---- Organisation → Contacts, Users, Usage
   whole(CONTACTS, ["phone book", "address book", "numbers", "dial out", "outside numbers", "speed dial"]),
+  whole(BLOCKED, ["spam", "robocalls", "block", "blocklist", "unblock", "allow list", "nuisance calls", "auto-block"]),
   whole(MEMBERS, ["people", "team", "users", "invite", "roles", "permissions", "owners", "admins", "managers", "staff", "departments"]),
   whole(ROLES, ["roles", "permissions", "access", "custom role", "receptionist", "templates", "what people can do"]),
   whole(USAGE, ["minutes", "calls this month", "consumption", "billing"]),
@@ -410,6 +413,7 @@ export const SETTINGS: readonly Setting[] = [
     words: ["fallback"],
   },
 
+  whole(PLATFORM_BLOCKED, ["spam", "robocalls", "blocklist", "every organisation", "platform-wide"]),
   whole(PLATFORM_USAGE, ["ai cost", "spend", "billing", "every organisation"]),
   { ...PLATFORM_USAGE, label: "AI cost rates", id: "rates", words: ["pricing", "price"] },
   { ...PLATFORM_USAGE, label: "Currency", section: "AI cost rates", id: "rates-currency", words: ["usd"] },

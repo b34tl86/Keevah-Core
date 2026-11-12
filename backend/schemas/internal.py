@@ -146,3 +146,22 @@ class DialOutResult(BaseModel):
     dial: str | None = None  # what the PBX dials: the outside-line prefix, then the national number
     number: str | None = None  # E.164
     contact: str | None = None  # the contact it's saved as
+
+
+class ScreenCall(BaseModel):
+    """A new call, before the AI answers: is its caller blocked (issue #35)?"""
+    model_config = STRICT_INPUT
+
+    tenant_id: int
+    call_uuid: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+    caller_id: Annotated[str, StringConstraints(max_length=256)] = ""
+    caller_name: Annotated[str, StringConstraints(max_length=256)] | None = None
+
+
+class ScreenResult(BaseModel):
+    blocked: bool
+    # What the blocked caller gets: hung up on, a short recorded message (the recording's key, as the AI notice's),
+    # or the fallback extension.
+    action: Literal["hang_up", "message", "fallback"] | None = None
+    message_key: str | None = None
+    fallback_extension: str | None = None

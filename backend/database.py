@@ -179,6 +179,11 @@ def run_migrations(eng: Engine) -> None:
         # View text, and pages that look built by JavaScript (issue #29): what each page read, encrypted like chunks.
         _ensure_column(conn, "knowledge_pages", "text", "TEXT")
         _ensure_column(conn, "knowledge_pages", "warning", "VARCHAR(500)")
+        # Spam and robocall blocking (issue #35): what blocked callers get, likely spam on a call, and blocked calls
+        # counted apart from usage (the block lists are a new table, from create_all).
+        _ensure_column(conn, "tenants", "call_blocking", "JSON")
+        _ensure_column(conn, "call_logs", "spam_reason", "VARCHAR(20)")
+        _ensure_column(conn, "call_tallies", "blocked", "INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

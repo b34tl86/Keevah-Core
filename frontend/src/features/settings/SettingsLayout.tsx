@@ -57,6 +57,7 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/staff", label: "Staff directory", scoped: true, form: "staff" },
       { path: "/settings/dial-out", label: "Dialling out", scoped: true, form: "dial-out" },
       { path: "/settings/contacts", label: "Dial-out contacts", scoped: true, cap: "dial_out.manage" },
+      { path: "/settings/blocked-numbers", label: "Blocked numbers", scoped: true, cap: "calls.block" },
     ],
   },
   {
@@ -94,6 +95,7 @@ function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
               { path: "/settings/email", label: "Email server" },
               { path: "/settings/ai-models", label: "AI models" },
               { path: "/settings/platform-usage", label: "AI cost" },
+              { path: "/settings/platform-blocked-numbers", label: "Blocked numbers" },
               { path: "/settings/security", label: "Sign-in security" },
               { path: "/settings/backups", label: "Backups" },
               { path: "/settings/version", label: "Version" },

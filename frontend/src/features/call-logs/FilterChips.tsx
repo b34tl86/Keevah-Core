@@ -13,6 +13,7 @@ function chipValue(key: FilterKey, filters: CallLogFilters, tenantNames: Map<num
     case "disposition":
       return filters.disposition ? DISPOSITIONS[filters.disposition].label : "";
     case "flagged":
+    case "spam":
       return "Yes";
     case "date_from":
     case "date_to":

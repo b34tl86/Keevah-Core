@@ -74,7 +74,7 @@ def test_monthly_returns_12_months_with_zeros(db, tenant):
 def test_admin_sees_no_cost(admin_client, db, tenant):
     _ingest(db, tenant, datetime(2026, 10, 20, 9, 0))
     body = admin_client.get("/api/usage").json()
-    assert set(body) == {"months"} and set(body["months"][0]) == {"month", "calls", "minutes"}
+    assert set(body) == {"months"} and set(body["months"][0]) == {"month", "calls", "minutes", "blocked"}
 
 
 def test_viewer_forbidden(viewer_client, tenant):

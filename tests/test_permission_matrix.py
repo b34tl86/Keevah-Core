@@ -40,6 +40,7 @@ SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "r
 RETURNERS = {**EVERYONE, "staff_limited": HIDDEN}  # calls.mark_returned on A's billing call
 MANAGERS = {**ADMINS, "manager": ALLOW}  # settings.view, knowledge.view and knowledge.edit
 TAKERS = {**MANAGERS, "receptionist": ALLOW}  # calls.take_over and calls.take: not Staff
+BLOCKERS = TAKERS  # calls.block (issue #35): Owners, Admins, Managers and Receptionists; not Staff
 
 
 def outsider(base: dict[str, str], answer: str) -> dict[str, str]:
@@ -213,6 +214,18 @@ ROWS: list[Row] = [
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),
+    # --- spam and robocall blocking (issue #35): the lists need calls.block (not Staff); what a blocked caller gets
+    # needs settings.reception; the platform's blocklist is for operators.
+    Row("GET", "/api/tenants/{tenant_id}/call-blocking", outsider(BLOCKERS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/call-blocking/entries", outsider(BLOCKERS, HIDDEN),
+        body={"number": "+234 801 234 5678"}),
+    Row("DELETE", "/api/tenants/{tenant_id}/call-blocking/entries/{entry_id}", outsider(BLOCKERS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/call-blocking/settings", outsider(ADMINS, HIDDEN)),  # past the guard: 422
+    Row("POST", "/api/call-logs/{call_id}/block", outsider(BLOCKERS, HIDDEN)),  # the billing call's caller
+    Row("GET", "/api/system/call-blocking", outsider(SUPER, DENY)),
+    Row("POST", "/api/system/call-blocking/entries", outsider(SUPER, DENY), body={"number": "+234 801"}),
+    Row("DELETE", "/api/system/call-blocking/entries/{entry_id}", outsider(SUPER, DENY),
+        params={"entry_id": "platform_entry_id"}),
 ]
 
 
