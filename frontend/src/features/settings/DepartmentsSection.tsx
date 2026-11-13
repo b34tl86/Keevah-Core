@@ -161,6 +161,15 @@ export function DepartmentsSection({
       id="departments"
       title="Departments"
       description="Teams the receptionist can put callers through to, and how."
+      info={
+        <div className="space-y-2">
+          <p>{help}</p>
+          <p>
+            Names are saved in lowercase with underscores: “Sales Team” becomes{" "}
+            <span className="font-mono">sales_team</span>.
+          </p>
+        </div>
+      }
     >
       <div className="space-y-4">
         {fields.length === 0 ? (
@@ -169,13 +178,10 @@ export function DepartmentsSection({
           </p>
         ) : (
           <div className="@container/depts space-y-2">
-            <div className="max-w-prose space-y-1 text-sm text-muted-foreground">
-              <p id={HELP_ID}>{help}</p>
-              <p>
-                Names are saved in lowercase with underscores: “Sales Team” becomes{" "}
-                <span className="font-mono text-foreground">sales_team</span>.
-              </p>
-            </div>
+            {/* Behind the card's "?" for the eye; still each Transfer choice's description for a screen reader. */}
+            <span id={HELP_ID} hidden>
+              {help}
+            </span>
             {/* Visible column labels; each input carries the same name as its aria-label. */}
             <div aria-hidden="true" className={`${ROW_GRID} pt-2 text-sm font-medium @min-[50rem]/depts:hidden`}>
               <span>Department name</span>

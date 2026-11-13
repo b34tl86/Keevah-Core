@@ -82,7 +82,23 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const addRow = () => append(staffRow(), { shouldFocus: true, focusName: `staff.${fields.length}.name` });
 
   return (
-    <SettingsSection id="staff" title="Staff directory" description="People callers can ask for by name.">
+    <SettingsSection
+      id="staff"
+      title="Staff directory"
+      description="People callers can ask for by name."
+      info={
+        <div className="space-y-2">
+          <p>
+            Each person is put through the way their department is set up. For someone with no department,{" "}
+            {receptionist} asks them first and no notes are sent.
+          </p>
+          <p>
+            Calling from their own extension, staff are greeted by name. A dial-out PIN lets them ask {receptionist} to
+            ring an outside number, when that's turned on under Call handling.
+          </p>
+        </div>
+      }
+    >
       <div className="space-y-4">
         {fields.length === 0 ? (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
@@ -90,14 +106,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
           </p>
         ) : (
           <div className="space-y-2">
-            <p className="max-w-prose text-sm text-muted-foreground">
-              Each person is put through the way their department is set up. For someone with no department,{" "}
-              {receptionist} asks them first and no notes are sent.
-            </p>
-            <p className="max-w-prose text-sm text-muted-foreground">
-              Calling from their own extension, staff are greeted by name. A dial-out PIN lets them ask {receptionist}{" "}
-              to ring an outside number, when that's turned on under Call handling. Renaming someone removes their PIN.
-            </p>
+            <p className="max-w-prose text-sm text-muted-foreground">Renaming someone removes their PIN.</p>
             {/* Column labels from 640px; each field has its own label too, which a screen reader reads. */}
             <div aria-hidden="true" className={cn(ROW_GRID, "hidden pt-2 text-sm font-medium sm:grid")}>
               <span>Name</span>
