@@ -26,7 +26,7 @@ import { SettingsSection } from "./SettingsSection";
 
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
 // From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
-const WIDE_COLUMNS = "grid-cols-[minmax(0,1fr)_6rem_7.5rem_minmax(0,1fr)_17rem_2rem]";
+const WIDE_COLUMNS = "grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
   `Cold puts the caller straight through. Warm: ${receptionist} asks your colleague first. Use Cold for ring groups, queues or menus.`;
@@ -279,7 +279,7 @@ function DepartmentItem({
     <li
       className={cn(
         "group/dept relative space-y-1 py-4 first:pt-0 last:pb-0",
-        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,1fr)_6rem_7.5rem_minmax(0,1fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
+        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
       )}
     >
       <span id={rowLabelId} hidden>
