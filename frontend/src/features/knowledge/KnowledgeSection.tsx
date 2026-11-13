@@ -24,7 +24,7 @@ export function KnowledgeSection({
   const headingId = `${id}-heading`;
   return (
     <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", flush && "gap-0 pb-0")}>
-      <CardHeader className="border-b">
+      <CardHeader>
         <CardTitle>
           <h2 id={headingId}>{title}</h2>
         </CardTitle>

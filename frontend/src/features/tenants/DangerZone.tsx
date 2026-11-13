@@ -52,7 +52,7 @@ export function DangerZone({ tenant }: { tenant: Tenant }) {
       aria-labelledby="danger-zone-heading"
       className="max-w-3xl scroll-mt-20 ring-destructive/30"
     >
-      <CardHeader className="border-b">
+      <CardHeader>
         <CardTitle>
           <h2 id="danger-zone-heading">Danger zone</h2>
         </CardTitle>

@@ -100,7 +100,7 @@ function SettingsSkeleton({ title }: { title: string }) {
         <div className={`${PAGE_COLUMN} space-y-6`}>
           {[3, 2].map((rows, i) => (
             <Card key={i}>
-              <CardHeader className="border-b">
+              <CardHeader>
                 <Skeleton className="h-5 w-40" />
                 <Skeleton className="h-4 w-72 max-w-full" />
               </CardHeader>

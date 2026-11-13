@@ -122,7 +122,7 @@ function Uploads({
   const files = audio?.files ?? [];
   return (
     <Card id="waiting-uploads" role="region" aria-labelledby={`${id}-title`} className="scroll-mt-20">
-      <CardHeader className="border-b">
+      <CardHeader>
         <CardTitle>
           <h2 id={`${id}-title`}>Uploads</h2>
         </CardTitle>
@@ -290,7 +290,7 @@ function WaitingTestCall({ tenant, dirty }: { tenant: Tenant; dirty: boolean }) 
   const status = test.data && describe(test.data);
   return (
     <Card id="waiting-test" role="region" aria-labelledby={`${id}-title`} className="scroll-mt-20">
-      <CardHeader className="border-b">
+      <CardHeader>
         <CardTitle>
           <h2 id={`${id}-title`}>Test call</h2>
         </CardTitle>
