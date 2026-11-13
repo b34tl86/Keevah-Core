@@ -17,6 +17,7 @@ import { possessive } from "@/lib/wording";
 import type { UsageMonth } from "@/types/api";
 import { organisationUsageQuery } from "./api";
 import { formatCount, formatMonth } from "./format";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const PAGE_TITLE = "Usage";
 const TABLE_HEADING_ID = "usage-by-month";
@@ -61,7 +62,7 @@ export function UsagePage() {
   const months = usage.data?.months;
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title={PAGE_TITLE}
         description={`Calls the receptionist answered and their minutes, month by month; months follow ${possessive(organisation)} time zone. Each call counts in whole minutes, rounded up. Test calls aren't counted.`}

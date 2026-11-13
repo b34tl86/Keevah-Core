@@ -18,6 +18,7 @@ import { aiModelsQuery, geminiKeyQuery, systemApi, systemKeys, type AiModels } f
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const MODEL = /^[a-z0-9][a-z0-9.-]{1,79}$/;
 const modelName = z.string().trim().regex(MODEL, "Use Google's model id: lowercase letters, digits, dots and hyphens.");
@@ -33,7 +34,7 @@ const toValues = (m: AiModels): Values => ({ ...m, summary_fallback_model: m.sum
 export function AiModelsPage() {
   const models = useQuery(aiModelsQuery());
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="AI models"
         description="The Google Gemini key and models every organisation's calls use. A change applies from the next call; nothing restarts."

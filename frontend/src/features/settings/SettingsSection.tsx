@@ -1,44 +1,83 @@
 import { useContext, type ReactNode } from "react";
 import { cn } from "cn";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { InfoTip } from "@/components/common/InfoTip";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLabel } from "./page-label";
 import type { SectionId } from "./settings-form";
 import { SoleSection } from "./sole-section";
 
-/** One settings card: an anchor target for links and the search, and a labelled region. */
+/**
+ * One settings card: an anchor target for links and the search, and a labelled region. Its header is one row
+ * (title, a "?" for `info`, then `action`), with `description` under it only for what must stay in view.
+ */
 export function SettingsSection({
   id,
   title,
   description,
+  info,
+  action,
   children,
   className,
 }: {
   id: SectionId;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
+  info?: ReactNode;
+  action?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   const sole = useContext(SoleSection);
+  const page = useContext(PageLabel);
   const headingId = `${id}-heading`;
+  const tip = info ? <InfoTip label={title}>{info}</InfoTip> : null;
   if (sole) {
     return (
       <Card id={id} role="region" aria-label={title} className={cn("scroll-mt-20", className)}>
         <CardContent className="space-y-6">
-          <p className="max-w-[65ch] text-sm text-muted-foreground">{description}</p>
+          {(description || tip) && (
+            <p className="max-w-[65ch] text-sm text-muted-foreground">
+              {description} {tip}
+            </p>
+          )}
           {children}
         </CardContent>
       </Card>
     );
   }
+  // The page's lead card: the page header above already gives its title and what it's for.
+  if (page !== null && title === page) {
+    return (
+      <Card id={id} role="region" aria-label={title} className={cn("relative scroll-mt-20", className)}>
+        {tip && <div className="absolute top-3 right-3">{tip}</div>}
+        <CardContent className={cn(tip && "pr-12")}>{children}</CardContent>
+      </Card>
+    );
+  }
   return (
     <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", className)}>
-      <CardHeader className="border-b">
-        <CardTitle>
-          <h2 id={headingId}>{title}</h2>
-        </CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
+      <SectionHeader headingId={headingId} title={title} description={description} tip={tip} action={action} />
       <CardContent>{children}</CardContent>
     </Card>
+  );
+}
+
+/** A card's header in one row: title, its "?", then any action on the right; a kept description under it. */
+export function SectionHeader({ headingId, title, description, tip, action }: {
+  headingId: string;
+  title: string;
+  description?: ReactNode;
+  tip?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <CardHeader>
+      <CardTitle className="flex items-center gap-1">
+        <h2 id={headingId}>{title}</h2>
+        {tip}
+      </CardTitle>
+      {description && <CardDescription className="max-w-[65ch]">{description}</CardDescription>}
+      {action && <CardAction>{action}</CardAction>}
+    </CardHeader>
   );
 }

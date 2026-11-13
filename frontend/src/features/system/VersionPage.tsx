@@ -44,6 +44,7 @@ import {
 import { Choices } from "./BackUpNow";
 import { formatLocal, underWay } from "./updates";
 import { UpdateProgress } from "./UpdatesSection";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const FOLLOW_EVERY_MS = 3_000;
 
@@ -55,7 +56,7 @@ export function VersionPage() {
   const busy = underWay(updates.data);
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader title="Version" description="The version of Keevah installed here, and the earlier versions you can go back to if an update causes problems." />
       {versions.isError ? (
         <ErrorState error={versions.error} title="Couldn't load the versions" onRetry={() => void versions.refetch()} />

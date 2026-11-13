@@ -28,6 +28,7 @@ import {
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 export function CalendarAppsPage() {
   const apps = useQuery(calendarAppsQuery());
@@ -36,7 +37,7 @@ export function CalendarAppsPage() {
   useUnsavedChangesGuard(dirty.google || dirty.microsoft);
   const onDirty = useCallback((provider: CalendarProvider, value: boolean) => setDirty((d) => (d[provider] === value ? d : { ...d, [provider]: value })), []);
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="Calendar apps"
         description="Set up Google and Microsoft 365 once here, and every organisation can connect its calendars for booking appointments."

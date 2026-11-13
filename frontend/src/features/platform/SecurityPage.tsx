@@ -17,6 +17,7 @@ import { securityPolicyQuery, systemApi, systemKeys, type SecurityPolicy } from 
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const whole = (min: number, max: number) =>
   z
@@ -51,7 +52,7 @@ const toValues = (p: SecurityPolicy): Values => ({
 export function SecurityPage() {
   const policy = useQuery(securityPolicyQuery());
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="Sign-in security"
         description="Rules for every account on the platform. Each applies from the next sign-in or password change, and every change is recorded in the audit log."
