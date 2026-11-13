@@ -109,12 +109,20 @@ export function FilterBar({
             />
           </Button>
 
-          {/* Kept mounted while hidden so half-typed values survive collapsing the panel. */}
+          {/* Kept mounted while closed so half-typed values survive collapsing the panel. It folds open by its row
+              height (as Settings' groups do); closed, it's out of the tab order and hidden from screen readers. The
+              clip box reaches 4px past each side so the fields' focus rings aren't cut off. */}
           <div
             id="call-filter-more"
-            hidden={!moreOpen}
-            className={cn("grid gap-4 pt-1 sm:grid-cols-2", canFilterTenant ? "lg:grid-cols-5" : "lg:grid-cols-4")}
+            inert={!moreOpen}
+            aria-hidden={!moreOpen || undefined}
+            className={cn(
+              "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+              moreOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+            )}
           >
+          <div className={cn("-mx-1 overflow-hidden px-1 transition-opacity duration-200", !moreOpen && "opacity-0")}>
+          <div className={cn("grid gap-4 pt-1 pb-1 sm:grid-cols-2", canFilterTenant ? "lg:grid-cols-5" : "lg:grid-cols-4")}>
             {MORE_TEXT_FIELDS.map(({ key, placeholder, inputMode }) => (
               <Field key={key}>
                 <FieldLabel htmlFor={`call-filter-${key}`}>{FILTER_LABELS[key]}</FieldLabel>
@@ -183,6 +191,8 @@ export function FilterBar({
                 </FieldDescription>
               </div>
             </Field>
+          </div>
+          </div>
           </div>
         </form>
       </CardContent>

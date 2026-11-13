@@ -290,8 +290,14 @@ describe("Setup: the test call", () => {
     await waitFor(() => expect(status).toHaveTextContent("Answered"));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     await waitFor(() => expect(status).toHaveTextContent("Talking to Sarah"));
+    // The step just reached grows in; the ones before it stay still.
+    const dotOf = (step: string) => within(within(card()).getByRole("list", { name: "Test call steps" })).getByText(step).previousElementSibling!;
+    expect(dotOf("Talking to Sarah")).toHaveClass("step-reached");
+    expect(dotOf("Answered")).not.toHaveClass("step-reached");
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     await waitFor(() => expect(status).toHaveTextContent("Finished"));
+    // Passing is the one beat in setup: the last dot pulses.
+    expect(dotOf("Finished")).toHaveClass("step-passed");
     const read = within(card()).getByRole("link", { name: "Read the call" });
     expect(read).toHaveAttribute("href", "/call-logs/555");
     expect(read).toHaveTextContent(/^Read the call$/);
