@@ -44,7 +44,7 @@ export function CallerSettingsCard({ tenantId }: { tenantId: number }) {
   const settings = useQuery(callerSettingsQuery(tenantId));
   return (
     <Card id="returning-callers" role="region" aria-labelledby="returning-callers-heading" className="scroll-mt-20">
-      <CardHeader className="border-b">
+      <CardHeader>
         <CardTitle>
           <h2 id="returning-callers-heading">Returning callers</h2>
         </CardTitle>
