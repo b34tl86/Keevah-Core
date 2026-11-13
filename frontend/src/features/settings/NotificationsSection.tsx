@@ -60,7 +60,7 @@ export function NotificationsSection({
           <FieldError id="notification-email-error">{errors.notification_email?.message}</FieldError>
         </Field>
 
-        <Field className="max-w-md">
+        <Field className="[&>*:not([data-slot=field-description])]:max-w-md">
           <FieldLabel htmlFor="email-trigger">Which calls</FieldLabel>
           <NativeSelect id="email-trigger" aria-describedby="email-trigger-description" {...register("email_trigger")}>
             <option value="all">Every call</option>

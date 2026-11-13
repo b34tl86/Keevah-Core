@@ -115,7 +115,7 @@ export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }
         </div>
       </Field>
       {on && (
-        <Field data-invalid={!!error} className="sm:max-w-xs">
+        <Field data-invalid={!!error} className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
           <FieldLabel htmlFor={prefixId}>
             Outside line prefix <span className="font-normal text-muted-foreground">(optional)</span>
           </FieldLabel>

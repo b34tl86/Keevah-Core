@@ -53,7 +53,7 @@ export function StaffRecognitionSection({ form, tenantId }: { form: UseFormRetur
       description="Calling from their own extension, staff are greeted by first name. If your phone system sends the extension with something in front of it, or as a full number, tell Keevah here. The caller ID only decides the greeting: dialling out always needs the person's PIN."
     >
       <div className="grid gap-6">
-        <Field data-invalid={!!lengthError} className="sm:max-w-xs">
+        <Field data-invalid={!!lengthError} className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
           <FieldLabel htmlFor={lengthId}>
             Extension length <span className="font-normal text-muted-foreground">(optional)</span>
           </FieldLabel>
@@ -76,7 +76,7 @@ export function StaffRecognitionSection({ form, tenantId }: { form: UseFormRetur
           <FieldError id={`${lengthId}-error`}>{lengthError}</FieldError>
         </Field>
 
-        <Field data-invalid={!!prefixesError} className="sm:max-w-md">
+        <Field data-invalid={!!prefixesError} className="sm:[&>*:not([data-slot=field-description])]:max-w-md">
           <FieldLabel htmlFor={prefixesId}>
             Prefixes to take off <span className="font-normal text-muted-foreground">(optional)</span>
           </FieldLabel>

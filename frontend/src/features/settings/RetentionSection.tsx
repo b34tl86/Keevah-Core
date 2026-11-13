@@ -19,7 +19,7 @@ export function RetentionSection({ form }: { form: UseFormReturn<SettingsValues>
       description="How long call logs, transcripts and AI summaries are kept. Older calls are deleted automatically, and each deletion is recorded in the audit log."
     >
       <FieldGroup>
-        <Field className="max-w-sm">
+        <Field className="[&>*:not([data-slot=field-description])]:max-w-sm">
           <FieldLabel htmlFor="retention-days">Keep call history for</FieldLabel>
           <NativeSelect
             id="retention-days"

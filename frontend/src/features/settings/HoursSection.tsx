@@ -20,7 +20,7 @@ export function HoursSection({ form, canChangeZone = true }: { form: UseFormRetu
       description="When staff can take transferred calls. Outside these hours the receptionist takes a message and tells callers when you reopen."
     >
       <FieldGroup>
-        <Field data-invalid={!!errors.time_zone} className="max-w-sm">
+        <Field data-invalid={!!errors.time_zone} className="[&>*:not([data-slot=field-description])]:max-w-sm">
           <FieldLabel htmlFor="time-zone">Time zone</FieldLabel>
           <NativeSelect
             id="time-zone"

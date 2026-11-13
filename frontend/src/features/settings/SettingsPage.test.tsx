@@ -2379,3 +2379,21 @@ describe("SettingsPage: what each person can change", () => {
     expect(router.state.location.pathname).toBe("/settings/knowledge");
   });
 });
+
+describe("SettingsPage: shorter layout", () => {
+  it("voice and greeting: name and voice share a row", async () => {
+    mockTenantApi();
+    renderSettings({ page: "receptionist" });
+    const name = await screen.findByLabelText("Receptionist name");
+    const row = name.closest("[data-slot=field-row]");
+    expect(row).not.toBeNull();
+    expect(row).toContainElement(screen.getByLabelText(/Receptionist voice/));
+  });
+
+  it("voice and greeting: the persona box starts small and grows with its text", async () => {
+    mockTenantApi();
+    renderSettings({ page: "receptionist" });
+    const persona = await screen.findByLabelText(/Persona/);
+    expect(persona).toHaveAttribute("rows", "5");
+  });
+});

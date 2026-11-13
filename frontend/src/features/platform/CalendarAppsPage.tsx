@@ -29,6 +29,7 @@ import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import { PAGE_COLUMN } from "@/components/common/layout";
+import { FieldRow } from "@/components/common/FieldRow";
 
 export function CalendarAppsPage() {
   const apps = useQuery(calendarAppsQuery());
@@ -229,7 +230,8 @@ function ProviderForm({
         <div className="space-y-6">
           <div className="text-sm text-muted-foreground">{copy.help}</div>
           <FormError message={formError} />
-          <FieldGroup className="grid gap-6">
+          <FieldGroup className="grid gap-4">
+            <FieldRow>
             <Field data-invalid={!!errors.client_id}>
               <FieldLabel htmlFor={id("client_id")}>{copy.idLabel}</FieldLabel>
               <Input
@@ -245,7 +247,7 @@ function ProviderForm({
             </Field>
             <Field data-invalid={!!errors.client_secret}>
               <FieldLabel htmlFor={id("client_secret")}>Client secret</FieldLabel>
-              <div className="max-w-md">
+              <div>
                 <PasswordInput
                   id={id("client_secret")}
                   autoComplete="off"
@@ -262,6 +264,7 @@ function ProviderForm({
               </FieldDescription>
               <FieldError id={id("client_secret-error")}>{errors.client_secret?.message}</FieldError>
             </Field>
+            </FieldRow>
             {provider === "microsoft" && (
               <Field data-invalid={!!errors.tenant}>
                 <FieldLabel htmlFor={id("tenant")}>Directory (tenant) ID</FieldLabel>

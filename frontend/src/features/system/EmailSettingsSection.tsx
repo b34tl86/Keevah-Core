@@ -171,7 +171,7 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
               <FieldError id={`${id}-port-err`}>{errors.smtp_port?.message}</FieldError>
             </Field>
 
-            <Field data-invalid={!!errors.smtp_username} className="sm:col-span-2">
+            <Field data-invalid={!!errors.smtp_username}>
               <FieldLabel htmlFor={`${id}-user`}>SMTP username</FieldLabel>
               <Input
                 id={`${id}-user`}
