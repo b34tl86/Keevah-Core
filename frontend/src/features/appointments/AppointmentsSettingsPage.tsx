@@ -481,10 +481,11 @@ function DayRow({ form, day, label }: { form: UseFormReturn<Values>; day: Weekda
   const errorId = useId();
   const messages = fields.map((_f, i) => dayErrors?.[i]?.to?.message).filter(Boolean);
   return (
-    <li className="grid gap-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[7rem_1fr]">
-      <span className="pt-1.5 text-sm font-medium">{label}</span>
-      <div className="space-y-2">
-        {fields.length === 0 && <p className="pt-1.5 text-sm text-muted-foreground">Not bookable</p>}
+    <li className="grid items-center gap-2 py-2 first:pt-0 last:pb-0 sm:grid-cols-[7rem_1fr]">
+      <span className="text-sm font-medium">{label}</span>
+      {/* One line per day: its periods, or "Not bookable", then the button to add one. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {fields.length === 0 && <p className="text-sm text-muted-foreground">Not bookable</p>}
         {fields.map((field, i) => {
           const invalid = !!dayErrors?.[i]?.to;
           return (
@@ -538,7 +539,7 @@ function DayRow({ form, day, label }: { form: UseFormReturn<Values>; day: Weekda
           </Button>
         )}
         {messages.length > 0 && (
-          <p id={errorId} className="text-sm text-destructive">
+          <p id={errorId} className="basis-full text-sm text-destructive">
             {messages[0]}
           </p>
         )}
