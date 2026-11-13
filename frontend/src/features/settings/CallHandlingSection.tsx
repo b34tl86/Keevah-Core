@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InfoTip } from "@/components/common/InfoTip";
 import { describedBy, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 import { useSettingsHref } from "./use-settings-href";
@@ -51,7 +52,12 @@ export function CallHandlingSection({ form }: { form: UseFormReturn<SettingsValu
           const error = errors[name]?.message;
           return (
             <Field key={name} data-invalid={!!error}>
-              <FieldLabel htmlFor={id}>{label}</FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                <InfoTip label={label} id={`${id}-help`}>
+                  {help}
+                </InfoTip>
+              </div>
               <div className="flex items-center gap-2">
                 <Input
                   id={id}
@@ -63,7 +69,6 @@ export function CallHandlingSection({ form }: { form: UseFormReturn<SettingsValu
                 />
                 <span className="text-sm text-muted-foreground">{unit}</span>
               </div>
-              <FieldDescription id={`${id}-help`}>{help}</FieldDescription>
               <FieldError id={`${id}-error`}>{error}</FieldError>
             </Field>
           );
@@ -90,8 +95,12 @@ export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }
       description={
         <>
           Calls go out at the organisation&apos;s cost, so this is off until you turn it on. Each person needs a PIN,
-          set in the <Link to={staff}>Staff directory</Link>. Numbers they dial are saved to{" "}
-          <Link to={contacts}>Contacts</Link>.
+          set in the <Link to={staff}>Staff directory</Link>.
+        </>
+      }
+      info={
+        <>
+          Numbers they dial are saved to <Link to={contacts}>Contacts</Link>.
         </>
       }
     >
@@ -104,14 +113,14 @@ export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }
           aria-describedby="dial-out-enabled-description"
           onCheckedChange={(checked) => form.setValue("dial_out_enabled", checked === true, { shouldDirty: true })}
         />
-        <div className="grid gap-1">
+        <div className="flex items-center gap-1">
           <FieldLabel htmlFor="dial-out-enabled" className="cursor-pointer">
             Staff can dial outside numbers through Keevah
           </FieldLabel>
-          <FieldDescription id="dial-out-enabled-description">
+          <InfoTip label="Staff can dial outside numbers through Keevah" id="dial-out-enabled-description">
             Someone on the staff list, calling from their own extension, can ask for a UAE mobile or landline and is put
             through after keying in their dial-out PIN.
-          </FieldDescription>
+          </InfoTip>
         </div>
       </Field>
       {on && (

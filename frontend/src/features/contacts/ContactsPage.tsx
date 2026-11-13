@@ -212,20 +212,22 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
     <div className="space-y-6">
       <PageHeader
         title="Contacts"
-        description={`People and numbers ${organisation} knows: callers who gave their name, outside numbers staff dial through Keevah, and contacts you add.`}
+        description={
+          <>
+            {`People and numbers ${organisation} knows: callers who gave their name, outside numbers staff dial through Keevah, and contacts you add.`}{" "}
+            Staff dial out only when it&apos;s turned on in{" "}
+            <Link to={isSuper ? `/settings/dial-out?tenant_id=${tenantId}` : "/settings/dial-out"}>
+              Dialling out
+            </Link>
+            , and only with their own PIN.
+          </>
+        }
         actions={
           <Button ref={addButton} onClick={(event) => openDialog(null, event.currentTarget)}>
             {addLabel}
           </Button>
         }
       />
-      <p className="max-w-prose text-sm text-muted-foreground">
-        Staff dial out only when it&apos;s turned on in{" "}
-        <Link to={isSuper ? `/settings/dial-out?tenant_id=${tenantId}` : "/settings/dial-out"}>
-          Dialling out
-        </Link>
-        , and only with their own PIN.
-      </p>
 
       <CallerSettingsCard tenantId={tenantId} />
 

@@ -32,7 +32,7 @@ export function DepartmentWaitingSection({ form, tenant }: { form: UseFormReturn
     <SettingsSection
       id="department-waiting"
       title="Waiting audio by department"
-      description={
+      info={
         <>
           What callers waiting for each department hear. Most use the organisation&apos;s, set in{" "}
           <Link to={href}>Waiting audio</Link>.
