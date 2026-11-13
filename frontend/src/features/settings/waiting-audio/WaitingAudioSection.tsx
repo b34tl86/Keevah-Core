@@ -22,6 +22,7 @@ import { SettingsSection } from "../SettingsSection";
 import { lengthOf, waitingApi, waitingAudioQuery } from "./api";
 import { PlayerProblem, PreviewButton } from "./parts";
 import { useAudioPlayer, type AudioPlayer } from "./use-audio-player";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const SOURCES: Array<{ value: WaitingSource; label: string; hint: string }> = [
   { value: "tone", label: "Hold tone", hint: "A soft tone every few seconds, so callers know the line is still open." },
@@ -209,12 +210,12 @@ function Messages({
 
   return (
     <div id="waiting-messages" className="grid scroll-mt-24 gap-3">
-      <div>
+      <div className="flex items-center gap-1">
         <h3 className="text-sm font-medium">Waiting messages</h3>
-        <FieldDescription id="waiting-messages-help">
+        <InfoTip label="Waiting messages" id="waiting-messages-help">
           Optional. A short message between the music every so often, such as “Thanks for waiting, we&apos;ll be with
           you shortly.” Several messages take turns. Typed ones are spoken in the receptionist&apos;s voice.
-        </FieldDescription>
+        </InfoTip>
       </div>
       {fields.length > 0 && (
         <ol className="grid gap-3">

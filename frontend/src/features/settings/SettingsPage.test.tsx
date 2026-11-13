@@ -2419,3 +2419,15 @@ describe("SettingsPage: departments on one line", () => {
     expect(screen.getByRole("button", { name: `Remove ${long}` })).toBeInTheDocument();
   });
 });
+
+describe("SettingsPage: explanations behind ?", () => {
+  it("voice and greeting: explanations sit behind ?, the name hint stays", async () => {
+    mockTenantApi();
+    renderSettings({ page: "receptionist" });
+    expect(await screen.findByText("Leave empty for no name.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "More about Reduce background noise on callers' audio" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Reduce background noise on callers' audio" })).toHaveAccessibleDescription(
+      /Steady sounds like air conditioning/,
+    );
+  });
+});
