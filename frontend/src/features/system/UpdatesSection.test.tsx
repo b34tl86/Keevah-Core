@@ -413,6 +413,9 @@ describe("GitHub access", () => {
     const access = within(region).getByRole("form", { name: "GitHub access" });
     expect(within(access).getByText(/No token./)).toBeInTheDocument();
     expect(within(access).getByRole("button", { name: "Save token" })).toBeDisabled();
+    // No token yet: how to make one, and its narrow scope, are on the page rather than behind a "?".
+    expect(within(access).getByText(/Fine-grained tokens, with access to only Keevah-Core/)).toBeVisible();
+    expect(within(access).queryByRole("button", { name: "More about GitHub access" })).not.toBeInTheDocument();
 
     await user.type(within(access).getByLabelText("Token"), `  ${TOKEN} `);
     await user.click(within(access).getByRole("button", { name: "Save token" }));
@@ -420,6 +423,8 @@ describe("GitHub access", () => {
     expect(puts).toEqual([{ token: TOKEN }]);
     expect(within(access).getByText("WXYZ")).toBeInTheDocument();
     expect(within(access).getByLabelText("New token")).toHaveValue("");
+    // Saved: the steps wait behind the "?".
+    expect(within(access).getByRole("button", { name: "More about GitHub access" })).toBeInTheDocument();
 
     await user.click(within(access).getByRole("button", { name: "Remove token" }));
     expect(await within(access).findByText(/No token./)).toBeInTheDocument();

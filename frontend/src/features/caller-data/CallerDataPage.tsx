@@ -108,8 +108,8 @@ function CallerData({ tenantId }: { tenantId: number }) {
             />
             {problem && <FieldError id={`${id}-problem`}>{problem}</FieldError>}
           </Field>
-          {/* The label row is as tall as its "?" (24px), then the field's 8px gap. */}
-          <Button type="submit" className="sm:mt-8" disabled={search.isPending}>
+          {/* Level with the box: the label line (about 19px, the "?" doesn't make it taller), then the field's 8px gap. */}
+          <Button type="submit" className="sm:mt-7" disabled={search.isPending}>
             <SearchIcon data-icon="inline-start" aria-hidden="true" />
             Search
           </Button>
@@ -241,7 +241,7 @@ function CallerFoundView({
             <SourceList key={source.key} source={source} />
           ))}
           <div className="flex flex-wrap items-center gap-3 border-t pt-4">
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <Button
                 variant="outline"
                 disabled={optOut.isPending}

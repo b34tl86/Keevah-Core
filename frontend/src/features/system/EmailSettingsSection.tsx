@@ -173,8 +173,7 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
             </Field>
 
             <Field data-invalid={!!errors.smtp_username}>
-              {/* As tall as the password's label with its "?", so the two boxes line up. */}
-              <FieldLabel htmlFor={`${id}-user`} className="min-h-6">
+              <FieldLabel htmlFor={`${id}-user`}>
                 SMTP username
               </FieldLabel>
               <Input
