@@ -1,5 +1,6 @@
 // Issue #42: a frustrated or stuck caller shows Needs attention on the live call card, in words, with the reason.
 import { screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
@@ -54,5 +55,29 @@ describe("Live calls: Needs attention", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Needs attention")).toBeInTheDocument();
     expect(within(dialog).getByText(/seems frustrated or stuck/)).toBeInTheDocument();
+  });
+});
+
+describe("Live calls: motion", () => {
+  // A caller who comes in after the page opened drops into the list; those already on the line stay still.
+  function Harness() {
+    const [calls, setCalls] = useState([CALM]);
+    return (
+      <>
+        <button type="button" onClick={() => setCalls([CALM, UPSET])}>
+          Ring
+        </button>
+        <LiveCalls calls={calls} liveCount={calls.length} summarizingCalls={new Map()} status="live" />
+      </>
+    );
+  }
+
+  it("animates only a call that arrives after the list is shown", async () => {
+    const { user } = renderPage(<Harness />, { me: makeMe("receptionist") });
+    const row = (name: RegExp) => screen.getByRole("button", { name }).closest("li")!;
+    expect(row(/Calm Caller/)).not.toHaveClass("board-arrive");
+    await user.click(screen.getByRole("button", { name: "Ring" }));
+    expect(row(/Upset Caller/)).toHaveClass("board-arrive");
+    expect(row(/Calm Caller/)).not.toHaveClass("board-arrive");
   });
 });

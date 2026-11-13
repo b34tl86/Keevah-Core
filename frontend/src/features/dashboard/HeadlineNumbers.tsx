@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { RollingValue } from "@/features/board/RollingValue";
 import { useNow } from "@/hooks/use-now";
 import type { Bucket, Stats } from "./api";
 import { count, hoursAndMinutes, minutesSeconds, wholeMinutes } from "./figures";
@@ -145,7 +146,9 @@ function Tile({ label, value, note, change, trend, by }: {
         <p id={id} className="text-sm text-muted-foreground">
           {label}
         </p>
-        <p className="mt-1 text-[1.75rem] leading-tight font-semibold tracking-[-0.02em] tabular-nums">{value}</p>
+        <p className="mt-1 text-[1.75rem] leading-tight font-semibold tracking-[-0.02em] tabular-nums">
+          <RollingValue value={value} />
+        </p>
         {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
         {change && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{change}</p>}
       </div>

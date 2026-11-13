@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { ToneBadge } from "@/components/common/badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { RollingValue } from "@/features/board/RollingValue";
 import { useNow } from "@/hooks/use-now";
 import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, humanize, pluralize } from "@/lib/format";
@@ -48,6 +49,7 @@ export function LiveCalls({
   const isSummarizing = Boolean(open && summarizingCalls.has(open) && !calls.some((c) => c.call_uuid === open));
   const matchingLog = open && recentLogs ? recentLogs.find((l) => l.call_uuid === open) : null;
   const wrapping = summarizingList.length;
+  const isNew = useArrivals(calls, status === "live");
 
   return (
     <section aria-labelledby="live-calls-title" className="min-w-0 space-y-3">
@@ -60,11 +62,13 @@ export function LiveCalls({
       <div className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
         {(liveCount > 0 || wrapping > 0) && (
           <p className="px-4 py-2.5 text-sm text-muted-foreground">
-            <span className="font-semibold text-foreground tabular-nums">{count(liveCount)}</span> on the line now
+            <RollingValue value={count(liveCount)} className="font-semibold text-foreground tabular-nums" /> on the line
+            now
             {wrapping > 0 && (
               <>
                 {" · "}
-                <span className="font-semibold text-foreground tabular-nums">{count(wrapping)}</span> wrapping up
+                <RollingValue value={count(wrapping)} className="font-semibold text-foreground tabular-nums" /> wrapping
+                up
               </>
             )}
           </p>
@@ -76,7 +80,7 @@ export function LiveCalls({
         ) : totalCount ? (
           <ul className="divide-y divide-board-rule">
             {calls.map((call) => (
-              <li key={call.call_uuid}>
+              <li key={call.call_uuid} className={isNew(call.call_uuid) ? "board-arrive" : undefined}>
                 <LiveCallRow
                   call={call}
                   organisation={organisationNames?.get(call.tenant_id)}
@@ -85,7 +89,7 @@ export function LiveCalls({
               </li>
             ))}
             {summarizingList.map((call) => (
-              <li key={call.call_uuid}>
+              <li key={call.call_uuid} className="board-settle">
                 <SummarizingCallRow
                   call={call}
                   organisation={organisationNames?.get(call.tenant_id)}
@@ -127,6 +131,19 @@ function LiveIndicator({ status }: { status: LiveState }) {
       </ToneBadge>
     </span>
   );
+}
+
+/**
+ * Calls that came in after the stream first went live. Those already on the line when the page opened stay
+ * still; a new caller drops in, so the eye catches them. The first live render records who was already there.
+ */
+function useArrivals(calls: LiveCall[], live: boolean) {
+  const [already, setAlready] = useState<Set<string> | null>(null);
+  if (live && already === null) {
+    // Adjusting state while rendering is React's pattern for reacting to a changed prop.
+    setAlready(new Set(calls.map((c) => c.call_uuid)));
+  }
+  return (uuid: string) => already !== null && !already.has(uuid);
 }
 
 /** Announces only the active-call count, and how many need attention, debounced, so screen readers aren't flooded. */
