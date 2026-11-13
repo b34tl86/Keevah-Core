@@ -10,6 +10,7 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { z } from "zod";
 import { cn } from "cn";
+import { InfoTip } from "@/components/common/InfoTip";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
@@ -48,7 +49,8 @@ export function PlatformUsagePage() {
     <div className="max-w-4xl space-y-6">
       <PageHeader
         title="AI cost"
-        description="Every organisation's calls and call minutes for a month, with an estimate of what the AI cost. The estimate comes from the rates below; it isn't a bill. Test calls aren't counted."
+        description="Every organisation's calls and call minutes for a month, with an estimate of what the AI cost."
+        info="The estimate comes from the rates below; it isn't a bill. Test calls aren't counted."
         actions={
           <Button variant="outline" asChild>
             <a href={usageCsvUrl(month)} download>
@@ -60,11 +62,17 @@ export function PlatformUsagePage() {
       />
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label htmlFor={pickerId} className="text-sm font-medium">
-          Month
-        </label>
+        <div className="flex items-center gap-1">
+          <label htmlFor={pickerId} className="text-sm font-medium">
+            Month
+          </label>
+          <InfoTip label="Month" id={`${pickerId}-help`}>
+            Months follow each organisation&apos;s own time zone.
+          </InfoTip>
+        </div>
         <NativeSelect
           id={pickerId}
+          aria-describedby={`${pickerId}-help`}
           value={month ?? ""}
           onChange={(e) => setParams({ month: e.target.value })}
           className="w-48"
@@ -77,7 +85,6 @@ export function PlatformUsagePage() {
             </option>
           ))}
         </NativeSelect>
-        <p className="text-xs text-muted-foreground">Months follow each organisation's own time zone.</p>
       </div>
 
       {usage.isError && !data ? (
@@ -213,7 +220,7 @@ function RatesSection() {
     <Section
       id="rates"
       title="AI cost rates"
-      description="What the AI costs you, to estimate each organisation's cost: a price per call minute and per call. A change applies from this month on; earlier months keep the rates they had. There's one currency for every month: changing it relabels earlier months' estimates, without converting them."
+      info="What the AI costs you, to estimate each organisation's cost: a price per call minute and per call. A change applies from this month on; earlier months keep the rates they had."
     >
       {rates.isError ? (
         <ErrorState error={rates.error} title="Couldn't load the rates" onRetry={() => void rates.refetch()} />
@@ -262,17 +269,35 @@ function RatesForm({ saved }: { saved: CostRates }) {
     save.mutate({ currency: v.currency, per_minute: Number(v.per_minute), per_call: Number(v.per_call) });
   });
 
-  const field = (name: (typeof FIELDS)[number], label: string, help: string, props: ComponentProps<"input">) => {
+  const field = (
+    name: (typeof FIELDS)[number],
+    label: string,
+    help: string,
+    props: ComponentProps<"input">,
+    more?: string,
+  ) => {
     const id = name === "currency" ? CURRENCY_FIELD_ID : `rates-${name}`;
     return (
       <Field data-invalid={!!errors[name]}>
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        {more ? (
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+            <InfoTip label={label} id={`${id}-more`}>
+              {more}
+            </InfoTip>
+          </div>
+        ) : (
+          // As tall as the label beside it with a "?", so the three boxes line up.
+          <FieldLabel htmlFor={id} className="min-h-6">
+            {label}
+          </FieldLabel>
+        )}
         <Input
           id={id}
           autoComplete="off"
           spellCheck={false}
           aria-invalid={!!errors[name]}
-          aria-describedby={`${id}-help${errors[name] ? ` ${id}-error` : ""}`}
+          aria-describedby={`${id}-help${more ? ` ${id}-more` : ""}${errors[name] ? ` ${id}-error` : ""}`}
           {...props}
           {...form.register(name)}
         />
@@ -286,7 +311,13 @@ function RatesForm({ saved }: { saved: CostRates }) {
     <form onSubmit={onSubmit} noValidate className="space-y-5">
       <FormError message={formError} />
       <div className="grid gap-5 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)]">
-        {field("currency", "Currency", "Three letters, like USD.", { maxLength: 3, className: "uppercase" })}
+        {field(
+          "currency",
+          "Currency",
+          "Three letters, like USD.",
+          { maxLength: 3, className: "uppercase" },
+          "There's one currency for every month: changing it relabels earlier months' estimates, without converting them.",
+        )}
         {field("per_minute", "Per minute", "For each call minute (calls are rounded up to whole minutes).", {
           inputMode: "decimal",
           className: "tabular-nums",

@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
+import { InfoTip } from "@/components/common/InfoTip";
 import { PageHeader, useDocumentTitle } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -65,13 +66,18 @@ export function UsagePage() {
     <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title={PAGE_TITLE}
-        description={`Calls the receptionist answered and their minutes, month by month; months follow ${possessive(organisation)} time zone. Each call counts in whole minutes, rounded up. Test calls aren't counted.`}
+        description={`Calls the receptionist answered and their minutes, month by month; months follow ${possessive(organisation)} time zone.`}
+        info={
+          <>
+            <p>Each call counts in whole minutes, rounded up. Test calls aren&apos;t counted.</p>
+            {isSuper && (
+              <p className="mt-2">
+                The AI cost of every organisation's calls is on <Link to="/settings/platform-usage">AI cost</Link>.
+              </p>
+            )}
+          </>
+        }
       />
-      {isSuper && (
-        <p className="text-sm text-muted-foreground">
-          The AI cost of every organisation's calls is on <Link to="/settings/platform-usage">AI cost</Link>.
-        </p>
-      )}
       {usage.isError && !months ? (
         <ErrorState
           error={usage.error}
@@ -106,7 +112,6 @@ function MonthsTable({ months }: { months: UsageMonth[] }) {
         {now && (
           <p className="text-sm text-muted-foreground tabular-nums">
             This month so far: {calls(now.calls)} and {minutes(now.minutes)}.
-            {anyBlocked && " Blocked calls never reach the receptionist and don't count."}
           </p>
         )}
       </div>
@@ -123,7 +128,10 @@ function MonthsTable({ months }: { months: UsageMonth[] }) {
               </TableHead>
               {anyBlocked && (
                 <TableHead scope="col" className="text-right">
-                  Blocked calls
+                  <span className="inline-flex items-center gap-1">
+                    Blocked calls
+                    <InfoTip label="Blocked calls">Blocked calls never reach the receptionist and don&apos;t count.</InfoTip>
+                  </span>
                 </TableHead>
               )}
             </TableRow>
