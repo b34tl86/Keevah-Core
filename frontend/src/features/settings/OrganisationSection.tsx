@@ -2,8 +2,9 @@ import type { ChangeEvent } from "react";
 import { Controller, type UseFormReturn } from "react-hook-form";
 import { useConfirm } from "@/components/common/confirm";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InfoTip } from "@/components/common/InfoTip";
 import type { Tenant } from "@/types/api";
 import { describedBy, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
@@ -31,11 +32,8 @@ export function OrganisationSection({
     <SettingsSection
       id="organisation"
       title="Organisation"
-      description={
-        isSuper
-          ? "Platform-level details for this organisation."
-          : "Contact a platform administrator to rename your organisation."
-      }
+      description={isSuper ? undefined : "Contact a platform administrator to rename your organisation."}
+      info={isSuper ? "Platform-level details for this organisation." : undefined}
     >
       {isSuper ? (
         <EditableOrganisation form={form} tenant={tenant} />
@@ -126,12 +124,12 @@ function EditableOrganisation({ form, tenant }: { form: UseFormReturn<SettingsVa
                 field.onChange(false);
               }}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1">
               <FieldLabel htmlFor="org-active">Organisation is active</FieldLabel>
-              <FieldDescription id="org-active-description">
+              <InfoTip label="Organisation is active" id="org-active-description">
                 Inactive organisations can't sign in or take calls.
-              </FieldDescription>
-            </FieldContent>
+              </InfoTip>
+            </div>
           </Field>
         )}
       />
@@ -150,13 +148,13 @@ function EditableOrganisation({ form, tenant }: { form: UseFormReturn<SettingsVa
               aria-describedby="org-server-status-description"
               onCheckedChange={(checked) => field.onChange(checked === true)}
             />
-            <FieldContent>
+            <div className="flex items-center gap-1">
               <FieldLabel htmlFor="org-server-status">Show server status on this organisation's dashboard</FieldLabel>
-              <FieldDescription id="org-server-status-description">
+              <InfoTip label="Show server status on this organisation's dashboard" id="org-server-status-description">
                 Its admins and viewers see whether calls are being answered and their own problems, never other
                 organisations' or the server's details.
-              </FieldDescription>
-            </FieldContent>
+              </InfoTip>
+            </div>
           </Field>
         )}
       />

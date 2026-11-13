@@ -3,6 +3,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { InfoTip } from "@/components/common/InfoTip";
 import { DAYS, describedBy, timeZones, type Day, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
@@ -17,15 +18,25 @@ export function HoursSection({ form, canChangeZone = true }: { form: UseFormRetu
     <SettingsSection
       id="hours"
       title="Opening hours"
-      description="When staff can take transferred calls. Outside these hours the receptionist takes a message and tells callers when you reopen."
+      description="When staff can take transferred calls."
+      info="Outside these hours the receptionist takes a message and tells callers when you reopen."
     >
       <FieldGroup>
-        <Field data-invalid={!!errors.time_zone} className="max-w-sm">
-          <FieldLabel htmlFor="time-zone">Time zone</FieldLabel>
+        <Field data-invalid={!!errors.time_zone} className="[&>*:not([data-slot=field-description])]:max-w-sm">
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="time-zone">Time zone</FieldLabel>
+            <InfoTip label="Time zone" id="time-zone-description">
+              Opening hours use this time zone, and the receptionist is told the local time on every call.
+            </InfoTip>
+          </div>
           <NativeSelect
             id="time-zone"
             aria-invalid={!!errors.time_zone}
-            aria-describedby={describedBy("time-zone-description", errors.time_zone && "time-zone-error")}
+            aria-describedby={describedBy(
+              "time-zone-description",
+              !canChangeZone && "time-zone-locked",
+              errors.time_zone && "time-zone-error",
+            )}
             disabled={!canChangeZone}
             {...register("time_zone")}
           >
@@ -35,10 +46,9 @@ export function HoursSection({ form, canChangeZone = true }: { form: UseFormRetu
               </option>
             ))}
           </NativeSelect>
-          <FieldDescription id="time-zone-description">
-            Opening hours use this time zone, and the receptionist is told the local time on every call.
-            {!canChangeZone && " Only an owner or admin can change it."}
-          </FieldDescription>
+          {!canChangeZone && (
+            <FieldDescription id="time-zone-locked">Only an owner or admin can change it.</FieldDescription>
+          )}
           <FieldError id="time-zone-error">{errors.time_zone?.message}</FieldError>
         </Field>
 

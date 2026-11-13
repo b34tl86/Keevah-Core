@@ -63,7 +63,7 @@ export function DevicesSection() {
     <Section
       id="devices"
       title="Signed-in devices"
-      description="Where your account is signed in. If you don't recognise a device, sign it out and change your password."
+      info="Where your account is signed in. If you don't recognise a device, sign it out and change your password."
       action={
         <Button
           variant="outline"

@@ -9,7 +9,7 @@ import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -17,6 +17,8 @@ import { securityPolicyQuery, systemApi, systemKeys, type SecurityPolicy } from 
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
+import { PAGE_COLUMN } from "@/components/common/layout";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const whole = (min: number, max: number) =>
   z
@@ -51,7 +53,7 @@ const toValues = (p: SecurityPolicy): Values => ({
 export function SecurityPage() {
   const policy = useQuery(securityPolicyQuery());
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="Sign-in security"
         description="Rules for every account on the platform. Each applies from the next sign-in or password change, and every change is recorded in the audit log."
@@ -113,26 +115,28 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
       <Section
         id="lockout"
         title="Wrong passwords"
-        description="Locks an account after repeated wrong passwords, on top of the limit of 5 attempts a minute from one address."
+        info={
+          <>
+            <p>Locks an account after repeated wrong passwords, on top of the limit of 5 attempts a minute from one address.</p>
+            <p className="mt-2">Unknown emails lock the same way, so the answer never reveals which accounts exist.</p>
+          </>
+        }
       >
         <FieldGroup className="grid gap-6 sm:grid-cols-2">
-          <NumberInput form={form} name="lockout_threshold" label="Lock an account after" unit="wrong passwords" help="3 to 50." />
+          <NumberInput form={form} name="lockout_threshold" label="Lock an account after" unit="wrong passwords" range="3 to 50." />
           <NumberInput
             form={form}
             name="lockout_minutes"
             label="Within, and locked for"
             unit="minutes"
-            help="The lock lifts once the failures are older than this. A successful sign-in resets the count."
+            info="The lock lifts once the failures are older than this. A successful sign-in resets the count."
           />
         </FieldGroup>
-        <p className="mt-4 text-sm text-muted-foreground">
-          Unknown emails lock the same way, so the answer never reveals which accounts exist.
-        </p>
       </Section>
 
-      <Section id="passwords" title="Passwords" description="Applies to new passwords, set by anyone, from now on.">
+      <Section id="passwords" title="Passwords" info="Applies to new passwords, set by anyone, from now on.">
         <FieldGroup className="grid gap-6">
-          <NumberInput form={form} name="password_min_length" label="At least" unit="characters" help="8 to 64." />
+          <NumberInput form={form} name="password_min_length" label="At least" unit="characters" range="8 to 64." />
           <PolicyCheckbox
             form={form}
             name="password_require_mix"
@@ -158,14 +162,16 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
             name="session_days"
             label="Keep a device signed in for"
             unit="days"
-            help="After this, people sign in again on that device. 1 to 90."
+            range="1 to 90."
+            info="After this, people sign in again on that device."
           />
           <NumberInput
             form={form}
             name="access_minutes"
             label="Renew the sign-in every"
             unit="minutes"
-            help="The app renews it quietly while it's open. 5 to 240."
+            range="5 to 240."
+            info="The app renews it quietly while it's open."
           />
         </FieldGroup>
       </Section>
@@ -183,36 +189,56 @@ function PolicyForm({ saved }: { saved: SecurityPolicy }) {
   );
 }
 
+/** A number with its unit, the range it takes on the same line, and anything more behind a "?" beside the label. */
 function NumberInput({
   form,
   name,
   label,
   unit,
-  help,
+  range,
+  info,
 }: {
   form: UseFormReturn<Values>;
   name: NumberField;
   label: string;
   unit: string;
-  help: string;
+  range?: string;
+  info?: string;
 }) {
   const error = form.formState.errors[name]?.message;
   const id = `policy-${name}`;
+  const describedBy = [range && `${id}-help`, info && `${id}-more`, error && `${id}-error`].filter(Boolean).join(" ");
   return (
     <Field data-invalid={!!error}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        {info && (
+          <InfoTip label={label} id={`${id}-more`}>
+            {info}
+          </InfoTip>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Input
           id={id}
           inputMode="numeric"
           className="w-24 tabular-nums"
           aria-invalid={!!error}
-          aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`}
+          aria-describedby={describedBy || undefined}
           {...form.register(name)}
         />
         <span className="text-sm text-muted-foreground">{unit}</span>
+        {range && (
+          <>
+            <span aria-hidden="true" className="text-sm text-muted-foreground">
+              ·
+            </span>
+            <span id={`${id}-help`} className="text-sm text-muted-foreground">
+              {range}
+            </span>
+          </>
+        )}
       </div>
-      <FieldDescription id={`${id}-help`}>{help}</FieldDescription>
       <FieldError id={`${id}-error`}>{error}</FieldError>
     </Field>
   );
@@ -240,11 +266,13 @@ function PolicyCheckbox({
         aria-describedby={`${id}-help`}
         onCheckedChange={(v) => form.setValue(name, v === true, { shouldDirty: true })}
       />
-      <div className="grid gap-1">
+      <div className="flex items-center gap-1">
         <FieldLabel htmlFor={id} className="cursor-pointer">
           {label}
         </FieldLabel>
-        <FieldDescription id={`${id}-help`}>{help}</FieldDescription>
+        <InfoTip label={label} id={`${id}-help`}>
+          {help}
+        </InfoTip>
       </div>
     </Field>
   );

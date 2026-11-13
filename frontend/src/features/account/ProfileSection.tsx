@@ -76,7 +76,7 @@ export function ProfileSection() {
     <Section
       id="profile"
       title="Profile"
-      description="Your name, phone and email. Ask an administrator if your role or organisation is wrong."
+      info="Your name, phone and email. Ask an administrator if your role or organisation is wrong."
     >
       <form onSubmit={onSubmit} noValidate className="grid gap-4">
         <FormError message={formError} />

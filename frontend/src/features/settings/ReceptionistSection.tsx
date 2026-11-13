@@ -3,6 +3,7 @@ import { PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useWatch, type Control, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { FieldRow } from "@/components/common/FieldRow";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,7 @@ import { NoticeField } from "./NoticeField";
 import { charCount, describedBy, formatCount, PROMPT_MAX, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 import { DEFAULT_VOICE, VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
+import { InfoTip } from "@/components/common/InfoTip";
 
 export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValues> }) {
   const { register } = form;
@@ -33,8 +35,9 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           </FieldDescription>
           <Textarea
             id="ai-persona"
-            rows={12}
-            className="field-sizing-fixed min-h-0 resize-y leading-relaxed"
+            rows={5}
+            // Five lines when empty, growing with what's written up to about the old 12 lines, then it scrolls.
+            className="field-sizing-content min-h-[calc(5lh+1rem)] max-h-[18rem] resize-y leading-relaxed"
             aria-invalid={!!errors.ai_persona_prompt}
             aria-describedby={describedBy(
               "ai-persona-description",
@@ -49,27 +52,33 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           </div>
         </Field>
 
-        <Field data-invalid={!!errors.receptionist_name} className="max-w-sm">
-          <FieldLabel htmlFor="ai-receptionist-name">Receptionist name</FieldLabel>
-          <Input
-            id="ai-receptionist-name"
-            autoComplete="off"
-            placeholder="Optional, e.g. Sarah"
-            aria-invalid={!!errors.receptionist_name}
-            aria-describedby={describedBy(
-              "ai-receptionist-name-description",
-              errors.receptionist_name && "ai-receptionist-name-error",
-            )}
-            {...register("receptionist_name")}
-          />
-          <FieldDescription id="ai-receptionist-name-description">
-            The receptionist introduces itself with this name ("Acme, this is Sarah speaking"). Leave empty for no
-            name. It still tells callers it's an AI assistant if they ask.
-          </FieldDescription>
-          <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
-        </Field>
+        <FieldRow>
+          <Field data-invalid={!!errors.receptionist_name}>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor="ai-receptionist-name">Receptionist name</FieldLabel>
+              <InfoTip label="Receptionist name" id="ai-receptionist-name-more">
+                The receptionist introduces itself with this name ("Acme, this is Sarah speaking"). It still tells
+                callers it's an AI assistant if they ask.
+              </InfoTip>
+            </div>
+            <Input
+              id="ai-receptionist-name"
+              autoComplete="off"
+              placeholder="Optional, e.g. Sarah"
+              aria-invalid={!!errors.receptionist_name}
+              aria-describedby={describedBy(
+                "ai-receptionist-name-description",
+                "ai-receptionist-name-more",
+                errors.receptionist_name && "ai-receptionist-name-error",
+              )}
+              {...register("receptionist_name")}
+            />
+            <FieldDescription id="ai-receptionist-name-description">Leave empty for no name.</FieldDescription>
+            <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
+          </Field>
 
-        <VoicePicker form={form} />
+          <VoicePicker form={form} />
+        </FieldRow>
 
         <NoiseReductionField form={form} />
 
@@ -87,10 +96,15 @@ export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> 
     <SettingsSection
       id="fallback"
       title="Fallback extension"
-      description="Where a call goes when no department can take it."
+      info="Where a call goes when no department can take it."
     >
-      <Field data-invalid={!!errors.ai_fallback_extension} className="max-w-xs">
-        <FieldLabel htmlFor="ai-fallback">Fallback extension</FieldLabel>
+      <Field data-invalid={!!errors.ai_fallback_extension} className="[&>*:not([data-slot=field-description])]:max-w-xs">
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor="ai-fallback">Fallback extension</FieldLabel>
+          <InfoTip label="Fallback extension" id="ai-fallback-description">
+            Used when the AI is unavailable or a department has no extension.
+          </InfoTip>
+        </div>
         <Input
           id="ai-fallback"
           inputMode="numeric"
@@ -101,9 +115,6 @@ export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> 
           aria-describedby={describedBy("ai-fallback-description", errors.ai_fallback_extension && "ai-fallback-error")}
           {...register("ai_fallback_extension")}
         />
-        <FieldDescription id="ai-fallback-description">
-          Used when the AI is unavailable or a department has no extension.
-        </FieldDescription>
         <FieldError id="ai-fallback-error">{errors.ai_fallback_extension?.message}</FieldError>
       </Field>
       <LiveTransferField form={form} />
@@ -121,19 +132,23 @@ function LiveTransferField({ form }: { form: UseFormReturn<SettingsValues> }) {
         id="allow-live-transfer"
         className="mt-0.5"
         checked={on}
-        aria-describedby="allow-live-transfer-description"
+        aria-describedby={describedBy("allow-live-transfer-description", !fallback && "allow-live-transfer-needs")}
         onCheckedChange={(checked) => form.setValue("allow_live_transfer", checked === true, { shouldDirty: true })}
       />
       <div className="grid gap-1">
-        <FieldLabel htmlFor="allow-live-transfer" className="cursor-pointer">
-          Let staff send live calls to the fallback
-        </FieldLabel>
-        <FieldDescription id="allow-live-transfer-description">
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor="allow-live-transfer" className="cursor-pointer">
+            Let staff send live calls to the fallback
+          </FieldLabel>
+          <InfoTip label="Let staff send live calls to the fallback" id="allow-live-transfer-description">
           Owners, admins and managers get a "Send to fallback" button on each call in progress. Keeva tells the caller
           she's putting them through, and they're connected once someone answers
           {fallback ? ` extension ${fallback}` : ""}. If nobody does, Keeva takes a message.
-          {!fallback && " Set a fallback extension above first."}
-        </FieldDescription>
+          </InfoTip>
+        </div>
+        {!fallback && (
+          <FieldDescription id="allow-live-transfer-needs">Set a fallback extension above first.</FieldDescription>
+        )}
       </div>
     </Field>
   );
@@ -168,19 +183,25 @@ function FrustratedCallersField({ form }: { form: UseFormReturn<SettingsValues> 
           aria-describedby="frustration-detection-description"
           onCheckedChange={(checked) => form.setValue("frustration_detection", checked === true, { shouldDirty: true })}
         />
-        <div className="grid gap-1">
+        <div className="flex items-center gap-1">
           <FieldLabel htmlFor="frustration-detection" className="cursor-pointer">
             Notice frustrated callers
           </FieldLabel>
-          <FieldDescription id="frustration-detection-description">
+          <InfoTip label="Notice frustrated callers" id="frustration-detection-description">
             Recommended. When a caller asks for a person, repeats themselves, sounds upset, or the receptionist
             can't help them, the call shows Needs attention on the dashboard and in Call logs.
-          </FieldDescription>
+          </InfoTip>
         </div>
       </Field>
       {on && (
-        <Field className="sm:max-w-sm">
-          <FieldLabel htmlFor="frustration-action">What the receptionist does then</FieldLabel>
+        <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="frustration-action">What the receptionist does then</FieldLabel>
+            <InfoTip label="What the receptionist does then" id="frustration-action-description">
+              To the right department if it knows which one, otherwise the fallback extension. If nobody can take the
+              call, it takes an urgent message.
+            </InfoTip>
+          </div>
           <NativeSelect
             id="frustration-action"
             aria-describedby="frustration-action-description"
@@ -189,10 +210,6 @@ function FrustratedCallersField({ form }: { form: UseFormReturn<SettingsValues> 
             <option value="offer">Offer to put them through</option>
             <option value="transfer">Put them through automatically</option>
           </NativeSelect>
-          <FieldDescription id="frustration-action-description">
-            To the right department if it knows which one, otherwise the fallback extension. If nobody can take the
-            call, it takes an urgent message.
-          </FieldDescription>
         </Field>
       )}
     </div>
@@ -210,14 +227,14 @@ function NoiseReductionField({ form }: { form: UseFormReturn<SettingsValues> }) 
         aria-describedby="noise-reduction-description"
         onCheckedChange={(checked) => form.setValue("noise_reduction", checked === true, { shouldDirty: true })}
       />
-      <div className="grid gap-1">
+      <div className="flex items-center gap-1">
         <FieldLabel htmlFor="noise-reduction" className="cursor-pointer">
           Reduce background noise on callers' audio
         </FieldLabel>
-        <FieldDescription id="noise-reduction-description">
+        <InfoTip label="Reduce background noise on callers' audio" id="noise-reduction-description">
           Recommended. Steady sounds like air conditioning or a hissy line are turned down before the receptionist
           listens, so it understands callers better. Applies from the next call.
-        </FieldDescription>
+        </InfoTip>
       </div>
     </Field>
   );
@@ -246,7 +263,6 @@ function VoicePicker({ form }: { form: UseFormReturn<SettingsValues> }) {
       <div className="flex items-center gap-2">
         <NativeSelect
           id="ai-voice"
-          className="sm:max-w-xs"
           aria-invalid={!!error}
           aria-describedby={describedBy("ai-voice-description", error && "ai-voice-error")}
           {...form.register("ai_voice")}

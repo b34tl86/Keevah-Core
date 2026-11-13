@@ -228,6 +228,11 @@ async function renderKnowledge({ me = makeMe("admin"), path }: { me?: Me; path?:
 }
 
 const region = (name: string | RegExp) => screen.getByRole("region", { name });
+/** Opens the page title's "?" and returns what it says: the rules the receptionist follows. */
+async function howItAnswers(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "More about Knowledge" }));
+  return screen.getByRole("dialog");
+}
 /** The list item in `container` whose text includes `text`. */
 function itemWith(container: HTMLElement, text: string): HTMLElement {
   const item = within(container)
@@ -244,7 +249,7 @@ afterEach(() => {
 describe("KnowledgePage", () => {
   it("an admin sees the summary, documents, links, notes and questions", async () => {
     mockKnowledge();
-    await renderKnowledge();
+    const { user } = await renderKnowledge();
 
     expect(
       screen.getByText(
@@ -288,7 +293,10 @@ describe("KnowledgePage", () => {
     expect(within(note).getByText("Ada Admin · 23 Oct 2026")).toBeInTheDocument();
     expect(within(note).getByRole("button", { name: /^Edit/ })).toBeInTheDocument();
     expect(within(note).getByRole("button", { name: /^Remove/ })).toBeInTheDocument();
-    expect(within(region("Notes")).getByText(/A note wins over documents and URL links/)).toBeInTheDocument();
+    expect(within(region("Notes")).getByText("Up to 1,000 characters each and 100 in all.")).toBeVisible();
+    await user.click(within(region("Notes")).getByRole("button", { name: "More about Notes" }));
+    expect(screen.getByText(/A note wins over documents and URL links/)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     const question = itemWith(region("Couldn't answer"), "Does the X-200 come in stainless steel?");
     expect(within(question).getByText("“Does the X-200 come in stainless steel?”")).toBeInTheDocument();
@@ -296,7 +304,11 @@ describe("KnowledgePage", () => {
     expect(within(question).getByRole("button", { name: /^Answer with a note/ })).toBeInTheDocument();
     expect(within(question).getByRole("button", { name: /^Dismiss/ })).toBeInTheDocument();
 
-    const how = region("How Sarah uses this");
+    // The four rules sit behind the page title's "?", not in a card of their own.
+    expect(screen.queryByRole("region", { name: "How Sarah uses this" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More about Knowledge" }));
+    const how = screen.getByRole("dialog");
+    expect(within(how).getByText("How Sarah uses this")).toBeInTheDocument();
     expect(within(how).getByText(/never from general knowledge/)).toBeInTheDocument();
     expect(within(how).getByText(/let me check that for you/)).toBeInTheDocument();
     expect(
@@ -325,9 +337,10 @@ describe("KnowledgePage", () => {
 
   it("names the receptionist plainly when the organisation hasn't named one", async () => {
     mockKnowledge(sample(), { tenant: makeTenant({ receptionist_name: null }) });
-    await renderKnowledge();
+    const { user } = await renderKnowledge();
     expect(screen.getByText(/^What the receptionist knows about Acme Corp/)).toBeInTheDocument();
-    expect(region("How the receptionist uses this")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More about Knowledge" }));
+    expect(within(screen.getByRole("dialog")).getByText("How the receptionist uses this")).toBeInTheDocument();
   });
 
   it("uploading a document posts multipart and shows Reading… then Ready", async () => {
@@ -686,7 +699,7 @@ describe("KnowledgePage", () => {
       http.post("/api/knowledge/ask", () => HttpResponse.json<AskAnswer>({ answer: "x", sources: [], found: false, ms: 300 })),
     );
     const { user } = await renderKnowledge();
-    expect(within(region("How Sarah uses this")).getByText(/answers only from Bluebay Clinics' own documents/)).toBeInTheDocument();
+    expect(within(await howItAnswers(user)).getByText(/answers only from Bluebay Clinics' own documents/)).toBeInTheDocument();
     const ask = region("Ask Keevah");
     await user.type(within(ask).getByLabelText("Question"), "Do you sell boats?");
     await user.click(within(ask).getByRole("button", { name: "Ask" }));
@@ -863,7 +876,7 @@ describe("where an unanswered sales question goes", () => {
   it.each(cases)("with $name", async ({ tenant, ask, how }) => {
     mockKnowledge(sample(), { tenant: makeTenant({ receptionist_name: "Sarah", ...tenant }) });
     const { user } = await renderKnowledge();
-    expect(within(region("How Sarah uses this")).getByText(how)).toBeInTheDocument();
+    expect(within(await howItAnswers(user)).getByText(how)).toBeInTheDocument();
 
     server.use(
       http.post("/api/knowledge/ask", () =>

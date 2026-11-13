@@ -2,6 +2,7 @@ import type { UseMutationResult } from "@tanstack/react-query";
 import { PlugZapIcon } from "lucide-react";
 import { useFormState, useWatch, type UseFormReturn } from "react-hook-form";
 import { PasswordInput } from "@/components/common/PasswordInput";
+import { InfoTip } from "@/components/common/InfoTip";
 import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
@@ -53,7 +54,7 @@ export function PbxSection({
     <SettingsSection
       id="pbx"
       title="PBX connection"
-      description="Asterisk Manager Interface (AMI) login on your Grandstream UCM or Yeastar PBX."
+      info="Asterisk Manager Interface (AMI) login on your Grandstream UCM or Yeastar PBX."
     >
       <div className="grid gap-5 sm:grid-cols-3">
         <Field data-invalid={!!errors.pbx_host} className="sm:col-span-2">
@@ -101,7 +102,10 @@ export function PbxSection({
           <FieldError id="ami-username-error">{errors.ami_username?.message}</FieldError>
         </Field>
         <Field data-invalid={!!errors.ami_password} className="sm:col-span-2">
-          <FieldLabel htmlFor="ami-password">AMI password</FieldLabel>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="ami-password">AMI password</FieldLabel>
+            <InfoTip label="AMI password" id="ami-password-description">Stored encrypted.</InfoTip>
+          </div>
           <PasswordInput
             id="ami-password"
             autoComplete="new-password"
@@ -110,7 +114,6 @@ export function PbxSection({
             aria-describedby={describedBy("ami-password-description", errors.ami_password && "ami-password-error")}
             {...register("ami_password")}
           />
-          <FieldDescription id="ami-password-description">Stored encrypted.</FieldDescription>
           <FieldError id="ami-password-error">{errors.ami_password?.message}</FieldError>
         </Field>
       </div>
@@ -174,7 +177,12 @@ function SipLoginFields({ form, tenant }: { form: UseFormReturn<SettingsValues>;
   return (
     <div className="grid gap-5 sm:grid-cols-3">
       <Field data-invalid={!!errors.sip_extension}>
-        <FieldLabel htmlFor="sip-extension">AI receptionist&apos;s extension</FieldLabel>
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor="sip-extension">AI receptionist&apos;s extension</FieldLabel>
+          <InfoTip label="AI receptionist's extension" id="sip-extension-description">
+            The PBX extension the AI answers on.
+          </InfoTip>
+        </div>
         <Input
           id="sip-extension"
           inputMode="numeric"
@@ -185,7 +193,6 @@ function SipLoginFields({ form, tenant }: { form: UseFormReturn<SettingsValues>;
           aria-describedby={describedBy("sip-extension-description", errors.sip_extension && "sip-extension-error")}
           {...form.register("sip_extension")}
         />
-        <FieldDescription id="sip-extension-description">The PBX extension the AI answers on.</FieldDescription>
         <FieldError id="sip-extension-error">{errors.sip_extension?.message}</FieldError>
       </Field>
       <Field data-invalid={!!errors.sip_password} className="sm:col-span-2">
@@ -228,14 +235,18 @@ function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; t
 
   return (
     <div className="mt-6 space-y-4 border-t pt-4">
-      <div className="space-y-1">
+      <div className="flex items-center gap-1">
         <h3 className="text-sm font-semibold">Phone system wiring</h3>
-        <p className="max-w-[65ch] text-sm text-muted-foreground">
-          Only super admins see and change these. Keevah&apos;s Asterisk signs in to the PBX as the AI
-          receptionist&apos;s extension: on the PBX, add it as an ordinary SIP extension and send inbound calls to it.
-          Saving sets up the trunk and route; no two organisations can share either.
-        </p>
+        <InfoTip label="Phone system wiring">
+          Only super admins see and change these. Saving sets up the trunk and route; no two organisations can share
+          either.
+        </InfoTip>
       </div>
+      {/* What has to be done on the PBX itself: without it no call reaches Keevah, so it stays in view. */}
+      <p className="max-w-[65ch] text-sm text-muted-foreground">
+        Keevah&apos;s Asterisk signs in to the PBX as the AI receptionist&apos;s extension: on the PBX, add it as an
+        ordinary SIP extension and send inbound calls to it.
+      </p>
       <SipLoginFields form={form} tenant={tenant} />
       <div className="grid gap-5 sm:grid-cols-2">
         {WIRING.map(({ name, id, label, description }, i) => {
@@ -243,7 +254,12 @@ function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; t
           const isSuggestion = !tenant[name] && !!values[i] && values[i] === suggested[name];
           return (
             <Field key={name} data-invalid={!!error}>
-              <FieldLabel htmlFor={id}>{label}</FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                <InfoTip label={label} id={`${id}-description`}>
+                  {description}
+                </InfoTip>
+              </div>
               <Input
                 id={id}
                 autoComplete="off"
@@ -259,7 +275,6 @@ function WiringFields({ form, tenant }: { form: UseFormReturn<SettingsValues>; t
                 )}
                 {...form.register(name)}
               />
-              <FieldDescription id={`${id}-description`}>{description}</FieldDescription>
               {isSuggestion && (
                 <FieldDescription id={`${id}-suggested`}>Suggested from the subdomain. Not saved yet.</FieldDescription>
               )}

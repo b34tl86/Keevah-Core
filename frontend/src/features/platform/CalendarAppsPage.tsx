@@ -28,6 +28,8 @@ import {
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
+import { PAGE_COLUMN } from "@/components/common/layout";
+import { FieldRow } from "@/components/common/FieldRow";
 
 export function CalendarAppsPage() {
   const apps = useQuery(calendarAppsQuery());
@@ -36,7 +38,7 @@ export function CalendarAppsPage() {
   useUnsavedChangesGuard(dirty.google || dirty.microsoft);
   const onDirty = useCallback((provider: CalendarProvider, value: boolean) => setDirty((d) => (d[provider] === value ? d : { ...d, [provider]: value })), []);
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="Calendar apps"
         description="Set up Google and Microsoft 365 once here, and every organisation can connect its calendars for booking appointments."
@@ -73,7 +75,8 @@ function RedirectUri({ uri }: { uri: string }) {
     <Section
       id="redirect-uri"
       title="Redirect URI"
-      description="Add this address to both apps, exactly as it is. Google and Microsoft send people back to it after they sign in."
+      description="Add this address to both apps, exactly as it is."
+      info="Google and Microsoft send people back to it after they sign in."
     >
       <div className="flex flex-wrap gap-2">
         <label htmlFor="calendar-redirect-uri" className="sr-only">
@@ -224,11 +227,14 @@ function ProviderForm({
         id={copy.id}
         title={copy.title}
         description={configured ? "Set up: organisations can connect calendars." : "Not set up yet."}
+        // The setup steps are what you need while setting it up; once it is, they wait behind the "?".
+        info={configured ? copy.help : undefined}
       >
         <div className="space-y-6">
-          <div className="text-sm text-muted-foreground">{copy.help}</div>
+          {!configured && <div className="text-sm text-muted-foreground">{copy.help}</div>}
           <FormError message={formError} />
-          <FieldGroup className="grid gap-6">
+          <FieldGroup className="grid gap-4">
+            <FieldRow>
             <Field data-invalid={!!errors.client_id}>
               <FieldLabel htmlFor={id("client_id")}>{copy.idLabel}</FieldLabel>
               <Input
@@ -244,7 +250,7 @@ function ProviderForm({
             </Field>
             <Field data-invalid={!!errors.client_secret}>
               <FieldLabel htmlFor={id("client_secret")}>Client secret</FieldLabel>
-              <div className="max-w-md">
+              <div>
                 <PasswordInput
                   id={id("client_secret")}
                   autoComplete="off"
@@ -261,6 +267,7 @@ function ProviderForm({
               </FieldDescription>
               <FieldError id={id("client_secret-error")}>{errors.client_secret?.message}</FieldError>
             </Field>
+            </FieldRow>
             {provider === "microsoft" && (
               <Field data-invalid={!!errors.tenant}>
                 <FieldLabel htmlFor={id("tenant")}>Directory (tenant) ID</FieldLabel>

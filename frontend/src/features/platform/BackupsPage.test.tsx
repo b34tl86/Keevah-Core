@@ -201,8 +201,10 @@ describe("BackupsPage", () => {
     );
     const { user } = renderPage(<BackupsPage />, { path: "/settings/backups", me: superMe });
 
-    expect(await screen.findByRole("region", { name: "Back up now" })).toBeInTheDocument();
     const list = await screen.findByRole("region", { name: "Backups" });
+    // Back up now heads the list of backups, in the same card.
+    expect(await within(list).findByRole("button", { name: "Back up now" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Back up now" })).not.toBeInTheDocument();
     const manual = (await within(list).findByText("“Before moving to the new server”")).closest("li")!;
     expect(manual).toHaveTextContent("Manual");
     expect(manual).toHaveTextContent("by Rana");

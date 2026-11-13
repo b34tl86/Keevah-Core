@@ -8,12 +8,13 @@ import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { ToneBadge } from "@/components/common/badges";
+import { InfoTip } from "@/components/common/InfoTip";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Section } from "@/components/common/Section";
 import { EmptyState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OrgGate } from "@/features/integrations/parts";
@@ -76,12 +77,25 @@ function CallerData({ tenantId }: { tenantId: number }) {
     <div className="space-y-6">
       <PageHeader
         title="Caller data requests"
-        description="When a caller asks what Keevah holds about them, or asks for it to be deleted: find everything about one caller, download it as a file, or erase it. Every request is in the audit log, without the caller's number or name."
+        // The disclaimer has legal weight, so it stays in view with the page's description.
+        description={
+          <>
+            When a caller asks what Keevah holds about them, or asks for it to be deleted: find everything about one
+            caller, download it as a file, or erase it. Not legal advice: check how you handle these requests with your
+            own adviser.
+          </>
+        }
+        info="Every request is in the audit log, without the caller's number or name."
       />
       <Section id="find-caller" title="Find a caller">
         <form onSubmit={submit} noValidate className="flex flex-col gap-3 sm:flex-row sm:items-start">
-          <Field data-invalid={problem ? true : undefined} className="sm:max-w-sm">
-            <FieldLabel htmlFor={`${id}-query`}>Phone number or name</FieldLabel>
+          <Field data-invalid={problem ? true : undefined} className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-query`}>Phone number or name</FieldLabel>
+              <InfoTip label="Phone number or name" id={`${id}-help`}>
+                A number finds that caller, and any number merged into their contact. A name lists the numbers that gave it.
+              </InfoTip>
+            </div>
             <Input
               id={`${id}-query`}
               autoComplete="off"
@@ -89,18 +103,13 @@ function CallerData({ tenantId }: { tenantId: number }) {
               placeholder="050 123 4567"
               value={text}
               aria-invalid={problem ? true : undefined}
-              aria-describedby={problem ? `${id}-problem` : `${id}-help`}
+              aria-describedby={problem ? `${id}-problem ${id}-help` : `${id}-help`}
               onChange={(e) => setText(e.target.value)}
             />
-            {problem ? (
-              <FieldError id={`${id}-problem`}>{problem}</FieldError>
-            ) : (
-              <FieldDescription id={`${id}-help`}>
-                A number finds that caller, and any number merged into their contact. A name lists the numbers that gave it.
-              </FieldDescription>
-            )}
+            {problem && <FieldError id={`${id}-problem`}>{problem}</FieldError>}
           </Field>
-          <Button type="submit" className="sm:mt-6" disabled={search.isPending}>
+          {/* Level with the box: the label line (about 19px, the "?" doesn't make it taller), then the field's 8px gap. */}
+          <Button type="submit" className="sm:mt-7" disabled={search.isPending}>
             <SearchIcon data-icon="inline-start" aria-hidden="true" />
             Search
           </Button>
@@ -117,12 +126,11 @@ function CallerData({ tenantId }: { tenantId: number }) {
           onErased={() => search.mutate({ number })}
         />
       )}
-      <p className="text-xs text-muted-foreground">
-        {result && result.opt_outs > 0
-          ? `${pluralize(result.opt_outs, "number")} ${result.opt_outs === 1 ? "isn't" : "aren't"} recorded or transcribed here. `
-          : ""}
-        Not legal advice: check how you handle these requests with your own adviser.
-      </p>
+      {result && result.opt_outs > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {`${pluralize(result.opt_outs, "number")} ${result.opt_outs === 1 ? "isn't" : "aren't"} recorded or transcribed here.`}
+        </p>
+      )}
     </div>
   );
 }
@@ -182,6 +190,7 @@ function CallerFoundView({
   onChanged: (caller: CallerFound) => void;
   onErased: () => void;
 }) {
+  const id = useId();
   const total = caller.sources.reduce((sum, s) => sum + s.count, 0);
   const download = useMutation({
     mutationFn: () => callerDataApi.export(tenantId, number),
@@ -232,14 +241,21 @@ function CallerFoundView({
             <SourceList key={source.key} source={source} />
           ))}
           <div className="flex flex-wrap items-center gap-3 border-t pt-4">
-            <Button variant="outline" disabled={optOut.isPending} onClick={() => optOut.mutate(!caller.opted_out)}>
-              {caller.opted_out ? "Record and transcribe this number again" : "Don't record or transcribe this number"}
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {caller.opted_out
-                ? "Calls from it keep only when they were and how they ended."
-                : "Calls from it would keep only when they were and how they ended, and it's never saved as a contact."}
-            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                variant="outline"
+                disabled={optOut.isPending}
+                aria-describedby={`${id}-opt-out-help`}
+                onClick={() => optOut.mutate(!caller.opted_out)}
+              >
+                {caller.opted_out ? "Record and transcribe this number again" : "Don't record or transcribe this number"}
+              </Button>
+              <InfoTip label="recording and transcribing this number" id={`${id}-opt-out-help`}>
+                {caller.opted_out
+                  ? "Calls from it keep only when they were and how they ended."
+                  : "Calls from it would keep only when they were and how they ended, and it's never saved as a contact."}
+              </InfoTip>
+            </div>
           </div>
         </div>
       </Section>
@@ -336,12 +352,12 @@ function EraseCaller({
     <Section
       id="erase-caller"
       title="Erase this caller's data"
+      info="Dashboard and usage numbers don't change: they only count calls."
       description={
         <>
           Deletes their calls with the transcripts, summaries and messages, Keevah&apos;s record of their appointments,
           contacts saved from their calls, webhook deliveries about them and calls not saved yet. Audit lines that named
-          them keep what happened, with the number and name blanked. Dashboard and usage numbers don&apos;t change: they
-          only count calls.
+          them keep what happened, with the number and name blanked.
           {kept > 0 && ` ${pluralize(kept, "thing")} your staff added (marked Kept above) ${kept === 1 ? "stays" : "stay"}: remove ${kept === 1 ? "it" : "them"} by hand if needed.`}
           {appointments > 0 && " Their appointments stay in your organisation's calendar (Google or Outlook): delete them there too."}{" "}
           Copies already emailed, sent to other systems or in earlier backups aren&apos;t reachable from here. This
@@ -350,7 +366,7 @@ function EraseCaller({
       }
     >
       <form onSubmit={submit} noValidate className="space-y-4">
-        <Field data-invalid={problem ? true : undefined} className="sm:max-w-sm">
+        <Field data-invalid={problem ? true : undefined} className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
           <FieldLabel htmlFor={`${id}-confirm`}>Type the number to confirm</FieldLabel>
           <Input
             id={`${id}-confirm`}

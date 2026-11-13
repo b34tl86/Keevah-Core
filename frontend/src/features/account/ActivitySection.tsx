@@ -11,7 +11,7 @@ export function ActivitySection() {
   const activity = useQuery(activityQuery());
 
   return (
-    <Section id="activity" title="Recent activity" description="Sign-ins and changes to your account, newest first.">
+    <Section id="activity" title="Recent activity" info="Sign-ins and changes to your account, newest first.">
       {activity.isError ? (
         <ErrorState
           error={activity.error}

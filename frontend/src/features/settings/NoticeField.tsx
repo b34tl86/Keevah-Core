@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { aiNoticeQuery, tenantApi } from "@/features/tenants/api";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import type { AiNotice, Tenant } from "@/types/api";
+import { InfoTip } from "@/components/common/InfoTip";
 import {
   DEFAULT_NOTICE_TEMPLATE,
   describedBy,
@@ -74,8 +75,8 @@ export function NoticeField({ form, tenant }: { form: UseFormReturn<SettingsValu
     <Field data-invalid={!!errors.ai_notice_template}>
       <FieldLabel htmlFor="ai-notice">AI notice</FieldLabel>
       <FieldDescription id={ids.description}>
-        Every call opens with this, before the receptionist speaks. It must say callers are talking to an AI and that
-        the call is transcribed or recorded. Leave it empty for the standard wording.
+        It must say callers are talking to an AI and that the call is transcribed or recorded. Leave it empty for the
+        standard wording.
       </FieldDescription>
       <Textarea
         id="ai-notice"
@@ -131,15 +132,15 @@ function NoticeEnabledToggle({ form }: { form: UseFormReturn<SettingsValues> }) 
           aria-describedby="ai-notice-enabled-description"
           onCheckedChange={(checked) => form.setValue("ai_notice_enabled", checked === true, { shouldDirty: true })}
         />
-        <div className="grid gap-1">
+        <div className="flex items-center gap-1">
           <FieldLabel htmlFor="ai-notice-enabled" className="cursor-pointer">
             Play this notice on calls
           </FieldLabel>
-          <FieldDescription id="ai-notice-enabled-description">
+          <InfoTip label="Play this notice on calls" id="ai-notice-enabled-description">
             Recommended, and on by default. Turning it off is your organisation&apos;s own compliance decision: in
             many places, telling callers they&apos;re speaking with an AI and that the call is recorded is a legal
             requirement, not just a courtesy.
-          </FieldDescription>
+          </InfoTip>
         </div>
       </Field>
       {!enabled && (

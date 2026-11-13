@@ -2,6 +2,8 @@ import type { UseMutationResult } from "@tanstack/react-query";
 import { MailCheckIcon } from "lucide-react";
 import { useFormState, useWatch, type UseFormReturn } from "react-hook-form";
 import { TestResult } from "@/components/common/TestResult";
+import { InfoTip } from "@/components/common/InfoTip";
+import { FieldRow } from "@/components/common/FieldRow";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -36,40 +38,44 @@ export function NotificationsSection({
     <SettingsSection
       id="notifications"
       title="Email summaries"
-      description="When a call ends, email its summary, action items and any message taken. The email server itself is set up once, by a super admin, in Settings."
+      description="When a call ends, email its summary, action items and any message taken."
+      info="The email server itself is set up once, by a super admin, in Settings."
     >
       <FieldGroup>
-        <Field data-invalid={!!errors.notification_email}>
-          <FieldLabel htmlFor="notification-email">Send call summaries to</FieldLabel>
-          <Input
-            id="notification-email"
-            type="email"
-            autoComplete="email"
-            placeholder="reception@company.com"
-            className="max-w-md"
-            aria-invalid={!!errors.notification_email}
-            aria-describedby={describedBy(
-              "notification-email-description",
-              errors.notification_email && "notification-email-error",
-            )}
-            {...register("notification_email")}
-          />
-          <FieldDescription id="notification-email-description">
-            One address, such as a shared inbox. Leave blank to send no emails.
-          </FieldDescription>
-          <FieldError id="notification-email-error">{errors.notification_email?.message}</FieldError>
-        </Field>
+        <FieldRow>
+          <Field data-invalid={!!errors.notification_email}>
+            <FieldLabel htmlFor="notification-email">Send call summaries to</FieldLabel>
+            <Input
+              id="notification-email"
+              type="email"
+              autoComplete="email"
+              placeholder="reception@company.com"
+              aria-invalid={!!errors.notification_email}
+              aria-describedby={describedBy(
+                "notification-email-description",
+                errors.notification_email && "notification-email-error",
+              )}
+              {...register("notification_email")}
+            />
+            <FieldDescription id="notification-email-description">
+              One address, such as a shared inbox. Leave blank to send no emails.
+            </FieldDescription>
+            <FieldError id="notification-email-error">{errors.notification_email?.message}</FieldError>
+          </Field>
 
-        <Field className="max-w-md">
-          <FieldLabel htmlFor="email-trigger">Which calls</FieldLabel>
-          <NativeSelect id="email-trigger" aria-describedby="email-trigger-description" {...register("email_trigger")}>
-            <option value="all">Every call</option>
-            <option value="action_required">Only calls that need a follow-up</option>
-          </NativeSelect>
-          <FieldDescription id="email-trigger-description">
-            A follow-up is a message taken, an action item, or a caller who hung up without speaking.
-          </FieldDescription>
-        </Field>
+          <Field>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor="email-trigger">Which calls</FieldLabel>
+              <InfoTip label="Which calls" id="email-trigger-description">
+                A follow-up is a message taken, an action item, or a caller who hung up without speaking.
+              </InfoTip>
+            </div>
+            <NativeSelect id="email-trigger" aria-describedby="email-trigger-description" {...register("email_trigger")}>
+              <option value="all">Every call</option>
+              <option value="action_required">Only calls that need a follow-up</option>
+            </NativeSelect>
+          </Field>
+        </FieldRow>
 
         <TranscriptField form={form} />
 
@@ -114,16 +120,20 @@ function TranscriptField({ form }: { form: UseFormReturn<SettingsValues> }) {
         id="email-transcript"
         className="mt-0.5"
         checked={on}
-        aria-describedby="email-transcript-description"
+        aria-describedby={describedBy("email-transcript-description", "email-transcript-more")}
         onCheckedChange={(checked) => form.setValue("email_include_transcript", checked === true, { shouldDirty: true })}
       />
       <div className="grid gap-1">
-        <FieldLabel htmlFor="email-transcript" className="cursor-pointer">
-          Include the transcript in summary emails
-        </FieldLabel>
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor="email-transcript" className="cursor-pointer">
+            Include the transcript in summary emails
+          </FieldLabel>
+          <InfoTip label="Include the transcript in summary emails" id="email-transcript-more">
+            The whole conversation is always in Call logs.
+          </InfoTip>
+        </div>
         <FieldDescription id="email-transcript-description">
-          Off unless you need it: a transcript can hold callers&apos; personal details. The whole conversation is
-          always in Call logs.
+          Off unless you need it: a transcript can hold callers&apos; personal details.
         </FieldDescription>
       </div>
     </Field>

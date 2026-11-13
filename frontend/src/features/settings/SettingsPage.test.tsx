@@ -1028,8 +1028,9 @@ describe("SettingsPage: staff", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Staff directory" })).toBeInTheDocument();
     const staff = await staffSection();
-    // Two cards on the page, so each has its own heading.
-    expect(within(staff).getByRole("heading", { name: "Staff directory" })).toBeInTheDocument();
+    // The lead card shares the page's title, so the page heading names it; the second card has its own.
+    expect(staff).toHaveAccessibleName("Staff directory");
+    expect(within(staff).queryByRole("heading", { name: "Staff directory" })).not.toBeInTheDocument();
     const recognition = screen.getByRole("region", { name: "Staff recognition" });
     expect(within(recognition).getByRole("heading", { name: "Staff recognition" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Departments" })).not.toBeInTheDocument();
@@ -2376,5 +2377,68 @@ describe("SettingsPage: what each person can change", () => {
     const { router } = renderRoutes(withKnowledge, { me: makeMe("manager"), path: "/settings" });
     expect(await screen.findByText("Knowledge page")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/settings/knowledge");
+  });
+});
+
+describe("SettingsPage: shorter layout", () => {
+  it("voice and greeting: name and voice share a row", async () => {
+    mockTenantApi();
+    renderSettings({ page: "receptionist" });
+    const name = await screen.findByLabelText("Receptionist name");
+    const row = name.closest("[data-slot=field-row]");
+    expect(row).not.toBeNull();
+    expect(row).toContainElement(screen.getByLabelText(/Receptionist voice/));
+  });
+
+  it("voice and greeting: the persona box starts small and grows with its text", async () => {
+    mockTenantApi();
+    renderSettings({ page: "receptionist" });
+    const persona = await screen.findByLabelText(/Persona/);
+    expect(persona).toHaveAttribute("rows", "5");
+  });
+});
+
+describe("SettingsPage: departments on one line", () => {
+  it("departments show column headers once and keep a label on every input", async () => {
+    mockTenantApi();
+    renderSettings({ page: "departments" });
+    const emails = await screen.findAllByRole("textbox", { name: /^Notes email for / });
+    expect(emails).toHaveLength(2);
+    expect(screen.getAllByText("Notes email", { selector: "[data-column-head]" })).toHaveLength(1);
+    expect(screen.getAllByText("Send notes", { selector: "[data-column-head]" })).toHaveLength(1);
+  });
+
+  it("Tab reaches a department's settings before its delete button", async () => {
+    mockTenantApi();
+    renderSettings({ page: "departments" });
+    const [remove] = await screen.findAllByRole("button", { name: /^Remove / });
+    const row = remove!.closest("li")!;
+    const radios = within(row).getAllByRole("radio");
+    const last = radios[radios.length - 1]!;
+    // The remove button follows every other control in the row, as it sits at the end of the line.
+    expect(last.compareDocumentPosition(remove!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("a long department name doesn't push delete off the row", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+    const [name] = await screen.findAllByRole("textbox", { name: "Department name" });
+    const long = "x".repeat(60);
+    await user.clear(name!);
+    await user.type(name!, long);
+    expect(name).toHaveAttribute("title", long);
+    expect(screen.getByRole("button", { name: `Remove ${long}` })).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: explanations behind ?", () => {
+  it("voice and greeting: explanations sit behind ?, the name hint stays", async () => {
+    mockTenantApi();
+    renderSettings({ page: "receptionist" });
+    expect(await screen.findByText("Leave empty for no name.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "More about Reduce background noise on callers' audio" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Reduce background noise on callers' audio" })).toHaveAccessibleDescription(
+      /Steady sounds like air conditioning/,
+    );
   });
 });

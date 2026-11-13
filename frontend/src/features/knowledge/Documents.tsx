@@ -93,12 +93,8 @@ export function Documents({
       id="documents"
       title="Documents"
       flush
-      description={
-        <span id={`${id}-hint`}>
-          Catalogues, price lists and policies as PDF or Word (.docx) files, up to 20 MB each and 50 in all. To replace
-          one, remove it and upload the new version.
-        </span>
-      }
+      description={<span id={`${id}-hint`}>PDF or Word (.docx) files, up to 20 MB each and 50 in all.</span>}
+      info="Catalogues, price lists and policies. To replace one, remove it and upload the new version."
     >
       {canEdit && (
       <div className="border-b border-board-rule px-(--card-spacing) py-3">
@@ -141,7 +137,7 @@ export function Documents({
       )}
 
       {documents.length === 0 ? (
-        <p className="px-(--card-spacing) py-8 text-center text-sm text-muted-foreground">No documents yet.</p>
+        <p className="px-(--card-spacing) py-3 text-sm text-muted-foreground">No documents yet.</p>
       ) : (
         <Table aria-label="Documents">
           <TableHeader>

@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { useConfirm } from "@/components/common/confirm";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FieldDescription, FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,9 @@ import type { SettingsValues } from "../settings-form";
 import { lengthOf, waitingApi, waitingAudioQuery, waitingKeys, waitingTestQuery } from "./api";
 import { PlayerProblem, PreviewButton } from "./parts";
 import { useAudioPlayer } from "./use-audio-player";
+import { PAGE_COLUMN } from "@/components/common/layout";
+import { FieldRow } from "@/components/common/FieldRow";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const LABELS: Record<string, string> = { mp3: "MP3", wav: "WAV", m4a: "M4A", ogg: "OGG" };
 const ACCEPT = ".mp3,.wav,.m4a,.ogg,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg";
@@ -37,7 +40,7 @@ export function WaitingAudioTools({
 }) {
   const audio = useQuery(waitingAudioQuery(tenant.id));
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <Uploads tenant={tenant} form={form} audio={audio.data} />
       <WaitingTestCall tenant={tenant} dirty={dirty} />
     </div>
@@ -121,89 +124,96 @@ function Uploads({
   const files = audio?.files ?? [];
   return (
     <Card id="waiting-uploads" role="region" aria-labelledby={`${id}-title`} className="scroll-mt-20">
-      <CardHeader className="border-b">
-        <CardTitle>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-1">
           <h2 id={`${id}-title`}>Uploads</h2>
+          <InfoTip label="Uploads">
+            Music to play while callers wait, or a recorded message. Keevah converts each file for phone lines: one
+            channel, the volume evened out and the silence at either end trimmed.
+          </InfoTip>
         </CardTitle>
-        <CardDescription>
-          Music to play while callers wait, or a recorded message. {formats.join(", ")}; up to {maxMb} MB and{" "}
-          {Math.round((audio?.max_seconds ?? 600) / 60)} minutes. Keevah converts each file for phone lines: one
-          channel, the volume evened out and the silence at either end trimmed.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         {/* Its own form: uploading never saves (or submits) the settings around it. */}
         <form onSubmit={submit} noValidate className="grid gap-4" aria-label="Upload waiting audio">
-          <div className="grid gap-1.5">
-            <label htmlFor={`${id}-file`} className="text-sm font-medium">
-              File
-            </label>
-            <input
-              ref={fileRef}
-              id={`${id}-file`}
-              type="file"
-              accept={ACCEPT}
-              aria-invalid={!!fileError}
-              aria-describedby={fileError ? `${id}-file-error` : undefined}
-              className="block w-full min-w-0 text-sm file:mr-3 file:rounded-md file:border file:bg-card file:px-3 file:py-1.5 file:text-sm file:font-medium"
-              onChange={(event) => {
-                setFile(event.target.files?.[0] ?? null);
-                setFileError(null);
-                setProblem(null);
-              }}
-            />
-            <FieldError id={`${id}-file-error`}>{fileError}</FieldError>
-            {!audio?.formats.includes("mp3") && audio && (
-              <FieldDescription>
-                This server converts WAV files only. To upload MP3, M4A or OGG, the operator installs ffmpeg.
-              </FieldDescription>
-            )}
-          </div>
-          <fieldset className="grid gap-1">
-            <legend className="mb-1 text-sm font-medium">It&apos;s</legend>
-            {(["music", "message"] as const).map((value) => (
-              <label key={value} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm sm:min-h-8">
-                <input
-                  type="radio"
-                  name={`${id}-kind`}
-                  value={value}
-                  checked={kind === value}
-                  onChange={() => setKind(value)}
-                  className="size-4 accent-primary"
-                />
-                {value === "music" ? "Music, to play on a loop" : "A message, to play between the music (up to a minute)"}
+          <FieldRow>
+            <div className="grid min-w-0 gap-1.5">
+              <label htmlFor={`${id}-file`} className="text-sm font-medium">
+                File
               </label>
-            ))}
-          </fieldset>
-          <div className="flex items-start gap-3">
-            <Checkbox
-              id={`${id}-rights`}
-              className="mt-0.5"
-              checked={rights}
-              onCheckedChange={(checked) => setRights(checked === true)}
-            />
-            <label htmlFor={`${id}-rights`} className="cursor-pointer text-sm">
-              I have the rights to use this audio on calls
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="submit"
-              aria-disabled={!rights || upload.isPending}
-              aria-describedby={!rights ? `${id}-rights-needed` : undefined}
-              className="aria-disabled:opacity-50"
-              onClick={(event) => {
-                if (!rights || upload.isPending) event.preventDefault();
-              }}
-            >
-              {upload.isPending ? <Spinner data-icon="inline-start" aria-hidden="true" /> : <UploadIcon data-icon="inline-start" aria-hidden="true" />}
-              {upload.isPending ? "Converting…" : "Upload"}
-            </Button>
-            {!rights && (
-              <p id={`${id}-rights-needed`} className="text-xs text-muted-foreground">
-                Tick the rights confirmation to upload.
-              </p>
-            )}
+              <input
+                ref={fileRef}
+                id={`${id}-file`}
+                type="file"
+                accept={ACCEPT}
+                aria-invalid={!!fileError}
+                aria-describedby={[`${id}-file-limits`, fileError && `${id}-file-error`].filter(Boolean).join(" ")}
+                className="block w-full min-w-0 text-sm file:mr-3 file:rounded-md file:border file:bg-card file:px-3 file:py-1.5 file:text-sm file:font-medium"
+                onChange={(event) => {
+                  setFile(event.target.files?.[0] ?? null);
+                  setFileError(null);
+                  setProblem(null);
+                }}
+              />
+              <FieldDescription id={`${id}-file-limits`}>
+                {formats.join(", ")}; up to {maxMb} MB and {Math.round((audio?.max_seconds ?? 600) / 60)} minutes.
+              </FieldDescription>
+              <FieldError id={`${id}-file-error`}>{fileError}</FieldError>
+              {!audio?.formats.includes("mp3") && audio && (
+                <FieldDescription>
+                  This server converts WAV files only. To upload MP3, M4A or OGG, the operator installs ffmpeg.
+                </FieldDescription>
+              )}
+            </div>
+            <fieldset className="grid min-w-0 gap-1">
+              <legend className="mb-1 text-sm font-medium">It&apos;s</legend>
+              {(["music", "message"] as const).map((value) => (
+                <label key={value} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm sm:min-h-8">
+                  <input
+                    type="radio"
+                    name={`${id}-kind`}
+                    value={value}
+                    checked={kind === value}
+                    onChange={() => setKind(value)}
+                    className="size-4 shrink-0 accent-primary"
+                  />
+                  {value === "music" ? "Music, to play on a loop" : "A message, to play between the music (up to a minute)"}
+                </label>
+              ))}
+            </fieldset>
+          </FieldRow>
+          {/* The rights confirmation, then the button it unlocks, on one line where there's room. */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            <div className="flex items-start gap-3">
+              <Checkbox
+                id={`${id}-rights`}
+                className="mt-0.5"
+                checked={rights}
+                onCheckedChange={(checked) => setRights(checked === true)}
+              />
+              <label htmlFor={`${id}-rights`} className="cursor-pointer text-sm">
+                I have the rights to use this audio on calls
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="submit"
+                aria-disabled={!rights || upload.isPending}
+                aria-describedby={!rights ? `${id}-rights-needed` : undefined}
+                className="aria-disabled:opacity-50"
+                onClick={(event) => {
+                  if (!rights || upload.isPending) event.preventDefault();
+                }}
+              >
+                {upload.isPending ? <Spinner data-icon="inline-start" aria-hidden="true" /> : <UploadIcon data-icon="inline-start" aria-hidden="true" />}
+                {upload.isPending ? "Converting…" : "Upload"}
+              </Button>
+              {!rights && (
+                <p id={`${id}-rights-needed`} className="text-xs text-muted-foreground">
+                  Tick the rights confirmation to upload.
+                </p>
+              )}
+            </div>
           </div>
           <div role="status" className="empty:hidden">
             {problem && <p className="text-sm text-destructive">{problem}</p>}
@@ -289,18 +299,19 @@ function WaitingTestCall({ tenant, dirty }: { tenant: Tenant; dirty: boolean }) 
   const status = test.data && describe(test.data);
   return (
     <Card id="waiting-test" role="region" aria-labelledby={`${id}-title`} className="scroll-mt-20">
-      <CardHeader className="border-b">
-        <CardTitle>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-1">
           <h2 id={`${id}-title`}>Test call</h2>
+          <InfoTip label="Test call">
+            Keevah rings an extension through your phone line and plays the saved waiting audio, with a message if
+            there is one, then hangs up.
+          </InfoTip>
         </CardTitle>
-        <CardDescription>
-          Keevah rings an extension through your phone line and plays the saved waiting audio, with a message if
-          there is one, then hangs up.
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} noValidate className="grid gap-4" aria-label="Test the waiting audio">
-          <div className="grid gap-x-4 gap-y-4 sm:grid-cols-2">
+          {/* The two fields and Ring on one line where there's room. */}
+          <div className="grid gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
             <div className="grid gap-1.5">
               <label htmlFor={`${id}-target`} className="text-sm font-medium">
                 Extension to ring
@@ -332,15 +343,15 @@ function WaitingTestCall({ tenant, dirty }: { tenant: Tenant; dirty: boolean }) 
                 ))}
               </NativeSelect>
             </div>
+            <div>
+              <Button type="submit" variant="outline" aria-disabled={running || ring.isPending} className="aria-disabled:opacity-50">
+                {ring.isPending ? <Spinner data-icon="inline-start" aria-hidden="true" /> : <PhoneCallIcon data-icon="inline-start" aria-hidden="true" />}
+                Ring
+              </Button>
+            </div>
           </div>
           <FieldError id={`${id}-error`}>{error}</FieldError>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" variant="outline" aria-disabled={running || ring.isPending} className="aria-disabled:opacity-50">
-              {ring.isPending ? <Spinner data-icon="inline-start" aria-hidden="true" /> : <PhoneCallIcon data-icon="inline-start" aria-hidden="true" />}
-              Ring
-            </Button>
-            {dirty && <p className="text-xs text-muted-foreground">It plays what&apos;s saved: save your changes first.</p>}
-          </div>
+          {dirty && <p className="text-xs text-muted-foreground">It plays what&apos;s saved: save your changes first.</p>}
           <div role="status" className="empty:hidden">
             {status && (
               <p className={cn("text-sm", status.tone === "bad" && "text-tone-warning-fg")}>
