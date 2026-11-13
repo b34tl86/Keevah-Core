@@ -14,6 +14,7 @@ import { formatDateTimeWithZone, formatSize } from "@/lib/format";
 import type { BackupStatus } from "@/types/api";
 import { BackUpNowPanel } from "./BackUpNow";
 import { useBackUpNow } from "./use-back-up-now";
+import { InfoTip } from "@/components/common/InfoTip";
 
 export function BackupsSection() {
   const now = useBackUpNow();
@@ -24,7 +25,7 @@ export function BackupsSection() {
     <Section
       id="backups"
       title="Backups"
-      description="The database, the knowledge files and the server's settings, encrypted and saved on a schedule. Where they go, when, and who hears how it went are in Settings → Backups."
+      info="The database, the knowledge files and the server's settings, encrypted and saved on a schedule. Where they go, when, and who hears how it went are in Settings → Backups."
       action={
         <Button asChild variant="outline" size="sm">
           <Link to="/settings/backups">Backup settings</Link>
@@ -51,7 +52,14 @@ export function BackupsSection() {
           <div className="border-t pt-4">
             <BackUpNowPanel
               now={now}
-              caption="Besides the scheduled ones: everything or one organisation, saved or downloaded. One every 10 minutes."
+              caption={
+                <>
+                  One every 10 minutes.{" "}
+                  <InfoTip label="Back up now">
+                    Besides the scheduled ones: everything or one organisation, saved or downloaded.
+                  </InfoTip>
+                </>
+              }
               stale={backups.isError && <CouldntRefresh />}
             />
           </div>

@@ -19,6 +19,7 @@ import { AlertsSection } from "./AlertsSection";
 import { systemApi, systemStatusQuery, type CheckStatus, type ExternalCheck, type HealthCheck } from "./api";
 import { BackupsSection } from "./BackupsSection";
 import { UpdatesSection } from "./UpdatesSection";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const STATUS: Record<CheckStatus, { label: string; tone: Tone; icon: LucideIcon; iconClass: string }> = {
   ok: { label: "OK", tone: "success", icon: CircleCheckIcon, iconClass: "text-tone-success-fg" },
@@ -114,13 +115,36 @@ function CompactCheck({ check }: { check: HealthCheck }) {
   );
 }
 
-function CheckGroup({ id, title, count, children }: { id: string; title: string; count?: number; children: ReactNode }) {
+function CheckGroup({
+  id,
+  title,
+  count,
+  info,
+  children,
+}: {
+  id: string;
+  title: string;
+  count?: number;
+  /** Behind a "?" beside the title. */
+  info?: ReactNode;
+  children: ReactNode;
+}) {
+  const heading = (
+    <h3 id={id} className={cn("text-sm font-semibold", !info && "mb-3")}>
+      {title}
+      {count !== undefined && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{count}</span>}
+    </h3>
+  );
   return (
     <section aria-labelledby={id} className="border-t pt-4 first:border-t-0 first:pt-0">
-      <h3 id={id} className="mb-3 text-sm font-semibold">
-        {title}
-        {count !== undefined && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{count}</span>}
-      </h3>
+      {info ? (
+        <div className="mb-2 flex items-center gap-1">
+          {heading}
+          <InfoTip label={title}>{info}</InfoTip>
+        </div>
+      ) : (
+        heading
+      )}
       {children}
     </section>
   );
@@ -191,10 +215,11 @@ function HealthSection() {
               </ul>
             </CheckGroup>
           )}
-          <CheckGroup id="health-outside" title="Outside services">
-            <p className="-mt-2 mb-3 text-sm text-muted-foreground">
-              These call Gemini or Asterisk and take a few seconds, so they only run when you ask.
-            </p>
+          <CheckGroup
+            id="health-outside"
+            title="Outside services"
+            info="These call Gemini or Asterisk and take a few seconds, so they only run when you ask."
+          >
             <div className="grid gap-4 @lg:grid-cols-2">
               <ExternalCheckPanel target="gemini" label="Check Gemini models" />
               <ExternalCheckPanel target="asterisk" label="Check Asterisk manager" />
@@ -238,7 +263,7 @@ function ReenterSection() {
 function AboutSection() {
   const status = useQuery(systemStatusQuery());
   return (
-    <Section id="about" title="This server" description="Set in the server's .env file; changing these needs a restart.">
+    <Section id="about" title="This server" info="Set in the server's .env file; changing these needs a restart.">
       {status.isSuccess ? (
         <dl className="divide-y text-sm">
           <AboutRow term="Version">
@@ -283,12 +308,13 @@ function AboutRow({ term, children }: { term: string; children: ReactNode }) {
 function ExternalCheckPanel({ target, label }: { target: ExternalCheck; label: string }) {
   const run = useMutation({ mutationFn: () => systemApi.runCheck(target), meta: { handlesErrors: true } });
   return (
-    <div className="rounded-md border p-3">
+    // "Not checked yet." beside the button; a result takes the full width below it.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-3 rounded-md border p-3">
       <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => run.mutate()}>
         {run.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
         {run.isPending ? "Checking…" : label}
       </Button>
-      <div aria-live="polite" className="mt-3">
+      <div aria-live="polite" className={cn("min-w-0", (run.isError || run.isSuccess) && "basis-full")}>
         {run.isError ? (
           <p className="text-sm text-destructive">{errorMessage(run.error)}</p>
         ) : run.isSuccess ? (

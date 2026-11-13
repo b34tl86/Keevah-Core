@@ -15,7 +15,7 @@ import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { applyFieldErrors } from "@/features/users/form-errors";
@@ -25,6 +25,7 @@ import { DownloadLink } from "./BackUpNow";
 import { ReleaseNotesDialog, WhatsNew } from "./ReleaseNotes";
 import { UpdateDialog, type UpdateMode } from "./UpdateDialog";
 import { formatLocal, isRollback, underWay } from "./updates";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const FOLLOW_EVERY_MS = 3_000;
 
@@ -66,7 +67,7 @@ export function UpdatesSection() {
     <Section
       id="updates"
       title="Updates"
-      description="New releases of Keevah, and what's in them. Install the newest now, or at a time you choose."
+      info="New releases of Keevah, and what's in them. Install the newest now, or at a time you choose."
       action={checkButton}
     >
       {updates.isPending ? (
@@ -248,6 +249,7 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
   const form = useForm<TokenValues>({ resolver: zodResolver(tokenSchema), defaultValues: { token: "" } });
   const { errors, isDirty } = form.formState;
   const saved = view.github_token;
+  const tokenLabel = saved.configured ? "New token" : "Token";
 
   const save = useMutation({
     mutationFn: (values: TokenValues) => updatesApi.saveToken(values.token),
@@ -283,13 +285,16 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
       })}
     >
       <div className="space-y-1">
-        <h3 id={`${id}-title`} className="text-sm font-semibold">
-          GitHub access
-        </h3>
-        <p className="text-sm text-muted-foreground">
-          Needed while the repository is private. Make a token on GitHub under Settings → Developer settings → Personal
-          access tokens → Fine-grained tokens, with access to only Keevah-Core and Contents: Read-only.
-        </p>
+        <div className="flex items-center gap-1">
+          <h3 id={`${id}-title`} className="text-sm font-semibold">
+            GitHub access
+          </h3>
+          <InfoTip label="GitHub access">
+            Make a token on GitHub under Settings → Developer settings → Personal access tokens → Fine-grained tokens,
+            with access to only Keevah-Core and Contents: Read-only.
+          </InfoTip>
+        </div>
+        <p className="text-sm text-muted-foreground">Needed while the repository is private.</p>
       </div>
       <p className="text-sm" role="status">
         {saved.configured ? (
@@ -302,7 +307,12 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
       </p>
       <FormError message={formError} />
       <Field data-invalid={!!errors.token}>
-        <FieldLabel htmlFor={`${id}-token`}>{saved.configured ? "New token" : "Token"}</FieldLabel>
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor={`${id}-token`}>{tokenLabel}</FieldLabel>
+          <InfoTip label={tokenLabel} id={`${id}-token-hint`}>
+            Tried with GitHub first: a token GitHub turns away isn&apos;t saved.
+          </InfoTip>
+        </div>
         <div className="max-w-md">
           <PasswordInput
             id={`${id}-token`}
@@ -314,7 +324,6 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
             {...form.register("token")}
           />
         </div>
-        <FieldDescription id={`${id}-token-hint`}>Tried with GitHub first: a token GitHub turns away isn&apos;t saved.</FieldDescription>
         <FieldError id={`${id}-token-error`}>{errors.token?.message}</FieldError>
       </Field>
       <div className="flex flex-wrap gap-2">
