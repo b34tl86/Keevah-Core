@@ -8,8 +8,9 @@ import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ErrorState, FormError } from "@/components/common/states";
+import { InfoTip } from "@/components/common/InfoTip";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -45,13 +46,13 @@ export function CallerSettingsCard({ tenantId }: { tenantId: number }) {
   return (
     <Card id="returning-callers" role="region" aria-labelledby="returning-callers-heading" className="scroll-mt-20">
       <CardHeader>
-        <CardTitle>
+        <CardTitle className="flex items-center gap-1">
           <h2 id="returning-callers-heading">Returning callers</h2>
+          <InfoTip label="Returning callers">
+            Keeva can greet a returning caller by name and knows when a message they left is still waiting. Caller ID
+            can be faked, so she checks before using a name and never shares call details because of it.
+          </InfoTip>
         </CardTitle>
-        <CardDescription>
-          Keeva can greet a returning caller by name and knows when a message they left is still waiting. Caller ID can
-          be faked, so she checks before using a name and never shares call details because of it.
-        </CardDescription>
       </CardHeader>
       <CardContent>
         {settings.isError ? (
@@ -109,18 +110,23 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
           aria-describedby={`${id}-recognise-description`}
           onCheckedChange={(checked) => form.setValue("recognise_callers", checked === true, { shouldDirty: true })}
         />
-        <div className="grid gap-1">
+        <div className="flex items-center gap-1">
           <FieldLabel htmlFor={`${id}-recognise`} className="cursor-pointer">
             Recognise returning callers
           </FieldLabel>
-          <FieldDescription id={`${id}-recognise-description`}>
+          <InfoTip label="Recognise returning callers" id={`${id}-recognise-description`}>
             Looks the number up in Contacts first, then in recent calls.
-          </FieldDescription>
+          </InfoTip>
         </div>
       </Field>
       {recognise && (
         <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
-          <FieldLabel htmlFor={`${id}-days`}>Look back in calls for</FieldLabel>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={`${id}-days`}>Look back in calls for</FieldLabel>
+            <InfoTip label="Look back in calls for" id={`${id}-days-description`}>
+              Contacts are recognised whenever they call, however long ago.
+            </InfoTip>
+          </div>
           <NativeSelect id={`${id}-days`} aria-describedby={`${id}-days-description`} {...form.register("recognise_days")}>
             {[...new Set([...LOOK_BACK, saved.recognise_days])]
               .sort((a, b) => a - b)
@@ -130,9 +136,6 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
                 </option>
               ))}
           </NativeSelect>
-          <FieldDescription id={`${id}-days-description`}>
-            Contacts are recognised whenever they call, however long ago.
-          </FieldDescription>
         </Field>
       )}
       <Field orientation="horizontal" className="items-start gap-3">
@@ -143,31 +146,36 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
           aria-describedby={`${id}-save-description`}
           onCheckedChange={(checked) => form.setValue("save_caller_contacts", checked === true, { shouldDirty: true })}
         />
-        <div className="grid gap-1">
+        <div className="flex items-center gap-1">
           <FieldLabel htmlFor={`${id}-save`} className="cursor-pointer">
             Save callers as contacts
           </FieldLabel>
-          <FieldDescription id={`${id}-save-description`}>
+          <InfoTip label="Save callers as contacts" id={`${id}-save-description`}>
             A caller who gives their name is saved here, marked From a call. A contact&apos;s name is never changed by
             a call: you choose whether to use a new one. Staff extensions and blocked numbers are never saved, and with
             data retention on, callers who haven&apos;t called within the period are removed.
-          </FieldDescription>
+          </InfoTip>
         </div>
       </Field>
       <Field data-invalid={!!codeError} className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
-        <FieldLabel htmlFor={`${id}-code`}>Country code for local numbers</FieldLabel>
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor={`${id}-code`}>Country code for local numbers</FieldLabel>
+          <InfoTip label="Country code for local numbers" id={`${id}-code-more`}>
+            So 050 123 4567 and +971 50 123 4567 are the same caller.
+          </InfoTip>
+        </div>
         <Input
           id={`${id}-code`}
           inputMode="numeric"
           autoComplete="off"
           className="w-24 font-mono tabular-nums"
           aria-invalid={!!codeError}
-          aria-describedby={[`${id}-code-description`, codeError && `${id}-code-error`].filter(Boolean).join(" ")}
+          aria-describedby={[`${id}-code-description`, `${id}-code-more`, codeError && `${id}-code-error`]
+            .filter(Boolean)
+            .join(" ")}
           {...form.register("country_code")}
         />
-        <FieldDescription id={`${id}-code-description`}>
-          So 050 123 4567 and +971 50 123 4567 are the same caller. 971 is the UAE.
-        </FieldDescription>
+        <FieldDescription id={`${id}-code-description`}>971 is the UAE.</FieldDescription>
         <FieldError id={`${id}-code-error`}>{codeError}</FieldError>
       </Field>
       <div>
