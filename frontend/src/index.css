@@ -338,6 +338,40 @@
 .board-settle {
   animation: board-settle 200ms ease-out;
 }
+/* A message marked as returned fades out while the list refreshes, then the list closes up. */
+@keyframes board-leave {
+  to {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+}
+.board-leave {
+  animation: board-leave 160ms ease-out forwards;
+}
+
+/* The test call's trail: the step just reached grows in; "Finished" pulses once, the moment setup is proven. */
+@keyframes step-reached {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+.step-reached {
+  animation: step-reached 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes step-passed {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1.6);
+    opacity: 1;
+  }
+}
+.step-passed {
+  animation: step-passed 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
 .board-roll {
   display: inline-block;
   animation: board-roll 240ms cubic-bezier(0.16, 1, 0.3, 1);

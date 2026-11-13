@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Motion where something changes.** A message marked as returned fades out before the list closes up. The test call's step trail grows in step by step, and its last dot pulses once when the test passes. Call logs' **More filters** panel folds open instead of snapping. **Hide for now** fades the setup reminder out before the dashboard moves up. Under reduced motion each one happens at once.
+
 ## [1.16.1] - 2026-11-13
 
 The dashboard shows what changed: numbers roll into place and new callers drop into Live calls. The sidebar collapses without re-laying out the page on every frame.
