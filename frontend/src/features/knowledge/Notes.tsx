@@ -158,7 +158,7 @@ export function Notes({
 
       <div ref={list}>
         {notes.length === 0 ? (
-          <p className="px-(--card-spacing) py-8 text-center text-sm text-muted-foreground">No notes yet.</p>
+          <p className="px-(--card-spacing) py-3 text-sm text-muted-foreground">No notes yet.</p>
         ) : (
           <ul className="divide-y divide-board-rule">
             {notes.map((note) => {
