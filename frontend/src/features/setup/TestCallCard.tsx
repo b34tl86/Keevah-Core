@@ -279,9 +279,16 @@ function Steps({ reached, receptionist }: { reached: number; receptionist: strin
                 →
               </span>
             )}
+            {/* Keyed by state, so a dot that fills is new and grows in once; the last one pulses when the test
+                passes, the one moment in setup worth a beat. */}
             <span
+              key={done ? "done" : "to-do"}
               aria-hidden="true"
-              className={cn("size-1.5 rounded-full", done ? "bg-foreground" : "border border-muted-foreground")}
+              className={cn(
+                "size-1.5 rounded-full",
+                done ? "bg-foreground" : "border border-muted-foreground",
+                done && n === reached && (n === steps.length ? "step-passed" : "step-reached"),
+              )}
             />
             <span className={cn(done && "text-foreground", n === reached && "font-semibold")}>{step}</span>
           </li>
