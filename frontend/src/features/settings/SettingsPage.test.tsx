@@ -2408,6 +2408,17 @@ describe("SettingsPage: departments on one line", () => {
     expect(screen.getAllByText("Send notes", { selector: "[data-column-head]" })).toHaveLength(1);
   });
 
+  it("Tab reaches a department's settings before its delete button", async () => {
+    mockTenantApi();
+    renderSettings({ page: "departments" });
+    const [remove] = await screen.findAllByRole("button", { name: /^Remove / });
+    const row = remove!.closest("li")!;
+    const radios = within(row).getAllByRole("radio");
+    const last = radios[radios.length - 1]!;
+    // The remove button follows every other control in the row, as it sits at the end of the line.
+    expect(last.compareDocumentPosition(remove!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("a long department name doesn't push delete off the row", async () => {
     mockTenantApi();
     const { user } = renderSettings({ page: "departments" });

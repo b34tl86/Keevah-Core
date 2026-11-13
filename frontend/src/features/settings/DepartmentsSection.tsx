@@ -278,7 +278,7 @@ function DepartmentItem({
   return (
     <li
       className={cn(
-        "space-y-1 py-4 first:pt-0 last:pb-0",
+        "group/dept relative space-y-1 py-4 first:pt-0 last:pb-0",
         "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,1fr)_6rem_7.5rem_minmax(0,1fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
       )}
     >
@@ -321,17 +321,6 @@ function DepartmentItem({
           aria-describedby={describedBy(extensionError && `${id}-extension-error`)}
           {...register(`${path}.extension`)}
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground hover:text-destructive @min-[50rem]/depts:order-last"
-          aria-label={`Remove ${label}`}
-          data-remove-department=""
-          onClick={onRemove}
-        >
-          <Trash2Icon aria-hidden="true" />
-        </Button>
       </div>
       <FieldError id={`${id}-name-error`} className="@min-[50rem]/depts:order-last @min-[50rem]/depts:col-span-full">
         {nameError}
@@ -449,6 +438,19 @@ function DepartmentItem({
           />
         </div>
       </div>
+      {/* Last in the row, so Tab reaches it after the department's settings. Stacked, it sits at the top right,
+          over the empty end of the name and extension line; on one line it takes the last column. */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="absolute top-4 right-0 text-muted-foreground group-first/dept:top-0 hover:text-destructive @min-[50rem]/depts:static"
+        aria-label={`Remove ${label}`}
+        data-remove-department=""
+        onClick={onRemove}
+      >
+        <Trash2Icon aria-hidden="true" />
+      </Button>
     </li>
   );
 }

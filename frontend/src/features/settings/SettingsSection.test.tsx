@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { PageLabel } from "./page-label";
+import { SoleSection } from "./sole-section";
 import { SettingsSection } from "./SettingsSection";
 
 describe("SettingsSection", () => {
@@ -36,6 +37,18 @@ describe("SettingsSection", () => {
     expect(screen.getByRole("region", { name: "Staff directory" })).toBeInTheDocument();
     expect(screen.queryByText("People callers can ask for by name.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More about Staff directory" })).toBeInTheDocument();
+  });
+
+  it("a one-card page shows its explanation, never a lone ?", () => {
+    render(
+      <SoleSection value={true}>
+        <SettingsSection id="receptionist" title="Voice and greeting" info="Who the receptionist is, what it knows, and how it sounds.">
+          x
+        </SettingsSection>
+      </SoleSection>,
+    );
+    expect(screen.getByText("Who the receptionist is, what it knows, and how it sounds.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "More about Voice and greeting" })).not.toBeInTheDocument();
   });
 
   it("? beside a checkbox label doesn't tick it", async () => {
