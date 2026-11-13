@@ -18,6 +18,7 @@ import { isSuper as isSuperRole } from "@/lib/roles";
 import type { Setup, SetupItem } from "@/types/api";
 import { scopedLink, setupQuery } from "./api";
 import { TestCallCard } from "./TestCallCard";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const PAGE_TITLE = "Setup";
 
@@ -82,7 +83,7 @@ export function SetupPage() {
   const linkFor = (item: SetupItem) => scopedLink(item.link, isSuper ? tenantId : null);
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader title={PAGE_TITLE} description={summary(setup.data, organisation)} />
       <Checklist
         id="required"
@@ -180,7 +181,7 @@ function StateWord({ done }: { done: boolean }) {
 
 function Loading() {
   return (
-    <div className="max-w-3xl space-y-6" aria-busy="true">
+    <div className={`${PAGE_COLUMN} space-y-6`} aria-busy="true">
       <span className="sr-only" role="status">
         Loading the setup checklist…
       </span>

@@ -20,6 +20,7 @@ import type { SettingsValues } from "../settings-form";
 import { lengthOf, waitingApi, waitingAudioQuery, waitingKeys, waitingTestQuery } from "./api";
 import { PlayerProblem, PreviewButton } from "./parts";
 import { useAudioPlayer } from "./use-audio-player";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const LABELS: Record<string, string> = { mp3: "MP3", wav: "WAV", m4a: "M4A", ogg: "OGG" };
 const ACCEPT = ".mp3,.wav,.m4a,.ogg,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg";
@@ -37,7 +38,7 @@ export function WaitingAudioTools({
 }) {
   const audio = useQuery(waitingAudioQuery(tenant.id));
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <Uploads tenant={tenant} form={form} audio={audio.data} />
       <WaitingTestCall tenant={tenant} dirty={dirty} />
     </div>

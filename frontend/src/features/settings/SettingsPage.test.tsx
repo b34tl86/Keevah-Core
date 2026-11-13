@@ -1028,8 +1028,9 @@ describe("SettingsPage: staff", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Staff directory" })).toBeInTheDocument();
     const staff = await staffSection();
-    // Two cards on the page, so each has its own heading.
-    expect(within(staff).getByRole("heading", { name: "Staff directory" })).toBeInTheDocument();
+    // The lead card shares the page's title, so the page heading names it; the second card has its own.
+    expect(staff).toHaveAccessibleName("Staff directory");
+    expect(within(staff).queryByRole("heading", { name: "Staff directory" })).not.toBeInTheDocument();
     const recognition = screen.getByRole("region", { name: "Staff recognition" });
     expect(within(recognition).getByRole("heading", { name: "Staff recognition" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Departments" })).not.toBeInTheDocument();

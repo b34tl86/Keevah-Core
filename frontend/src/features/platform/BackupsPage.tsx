@@ -43,6 +43,7 @@ import {
 import { BackUpNowPanel } from "@/features/system/BackUpNow";
 import { useBackUpNow } from "@/features/system/use-back-up-now";
 import { BackupListSection } from "./BackupRestore";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const KINDS: Array<{ value: BackupLocationKind; label: string }> = [
@@ -191,7 +192,7 @@ export function BackupsPage() {
   const [params] = useSearchParams();
   const fromUpdate = params.get("then") === "update";
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="Backups"
         description="Where Keevah keeps its encrypted backups, when it makes them, how many it keeps and who hears how they went. System health shows the last backup."

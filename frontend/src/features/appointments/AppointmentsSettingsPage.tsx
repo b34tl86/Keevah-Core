@@ -37,6 +37,7 @@ import {
   type Weekday,
 } from "./api";
 import { CalendarsSection } from "./CalendarsSection";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 const PATH = "/settings/appointments";
 const MAX_TYPES = 20;
@@ -198,7 +199,7 @@ function Appointments({ tenantId }: { tenantId: number }) {
   const failed = calendars.isError ? calendars : settings.isError ? settings : null;
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader
         title="Appointments"
         description="Let callers book, move and cancel appointments on a call. Keevah checks the calendar for free time and adds the booking to it."
