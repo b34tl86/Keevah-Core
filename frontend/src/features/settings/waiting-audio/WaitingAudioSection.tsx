@@ -1,6 +1,7 @@
 // Settings → Waiting audio: what callers hear while they wait for someone (a warm transfer's check, and while staff
 // take the call or send it to the fallback), and the messages between it. Saved with the organisation's other
 // settings; the uploads and the test call act at once, outside the form (WaitingAudioTools).
+import { cn } from "cn";
 import { useQuery } from "@tanstack/react-query";
 import { MicIcon, Trash2Icon, TriangleAlertIcon, TypeIcon } from "lucide-react";
 import { useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
@@ -84,7 +85,8 @@ function SourceChoice({
   };
 
   return (
-    <fieldset id="waiting-source" className="grid scroll-mt-24 gap-2">
+    // Two choices to a row from 640px; a chosen one that opens its list of tracks or files takes the whole row.
+    <fieldset id="waiting-source" className="grid scroll-mt-24 gap-2 sm:grid-cols-2">
       <legend className="mb-2 text-sm font-medium">What callers hear</legend>
       {SOURCES.map((choice) => {
         const hintId = `waiting-source-${choice.value}-hint`;
@@ -92,7 +94,10 @@ function SourceChoice({
         return (
           <div
             key={choice.value}
-            className="rounded-lg border has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2"
+            className={cn(
+              "rounded-lg border has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2",
+              chosen && (choice.value === "music" || choice.value === "custom") && "sm:col-span-2",
+            )}
           >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
               <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-3 sm:min-h-0">

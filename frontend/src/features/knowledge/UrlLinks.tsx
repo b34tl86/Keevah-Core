@@ -143,7 +143,7 @@ export function UrlLinks({
       </p>
 
       {links.length === 0 ? (
-        <p className="px-(--card-spacing) py-8 text-center text-sm text-muted-foreground">No URL links yet.</p>
+        <p className="px-(--card-spacing) py-3 text-sm text-muted-foreground">No URL links yet.</p>
       ) : (
         <ul className="divide-y divide-board-rule">
           {links.map((link) => {
