@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Shorter pages.** Settings, Platform and System pages are much shorter. Section headers are lighter, short fields sit side by side, departments and bookable hours take one line each, empty lists say so in one line, and the persona box grows with its text instead of starting 12 lines tall. Explanations sit behind a **?** beside each setting: hover over it with a mouse, or tap or use the keyboard to read it. Warnings, requirements, ranges and what to type stay on the page. Text that was said twice is said once.
+
 ## [1.16.1] - 2026-11-13
 
 The dashboard shows what changed: numbers roll into place and new callers drop into Live calls. The sidebar collapses without re-laying out the page on every frame.
