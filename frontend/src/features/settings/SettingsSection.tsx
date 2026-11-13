@@ -32,12 +32,14 @@ export function SettingsSection({
   const headingId = `${id}-heading`;
   const tip = info ? <InfoTip label={title}>{info}</InfoTip> : null;
   if (sole) {
+    // A one-card page has no page description, so the card's own stays in view: `info` too when it's all there is.
+    const lead = description ?? info;
     return (
       <Card id={id} role="region" aria-label={title} className={cn("scroll-mt-20", className)}>
         <CardContent className="space-y-6">
-          {(description || tip) && (
+          {lead && (
             <p className="max-w-[65ch] text-sm text-muted-foreground">
-              {description} {tip}
+              {lead} {description && tip}
             </p>
           )}
           {children}
@@ -50,7 +52,9 @@ export function SettingsSection({
     return (
       <Card id={id} role="region" aria-label={title} className={cn("relative scroll-mt-20", className)}>
         {tip && <div className="absolute top-3 right-3">{tip}</div>}
-        <CardContent className={cn(tip && "pr-12")}>{children}</CardContent>
+        {/* No space is kept for the "?": it sits over the empty end of the first line (column heads end in the
+            delete column), so the content keeps its full width. */}
+        <CardContent>{children}</CardContent>
       </Card>
     );
   }

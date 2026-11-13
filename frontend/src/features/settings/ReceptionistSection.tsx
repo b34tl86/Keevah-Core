@@ -24,7 +24,7 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
     <SettingsSection
       id="receptionist"
       title="Voice and greeting"
-      info="Who the receptionist is, what it knows, and how it sounds."
+      description="Who the receptionist is, what it knows, and how it sounds."
     >
       <FieldGroup>
         <Field data-invalid={!!errors.ai_persona_prompt}>
@@ -36,8 +36,8 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           <Textarea
             id="ai-persona"
             rows={5}
-            // Starts small and grows with what's written, up to about 16 lines, then scrolls.
-            className="field-sizing-content min-h-0 max-h-96 resize-y leading-relaxed"
+            // Five lines when empty, growing with what's written up to about the old 12 lines, then it scrolls.
+            className="field-sizing-content min-h-[calc(5lh+1rem)] max-h-[18rem] resize-y leading-relaxed"
             aria-invalid={!!errors.ai_persona_prompt}
             aria-describedby={describedBy(
               "ai-persona-description",

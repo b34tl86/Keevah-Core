@@ -86,7 +86,7 @@ function SourceChoice({
   };
 
   return (
-    // Two choices to a row from 640px; a chosen one that opens its list of tracks or files takes the whole row.
+    // Two choices to a row from 640px; built-in music or your own audio opens its list below all four.
     <fieldset id="waiting-source" className="grid scroll-mt-24 gap-2 sm:grid-cols-2">
       <legend className="mb-2 text-sm font-medium">What callers hear</legend>
       {SOURCES.map((choice) => {
@@ -97,7 +97,6 @@ function SourceChoice({
             key={choice.value}
             className={cn(
               "rounded-lg border has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2",
-              chosen && (choice.value === "music" || choice.value === "custom") && "sm:col-span-2",
             )}
           >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
@@ -127,62 +126,63 @@ function SourceChoice({
                 />
               )}
             </div>
-            {chosen && choice.value === "music" && (
-              <fieldset className="grid gap-1 border-t px-3 py-3">
-                <legend className="sr-only">Track</legend>
-                {WAITING_TRACKS.map((t) => (
-                  <div key={t.id} className="flex items-center justify-between gap-3">
-                    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm sm:min-h-8">
-                      <input
-                        type="radio"
-                        name="waiting-track"
-                        value={t.id}
-                        checked={track === t.id}
-                        onChange={() => form.setValue("waiting_track", t.id, { shouldDirty: true })}
-                        className="size-4 accent-primary"
-                      />
-                      {t.name}
-                    </label>
-                    <PreviewButton player={player} id={`track-${t.id}`} name={t.name} load={() => waitingApi.trackAudio(tenantId, t.id)} />
-                  </div>
-                ))}
-              </fieldset>
-            )}
-            {chosen && choice.value === "custom" && (
-              <div id="waiting-file" className="grid gap-1 border-t px-3 py-3">
-                {music.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No music uploaded yet. Upload a file under Uploads, below.</p>
-                ) : (
-                  <fieldset className="grid gap-1" aria-describedby={describedBy(errors.waiting_file && "waiting-file-error")}>
-                    <legend className="sr-only">Upload</legend>
-                    {music.map((f) => (
-                      <div key={f.id} className="flex items-center justify-between gap-3">
-                        <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 text-sm sm:min-h-8">
-                          <input
-                            type="radio"
-                            name="waiting-file"
-                            value={f.id}
-                            checked={file === String(f.id)}
-                            onChange={() => {
-                              form.setValue("waiting_file", String(f.id), { shouldDirty: true });
-                              form.clearErrors("waiting_file");
-                            }}
-                            className="size-4 shrink-0 accent-primary"
-                          />
-                          <span className="min-w-0 truncate">{f.name}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{lengthOf(f)}</span>
-                        </label>
-                        <PreviewButton player={player} id={`file-${f.id}`} name={f.name} load={() => waitingApi.fileAudio(tenantId, f.id)} />
-                      </div>
-                    ))}
-                  </fieldset>
-                )}
-                <FieldError id="waiting-file-error">{errors.waiting_file?.message}</FieldError>
-              </div>
-            )}
           </div>
         );
       })}
+      {/* What the chosen one opens, below all four: the card that was clicked stays where it was. */}
+      {source === "music" && (
+        <fieldset className="grid gap-1 rounded-lg border px-3 py-3 sm:col-span-2">
+          <legend className="sr-only">Track</legend>
+          {WAITING_TRACKS.map((t) => (
+            <div key={t.id} className="flex items-center justify-between gap-3">
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm sm:min-h-8">
+                <input
+                  type="radio"
+                  name="waiting-track"
+                  value={t.id}
+                  checked={track === t.id}
+                  onChange={() => form.setValue("waiting_track", t.id, { shouldDirty: true })}
+                  className="size-4 accent-primary"
+                />
+                {t.name}
+              </label>
+              <PreviewButton player={player} id={`track-${t.id}`} name={t.name} load={() => waitingApi.trackAudio(tenantId, t.id)} />
+            </div>
+          ))}
+        </fieldset>
+      )}
+      {source === "custom" && (
+        <div id="waiting-file" className="grid gap-1 rounded-lg border px-3 py-3 sm:col-span-2">
+          {music.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No music uploaded yet. Upload a file under Uploads, below.</p>
+          ) : (
+            <fieldset className="grid gap-1" aria-describedby={describedBy(errors.waiting_file && "waiting-file-error")}>
+              <legend className="sr-only">Upload</legend>
+              {music.map((f) => (
+                <div key={f.id} className="flex items-center justify-between gap-3">
+                  <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 text-sm sm:min-h-8">
+                    <input
+                      type="radio"
+                      name="waiting-file"
+                      value={f.id}
+                      checked={file === String(f.id)}
+                      onChange={() => {
+                        form.setValue("waiting_file", String(f.id), { shouldDirty: true });
+                        form.clearErrors("waiting_file");
+                      }}
+                      className="size-4 shrink-0 accent-primary"
+                    />
+                    <span className="min-w-0 truncate">{f.name}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{lengthOf(f)}</span>
+                  </label>
+                  <PreviewButton player={player} id={`file-${f.id}`} name={f.name} load={() => waitingApi.fileAudio(tenantId, f.id)} />
+                </div>
+              ))}
+            </fieldset>
+          )}
+          <FieldError id="waiting-file-error">{errors.waiting_file?.message}</FieldError>
+        </div>
+      )}
     </fieldset>
   );
 }
