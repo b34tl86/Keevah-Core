@@ -287,8 +287,7 @@ function RatesForm({ saved }: { saved: CostRates }) {
             </InfoTip>
           </div>
         ) : (
-          // As tall as the label beside it with a "?", so the three boxes line up.
-          <FieldLabel htmlFor={id} className="min-h-6">
+          <FieldLabel htmlFor={id}>
             {label}
           </FieldLabel>
         )}

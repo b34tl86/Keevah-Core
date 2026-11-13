@@ -29,6 +29,10 @@ import { InfoTip } from "@/components/common/InfoTip";
 
 const FOLLOW_EVERY_MS = 3_000;
 
+/** How to make a GitHub token with the least it needs. */
+const TOKEN_STEPS =
+  "Make a token on GitHub under Settings → Developer settings → Personal access tokens → Fine-grained tokens, with access to only Keevah-Core and Contents: Read-only.";
+
 export function UpdatesSection() {
   const queryClient = useQueryClient();
   const updates = useQuery({
@@ -289,12 +293,12 @@ function GitHubAccess({ view }: { view: UpdatesView }) {
           <h3 id={`${id}-title`} className="text-sm font-semibold">
             GitHub access
           </h3>
-          <InfoTip label="GitHub access">
-            Make a token on GitHub under Settings → Developer settings → Personal access tokens → Fine-grained tokens,
-            with access to only Keevah-Core and Contents: Read-only.
-          </InfoTip>
+          {/* How to make a token is what you need while there's none; once one is saved it waits behind the "?". */}
+          {saved.configured && <InfoTip label="GitHub access">{TOKEN_STEPS}</InfoTip>}
         </div>
-        <p className="text-sm text-muted-foreground">Needed while the repository is private.</p>
+        <p className="text-sm text-muted-foreground">
+          Needed while the repository is private.{!saved.configured && <> {TOKEN_STEPS}</>}
+        </p>
       </div>
       <p className="text-sm" role="status">
         {saved.configured ? (

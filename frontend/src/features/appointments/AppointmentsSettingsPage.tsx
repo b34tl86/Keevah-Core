@@ -561,8 +561,7 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
     <Section id="booking-rules" title="Booking rules" info="How far ahead callers can book, and how soon.">
       <FieldGroup className="grid gap-6 sm:grid-cols-3">
         <Field data-invalid={!!errors.days_ahead}>
-          {/* As tall as the labels beside it with a "?", so the three boxes line up. */}
-          <FieldLabel htmlFor="booking-days-ahead" className="min-h-6">
+          <FieldLabel htmlFor="booking-days-ahead">
             How far ahead (days)
           </FieldLabel>
           <Input
