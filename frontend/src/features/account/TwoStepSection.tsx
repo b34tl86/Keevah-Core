@@ -17,12 +17,23 @@ export function TwoStepSection() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [turnOffOpen, setTurnOffOpen] = useState(false);
   const [newCodesOpen, setNewCodesOpen] = useState(false);
+  const off = status.isSuccess && !status.data.enabled;
 
   return (
     <Section
       id="two-step"
       title="Two-step sign-in"
-      description="A code from your phone as well as your password, so a stolen password alone can't get into your account."
+      info={
+        <>
+          <p>A code from your phone as well as your password, so a stolen password alone can&apos;t get into your account.</p>
+          {off && (
+            <p className="mt-2">
+              When it&apos;s on, you enter a code from an authenticator app (like Google Authenticator, Microsoft
+              Authenticator or 1Password) after your password.
+            </p>
+          )}
+        </>
+      }
     >
       {status.isError ? (
         <ErrorState
@@ -68,12 +79,9 @@ function StateWord({ on, children }: { on: boolean; children: string }) {
 function TwoStepOff({ required, onSetUp }: { required: boolean; onSetUp: () => void }) {
   return (
     <div className="space-y-4">
+      {/* What it is, when it's on, sits behind the title's "?". */}
       <p className="max-w-prose text-sm">
-        <StateWord on={false}>Off.</StateWord>{" "}
-        <span className="text-muted-foreground">
-          When it&apos;s on, you enter a code from an authenticator app (like Google Authenticator, Microsoft
-          Authenticator or 1Password) after your password.
-        </span>
+        <StateWord on={false}>Off.</StateWord>
       </p>
       {required && (
         <Alert role="status" className="max-w-prose">

@@ -12,7 +12,7 @@ import { CurrentPasswordField, PasswordInput } from "@/components/common/Passwor
 import { Section } from "@/components/common/Section";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage, type ApiError } from "@/lib/errors";
@@ -27,6 +27,7 @@ import {
   type RestoreSummary,
 } from "@/features/system/api";
 import { DownloadLink } from "@/features/system/BackUpNow";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const FOLLOW_EVERY_MS = 3_000;
 const TRIGGERS: Record<string, string> = {
@@ -115,7 +116,8 @@ function ListFilter({ value, onChange }: { value: Filter; onChange: (value: Filt
   );
 }
 
-export function BackupListSection() {
+/** The list of backups, with `backUpNow` (making one) at its head, then Restore. */
+export function BackupListSection({ backUpNow }: { backUpNow?: ReactNode }) {
   const queryClient = useQueryClient();
   const list = useQuery(backupListQuery());
   const restoreState = useQuery(restoreStateQuery());
@@ -153,6 +155,7 @@ export function BackupListSection() {
         title="Backups"
         description={`${list.data?.location ? `In ${list.data.location}, newest first.` : "Newest first."}${list.data?.kept_max ? ` ${list.data.kept ?? 0} of ${list.data.kept_max} kept out of automatic clean-up.` : ""}`}
       >
+        {backUpNow && <div className="mb-4 border-b pb-4">{backUpNow}</div>}
         {list.isError ? (
           <ErrorState error={list.error} title="Couldn't list the backups" onRetry={() => void list.refetch()} />
         ) : list.isPending ? (
@@ -249,7 +252,8 @@ function RestoreSection({
     <Section
       id="backup-restore"
       title="Restore"
-      description="Puts a backup back in place of everything Keevah holds now. On another server, the data comes back but this server keeps its own keys: saved passwords and provider keys are entered again."
+      description="Puts a backup back in place of everything Keevah holds now."
+      info="On another server, the data comes back but this server keeps its own keys: saved passwords and provider keys are entered again."
     >
       {state.isPending ? (
         <Skeleton className="h-24" aria-hidden="true" />
@@ -396,7 +400,12 @@ function Choose({ state, source, setSource }: { state: RestoreState; source: Sou
         >
           <p className="text-sm font-medium">2. Check it</p>
           <Field data-invalid={!!keyError}>
-            <FieldLabel htmlFor="restore-key">Private key</FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor="restore-key">Private key</FieldLabel>
+              <InfoTip label="Private key" id="restore-key-desc">
+                Used once to open the backup, never stored. Every file is checked before anything changes.
+              </InfoTip>
+            </div>
             <PasswordInput
               id="restore-key"
               value={key}
@@ -407,9 +416,6 @@ function Choose({ state, source, setSource }: { state: RestoreState; source: Sou
               aria-invalid={!!keyError}
               aria-describedby={`restore-key-desc${keyError ? " restore-key-err" : ""}`}
             />
-            <FieldDescription id="restore-key-desc">
-              Used once to open the backup, never stored. Every file is checked before anything changes.
-            </FieldDescription>
             <FieldError id="restore-key-err">{keyError}</FieldError>
           </Field>
           <Button type="submit" variant="outline" disabled={check.isPending}>

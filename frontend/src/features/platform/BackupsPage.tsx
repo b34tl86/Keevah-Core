@@ -44,7 +44,7 @@ import { BackUpNowPanel } from "@/features/system/BackUpNow";
 import { useBackUpNow } from "@/features/system/use-back-up-now";
 import { BackupListSection } from "./BackupRestore";
 import { PAGE_COLUMN } from "@/components/common/layout";
-import { FieldRow } from "@/components/common/FieldRow";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const KINDS: Array<{ value: BackupLocationKind; label: string }> = [
@@ -215,9 +215,8 @@ export function BackupsPage() {
       ) : (
         <BackupSettingsForm saved={settings.data} />
       )}
-      <BackUpNowSection />
       <CopyProgress />
-      <BackupListSection />
+      <BackupListSection backUpNow={<BackUpNow />} />
     </div>
   );
 }
@@ -291,6 +290,28 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
   const locationErrors = Object.keys(validate(draft)).some((k) =>
     ["path", "server", "share", "port", "bucket", "access_key_id", "endpoint"].includes(k),
   );
+  const keepLabel = draft.keep_by === "count" ? "Backups to keep" : "Days to keep them";
+  const testConnection = (
+    <div className="flex items-center gap-1">
+      <Button
+        type="button"
+        variant="outline"
+        disabled={test.isPending || locationErrors}
+        aria-describedby="backup-test-caption"
+        onClick={() => test.mutate(toLocation(draft))}
+      >
+        {test.isPending ? (
+          <Spinner data-icon="inline-start" aria-hidden="true" />
+        ) : (
+          <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
+        )}
+        {test.isPending ? "Testing…" : "Test connection"}
+      </Button>
+      <InfoTip label="Test connection" id="backup-test-caption">
+        Writes and removes a small file, and checks there's room. Saving a new location runs it too.
+      </InfoTip>
+    </div>
+  );
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
@@ -315,61 +336,91 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               test.reset();
             }}
           />
-          <LocationFields draft={draft} errors={errors} set={set} />
-          <div className="grid gap-3 border-t pt-4">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={test.isPending || locationErrors}
-                aria-describedby="backup-test-caption"
-                onClick={() => test.mutate(toLocation(draft))}
-              >
-                {test.isPending ? (
-                  <Spinner data-icon="inline-start" aria-hidden="true" />
-                ) : (
-                  <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
-                )}
-                {test.isPending ? "Testing…" : "Test connection"}
-              </Button>
-              <p id="backup-test-caption" className="text-xs text-muted-foreground">
-                Writes and removes a small file, and checks there's room. Saving a new location runs it too.
-              </p>
-            </div>
-            <TestResult test={test} pending="Testing the location…" failure="Test connection failed" />
-            <FolderNextStep test={test} />
-          </div>
+          {/* A folder is one field, so Test connection sits beside it; the other kinds have it under theirs. */}
+          <LocationFields draft={draft} errors={errors} set={set} test={draft.kind === "folder" ? testConnection : undefined} />
+          {draft.kind !== "folder" && <div className="border-t pt-4">{testConnection}</div>}
+        </div>
+        {/* The result and what to do next, with room above only once there's something to show. */}
+        <div className="[&>[role=status]:has(p)]:mt-3">
+          <TestResult test={test} pending="Testing the location…" failure="Test connection failed" />
+        </div>
+        <div className="*:mt-3">
+          <FolderNextStep test={test} />
         </div>
       </Section>
 
-      <Section
-        id="backup-key"
-        title="Encryption key"
-        description="Backups are encrypted to this public key. Keep its private key off the server, in a password manager and on paper: it's the one thing a restore needs."
-      >
-        <Field data-invalid={!!errors.age_recipient}>
-          <FieldLabel htmlFor="backup-age_recipient">Public key</FieldLabel>
-          <Input
-            id="backup-age_recipient"
-            value={draft.age_recipient}
-            onChange={(e) => set("age_recipient", e.target.value)}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder="age1…"
-            className="font-mono text-sm"
-            aria-invalid={!!errors.age_recipient}
-            aria-describedby={errors.age_recipient ? "backup-age_recipient-err" : undefined}
-          />
-          <FieldError id="backup-age_recipient-err">{errors.age_recipient}</FieldError>
-        </Field>
-      </Section>
+      {/* Two short cards, side by side where the column is wide enough. */}
+      <div className="@container">
+        <div className="grid gap-6 @3xl:grid-cols-2">
+          <Section
+            id="backup-key"
+            title="Encryption key"
+            info="Backups are encrypted to this public key."
+            description="Keep its private key off the server, in a password manager and on paper: it's the one thing a restore needs."
+          >
+            <Field data-invalid={!!errors.age_recipient}>
+              <FieldLabel htmlFor="backup-age_recipient">Public key</FieldLabel>
+              <Input
+                id="backup-age_recipient"
+                value={draft.age_recipient}
+                onChange={(e) => set("age_recipient", e.target.value)}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="age1…"
+                className="font-mono text-sm"
+                aria-invalid={!!errors.age_recipient}
+                aria-describedby={errors.age_recipient ? "backup-age_recipient-err" : undefined}
+              />
+              <FieldError id="backup-age_recipient-err">{errors.age_recipient}</FieldError>
+            </Field>
+          </Section>
+
+          <Section id="backup-notify" title="Who hears how it went">
+            {/* The addresses and the checkbox pair up when the card is wide, and stack in half a column. */}
+            <div className="@container">
+              <div className="grid items-start gap-4 @lg:grid-cols-2">
+                <Field data-invalid={!!errors.notify_to}>
+                  <FieldLabel htmlFor="backup-notify_to">Email addresses</FieldLabel>
+                  <Input
+                    id="backup-notify_to"
+                    value={draft.notify_to}
+                    onChange={(e) => set("notify_to", e.target.value)}
+                    placeholder="Every super admin"
+                    autoComplete="off"
+                    aria-invalid={!!errors.notify_to}
+                    aria-describedby={`backup-notify-desc${errors.notify_to ? " backup-notify_to-err" : ""}`}
+                  />
+                  <FieldDescription id="backup-notify-desc">Separate them with commas. Empty: every super admin.</FieldDescription>
+                  <FieldError id="backup-notify_to-err">{errors.notify_to}</FieldError>
+                </Field>
+                <div className="flex items-center gap-1 @lg:pt-7">
+                  <label className="flex cursor-pointer items-center gap-2 select-none">
+                    <Checkbox
+                      id="backup-failures_only"
+                      checked={draft.failures_only}
+                      aria-describedby="backup-failures_only-desc"
+                      onCheckedChange={(checked) => set("failures_only", !!checked)}
+                    />
+                    <span className="text-sm font-medium">Only when a backup fails</span>
+                  </label>
+                  <InfoTip label="Only when a backup fails" id="backup-failures_only-desc">
+                    A failed backup, or a location that can't be reached or is full, also opens an outage alert.
+                  </InfoTip>
+                </div>
+              </div>
+            </div>
+          </Section>
+        </div>
+      </div>
 
       <Section id="backup-schedule" title="When and how many">
-        <div className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-4">
+          {/* When, on one line where there's room: how often, the day, the time and its zone. */}
+          <div className="flex flex-wrap items-start gap-4">
             <Segmented
               name="backup-every"
               legend="Back up"
+              className="w-full sm:w-auto"
               choices={[
                 { value: "day", label: "Daily" },
                 { value: "week", label: "Weekly" },
@@ -379,7 +430,7 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               onChange={(every) => set("every", every)}
             />
             {draft.every === "week" && (
-              <Field>
+              <Field className="sm:w-40">
                 <FieldLabel htmlFor="backup-weekday">On</FieldLabel>
                 <NativeSelect id="backup-weekday" value={draft.weekday} onChange={(e) => set("weekday", e.target.value)}>
                   {WEEKDAYS.map((day, i) => (
@@ -391,11 +442,17 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               </Field>
             )}
             {draft.every === "month" && (
-              <Field>
-                <FieldLabel htmlFor="backup-monthday">On day</FieldLabel>
+              <Field className="sm:w-28">
+                <div className="flex items-center gap-1">
+                  <FieldLabel htmlFor="backup-monthday">On day</FieldLabel>
+                  <InfoTip label="On day" id="backup-monthday-desc">
+                    Up to the 28th, so every month has it.
+                  </InfoTip>
+                </div>
                 <NativeSelect
                   id="backup-monthday"
                   value={draft.monthday}
+                  aria-describedby="backup-monthday-desc"
                   onChange={(e) => set("monthday", e.target.value)}
                 >
                   {Array.from({ length: 28 }, (_, i) => (
@@ -404,12 +461,9 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
                     </option>
                   ))}
                 </NativeSelect>
-                <FieldDescription>Up to the 28th, so every month has it.</FieldDescription>
               </Field>
             )}
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field data-invalid={!!errors.at}>
+            <Field data-invalid={!!errors.at} className="sm:w-36">
               <FieldLabel htmlFor="backup-at">At</FieldLabel>
               <Input
                 id="backup-at"
@@ -421,7 +475,7 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               />
               <FieldError id="backup-at-err">{errors.at}</FieldError>
             </Field>
-            <Field className="sm:col-span-2">
+            <Field className="sm:w-auto sm:min-w-56 sm:flex-1">
               <FieldLabel htmlFor="backup-time_zone">Time zone</FieldLabel>
               <NativeSelect
                 id="backup-time_zone"
@@ -437,10 +491,12 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               </NativeSelect>
             </Field>
           </div>
-          <div className="grid gap-4 border-t pt-4 sm:grid-cols-2">
+          {/* How many, on one line where there's room. */}
+          <div className="flex flex-wrap items-start gap-4 border-t pt-4">
             <Segmented
               name="backup-keep-by"
               legend="Keep"
+              className="w-full sm:w-auto"
               choices={[
                 { value: "count", label: "The last few" },
                 { value: "days", label: "For some days" },
@@ -448,8 +504,8 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
               value={draft.keep_by}
               onChange={(by) => set("keep_by", by)}
             />
-            <Field data-invalid={!!errors.keep}>
-              <FieldLabel htmlFor="backup-keep">{draft.keep_by === "count" ? "Backups to keep" : "Days to keep them"}</FieldLabel>
+            <Field data-invalid={!!errors.keep} className="sm:w-48">
+              <FieldLabel htmlFor="backup-keep">{keepLabel}</FieldLabel>
               <Input
                 id="backup-keep"
                 inputMode="numeric"
@@ -458,45 +514,14 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
                 aria-invalid={!!errors.keep}
                 aria-describedby={`backup-keep-desc${errors.keep ? " backup-keep-err" : ""}`}
               />
-              <FieldDescription id="backup-keep-desc">
-                Older ones are removed after each good backup; the one just made is always kept.
-              </FieldDescription>
               <FieldError id="backup-keep-err">{errors.keep}</FieldError>
             </Field>
           </div>
-        </div>
-      </Section>
-
-      <Section id="backup-notify" title="Who hears how it went">
-        <FieldRow>
-          <Field data-invalid={!!errors.notify_to}>
-            <FieldLabel htmlFor="backup-notify_to">Email addresses</FieldLabel>
-            <Input
-              id="backup-notify_to"
-              value={draft.notify_to}
-              onChange={(e) => set("notify_to", e.target.value)}
-              placeholder="Every super admin"
-              autoComplete="off"
-              aria-invalid={!!errors.notify_to}
-              aria-describedby={`backup-notify-desc${errors.notify_to ? " backup-notify_to-err" : ""}`}
-            />
-            <FieldDescription id="backup-notify-desc">Separate them with commas. Empty: every super admin.</FieldDescription>
-            <FieldError id="backup-notify_to-err">{errors.notify_to}</FieldError>
-          </Field>
-          <div className="space-y-2 sm:pt-7">
-          <label className="flex cursor-pointer items-center gap-2 select-none">
-            <Checkbox
-              id="backup-failures_only"
-              checked={draft.failures_only}
-              onCheckedChange={(checked) => set("failures_only", !!checked)}
-            />
-            <span className="text-sm font-medium">Only when a backup fails</span>
-          </label>
-          <p className="text-xs text-muted-foreground">
-            A failed backup, or a location that can't be reached or is full, also opens an outage alert.
+          {/* Backups are deleted by this number, so what it removes stays in view (as Data retention's does). */}
+          <p id="backup-keep-desc" className="max-w-[65ch] text-sm text-muted-foreground">
+            Older ones are removed after each good backup; the one just made is always kept.
           </p>
         </div>
-        </FieldRow>
       </Section>
 
       <div className="flex flex-wrap gap-2">
@@ -603,7 +628,18 @@ function FolderNextStep({ test }: { test: LocationTest }) {
 
 type SetField = <K extends keyof Draft>(key: K, value: Draft[K]) => void;
 
-function LocationFields({ draft, errors, set }: { draft: Draft; errors: Record<string, string>; set: SetField }) {
+function LocationFields({
+  draft,
+  errors,
+  set,
+  test,
+}: {
+  draft: Draft;
+  errors: Record<string, string>;
+  set: SetField;
+  /** Test connection, beside the folder's path. */
+  test?: ReactNode;
+}) {
   if (draft.kind === "folder") {
     return (
       <TextField
@@ -613,8 +649,10 @@ function LocationFields({ draft, errors, set }: { draft: Draft; errors: Record<s
         set={set}
         error={errors.path}
         mono
+        addon={test}
         placeholder="/var/backups/keevah"
-        description="It must belong to the keevah user (mode 700). If it doesn't exist yet, Test connection offers to create it. Not inside a home folder like /home/you: Keevah can't open those. For a NAS (NFS or SMB), mount it on the server first and pick its folder here."
+        description="It must belong to the keevah user (mode 700). Not inside a home folder like /home/you: Keevah can't open those. For a NAS (NFS or SMB), mount it on the server first and pick its folder here."
+        info="If it doesn't exist yet, Test connection offers to create it."
       />
     );
   }
@@ -668,6 +706,8 @@ function TextField({
   set,
   error,
   description,
+  info,
+  addon,
   placeholder,
   mono,
   inputMode,
@@ -678,29 +718,54 @@ function TextField({
   value: string;
   set: SetField;
   error?: string;
+  /** What must stay in view: what to type, and what it must be. */
   description?: string;
+  /** The rest, behind a "?" beside the label. */
+  info?: string;
+  /** Beside the input, wrapping under it when there's no room. */
+  addon?: ReactNode;
   placeholder?: string;
   mono?: boolean;
   inputMode?: "numeric";
   className?: string;
 }) {
   const id = `backup-${name}`;
-  const describedBy = [description && `${id}-desc`, error && `${id}-err`].filter(Boolean).join(" ") || undefined;
+  const describedBy =
+    [description && `${id}-desc`, info && `${id}-more`, error && `${id}-err`].filter(Boolean).join(" ") || undefined;
+  const input = (
+    <Input
+      id={id}
+      value={value}
+      onChange={(e) => set(name, e.target.value as never)}
+      spellCheck={false}
+      autoComplete="off"
+      placeholder={placeholder}
+      inputMode={inputMode}
+      className={cn("text-sm", mono && "font-mono", addon && "min-w-0 grow basis-64")}
+      aria-invalid={!!error}
+      aria-describedby={describedBy}
+    />
+  );
   return (
     <Field data-invalid={!!error} className={className}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input
-        id={id}
-        value={value}
-        onChange={(e) => set(name, e.target.value as never)}
-        spellCheck={false}
-        autoComplete="off"
-        placeholder={placeholder}
-        inputMode={inputMode}
-        className={cn("text-sm", mono && "font-mono")}
-        aria-invalid={!!error}
-        aria-describedby={describedBy}
-      />
+      {info ? (
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          <InfoTip label={label} id={`${id}-more`}>
+            {info}
+          </InfoTip>
+        </div>
+      ) : (
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      )}
+      {addon ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {input}
+          {addon}
+        </div>
+      ) : (
+        input
+      )}
       {description && <FieldDescription id={`${id}-desc`}>{description}</FieldDescription>}
       <FieldError id={`${id}-err`}>{error}</FieldError>
     </Field>
@@ -740,7 +805,12 @@ function SecretField({
   }
   return (
     <Field className={className}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <InfoTip label={label} id={`${id}-desc`}>
+          Stored encrypted, and never shown again.
+        </InfoTip>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <PasswordInput
           id={id}
@@ -756,7 +826,6 @@ function SecretField({
           </Button>
         )}
       </div>
-      <FieldDescription id={`${id}-desc`}>Stored encrypted, and never shown again.</FieldDescription>
     </Field>
   );
 }
@@ -767,16 +836,18 @@ function Segmented<T extends string>({
   choices,
   value,
   onChange,
+  className,
 }: {
   name: string;
   legend: string;
   choices: Array<{ value: T; label: ReactNode }>;
   value: T;
   onChange: (value: T) => void;
+  className?: string;
 }) {
   const legendId = useId();
   return (
-    <fieldset role="radiogroup" aria-labelledby={legendId} className="min-w-0 @container">
+    <fieldset role="radiogroup" aria-labelledby={legendId} className={cn("min-w-0", className)}>
       <legend id={legendId} className="mb-1.5 block text-xs font-medium text-muted-foreground">
         {legend}
       </legend>
@@ -808,21 +879,35 @@ function Segmented<T extends string>({
   );
 }
 
-/** Back up now, as on System health: the button, the dialog, and the run followed to its result. */
-function BackUpNowSection() {
+/**
+ * Back up now, as on System health: the button, the dialog, and the run followed to its result. It heads the list of
+ * backups, in that card; the id keeps the settings search's link to it.
+ */
+function BackUpNow() {
   const now = useBackUpNow();
+  const about = (
+    <InfoTip label="Back up now">
+      A backup made now, besides the scheduled ones: of everything or one organisation, saved to the backup location,
+      downloaded, or both. Give it a label, and keep it if it shouldn't be cleaned up.
+    </InfoTip>
+  );
   return (
-    <Section
-      id="backup-now"
-      title="Back up now"
-      description="A backup made now, besides the scheduled ones: of everything or one organisation, saved to the backup location, downloaded, or both. Give it a label, and keep it if it shouldn't be cleaned up."
-    >
+    <div id="backup-now" className="scroll-mt-20">
       {now.backups.data && !now.backups.data.configured ? (
-        <p className="text-sm text-muted-foreground">Choose where backups go and the key they're encrypted to above first.</p>
+        <p className="text-sm text-muted-foreground">
+          Choose where backups go and the key they're encrypted to above first. {about}
+        </p>
       ) : (
-        <BackUpNowPanel now={now} caption="One every 10 minutes, and one at a time." />
+        <BackUpNowPanel
+          now={now}
+          caption={
+            <>
+              One every 10 minutes, and one at a time. {about}
+            </>
+          }
+        />
       )}
-    </Section>
+    </div>
   );
 }
 
