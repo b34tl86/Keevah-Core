@@ -29,10 +29,13 @@ async function renderSection() {
 describe("TwoStepSection", () => {
   it("explains what it is when it's off", async () => {
     mockStatus(OFF);
-    await renderSection();
+    const { user } = await renderSection();
     const region = screen.getByRole("region", { name: "Two-step sign-in" });
-    expect(region).toHaveTextContent(
-      "Off. When it's on, you enter a code from an authenticator app (like Google Authenticator, Microsoft Authenticator or 1Password) after your password.",
+    expect(region).toHaveTextContent("Off.");
+    // The explanation sits behind the title's "?".
+    await user.click(within(region).getByRole("button", { name: "More about Two-step sign-in" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "When it's on, you enter a code from an authenticator app (like Google Authenticator, Microsoft Authenticator or 1Password) after your password.",
     );
     expect(within(region).getByRole("button", { name: "Set up" })).toBeEnabled();
     expect(within(region).queryByRole("status")).not.toBeInTheDocument();

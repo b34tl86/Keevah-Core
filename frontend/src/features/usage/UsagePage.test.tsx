@@ -74,11 +74,12 @@ describe("Usage (one organisation)", () => {
 
   it("a super admin's usage names the organisation and points to the cost page", async () => {
     const asked = mockUsage({ tenant: makeTenant({ id: 9, name: "Globex" }) });
-    renderUsage(makeMe("super_admin"), "/settings/usage?tenant_id=9");
+    const { user } = renderUsage(makeMe("super_admin"), "/settings/usage?tenant_id=9");
 
     await screen.findByRole("table", { name: "Calls and minutes by month" });
     expect(asked.map((q) => q.get("tenant_id"))).toEqual(["9"]);
     expect(screen.getByText(/months follow Globex's time zone/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More about Usage" }));
     const note = screen.getByText(/The AI cost of every organisation's calls is on/);
     expect(within(note).getByRole("link", { name: "AI cost" })).toHaveAttribute("href", "/settings/platform-usage");
   });

@@ -69,7 +69,7 @@ export function PasswordSection() {
     <Section
       id="password"
       title="Password"
-      description="Changing it signs you out everywhere except this browser."
+      info="Changing it signs you out everywhere except this browser."
     >
       <form onSubmit={onSubmit} noValidate className="grid max-w-md gap-4">
         <FormError message={formError} />

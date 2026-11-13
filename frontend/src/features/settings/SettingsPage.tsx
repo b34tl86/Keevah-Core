@@ -15,6 +15,7 @@ import { SETTINGS } from "@/features/settings-search";
 import { ForbiddenPage } from "@/features/errors/ErrorPages";
 import { canOpenFormPage, FORM_PAGES, pageOfSection, type FormPage } from "./pages";
 import { SettingsForm } from "./SettingsForm";
+import { PAGE_COLUMN } from "@/components/common/layout";
 
 /** "7" -> 7. Anything else (missing, "0", "-1", "7a", "1e3") -> null. */
 export function SettingsPage({ page }: { page: FormPage }) {
@@ -96,10 +97,10 @@ function SettingsSkeleton({ title }: { title: string }) {
         <Skeleton className="h-4 w-80 max-w-full" />
       </div>
       <div aria-hidden="true">
-        <div className="max-w-3xl min-w-0 space-y-6">
+        <div className={`${PAGE_COLUMN} space-y-6`}>
           {[3, 2].map((rows, i) => (
             <Card key={i}>
-              <CardHeader className="border-b">
+              <CardHeader>
                 <Skeleton className="h-5 w-40" />
                 <Skeleton className="h-4 w-72 max-w-full" />
               </CardHeader>

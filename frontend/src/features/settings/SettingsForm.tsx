@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import { ME_KEY, useUser } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
+import { PAGE_COLUMN } from "@/components/common/layout";
 import { FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import { FallbackSection, NoticeSection, ReceptionistSection } from "./Reception
 import { RetentionSection } from "./RetentionSection";
 import { StaffRecognitionSection } from "./StaffRecognitionSection";
 import { StaffSection } from "./StaffSection";
+import { PageLabel } from "./page-label";
 import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
 import { SoleSection } from "./sole-section";
 import { useSettingsHref } from "./use-settings-href";
@@ -239,17 +241,19 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
           tabIndex={-1}
           aria-label={page.label}
           // Fields scrolled into view on focus clear the sticky header and the save bar (WCAG 2.4.11).
-          className="max-w-3xl min-w-0 space-y-6 focus-visible:outline-none [&_button]:scroll-my-24 [&_input]:scroll-my-24 [&_textarea]:scroll-my-24"
+          className={`${PAGE_COLUMN} space-y-6 focus-visible:outline-none [&_button]:scroll-my-24 [&_input]:scroll-my-24 [&_textarea]:scroll-my-24`}
         >
           <div ref={formErrorRef} className="scroll-mt-20 empty:hidden">
             <FormError title="Your changes weren't saved" message={formError} />
             {elsewhere.length > 0 && <ElsewhereError pages={elsewhere} />}
           </div>
-          <SoleSection value={sections.length === 1}>
-            {sections.map((id) => (
-              <Fragment key={id}>{renderSection(id)}</Fragment>
-            ))}
-          </SoleSection>
+          <PageLabel.Provider value={page.label}>
+            <SoleSection value={sections.length === 1}>
+              {sections.map((id) => (
+                <Fragment key={id}>{renderSection(id)}</Fragment>
+              ))}
+            </SoleSection>
+          </PageLabel.Provider>
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
         </form>
         {/* Outside the form: these act at once, on the saved organisation, and are never part of a save. */}

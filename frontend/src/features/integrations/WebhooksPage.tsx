@@ -63,11 +63,13 @@ function Webhooks({ tenantId, organisation }: { tenantId: number; organisation: 
         title="Webhooks"
         description={`Send call events from ${organisation} to other systems, like a CRM, a helpdesk or Zapier, as they happen.`}
         actions={list.length > 0 ? add : undefined}
+        info={
+          <>
+            Each request is a signed JSON POST. Failed ones are tried again for about a day. Keevah&apos;s API guide
+            (docs/api.md) shows what&apos;s sent and how to check the signature.
+          </>
+        }
       />
-      <p className="max-w-prose text-sm text-muted-foreground">
-        Each request is a signed JSON POST. Failed ones are tried again for about a day. Keevah&apos;s API guide
-        (docs/api.md) shows what&apos;s sent and how to check the signature.
-      </p>
 
       {hooks.isError ? (
         <Card>

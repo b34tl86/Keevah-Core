@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - **Motion where something changes.** A message marked as returned fades out before the list closes up. The test call's step trail grows in step by step, and its last dot pulses once when the test passes. Call logs' **More filters** panel folds open instead of snapping. **Hide for now** fades the setup reminder out before the dashboard moves up. Under reduced motion each one happens at once.
+- **Shorter pages.** Settings, Platform and System pages are much shorter. Section headers are lighter, short fields sit side by side, departments and bookable hours take one line each, empty lists say so in one line, and the persona box grows with its text instead of starting 12 lines tall. Explanations sit behind a **?** beside each setting: hover over it with a mouse, or tap or use the keyboard to read it. Warnings, requirements, ranges and what to type stay on the page. Text that was said twice is said once.
 
 ## [1.16.1] - 2026-11-13
 

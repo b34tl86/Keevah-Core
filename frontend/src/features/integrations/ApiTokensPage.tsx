@@ -89,11 +89,13 @@ function Tokens({ tenantId, organisation }: { tenantId: number; organisation: st
         title="API tokens"
         description={`Let another system read ${organisation}'s calls and messages through Keevah's API.`}
         actions={list.length > 0 ? add : undefined}
+        info={
+          <>
+            A token can only reach this organisation, and only what you tick when you make it. Keevah&apos;s API guide
+            (docs/api.md) shows how to use one.
+          </>
+        }
       />
-      <p className="max-w-prose text-sm text-muted-foreground">
-        A token can only reach this organisation, and only what you tick when you make it. Keevah&apos;s API guide
-        (docs/api.md) shows how to use one.
-      </p>
 
       <Card className="gap-0 py-0">
         {tokens.isError ? (

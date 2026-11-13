@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { ToneBadge } from "@/components/common/badges";
 import { useConfirm } from "@/components/common/confirm";
+import { InfoTip } from "@/components/common/InfoTip";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Section } from "@/components/common/Section";
 import { EmptyState, ErrorState } from "@/components/common/states";
@@ -94,7 +95,7 @@ function OrganisationBlocking({ tenantId }: { tenantId: number }) {
         />
       ) : (
         <>
-          <Section id="add-number" title="Add a number" description="Block a number or a prefix, or always let a number through.">
+          <Section id="add-number" title="Add a number" info="Block a number or a prefix, or always let a number through.">
             <AddEntryForm add={(body) => blockingApi.add(tenantId, body)} onAdded={refresh} allowList />
           </Section>
           <Section
@@ -115,7 +116,7 @@ function OrganisationBlocking({ tenantId }: { tenantId: number }) {
               onRemoved={refresh}
             />
           </Section>
-          <Section id="allow-list" title="Allow list" description="Numbers that are never blocked, even by a prefix or auto-block.">
+          <Section id="allow-list" title="Allow list" info="Numbers that are never blocked, even by a prefix or auto-block.">
             <EntryTable
               label="Allowed numbers"
               loading={blocking.isPending}
@@ -469,14 +470,14 @@ function BlockedCallerSettings({
             aria-describedby={`${id}-auto-help`}
             onCheckedChange={(checked) => setAutoBlock(checked === true)}
           />
-          <div className="grid gap-1">
+          <div className="flex items-center gap-1">
             <FieldLabel htmlFor={`${id}-auto`} className="cursor-pointer">
               Block likely spam automatically
             </FieldLabel>
-            <FieldDescription id={`${id}-auto-help`}>
+            <InfoTip label="Block likely spam automatically" id={`${id}-auto-help`}>
               A number that keeps making very short calls, or rings many times in an hour, is added to the blocklist.
               You can unblock it here.
-            </FieldDescription>
+            </InfoTip>
           </div>
         </Field>
         {canEdit && (

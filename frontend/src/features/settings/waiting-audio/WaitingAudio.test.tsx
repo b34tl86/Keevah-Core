@@ -94,6 +94,16 @@ describe("Waiting audio page", () => {
     });
   });
 
+  it("the tracks open below the four choices, so the chosen one stays where it was clicked", async () => {
+    mockApi();
+    const { user } = render("waiting-audio");
+    const choices = await screen.findByRole("group", { name: "What callers hear" });
+    await user.click(within(choices).getByRole("radio", { name: /^Built-in music/ }));
+    const silence = within(choices).getByRole("radio", { name: /^Silence/ });
+    const tracks = screen.getByRole("group", { name: "Track" });
+    expect(silence.compareDocumentPosition(tracks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("warns about silence, and asks for an upload before saving your own audio", async () => {
     const { puts } = mockApi({ files: [] });
     const { user } = render("waiting-audio");

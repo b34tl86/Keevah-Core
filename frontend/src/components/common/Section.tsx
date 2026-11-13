@@ -1,12 +1,17 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { InfoTip } from "@/components/common/InfoTip";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
-/** A titled card that is also a labelled page region (and an anchor target for deep links). */
+/**
+ * A titled card that is also a labelled page region (and an anchor target for deep links). The header is one
+ * row: title, a "?" for `info`, then `action`; `description` sits under it only for what must stay in view.
+ */
 export function Section({
   id,
   title,
   description,
+  info,
   action,
   children,
   className,
@@ -14,6 +19,7 @@ export function Section({
   id: string;
   title: string;
   description?: ReactNode;
+  info?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -21,11 +27,12 @@ export function Section({
   const headingId = `${id}-heading`;
   return (
     <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", className)}>
-      <CardHeader className="border-b">
-        <CardTitle>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-1">
           <h2 id={headingId}>{title}</h2>
+          {info && <InfoTip label={title}>{info}</InfoTip>}
         </CardTitle>
-        {description && <CardDescription>{description}</CardDescription>}
+        {description && <CardDescription className="max-w-[65ch]">{description}</CardDescription>}
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent>{children}</CardContent>

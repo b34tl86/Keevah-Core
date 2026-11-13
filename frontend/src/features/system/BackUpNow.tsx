@@ -34,7 +34,7 @@ import { AGAIN_LATER, isRunning, type BackUpNowState, type Notice } from "./use-
 const LABEL_MAX = 120;
 
 /** The Back up now button, its caption, the lines that follow a run, and the dialog. */
-export function BackUpNowPanel({ now, stale, caption }: { now: BackUpNowState; stale?: ReactNode; caption: string }) {
+export function BackUpNowPanel({ now, stale, caption }: { now: BackUpNowState; stale?: ReactNode; caption: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-2">

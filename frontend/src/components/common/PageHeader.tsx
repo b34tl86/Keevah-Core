@@ -1,6 +1,7 @@
 import { ChevronLeftIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router";
+import { InfoTip } from "@/components/common/InfoTip";
 import { APP_NAME } from "@/lib/app";
 
 export function useDocumentTitle(title: string) {
@@ -11,7 +12,7 @@ export function useDocumentTitle(title: string) {
 
 /**
  * Page title (the page's <h1>), optional description, back link and actions. `aside` sits beside the title
- * (the dashboard's status pill). Sets document.title.
+ * (the dashboard's status pill). `info` is a "?" after the title for what the page is about. Sets document.title.
  */
 export function PageHeader({
   title,
@@ -19,16 +20,26 @@ export function PageHeader({
   actions,
   back,
   aside,
+  info,
 }: {
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
   back?: { to: string; label: string };
   aside?: ReactNode;
+  info?: ReactNode;
 }) {
   useDocumentTitle(title);
-  const heading = (
+  const h1 = (
     <h1 className="font-heading text-[2rem] leading-tight font-semibold tracking-[-0.02em] text-balance">{title}</h1>
+  );
+  const heading = info ? (
+    <div className="flex items-center gap-1.5">
+      {h1}
+      <InfoTip label={title}>{info}</InfoTip>
+    </div>
+  ) : (
+    h1
   );
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">

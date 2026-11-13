@@ -12,7 +12,7 @@ import { ErrorState, FormError } from "@/components/common/states";
 import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -25,6 +25,7 @@ import {
   type SystemEmailSettings,
   type SystemEmailSettingsUpdate,
 } from "./api";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const HOSTNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.\-:]{0,253}[A-Za-z0-9])?$/;
 
@@ -64,7 +65,7 @@ export function EmailSettingsSection() {
     <Section
       id="email-settings"
       title="Connection"
-      description="Where Keevah sends mail from, and how it signs in to the mail server."
+      info="Where Keevah sends mail from, and how it signs in to the mail server."
     >
       {query.isError ? (
         <ErrorState
@@ -171,8 +172,10 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
               <FieldError id={`${id}-port-err`}>{errors.smtp_port?.message}</FieldError>
             </Field>
 
-            <Field data-invalid={!!errors.smtp_username} className="sm:col-span-2">
-              <FieldLabel htmlFor={`${id}-user`}>SMTP username</FieldLabel>
+            <Field data-invalid={!!errors.smtp_username}>
+              <FieldLabel htmlFor={`${id}-user`}>
+                SMTP username
+              </FieldLabel>
               <Input
                 id={`${id}-user`}
                 autoComplete="off"
@@ -187,7 +190,12 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
             </Field>
 
             <Field data-invalid={!!errors.smtp_password} className="sm:col-span-2">
-              <FieldLabel htmlFor={`${id}-pwd`}>SMTP password</FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={`${id}-pwd`}>SMTP password</FieldLabel>
+                <InfoTip label="SMTP password" id={`${id}-pwd-desc`}>
+                  Stored securely encrypted.
+                </InfoTip>
+              </div>
               <PasswordInput
                 id={`${id}-pwd`}
                 autoComplete="new-password"
@@ -197,7 +205,6 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
                 aria-describedby={`${id}-pwd-desc${errors.smtp_password ? ` ${id}-pwd-err` : ""}`}
                 {...form.register("smtp_password")}
               />
-              <FieldDescription id={`${id}-pwd-desc`}>Stored securely encrypted.</FieldDescription>
               <FieldError id={`${id}-pwd-err`}>{errors.smtp_password?.message}</FieldError>
             </Field>
 
@@ -217,17 +224,20 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
             </Field>
 
             <Field className="sm:col-span-3">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <Checkbox
-                  id={`${id}-tls`}
-                  checked={useTls}
-                  onCheckedChange={(checked) => form.setValue("smtp_use_tls", !!checked, { shouldDirty: true })}
-                />
-                <span className="text-sm font-medium text-foreground">Use TLS / STARTTLS encryption</span>
-              </label>
-              <FieldDescription className="mt-1 pl-6">
-                Recommended for port 587 (STARTTLS) or port 465 (SSL/TLS).
-              </FieldDescription>
+              <div className="flex items-center gap-1">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <Checkbox
+                    id={`${id}-tls`}
+                    checked={useTls}
+                    aria-describedby={`${id}-tls-desc`}
+                    onCheckedChange={(checked) => form.setValue("smtp_use_tls", !!checked, { shouldDirty: true })}
+                  />
+                  <span className="text-sm font-medium text-foreground">Use TLS / STARTTLS encryption</span>
+                </label>
+                <InfoTip label="Use TLS / STARTTLS encryption" id={`${id}-tls-desc`}>
+                  Recommended for port 587 (STARTTLS) or port 465 (SSL/TLS).
+                </InfoTip>
+              </div>
             </Field>
           </div>
 

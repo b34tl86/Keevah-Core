@@ -21,7 +21,7 @@ export function ExtensionSection() {
     <Section
       id="extension"
       title="Your extension"
-      description="Your own phone on each organisation's phone system. When you press Take call on a call in progress, Keeva rings it."
+      info="Your own phone on each organisation's phone system. When you press Take call on a call in progress, Keeva rings it."
     >
       <div className="grid gap-5">
         {me.memberships.map((m) => (

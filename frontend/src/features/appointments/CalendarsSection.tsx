@@ -1,7 +1,7 @@
 // The organisation's connected calendars: connect one (the browser goes to Google or Microsoft and comes back to
 // /calendar/callback), reconnect one that stopped working, or disconnect one.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CalendarIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -93,7 +93,7 @@ export function CalendarsSection({ tenantId, data }: { tenantId: number; data: C
     <Section
       id="calendars"
       title="Calendars"
-      description="The calendars Keevah checks for free time and books appointments into."
+      info="The calendars Keevah checks for free time and books appointments into."
       action={
         available.length > 0 && (
           <Button type="button" variant="outline" size="sm" onClick={() => setConnecting(true)}>
@@ -106,10 +106,7 @@ export function CalendarsSection({ tenantId, data }: { tenantId: number; data: C
       <div className="space-y-4">
         {available.length === 0 && notSetUp}
         {data.calendars.length === 0 ? (
-          <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            <CalendarIcon aria-hidden="true" className="mx-auto mb-2 size-5" />
-            No calendars connected yet.
-          </p>
+          <p className="text-sm text-muted-foreground">No calendars connected yet.</p>
         ) : (
           <ul aria-label="Connected calendars" className="divide-y rounded-lg border">
             {data.calendars.map((calendar) => (

@@ -1,8 +1,9 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { useWatch, type UseFormReturn } from "react-hook-form";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
+import { InfoTip } from "@/components/common/InfoTip";
 import { describedBy, retentionChoices, retentionLabel, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
@@ -19,8 +20,13 @@ export function RetentionSection({ form }: { form: UseFormReturn<SettingsValues>
       description="How long call logs, transcripts and AI summaries are kept. Older calls are deleted automatically, and each deletion is recorded in the audit log."
     >
       <FieldGroup>
-        <Field className="max-w-sm">
-          <FieldLabel htmlFor="retention-days">Keep call history for</FieldLabel>
+        <Field className="[&>*:not([data-slot=field-description])]:max-w-sm">
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="retention-days">Keep call history for</FieldLabel>
+            <InfoTip label="Keep call history for" id="retention-days-description">
+              Calls are checked once an hour. Audit log entries are kept regardless.
+            </InfoTip>
+          </div>
           <NativeSelect
             id="retention-days"
             aria-describedby={describedBy("retention-days-description", deletes && "retention-days-warning")}
@@ -33,9 +39,6 @@ export function RetentionSection({ form }: { form: UseFormReturn<SettingsValues>
               </option>
             ))}
           </NativeSelect>
-          <FieldDescription id="retention-days-description">
-            Calls are checked once an hour. Audit log entries are kept regardless.
-          </FieldDescription>
         </Field>
         {deletes && (
           <Alert id="retention-days-warning" className="max-w-xl">

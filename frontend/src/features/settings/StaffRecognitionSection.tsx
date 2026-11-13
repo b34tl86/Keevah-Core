@@ -21,6 +21,8 @@ import {
   type SettingsValues,
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
+import { InfoTip } from "@/components/common/InfoTip";
+import { FieldRow } from "@/components/common/FieldRow";
 
 const RULES: Record<StaffMatchRule, string> = {
   extension: "the caller ID is their extension",
@@ -50,13 +52,21 @@ export function StaffRecognitionSection({ form, tenantId }: { form: UseFormRetur
     <SettingsSection
       id="staff-recognition"
       title="Staff recognition"
-      description="Calling from their own extension, staff are greeted by first name. If your phone system sends the extension with something in front of it, or as a full number, tell Keevah here. The caller ID only decides the greeting: dialling out always needs the person's PIN."
+      info="Calling from their own extension, staff are greeted by first name. If your phone system sends the extension with something in front of it, or as a full number, tell Keevah here. The caller ID only decides the greeting: dialling out always needs the person's PIN."
     >
-      <div className="grid gap-6">
-        <Field data-invalid={!!lengthError} className="sm:max-w-xs">
-          <FieldLabel htmlFor={lengthId}>
-            Extension length <span className="font-normal text-muted-foreground">(optional)</span>
-          </FieldLabel>
+      <div className="grid gap-4">
+        <FieldRow>
+        <Field data-invalid={!!lengthError}>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={lengthId}>
+              Extension length <span className="font-normal text-muted-foreground">(optional)</span>
+            </FieldLabel>
+            <InfoTip label="Extension length" id={`${lengthId}-more`}>
+              A longer caller ID is matched by its last digits, for a phone system that sends staff calls as a full
+              number. An outside number ending in the same digits would then be greeted as that person too, so prefixes
+              are the safer choice when they work.
+            </InfoTip>
+          </div>
           <Input
             id={lengthId}
             inputMode="numeric"
@@ -64,19 +74,16 @@ export function StaffRecognitionSection({ form, tenantId }: { form: UseFormRetur
             placeholder="4"
             className="w-24 font-mono tabular-nums"
             aria-invalid={!!lengthError}
-            aria-describedby={describedBy(`${lengthId}-help`, lengthError && `${lengthId}-error`)}
+            aria-describedby={describedBy(`${lengthId}-help`, `${lengthId}-more`, lengthError && `${lengthId}-error`)}
             {...form.register("staff_extension_length")}
           />
           <FieldDescription id={`${lengthId}-help`}>
-            From {EXTENSION_LENGTH_MIN} to {EXTENSION_LENGTH_MAX} digits. A longer caller ID is matched by its last digits,
-            for a phone system that sends staff calls as a full number. An outside number ending in the same digits
-            would then be greeted as that person too, so prefixes are the safer choice when they work. Leave it empty
-            to match the extension only.
+            From {EXTENSION_LENGTH_MIN} to {EXTENSION_LENGTH_MAX} digits. Leave it empty to match the extension only.
           </FieldDescription>
           <FieldError id={`${lengthId}-error`}>{lengthError}</FieldError>
         </Field>
 
-        <Field data-invalid={!!prefixesError} className="sm:max-w-md">
+        <Field data-invalid={!!prefixesError}>
           <FieldLabel htmlFor={prefixesId}>
             Prefixes to take off <span className="font-normal text-muted-foreground">(optional)</span>
           </FieldLabel>
@@ -96,6 +103,7 @@ export function StaffRecognitionSection({ form, tenantId }: { form: UseFormRetur
           </FieldDescription>
           <FieldError id={`${prefixesId}-error`}>{prefixesError}</FieldError>
         </Field>
+        </FieldRow>
 
         <Field orientation="horizontal" className="items-start gap-3">
           <Checkbox
@@ -105,14 +113,14 @@ export function StaffRecognitionSection({ form, tenantId }: { form: UseFormRetur
             aria-describedby="staff-match-caller-name-description"
             onCheckedChange={(checked) => form.setValue("staff_match_caller_name", checked === true, { shouldDirty: true })}
           />
-          <div className="grid gap-1">
+          <div className="flex items-center gap-1">
             <FieldLabel htmlFor="staff-match-caller-name" className="cursor-pointer">
               Recognise staff by the caller ID name
             </FieldLabel>
-            <FieldDescription id="staff-match-caller-name-description">
+            <InfoTip label="Recognise staff by the caller ID name" id="staff-match-caller-name-description">
               When the number matches nobody, a caller ID name that is someone&apos;s full name on the list (as the phone
               system shows it) is enough.
-            </FieldDescription>
+            </InfoTip>
           </div>
         </Field>
 

@@ -119,6 +119,7 @@ export function KnowledgePage() {
     <div className="space-y-6">
       <PageHeader
         title={PAGE_TITLE}
+        info={<HowItAnswers name={name} organisation={organisation} route={route} />}
         description={<SummaryLine summary={data.summary} name={name} organisation={organisation} ready={data.has_knowledge} />}
       />
       <AskKeevah key={`ask-${key}`} scope={scope} organisation={organisation} route={route} />
@@ -142,7 +143,6 @@ export function KnowledgePage() {
         canEdit={canEdit}
         onAnswer={(question) => setDraft({ tenantId, question })}
       />
-      <HowItAnswers name={name} organisation={organisation} route={route} />
     </div>
   );
 }

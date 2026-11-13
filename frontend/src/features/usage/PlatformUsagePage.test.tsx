@@ -180,7 +180,8 @@ describe("AI cost", () => {
     const { user } = renderPlatform();
 
     const form = await screen.findByRole("region", { name: "AI cost rates" });
-    expect(within(form).getByText(/A change applies from this month on; earlier months keep the rates they had\./)).toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "More about AI cost rates" }));
+    expect(screen.getByText(/A change applies from this month on; earlier months keep the rates they had\./)).toBeInTheDocument();
     // One currency for every month: a new one relabels the old estimates; it doesn't convert them.
     expect(
       within(form).getByText(/There's one currency for every month: changing it relabels earlier months' estimates, without converting them\./),

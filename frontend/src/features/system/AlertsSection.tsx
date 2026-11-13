@@ -14,6 +14,7 @@ import { errorMessage, isStatus } from "@/lib/errors";
 import { formatDateTimeWithZone, formatLasted, parseUtc, pluralize } from "@/lib/format";
 import type { Incident } from "@/types/api";
 import { INCIDENT_DAYS, incidentsQuery, systemApi, systemStatusQuery, type HealthCheck } from "./api";
+import { InfoTip } from "@/components/common/InfoTip";
 
 /** The alert engine closes an incident it stops watching with this at the start of its detail. */
 const UNWATCHED = "No longer watched: ";
@@ -24,10 +25,10 @@ export function AlertsSection() {
     <Section
       id="alerts"
       title="Outage alerts"
-      description="The super admins are emailed when something breaks and again when it recovers. A problem opens after two failed checks in a row and closes after two good ones, so a brief blip sends nothing."
+      info="The super admins are emailed when something breaks and again when it recovers. A problem opens after two failed checks in a row and closes after two good ones, so a brief blip sends nothing."
     >
-      <div className="space-y-6">
-        <Delivery />
+      <div className="space-y-4">
+        <TestAlert />
         {incidents.isError ? (
           <ErrorState error={incidents.error} title="Couldn't load the incidents" onRetry={() => void incidents.refetch()} />
         ) : incidents.isPending ? (
@@ -42,7 +43,6 @@ export function AlertsSection() {
             />
           </>
         )}
-        <TestAlert />
       </div>
     </Section>
   );
@@ -62,22 +62,30 @@ function Delivery() {
   );
 }
 
+/** Its title, then the incidents; with none, the title and "nothing here" share one line. */
 function IncidentList({ title, items, empty }: { title: string; items: Incident[]; empty: string }) {
   const headingId = useId();
+  const heading = (
+    <h3 id={headingId} className="text-sm font-medium">
+      {title}
+    </h3>
+  );
+  if (items.length === 0) {
+    return (
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        {heading}
+        <p className="text-sm text-muted-foreground">{empty}</p>
+      </div>
+    );
+  }
   return (
     <div className="space-y-2">
-      <h3 id={headingId} className="text-sm font-medium">
-        {title}
-      </h3>
-      {items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{empty}</p>
-      ) : (
-        <ul aria-labelledby={headingId} className="divide-y rounded-md border">
-          {items.map((incident) => (
-            <IncidentRow key={incident.id} incident={incident} />
-          ))}
-        </ul>
-      )}
+      {heading}
+      <ul aria-labelledby={headingId} className="divide-y rounded-md border">
+        {items.map((incident) => (
+          <IncidentRow key={incident.id} incident={incident} />
+        ))}
+      </ul>
     </div>
   );
 }
@@ -129,36 +137,45 @@ function TestAlert() {
   });
   const sent = send.isSuccess ? send.data.sent : null;
   return (
-    <div className="space-y-2 border-t pt-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button
-          variant="outline"
-          // aria-disabled, not disabled, so focus stays on the button while it sends
-          aria-disabled={send.isPending || undefined}
-          className={cn(send.isPending && "cursor-not-allowed opacity-50 hover:bg-background dark:hover:bg-input/30")}
-          onClick={() => {
-            if (!send.isPending) send.mutate();
-          }}
-        >
-          {send.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          Send test alert
-        </Button>
-        <p className="text-sm text-muted-foreground">Emails every active super admin, the way outage alerts go.</p>
+    <div>
+      {/* Who alerts reach, and the button that tries it, on one line where there's room. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <Delivery />
+        <div className="flex items-center gap-1">
+          <Button
+            variant="outline"
+            // aria-disabled, not disabled, so focus stays on the button while it sends
+            aria-disabled={send.isPending || undefined}
+            aria-describedby="test-alert-desc"
+            className={cn(send.isPending && "cursor-not-allowed opacity-50 hover:bg-background dark:hover:bg-input/30")}
+            onClick={() => {
+              if (!send.isPending) send.mutate();
+            }}
+          >
+            {send.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            Send test alert
+          </Button>
+          <InfoTip label="Send test alert" id="test-alert-desc">
+            Emails every active super admin, the way outage alerts go.
+          </InfoTip>
+        </div>
       </div>
-      {/* Announced when it arrives: how many it reached. */}
+      {/* Announced when it arrives: how many it reached. Takes no room while empty. */}
       <div role="status" className="text-sm">
         {sent !== null &&
           (sent > 0 ? (
-            <StateWord tone="success">Test alert emailed to {pluralize(sent, "super admin")}.</StateWord>
+            <p className="mt-2">
+              <StateWord tone="success">Test alert emailed to {pluralize(sent, "super admin")}.</StateWord>
+            </p>
           ) : (
-            <span className="flex flex-wrap items-center gap-x-2">
+            <span className="mt-2 flex flex-wrap items-center gap-x-2">
               <StateWord tone="warning">The test alert wasn't sent to anyone.</StateWord>{" "}
               <span className="text-muted-foreground">Check the email server, and that a super admin is active.</span>
             </span>
           ))}
       </div>
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="mt-2 text-sm text-destructive">
           {error}
         </p>
       )}

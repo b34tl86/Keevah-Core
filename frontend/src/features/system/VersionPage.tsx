@@ -44,6 +44,8 @@ import {
 import { Choices } from "./BackUpNow";
 import { formatLocal, underWay } from "./updates";
 import { UpdateProgress } from "./UpdatesSection";
+import { PAGE_COLUMN } from "@/components/common/layout";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const FOLLOW_EVERY_MS = 3_000;
 
@@ -55,7 +57,7 @@ export function VersionPage() {
   const busy = underWay(updates.data);
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className={`${PAGE_COLUMN} space-y-6`}>
       <PageHeader title="Version" description="The version of Keevah installed here, and the earlier versions you can go back to if an update causes problems." />
       {versions.isError ? (
         <ErrorState error={versions.error} title="Couldn't load the versions" onRetry={() => void versions.refetch()} />
@@ -91,7 +93,8 @@ export function VersionPage() {
           <Section
             id="earlier-versions"
             title="Earlier versions"
-            description="The last two versions installed from System health → Updates. Rolling back restarts Keevah on that version and checks it's healthy; calls that start meanwhile go to the fallback extension."
+            info="The last two versions installed from System health → Updates."
+            description="Rolling back restarts Keevah on that version and checks it's healthy; calls that start meanwhile go to the fallback extension."
           >
             {view.targets.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -144,24 +147,24 @@ function AutoRollback({ view }: { view: VersionsView }) {
   });
   return (
     <Section id="auto-rollback" title="Automatic rollback">
-      <label className="flex cursor-pointer items-start gap-3 text-sm select-none">
-        <Checkbox
-          id={`${id}-auto`}
-          className="mt-0.5"
-          checked={view.auto_rollback}
-          disabled={save.isPending}
-          onCheckedChange={(checked) => save.mutate(!!checked)}
-          aria-describedby={`${id}-auto-hint`}
-        />
-        <span>
-          <span className="block font-medium">Roll back by itself when an update fails its health check</span>
-          <span id={`${id}-auto-hint`} className="block text-muted-foreground">
-            If Keevah doesn&apos;t answer, or its services don&apos;t start, after an update, the version before is put
-            back. Only the code goes back: the data is kept. Super admins are emailed. Off: the new version stays, and
-            the update is reported as failed.
-          </span>
-        </span>
-      </label>
+      <div className="flex items-start gap-1">
+        <label className="flex cursor-pointer items-start gap-3 text-sm select-none">
+          <Checkbox
+            id={`${id}-auto`}
+            className="mt-0.5"
+            checked={view.auto_rollback}
+            disabled={save.isPending}
+            onCheckedChange={(checked) => save.mutate(!!checked)}
+            aria-describedby={`${id}-auto-hint`}
+          />
+          <span className="font-medium">Roll back by itself when an update fails its health check</span>
+        </label>
+        <InfoTip label="Automatic rollback" id={`${id}-auto-hint`} className="-mt-0.5">
+          If Keevah doesn&apos;t answer, or its services don&apos;t start, after an update, the version before is put back.
+          Only the code goes back: the data is kept. Super admins are emailed. Off: the new version stays, and the update
+          is reported as failed.
+        </InfoTip>
+      </div>
     </Section>
   );
 }

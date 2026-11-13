@@ -60,7 +60,7 @@ export function CouldntAnswer({
       id="couldnt-answer"
       title="Couldn't answer"
       flush
-      description={`Questions callers asked in the last 30 days that ${name} couldn't find here, without anything about who asked. Answer one with a note, or dismiss it; it comes back if it is asked again.`}
+      info={`Questions callers asked in the last 30 days that ${name} couldn't find here, without anything about who asked. Answer one with a note, or dismiss it; it comes back if it is asked again.`}
     >
       <p role="status" className="sr-only">
         {announcement}
@@ -68,7 +68,7 @@ export function CouldntAnswer({
       {/* A focus target when the last question goes, so focus stays here rather than falling to the page. */}
       <div ref={list} tabIndex={-1} className="outline-none">
         {questions.length === 0 ? (
-          <p className="px-(--card-spacing) py-8 text-center text-sm text-muted-foreground">
+          <p className="px-(--card-spacing) py-3 text-sm text-muted-foreground">
             Nothing waiting. Questions callers ask that {name} can't answer appear here.
           </p>
         ) : (
