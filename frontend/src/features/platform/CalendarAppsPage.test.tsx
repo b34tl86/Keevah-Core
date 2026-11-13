@@ -39,7 +39,7 @@ async function renderCalendarApps() {
 describe("CalendarAppsPage", () => {
   it("shows the redirect URI to copy, and which services are set up, never a secret", async () => {
     mockAppointmentApi();
-    await renderCalendarApps();
+    const { user } = await renderCalendarApps();
 
     expect(screen.getByRole("textbox", { name: "Redirect URI" })).toHaveValue("https://keevah.acme.test/calendar/callback");
     const google = screen.getByRole("form", { name: "Google Calendar" });
@@ -48,10 +48,14 @@ describe("CalendarAppsPage", () => {
     expect(within(google).getByLabelText("Client secret")).toHaveValue("");
     expect(within(google).getByLabelText("Client secret")).toHaveAttribute("placeholder", "Saved");
     expect(within(google).getByText("Saved. Leave it blank to keep it.")).toBeInTheDocument();
-    expect(within(google).getByText(/Enable the Google Calendar API/)).toBeInTheDocument();
+    await user.click(within(google).getByRole("button", { name: "More about Google Calendar" }));
+    expect(screen.getByText(/Enable the Google Calendar API/)).toBeInTheDocument();
 
     const microsoft = screen.getByRole("form", { name: "Microsoft 365 (Outlook)" });
     expect(within(microsoft).getByText("Not set up yet.")).toBeInTheDocument();
+    // Not set up: its steps are on the page, not behind a "?".
+    expect(within(microsoft).getByText(/open App registrations/)).toBeVisible();
+    expect(within(microsoft).queryByRole("button", { name: "More about Microsoft 365 (Outlook)" })).not.toBeInTheDocument();
     expect(within(microsoft).getByLabelText("Directory (tenant) ID")).toHaveValue("common");
     expect(within(microsoft).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });

@@ -43,7 +43,7 @@ export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScop
     <KnowledgeSection
       id="ask"
       title="Ask Keevah"
-      description="Ask what a caller might ask, to see the answer they would hear and the passages it came from."
+      info="Ask what a caller might ask, to see the answer they would hear and the passages it came from."
     >
       <form onSubmit={onSubmit} noValidate className="grid gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_auto]">
         <Label htmlFor={`${id}-question`} className="sm:col-span-2">

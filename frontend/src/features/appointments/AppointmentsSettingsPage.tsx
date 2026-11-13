@@ -38,6 +38,7 @@ import {
 } from "./api";
 import { CalendarsSection } from "./CalendarsSection";
 import { PAGE_COLUMN } from "@/components/common/layout";
+import { InfoTip } from "@/components/common/InfoTip";
 
 const PATH = "/settings/appointments";
 const MAX_TYPES = 20;
@@ -294,13 +295,13 @@ function SettingsForm({
               aria-describedby="appointments-enabled-description"
               onCheckedChange={(checked) => form.setValue("enabled", checked === true, { shouldDirty: true })}
             />
-            <div className="grid gap-1">
+            <div className="flex items-center gap-1">
               <FieldLabel htmlFor="appointments-enabled" className="cursor-pointer">
                 Let Keevah book appointments on calls
               </FieldLabel>
-              <FieldDescription id="appointments-enabled-description">
+              <InfoTip label="Let Keevah book appointments on calls" id="appointments-enabled-description">
                 Callers can book, move or cancel an appointment. Keevah only offers times that are free in the calendar.
-              </FieldDescription>
+              </InfoTip>
             </div>
           </Field>
           {!saved.ready && (
@@ -351,11 +352,11 @@ function TypesSection({ form, calendars }: { form: UseFormReturn<Values>; calend
     <Section
       id="appointment-types"
       title="Appointment types"
-      description="What callers can book, how long it takes, and which calendar it goes into. Buffers keep time free before and after."
+      info="What callers can book, how long it takes, and which calendar it goes into. Buffers keep time free before and after."
     >
       <div className="space-y-4">
         {fields.length === 0 ? (
-          <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             No appointment types yet. Add one, such as &ldquo;Consultation, 30 minutes&rdquo;.
           </p>
         ) : (
@@ -464,7 +465,8 @@ function HoursSection({ form, timeZone }: { form: UseFormReturn<Values>; timeZon
     <Section
       id="bookable-hours"
       title="Bookable hours"
-      description={`When appointments can start and end. Times are in ${timeZone.replaceAll("_", " ")}, the organisation's time zone.`}
+      info="When appointments can start and end."
+      description={`Times are in ${timeZone.replaceAll("_", " ")}, the organisation's time zone.`}
     >
       <ul aria-label="Bookable hours by day" className="divide-y">
         {WEEKDAYS.map(([day, label]) => (
@@ -556,10 +558,13 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
     ? NOTICE_CHOICES
     : [...NOTICE_CHOICES, [savedNotice, `${savedNotice} minutes`] as [number, string]].sort((a, b) => a[0] - b[0]);
   return (
-    <Section id="booking-rules" title="Booking rules" description="How far ahead callers can book, and how soon.">
+    <Section id="booking-rules" title="Booking rules" info="How far ahead callers can book, and how soon.">
       <FieldGroup className="grid gap-6 sm:grid-cols-3">
         <Field data-invalid={!!errors.days_ahead}>
-          <FieldLabel htmlFor="booking-days-ahead">How far ahead (days)</FieldLabel>
+          {/* As tall as the labels beside it with a "?", so the three boxes line up. */}
+          <FieldLabel htmlFor="booking-days-ahead" className="min-h-6">
+            How far ahead (days)
+          </FieldLabel>
           <Input
             id="booking-days-ahead"
             inputMode="numeric"
@@ -572,25 +577,43 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
           <FieldError id="booking-days-ahead-error">{errors.days_ahead?.message}</FieldError>
         </Field>
         <Field data-invalid={!!errors.min_notice_minutes}>
-          <FieldLabel htmlFor="booking-min-notice">Minimum notice</FieldLabel>
-          <NativeSelect id="booking-min-notice" aria-invalid={!!errors.min_notice_minutes} {...register("min_notice_minutes")}>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="booking-min-notice">Minimum notice</FieldLabel>
+            <InfoTip label="Minimum notice" id="booking-min-notice-help">
+              The soonest a caller can book from now.
+            </InfoTip>
+          </div>
+          <NativeSelect
+            id="booking-min-notice"
+            aria-invalid={!!errors.min_notice_minutes}
+            aria-describedby="booking-min-notice-help"
+            {...register("min_notice_minutes")}
+          >
             {notices.map(([value, label]) => (
               <option key={value} value={String(value)}>
                 {label}
               </option>
             ))}
           </NativeSelect>
-          <FieldDescription>The soonest a caller can book from now.</FieldDescription>
           <FieldError>{errors.min_notice_minutes?.message}</FieldError>
         </Field>
         <Field data-invalid={!!errors.slot_step_minutes}>
-          <FieldLabel htmlFor="booking-slot-step">Start times every</FieldLabel>
-          <NativeSelect id="booking-slot-step" aria-invalid={!!errors.slot_step_minutes} {...register("slot_step_minutes")}>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="booking-slot-step">Start times every</FieldLabel>
+            <InfoTip label="Start times every" id="booking-slot-step-help">
+              Such as 10:00, 10:30, 11:00.
+            </InfoTip>
+          </div>
+          <NativeSelect
+            id="booking-slot-step"
+            aria-invalid={!!errors.slot_step_minutes}
+            aria-describedby="booking-slot-step-help"
+            {...register("slot_step_minutes")}
+          >
             <option value="15">15 minutes</option>
             <option value="30">30 minutes</option>
             <option value="60">Hour</option>
           </NativeSelect>
-          <FieldDescription>Such as 10:00, 10:30, 11:00.</FieldDescription>
           <FieldError>{errors.slot_step_minutes?.message}</FieldError>
         </Field>
       </FieldGroup>

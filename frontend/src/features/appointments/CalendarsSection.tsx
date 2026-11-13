@@ -93,7 +93,7 @@ export function CalendarsSection({ tenantId, data }: { tenantId: number; data: C
     <Section
       id="calendars"
       title="Calendars"
-      description="The calendars Keevah checks for free time and books appointments into."
+      info="The calendars Keevah checks for free time and books appointments into."
       action={
         available.length > 0 && (
           <Button type="button" variant="outline" size="sm" onClick={() => setConnecting(true)}>

@@ -108,7 +108,8 @@ export function UrlLinks({
       id="links"
       title="URL links"
       flush
-      description="A web page and the pages beneath it, read now and whenever you press Update. Up to 10 links and 200 pages each."
+      description="Up to 10 links and 200 pages each."
+      info="A web page and the pages beneath it, read now and whenever you press Update."
     >
       {canEdit && (
       <form onSubmit={onAdd} noValidate className="grid gap-x-2 gap-y-1.5 border-b border-board-rule px-(--card-spacing) py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
