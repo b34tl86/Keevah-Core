@@ -119,7 +119,7 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
         </div>
       </Field>
       {recognise && (
-        <Field className="sm:max-w-xs">
+        <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
           <FieldLabel htmlFor={`${id}-days`}>Look back in calls for</FieldLabel>
           <NativeSelect id={`${id}-days`} aria-describedby={`${id}-days-description`} {...form.register("recognise_days")}>
             {[...new Set([...LOOK_BACK, saved.recognise_days])]
@@ -154,7 +154,7 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
           </FieldDescription>
         </div>
       </Field>
-      <Field data-invalid={!!codeError} className="sm:max-w-xs">
+      <Field data-invalid={!!codeError} className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
         <FieldLabel htmlFor={`${id}-code`}>Country code for local numbers</FieldLabel>
         <Input
           id={`${id}-code`}

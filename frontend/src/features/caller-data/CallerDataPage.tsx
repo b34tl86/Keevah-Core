@@ -80,7 +80,7 @@ function CallerData({ tenantId }: { tenantId: number }) {
       />
       <Section id="find-caller" title="Find a caller">
         <form onSubmit={submit} noValidate className="flex flex-col gap-3 sm:flex-row sm:items-start">
-          <Field data-invalid={problem ? true : undefined} className="sm:max-w-sm">
+          <Field data-invalid={problem ? true : undefined} className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
             <FieldLabel htmlFor={`${id}-query`}>Phone number or name</FieldLabel>
             <Input
               id={`${id}-query`}
@@ -350,7 +350,7 @@ function EraseCaller({
       }
     >
       <form onSubmit={submit} noValidate className="space-y-4">
-        <Field data-invalid={problem ? true : undefined} className="sm:max-w-sm">
+        <Field data-invalid={problem ? true : undefined} className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
           <FieldLabel htmlFor={`${id}-confirm`}>Type the number to confirm</FieldLabel>
           <Input
             id={`${id}-confirm`}

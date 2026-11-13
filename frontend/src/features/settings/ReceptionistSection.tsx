@@ -3,6 +3,7 @@ import { PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useWatch, type Control, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { FieldRow } from "@/components/common/FieldRow";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -33,8 +34,9 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           </FieldDescription>
           <Textarea
             id="ai-persona"
-            rows={12}
-            className="field-sizing-fixed min-h-0 resize-y leading-relaxed"
+            rows={5}
+            // Starts small and grows with what's written, up to about 16 lines, then scrolls.
+            className="field-sizing-content min-h-0 max-h-96 resize-y leading-relaxed"
             aria-invalid={!!errors.ai_persona_prompt}
             aria-describedby={describedBy(
               "ai-persona-description",
@@ -49,7 +51,8 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           </div>
         </Field>
 
-        <Field data-invalid={!!errors.receptionist_name} className="max-w-sm">
+        <FieldRow>
+        <Field data-invalid={!!errors.receptionist_name}>
           <FieldLabel htmlFor="ai-receptionist-name">Receptionist name</FieldLabel>
           <Input
             id="ai-receptionist-name"
@@ -70,6 +73,7 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
         </Field>
 
         <VoicePicker form={form} />
+        </FieldRow>
 
         <NoiseReductionField form={form} />
 
@@ -89,7 +93,7 @@ export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> 
       title="Fallback extension"
       description="Where a call goes when no department can take it."
     >
-      <Field data-invalid={!!errors.ai_fallback_extension} className="max-w-xs">
+      <Field data-invalid={!!errors.ai_fallback_extension} className="[&>*:not([data-slot=field-description])]:max-w-xs">
         <FieldLabel htmlFor="ai-fallback">Fallback extension</FieldLabel>
         <Input
           id="ai-fallback"
@@ -179,7 +183,7 @@ function FrustratedCallersField({ form }: { form: UseFormReturn<SettingsValues> 
         </div>
       </Field>
       {on && (
-        <Field className="sm:max-w-sm">
+        <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
           <FieldLabel htmlFor="frustration-action">What the receptionist does then</FieldLabel>
           <NativeSelect
             id="frustration-action"
@@ -246,7 +250,6 @@ function VoicePicker({ form }: { form: UseFormReturn<SettingsValues> }) {
       <div className="flex items-center gap-2">
         <NativeSelect
           id="ai-voice"
-          className="sm:max-w-xs"
           aria-invalid={!!error}
           aria-describedby={describedBy("ai-voice-description", error && "ai-voice-error")}
           {...form.register("ai_voice")}

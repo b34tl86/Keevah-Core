@@ -44,6 +44,7 @@ import { BackUpNowPanel } from "@/features/system/BackUpNow";
 import { useBackUpNow } from "@/features/system/use-back-up-now";
 import { BackupListSection } from "./BackupRestore";
 import { PAGE_COLUMN } from "@/components/common/layout";
+import { FieldRow } from "@/components/common/FieldRow";
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const KINDS: Array<{ value: BackupLocationKind; label: string }> = [
@@ -467,7 +468,7 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
       </Section>
 
       <Section id="backup-notify" title="Who hears how it went">
-        <div className="space-y-4">
+        <FieldRow>
           <Field data-invalid={!!errors.notify_to}>
             <FieldLabel htmlFor="backup-notify_to">Email addresses</FieldLabel>
             <Input
@@ -482,6 +483,7 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
             <FieldDescription id="backup-notify-desc">Separate them with commas. Empty: every super admin.</FieldDescription>
             <FieldError id="backup-notify_to-err">{errors.notify_to}</FieldError>
           </Field>
+          <div className="space-y-2 sm:pt-7">
           <label className="flex cursor-pointer items-center gap-2 select-none">
             <Checkbox
               id="backup-failures_only"
@@ -494,6 +496,7 @@ function BackupSettingsForm({ saved }: { saved: BackupSettings }) {
             A failed backup, or a location that can't be reached or is full, also opens an outage alert.
           </p>
         </div>
+        </FieldRow>
       </Section>
 
       <div className="flex flex-wrap gap-2">
