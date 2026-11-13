@@ -1,7 +1,7 @@
 // The dashboard's setup reminder: for admins, and the super admin on that organisation's dashboard, until the
 // organisation's required steps are done. "Hide for now" hides it in this browser only; Setup stays in Settings.
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -36,12 +36,20 @@ export function SetupBanner({ tenantId, isSuper }: { tenantId: number; isSuper: 
   const { required_done: done, required_total: total } = setup.data;
   if (done >= total) return null;
 
-  const hide = () => {
+  const hide = (event: MouseEvent<HTMLButtonElement>) => {
     rememberHidden(tenantId);
-    setHidden(true);
     // The button goes with the banner: put focus on the page rather than lose it.
     document.getElementById("main")?.focus({ preventScroll: true });
     toast("Setup reminder hidden in this browser. Setup is always in Settings.");
+    // The banner fades out first, then the page closes the gap in one step, rather than everything below jumping
+    // up at once. Straight away where the browser can't animate it, or under reduced motion.
+    const banner = event.currentTarget.closest("section");
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!banner?.animate || still) return setHidden(true);
+    banner.inert = true;
+    banner
+      .animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: "ease-out", fill: "forwards" })
+      .finished.then(() => setHidden(true), () => setHidden(true));
   };
 
   return (

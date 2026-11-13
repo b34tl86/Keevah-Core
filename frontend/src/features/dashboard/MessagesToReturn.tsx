@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, PhoneIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -48,15 +49,20 @@ export function MessagesToReturn({ scope, zone, canMark }: {
   const [announcement, setAnnouncement] = useState("");
   // Where focus goes once the marked row has left the list: the row that takes its place, or the list itself.
   const refocus = useRef<{ id: number; index: number } | null>(null);
+  // The row just marked fades out while the list refreshes, so it doesn't vanish with the rows below jumping up.
+  const [leaving, setLeaving] = useState<number | null>(null);
 
   const mark = useMutation({
     mutationFn: (message: Message) => markReturned(message.id, true, message.tenant_id),
     onSuccess: async (_, message) => {
       refocus.current = { id: message.id, index: messages.data?.items.findIndex((m) => m.id === message.id) ?? 0 };
       setAnnouncement(`Message from ${who(message)} marked as returned.`);
+      setLeaving(message.id);
       void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
       // Still pending until the list has refreshed, so the row can't be marked twice meanwhile.
       await queryClient.invalidateQueries({ queryKey: callLogKeys.all });
+      // Gone by now; if the refresh failed, the row comes back rather than staying invisible.
+      setLeaving(null);
     },
   });
 
@@ -115,7 +121,13 @@ export function MessagesToReturn({ scope, zone, canMark }: {
                 const marking = mark.isPending && mark.variables?.id === m.id;
                 const firstLine = m.voicemail_message?.split("\n").find((line) => line.trim())?.trim();
                 return (
-                  <li key={m.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+                  <li
+                    key={m.id}
+                    className={cn(
+                      "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3",
+                      leaving === m.id && "board-leave",
+                    )}
+                  >
                     <div className="min-w-0 flex-[1_1_16rem] space-y-0.5 text-sm">
                       <p className="[overflow-wrap:anywhere]">
                         <Link id={`${id}-${m.id}`} to={`/call-logs/${m.id}`} className="font-semibold">
