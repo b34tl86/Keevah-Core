@@ -2397,3 +2397,25 @@ describe("SettingsPage: shorter layout", () => {
     expect(persona).toHaveAttribute("rows", "5");
   });
 });
+
+describe("SettingsPage: departments on one line", () => {
+  it("departments show column headers once and keep a label on every input", async () => {
+    mockTenantApi();
+    renderSettings({ page: "departments" });
+    const emails = await screen.findAllByRole("textbox", { name: /^Notes email for / });
+    expect(emails).toHaveLength(2);
+    expect(screen.getAllByText("Notes email", { selector: "[data-column-head]" })).toHaveLength(1);
+    expect(screen.getAllByText("Send notes", { selector: "[data-column-head]" })).toHaveLength(1);
+  });
+
+  it("a long department name doesn't push delete off the row", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+    const [name] = await screen.findAllByRole("textbox", { name: "Department name" });
+    const long = "x".repeat(60);
+    await user.clear(name!);
+    await user.type(name!, long);
+    expect(name).toHaveAttribute("title", long);
+    expect(screen.getByRole("button", { name: `Remove ${long}` })).toBeInTheDocument();
+  });
+});

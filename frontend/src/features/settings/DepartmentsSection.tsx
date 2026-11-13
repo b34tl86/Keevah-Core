@@ -25,6 +25,8 @@ import {
 import { SettingsSection } from "./SettingsSection";
 
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
+// From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
+const WIDE_COLUMNS = "grid-cols-[minmax(0,1fr)_6rem_7.5rem_minmax(0,1fr)_17rem_2rem]";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
   `Cold puts the caller straight through. Warm: ${receptionist} asks your colleague first. Use Cold for ring groups, queues or menus.`;
@@ -41,7 +43,7 @@ const SEND_NOTES: Array<Choice<SendNotes>> = [
   { value: "never", label: "Never" },
 ];
 /** A small label over a row's option. */
-const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground";
+const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground @min-[50rem]/depts:sr-only";
 
 /**
  * Duplicate-name errors live on the later row, so editing or removing one row can create or clear
@@ -166,7 +168,7 @@ export function DepartmentsSection({
             No departments yet. Callers who ask for a team go to the fallback extension.
           </p>
         ) : (
-          <div className="space-y-2">
+          <div className="@container/depts space-y-2">
             <div className="max-w-prose space-y-1 text-sm text-muted-foreground">
               <p id={HELP_ID}>{help}</p>
               <p>
@@ -175,9 +177,16 @@ export function DepartmentsSection({
               </p>
             </div>
             {/* Visible column labels; each input carries the same name as its aria-label. */}
-            <div aria-hidden="true" className={`${ROW_GRID} pt-2 text-sm font-medium`}>
+            <div aria-hidden="true" className={`${ROW_GRID} pt-2 text-sm font-medium @min-[50rem]/depts:hidden`}>
               <span>Department name</span>
               <span>Extension</span>
+            </div>
+            <div aria-hidden="true" className={`hidden ${WIDE_COLUMNS} gap-x-2 pt-2 text-sm font-medium @min-[50rem]/depts:grid`}>
+              {["Department name", "Extension", "Transfer", "Notes email", "Send notes"].map((head) => (
+                <span key={head} data-column-head="">
+                  {head}
+                </span>
+              ))}
             </div>
             <ul ref={listRef} className="divide-y">
               {fields.map((field, index) => (
@@ -261,13 +270,19 @@ function DepartmentItem({
   const sendBeforeClear = useRef<SendNotes | null>(null);
 
   return (
-    <li className="space-y-1 py-4 first:pt-0 last:pb-0">
+    <li
+      className={cn(
+        "space-y-1 py-4 first:pt-0 last:pb-0",
+        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,1fr)_6rem_7.5rem_minmax(0,1fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
+      )}
+    >
       <span id={rowLabelId} hidden>
         for {label}
       </span>
-      <div className={ROW_GRID}>
+      <div className={`${ROW_GRID} @min-[50rem]/depts:contents`}>
         <Input
           id={`${id}-name`}
+          title={row?.name || undefined}
           aria-label="Department name"
           placeholder="e.g. billing"
           autoComplete="off"
@@ -304,7 +319,7 @@ function DepartmentItem({
           type="button"
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:text-destructive"
+          className="text-muted-foreground hover:text-destructive @min-[50rem]/depts:order-last"
           aria-label={`Remove ${label}`}
           data-remove-department=""
           onClick={onRemove}
@@ -312,15 +327,19 @@ function DepartmentItem({
           <Trash2Icon aria-hidden="true" />
         </Button>
       </div>
-      <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
-      <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
+      <FieldError id={`${id}-name-error`} className="@min-[50rem]/depts:order-last @min-[50rem]/depts:col-span-full">
+        {nameError}
+      </FieldError>
+      <FieldError id={`${id}-extension-error`} className="@min-[50rem]/depts:order-last @min-[50rem]/depts:col-span-full">
+        {extensionError}
+      </FieldError>
 
       {/*
         How it takes a transfer: one line where there's room for it, stacked on a phone. Send notes keeps the width of
         its three choices on a cold row too, so the columns line up from row to row.
       */}
-      <div className="@container pt-2 sm:mr-10">
-        <div className="grid items-start gap-x-3 gap-y-3 @min-[24rem]:grid-cols-[auto_minmax(0,1fr)] @min-[40rem]:grid-cols-[auto_minmax(0,1fr)_17rem]">
+      <div className="@container pt-2 sm:mr-10 @min-[50rem]/depts:contents">
+        <div className="@min-[50rem]/depts:contents grid items-start gap-x-3 gap-y-3 @min-[24rem]:grid-cols-[auto_minmax(0,1fr)] @min-[40rem]:grid-cols-[auto_minmax(0,1fr)_17rem]">
           <Controller
             control={control}
             name={`${path}.transfer`}
