@@ -19,6 +19,8 @@ import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
 import { PAGE_COLUMN } from "@/components/common/layout";
+import { InfoTip } from "@/components/common/InfoTip";
+import { FieldRow } from "@/components/common/FieldRow";
 
 const MODEL = /^[a-z0-9][a-z0-9.-]{1,79}$/;
 const modelName = z.string().trim().regex(MODEL, "Use Google's model id: lowercase letters, digits, dots and hyphens.");
@@ -88,6 +90,7 @@ function GeminiKeySection() {
     current?.source === "server"
       ? "From the server's .env file. A key saved here takes its place."
       : "Saved here, encrypted.";
+  const keyLabel = current?.configured ? "New key" : "Key";
   return (
     <form onSubmit={onSubmit} noValidate>
       <Section id="api-key" title="API key" description="Make one at aistudio.google.com/apikey, with access to the Live voice models.">
@@ -108,7 +111,12 @@ function GeminiKeySection() {
             </p>
             <FormError message={formError} />
             <Field data-invalid={!!errors.api_key}>
-              <FieldLabel htmlFor="gemini-api-key">{current?.configured ? "New key" : "Key"}</FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor="gemini-api-key">{keyLabel}</FieldLabel>
+                <InfoTip label={keyLabel} id="gemini-api-key-help">
+                  Checked with Google first; a key Google refuses isn&apos;t saved.
+                </InfoTip>
+              </div>
               <div className="max-w-md">
                 <PasswordInput
                   id="gemini-api-key"
@@ -120,7 +128,6 @@ function GeminiKeySection() {
                   {...form.register("api_key")}
                 />
               </div>
-              <FieldDescription id="gemini-api-key-help">Checked with Google first; a key Google refuses isn't saved.</FieldDescription>
               <FieldError id="gemini-api-key-error">{errors.api_key?.message}</FieldError>
             </Field>
             <Button type="submit" disabled={!isDirty || save.isPending}>
@@ -163,19 +170,27 @@ function ModelsForm({ saved }: { saved: AiModels }) {
     save.mutate({ live_model: v.live_model, summary_model: v.summary_model, summary_fallback_model: v.summary_fallback_model || null });
   });
 
-  const field = (name: (typeof FIELDS)[number], label: string, help: string) => (
+  /** `about` sits behind the label's "?"; `help`, what to type, stays under the box. */
+  const field = (name: (typeof FIELDS)[number], label: string, about: string, help?: string) => (
     <Field data-invalid={!!errors[name]}>
-      <FieldLabel htmlFor={`model-${name}`}>{label}</FieldLabel>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={`model-${name}`}>{label}</FieldLabel>
+        <InfoTip label={label} id={`model-${name}-more`}>
+          {about}
+        </InfoTip>
+      </div>
       <Input
         id={`model-${name}`}
         spellCheck={false}
         autoComplete="off"
         className="max-w-md font-mono"
         aria-invalid={!!errors[name]}
-        aria-describedby={`model-${name}-help${errors[name] ? ` model-${name}-error` : ""}`}
+        aria-describedby={[help && `model-${name}-help`, `model-${name}-more`, errors[name] && `model-${name}-error`]
+          .filter(Boolean)
+          .join(" ")}
         {...form.register(name)}
       />
-      <FieldDescription id={`model-${name}-help`}>{help}</FieldDescription>
+      {help && <FieldDescription id={`model-${name}-help`}>{help}</FieldDescription>}
       <FieldError id={`model-${name}-error`}>{errors[name]?.message}</FieldError>
     </Field>
   );
@@ -183,11 +198,13 @@ function ModelsForm({ saved }: { saved: AiModels }) {
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
       <FormError message={formError} />
-      <Section id="models" title="Models" description="Google retires models from time to time; when one goes, calls fail until you choose a current one here.">
+      <Section id="models" title="Models" info="Google retires models from time to time; when one goes, calls fail until you choose a current one here.">
         <FieldGroup className="grid gap-6">
-          {field("live_model", "Voice model", "Answers calls in real time. Must be a Gemini Live model, such as gemini-3.8-live.")}
-          {field("summary_model", "Summary model", "Writes each call's summary and action items after it ends.")}
-          {field("summary_fallback_model", "Backup summary model", "Tried when the summary model is busy or retired. Leave empty to retry the summary model.")}
+          {field("live_model", "Voice model", "Answers calls in real time.", "Must be a Gemini Live model, such as gemini-3.8-live.")}
+          <FieldRow>
+            {field("summary_model", "Summary model", "Writes each call's summary and action items after it ends.")}
+            {field("summary_fallback_model", "Backup summary model", "Tried when the summary model is busy or retired.", "Leave empty to retry the summary model.")}
+          </FieldRow>
         </FieldGroup>
         <div className="mt-6 grid gap-3 border-t pt-4">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

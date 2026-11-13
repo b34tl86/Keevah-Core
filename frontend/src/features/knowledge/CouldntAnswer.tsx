@@ -60,7 +60,7 @@ export function CouldntAnswer({
       id="couldnt-answer"
       title="Couldn't answer"
       flush
-      description={`Questions callers asked in the last 30 days that ${name} couldn't find here, without anything about who asked. Answer one with a note, or dismiss it; it comes back if it is asked again.`}
+      info={`Questions callers asked in the last 30 days that ${name} couldn't find here, without anything about who asked. Answer one with a note, or dismiss it; it comes back if it is asked again.`}
     >
       <p role="status" className="sr-only">
         {announcement}

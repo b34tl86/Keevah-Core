@@ -75,7 +75,8 @@ function RedirectUri({ uri }: { uri: string }) {
     <Section
       id="redirect-uri"
       title="Redirect URI"
-      description="Add this address to both apps, exactly as it is. Google and Microsoft send people back to it after they sign in."
+      description="Add this address to both apps, exactly as it is."
+      info="Google and Microsoft send people back to it after they sign in."
     >
       <div className="flex flex-wrap gap-2">
         <label htmlFor="calendar-redirect-uri" className="sr-only">
@@ -226,9 +227,11 @@ function ProviderForm({
         id={copy.id}
         title={copy.title}
         description={configured ? "Set up: organisations can connect calendars." : "Not set up yet."}
+        // The setup steps are what you need while setting it up; once it is, they wait behind the "?".
+        info={configured ? copy.help : undefined}
       >
         <div className="space-y-6">
-          <div className="text-sm text-muted-foreground">{copy.help}</div>
+          {!configured && <div className="text-sm text-muted-foreground">{copy.help}</div>}
           <FormError message={formError} />
           <FieldGroup className="grid gap-4">
             <FieldRow>

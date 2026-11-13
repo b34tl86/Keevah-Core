@@ -293,7 +293,10 @@ describe("KnowledgePage", () => {
     expect(within(note).getByText("Ada Admin · 23 Oct 2026")).toBeInTheDocument();
     expect(within(note).getByRole("button", { name: /^Edit/ })).toBeInTheDocument();
     expect(within(note).getByRole("button", { name: /^Remove/ })).toBeInTheDocument();
-    expect(within(region("Notes")).getByText(/A note wins over documents and URL links/)).toBeInTheDocument();
+    expect(within(region("Notes")).getByText("Up to 1,000 characters each and 100 in all.")).toBeVisible();
+    await user.click(within(region("Notes")).getByRole("button", { name: "More about Notes" }));
+    expect(screen.getByText(/A note wins over documents and URL links/)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     const question = itemWith(region("Couldn't answer"), "Does the X-200 come in stainless steel?");
     expect(within(question).getByText("“Does the X-200 come in stainless steel?”")).toBeInTheDocument();

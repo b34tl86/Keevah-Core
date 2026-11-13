@@ -129,7 +129,8 @@ export function Notes({
       id="notes"
       title="Notes"
       flush
-      description="Short facts in your own words, up to 1,000 characters each and 100 in all. A note wins over documents and URL links when they disagree."
+      description="Up to 1,000 characters each and 100 in all."
+      info="Short facts in your own words. A note wins over documents and URL links when they disagree."
     >
       {canEdit && (
       <div ref={formArea} className="border-b border-board-rule px-(--card-spacing) py-3">
