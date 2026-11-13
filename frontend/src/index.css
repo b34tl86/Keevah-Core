@@ -308,7 +308,7 @@
   animation: search-hit 2s ease-out forwards;
 }
 
-/* The board's one motion: a changed value rolls into place from above. Exponential ease-out, short. */
+/* The board's main motion: a changed value rolls into place from above. Exponential ease-out, short. */
 @keyframes board-roll {
   from {
     transform: translateY(-60%);
@@ -318,6 +318,25 @@
     transform: none;
     opacity: 1;
   }
+}
+/* A caller who just came in drops into the live list; one that just ended fades in at the foot as it wraps up.
+   Transform and opacity only, so they stay smooth while the dashboard refetches around them. */
+@keyframes board-arrive {
+  from {
+    transform: translateY(-6px);
+    opacity: 0;
+  }
+}
+.board-arrive {
+  animation: board-arrive 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes board-settle {
+  from {
+    opacity: 0;
+  }
+}
+.board-settle {
+  animation: board-settle 200ms ease-out;
 }
 .board-roll {
   display: inline-block;

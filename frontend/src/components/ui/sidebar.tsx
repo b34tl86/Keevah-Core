@@ -215,7 +215,9 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]",
+          // No transition here: animating this width re-lays out the whole page beside the sidebar every frame. The
+          // page moves once; the fixed panel below still eases to its new width over it.
+          "relative w-(--sidebar-width) bg-transparent",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           variant === "floating" || variant === "inset"
