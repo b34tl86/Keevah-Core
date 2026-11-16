@@ -3,7 +3,8 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { ME_KEY } from "@/auth/auth";
 import { fieldError, server } from "@/test/msw";
-import { makeMe, renderPage } from "@/test/render";
+import { routes as appRoutes } from "@/router";
+import { makeMe, renderPage, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import type { ActivityEntry, DeviceSession, TwoStepStatus } from "./api";
 import { AccountPage } from "./AccountPage";
@@ -545,5 +546,19 @@ describe("AccountPage", () => {
       await user.click(within(region).getByRole("button", { name: "Try again" }));
       expect(await within(region).findByRole("list", { name: "Recent activity" })).toBeInTheDocument();
     });
+  });
+});
+
+describe("My account in the app", () => {
+  it("sits in Settings, with its menu, for someone who can open Settings", async () => {
+    renderRoutes(appRoutes, { me: makeMe("admin"), path: "/account" });
+    expect(await screen.findByRole("heading", { level: 1, name: "My account" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("stands on its own for someone who can't open Settings", async () => {
+    renderRoutes(appRoutes, { me: makeMe("staff"), path: "/account" });
+    expect(await screen.findByRole("heading", { level: 1, name: "My account" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
   });
 });

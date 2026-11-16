@@ -50,7 +50,7 @@ export function DangerZone({ tenant }: { tenant: Tenant }) {
       id="danger-zone"
       role="region"
       aria-labelledby="danger-zone-heading"
-      className="max-w-3xl scroll-mt-20 ring-destructive/30"
+      className="scroll-mt-20 ring-destructive/30"
     >
       <CardHeader>
         <CardTitle>
