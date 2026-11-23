@@ -46,7 +46,7 @@ export function PlatformUsagePage() {
   const options = month === null || months.includes(month) ? months : [...months, month].sort().reverse();
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="AI cost"
         description="Every organisation's calls and call minutes for a month, with an estimate of what the AI cost."

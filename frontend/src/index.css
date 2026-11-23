@@ -251,6 +251,8 @@
   html {
     scrollbar-color: var(--input) transparent;
     accent-color: var(--primary);
+    /* Room for the scrollbar on every page, so going from a short page to a long one doesn't nudge the layout. */
+    scrollbar-gutter: stable;
   }
   :where(table, time, [data-numeric]) {
     font-variant-numeric: tabular-nums;
