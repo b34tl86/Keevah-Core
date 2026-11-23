@@ -111,7 +111,8 @@ export function CalendarsSection({ tenantId, data }: { tenantId: number; data: C
           <ul aria-label="Connected calendars" className="divide-y rounded-lg border">
             {data.calendars.map((calendar) => (
               <li key={calendar.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
-                <div className="min-w-0 flex-1 space-y-0.5">
+                {/* The name and account keep at least 16rem; in a narrow column the status and buttons move under them. */}
+                <div className="min-w-0 flex-[1_1_16rem] space-y-0.5">
                   <p className="font-medium wrap-break-word">{calendar.label}</p>
                   <p className="text-sm wrap-break-word text-muted-foreground">
                     {PROVIDER_LABELS[calendar.provider] ?? calendar.provider}
@@ -124,34 +125,36 @@ export function CalendarsSection({ tenantId, data }: { tenantId: number; data: C
                     </p>
                   )}
                 </div>
-                <StateWord tone={calendar.status === "connected" ? "success" : "warning"} className="text-sm">
-                  {calendar.status === "connected" ? "Connected" : "Needs reconnecting"}
-                </StateWord>
-                <div className="flex gap-2">
-                  {calendar.status === "reconnect" && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <StateWord tone={calendar.status === "connected" ? "success" : "warning"} className="text-sm">
+                    {calendar.status === "connected" ? "Connected" : "Needs reconnecting"}
+                  </StateWord>
+                  <div className="flex gap-2">
+                    {calendar.status === "reconnect" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={reconnect.isPending}
+                        onClick={() => reconnect.mutate(calendar)}
+                        aria-label={`Reconnect ${calendar.label}`}
+                      >
+                        {reconnect.isPending && reconnect.variables?.id === calendar.id && (
+                          <Spinner data-icon="inline-start" aria-hidden="true" />
+                        )}
+                        Reconnect
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"
-                      disabled={reconnect.isPending}
-                      onClick={() => reconnect.mutate(calendar)}
-                      aria-label={`Reconnect ${calendar.label}`}
+                      variant="outline"
+                      disabled={disconnect.isPending}
+                      onClick={() => void onDisconnect(calendar)}
+                      aria-label={`Disconnect ${calendar.label}`}
                     >
-                      {reconnect.isPending && reconnect.variables?.id === calendar.id && (
-                        <Spinner data-icon="inline-start" aria-hidden="true" />
-                      )}
-                      Reconnect
+                      Disconnect
                     </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={disconnect.isPending}
-                    onClick={() => void onDisconnect(calendar)}
-                    aria-label={`Disconnect ${calendar.label}`}
-                  >
-                    Disconnect
-                  </Button>
+                  </div>
                 </div>
               </li>
             ))}

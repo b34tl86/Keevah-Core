@@ -75,7 +75,13 @@ export const routes: RouteObject[] = [
         path: "calendar/callback",
         lazy: async () => ({ Component: (await import("@/features/appointments/CalendarCallbackPage")).CalendarCallbackPage }),
       },
-      { path: "account", lazy: async () => ({ Component: (await import("@/features/account/AccountPage")).AccountPage }) },
+      {
+        path: "account",
+        lazy: async () => ({ Component: (await import("@/features/account/AccountShell")).AccountShell }),
+        children: [
+          { index: true, lazy: async () => ({ Component: (await import("@/features/account/AccountPage")).AccountPage }) },
+        ],
+      },
       {
         element: <RequireCap cap="audit.view" />,
         children: [
