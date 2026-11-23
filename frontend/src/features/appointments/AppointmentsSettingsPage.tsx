@@ -4,7 +4,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
 import { useFieldArray, useForm, useWatch, type Path, type UseFormReturn } from "react-hook-form";
 import { Navigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -45,6 +45,11 @@ const MAX_TYPES = 20;
 const MAX_PERIODS = 3;
 const NAME_MAX = 80;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+/**
+ * Two columns once the page is wide enough: what callers book and where on the left, when on the right. The right
+ * column never goes below the width a day of bookable hours needs on one line.
+ */
+const COLUMNS = "grid items-start gap-6 @min-[52rem]/appointments:grid-cols-[minmax(0,1fr)_minmax(28rem,1fr)]";
 
 const WEEKDAYS: ReadonlyArray<readonly [Weekday, string]> = [
   ["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"],
@@ -200,7 +205,7 @@ function Appointments({ tenantId }: { tenantId: number }) {
   const failed = calendars.isError ? calendars : settings.isError ? settings : null;
 
   return (
-    <div className={`${PAGE_COLUMN} space-y-6`}>
+    <div className={`${PAGE_COLUMN} @container/appointments space-y-6`}>
       <PageHeader
         title="Appointments"
         description="Let callers book, move and cancel appointments on a call. Keevah checks the calendar for free time and adds the booking to it."
@@ -219,9 +224,11 @@ function Appointments({ tenantId }: { tenantId: number }) {
           <p role="status" className="sr-only">
             Loading appointment settings…
           </p>
-          <Skeleton className="h-28" aria-hidden="true" />
-          <Skeleton className="h-48" aria-hidden="true" />
-          <Skeleton className="h-80" aria-hidden="true" />
+          <Skeleton className="h-24" aria-hidden="true" />
+          <div className={COLUMNS}>
+            <Skeleton className="h-96" aria-hidden="true" />
+            <Skeleton className="h-80" aria-hidden="true" />
+          </div>
         </div>
       ) : (
         <SettingsForm
@@ -313,13 +320,18 @@ function SettingsForm({
         </div>
       </Section>
 
-      {calendarsSection}
+      <div className={COLUMNS}>
+        <div className="min-w-0 space-y-6">
+          {calendarsSection}
+          <TypesSection form={form} calendars={calendars} />
+        </div>
+        <div className="min-w-0 space-y-6">
+          <HoursSection form={form} timeZone={saved.time_zone} />
+          <RulesSection form={form} />
+        </div>
+      </div>
 
       <FormError message={formError} />
-      <TypesSection form={form} calendars={calendars} />
-      <HoursSection form={form} timeZone={saved.time_zone} />
-      <RulesSection form={form} />
-
       <div className="flex gap-2">
         <Button type="submit" disabled={!isDirty || save.isPending}>
           {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
@@ -367,77 +379,83 @@ function TypesSection({ form, calendars }: { form: UseFormReturn<Values>; calend
               const name = form.getValues(`types.${index}.name`)?.trim() || `type ${index + 1}`;
               const describe = (key: keyof TypeRow) => (e?.[key] ? `${id}-${key}-error` : undefined);
               return (
-                <li key={field.id} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-6">
-                  <Field data-invalid={!!e?.name} className="sm:col-span-4">
-                    <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
-                    <Input
-                      id={`${id}-name`}
-                      dir="auto"
-                      autoComplete="off"
-                      aria-invalid={!!e?.name}
-                      aria-describedby={describe("name")}
-                      {...register(`types.${index}.name`)}
-                    />
-                    <FieldError id={`${id}-name-error`}>{e?.name?.message}</FieldError>
-                  </Field>
-                  <Field data-invalid={!!e?.minutes} className="sm:col-span-2">
-                    <FieldLabel htmlFor={`${id}-minutes`}>Length (minutes)</FieldLabel>
-                    <Input
-                      id={`${id}-minutes`}
-                      inputMode="numeric"
-                      className="tabular-nums"
-                      aria-invalid={!!e?.minutes}
-                      aria-describedby={describe("minutes")}
-                      {...register(`types.${index}.minutes`)}
-                    />
-                    <FieldError id={`${id}-minutes-error`}>{e?.minutes?.message}</FieldError>
-                  </Field>
-                  <Field data-invalid={!!e?.buffer_before} className="sm:col-span-2">
-                    <FieldLabel htmlFor={`${id}-before`}>Buffer before (minutes)</FieldLabel>
-                    <Input
-                      id={`${id}-before`}
-                      inputMode="numeric"
-                      className="tabular-nums"
-                      aria-invalid={!!e?.buffer_before}
-                      aria-describedby={describe("buffer_before")}
-                      {...register(`types.${index}.buffer_before`)}
-                    />
-                    <FieldError id={`${id}-buffer_before-error`}>{e?.buffer_before?.message}</FieldError>
-                  </Field>
-                  <Field data-invalid={!!e?.buffer_after} className="sm:col-span-2">
-                    <FieldLabel htmlFor={`${id}-after`}>Buffer after (minutes)</FieldLabel>
-                    <Input
-                      id={`${id}-after`}
-                      inputMode="numeric"
-                      className="tabular-nums"
-                      aria-invalid={!!e?.buffer_after}
-                      aria-describedby={describe("buffer_after")}
-                      {...register(`types.${index}.buffer_after`)}
-                    />
-                    <FieldError id={`${id}-buffer_after-error`}>{e?.buffer_after?.message}</FieldError>
-                  </Field>
-                  <Field data-invalid={!!e?.calendar_id} className="sm:col-span-2">
-                    <FieldLabel htmlFor={`${id}-calendar`}>Books into</FieldLabel>
-                    <NativeSelect
-                      id={`${id}-calendar`}
-                      aria-invalid={!!e?.calendar_id}
-                      aria-describedby={describe("calendar_id")}
-                      {...register(`types.${index}.calendar_id`)}
-                    >
-                      <option value="">No calendar yet</option>
-                      {calendars.map((c) => (
-                        <option key={c.id} value={String(c.id)}>
-                          {c.label} ({ownerLine(c)})
-                        </option>
-                      ))}
-                    </NativeSelect>
-                    <FieldError id={`${id}-calendar_id-error`}>{e?.calendar_id?.message}</FieldError>
-                  </Field>
-                  <div className="flex justify-end sm:col-span-6">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => remove(index)} aria-label={`Remove ${name}`}>
-                      <Trash2Icon data-icon="inline-start" aria-hidden="true" />
-                      Remove
-                    </Button>
+                <li key={field.id} className="@container/type rounded-lg border p-3">
+                  {/* Name, then the three lengths side by side, then the calendar with Remove beside it. */}
+                  <div className="grid gap-3 @min-[18.5rem]/type:grid-cols-3">
+                    <Field data-invalid={!!e?.name} className="@min-[18.5rem]/type:col-span-3">
+                      <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
+                      <Input
+                        id={`${id}-name`}
+                        dir="auto"
+                        autoComplete="off"
+                        aria-invalid={!!e?.name}
+                        aria-describedby={describe("name")}
+                        {...register(`types.${index}.name`)}
+                      />
+                      <FieldError id={`${id}-name-error`}>{e?.name?.message}</FieldError>
+                    </Field>
+                    <Field data-invalid={!!e?.minutes}>
+                      <FieldLabel htmlFor={`${id}-minutes`}>
+                        Length<span className="sr-only"> (minutes)</span>
+                      </FieldLabel>
+                      <MinutesInput
+                        id={`${id}-minutes`}
+                        aria-invalid={!!e?.minutes}
+                        aria-describedby={describe("minutes")}
+                        {...register(`types.${index}.minutes`)}
+                      />
+                      <FieldError id={`${id}-minutes-error`}>{e?.minutes?.message}</FieldError>
+                    </Field>
+                    <Field data-invalid={!!e?.buffer_before}>
+                      <FieldLabel htmlFor={`${id}-before`}>
+                        Buffer before<span className="sr-only"> (minutes)</span>
+                      </FieldLabel>
+                      <MinutesInput
+                        id={`${id}-before`}
+                        aria-invalid={!!e?.buffer_before}
+                        aria-describedby={describe("buffer_before")}
+                        {...register(`types.${index}.buffer_before`)}
+                      />
+                      <FieldError id={`${id}-buffer_before-error`}>{e?.buffer_before?.message}</FieldError>
+                    </Field>
+                    <Field data-invalid={!!e?.buffer_after}>
+                      <FieldLabel htmlFor={`${id}-after`}>
+                        Buffer after<span className="sr-only"> (minutes)</span>
+                      </FieldLabel>
+                      <MinutesInput
+                        id={`${id}-after`}
+                        aria-invalid={!!e?.buffer_after}
+                        aria-describedby={describe("buffer_after")}
+                        {...register(`types.${index}.buffer_after`)}
+                      />
+                      <FieldError id={`${id}-buffer_after-error`}>{e?.buffer_after?.message}</FieldError>
+                    </Field>
+                    {/* Remove sits beside the calendar, lined up with the box; the calendar's error goes under both. */}
+                    <div className="flex items-end gap-2 @min-[18.5rem]/type:col-span-3">
+                      <Field data-invalid={!!e?.calendar_id} className="min-w-0 flex-1">
+                        <FieldLabel htmlFor={`${id}-calendar`}>Books into</FieldLabel>
+                        <NativeSelect
+                          id={`${id}-calendar`}
+                          aria-invalid={!!e?.calendar_id}
+                          aria-describedby={describe("calendar_id")}
+                          {...register(`types.${index}.calendar_id`)}
+                        >
+                          <option value="">No calendar yet</option>
+                          {calendars.map((c) => (
+                            <option key={c.id} value={String(c.id)}>
+                              {c.label} ({ownerLine(c)})
+                            </option>
+                          ))}
+                        </NativeSelect>
+                      </Field>
+                      <Button type="button" variant="ghost" onClick={() => remove(index)} aria-label={`Remove ${name}`}>
+                        <Trash2Icon data-icon="inline-start" aria-hidden="true" />
+                        Remove
+                      </Button>
+                    </div>
+                    <FieldError id={`${id}-calendar_id-error`} className="-mt-1 @min-[18.5rem]/type:col-span-3">
+                      {e?.calendar_id?.message}
+                    </FieldError>
                   </div>
                 </li>
               );
@@ -468,7 +486,8 @@ function HoursSection({ form, timeZone }: { form: UseFormReturn<Values>; timeZon
       info="When appointments can start and end."
       description={`Times are in ${timeZone.replaceAll("_", " ")}, the organisation's time zone.`}
     >
-      <ul aria-label="Bookable hours by day" className="divide-y">
+      {/* The day names share one column, as wide as the longest. */}
+      <ul aria-label="Bookable hours by day" className="grid divide-y sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-3">
         {WEEKDAYS.map(([day, label]) => (
           <DayRow key={day} form={form} day={day} label={label} />
         ))}
@@ -483,15 +502,15 @@ function DayRow({ form, day, label }: { form: UseFormReturn<Values>; day: Weekda
   const errorId = useId();
   const messages = fields.map((_f, i) => dayErrors?.[i]?.to?.message).filter(Boolean);
   return (
-    <li className="grid items-center gap-2 py-2 first:pt-0 last:pb-0 sm:grid-cols-[7rem_1fr]">
+    <li className="grid items-center gap-2 py-2 first:pt-0 last:pb-0 sm:col-span-2 sm:grid-cols-subgrid sm:gap-x-3">
       <span className="text-sm font-medium">{label}</span>
       {/* One line per day: its periods, or "Not bookable", then the button to add one. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {fields.length === 0 && <p className="text-sm text-muted-foreground">Not bookable</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {fields.length === 0 && <p className="mr-1 text-sm text-muted-foreground">Not bookable</p>}
         {fields.map((field, i) => {
           const invalid = !!dayErrors?.[i]?.to;
           return (
-            <div key={field.id} className="flex flex-wrap items-center gap-2">
+            <div key={field.id} className="flex flex-wrap items-center gap-1.5">
               <Input
                 type="time"
                 aria-label={`${label} period ${i + 1} from`}
@@ -524,22 +543,37 @@ function DayRow({ form, day, label }: { form: UseFormReturn<Values>; day: Weekda
             </div>
           );
         })}
-        {fields.length < MAX_PERIODS && (
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto px-0"
-            aria-label={`Add a period on ${label}`}
-            onClick={() => {
-              const last = fields.length ? form.getValues(`hours.${day}.${fields.length - 1}.to`) : null;
-              append(last && last < "17:00" ? { from: last, to: "17:00" } : { from: "09:00", to: "17:00" });
-            }}
-          >
-            <PlusIcon data-icon="inline-start" aria-hidden="true" />
-            {fields.length ? "Add another period" : "Add hours"}
-          </Button>
-        )}
+        {fields.length < MAX_PERIODS &&
+          // A day with hours gets a + beside its last ×, so the day stays on one line in a narrow column. On a phone it
+          // wraps under the times anyway, so there it stays a short text link.
+          (fields.length ? (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto px-0 sm:size-8 sm:rounded-md sm:hover:bg-muted sm:hover:no-underline"
+              aria-label={`Add a period on ${label}`}
+              onClick={() => {
+                const last = form.getValues(`hours.${day}.${fields.length - 1}.to`);
+                append(last && last < "17:00" ? { from: last, to: "17:00" } : { from: "09:00", to: "17:00" });
+              }}
+            >
+              <PlusIcon aria-hidden="true" className="size-3.5 sm:size-4" />
+              <span className="sm:sr-only">Add another period</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto px-0"
+              aria-label={`Add a period on ${label}`}
+              onClick={() => append({ from: "09:00", to: "17:00" })}
+            >
+              <PlusIcon data-icon="inline-start" aria-hidden="true" />
+              Add hours
+            </Button>
+          ))}
         {messages.length > 0 && (
           <p id={errorId} className="basis-full text-sm text-destructive">
             {messages[0]}
@@ -547,6 +581,24 @@ function DayRow({ form, day, label }: { form: UseFormReturn<Values>; day: Weekda
         )}
       </div>
     </li>
+  );
+}
+
+/** A booking rule on one line: its name, then its box; a range or an error sits under the box. */
+const RULE = "grid gap-2 sm:grid-cols-[minmax(0,14rem)_10rem] sm:items-center sm:gap-x-4 sm:gap-y-1.5";
+
+/** A number of minutes. The unit sits inside the box so the label stays short; screen readers hear it in the label. */
+function MinutesInput({ className, ...props }: ComponentProps<typeof Input>) {
+  return (
+    <div className="relative">
+      <Input inputMode="numeric" className={`pr-10 tabular-nums ${className ?? ""}`} {...props} />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-muted-foreground"
+      >
+        min
+      </span>
+    </div>
   );
 }
 
@@ -559,8 +611,8 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
     : [...NOTICE_CHOICES, [savedNotice, `${savedNotice} minutes`] as [number, string]].sort((a, b) => a[0] - b[0]);
   return (
     <Section id="booking-rules" title="Booking rules" info="How far ahead callers can book, and how soon.">
-      <FieldGroup className="grid gap-6 sm:grid-cols-3">
-        <Field data-invalid={!!errors.days_ahead}>
+      <FieldGroup>
+        <Field data-invalid={!!errors.days_ahead} className={RULE}>
           <FieldLabel htmlFor="booking-days-ahead">
             How far ahead (days)
           </FieldLabel>
@@ -572,10 +624,12 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
             aria-describedby={`booking-days-ahead-help${errors.days_ahead ? " booking-days-ahead-error" : ""}`}
             {...register("days_ahead")}
           />
-          <FieldDescription id="booking-days-ahead-help">From 1 to 365.</FieldDescription>
-          <FieldError id="booking-days-ahead-error">{errors.days_ahead?.message}</FieldError>
+          <FieldDescription id="booking-days-ahead-help" className="sm:col-start-2">
+            From 1 to 365.
+          </FieldDescription>
+          <FieldError id="booking-days-ahead-error" className="sm:col-start-2">{errors.days_ahead?.message}</FieldError>
         </Field>
-        <Field data-invalid={!!errors.min_notice_minutes}>
+        <Field data-invalid={!!errors.min_notice_minutes} className={RULE}>
           <div className="flex items-center gap-1">
             <FieldLabel htmlFor="booking-min-notice">Minimum notice</FieldLabel>
             <InfoTip label="Minimum notice" id="booking-min-notice-help">
@@ -594,9 +648,9 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
               </option>
             ))}
           </NativeSelect>
-          <FieldError>{errors.min_notice_minutes?.message}</FieldError>
+          <FieldError className="sm:col-start-2">{errors.min_notice_minutes?.message}</FieldError>
         </Field>
-        <Field data-invalid={!!errors.slot_step_minutes}>
+        <Field data-invalid={!!errors.slot_step_minutes} className={RULE}>
           <div className="flex items-center gap-1">
             <FieldLabel htmlFor="booking-slot-step">Start times every</FieldLabel>
             <InfoTip label="Start times every" id="booking-slot-step-help">
@@ -613,7 +667,7 @@ function RulesSection({ form }: { form: UseFormReturn<Values> }) {
             <option value="30">30 minutes</option>
             <option value="60">Hour</option>
           </NativeSelect>
-          <FieldError>{errors.slot_step_minutes?.message}</FieldError>
+          <FieldError className="sm:col-start-2">{errors.slot_step_minutes?.message}</FieldError>
         </Field>
       </FieldGroup>
     </Section>
