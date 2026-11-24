@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.16.4] - 2026-11-24
+
+Test calls ring again, and line alerts can tell whether a trunk is registered.
+
 ### Fixed
 - **Test calls and line alerts can read the trunk again.** Every test call stopped with "Keevah's Asterisk wouldn't show the trunk's settings", and line alerts couldn't tell whether a trunk was registered. Asterisk checks a manager command against the user's `write` permissions, but setup put `system` under `read`, where it does nothing. Keevah's manager user now has `write = call,originate,system` and `read = call`. Updating, or running the installer again, changes a `manager.conf` the installer wrote and reloads the manager. If you wrote `manager.conf` yourself, the installer explains the change instead: add `system` to `write`, then run `asterisk -rx "manager reload"`.
 
