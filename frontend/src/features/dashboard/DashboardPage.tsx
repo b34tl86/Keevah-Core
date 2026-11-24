@@ -16,11 +16,9 @@ import { SETTINGS_CAPS } from "@/components/layout/nav";
 import { can, canAny } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
 import { AlertStrip } from "./AlertStrip";
-import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery, type Stats } from "./api";
+import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery } from "./api";
 import { BusiestTimes } from "./BusiestTimes";
-import { ByDepartment } from "./ByDepartment";
 import { ByOrganisation } from "./ByOrganisation";
-import { ByPerson } from "./ByPerson";
 import { CallOutcomes } from "./CallOutcomes";
 import { CallsChart } from "./CallsChart";
 import { DateRangePicker, HEADER_CONTROL } from "./DateRangePicker";
@@ -29,6 +27,7 @@ import { LiveCalls } from "./LiveCalls";
 import { MessagesToReturn } from "./MessagesToReturn";
 import { OrganisationBand } from "./OrganisationBand";
 import { describePeriod, usePeriod } from "./period";
+import { PutThrough } from "./PutThrough";
 import { RecentCalls } from "./RecentCalls";
 import { ServerStatusPanel } from "./ServerStatusPanel";
 import { StatusPill } from "./StatusPill";
@@ -257,7 +256,7 @@ export function DashboardPage() {
                       </div>
                       <div className={PAIR}>
                         <CallOutcomes outcomes={data.stats.outcomes} />
-                        <PutThrough stats={data.stats} />
+                        <PutThrough departments={data.stats.departments} people={data.stats.people} />
                       </div>
                     </>
                   ) : (
@@ -265,7 +264,7 @@ export function DashboardPage() {
                     <div className={TRIO}>
                       <WhatCallersWanted intents={data.stats.intents} />
                       <CallOutcomes outcomes={data.stats.outcomes} />
-                      <PutThrough stats={data.stats} />
+                      <PutThrough departments={data.stats.departments} people={data.stats.people} />
                     </div>
                   )}
                 </>
@@ -280,8 +279,7 @@ export function DashboardPage() {
                     {data && (
                       <div className="min-w-0 space-y-6">
                         <CallOutcomes outcomes={data.stats.outcomes} />
-                        <ByDepartment departments={data.stats.departments} />
-                        <ByPerson people={data.stats.people} />
+                        <PutThrough departments={data.stats.departments} people={data.stats.people} />
                       </div>
                     )}
                     {/* After How calls ended in the page (phones reach it before the long list); left of it on wide screens. */}
@@ -323,16 +321,6 @@ export function DashboardPage() {
         ) : (
           <Skeleton className="h-24 w-full" aria-hidden="true" />
         ))}
-    </div>
-  );
-}
-
-/** Who calls were put through to: by department, then by person, in one column of a row of lists. */
-function PutThrough({ stats }: { stats: Pick<Stats, "departments" | "people"> }) {
-  return (
-    <div className="min-w-0 space-y-6">
-      <ByDepartment departments={stats.departments} />
-      <ByPerson people={stats.people} />
     </div>
   );
 }

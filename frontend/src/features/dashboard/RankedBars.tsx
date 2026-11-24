@@ -27,6 +27,9 @@ export function BarRow({ label, fraction, children }: { label: ReactNode; fracti
   );
 }
 
+/** Whether a ranking has anything to show: some calls, in at least one row. */
+const hasRows = (items: RankedItem[], total: number) => total > 0 && items.some((item) => item.count > 0);
+
 /**
  * A list ranked by count, busiest first: each row a label, a bar to scale against the busiest, its count
  * and its share of `total`. Rows with no calls are left out.
@@ -41,6 +44,20 @@ export function RankedBars({ title, id, items, total, note, empty = "No calls in
   /** What to say when there is nothing to rank. */
   empty?: string;
 }) {
+  return (
+    <section aria-labelledby={id} className="min-w-0 space-y-3">
+      <SectionHead id={id} title={title} note={hasRows(items, total) ? note : undefined} />
+      <RankedList items={items} total={total} empty={empty} />
+    </section>
+  );
+}
+
+/** The card of a ranked list without a heading of its own, or what to say when there is nothing to rank. */
+export function RankedList({ items, total, empty = "No calls in these dates." }: {
+  items: RankedItem[];
+  total: number;
+  empty?: string;
+}) {
   const counted = items.filter((item) => item.count > 0);
   const ranked = [
     ...counted.filter((item) => !item.last).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
@@ -48,23 +65,17 @@ export function RankedBars({ title, id, items, total, note, empty = "No calls in
   ];
   const most = Math.max(1, ...ranked.map((item) => item.count));
   const percentages = shares(ranked.map((item) => item.count), total);
-  const shown = total > 0 && ranked.length > 0;
 
-  return (
-    <section aria-labelledby={id} className="min-w-0 space-y-3">
-      <SectionHead id={id} title={title} note={shown ? note : undefined} />
-      {shown ? (
-        <ol className="space-y-2.5 rounded-md border bg-card p-4">
-          {ranked.map((item, i) => (
-            <BarRow key={item.key} label={item.label} fraction={item.count / most}>
-              <span className="font-semibold">{count(item.count)}</span>{" "}
-              <span className="text-muted-foreground">{percentages[i]! > 0 ? `${percentages[i]}%` : "<1%"}</span>
-            </BarRow>
-          ))}
-        </ol>
-      ) : (
-        <p className="rounded-md border bg-card px-4 py-10 text-center text-sm text-muted-foreground">{empty}</p>
-      )}
-    </section>
+  return hasRows(items, total) ? (
+    <ol className="space-y-2.5 rounded-md border bg-card p-4">
+      {ranked.map((item, i) => (
+        <BarRow key={item.key} label={item.label} fraction={item.count / most}>
+          <span className="font-semibold">{count(item.count)}</span>{" "}
+          <span className="text-muted-foreground">{percentages[i]! > 0 ? `${percentages[i]}%` : "<1%"}</span>
+        </BarRow>
+      ))}
+    </ol>
+  ) : (
+    <p className="rounded-md border bg-card px-4 py-10 text-center text-sm text-muted-foreground">{empty}</p>
   );
 }

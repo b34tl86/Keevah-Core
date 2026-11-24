@@ -251,17 +251,17 @@ The dashboard is one page for the group and for each organisation. While the tel
   - the calls chart beside Live calls;
   - the By organisation table;
   - Busiest times beside What callers wanted;
-  - How calls ended beside Put through to staff;
+  - How calls ended beside Put through to staff and Put through to people, on two tabs;
   - and last, the server status panel.
 
-  A single date has no busiest times, so What callers wanted, How calls ended and Put through to staff share one row of three.
+  A single date has no busiest times, so What callers wanted, How calls ended and Put through share one row of three.
 - **One organisation**, top to bottom:
   - the header (its name with the pill, the dates, Settings);
   - the organisation band;
   - the tiles;
   - the chart beside Live calls;
   - Messages to return beside What callers wanted;
-  - Recent calls beside How calls ended, with Put through to staff under it;
+  - Recent calls beside How calls ended, with Put through under it;
   - Busiest times across the page;
   - and the server status panel when it is switched on.
 
@@ -329,6 +329,7 @@ Restrained and compact.
 - **Focus:** the ring sits on the label (the radio itself is visually hidden), drawn inside the segment in its own text colour so it shows on the chosen segment too.
 
 ### Navigation
+- **Tabs:** where two dashboard lists share one place (Put through to staff · Put through to people), their titles become tabs on a hairline, in place of the section title. The chosen tab is in full ink with the 3px yellow location bar under it; the other is Quiet Ink, with a hairline-coloured bar on hover. Each carries its count in Caption. One tab stop: arrow keys, Home and End move and show at once. The row is 32px tall with an 8px gap, so the card starts level with its neighbours' cards. In a column under 360px the tabs step down to 14px, and under 320px the counts go to screen readers only, so the row never wraps. Both lists sit in the same place and the one not chosen keeps its room unseen, so the card is always the height of the longer list and switching tabs never moves what is below.
 - **Sidebar:** the charcoal sign panel. Group labels in the Label style in Sign-Panel Muted. Items are 14px text with a 16px icon, 8px padding, 4.8px radius; hover fills Sign-Panel Active. The active item fills Sign-Panel Active, goes semibold white and carries the 3px yellow location bar on its left edge. Collapses to icons; on phones it opens as a sheet.
 - **Settings rail:** the same grammar on the ground. Group labels in the Label style in full ink, and a hairline rule between groups; each group is a labelled `group` for screen readers. It is an accordion with one group open at a time, so the rail fits the screen. The current page's group opens on arrival. Every other label is a button with a chevron and a muted hover fill that folds its group open (0.2s, height only, none under reduced motion). Organisation never folds: it holds the plate, the picker and Setup. The group's items sit indented under it on a hairline, in Quiet Ink at regular weight. The active item is on a white fill, semibold, with the same yellow location bar laid on that hairline, and its group's label carries a small yellow dot. Setup carries its progress ("2 of 6") in Caption on the right until the required steps are done.
 
@@ -381,7 +382,7 @@ The series colours are validated for colour-blind separation in both themes; the
 
 **Bar lists** share one row grammar so lists side by side line up column for column: a label, then a square-ended bar in Quiet Ink at 70% on Quiet Fill, scaled to the largest row, then the figures.
 - How calls ended keeps its fixed order and shows counts.
-- The ranked lists (What callers wanted, Put through to staff) put the busiest first. Each row shows its count in semibold and its share in Quiet Ink. The catch-alls ("Something else", "No reason recorded") go last.
+- The ranked lists (What callers wanted, Put through) put the busiest first. Each row shows its count in semibold and its share in Quiet Ink. The catch-alls ("Something else", "No reason recorded") go last.
 
 **By organisation** sorts on every number:
 - the head label is the button, and the sorted column carries its arrow and `aria-sort`;
