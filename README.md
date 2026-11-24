@@ -453,7 +453,7 @@ The super admin's first screen is the **group dashboard**: every organisation fo
 - a table by organisation, busiest first. Select any number's heading to sort by it. It includes **After hours** (calls that came in while the organisation was closed; "—" when it has no opening hours) and **Messages** (calls that ended in a message);
 - **busiest times** for two dates or more: a grid of weekday by hour, on each organisation's own clock, with a sentence naming the busiest hours and the same numbers as a table;
 - **what callers wanted**, as the receptionist recorded it, with "No reason recorded" for the rest;
-- how calls ended, and who was **put through to staff**, by department;
+- how calls ended, and who calls were **put through** to, by department or by the person asked for, on two tabs;
 - server status.
 
 The page description ends with how long ago the numbers were updated.
