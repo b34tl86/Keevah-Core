@@ -320,7 +320,7 @@ async def test_pre_dial_check_dropped_or_timed_out_places_no_call(db, engine, wi
 
 @pytest.mark.parametrize(("endpoint", "originate", "detail"), [
     (AmiError("Permission denied"), None,
-     "Keevah's Asterisk wouldn't show the trunk's settings: its manager user needs read = call,system."),
+     "Keevah's Asterisk wouldn't show the trunk's settings: its manager user needs write = call,originate,system."),
     (ConnectionResetError(), None, "Lost the connection to Keevah's Asterisk before the phone rang."),
     (None, AmiError("Permission denied"), "Keevah's Asterisk refused to place the call."),
     (None, AmiError("AMI connection closed"), "Lost the connection to Keevah's Asterisk while the phone was ringing."),
@@ -828,8 +828,8 @@ def test_ai_problems_leave_out_test_calls(db, tenant):
     assert system_status.check_ai_problems(db).status == "warning"
 
 
-def test_example_manager_user_can_read_endpoints():
+def test_example_manager_user_may_run_the_trunk_lookups():
     text = (Path(__file__).parent.parent / "asterisk" / "manager.conf.example").read_text()
     lines = [line.split(";")[0].strip() for line in text.splitlines()]
-    assert "read = call,system" in lines and "write = call,originate" in lines
+    assert "write = call,originate,system" in lines  # Asterisk checks actions against write, not read
 

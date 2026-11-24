@@ -13,6 +13,7 @@ secret = CHANGE_ME_LOCAL_AMI_SECRET
 deny = 0.0.0.0/0.0.0.0
 permit = 127.0.0.1/255.255.255.255
 ; Redirect needs "call"; Originate (ringing an agent, or a test call) needs "originate";
-; reading trunks (PJSIPShowEndpoint, PJSIPShowRegistrationsOutbound) needs "system"
-read = call,system
-write = call,originate
+; reading trunks (PJSIPShowEndpoint, PJSIPShowRegistrationsOutbound) needs "system".
+; Asterisk checks every action against "write" (not "read"), so all three go there.
+read = call
+write = call,originate,system
