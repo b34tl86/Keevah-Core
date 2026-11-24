@@ -285,8 +285,7 @@ describe("DashboardPage: the group", () => {
       screen.getByRole("region", { name: "Busiest times" }),
       screen.getByRole("region", { name: "What callers wanted" }),
       screen.getByRole("region", { name: "How calls ended" }),
-      screen.getByRole("region", { name: "Put through to staff" }),
-      screen.getByRole("region", { name: "Put through to people" }),
+      screen.getByRole("region", { name: "Put through" }),
       status,
     ]);
     expect(screen.getByRole("region", { name: "Busiest times" })).toHaveTextContent("each organisation on its own clock");
@@ -299,13 +298,11 @@ describe("DashboardPage: the group", () => {
     expect(screen.queryByRole("region", { name: "Busiest times" })).not.toBeInTheDocument();
     const wanted = screen.getByRole("region", { name: "What callers wanted" });
     const outcomes = screen.getByRole("region", { name: "How calls ended" });
-    const staff = screen.getByRole("region", { name: "Put through to staff" });
-    const people = screen.getByRole("region", { name: "Put through to people" });
-    expectInOrder([screen.getByRole("region", { name: "By organisation" }), wanted, outcomes, staff, people]);
-    // One row of three from 1280px, rather than a lone list beside a gap; the people under the departments.
+    const putThrough = screen.getByRole("region", { name: "Put through" });
+    expectInOrder([screen.getByRole("region", { name: "By organisation" }), wanted, outcomes, putThrough]);
+    // One row of three from 1280px, rather than a lone list beside a gap; departments and people share one column.
     expect(wanted.parentElement).toBe(outcomes.parentElement);
-    expect(wanted.parentElement).toBe(staff.parentElement!.parentElement);
-    expect(people.parentElement).toBe(staff.parentElement);
+    expect(wanted.parentElement).toBe(putThrough.parentElement);
   });
 
   it("the group view has no messages section", async () => {
@@ -606,8 +603,7 @@ describe("DashboardPage: one organisation", () => {
       screen.getByRole("region", { name: "Messages to return" }),
       screen.getByRole("region", { name: "What callers wanted" }),
       screen.getByRole("region", { name: "How calls ended" }),
-      screen.getByRole("region", { name: "Put through to staff" }),
-      screen.getByRole("region", { name: "Put through to people" }),
+      screen.getByRole("region", { name: "Put through" }),
       screen.getByRole("region", { name: /Recent calls/ }),
       screen.getByRole("region", { name: "Busiest times" }),
       status,
