@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Put through on two tabs.** On the dashboard, **Put through to staff** and **Put through to people** are now two tabs in one place instead of two lists one above the other. Each tab shows its number of calls, and the chosen one is underlined in yellow. The box stays the size of the longer list whichever tab is chosen, so switching never moves anything below it. It opens on staff, or on people when no call went to a department. Arrow keys, Home and End move between the tabs. When nobody was asked for by name, the staff list shows on its own, as before.
+
 ## [1.16.2] - 2026-11-23
 
 Settings, Platform and System pages are much shorter and all the same width, Appointments sits in two columns on a wide screen, and a few things move where something changes.

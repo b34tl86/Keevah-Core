@@ -3,6 +3,7 @@
 import { humanize } from "@/lib/format";
 import { daysBetween, parseIsoDate } from "./period";
 import { oneDecimal } from "./figures";
+import type { RankedItem } from "./RankedBars";
 
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -110,6 +111,14 @@ export function busiestSentence(grid: WeekGrid): string {
 
 /** A department name as words ("customer_care" -> "Customer care"); an unmapped "ext 1999" as given. */
 export const departmentLabel = (key: string) => (/^ext \S+$/.test(key) ? key : humanize(key));
+
+export const NOBODY_TO_STAFF = "Nobody was put through to staff in these dates.";
+
+/** Calls put through to staff as ranked rows, one per department, and their total. */
+export function departmentRanking(departments: Record<string, number>): { items: RankedItem[]; total: number } {
+  const items = Object.entries(departments).map(([key, calls]) => ({ key, label: departmentLabel(key), count: calls }));
+  return { items, total: items.reduce((sum, item) => sum + item.count, 0) };
+}
 
 /**
  * Whole-number percentages of `total` that add up as the exact shares do (largest remainder), so a list
