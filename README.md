@@ -312,7 +312,7 @@ Copy the examples in [asterisk/](asterisk/) into `/etc/asterisk/` and replace th
 
 | File | What to set |
 |---|---|
-| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1`, `write = call,originate` and `read = call,system` (`system` lets Keevah read each trunk's state for test calls and line alerts). Upgrading: add `system` to `read`, then `asterisk -rx "manager reload"`. |
+| [manager.conf.example](asterisk/manager.conf.example) | Local AMI user. Must match `ASTERISK_AMI_USERNAME` / `ASTERISK_AMI_SECRET` in `.env`. Keep `bindaddr = 127.0.0.1` and `write = call,originate,system` (`system` lets Keevah read each trunk's state for test calls and line alerts; Asterisk checks every action against `write`, so it does nothing under `read`). Re-running the installer fixes a file it wrote; otherwise add `system` to `write`, then `asterisk -rx "manager reload"`. |
 | [pjsip.conf.example](asterisk/pjsip.conf.example) | Per tenant: PBX IP, the AI extension number (8000) and its SIP password. |
 | [extensions.conf.example](asterisk/extensions.conf.example) | Per tenant: a `[from-<tenant>]` context that matches any extension (`_X!`, as the example does: test calls use extension `0`), with `TENANT_ID` (the organisation's ID from the dashboard), `TENANT_TRUNK` (the PJSIP endpoint, which is passed to the telephony service so it can ring agents) and a default `FALLBACK_EXT`. Keep `[ai-transfer]` and `[keevah-consult]` as the example has them. **Upgrading:** copy the new `[from-<tenant>]` lines (`TryExec(AudioSocket(…))` and the `/ended` AGI step) and `NG_FASTAGI_ENDED` into existing contexts, or a telephony crash still hangs up on the caller. Old contexts otherwise keep working. |
 
@@ -617,7 +617,7 @@ WantedBy=multi-user.target
    - Either order is safe, backend first or telephony first. Telephony sends `unanswered_questions` only when there are some, so an old backend never sees the field, and it treats a missing `has_knowledge` as false, so a new telephony service against an old backend simply offers no lookup.
 5. The commercial launch pack adds a few more:
    - `pip install -r requirements.txt` brings in `pyrage` (age encryption for backups). Restart the backend, then the telephony service: new columns and tables are added at start-up.
-   - Update `manager.conf` to `read = call,system` and run `asterisk -rx "manager reload"`.
+   - Update `manager.conf` to `write = call,originate,system` and run `asterisk -rx "manager reload"`.
    - Set `PUBLIC_BASE_URL`, `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT` (see *Backups and restoring*), and make sure `AI_NOTICE_DIR` is shared by both services.
    - For each organisation, a super admin enters the trunk and route names so test calls and line alerts work (see *Test calls*).
    - Existing organisations' summary emails stop including the transcript, and every call now opens with the AI notice; see the changelog.
@@ -721,7 +721,7 @@ Every active super admin is emailed when something breaks and when it recovers (
 | Telephony service | the telephony health answer | 60 s |
 | Keevah's own Asterisk | its local manager login | 60 s |
 | Gemini | the models check, or 3 or more calls in 10 minutes that couldn't connect to Gemini | 5 min |
-| Each organisation's phone line | the organisation's trunk, as seen by Keevah's own Asterisk through the local manager (needs `read = call,system`) | 5 min |
+| Each organisation's phone line | the organisation's trunk, as seen by Keevah's own Asterisk through the local manager (needs `write = call,originate,system`) | 5 min |
 | Email server | connects and signs in; sends nothing | 15 min |
 | Backups | the backup job reports each run; hourly it also checks "no good backup in 26 hours" and, in production, "not set up" | each run, and hourly |
 
@@ -856,7 +856,7 @@ Set it up once per organisation:
 1. In `pjsip.conf` the trunk is a PJSIP endpoint (for example `acme-pbx`), and in `extensions.conf` the route is that endpoint's `context` (for example `from-acme`).
 2. A super admin enters both names under Settings → Phone system → Phone system wiring. Empty fields show the subdomain's names as suggestions (`<subdomain>-pbx` and `from-<subdomain>`), and **Use suggested names** fills both in, as unsaved changes until saved. Nothing is filled in by itself, so saving another setting never enters a guessed name (once both names are set, the line is watched). Admins can't change them. No two organisations can share a trunk name or a route name.
 3. The route must match **extension `0`**: the test calls the route with extension 0. The example's `exten => _X!` does; a route that only matches certain numbers doesn't.
-4. `manager.conf` must give Keevah's manager user `read = call,system` (and `write = call,originate`, as before), and `asterisk -rx "manager reload"`.
+4. `manager.conf` must give Keevah's manager user `write = call,originate,system` (`system` under `read` isn't enough: Asterisk checks actions against `write`), and `asterisk -rx "manager reload"`.
 5. The AI extension (8000) must be allowed to dial out on the PBX if the test should reach a mobile or landline. Without an outbound route, only internal extensions can be tested.
 
 Before every call Keevah asks its own Asterisk for the trunk's endpoint and rings only when the endpoint exists and its context is the stored route. Otherwise it says why in plain words ("Asterisk has no trunk called …", "The phone system sends this trunk's calls to …, not …"). The call carries a one-off token that the telephony service claims with the backend, so a route that leads to another organisation fails with "This line is set up for another organisation." and is hung up.
@@ -998,7 +998,7 @@ The suite covers authentication and session revocation, CSRF, rate limits, RBAC 
 | Codes from the authenticator app are refused | The server's clock must be right (codes change every 30 seconds): keep NTP running. The phone's clock matters too. |
 | "Test connection" fails | AMI is enabled on the PBX and the AI server's IP is allowed. The port is often 7777 on UCM and 5038 on Yeastar. |
 | A test call says "Asterisk has no trunk called …" or "The phone system sends this trunk's calls to …, not …" | The organisation's trunk and route names (Settings → Phone system, super admins) must match Keevah's own Asterisk: the trunk is its PJSIP endpoint in `pjsip.conf`, and that endpoint's `context` must be the route. See *Test calls*. |
-| A test call says "wouldn't show the trunk's settings" | The local manager user needs `read = call,system` in `manager.conf`; then `asterisk -rx "manager reload"`. |
+| A test call says "wouldn't show the trunk's settings" | The local manager user needs `write = call,originate,system` in `manager.conf` (not `system` under `read`); re-run the installer, or edit it and run `asterisk -rx "manager reload"`. |
 | A test call rings, then "The call didn't go through" or never reaches the receptionist | The route must match extension `0` (`exten => _X!,1,…`, as the example does). To reach a mobile or landline, the AI extension needs an outbound route on the PBX; without one only internal extensions can be tested. |
 | A test call ends "This line is set up for another organisation." | The route sent the call to a different organisation's receptionist: fix the route's `TENANT_ID`, or the wiring names. |
 | System health says "AI notice audio missing for …" | The recording is remade in the background (at start-up, then every hour, and when the wording, name, voice or model changes). Until then each call has the AI say the notice. If it stays, check `AI_NOTICE_DIR` is writable by the backend and readable by the telephony service, and that Gemini is reachable. |

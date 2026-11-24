@@ -820,7 +820,7 @@ Second round, run on 2026-10-24 against exactly what was committed (other work i
 
 No `.env` changes are needed, unless a production `.env` still has `change-me` values from `.env.example`: the backend now refuses to start with them.
 
-For the commercial launch pack (2026-10-26): `pip install -r requirements.txt` adds `pyrage`; set `PUBLIC_BASE_URL`, `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT`; give the manager user `read = call,system`; enter each organisation's trunk and route names; make `AI_NOTICE_DIR` visible to both services. The README's Operations section has the details and the restore drill. Existing organisations' summary emails stop including transcripts, and every call opens with the AI notice.
+For the commercial launch pack (2026-10-26): `pip install -r requirements.txt` adds `pyrage`; set `PUBLIC_BASE_URL`, `BACKUP_DIR` and `BACKUP_AGE_RECIPIENT`; give the manager user `write = call,originate,system`; enter each organisation's trunk and route names; make `AI_NOTICE_DIR` visible to both services. The README's Operations section has the details and the restore drill. Existing organisations' summary emails stop including transcripts, and every call opens with the AI notice.
 
 To roll back, deploy the previous code. The two new tables are simply ignored, and you can drop `audit_events` and `system_settings` if you want them gone.
 
