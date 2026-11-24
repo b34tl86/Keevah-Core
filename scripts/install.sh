@@ -453,6 +453,22 @@ refresh_transfer_context() {
     ok "[ai-transfer] updated: transfers play each organisation's waiting audio"
 }
 
+# Asterisk runs a manager action only when the user's "write" holds its class. The trunk lookups behind test calls
+# and line alerts are "system", which installs before 1.16.4 put under "read", where it does nothing.
+refresh_manager_permissions() {
+    local file=$AST_ETC/manager.conf updated
+    if grep -q '^write = call,originate,system$' "$file" 2>/dev/null; then return 0; fi
+    if ! grep -qF "$MARK" "$file" 2>/dev/null; then
+        warn "Your own $file: give Keevah's manager user write = call,originate,system (test calls and line
+    alerts read each organisation's trunk with it), then run: asterisk -rx \"manager reload\""
+        return 0
+    fi
+    updated=$(sed -e 's/^write = call,originate$/write = call,originate,system/' -e 's/^read = call,system$/read = call/' "$file")
+    printf '%s\n' "$updated" | put "$file" 640 root:asterisk
+    asterisk -rx "manager reload" >/dev/null 2>&1 || true
+    ok "manager.conf updated: test calls and line alerts can read each organisation's trunk"
+}
+
 # Each organisation's waiting audio as Asterisk music on hold, written by the backend into $AST_KEEVAH
 # (backend/services/transfer_audio.py), so cold transfers, press 0 and the fallback play it (issue #30).
 music_on_hold() {
@@ -549,6 +565,7 @@ configure_asterisk() {
     else
         systemctl start asterisk
         refresh_transfer_context
+        refresh_manager_permissions
     fi
     reload_unit | put /etc/systemd/system/keevah-asterisk-reload.service
     reload_path | put /etc/systemd/system/keevah-asterisk-reload.path
