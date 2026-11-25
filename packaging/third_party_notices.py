@@ -137,6 +137,12 @@ def python_notices() -> str:
     return "\n".join(entries)
 
 
+def font_notices() -> str:
+    """The fonts embedded in report PDFs (backend/assets/fonts; SOURCES.txt there says where each came from)."""
+    return _entry("Noto Sans, Noto Sans Arabic and Noto Sans Math (SIL Open Font License 1.1)",
+                  [("OFL.txt", _read(ROOT / "backend/assets/fonts/OFL.txt"))])
+
+
 def document(npm_part: str) -> str:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     return "\n".join([
@@ -148,6 +154,10 @@ def document(npm_part: str) -> str:
         "PYTHON AND PYTHON PACKAGES (the app, its server and the launcher)",
         "",
         python_notices(),
+        "",
+        "FONTS (embedded in report PDFs)",
+        "",
+        font_notices(),
         "",
         "DASHBOARD PACKAGES (npm; built into the dashboard's files)",
         "",

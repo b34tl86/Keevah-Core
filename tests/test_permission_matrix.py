@@ -267,6 +267,7 @@ ROWS: list[Row] = [
     # --- reports (#49): reports.view (Owners, Admins, Managers, operators). Past the guard: 422, no body.
     Row("GET", "/api/reports", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/reports/{key}", outsider(MANAGERS, HIDDEN), params=REPORT),
+    Row("POST", "/api/reports/{key}/export", outsider(MANAGERS, HIDDEN), params=REPORT),  # reports.export; 422, no body
 ]
 
 # The public API (/api/v1) answers API tokens only, never a session: nobody's cookies get past its guard, whatever

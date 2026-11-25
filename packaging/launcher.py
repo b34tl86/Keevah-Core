@@ -828,6 +828,21 @@ def self_check(argv: list[str]) -> int:
 
     with tempfile.TemporaryDirectory() as folder:
         asyncio.run(one_scheduler(Path(folder) / "scheduler.lock"))
+
+    # Report downloads: reportlab, its embedded fonts, arabic_reshaper and openpyxl.
+    from datetime import datetime
+
+    from backend.schemas.reports import Card, Column, ReportResult, Table
+    from backend.services.reports import exporters
+
+    report = ReportResult(
+        key="self_check", title="Self-check", subtitle="", organisation="Keevah", generated_by="Keevah",
+        generated_at=datetime(2026, 1, 1), time_zone="UTC", period_label="1 Jan 2026", chips=[],
+        cards=[Card(key="calls", label="Calls", value=1, display="1", note="↑ 1 call")],
+        tables=[Table(key="calls", title="Calls", columns=[Column(key="name", label="Caller name", kind="text")],
+                      rows=[{"name": "أحمد"}], total_rows=1, page=1, page_size=1)])
+    assert exporters.to_pdf(report)[:4] == b"%PDF", "report PDFs"
+    assert exporters.to_xlsx(report)[:2] == b"PK", "report Excel files"
     version = system_status.app_version()
     assert version == app_version(), f"the app reports version {version}"
     print(f"Self-check passed: Keevah {version}")

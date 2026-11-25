@@ -1,31 +1,47 @@
-"""Ready-made reports (#49): the catalogue and running one.
+"""Ready-made reports (#49): the catalogue, running one, and downloading it.
 
-reports.view opens them; the organisation comes from ?tenant_id= through org_scope, never from the body, and a
-department-limited person is offered, and shown, only their own departments.
+reports.view opens them and reports.export downloads them; the organisation comes from ?tenant_id= through
+org_scope, never from the body, and a department-limited person is offered, and shown, only their own departments.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.database import utcnow
 from backend.dependencies import get_db, org_scope
+from backend.middleware.rate_limit import limiter
 from backend.models import Tenant
 from backend.permissions import Cap
 from backend.schemas.reports import (
     DepartmentOption,
+    ExportRequest,
     ReportCatalog,
     ReportFilters,
     ReportInfo,
     ReportRequest,
     ReportResult,
 )
-from backend.services import local_time
-from backend.services.reports.filters import NO_DEPARTMENT, department_label
+from backend.services import audit_service, local_time
+from backend.services.reports import exporters
+from backend.services.reports.filters import (
+    NO_DEPARTMENT,
+    department_label,
+    mask_number,
+)
 from backend.services.reports.registry import REPORTS, ReportContext, ReportDef
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 VIEW = org_scope(Cap.REPORTS_VIEW, allow_platform=True)
+EXPORT = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, allow_platform=True)
+EXPORT_LIMIT = "10/minute"  # as caller data's WRITE_LIMIT
+FORMATS = {
+    "pdf": ("application/pdf", exporters.to_pdf),
+    "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", exporters.to_xlsx),
+    "csv": ("text/csv; charset=utf-8", exporters.to_csv),
+}
 REPORT_NOT_FOUND = "Report not found"
 ALL_ORGANISATIONS = "All organisations"
 
@@ -117,3 +133,34 @@ def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
     report = _report(key)
     request = body.model_copy(update={"filters": _scoped(body.filters, scope)})
     return report.build(db, scope, request, _context(db, scope, for_export=False))
+
+
+def _audit_filters(filters: ReportFilters) -> dict:
+    """The filters a download used, as the audit log keeps them: never a caller's full number."""
+    used = filters.model_dump(mode="json", exclude_defaults=True)
+    if "caller_number" in used:
+        used["caller_number"] = mask_number(used["caller_number"])
+    return used
+
+
+@router.post("/{key}/export")
+@limiter.limit(EXPORT_LIMIT)
+def export_report(key: str, body: ExportRequest, request: Request, db: Session = Depends(get_db),
+                  scope: OrgScope = Depends(EXPORT)) -> Response:
+    """The report as a file. Downloads take customer data out of the system, so each is audited."""
+    report = _report(key)
+    filters = _scoped(body.filters, scope)
+    result = report.build(db, scope, ReportRequest(filters=filters), _context(db, scope, for_export=True))
+    media_type, render = FORMATS[body.format]
+    content = render(result)  # a CSV streams from the result after the response starts
+    rows = len(result.tables[0].rows) if result.tables else 0
+    if body.format == "pdf":
+        rows = min(rows, exporters.PDF_ROW_LIMIT)
+    audit_service.record_in(db, scope, "reports.exported", request=request, details={
+        "report": key, "format": body.format, "rows": rows, "filters": _audit_filters(filters)})
+    db.commit()
+    headers = {"Content-Disposition":
+               f'attachment; filename="{key.replace("_", "-")}-{utcnow():%Y%m%d-%H%M%S}.{body.format}"'}
+    if body.format == "csv":
+        return StreamingResponse(content, media_type=media_type, headers=headers)
+    return Response(content, media_type=media_type, headers=headers)

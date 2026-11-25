@@ -1,0 +1,12 @@
+Fonts embedded in report PDFs (backend/services/reports/exporters.py): Noto Sans and Noto Sans Arabic, and Noto Sans
+Math for the arrows (↑ ↓) Noto Sans doesn't have. Hinted TTFs from
+https://github.com/notofonts/notofonts.github.io/tree/main/fonts, downloaded 2026-11-25. They are licensed under the
+SIL Open Font License 1.1 (OFL.txt, that repository's fonts/LICENSE).
+
+file                          sha256                                                            url
+NotoSans-Regular.ttf          478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf
+NotoSans-Bold.ttf             1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSans/hinted/ttf/NotoSans-Bold.ttf
+NotoSansArabic-Regular.ttf    bdff3e5659d67e67def05b33f749683b9376ae819d65d3dd62ac4640b3aaef48  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Regular.ttf
+NotoSansArabic-Bold.ttf       4e5462d2e8be880317b9f49b5b2da109ddb6a3563d91cc604b67f3535832a555  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Bold.ttf
+NotoSansMath-Regular.ttf      d51afd5739c7ba6c44fcab35a88160e25dfb69a2d4ad0bd99533f8d894af1f96  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansMath/hinted/ttf/NotoSansMath-Regular.ttf
+OFL.txt                       f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/LICENSE

@@ -25,6 +25,7 @@ const CATEGORY_OPTIONS: ReadonlyArray<{ value: CategoryFilter; label: string }> 
   { value: "auth", label: "Sign-ins & passwords" },
   { value: "user", label: "User changes" },
   { value: "call_logs", label: "Exports" },
+  { value: "reports", label: "Reports" },
   { value: "settings", label: "Settings" },
   { value: "tenant", label: "Organisations" },
 ];
