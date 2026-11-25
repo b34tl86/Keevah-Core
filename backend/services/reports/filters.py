@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, Select, or_, select
 
+from backend.database import utcnow
 from backend.models import CallLog, Disposition
-from backend.schemas.reports import Period, ReportFilters
+from backend.schemas.reports import Card, Period, ReportFilters
 from backend.services import local_time
 from backend.services.call_service import _NUMBER_LIKE, _NUMBER_SEPARATORS, in_scope
 from backend.services.returning_callers import STAFF_MATCHES
@@ -230,7 +231,7 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
     if filters.outcomes:
         chips.append("Outcomes: " + ", ".join(OUTCOME_LABELS[o.value] for o in filters.outcomes))
     if filters.caller_number:
-        shown = mask_number(filters.caller_number) if filters.mask_numbers else filters.caller_number
+        shown = shown_number(filters.caller_number, filters)
         chips.append(f"Caller number starts with {shown}" if filters.caller_match == "starts_with"
                      else f"Caller number: {shown}")
     if filters.callers == "staff":
@@ -259,6 +260,11 @@ def mask_number(number: str | None) -> str | None:
         return number
     digits = "".join(c for c in number if c.isdigit())
     return f"{MASK}{digits[-3:]}" if digits else number
+
+
+def shown_number(number: str | None, filters: ReportFilters) -> str | None:
+    """A number as the report shows it: masked when the report hides caller numbers."""
+    return mask_number(number) if filters.mask_numbers else number
 
 
 def number_text(n: int) -> str:
@@ -296,3 +302,15 @@ def change_note(now: int, before: int, unit: str, against: str) -> tuple[str, in
         return f"Same as {against}", 0
     direction = 1 if difference > 0 else -1
     return f"{'↑' if direction > 0 else '↓'} {amount} on {against}", direction
+
+
+# --- the parts every report shares
+def card(key: str, label: str, value: int, note: str | None = None, tone: str = "neutral") -> Card:
+    """A headline count, shown with thousands separators."""
+    return Card(key=key, label=label, value=value, display=number_text(value), note=note, tone=tone)
+
+
+def report_header(filters: ReportFilters, period: Period, ctx: ReportContext) -> dict:
+    """The header fields every report carries, for ReportResult(**...). `filters` are scoped_filters(...)'s output."""
+    return {"organisation": ctx.organisation, "generated_by": ctx.generated_by, "generated_at": utcnow(),
+            "time_zone": ctx.time_zone, "period_label": period.label, "chips": filter_chips(filters, period, ctx)}

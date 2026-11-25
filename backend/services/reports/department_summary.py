@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from backend.database import utcnow
 from backend.models import CallLog, Disposition
 from backend.schemas.reports import (
     BarRow,
@@ -27,13 +26,14 @@ from backend.services.reports.filters import (
     NO_DEPARTMENT_LABEL,
     OTHER_DEPARTMENTS_LABEL,
     OUTCOME_LABELS,
+    card,
     change_note,
     compared_with,
     department_cell,
     duration_text,
-    filter_chips,
     number_text,
     percent_text,
+    report_header,
     report_query,
     resolve_period,
     round_half_up,
@@ -132,19 +132,15 @@ def _cards(all_calls: _Tally, before_total: int, before_abandoned: int, against:
     abandoned_change, direction = change_note(n["abandoned"], before_abandoned, "call", against)
     warm = f"{percent_text(all_calls.warm / n['transferred'])} warm" if n["transferred"] else None
     wait = all_calls.average_wait()
-
-    def count(key: str, label: str, value: int, note: str | None, tone: str = "neutral") -> Card:
-        return Card(key=key, label=label, value=value, display=number_text(value), note=note, tone=tone)
-
     return [
-        count("total", "Total calls", all_calls.total, total_note),
-        count("answered", "Answered by Keeva", n["completed"], _share(n["completed"], all_calls.total)),
-        count("put_through", "Put through", n["transferred"],
-              _notes(_share(n["transferred"], all_calls.total), warm)),
-        count("messages", "Messages taken", n["voicemail"], f"{number_text(all_calls.not_returned)} not returned"),
-        count("abandoned", "Abandoned", n["abandoned"],
-              _notes(_share(n["abandoned"], all_calls.total), abandoned_change),
-              {1: "bad", -1: "good"}.get(direction, "neutral")),
+        card("total", "Total calls", all_calls.total, total_note),
+        card("answered", "Answered by Keeva", n["completed"], _share(n["completed"], all_calls.total)),
+        card("put_through", "Put through", n["transferred"],
+             _notes(_share(n["transferred"], all_calls.total), warm)),
+        card("messages", "Messages taken", n["voicemail"], f"{number_text(all_calls.not_returned)} not returned"),
+        card("abandoned", "Abandoned", n["abandoned"],
+             _notes(_share(n["abandoned"], all_calls.total), abandoned_change),
+             {1: "bad", -1: "good"}.get(direction, "neutral")),
         Card(key="wait", label="Average wait during transfer", value=wait, display=duration_text(wait),
              note=f"Longest {duration_text(all_calls.longest_wait)}" if wait is not None
              else "Not recorded for these calls"),
@@ -190,8 +186,7 @@ def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, c
     rows = [groups[label].row(label) for label in order]
     return ReportResult(
         key="department_summary", title="Department summary", subtitle="Calls and outcomes by department",
-        organisation=ctx.organisation, generated_by=ctx.generated_by, generated_at=utcnow(),
-        time_zone=ctx.time_zone, period_label=period.label, chips=filter_chips(f, period, ctx),
+        **report_header(f, period, ctx),
         cards=_cards(all_calls, before_total, before_abandoned or 0, compared_with(period)),
         bars=StackedBars(
             title="Outcomes by department", series=[Series(key=o, label=OUTCOME_LABELS[o]) for o in OUTCOMES],

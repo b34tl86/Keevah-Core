@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from backend.models import CallLog, Disposition
 from backend.models import types as model_types
@@ -130,11 +130,29 @@ def test_put_through_by_person_and_department_add_up(db, owner, tenant, pt_calls
     assert r.cards[1].note == "33% of put through"
     assert [b.label for b in r.bars.rows] == ["Billing", "No department"]
     assert (people.page_size, depts.page_size, people.total_rows) == (3, 4, 3)
+    # a try with no person (Support's decline) counts under "No one by name", so the two totals agree
+    assert row(people, "No one by name")["declined"] == 1 and people.total == depts.total
 
 
 def test_put_through_people_filter(db, owner, tenant, pt_calls):
-    people = build_put_through(db, scope_for(db, owner, tenant), req(people=["Sam Lee"]), context()).tables[0]
+    r = build_put_through(db, scope_for(db, owner, tenant), req(people=["Sam Lee"]), context())
+    people = r.tables[0]
     assert ([x["name"] for x in people.rows], people.total["put_through"]) == (["Sam Lee"], 2)
+    # the cards count every try on the calls chosen, Ana's unanswered one too
+    assert [(c.key, c.value) for c in r.cards] == [("put_through", 2), ("warm", 1), ("not_answered", 1), ("declined", 0)]
+
+
+def test_put_through_never_names_another_department_to_a_limited_member(db, staff_limited, tenant):
+    billing_try = {"department": "billing", "style": "cold", "outcome": "no_answer", "notes_due": False}
+    report_call(db, tenant, disposition=Disposition.transferred, department="billing",
+                transfer_attempts=[SUPPORT_DECLINED, billing_try])
+    r = build_put_through(db, scope_for(db, staff_limited, tenant), req(), context(departments=("support",)))
+    depts = r.tables[1]
+    assert [x["name"] for x in depts.rows] == ["Support", "Other departments"]
+    assert depts.rows[1] == {"name": "Other departments", "put_through": 1, "warm": 0, "cold": 1,
+                             "not_answered": 1, "declined": 0}
+    assert depts.total["name"] == "Total" and [b.label for b in r.bars.rows] == ["Other departments"]
+    assert "illing" not in r.model_dump_json()  # neither "Billing" nor "billing", anywhere
 
 
 # --- call detail
@@ -176,8 +194,19 @@ def test_call_detail_export_stops_at_the_limit_and_says_so(db, owner, tenant, fi
 
 def test_call_detail_loads_summaries_in_chunks(db, owner, tenant, five, monkeypatch):
     monkeypatch.setattr(call_detail, "SUMMARY_CHUNK", 2)
-    rows = build_call_detail(db, scope_for(db, owner, tenant), req(), context(for_export=True)).tables[0].rows
+    summary_reads = []
+
+    def count(conn, cursor, statement, parameters, context, executemany):
+        if "ai_summary" in statement:
+            summary_reads.append(statement)
+    event.listen(db.get_bind(), "before_cursor_execute", count)
+    try:
+        rows = build_call_detail(db, scope_for(db, owner, tenant), req(), context(for_export=True)).tables[0].rows
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", count)
     assert sorted(row["ai_summary"] for row in rows) == [f"Summary {i}" for i in range(5)]
+    assert len(summary_reads) == 3  # 5 ids in chunks of 2
+    assert all("call_logs.tenant_id =" in s for s in summary_reads)  # scoped, not by id alone
 
 
 def test_call_detail_masks_numbers_and_labels_values(db, owner, tenant, five):
@@ -198,6 +227,14 @@ def test_call_detail_never_names_another_department_to_a_limited_member(db, staf
     report_call(db, tenant, department="billing", transfer_attempts=[SUPPORT_DECLINED])
     t = build_call_detail(db, scope_for(db, staff_limited, tenant), req(), context(departments=("support",))).tables[0]
     assert [row["department"] for row in t.rows] == ["Other departments"]
+
+
+def test_messages_never_name_another_department_to_a_limited_member(db, staff_limited, tenant):
+    report_call(db, tenant, disposition=Disposition.voicemail, department="billing",
+                transfer_attempts=[SUPPORT_DECLINED])
+    r = build_messages_and_missed(db, scope_for(db, staff_limited, tenant), req(), context(departments=("support",)))
+    assert [row["department"] for row in r.tables[0].rows] == ["Other departments"]
+    assert "illing" not in r.model_dump_json()
 
 
 def test_registry_lists_the_four_reports_in_order_and_each_builds(db, owner, tenant):
