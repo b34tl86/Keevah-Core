@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { DownloadIcon } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -22,11 +23,15 @@ export function DownloadMenu({ reportKey, filters }: { reportKey: ReportKey; fil
     onSuccess: (name) => toast.success(`Downloaded ${name}`),
     onError: (error) => toast.error(errorMessage(error)),
   });
+  const busy = download.isPending;
+  const [open, setOpen] = useState(false);
+  // aria-disabled, not disabled, while a file is prepared: a disabled trigger couldn't take focus back as the menu
+  // closes. It doesn't open again until the file is ready.
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={(next) => setOpen(next && !busy)}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" disabled={download.isPending}>
-          {download.isPending ? (
+        <Button variant="outline" aria-disabled={busy || undefined} className="aria-disabled:opacity-50">
+          {busy ? (
             <>
               <Spinner data-icon="inline-start" aria-hidden="true" />
               Preparing…
@@ -41,7 +46,12 @@ export function DownloadMenu({ reportKey, filters }: { reportKey: ReportKey; fil
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto">
         {FORMATS.map(({ format, label }) => (
-          <DropdownMenuItem key={format} onSelect={() => download.mutate(format)}>
+          <DropdownMenuItem
+            key={format}
+            onSelect={() => {
+              if (!busy) download.mutate(format);
+            }}
+          >
             {label}
           </DropdownMenuItem>
         ))}

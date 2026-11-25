@@ -65,7 +65,7 @@ export function HeatmapGrid({ heatmap }: { heatmap: Heatmap }) {
               {HEAT_SHADES.map((shade) => (
                 <span key={shade} className={cn("h-3 w-[18px] rounded-[2px]", shade)} />
               ))}
-              <span className="ml-0.5">up to {pluralize(most, "call")} an hour</span>
+              <span className="ml-0.5">up to {pluralize(most, "call")} in one hour slot</span>
             </p>
           </>
         )}
