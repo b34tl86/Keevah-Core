@@ -441,3 +441,8 @@ def test_python_notices_list_what_a_package_compiled_in_from_its_sbom():
     assert "licence not stated" not in pyrage_part.split("\n", 1)[0]
     assert "Compiled into it (from its SBOM):" in pyrage_part
     assert "\n  age " in pyrage_part  # the age crate itself
+
+
+def test_notices_name_the_report_fonts_and_their_licence():
+    text = notices.font_notices()
+    assert "Noto Sans Arabic" in text and "SIL OPEN FONT LICENSE Version 1.1" in text

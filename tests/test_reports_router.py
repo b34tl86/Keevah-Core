@@ -1,9 +1,14 @@
+import csv
+import io
+import re
 from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from sqlalchemy import select
 
-from backend.models import Disposition, MemberRole
+from backend.models import AuditEvent, Disposition, MemberRole
 from backend.services import local_time
 from tests.conftest import authenticate, make_call_log, make_member, make_tenant
 
@@ -125,3 +130,46 @@ def test_an_unknown_report_is_not_found(owner_client):
 
 def test_staff_cannot_open_reports(staff_client):
     assert staff_client.get("/api/reports").status_code == 403
+
+
+def export(client, fmt, **filters):
+    return client.post("/api/reports/call_detail/export", json={"filters": {**DAY, **filters}, "format": fmt},
+                       headers=CSRF)
+
+
+def test_a_csv_download_is_the_reports_rows(owner_client, calls):
+    resp = export(owner_client, "csv")
+    assert resp.status_code == 200 and resp.headers["content-type"].startswith("text/csv")
+    assert re.fullmatch(r'attachment; filename="call-detail-\d{8}-\d{6}\.csv"', resp.headers["content-disposition"])
+    assert len(list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))) == 3  # header and two calls
+
+
+def test_excel_and_pdf_downloads_open(owner_client, calls):
+    xlsx = export(owner_client, "xlsx")
+    assert xlsx.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    assert load_workbook(io.BytesIO(xlsx.content)).active.max_row == 3  # header and two calls; Call detail has no total row
+    pdf = export(owner_client, "pdf")
+    assert pdf.headers["content-type"] == "application/pdf" and pdf.content[:4] == b"%PDF"
+
+
+def test_every_download_is_audited_without_the_callers_number(owner_client, db, tenant, calls):
+    export(owner_client, "csv", caller_number="+15550001111")
+    (event,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.exported")).all()
+    assert event.details == {"report": "call_detail", "format": "csv", "rows": 1, "filters": {
+        "range": "custom", "date_from": "2026-10-20", "date_to": "2026-10-20", "tenant_id": tenant.id,
+        "caller_number": "•••111"}}
+    listed = owner_client.get("/api/audit-events", params={"category": "reports"}).json()["items"]
+    assert [e["action"] for e in listed] == ["reports.exported"]
+
+
+def test_a_masked_download_never_carries_a_full_number(owner_client, calls):
+    text = export(owner_client, "csv", mask_numbers=True).content.decode("utf-8-sig")
+    assert "5550001111" not in text and "•••111" in text
+
+
+def test_without_the_export_switch_downloads_are_refused(app, quiet, calls):
+    assert export(authenticate(TestClient(app), quiet), "csv").status_code == 403
+
+
+def test_downloads_are_rate_limited(owner_client, calls):
+    assert [export(owner_client, "csv").status_code for _ in range(11)] == [200] * 10 + [429]
