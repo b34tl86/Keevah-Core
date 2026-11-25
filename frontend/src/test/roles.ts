@@ -90,7 +90,15 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       P("roles.manage", "Manage roles and permissions"),
     ],
   },
-  { label: "Reports", permissions: [P("usage.view", "View usage"), P("audit.view", "View the audit log")] },
+  {
+    label: "Reports",
+    permissions: [
+      P("reports.view", "View reports"),
+      P("reports.export", "Download reports"),
+      P("usage.view", "View usage"),
+      P("audit.view", "View the audit log"),
+    ],
+  },
 ];
 
 /** Serves GET /api/roles and GET /api/permissions. */
