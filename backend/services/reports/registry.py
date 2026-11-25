@@ -6,6 +6,10 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from backend.schemas.reports import ReportRequest, ReportResult
+from backend.services.reports.call_detail import build_call_detail
+from backend.services.reports.department_summary import build_department_summary
+from backend.services.reports.messages import build_messages_and_missed
+from backend.services.reports.put_through import build_put_through
 from backend.services.scope import OrgScope
 
 
@@ -31,3 +35,15 @@ class ReportDef:
     title: str
     description: str
     build: Callable[[Session, OrgScope, ReportRequest, ReportContext], ReportResult]
+
+
+# The ready-made reports, in the order the reports page lists them.
+REPORTS: dict[str, ReportDef] = {d.key: d for d in (
+    ReportDef("department_summary", "Department summary", "Calls and outcomes by department, with peak hours.",
+              build_department_summary),
+    ReportDef("messages_and_missed", "Messages and missed calls",
+              "Messages taken and calls that hung up, and whether each was returned.", build_messages_and_missed),
+    ReportDef("put_through", "Put through",
+              "Calls put through, by person and by department, and the tries nobody answered.", build_put_through),
+    ReportDef("call_detail", "Call detail", "Every call, one row each.", build_call_detail),
+)}

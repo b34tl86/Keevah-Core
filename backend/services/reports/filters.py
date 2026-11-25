@@ -265,12 +265,12 @@ def number_text(n: int) -> str:
     return f"{n:,}"
 
 
-def _round(x: float) -> int:
+def round_half_up(x: float) -> int:
     return math.floor(x + 0.5)  # half up, as the screen's Math.round
 
 
 def percent_text(ratio: float | None) -> str:
-    return "—" if ratio is None else f"{_round(ratio * 100)}%"
+    return "—" if ratio is None else f"{round_half_up(ratio * 100)}%"
 
 
 def duration_text(seconds: int | None) -> str:
@@ -291,7 +291,7 @@ def change_note(now: int, before: int, unit: str, against: str) -> tuple[str, in
     if before < PLAIN_BELOW:
         amount = f"{number_text(size)} {unit if size == 1 else unit + 's'}"
     else:
-        amount = f"{_round(size * 100 / before)}%"
+        amount = f"{round_half_up(size * 100 / before)}%"
     if size == 0 or amount == "0%":
         return f"Same as {against}", 0
     direction = 1 if difference > 0 else -1
