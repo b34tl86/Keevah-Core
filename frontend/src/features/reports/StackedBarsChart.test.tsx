@@ -19,6 +19,13 @@ it("draws the outcomes and gives the same numbers as a table", async () => {
   expect(screen.getByRole("button", { name: "Hide the table" })).toHaveAttribute("aria-expanded", "true");
   expect(table).not.toHaveClass("sr-only");
 });
+it("parts neighbouring segments with a line of the card's colour, so colour isn't all that tells them apart", () => {
+  renderPage(<StackedBarsChart bars={makeReportResult().bars!} />);
+  const sales = ["Answered by Keeva: 20", "Put through: 25", "Message taken: 5", "Abandoned: 4"].map((s) => screen.getByTitle(`Sales, ${s}`));
+  expect(sales[0]!.parentElement!.children).toHaveLength(4); // Blocked is 0: no segment
+  for (const segment of sales) expect(segment).toHaveClass("border-l", "border-card", "first:border-l-0");
+  expect(sales[0]).toBe(sales[0]!.parentElement!.firstElementChild);
+});
 it("colours each series from the validated series tokens", () => {
   expect([seriesColor(0), seriesColor(7), seriesColor(8)]).toEqual(["var(--series-1)", "var(--series-8)", "var(--series-1)"]);
 });

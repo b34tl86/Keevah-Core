@@ -11,7 +11,7 @@ import type { Column, Table as ReportTableData } from "./types";
  * One of the report's tables: the first column names each row, numbers right-align, and the total sits in the
  * foot. A head sorts (on the server) only when the server marks it sortable and the page passes onSort (R10).
  */
-export function ReportTable({ table, zone, sort = null, desc = true, onSort, onPageChange, busy = false }: {
+export function ReportTable({ table, zone, sort = null, desc = true, onSort, onPageChange, busy = false, canDownload = false }: {
   table: ReportTableData;
   /** The report's time zone, for date-and-time cells. */
   zone: string;
@@ -20,6 +20,8 @@ export function ReportTable({ table, zone, sort = null, desc = true, onSort, onP
   onSort?: (key: string) => void;
   onPageChange?: (page: number) => void;
   busy?: boolean;
+  /** The viewer can download the report: the print note then points to Excel or CSV for every row. */
+  canDownload?: boolean;
 }) {
   const id = useId();
   const [first, ...rest] = table.columns;
@@ -81,7 +83,8 @@ export function ReportTable({ table, zone, sort = null, desc = true, onSort, onP
       {table.rows.length > 0 && table.rows.length < table.total_rows && (
         // Print shows only the rows on screen (the PDF stops at 5,000 rows, R24, so it isn't offered here).
         <p className="hidden text-sm text-muted-foreground print:block">
-          {`This print shows rows ${count(firstRow)}–${count(firstRow + table.rows.length - 1)} of ${count(table.total_rows)}. Download Excel or CSV for every row.`}
+          {`This print shows rows ${count(firstRow)}–${count(firstRow + table.rows.length - 1)} of ${count(table.total_rows)}.`}
+          {canDownload && " Download Excel or CSV for every row."}
         </p>
       )}
     </section>

@@ -103,9 +103,10 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
               onSort={setSort}
               onPageChange={setPage}
               busy={busy}
+              canDownload={canDownload}
             />
           ) : (
-            <ReportTable key={table.key} table={table} zone={data.time_zone} />
+            <ReportTable key={table.key} table={table} zone={data.time_zone} canDownload={canDownload} />
           ),
         )}
       </div>
