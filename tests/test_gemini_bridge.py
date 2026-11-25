@@ -915,3 +915,21 @@ def test_people_without_departments_can_still_be_put_through():
 
 def test_no_staff_no_person_tool():
     assert all(d["name"] != "transfer_to_person" for d in build_tools({"billing": "1001"})[0]["function_declarations"])
+
+
+def test_keeva_can_name_the_department_at_any_hour():
+    for transfer_to in ({"billing": "1001", "sales": "2001"}, {}):  # open; closed, so no transfers
+        tools = build_tools(transfer_to, note_departments=["billing", "sales"])
+        decls = {d["name"]: d for d in tools[0]["function_declarations"]}
+        for name in ("collect_caller_info", "leave_voicemail_note"):
+            assert decls[name]["parameters"]["properties"]["department"]["enum"] == ["billing", "sales"]
+            assert "department" not in decls[name]["parameters"].get("required", [])
+        types.Tool.model_validate(tools[0])
+    for d in build_tools({"billing": "1001"})[0]["function_declarations"]:
+        if d["name"] in ("collect_caller_info", "leave_voicemail_note"):
+            assert "department" not in d["parameters"]["properties"]
+
+
+def test_keeva_is_told_to_name_the_department_only_when_there_are_departments():
+    assert "include it as `department`" in build_system_instruction("x", "Acme", {}, note_departments=["billing"])
+    assert "include it as `department`" not in build_system_instruction("x", "Acme", {"billing": "1001"})

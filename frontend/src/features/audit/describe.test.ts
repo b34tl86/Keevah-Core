@@ -408,3 +408,13 @@ describe("caller data request events (#37)", () => {
     expect(eventSummary(event("caller_data.opt_out_added", { caller_ref: ref }))).toBe("Caller 01234567");
   });
 });
+
+describe("report downloads", () => {
+  it("summarise the report, format and rows", () => {
+    expect(eventLabel("reports.exported")).toBe("Downloaded a report");
+    expect(eventSummary(event("reports.exported", { report: "department_summary", format: "xlsx", rows: 12, filters: {} })))
+      .toBe("Department summary as Excel, 12 rows");
+    expect(eventSummary(event("reports.exported", { report: "call_detail", format: "pdf", rows: 1, filters: {} })))
+      .toBe("Call detail as PDF, 1 row");
+  });
+});

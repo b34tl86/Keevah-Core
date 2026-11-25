@@ -378,3 +378,45 @@
   display: inline-block;
   animation: board-roll 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* Printing a report: only while one is open, so every rule hangs off .report-print, on the report's root; other
+   pages print as they always have. The report sets its own A4 landscape page, as its PDF's (PRINT_PAGE, in
+   features/reports/print.ts). It prints without the app's chrome, on the paper's white, keeping the charts' colours. */
+@media print {
+  body:has(.report-print) [data-slot="sidebar"],
+  body:has(.report-print) [data-sonner-toaster],
+  body:has(.report-print) [data-slot="sidebar-inset"] > header {
+    display: none !important;
+  }
+  body:has(.report-print),
+  body:has(.report-print) [data-slot="sidebar-inset"] {
+    background: none;
+  }
+  body:has(.report-print) [data-slot="sidebar-inset"] > main {
+    padding: 0;
+  }
+  .report-print,
+  .report-print * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .report-print [data-slot="table-container"] {
+    overflow: visible !important;
+  }
+  /* Every column prints: the table is set smaller than on screen (as the PDF's is) and its heads and cells wrap
+     between words so the widest report (Call detail) fits the page's width. No commas here: print.test.ts reads
+     each selector list. */
+  .report-print [data-slot="table"] {
+    font-size: 9px;
+  }
+  .report-print [data-slot="table"] th,
+  .report-print [data-slot="table"] td {
+    white-space: normal;
+    height: auto;
+    padding: 3px 4px;
+  }
+  .report-print [data-slot="table-head"] {
+    font-size: 8px;
+    letter-spacing: 0;
+  }
+}

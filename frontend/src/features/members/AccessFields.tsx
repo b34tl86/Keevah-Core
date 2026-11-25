@@ -74,7 +74,7 @@ export function AccessFields({
       <Switch
         id={`${id}-export`}
         label="Can export call logs"
-        hint="Download calls as a spreadsheet (CSV)."
+        hint="Download calls as a spreadsheet (CSV), and reports."
         checked={value.can_export}
         onChange={(on) => onChange({ ...value, can_export: on })}
       />

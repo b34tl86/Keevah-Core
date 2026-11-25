@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import JSON, Enum, ForeignKey, String
+from sqlalchemy import JSON, Enum, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database import Base, utcnow
@@ -79,7 +79,21 @@ class CallLog(Base):
     # encrypted like the transcript, since Keeva writes it and it may echo the caller.
     needs_attention: Mapped[bool] = mapped_column(default=False, server_default="0", index=True)
     attention_reason: Mapped[str | None] = mapped_column(EncryptedText)
+    # What the call was about: Keeva's note, else who it reached, else the summary's pick; null: no department.
+    department: Mapped[str | None] = mapped_column(String(64))
+    # The person the call was put through to, by name; null when it reached no one by name.
+    put_through_to: Mapped[str | None] = mapped_column(String(120))
+    # Seconds the caller waited for a transfer; null: they never waited, or the call is from before it was measured.
+    transfer_wait_seconds: Mapped[int | None]
+    # The call came outside opening hours; null: the organisation has no opening hours.
+    after_hours: Mapped[bool | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (
+        Index("ix_call_logs_tenant_started", "tenant_id", "started_at"),
+        Index("ix_call_logs_tenant_department", "tenant_id", "department"),
+        Index("ix_call_logs_tenant_disposition", "tenant_id", "disposition"),
+    )
 
     transcripts: Mapped[list[Transcript]] = relationship(
         order_by=Transcript.timestamp_ms, cascade="all, delete-orphan"

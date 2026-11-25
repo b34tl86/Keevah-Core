@@ -1,6 +1,7 @@
 import {
   ActivityIcon,
   CalendarCheckIcon,
+  ChartColumnIcon,
   LayoutDashboardIcon,
   ListIcon,
   ScrollTextIcon,
@@ -51,6 +52,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { to: "/", label: "Overview", icon: LayoutDashboardIcon, membersOnly: true, cap: "dashboard.view", end: true },
       { to: "/call-logs", label: "Call logs", icon: ListIcon, cap: "calls.view" },
       { to: "/appointments", label: "Appointments", icon: CalendarCheckIcon, cap: "calls.view" },
+      { to: "/reports", label: "Reports", icon: ChartColumnIcon, cap: "reports.view" },
     ],
   },
   {

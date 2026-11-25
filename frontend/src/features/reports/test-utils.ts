@@ -1,0 +1,118 @@
+import { http, HttpResponse } from "msw";
+import { vi } from "vitest";
+import { server } from "@/test/msw";
+import { DEFAULT_FILTERS } from "./useReportFilters";
+import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportRequest, type ReportCatalog,
+  type ReportOutcome, type ReportRequest, type ReportResult, type Table } from "./types";
+
+const DESCRIPTIONS = {
+  department_summary: "Calls and outcomes by department, with peak hours.",
+  messages_and_missed: "Messages taken and calls that hung up, and whether each was returned.",
+  put_through: "Calls put through, by person and by department, and the tries nobody answered.",
+  call_detail: "Every call, one row each.",
+};
+export const col = (key: string, label: string, kind: ColumnKind, sortable = false): Column => ({ key, label, kind, sortable });
+
+export function makeCatalog(overrides: Partial<ReportCatalog> = {}): ReportCatalog {
+  return {
+    reports: REPORT_KEYS.map((key) => ({ key, title: REPORT_TITLES[key], description: DESCRIPTIONS[key] })),
+    departments: [{ key: "sales", label: "Sales" }, { key: "support", label: "Support" }, { key: "none", label: "No department" }],
+    people: ["Ana Kaya", "Bo Lee"],
+    can_export: true,
+    ...overrides,
+  };
+}
+
+const dept = (department: string, total: number, completed: number, transferred: number, put_through_rate: number,
+  voicemail: number, not_returned: number, abandoned: number, average_seconds: number | null, average_wait: number | null,
+  repeat_callers: number) =>
+  ({ department, total, completed, transferred, put_through_rate, voicemail, not_returned, abandoned, blocked: 0,
+     average_seconds, average_wait, repeat_callers });
+
+export const DEPARTMENT_TABLE: Table = {
+  key: "departments", title: "By department",
+  columns: [col("department", "Department", "text"), col("total", "Calls", "int"), col("completed", "Answered by Keeva", "int"),
+    col("transferred", "Put through", "int"), col("put_through_rate", "Put-through rate", "percent"), col("voicemail", "Messages", "int"),
+    col("not_returned", "Not returned", "int"), col("abandoned", "Abandoned", "int"), col("blocked", "Blocked", "int"),
+    col("average_seconds", "Average length", "duration"), col("average_wait", "Average wait", "duration"), col("repeat_callers", "Repeat callers", "int")],
+  rows: [dept("Sales", 54, 20, 25, 0.463, 5, 2, 4, 192, 21, 4), dept("Support", 60, 30, 15, 0.25, 8, 3, 7, 65, 14, 5),
+    dept("No department", 6, 4, 0, 0, 1, 0, 1, null, null, 0)],
+  total: dept("Total", 120, 54, 40, 0.333, 14, 5, 12, 130, 18, 9),
+  total_rows: 3, page: 1, page_size: 3,
+};
+
+const SERIES: ReportOutcome[] = ["completed", "transferred", "voicemail", "abandoned", "blocked"];
+export function makeReportResult(overrides: Partial<ReportResult> = {}): ReportResult {
+  return {
+    key: "department_summary", title: "Department summary", subtitle: "Calls and outcomes by department",
+    organisation: "Acme Corp", generated_by: "Mo Manager", generated_at: "2026-11-24T10:05:00", time_zone: "Asia/Dubai",
+    period_label: "18–24 Nov 2026",
+    chips: ["Date: last 7 days", "Departments: all (2)", "Person: any", "Excludes test calls"],
+    cards: [
+      { key: "total", label: "Total calls", value: 120, display: "120", note: "↑ 20% on the 7 days before by this time", tone: "neutral" },
+      { key: "answered", label: "Answered by Keeva", value: 54, display: "54", note: "45% of calls", tone: "neutral" },
+      { key: "put_through", label: "Put through", value: 40, display: "40", note: "33% of calls · 75% warm", tone: "neutral" },
+      { key: "messages", label: "Messages taken", value: 14, display: "14", note: "5 not returned", tone: "neutral" },
+      { key: "abandoned", label: "Abandoned", value: 12, display: "12", note: "10% of calls · ↑ 4 calls on the 7 days before by this time", tone: "bad" },
+      { key: "wait", label: "Average wait during transfer", value: 18, display: "0:18", note: "Longest 1:05", tone: "neutral" },
+    ],
+    bars: { title: "Outcomes by department", series: SERIES.map((key) => ({ key, label: OUTCOME_LABELS[key] })),
+      rows: [{ label: "Sales", values: [20, 25, 5, 4, 0], total: 54 }, { label: "Support", values: [30, 15, 8, 7, 0], total: 60 },
+        { label: "No department", values: [4, 0, 1, 1, 0], total: 6 }] },
+    heatmap: { title: "Peak hours", rows: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], columns: ["09:00", "10:00", "11:00"],
+      values: [[4, 10, 2], [1, 0, 3], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] },
+    tables: [DEPARTMENT_TABLE],
+    truncated: false,
+    ...overrides,
+  };
+}
+
+type Failure = { status: number; detail?: string };
+const fail = (f: Failure) => HttpResponse.json({ detail: f.detail ?? "Something went wrong." }, { status: f.status });
+
+/** GET /api/reports. Returns each request's query. */
+export function mockCatalog(catalog: ReportCatalog | Failure = makeCatalog()) {
+  const asked: URLSearchParams[] = [];
+  server.use(http.get("/api/reports", ({ request }) => {
+    asked.push(new URL(request.url).searchParams);
+    return "status" in catalog ? fail(catalog) : HttpResponse.json(catalog);
+  }));
+  return asked;
+}
+
+/** POST /api/reports/:key. Returns each call's key, query and body. */
+export function mockReport(result: ReportResult | Failure = makeReportResult()) {
+  const calls: { key: string; query: URLSearchParams; body: ReportRequest }[] = [];
+  server.use(http.post("/api/reports/:key", async ({ request, params }) => {
+    calls.push({ key: String(params.key), query: new URL(request.url).searchParams, body: (await request.json()) as ReportRequest });
+    return "status" in result ? fail(result) : HttpResponse.json(result);
+  }));
+  return calls;
+}
+
+/** POST /api/reports/:key/export: "a,b\n", named when fileName is given. */
+export function mockExport({ fileName, status, detail }: { fileName?: string; status?: number; detail?: string } = {}) {
+  const calls: { key: string; query: URLSearchParams; body: ExportRequest }[] = [];
+  server.use(http.post("/api/reports/:key/export", async ({ request, params }) => {
+    calls.push({ key: String(params.key), query: new URL(request.url).searchParams, body: (await request.json()) as ExportRequest });
+    if (status) return fail({ status, detail });
+    const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
+    if (fileName) headers["Content-Disposition"] = `attachment; filename="${fileName}"`;
+    return new HttpResponse("a,b\n", { headers });
+  }));
+  return calls;
+}
+
+/** jsdom can't save files: records each saved name instead. */
+export function stubSaving(): string[] {
+  const saved: string[] = [];
+  URL.createObjectURL = vi.fn(() => "blob:report");
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+  return saved;
+}
+
+/** The app shell's own request (as KnowledgePage.test.tsx:744 does). */
+export const mockShell = () => server.use(http.get("/api/live-calls", () => HttpResponse.json([])));
+
+export const filtersWith = (partial: Partial<typeof DEFAULT_FILTERS>) => ({ ...DEFAULT_FILTERS, ...partial });

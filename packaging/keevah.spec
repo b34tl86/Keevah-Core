@@ -6,8 +6,9 @@
 # The app is then in dist/keevah/. packaging/smoke_test.py checks it.
 #
 # In the package the Keevah folder (PROJECT_DIR in backend/config.py) is the bundle, keevah/_internal. The app
-# only reads from it: frontend/dist (backend/spa.py) and pyproject.toml (system_status.app_version). Everything it
-# writes goes to the data folder, through the paths the launcher puts in keevah.env.
+# only reads from it: frontend/dist (backend/spa.py), pyproject.toml (system_status.app_version) and
+# backend/assets/fonts (report PDFs). Everything it writes goes to the data folder, through the paths the launcher
+# puts in keevah.env.
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
@@ -29,9 +30,13 @@ datas += copy_metadata("email-validator") + copy_metadata("google-genai")
 # loaded by name, which PyInstaller can't follow: uvicorn's loop, protocol and lifespan classes, and the
 # passlib handler behind CryptContext(schemes=["bcrypt"]). The backup locations load smbclient and boto3 only when
 # a share or a bucket is used; botocore reads its service models from data files.
+# reportlab's pdfbase._fontdata loads its encodings and widths by name.
 hiddenimports = (collect_submodules("uvicorn") + collect_submodules("passlib.handlers")
-                 + ["smbclient", "smbprotocol", "boto3", "botocore"])
+                 + ["smbclient", "smbprotocol", "boto3", "botocore"] + collect_submodules("reportlab.pdfbase"))
 datas += collect_data_files("botocore") + collect_data_files("boto3")
+# Report downloads: the fonts embedded in PDFs, and reportlab's and arabic_reshaper's data files.
+datas += ([(str(ROOT / "backend" / "assets" / "fonts"), "backend/assets/fonts")]
+          + collect_data_files("reportlab") + collect_data_files("arabic_reshaper"))
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],

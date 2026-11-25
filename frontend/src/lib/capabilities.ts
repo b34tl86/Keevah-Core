@@ -25,6 +25,8 @@ export type Capability =
   | "members.change_role"
   | "roles.manage"
   | "usage.view"
+  | "reports.view"
+  | "reports.export"
   | "setup.run"
   | "audit.view"
   | "dial_out.manage"

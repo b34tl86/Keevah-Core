@@ -1,0 +1,104 @@
+import { useId } from "react";
+import { cn } from "cn";
+import { Pagination } from "@/components/common/Pagination";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SectionHead } from "@/features/dashboard/SectionHead";
+import { SortableHead } from "@/features/users/table-parts";
+import { formatCell, isNumeric } from "./cells";
+import type { Column, Table as ReportTableData } from "./types";
+
+/** Text longer than this may break anywhere in print. */
+const PRINT_BREAK_FROM = 30;
+
+/**
+ * One of the report's tables: the first column names each row, numbers right-align, and the total sits in the
+ * foot. A head sorts (on the server) only when the server marks it sortable and the page passes onSort (R10).
+ */
+export function ReportTable({ table, zone, sort = null, desc = true, onSort, onPageChange, busy = false, canDownload = false }: {
+  table: ReportTableData;
+  /** The report's time zone, for date-and-time cells. */
+  zone: string;
+  sort?: string | null;
+  desc?: boolean;
+  onSort?: (key: string) => void;
+  onPageChange?: (page: number) => void;
+  busy?: boolean;
+  /** The viewer can download the report: the print note then points to Excel or CSV for every row. */
+  canDownload?: boolean;
+}) {
+  const id = useId();
+  const [first, ...rest] = table.columns;
+  if (!first) return null;
+  const firstRow = (table.page - 1) * table.page_size + 1;
+  const count = (n: number) => n.toLocaleString("en-GB");
+  const align = (column: Column) => (isNumeric(column.kind) ? "text-right" : undefined);
+  const cell = (column: Column, row: Record<string, unknown>) => formatCell(column, row[column.key], zone);
+  // In print, long text (a summary, a pasted link) may break anywhere rather than push columns off the page. Short
+  // text, numbers and dates keep their words whole: the browser would otherwise squeeze them to fit.
+  const wrap = (column: Column, text: string) =>
+    column.kind === "text" && text.length > PRINT_BREAK_FROM && "print:[overflow-wrap:anywhere]";
+  const rowCells = (row: Record<string, unknown>) => {
+    const head = cell(first, row);
+    return (
+      <>
+        <th scope="row" className={cn("px-3 py-3 text-left font-medium whitespace-nowrap", wrap(first, head))}>{head}</th>
+        {rest.map((column) => {
+          const text = cell(column, row);
+          return <TableCell key={column.key} className={cn("tabular-nums", align(column), wrap(column, text))}>{text}</TableCell>;
+        })}
+      </>
+    );
+  };
+
+  return (
+    <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3">
+      <SectionHead id={`${id}-title`} title={table.title} />
+      {/* In print the table grows to the page (its heads and cells wrap, index.css) rather than scroll off it. */}
+      <div className="overflow-x-auto rounded-md border bg-card [contain:inline-size] print:overflow-visible print:[contain:none]">
+        <Table aria-label={table.title}>
+          <TableHeader>
+            <TableRow>
+              {table.columns.map((column) =>
+                column.sortable && onSort ? (
+                  <SortableHead
+                    key={column.key}
+                    sort={sort === column.key ? (desc ? "descending" : "ascending") : "none"}
+                    onSort={() => onSort(column.key)}
+                    className={align(column)}
+                  >
+                    {column.label}
+                  </SortableHead>
+                ) : (
+                  <TableHead key={column.key} scope="col" className={align(column)}>{column.label}</TableHead>
+                ),
+              )}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {table.rows.map((row, i) => (
+              // Rows have no key of their own; the server's order is the order.
+              <TableRow key={i}>{rowCells(row)}</TableRow>
+            ))}
+          </TableBody>
+          {table.total && (
+            <TableFooter>
+              <TableRow className="hover:bg-transparent">{rowCells(table.total)}</TableRow>
+            </TableFooter>
+          )}
+        </Table>
+      </div>
+      {onPageChange && table.total_rows > table.page_size && (
+        <div className="print:hidden">
+          <Pagination page={table.page} pageSize={table.page_size} total={table.total_rows} onPageChange={onPageChange} busy={busy} />
+        </div>
+      )}
+      {table.rows.length > 0 && table.rows.length < table.total_rows && (
+        // Print shows only the rows on screen (the PDF stops at 5,000 rows, R24, so it isn't offered here).
+        <p className="hidden text-sm text-muted-foreground print:block">
+          {`This print shows rows ${count(firstRow)}–${count(firstRow + table.rows.length - 1)} of ${count(table.total_rows)}.`}
+          {canDownload && " Download Excel or CSV for every row."}
+        </p>
+      )}
+    </section>
+  );
+}

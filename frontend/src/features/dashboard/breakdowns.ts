@@ -52,6 +52,9 @@ export function averageByWeekday(
   });
 }
 
+/** The heat shades, none to busiest, as whole class names so Tailwind finds them. Index them with heatStep. */
+export const HEAT_SHADES = ["bg-heat-0", "bg-heat-1", "bg-heat-2", "bg-heat-3", "bg-heat-4", "bg-heat-5"] as const;
+
 /** The shade (0 to 5) for an hour's calls: 0 is none; 1 to 5 split the busiest hour in fifths. */
 export function heatStep(calls: number, busiest: number): number {
   if (calls <= 0 || busiest <= 0) return 0;

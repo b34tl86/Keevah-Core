@@ -101,7 +101,7 @@ export function DateRangePicker({ value, onChange }: { value: PeriodParams; onCh
   );
 }
 
-function Calendar({
+export function Calendar({
   initial,
   onDone,
 }: {
