@@ -48,7 +48,7 @@ export function StackedBarsChart({ bars }: { bars: StackedBars }) {
                   return (
                     <div
                       key={series.key}
-                      title={`${row.label}, ${series.label}: ${n}`}
+                      title={`${row.label}, ${series.label}: ${count(n)}`}
                       // A line of the card's colour between neighbours: the series' hues alone are too close to tell apart.
                       className="h-full border-l border-card first:border-l-0"
                       style={{ width: `${(n / most) * 100}%`, background: seriesColor(i) }}

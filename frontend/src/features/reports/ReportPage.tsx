@@ -15,7 +15,7 @@ import { catalogQuery, reportQuery } from "./api";
 import { DownloadMenu } from "./DownloadMenu";
 import { FilterChips } from "./FilterChips";
 import { HeatmapGrid } from "./HeatmapGrid";
-import { usePrintLightTheme } from "./print";
+import { PRINT_PAGE, usePrintLightTheme } from "./print";
 import { ReportCards } from "./ReportCards";
 import { ReportHeader } from "./ReportHeader";
 import { ReportTable } from "./ReportTable";
@@ -55,6 +55,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   usePrintLightTheme();
   // The member's export switch is in the catalogue: without it an export would 403, which the app reads as lost access.
   const canDownload = can(user, "reports.export") && options?.can_export === true;
+  const hasRows = result?.tables.some((table) => table.total_rows > 0) ?? false;
 
   let body;
   if (report.isPending) {
@@ -69,13 +70,13 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
     );
   } else if (report.isError) {
     body = <ErrorState error={report.error} title="Couldn't load this report" onRetry={() => void report.refetch()} />;
-  } else if (report.data.tables.every((table) => table.total_rows === 0)) {
+  } else if (!hasRows) {
     body = (
       <EmptyState
         icon={SearchXIcon}
         title="No calls match these filters"
         description="Try other dates, or clear the filters to start again."
-        action={<Button variant="outline" onClick={clearAll}>Clear filters</Button>}
+        action={<Button variant="outline" className="print:hidden" onClick={clearAll}>Clear filters</Button>}
       />
     );
   } else {
@@ -114,7 +115,9 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   }
 
   return (
-    <div className="space-y-6">
+    // .report-print: the print rules in index.css apply only inside a report.
+    <div className="report-print space-y-6">
+      <style>{PRINT_PAGE}</style>
       {report.isPending ? (
         <div aria-hidden="true" className="space-y-2">
           <Skeleton className="h-4 w-16" />
@@ -126,9 +129,9 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
           reportKey={reportKey}
           result={result}
           actions={
-            (result || canDownload) && (
+            (hasRows || canDownload) && (
               <div className="flex flex-wrap items-center gap-2 print:hidden">
-                {result && (
+                {hasRows && (
                   <Button variant="outline" onClick={() => window.print()}>
                     <PrinterIcon data-icon="inline-start" aria-hidden="true" />
                     Print

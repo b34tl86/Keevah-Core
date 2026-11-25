@@ -3,6 +3,7 @@ import { mockTenants } from "@/features/call-logs/test-utils";
 import { makeMe, renderRoutes } from "@/test/render";
 import { withCaps } from "@/test/caps";
 import type { Me } from "@/types/api";
+import { PRINT_PAGE } from "./print";
 import { ReportPage } from "./ReportPage";
 import { DEFAULT_FILTERS } from "./useReportFilters";
 import { DEPARTMENT_TABLE, col, makeCatalog, makeReportResult, mockCatalog, mockExport, mockReport, stubSaving } from "./test-utils";
@@ -112,6 +113,8 @@ it("says when no calls match, with a way to clear the filters", async () => {
   mockReport(makeReportResult({ heatmap: null, tables: [{ ...DEPARTMENT_TABLE, rows: [], total: null, total_rows: 0 }] }));
   const { router, user } = open("/reports/department_summary?hours=after");
   expect(await screen.findByText("No calls match these filters")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Print" })).not.toBeInTheDocument(); // nothing to print
+  expect(screen.getByRole("button", { name: "Clear filters" })).toHaveClass("print:hidden");
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   await waitFor(() => expect(router.state.location.search).toBe(""));
 });
@@ -189,6 +192,10 @@ it("prints from a Print button, with the server's chips as one line, as the PDF 
   expect(print).toHaveBeenCalledOnce();
   expect(screen.getByText("Date: last 7 days · Departments: all (2) · Person: any · Excludes test calls")).toHaveClass("hidden", "print:block");
   expect(screen.getByRole("list", { name: "Filters" }).parentElement).toHaveClass("print:hidden");
+  expect(screen.getByRole("link", { name: "Reports" })).toHaveClass("print:hidden");
+  // The report's print rules apply only inside it, and its A4 landscape page only while it is open.
+  expect(screen.getByRole("heading", { level: 1 }).closest(".report-print")).not.toBeNull();
+  expect([...document.querySelectorAll("style")].map((s) => s.textContent)).toContain(PRINT_PAGE);
 });
 it("a paged table says in print where to get every row", async () => {
   mockReport(callDetail({ total_rows: 120 }));

@@ -67,7 +67,7 @@ function ShellContent() {
 
   return (
     <SidebarInset>
-      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4 print:hidden">
+      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4">
         <SidebarTrigger aria-label="Toggle navigation" />
         <OrganisationSwitcher />
         <div className="ml-auto flex items-center gap-1">
@@ -76,7 +76,7 @@ function ShellContent() {
           <UserMenu />
         </div>
       </header>
-      <main id="main" ref={mainRef} tabIndex={-1} className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8 print:p-0">
+      <main id="main" ref={mainRef} tabIndex={-1} className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <div className="mx-auto w-full max-w-7xl">
           <Outlet />
         </div>

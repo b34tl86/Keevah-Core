@@ -26,6 +26,12 @@ it("parts neighbouring segments with a line of the card's colour, so colour isn'
   for (const segment of sales) expect(segment).toHaveClass("border-l", "border-card", "first:border-l-0");
   expect(sales[0]).toBe(sales[0]!.parentElement!.firstElementChild);
 });
+it("names each segment's count grouped as its total and the table are", () => {
+  const bars = makeReportResult().bars!;
+  renderPage(<StackedBarsChart bars={{ ...bars, rows: [{ label: "Sales", values: [1200, 25, 5, 4, 0], total: 1234 }] }} />);
+  expect(screen.getByTitle("Sales, Answered by Keeva: 1,200")).toBeInTheDocument();
+  expect(screen.getAllByText("1,234")).toHaveLength(2); // beside the bar and in the table
+});
 it("colours each series from the validated series tokens", () => {
   expect([seriesColor(0), seriesColor(7), seriesColor(8)]).toEqual(["var(--series-1)", "var(--series-8)", "var(--series-1)"]);
 });
