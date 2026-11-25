@@ -71,6 +71,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # and takes a message instead. Pressing 0 itself still rings the fallback extension.
         is_open = office_status(hours, time_zone).open
         departments = (config.get("department_extensions") or {}) if is_open else {}
+        # At any hour the AI names the department the call is about, for reports, even when it can't transfer.
+        note_departments = sorted(config.get("department_extensions") or {})
         staff = (config.get("staff_directory") or []) if is_open else []
         # Someone on the staff list calling from their extension: greeted by name at any hour, and offered dialling out
         # when the organisation allows it (the PIN, checked by the backend, decides whether anything is dialled).
@@ -98,9 +100,11 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      knowledge=knowledge, sales_department=sales_department,
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,
-                                     returning_caller=config.get("returning_caller"), booking=booking),
+                                     returning_caller=config.get("returning_caller"), booking=booking,
+                                     note_departments=note_departments),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
-                        contacts=contacts, frustration=frustration, booking=booking),
+                        contacts=contacts, frustration=frustration, booking=booking,
+                        note_departments=note_departments),
             voice=config.get("ai_voice") or "Aoede",
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),
@@ -126,7 +130,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         key = (api_key(config), *models)
         if key not in generators:
             generators[key] = gemini_generator(*key)
-        return await summarize_call(generators[key], transcripts, info)
+        return await summarize_call(generators[key], transcripts, info,
+                                    departments=sorted(config.get("department_extensions") or {}))
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,

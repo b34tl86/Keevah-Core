@@ -2,7 +2,7 @@ import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, type Query } from "@/lib/api";
 
 export type AuditOutcome = "success" | "failure" | "denied";
-export type AuditCategory = "auth" | "user" | "call_logs" | "settings" | "tenant";
+export type AuditCategory = "auth" | "user" | "call_logs" | "settings" | "tenant" | "reports";
 
 export interface AuditEvent {
   id: number;

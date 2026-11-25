@@ -1,6 +1,6 @@
 # Keevah
 
-Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
+Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard, with a call log and ready-made reports; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
 
 ---
 
@@ -412,6 +412,8 @@ organisation.
 | Dashboard, live calls, call logs and summaries; mark messages returned | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Read transcripts | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
 | Export call logs to CSV | ✓ | ✓ | switch (on) | | switch (off) |
+| Reports: view the ready-made reports | ✓ | ✓ | ✓ | | |
+| Download reports (PDF, Excel, CSV) | ✓ | ✓ | switch (on) | | |
 | Take a live call to their own extension; send one to the fallback | ✓ | ✓ | ✓ | ✓ | |
 | Block and unblock callers; the allow list | ✓ | ✓ | ✓ | ✓ | |
 | Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | | |
@@ -457,6 +459,30 @@ The super admin's first screen is the **group dashboard**: every organisation fo
 - server status.
 
 The page description ends with how long ago the numbers were updated.
+
+### Reports
+
+**Reports** (in the sidebar, for Owners, Admins and Managers) has four ready-made reports for one organisation and a range of dates:
+
+- **Department summary:** headline numbers, how calls ended by department, peak hours and a department table with totals.
+- **Messages and missed calls:** every message taken and every call that hung up, and whether each message was returned.
+- **Put through:** who calls were put through to, by person and by department, warm or cold, and the attempts nobody answered.
+- **Call detail:** one row for each call, with the caller, department, outcome, duration and who it was put through to.
+
+Filters show as chips (dates, departments, outcome and so on). Select a chip to change it, or remove it. The chips read the same on screen, in print and in the PDF, so a printed report says what it covers.
+
+- **Downloads:** PDF, Excel or CSV, for people with **Download reports**, in the order the table is sorted on screen. A download stops at 50,000 rows of its long table and a PDF at 5,000, and says so; use Excel or CSV for the rest. Every download is recorded in the audit log.
+- **Call detail in a PDF** prints on landscape pages with every column. For long lists, Excel or CSV is better. Printing from the browser shows the rows on the page; people who can download are pointed to Excel or CSV for the rest.
+- **Durations** are shown as m:ss.
+- **Custom dates** run from 2000 to 2099.
+- **Time zones:** a report uses the organisation's time zone. An operator looking at one organisation sees it in that zone too, while the call log shows operators UTC, so totals for the same dates can differ near midnight.
+- **Blocked calls** count in report totals, as in the call log. The dashboard leaves them out, so its total can be lower for the same dates.
+- **Department limits:** a member limited to some departments sees calls offered to or about those departments, and a call that was about another department shows as **Other departments**.
+- **Hiding caller numbers** shows any caller or callback number, however it was written, as its last three digits, in the filter chips too. Numbers written inside a call summary aren't hidden.
+- **Calls from before this version** get a department only when the last of their transfer attempts that reached someone names one of today's departments. Calls from before v1.0 don't record their attempts, so they and the rest show **No department**. None of them has a wait time.
+- **Put through filters:** choosing a person or a department counts what was theirs: calls put through to that person or about that department, and attempts to that person or department that nobody answered or that were declined, whoever took the call in the end.
+- **Fonts:** PDFs embed Noto Sans, Noto Sans Arabic and Noto Sans Math (SIL Open Font License; the files and where they came from are in `backend/assets/fonts/`). Their licence and those of the new Python libraries (openpyxl, reportlab, arabic-reshaper) are in `THIRD-PARTY-NOTICES.txt` in the packages.
+- **Upgrading:** existing Owners, Admins and Managers get **View reports** and **Download reports** when Keevah updates. Custom roles don't: an admin ticks them under **Settings → Roles & permissions**. Updating installs the new Python libraries by itself.
 
 Each organisation has the same dashboard for itself at `/organisations/<id>`, which is also its staff's home. It adds:
 - the organisation's band (local time, open or closed, today's 24-hour strip);

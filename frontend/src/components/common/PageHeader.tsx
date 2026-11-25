@@ -1,6 +1,7 @@
 import { ChevronLeftIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router";
+import { cn } from "cn";
 import { InfoTip } from "@/components/common/InfoTip";
 import { APP_NAME } from "@/lib/app";
 
@@ -25,7 +26,8 @@ export function PageHeader({
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
-  back?: { to: string; label: string };
+  /** `className` adds to the link's own (a report hides it in print). */
+  back?: { to: string; label: string; className?: string };
   aside?: ReactNode;
   info?: ReactNode;
 }) {
@@ -48,7 +50,10 @@ export function PageHeader({
           <Link
             to={back.to}
             // 44px to tap, though the line is 20px: the target reaches 24px above it and stops at its foot, never into the title.
-            className="relative -ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground before:absolute before:inset-x-0 before:-top-6 before:bottom-0 hover:text-foreground"
+            className={cn(
+              "relative -ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground before:absolute before:inset-x-0 before:-top-6 before:bottom-0 hover:text-foreground",
+              back.className,
+            )}
           >
             <ChevronLeftIcon className="size-4" aria-hidden="true" />
             {back.label}

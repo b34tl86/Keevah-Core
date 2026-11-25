@@ -205,6 +205,17 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "contacts", "suggested_name", "VARCHAR(80)")
         _ensure_column(conn, "contacts", "dismissed_name", "VARCHAR(80)")
         _ensure_column(conn, "contacts", "other_numbers", "JSON")
+        # Reports: the facts every report reads off a call, and the indexes its queries use.
+        for column, ddl in (("department", "VARCHAR(64)"), ("put_through_to", "VARCHAR(120)"),
+                            ("transfer_wait_seconds", "INTEGER"), ("after_hours", "BOOLEAN")):
+            _ensure_column(conn, "call_logs", column, ddl)
+        # A table that isn't there yet comes from create_all, indexes included.
+        has_calls = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_logs'")).first()
+        for name, cols in (("ix_call_logs_tenant_started", "tenant_id, started_at"),
+                           ("ix_call_logs_tenant_department", "tenant_id, department"),
+                           ("ix_call_logs_tenant_disposition", "tenant_id, disposition")) if has_calls else ():
+            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON call_logs ({cols})"))
+        conn.commit()
 
 
 def _ensure_column(conn, table: str, column: str, ddl: str) -> None:

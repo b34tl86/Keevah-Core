@@ -1,0 +1,191 @@
+"""Reports: the filters a report is asked for with, and the one document every report comes back as.
+
+The screen, the print view and every download render the same ReportResult, so they can't disagree.
+"""
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from backend.models import Disposition
+from backend.services.dashboard_stats import MAX_DAYS
+
+MAX_SECONDS = 86400  # a day; the screen caps the call length filter at the same
+FIRST_DAY, LAST_DAY = date(2000, 1, 1), date(2099, 12, 31)  # custom dates; the screen's URL parser keeps the same
+MAX_PAGE = 1_000_000  # far past any report, and well inside SQLite's OFFSET
+
+DepartmentFilter = Annotated[str, StringConstraints(min_length=1, max_length=64)]  # call_logs.department's length
+PersonFilter = Annotated[str, StringConstraints(min_length=1, max_length=120)]  # call_logs.put_through_to's length
+Seconds = Annotated[int, Field(ge=0, le=MAX_SECONDS)]
+
+
+class ReportFilters(BaseModel):
+    """What a report is about. The defaults match the screen's DEFAULT_FILTERS. Not strict: JSON sends dates as
+    strings. Dates count only for a custom range."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    range: Literal["today", "yesterday", "last_7_days", "last_30_days", "this_month", "last_month", "custom"] = \
+        "last_7_days"
+    date_from: date | None = None
+    date_to: date | None = None
+    hours: Literal["all", "business", "after"] = "all"
+    departments: Annotated[list[DepartmentFilter], Field(max_length=50)] = []
+    people: Annotated[list[PersonFilter], Field(max_length=50)] = []
+    outcomes: list[Disposition] = []
+    caller_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None = None
+    caller_match: Literal["exact", "starts_with"] = "exact"
+    callers: Literal["all", "staff", "outside"] = "all"
+    include_test: bool = False
+    returned: Literal["all", "returned", "not_returned"] = "all"
+    min_seconds: Seconds | None = None
+    max_seconds: Seconds | None = None
+    needs_attention: bool = False
+    flagged: bool = False
+    spam: bool = False
+    mask_numbers: bool = False
+    tenant_id: Annotated[int, Field(ge=1)] | None = None
+
+    @field_validator("caller_number")
+    @classmethod
+    def _blank_number_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+    @model_validator(mode="after")
+    def _can_be_shown(self) -> "ReportFilters":
+        if self.range == "custom":
+            if self.date_to is None:
+                raise ValueError("Choose the last day too.")
+            if self.date_from is None:
+                raise ValueError("Choose the first day too.")
+            if self.date_to < self.date_from:
+                raise ValueError("The last day can't be before the first.")
+            if self.date_from < FIRST_DAY or self.date_to > LAST_DAY:
+                raise ValueError(f"Choose dates from {FIRST_DAY.year} to {LAST_DAY.year}.")
+            if (self.date_to - self.date_from).days + 1 > MAX_DAYS:
+                raise ValueError(f"Choose at most {MAX_DAYS} days.")
+        if self.min_seconds is not None and self.max_seconds is not None and self.max_seconds < self.min_seconds:
+            raise ValueError("The longest can't be shorter than the shortest.")
+        return self
+
+
+@dataclass(frozen=True)
+class Period:
+    """The dates a report covers and the same length just before, for comparisons. Never sent over the API.
+    Datetimes are naive UTC, as stored; [start, end) and [prev_start, prev_end)."""
+
+    range: str
+    first_day: date
+    last_day: date
+    start: datetime
+    end: datetime
+    prev_start: datetime
+    prev_end: datetime
+    label: str  # "24 Nov 2026", "18–24 Nov 2026", "26 Oct – 24 Nov 2026", "28 Dec 2026 – 3 Jan 2027"
+    to_today: bool  # the period runs through today, so the comparison stops at this time of day
+
+
+class Card(BaseModel):
+    key: str
+    label: str
+    value: int | None
+    display: str
+    note: str | None = None
+    tone: Literal["neutral", "good", "bad"] = "neutral"
+
+
+class Series(BaseModel):
+    key: str
+    label: str
+
+
+class BarRow(BaseModel):
+    label: str
+    values: list[int]  # counts in the order of StackedBars.series: segment i is values[i]
+    total: int
+
+
+class StackedBars(BaseModel):
+    title: str
+    series: list[Series]
+    rows: list[BarRow]
+
+
+class Heatmap(BaseModel):
+    title: str
+    rows: list[str]
+    columns: list[str]
+    values: list[list[int]]
+
+
+class Column(BaseModel):
+    key: str
+    label: str
+    kind: Literal["text", "int", "percent", "duration", "datetime", "bool"]
+    sortable: bool = False
+
+
+class Table(BaseModel):
+    key: str
+    title: str
+    columns: list[Column]
+    rows: list[dict[str, Any]]
+    total: dict[str, Any] | None = None
+    total_rows: int
+    page: int
+    page_size: int
+
+
+class ReportResult(BaseModel):
+    key: str
+    title: str
+    subtitle: str
+    organisation: str
+    generated_by: str
+    generated_at: datetime
+    time_zone: str
+    period_label: str
+    chips: list[str]
+    cards: list[Card] = []
+    bars: StackedBars | None = None
+    heatmap: Heatmap | None = None
+    tables: list[Table] = []
+    truncated: bool = False
+
+
+class ReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filters: ReportFilters = ReportFilters()
+    page: Annotated[int, Field(ge=1, le=MAX_PAGE)] = 1
+    page_size: Annotated[int, Field(ge=1, le=200)] = 50
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None
+    desc: bool = True
+
+
+class ExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filters: ReportFilters
+    format: Literal["pdf", "xlsx", "csv"]
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None  # the order on screen, as ReportRequest
+    desc: bool = True
+
+
+class ReportInfo(BaseModel):
+    key: str
+    title: str
+    description: str
+
+
+class DepartmentOption(BaseModel):
+    key: str
+    label: str
+
+
+class ReportCatalog(BaseModel):
+    reports: list[ReportInfo]
+    departments: list[DepartmentOption]
+    people: list[str]
+    can_export: bool

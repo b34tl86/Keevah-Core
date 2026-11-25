@@ -2,6 +2,7 @@
 // name, so events added later (for example organisation changes) still display sensibly.
 import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
+import { isReportKey, REPORT_TITLES } from "@/features/reports/types";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 
@@ -38,6 +39,7 @@ const LABELS: Record<string, string> = {
   "user.invite_accepted": "Set their password from an invite",
   "user.invite_failed": "Couldn't email an invite",
   "call_logs.exported": "Exported call logs",
+  "reports.exported": "Downloaded a report",
   "call_logs.purged": "Deleted old calls (data retention)",
   "call_logs.email_failed": "Couldn't email a call summary",
   "call_logs.email_resent": "Sent a call summary again",
@@ -151,6 +153,7 @@ const LABELS: Record<string, string> = {
 };
 
 const CALENDAR_PROVIDERS: Record<string, string> = { google: "Google", microsoft: "Microsoft 365" };
+const FORMAT_NAMES: Record<string, string> = { pdf: "PDF", xlsx: "Excel", csv: "CSV" };
 
 // Field names as the settings pages label them; anything else is humanised.
 const FIELD_LABELS: Record<string, string> = {
@@ -265,6 +268,12 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action === "call_logs.exported" && typeof d.rows === "number") {
     const filters = Object.keys((d.filters as Record<string, unknown>) ?? {});
     return `${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}${filters.length ? `, filtered by ${filters.map(humanize).join(", ").toLowerCase()}` : ""}`;
+  }
+  if (event.action === "reports.exported" && typeof d.report === "string" && typeof d.format === "string" && typeof d.rows === "number") {
+    // A report added later falls back to its key.
+    const title = isReportKey(d.report) ? REPORT_TITLES[d.report] : humanize(d.report);
+    const format = FORMAT_NAMES[d.format] ?? d.format.toUpperCase();
+    return `${title} as ${format}, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}`;
   }
   if (event.action === "auth.sessions_revoked" && typeof d.ended === "number") return `${d.ended} signed out`;
   if (event.action === "call_logs.email_failed" && typeof d.reason === "string") {

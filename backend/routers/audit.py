@@ -16,7 +16,7 @@ from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/audit-events", tags=["audit"])
 
-Category = Literal["auth", "user", "call_logs", "settings", "tenant"]
+Category = Literal["auth", "user", "call_logs", "settings", "tenant", "reports"]
 
 
 def _blank(value: str | None) -> str | None:

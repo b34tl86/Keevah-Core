@@ -231,3 +231,14 @@ async def test_call_ended_goes_only_to_subscribers_that_saw_the_call():
     assert drained(billing) == []
     assert [e["type"] for e in drained(support)] == ["call_update", "call_ended"]
     assert [e["type"] for e in drained(everyone)] == ["call_update", "call_ended"]
+
+
+def test_a_message_about_their_department_is_theirs_even_if_never_offered(app, db, tenant, staff_limited_client,
+                                                                           calls):
+    noted = make_call_log(db, tenant, started_at=_today(), disposition=Disposition.voicemail,
+                          voicemail_message="Please call me back.", department="support")
+    assert ids(staff_limited_client.get("/api/call-logs")) == {calls.support, calls.tried_both, noted.id}
+    assert staff_limited_client.get(f"/api/call-logs/{noted.id}").status_code == 200
+    assert staff_limited_client.get("/api/metrics").json()["calls_today"] == 3
+    billing_client = client_for(app, db, tenant, "b2@test.com", departments=["billing"])
+    assert noted.id not in ids(billing_client.get("/api/call-logs"))

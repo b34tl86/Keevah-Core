@@ -4,12 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useNow } from "@/hooks/use-now";
 import { SectionHead } from "./SectionHead";
-import { WEEKDAYS, averageByWeekday, busiestIn, busiestSentence, heatStep } from "./breakdowns";
+import { HEAT_SHADES, WEEKDAYS, averageByWeekday, busiestIn, busiestSentence, heatStep } from "./breakdowns";
 import { oneDecimal } from "./figures";
 import { latestHour } from "./period";
 
-// Whole class names, so Tailwind finds them.
-const HEAT = ["bg-heat-0", "bg-heat-1", "bg-heat-2", "bg-heat-3", "bg-heat-4", "bg-heat-5"];
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hh = (h: number) => String(h).padStart(2, "0");
 
@@ -90,7 +88,7 @@ export function BusiestTimes({ grid, firstDay, lastDay, includesToday = false, z
                         <div
                           key={h}
                           title={`${WEEKDAYS[day]} ${hh(h)}:00: ${oneDecimal(calls)} calls on average`}
-                          className={cn("h-3.5 rounded-[2px] md:h-[18px]", HEAT[heatStep(calls, busiest)])}
+                          className={cn("h-3.5 rounded-[2px] md:h-[18px]", HEAT_SHADES[heatStep(calls, busiest)])}
                         />
                       ),
                     )
@@ -101,7 +99,7 @@ export function BusiestTimes({ grid, firstDay, lastDay, includesToday = false, z
             {/* The key to the shades; the table carries the numbers for anyone not seeing them. */}
             <p aria-hidden="true" className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
               <span className="mr-0.5">None</span>
-              {HEAT.map((shade) => (
+              {HEAT_SHADES.map((shade) => (
                 <span key={shade} className={cn("h-3 w-[18px] rounded-[2px]", shade)} />
               ))}
               <span className="ml-0.5">up to {oneDecimal(busiest)} calls an hour, on average</span>

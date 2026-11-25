@@ -91,6 +91,10 @@ class CallLogIngest(BaseModel):
     # A frustrated or stuck caller (issue #42), and why in a few words; left out by a telephony service older than it.
     needs_attention: bool = False
     attention_reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    # Reports (#49): left out by a telephony service older than them.
+    department_noted: Annotated[str, StringConstraints(max_length=64)] | None = None
+    summary_department: Annotated[str, StringConstraints(max_length=64)] | None = None
+    transfer_wait_seconds: Annotated[int, Field(ge=0, le=86400)] | None = None
 
     @field_validator("call_uuid")
     @classmethod

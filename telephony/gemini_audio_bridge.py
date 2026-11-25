@@ -8,7 +8,7 @@ import re
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -176,8 +176,12 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
                              notice_text: str | None = None, staff: list[dict] | None = None,
                              caller_staff: list[dict] | None = None, dial_out: bool = False,
                              frustration: bool = False, returning_caller: dict | None = None,
-                             booking: dict | None = None) -> str:
+                             booking: dict | None = None, note_departments: Sequence[str] = ()) -> str:
     """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff.
+
+    note_departments: the organisation's departments, at any hour (unlike `departments`, which are only those the call
+    can be transferred to), so the AI names the one the call is about when it records the caller or a message. Empty:
+    the instruction is exactly what it was before.
 
     frustration: the organisation has Notice frustrated callers on (issue #42), so the AI watches for the signs and
     calls `flag_needs_attention`; what happens next comes back in the tool's result. Off: the instruction is exactly
@@ -232,6 +236,9 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
     if press_zero:
         routing += ("\n- If the caller is stuck, or wants a person and you cannot put them through, tell them they "
                     "can press 0 at any time to reach a member of staff.")
+    if note_departments:  # at any hour: what the call was about, for reports, whether or not it can be transferred
+        routing += (f"\n- When you know which department the call is about ({', '.join(sorted(note_departments))}), "
+                    "include it as `department` when you call `collect_caller_info` or `leave_voicemail_note`.")
     colleague = _colleague_lines(tenant_name, caller_number, caller_staff or [], dial_out)
     if frustration:
         colleague += FRUSTRATION_RULE
@@ -453,7 +460,9 @@ def _attention_tool(departments: dict[str, str]) -> dict:
 def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: list[dict] | None = None,
                 caller_staff: list[dict] | None = None, dial_out: bool = False,
                 contacts: list[dict] | None = None, frustration: bool = False,
-                booking: dict | None = None) -> list[dict]:
+                booking: dict | None = None, note_departments: Sequence[str] = ()) -> list[dict]:
+    """note_departments: the organisation's departments at any hour, offered as `department` on collect_caller_info and
+    leave_voicemail_note; `departments` are only those the call can be transferred to right now."""
     declarations = [
         {
             "name": "collect_caller_info",
@@ -488,6 +497,11 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
             "parameters": {"type": "object", "properties": {"reason": {"type": "string"}}},
         },
     ]
+    if note_departments:  # at any hour, so a call is counted against its department even when it can't be transferred
+        for declaration in declarations[:2]:  # collect_caller_info and leave_voicemail_note
+            declaration["parameters"]["properties"]["department"] = {
+                "type": "string", "enum": sorted(note_departments),
+                "description": "The department the call is about, if you know it"}
     if departments:
         declarations.insert(1, {
             "name": "request_warm_transfer",

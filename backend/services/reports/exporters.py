@@ -1,0 +1,548 @@
+"""Report downloads: the ReportResult the screen shows, as a CSV, an Excel workbook or a PDF."""
+import io
+import math
+import re
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from functools import cache, cached_property, partial
+from itertools import groupby
+from xml.sax.saxutils import escape
+from zoneinfo import ZoneInfo
+
+import arabic_reshaper
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
+from reportlab.graphics.shapes import Drawing, Rect, String
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
+from reportlab.platypus import (
+    LayoutError,
+    LongTable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from backend.config import PROJECT_DIR
+from backend.schemas.reports import Column, Heatmap, ReportResult, StackedBars
+from backend.schemas.reports import Table as ReportTable
+from backend.services import local_time
+from backend.services.csv_export import csv_lines, csv_safe
+from backend.services.reports.filters import duration_text, round_half_up
+
+EXPORT_ROW_LIMIT = 50_000  # a download stops at this many rows of its long table, and says so
+PDF_ROW_LIMIT = 5_000  # a PDF's long table stops here and points to Excel or CSV for the rest
+TRUNCATED = f"This download stops at {EXPORT_ROW_LIMIT:,} rows. Narrow the filters to get the rest."
+
+
+def _local(value: datetime | str, zone: ZoneInfo) -> datetime:
+    """A stored time (naive UTC, or its ISO text) on the organisation's clock, without a zone."""
+    moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(zone).replace(tzinfo=None)
+
+
+def cell_text(column: Column, value, zone: ZoneInfo) -> str:
+    """A cell as the screen writes it; the one display rule for CSV and PDF."""
+    if column.kind == "duration":
+        return duration_text(value)  # "—" for none, as on screen
+    if value is None:
+        return ""
+    if column.kind == "percent":
+        return f"{round_half_up(value * 100)}%"
+    if column.kind == "bool":
+        return "Yes" if value else "No"
+    if column.kind == "datetime":
+        return f"{_local(value, zone):%Y-%m-%d %H:%M}"
+    return str(value)  # int (no separators, so a spreadsheet reads a number) and text
+
+
+# --- CSV
+def to_csv(result: ReportResult) -> Iterator[str]:
+    """The report's main table as shown, formula-safe, with a byte-order mark so Excel reads Arabic names."""
+    yield "\N{BYTE ORDER MARK}"
+    if not result.tables:
+        yield from csv_lines([result.title], [])
+        return
+    table = result.tables[0]
+    zone = local_time.zone(result.time_zone)
+
+    def rows() -> Iterator[list[str]]:
+        lines = [*table.rows, table.total] if table.total is not None else table.rows
+        for row in lines:
+            yield [csv_safe(cell_text(c, row.get(c.key), zone)) for c in table.columns]
+        if result.truncated:
+            yield [TRUNCATED]
+
+    yield from csv_lines([c.label for c in table.columns], rows())
+
+
+# --- Excel
+_SHEET_NAME_BAD = re.compile(r"[\[\]:*?/\\]")
+_SHEET_NAME_MAX = 31
+_COLUMN_WIDTH_MAX = 50
+# What an XML file can't hold: openpyxl's ILLEGAL_CHARACTERS_RE (control characters), the noncharacters U+FFFE and
+# U+FFFF, and lone surrogates. A caller id is decoded with errors="replace", so any of them can reach a cell.
+_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _sheet_title(title: str, taken: set[str]) -> str:
+    """A name Excel accepts: none of []:*?/\\, at most 31 characters, and unique (Excel ignores case)."""
+    base = _SHEET_NAME_BAD.sub("-", title)[:_SHEET_NAME_MAX] or "Report"
+    name, n = base, 1
+    while name.casefold() in taken:
+        n += 1
+        suffix = f" ({n})"
+        name = base[:_SHEET_NAME_MAX - len(suffix)] + suffix
+    taken.add(name.casefold())
+    return name
+
+
+def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> WriteOnlyCell:
+    fmt = None
+    if value is None:
+        pass
+    elif column.kind == "percent":
+        fmt = "0%"
+    elif column.kind == "duration":
+        fmt = "m:ss" if value < 3600 else "[h]:mm:ss"
+        value = value / 86400  # Excel keeps a length as a fraction of a day
+    elif column.kind == "datetime":
+        value, fmt = _local(value, zone), "yyyy-mm-dd hh:mm"
+    elif column.kind == "bool":
+        value = "Yes" if value else "No"
+    elif column.kind != "int":
+        value = _NOT_XML.sub("", str(value))
+    cell = WriteOnlyCell(ws, value=value)
+    if column.kind == "text" and value is not None:
+        cell.data_type = "s"  # openpyxl would otherwise store a leading "=" as a formula
+    if fmt:
+        cell.number_format = fmt
+    if bold:
+        cell.font = bold
+    return cell
+
+
+def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool) -> None:
+    bold = Font(bold=True)
+    lines = [*table.rows, table.total] if table.total is not None else table.rows
+    # Widths go in before the rows: a write-only sheet writes its columns' settings first.
+    for i, c in enumerate(table.columns, start=1):
+        longest = max((len(cell_text(c, row.get(c.key), zone)) for row in lines), default=0)
+        ws.column_dimensions[get_column_letter(i)].width = min(max(longest, len(c.label)) + 2, _COLUMN_WIDTH_MAX)
+    ws.freeze_panes = "A2"
+    header = [WriteOnlyCell(ws, value=c.label) for c in table.columns]
+    for cell in header:
+        cell.font = bold
+    ws.append(header)
+    for row in table.rows:
+        ws.append([_xlsx_cell(ws, c, row.get(c.key), zone, None) for c in table.columns])
+    if table.total is not None:
+        ws.append([_xlsx_cell(ws, c, table.total.get(c.key), zone, bold) for c in table.columns])
+    if truncated:
+        ws.append([])
+        ws.append([TRUNCATED])
+
+
+def to_xlsx(result: ReportResult) -> bytes:
+    """One sheet per table, numbers as numbers and text as text. Write-only keeps a 50,000-row file light."""
+    wb = Workbook(write_only=True)
+    zone = local_time.zone(result.time_zone)
+    taken: set[str] = set()
+    if not result.tables:
+        wb.create_sheet(_sheet_title("Report", taken)).append([result.title])
+    for i, table in enumerate(result.tables):
+        _write_sheet(wb.create_sheet(_sheet_title(table.title, taken)), table, zone, result.truncated and i == 0)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+# --- PDF: the dashboard's colours (frontend/src/index.css)
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+HEAT = ["#eceee9", "#c4d9f6", "#90b7ea", "#5792de", "#286ec3", "#174c8d"]
+_INK = colors.HexColor("#16191d")
+_MUTED = colors.HexColor("#565d66")
+_BORDER = colors.HexColor("#dcdfd8")
+_STRIPE = colors.HexColor("#f3f4f1")
+
+
+def heat_step(calls: int, busiest: int) -> int:
+    """The shade (0 to 5) for an hour's calls: 0 is none; 1 to 5 split the busiest hour in fifths. The dashboard's
+    heatStep."""
+    if calls <= 0 or busiest <= 0:
+        return 0
+    return min(5, max(1, math.ceil(5 * calls / busiest - 1e-9)))
+
+
+# --- PDF: fonts. Embedded, so names in any script print the same everywhere.
+FONTS_DIR = PROJECT_DIR / "backend" / "assets" / "fonts"
+# A character is drawn in the first of these that has it. Noto Sans has no arrows (↑ ↓); Noto Sans Math does, and
+# has no bold, so its regular stands in.
+FONTS = ("NotoSans", "NotoSansArabic", "NotoSansMath")
+_FONT_FILES = {"NotoSans": ("NotoSans-Regular.ttf", "NotoSans-Bold.ttf"),
+               "NotoSansArabic": ("NotoSansArabic-Regular.ttf", "NotoSansArabic-Bold.ttf"),
+               "NotoSansMath": ("NotoSansMath-Regular.ttf", "NotoSansMath-Regular.ttf")}
+
+
+@cache
+def _register() -> None:
+    for family in FONTS:
+        regular, bold = _FONT_FILES[family]
+        pdfmetrics.registerFont(TTFont(family, str(FONTS_DIR / regular)))
+        pdfmetrics.registerFont(TTFont(f"{family}-Bold", str(FONTS_DIR / bold)))
+        pdfmetrics.registerFontFamily(family, normal=family, bold=f"{family}-Bold", italic=family,
+                                      boldItalic=f"{family}-Bold")
+
+
+def has_glyph(font: str, ch: str) -> bool:
+    _register()
+    return ord(ch) in pdfmetrics.getFont(font).face.charToGlyph
+
+
+# Arabic, Arabic Supplement, and the two blocks of Arabic presentation forms (the shaped letters), less the two sets of
+# Arabic-Indic digits (U+0660-0669, U+06F0-06F9): numbers read left to right, so they stay out of the reversed runs.
+_ARABIC = "".join(f"{chr(first)}-{chr(last)}" for first, last in
+                  ((0x0600, 0x065F), (0x066A, 0x06EF), (0x06FA, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF),
+                   (0xFE70, 0xFEFF)))
+_ARABIC_LETTER = re.compile(f"[{_ARABIC}]")
+_ARABIC_RUN = re.compile(f"([{_ARABIC}](?:[{_ARABIC} ]*[{_ARABIC}])?)")  # Arabic letters and the spaces between
+_EDGE_SPACES = re.compile(r"^(\s*)(.*?)(\s*)$", re.DOTALL)
+
+
+class _Reshaper(arabic_reshaper.ArabicReshaper):
+    """arabic_reshaper 3.0.0 means to build its ligature pattern once, but its check misses the mangled name it
+    stores it under, so it builds it on every call (2 ms a name)."""
+
+    @cached_property
+    def _ligatures_re(self):
+        return super()._ligatures_re
+
+
+_RESHAPER = _Reshaper()
+
+
+def visual(text: str) -> str:
+    """Text in the order a PDF draws it, left to right: Arabic shaped into its joined letter forms and each Arabic run
+    reversed; when the text starts in Arabic, the runs too, each other run keeping its own order (numbers) with the
+    spaces at its edges swapped. Enough for names and short notes; not full bidi."""
+    if not _ARABIC_LETTER.search(text):
+        return text
+    shaped = _RESHAPER.reshape(text)
+    parts = [(bool(i % 2), part) for i, part in enumerate(_ARABIC_RUN.split(shaped)) if part]
+    if not _ARABIC_LETTER.match(next((ch for ch in shaped if ch.isalpha()), "")):
+        return "".join(part[::-1] if arabic else part for arabic, part in parts)
+    return "".join(part[::-1] if arabic else _swap_edges(part) for arabic, part in reversed(parts))
+
+
+def _swap_edges(part: str) -> str:
+    before, middle, after = _EDGE_SPACES.fullmatch(part).groups()
+    return after + middle + before
+
+
+@cache
+def _font_for(ch: str) -> str:
+    return next((font for font in FONTS if has_glyph(font, ch)), FONTS[0])
+
+
+def font_runs(text: str) -> list[tuple[str, str]]:
+    """The text split where the font that draws it changes: (font, characters)."""
+    return [(font, "".join(chars)) for font, chars in groupby(text, _font_for)]
+
+
+def _para(text: str, style: ParagraphStyle) -> Paragraph:
+    """A paragraph of someone's text: shaped, each run in a font that has it, and escaped, so data is never markup."""
+    bold = "-Bold" if style.fontName.endswith("-Bold") else ""
+    return Paragraph("".join(f'<font name="{font}{bold}">{escape(run)}</font>'
+                             for font, run in font_runs(visual(text))), style)
+
+
+def _placed(text: str, size: float) -> list[tuple[str, str, float]]:
+    """Text to draw outside a paragraph: (font, characters, x from the start)."""
+    out, x = [], 0.0
+    for font, run in font_runs(visual(text)):
+        out.append((font, run, x))
+        x += pdfmetrics.stringWidth(run, font, size)
+    return out
+
+
+def _width(text: str, size: float) -> float:
+    return sum(pdfmetrics.stringWidth(run, font, size) for font, run in font_runs(visual(text)))
+
+
+def _clip(text: str, width: float, size: float) -> str:
+    if _width(text, size) <= width:
+        return text
+    while text and _width(text + "…", size) > width:
+        text = text[:-1]
+    return text + "…"
+
+
+# --- PDF: the page
+_MARGIN = 15 * mm
+_PAD = 2  # a table cell's padding, left and right
+_CELL_SIZE = 7
+_CELL_SIZES = (_CELL_SIZE, 6.5, 6)  # a wide table steps down until no header word or date has to break
+
+
+def _styles() -> dict[str, ParagraphStyle]:
+    base = ParagraphStyle("body", fontName="NotoSans", fontSize=9, leading=12, textColor=_INK)
+    return {
+        "title": ParagraphStyle("title", base, fontName="NotoSans-Bold", fontSize=18, leading=23),
+        "subtitle": ParagraphStyle("subtitle", base, fontSize=11, leading=15, textColor=_MUTED),
+        "body": base,
+        "meta": ParagraphStyle("meta", base, textColor=_MUTED),
+        "heading": ParagraphStyle("heading", base, fontName="NotoSans-Bold", fontSize=12, leading=16, spaceBefore=12,
+                                  spaceAfter=5),
+        "card_label": ParagraphStyle("card_label", base, fontSize=8, leading=10, textColor=_MUTED),
+        "card_value": ParagraphStyle("card_value", base, fontName="NotoSans-Bold", fontSize=16, leading=21),
+        "card_note": ParagraphStyle("card_note", base, fontSize=7.5, leading=9.5, textColor=_MUTED),
+    }
+
+
+def _cell_styles(size: float) -> tuple[ParagraphStyle, ParagraphStyle, ParagraphStyle]:
+    """A table's cells, its total row, and its header, which wraps between words only."""
+    cell = ParagraphStyle("cell", fontName=FONTS[0], fontSize=size, leading=size + 2, textColor=_INK)
+    bold = ParagraphStyle("cell_bold", cell, fontName="NotoSans-Bold")
+    return cell, bold, ParagraphStyle("head", bold, splitLongWords=0)
+
+
+def _cards(result: ReportResult, s: dict[str, ParagraphStyle], width: float) -> Table:
+    cells = [[_para(c.label, s["card_label"]), _para(c.display, s["card_value"]),
+              *([_para(c.note, s["card_note"])] if c.note else [])] for c in result.cards]
+    return Table([cells], colWidths=[width / len(cells)] * len(cells), hAlign="LEFT", style=TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.5, _BORDER), ("INNERGRID", (0, 0), (-1, -1), 0.5, _BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+
+
+_BAR_SIZE = 8  # font size
+_BAR_LABEL = 150  # the label column's width
+_BAR_NUMBER = 40  # room for the total after the longest bar
+_BAR_ROW = 16
+_BAR_HEIGHT = 10
+_BARS_PER_DRAWING = 20  # a drawing can't break across pages, so a long chart is several
+
+
+def _text_shapes(text: str, x: float, y: float, size: float) -> list[String]:
+    return [String(x + dx, y, run, fontName=font, fontSize=size, fillColor=_INK)
+            for font, run, dx in _placed(text, size)]
+
+
+def _legend(bars: StackedBars, width: float) -> Drawing:
+    d = Drawing(width, 16)
+    x = 0.0
+    for i, series in enumerate(bars.series):
+        d.add(Rect(x, 4, 8, 8, fillColor=colors.HexColor(SERIES[i % len(SERIES)]), strokeColor=None))
+        for shape in _text_shapes(series.label, x + 12, 5, _BAR_SIZE):
+            d.add(shape)
+        x += 12 + _width(series.label, _BAR_SIZE) + 16
+    return d
+
+
+def _bars(bars: StackedBars, width: float) -> list[Drawing]:
+    busiest = max(row.total for row in bars.rows)
+    room = width - _BAR_LABEL - _BAR_NUMBER
+    drawings = [_legend(bars, width)]
+    for start in range(0, len(bars.rows), _BARS_PER_DRAWING):
+        chunk = bars.rows[start:start + _BARS_PER_DRAWING]
+        d = Drawing(width, len(chunk) * _BAR_ROW)
+        for i, row in enumerate(chunk):
+            y = d.height - (i + 1) * _BAR_ROW + (_BAR_ROW - _BAR_HEIGHT) / 2
+            for shape in _text_shapes(_clip(row.label, _BAR_LABEL - 8, _BAR_SIZE), 0, y + 2, _BAR_SIZE):
+                d.add(shape)
+            x = float(_BAR_LABEL)
+            for j, value in enumerate(row.values):
+                if busiest > 0 and value > 0:
+                    segment = value / busiest * room
+                    d.add(Rect(x, y, segment, _BAR_HEIGHT, fillColor=colors.HexColor(SERIES[j % len(SERIES)]),
+                               strokeColor=None))
+                    x += segment
+            d.add(String(x + 4, y + 2, f"{row.total:,}", fontName=FONTS[0], fontSize=_BAR_SIZE, fillColor=_MUTED))
+        drawings.append(d)
+    return drawings
+
+
+def _heatmap(h: Heatmap, width: float) -> Table:
+    busiest = max((v for row in h.values for v in row), default=0)
+    commands = [("FONT", (0, 0), (-1, -1), FONTS[0], _CELL_SIZE, _CELL_SIZE + 2),
+                ("ALIGN", (1, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), _PAD), ("RIGHTPADDING", (0, 0), (-1, -1), _PAD),
+                ("TEXTCOLOR", (0, 0), (-1, -1), _INK), ("TEXTCOLOR", (0, 0), (-1, 0), _MUTED),
+                ("TEXTCOLOR", (0, 0), (0, -1), _MUTED)]
+    for r, row in enumerate(h.values, start=1):
+        for c, calls in enumerate(row, start=1):
+            step = heat_step(calls, busiest)
+            commands += [("BACKGROUND", (c, r), (c, r), colors.HexColor(HEAT[step])),
+                         ("LINEABOVE", (c, r), (c, r), 1, colors.white),
+                         ("LINEBEFORE", (c, r), (c, r), 1, colors.white)]
+            if step >= 4:
+                commands.append(("TEXTCOLOR", (c, r), (c, r), colors.white))
+    data = [["", *h.columns], *([label, *(str(v) for v in values)] for label, values in zip(h.rows, h.values))]
+    hour = min(32, (width - 36) / len(h.columns))  # 24 hours fit the page
+    return Table(data, colWidths=[36] + [hour] * len(h.columns), hAlign="LEFT", style=TableStyle(commands))
+
+
+def _pdf_cell(text: str, width: float, style: ParagraphStyle) -> str | Paragraph:
+    """A plain string when the text is all Noto Sans and fits on one line, which keeps 5,000 rows fast; else a
+    paragraph, which wraps and draws Arabic."""
+    runs = font_runs(text)
+    if len(runs) <= 1 and (not runs or runs[0][0] == FONTS[0]) and \
+            pdfmetrics.stringWidth(text, style.fontName, style.fontSize) <= width - 2 * _PAD:
+        return text
+    return _para(text, style)
+
+
+_TYPICAL = 0.9  # a column's usual width is this percentile of its cells' widths
+_FREE_TEXT = 150  # a text column whose usual cell is wider than this is free text (a summary): it takes what's left
+_FREE_MIN = 80
+_LONGEST_WORD = _FREE_MIN / _CELL_SIZE  # at 1 pt: a longer word (a pasted blob) breaks rather than widen its column
+
+
+def _text_width(text: str, font: str, size: float) -> float:
+    return pdfmetrics.stringWidth(text, font, size) if text.isascii() else _width(text, size)
+
+
+def _layout(columns: list[Column], lines: list[tuple[list[str], str]], frame: float) -> tuple[float, list[float]]:
+    """A table's cell font size and column widths, from what the columns hold.
+
+    Each column is at least its longest header word, and for numbers, lengths, dates and times its longest cell, so
+    none of those breaks mid-word; a wide table steps its font down until those floors fit. Otherwise a column is
+    as wide as its usual cell; free text (a summary) gets the room that's left and wraps. When the columns are too
+    wide together, each gives up its room above its floor in proportion."""
+    def usual(widths: list[float]) -> float:
+        return sorted(widths)[int(len(widths) * _TYPICAL)] if widths else 0.0
+
+    unbroken, typical = [], []
+    for i, column in enumerate(columns):
+        cells = [_text_width(texts[i], font, 1) for texts, font in lines]  # at 1 pt; widths scale with the size
+        typical.append(usual(cells))
+        if column.kind == "text":  # wraps between words: its usual longest word, and breaks a longer one than this
+            least = min(usual([max((_text_width(word, font, 1) for word in texts[i].split()), default=0.0)
+                               for texts, font in lines]), _LONGEST_WORD)
+        else:  # a number, length, date or time never breaks
+            least = max(cells, default=0.0)
+        header = max((_text_width(word, "NotoSans-Bold", 1) for word in column.label.split()), default=0.0)
+        unbroken.append(max(header, least))
+    edge = 2 * _PAD + 1  # the padding, and 1 pt to spare for rounding
+    for size in _CELL_SIZES:
+        floors = [size * width + edge for width in unbroken]
+        if sum(floors) <= frame:
+            break
+    else:  # too many columns even then: every one gives up its room above the padding in proportion
+        return size, [edge + (f - edge) * (frame - edge * len(floors)) / (sum(floors) - edge * len(floors))
+                      for f in floors]
+    naturals = [max(floor, size * common + edge) for floor, common in zip(floors, typical)]
+    free = [column.kind == "text" and natural > _FREE_TEXT for column, natural in zip(columns, naturals)]
+    widths = [max(floor, _FREE_MIN) if is_free else natural for floor, natural, is_free in zip(floors, naturals, free)]
+    room = frame - sum(widths)
+    if room < 0:  # the floors fit, so the room above them covers this
+        spare = [w - f for w, f in zip(widths, floors)]
+        return size, [w + room * s / sum(spare) for w, s in zip(widths, spare)]
+    grow = [i for i, is_free in enumerate(free) if is_free] or range(len(columns))
+    share = sum(naturals[i] for i in grow)
+    for i in grow:
+        widths[i] += room * naturals[i] / share
+    return size, widths
+
+
+def _table(table: ReportTable, zone: ZoneInfo, s: dict[str, ParagraphStyle], width: float, split_rows: bool) -> list:
+    limit = PDF_ROW_LIMIT  # read at call time
+    texts = [[cell_text(c, row.get(c.key), zone) for c in table.columns] for row in table.rows[:limit]]
+    total = [cell_text(c, table.total.get(c.key), zone) for c in table.columns] if table.total is not None else None
+    lines = [(line, FONTS[0]) for line in texts] + ([(total, "NotoSans-Bold")] if total is not None else [])
+    size, widths = _layout(table.columns, lines, width)
+    cell, bold, head = _cell_styles(size)
+
+    def line(cells: list[str], style: ParagraphStyle) -> list:
+        return [_pdf_cell(text, w, style) for text, w in zip(cells, widths)]
+
+    data = [[_para(c.label, head) for c in table.columns], *(line(cells, cell) for cells in texts)]
+    commands = [("FONT", (0, 0), (-1, -1), FONTS[0], size, size + 2),
+                ("TEXTCOLOR", (0, 0), (-1, -1), _INK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), _PAD), ("RIGHTPADDING", (0, 0), (-1, -1), _PAD),
+                ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                ("LINEBELOW", (0, 0), (-1, 0), 0.75, _INK),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, _STRIPE])]
+    if table.total is not None:
+        data.append(line(total, bold))
+        commands += [("FONT", (0, -1), (-1, -1), "NotoSans-Bold", size, size + 2),
+                     ("LINEABOVE", (0, -1), (-1, -1), 0.75, _INK), ("BACKGROUND", (0, -1), (-1, -1), colors.white)]
+    out = [_para(table.title, s["heading"]),
+           LongTable(data, colWidths=widths, repeatRows=1, splitInRow=int(split_rows), style=TableStyle(commands))]
+    if len(table.rows) > limit:
+        out += [Spacer(1, 4),
+                _para(f"This PDF shows the first {limit:,} rows. Download Excel or CSV for all of them.", s["body"])]
+    return out
+
+
+class _NumberedCanvas(canvas.Canvas):
+    """Holds every page back until the end, so each footer can say "Page N of M"."""
+
+    def __init__(self, *args, footer: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self._footer_text = footer
+        self._held: list[dict] = []
+
+    def showPage(self):  # reportlab's name
+        self._held.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        count = len(self._held)
+        for number, state in enumerate(self._held, start=1):
+            self.__dict__.update(state)
+            self.setFillColor(_MUTED)
+            for font, run, dx in _placed(self._footer_text, 7.5):
+                self.setFont(font, 7.5)
+                self.drawString(_MARGIN + dx, 8 * mm, run)
+            self.setFont(FONTS[0], 7.5)
+            self.drawRightString(self._pagesize[0] - _MARGIN, 8 * mm, f"Page {number} of {count}")
+            super().showPage()
+        super().save()
+
+
+def to_pdf(result: ReportResult) -> bytes:
+    """The report as the screen shows it: header, filters, cards, charts and tables, on landscape A4."""
+    _register()
+    try:
+        return _pdf(result, split_rows=False)
+    except LayoutError:  # a row taller than a page (a very long summary): again, letting rows split across pages
+        return _pdf(result, split_rows=True)  # which is slower, so only when it's needed
+
+
+def _pdf(result: ReportResult, *, split_rows: bool) -> bytes:
+    s = _styles()
+    zone = local_time.zone(result.time_zone)
+    out = io.BytesIO()
+    doc = SimpleDocTemplate(out, pagesize=landscape(A4), leftMargin=_MARGIN, rightMargin=_MARGIN,
+                            topMargin=_MARGIN, bottomMargin=_MARGIN, title=result.title, initialFontName=FONTS[0])
+    at = _local(result.generated_at, zone)
+    story = [_para(result.title, s["title"]), _para(result.subtitle, s["subtitle"]),
+             _para(result.period_label, s["body"]), Spacer(1, 4),
+             _para(f"{result.organisation} · Generated by {result.generated_by} on {at.day} {at:%b %Y, %H:%M} · "
+                   f"{result.time_zone}", s["meta"]),
+             _para(" · ".join(result.chips), s["meta"]), Spacer(1, 10)]
+    if result.cards:
+        story.append(_cards(result, s, doc.width))
+    if result.bars is not None and result.bars.rows:
+        story += [_para(result.bars.title, s["heading"]), *_bars(result.bars, doc.width)]
+    if result.heatmap is not None:
+        story += [_para(result.heatmap.title, s["heading"]), _heatmap(result.heatmap, doc.width)]
+    for table in result.tables:
+        story += _table(table, zone, s, doc.width, split_rows)
+    if result.truncated:
+        story += [Spacer(1, 6), _para(TRUNCATED, s["body"])]
+    doc.build(story, canvasmaker=partial(_NumberedCanvas, footer=f"{result.organisation} · {result.title}"))
+    return out.getvalue()

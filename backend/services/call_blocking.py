@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from backend.database import utcnow
 from backend.models import CallBlockEntry, CallLog, Contact, Disposition, Tenant
 from backend.models.contact import SOURCE_ADMIN, SOURCE_DIAL_OUT
-from backend.services import ai_notice, call_tally
+from backend.services import ai_notice, call_facts, call_tally
 from backend.services.errors import field_error
 from telephony.staff_calls import AMBIGUOUS, RECOGNISED, caller_digits, match_call
 
@@ -256,6 +256,7 @@ def screen(db: Session, tenant: Tenant, *, caller_id: str, caller_name: str | No
                        caller_id_name=(caller_name or "")[:80] or None, disposition=Disposition.blocked,
                        duration_seconds=0, started_at=now, ended_at=now, end_reason=f"blocked_{action}",
                        transfer_attempts=[])
+        call_facts.fill_report_fields(call, tenant)
         db.add(call)
         call_tally.record(db, tenant, call)
     log.info("Tenant %s: blocked a call (%s entry %s, %s)", tenant.id,

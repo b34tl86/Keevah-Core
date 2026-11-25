@@ -383,6 +383,7 @@ The series colours are validated for colour-blind separation in both themes; the
 **Bar lists** share one row grammar so lists side by side line up column for column: a label, then a square-ended bar in Quiet Ink at 70% on Quiet Fill, scaled to the largest row, then the figures.
 - How calls ended keeps its fixed order and shows counts.
 - The ranked lists (What callers wanted, Put through) put the busiest first. Each row shows its count in semibold and its share in Quiet Ink. The catch-alls ("Something else", "No reason recorded") go last.
+- Reports reuse the heat tokens and the ranked-bar style above. Filters on a report are chips: each shows one filter, changes when selected and reads the same on screen, in print and in the PDF.
 
 **By organisation** sorts on every number:
 - the head label is the button, and the sorted column carries its arrow and `aria-sort`;

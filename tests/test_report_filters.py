@@ -1,0 +1,306 @@
+import re
+from datetime import date, datetime, time, timedelta
+
+import pytest
+from pydantic import ValidationError
+
+from backend.models import CallLog, Disposition
+from backend.schemas.reports import ReportFilters
+from backend.services.reports.filters import (
+    change_note, compared_with, department_label, duration_text, filter_chips, mask_number, number_text,
+    percent_text, report_query, resolve_period, scoped_filters)
+from tests.report_helpers import (
+    END, NOW, START, SUPPORT_ACCEPTED, TODAY, context, freeze, report_call, scope_for)
+
+NOW_UTC = NOW.replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def _frozen(monkeypatch):
+    freeze(monkeypatch)
+
+
+@pytest.fixture
+def calls(db, tenant, bluebay):
+    def c(**kw):
+        return report_call(db, tenant, **kw)
+    return {
+        "a": c(department="billing", duration_seconds=30, caller_id="+971505550101", after_hours=False),
+        "b": c(department="support", disposition=Disposition.transferred, duration_seconds=200,
+               caller_id="+971505550202", staff_match="recognised", put_through_to="Sam Lee", transfer_warm=True,
+               after_hours=True, transfer_attempts=[SUPPORT_ACCEPTED]),
+        "c": c(disposition=Disposition.voicemail, duration_seconds=90, caller_id="+447700900123",
+               returned_at=datetime(2026, 11, 21), needs_attention=True),
+        "d": c(disposition=Disposition.voicemail, duration_seconds=90, flagged=True),
+        "e": c(department="billing", disposition=Disposition.abandoned, duration_seconds=5, caller_id="anonymous",
+               spam_reason="no_speech"),
+        "f": c(department="billing", disposition=Disposition.blocked, duration_seconds=0),
+        "t": c(department="billing", is_test=True),
+        "old": c(department="billing", started_at=datetime(2026, 11, 1)),
+        "x": report_call(db, bluebay),
+    }
+
+
+def ids(db, scope, filters):
+    return set(db.scalars(report_query(scope, filters, START, END, [CallLog.id])))
+
+
+def chips(ctx=None, **kw):
+    f = ReportFilters(**kw)
+    return filter_chips(f, resolve_period(f, "UTC", TODAY), ctx or context())
+
+
+# --- periods
+def test_today_in_dubai_starts_at_local_midnight_and_compares_with_the_day_before_by_this_time():
+    p = resolve_period(ReportFilters(range="today"), "Asia/Dubai", TODAY)
+    assert (p.first_day, p.last_day, p.to_today) == (TODAY, TODAY, True)
+    assert (p.start, p.end) == (datetime(2026, 11, 23, 20), datetime(2026, 11, 24, 20))
+    assert (p.prev_start, p.prev_end) == (datetime(2026, 11, 22, 20), datetime(2026, 11, 23, 8))  # 12:00 local
+    assert p.label == "24 Nov 2026"
+
+
+@pytest.mark.parametrize("range_, first, last, label", [
+    ("today", TODAY, TODAY, "24 Nov 2026"),
+    ("yesterday", date(2026, 11, 23), date(2026, 11, 23), "23 Nov 2026"),
+    ("last_7_days", date(2026, 11, 18), TODAY, "18–24 Nov 2026"),
+    ("last_30_days", date(2026, 10, 26), TODAY, "26 Oct – 24 Nov 2026"),
+    ("this_month", date(2026, 11, 1), TODAY, "1–24 Nov 2026"),
+    ("last_month", date(2026, 10, 1), date(2026, 10, 31), "1–31 Oct 2026"),
+])
+def test_every_quick_range(range_, first, last, label):
+    p = resolve_period(ReportFilters(range=range_), "UTC", TODAY)
+    n = (last - first).days + 1
+    assert (p.first_day, p.last_day, p.label) == (first, last, label)
+    assert (p.start, p.end) == (datetime.combine(first, time()), datetime.combine(last + timedelta(days=1), time()))
+    assert p.prev_start == p.start - timedelta(days=n)
+    assert p.prev_end == (p.prev_start + (NOW_UTC - p.start) if last == TODAY else p.start)
+
+
+def test_last_month_in_january_is_december_of_the_year_before():
+    p = resolve_period(ReportFilters(range="last_month"), "UTC", date(2026, 1, 15))
+    assert (p.first_day, p.last_day, p.label) == (date(2025, 12, 1), date(2025, 12, 31), "1–31 Dec 2025")
+    assert (p.start, p.end, p.prev_start, p.prev_end) == (
+        datetime(2025, 12, 1), datetime(2026, 1, 1), datetime(2025, 10, 31), datetime(2025, 12, 1))
+
+
+def test_last_month_across_the_clock_change_in_london():
+    p = resolve_period(ReportFilters(range="last_month"), "Europe/London", date(2026, 4, 10))
+    assert (p.start, p.end) == (datetime(2026, 3, 1, 0), datetime(2026, 3, 31, 23))
+
+
+@pytest.mark.parametrize("first, last, label", [
+    (date(2026, 10, 28), date(2026, 11, 3), "28 Oct – 3 Nov 2026"),
+    (date(2026, 12, 28), date(2027, 1, 3), "28 Dec 2026 – 3 Jan 2027"),  # future dates are allowed: no calls
+])
+def test_custom_range_labels(first, last, label):
+    f = ReportFilters(range="custom", date_from=first, date_to=last)
+    assert resolve_period(f, "UTC", TODAY).label == label
+
+
+def test_compared_with():
+    def p(range_):
+        return resolve_period(ReportFilters(range=range_), "UTC", TODAY)
+    assert [compared_with(p(r)) for r in ("today", "yesterday", "last_7_days", "last_month")] == [
+        "the day before by this time", "the day before", "the 7 days before by this time", "the 31 days before"]
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({"range": "custom", "date_to": date(2026, 1, 3)}, "Choose the first day too."),
+    ({"range": "custom", "date_from": date(2026, 1, 3)}, "Choose the last day too."),
+    ({"range": "custom", "date_from": date(2026, 1, 3), "date_to": date(2026, 1, 2)},
+     "The last day can't be before the first."),
+    ({"range": "custom", "date_from": date(2025, 1, 1), "date_to": date(2026, 1, 2)}, "Choose at most 366 days."),
+    ({"range": "custom", "date_from": date(1, 1, 1), "date_to": date(1, 1, 2)}, "Choose dates from 2000 to 2099."),
+    ({"range": "custom", "date_from": date(9999, 12, 30), "date_to": date(9999, 12, 31)},
+     "Choose dates from 2000 to 2099."),
+    ({"range": "custom", "date_from": date(1999, 12, 31), "date_to": date(2000, 1, 1)}, "Choose dates from 2000 to 2099."),
+    ({"range": "custom", "date_from": date(2099, 12, 31), "date_to": date(2100, 1, 1)}, "Choose dates from 2000 to 2099."),
+    ({"min_seconds": 120, "max_seconds": 60}, "The longest can't be shorter than the shortest."),
+    ({"surprise": 1}, "Extra inputs are not permitted"),
+])
+def test_filters_refuse_what_cant_be_shown(kwargs, message):
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        ReportFilters(**kwargs)
+
+
+# --- the query
+@pytest.mark.parametrize("kwargs, expected", [
+    ({}, "abcdef"),
+    ({"include_test": True}, "abcdeft"),
+    ({"departments": ["billing"]}, "aef"),
+    ({"departments": ["none"]}, "cd"),
+    ({"departments": ["support", "none"]}, "bcd"),
+    ({"people": ["Sam Lee"]}, "b"),
+    ({"outcomes": ["voicemail", "abandoned"]}, "cde"),
+    ({"caller_number": "+971 50 555 0101"}, "a"),                    # exact, compacted like the call log
+    ({"caller_number": "+97150555", "caller_match": "starts_with"}, "ab"),
+    ({"caller_number": "+971 50", "caller_match": "starts_with"}, "ab"),
+    ({"caller_number": "50555", "caller_match": "starts_with"}, ""),  # starts with, not contains
+    ({"caller_number": "%", "caller_match": "starts_with"}, ""),      # LIKE wildcards are escaped
+    ({"callers": "staff"}, "b"),
+    ({"callers": "outside"}, "acdef"),
+    ({"hours": "business"}, "acdef"),                                 # not after hours: False or unknown
+    ({"hours": "after"}, "b"),
+    ({"returned": "returned"}, "c"),
+    ({"returned": "not_returned"}, "d"),                              # only messages can be returned
+    ({"min_seconds": 60}, "bcd"),
+    ({"max_seconds": 60}, "aef"),
+    ({"min_seconds": 60, "max_seconds": 100}, "cd"),
+    ({"needs_attention": True}, "c"),
+    ({"flagged": True}, "d"),
+    ({"spam": True}, "e"),
+])
+def test_each_filter(db, owner, tenant, calls, kwargs, expected):
+    assert ids(db, scope_for(db, owner, tenant), ReportFilters(**kwargs)) == {calls[n].id for n in expected}
+
+
+def test_a_department_limited_member_sees_only_their_departments(db, staff_limited, tenant, calls):
+    assert ids(db, scope_for(db, staff_limited, tenant), ReportFilters()) == {calls["b"].id}
+
+
+def test_a_limited_member_asking_for_other_departments_is_narrowed_to_theirs(db, staff_limited, tenant, calls):
+    scope = scope_for(db, staff_limited, tenant)
+    assert scoped_filters(ReportFilters(departments=["billing", "none"]), scope).departments == []
+    assert scoped_filters(ReportFilters(departments=["billing", "support"]), scope).departments == ["support"]
+    for asked in (["billing", "none"], ["billing"], ["billing", "support"]):
+        assert ids(db, scope, ReportFilters(departments=asked)) == {calls["b"].id}
+
+
+def test_a_members_tenant_id_filter_never_widens_their_scope(db, owner, tenant, bluebay, calls):
+    assert ids(db, scope_for(db, owner, tenant), ReportFilters(tenant_id=bluebay.id)) == \
+        {calls[n].id for n in "abcdef"}
+
+
+def test_super_admin_all_organisations_and_one(db, super_admin, tenant, bluebay, calls):
+    assert ids(db, scope_for(db, super_admin), ReportFilters()) == {calls[n].id for n in [*"abcdef", "x"]}
+    assert ids(db, scope_for(db, super_admin, bluebay), ReportFilters()) == {calls["x"].id}
+
+
+def test_only_the_columns_asked_for_are_selected(owner, db, tenant):
+    sql = str(report_query(scope_for(db, owner, tenant), ReportFilters(), START, END,
+                           [CallLog.id, CallLog.disposition]).compile())
+    assert not {"ai_summary", "action_items", "voicemail_message", "attention_reason"} & set(re.findall(r"\w+", sql))
+
+
+# --- chips (R8)
+def test_the_default_chips():
+    assert chips() == ["Date: last 7 days", "Departments: all (2)", "Person: any", "Excludes test calls"]
+
+
+def test_every_chip_in_order():
+    assert chips(
+        context(organisation_count=3), range="custom", date_from=date(2026, 10, 28), date_to=date(2026, 11, 3),
+        hours="after", departments=["billing", "none"], people=["Ann Lee", "Bob Ray"],
+        outcomes=["transferred", "voicemail"], caller_number="+9715", caller_match="starts_with", callers="outside",
+        include_test=True, returned="not_returned", min_seconds=60, max_seconds=300, needs_attention=True,
+        flagged=True, spam=True, mask_numbers=True,
+    ) == ["Date: 28 Oct – 3 Nov 2026", "After hours only", "Departments: Billing, No department",
+          "People: Ann Lee, Bob Ray", "Outcomes: Put through, Message taken", "Caller number starts with •••715",
+          "Outside callers only", "Includes test calls", "Messages: not returned", "Call length: 1:00–5:00",
+          "Needs attention", "Asked for instructions", "Likely spam", "Caller numbers masked",
+          "Organisation: all (3)"]
+
+
+@pytest.mark.parametrize("ctx, kwargs, chip", [
+    (None, {"range": "today"}, "Date: today"),
+    (None, {"range": "custom", "date_from": date(2026, 11, 18), "date_to": TODAY}, "Date: 18–24 Nov 2026"),
+    (None, {"hours": "business"}, "Business hours only"),
+    (None, {"departments": ["front_desk"]}, "Departments: Front desk"),
+    (context(departments=()), {}, "Departments: all"),
+    (None, {"people": ["Ann Lee"]}, "Person: Ann Lee"),
+    (None, {"caller_number": "+971501234567"}, "Caller number: +971501234567"),
+    (None, {"caller_number": "+971501234567", "mask_numbers": True}, "Caller number: •••567"),
+    (None, {"callers": "staff"}, "Staff only"),
+    (None, {"returned": "returned"}, "Messages: returned"),
+    (None, {"min_seconds": 60}, "Call length: at least 1:00"),
+    (None, {"max_seconds": 300}, "Call length: at most 5:00"),
+    (context(organisation="Harbourline Logistics", organisation_count=4), {"tenant_id": 5},
+     "Organisation: Harbourline Logistics"),
+])
+def test_each_chip(ctx, kwargs, chip):
+    assert chip in chips(ctx, **kwargs)
+
+
+# --- text
+def test_mask_number():
+    assert [mask_number(n) for n in ("+971505550101", "+971 50 555 0101", "12", "anonymous", None, "")] == \
+        ["•••101", "•••101", "•••12", "anonymous", None, ""]
+
+
+def test_mask_number_masks_any_value_with_digits():
+    """A callback number is free text: whatever digits it holds, in any script, are a number to hide, as on screen."""
+    assert [mask_number(n) for n in ("050.123.4567", "0501234567 ext 12", "+971501234567 (mobile)", "٠٥٠١٢٣٤٥٦٧")] == \
+        ["•••567", "•••712", "•••567", "•••٥٦٧"]
+    assert mask_number("x²³") == "x²³"  # superscripts aren't decimal digits, here or on screen (\p{Nd})
+
+
+def test_text_helpers():
+    assert [duration_text(s) for s in (14, 222, 3725, 0, None)] == ["0:14", "3:42", "1:02:05", "0:00", "—"]
+    assert (percent_text(0.333), percent_text(None), number_text(1234)) == ("33%", "—", "1,234")
+    assert [department_label(k) for k in ("none", "ext 1999", "front_desk")] == ["No department", "ext 1999", "Front desk"]
+    against = "the 7 days before"
+    assert [change_note(now, before, "call", against) for now, before in ((12, 10), (3, 2), (2, 5), (4, 4), (5, 0))] == [
+        ("↑ 20% on the 7 days before", 1), ("↑ 1 call on the 7 days before", 1),
+        ("↓ 3 calls on the 7 days before", -1), ("Same as the 7 days before", 0),
+        ("↑ 5 calls on the 7 days before", 1)]
+
+
+# --- beyond the brief: what later tasks rely on
+def test_department_cell(db, owner, staff_limited, tenant):
+    from backend.services.reports.filters import department_cell
+    full, limited, ctx = scope_for(db, owner, tenant), scope_for(db, staff_limited, tenant), context()
+    assert [department_cell(k, full, ctx) for k in ("billing", "front_desk", None)] == \
+        ["Billing", "Front desk", "No department"]
+    assert [department_cell(k, limited, ctx) for k in ("support", "billing", None)] == \
+        ["Support", "Other departments", "Other departments"]
+
+
+def test_a_full_scope_keeps_every_department_asked_for(db, owner, tenant):
+    f = ReportFilters(departments=["support", "none", "billing"])
+    assert scoped_filters(f, scope_for(db, owner, tenant)).departments == ["support", "none", "billing"]
+
+
+def test_chips_keep_the_order_asked_in():
+    assert "Departments: Support, Billing" in chips(departments=["support", "billing"])
+    assert "Outcomes: Message taken, Put through" in chips(outcomes=["voicemail", "transferred"])
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"min_seconds": 86401}, {"max_seconds": 86401}, {"min_seconds": -1}, {"tenant_id": 0},
+    {"departments": ["x" * 65]}, {"people": ["x" * 121]}, {"departments": ["a"] * 51},
+    {"caller_number": "1" * 65}, {"outcomes": ["missed"]}, {"departments": [""]}, {"people": [""]},
+])
+def test_filters_refuse_out_of_bounds_values(kwargs):
+    with pytest.raises(ValidationError):
+        ReportFilters(**kwargs)
+
+
+def test_a_blank_caller_number_is_no_filter_and_dates_count_only_for_custom():
+    assert ReportFilters(caller_number="  ").caller_number is None
+    assert ReportFilters(caller_number=" +9715 ").caller_number == "+9715"
+    assert ReportFilters(date_from=date(2026, 1, 3)).range == "last_7_days"  # no "Choose the last day too."
+
+
+@pytest.mark.parametrize("kwargs", [{"page": 0}, {"page": 1_000_001}, {"page_size": 0}, {"page_size": 201},
+                                    {"sort": "x" * 41}, {"x": 1}])
+def test_report_request_bounds(kwargs):
+    from backend.schemas.reports import ReportRequest
+    with pytest.raises(ValidationError):
+        ReportRequest(**kwargs)
+
+
+def test_a_custom_range_through_today_compares_by_this_time():
+    p = resolve_period(ReportFilters(range="custom", date_from=date(2026, 11, 20), date_to=date(2026, 11, 30)),
+                       "UTC", TODAY)
+    assert p.to_today and compared_with(p) == "the 11 days before by this time"
+    assert p.prev_end == p.prev_start + (NOW_UTC - p.start)
+
+
+@pytest.mark.parametrize("kwargs, chip", [
+    ({"caller_number": "+9715", "caller_match": "starts_with"}, "Caller number starts with +9715"),
+    ({"caller_number": "+9715", "caller_match": "starts_with", "mask_numbers": True},
+     "Caller number starts with •••715"),
+    ({"caller_number": "anonymous", "mask_numbers": True}, "Caller number: anonymous"),
+])
+def test_a_masked_report_never_shows_the_caller_number_in_its_chip(kwargs, chip):
+    assert chip in chips(**kwargs)
