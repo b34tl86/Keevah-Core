@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-11-25
+
+A new Reports page with four ready-made reports you can print or download, and every call now records the department it was about.
+
 ### Added
 - **Reports.** A new Reports page with four ready-made reports: **Department summary** (headline numbers, outcomes by department, peak hours and a department table with totals), **Messages and missed calls**, **Put through** (by person and department, warm or cold, and attempts nobody answered) and **Call detail**. Filters show as chips you can change, and read the same on screen, in print and in the PDF. Download as PDF, Excel or CSV; every download is recorded in the audit log. Two new permissions, **View reports** and **Download reports**, for Owners, Admins and Managers.
 
