@@ -28,7 +28,7 @@ from the database (the dashboard only hides what you can't use):
 
 Everyone but Owners and Admins also has three switches in each organisation: can read transcripts, can export call
 logs, and which departments' calls they see (all, or a chosen list). Someone limited to departments sees only
-those departments' calls, counts and live calls; calls with no department are shown only to people who see
+those departments' calls (offered to or about them), counts and live calls; calls with no department are shown only to people who see
 every department. The capability names (`calls.export`, `settings.hours`, …) are in `backend/permissions.py`, and
 `/auth/me` lists the active organisation's capabilities for the dashboard.
 
@@ -54,6 +54,7 @@ read-only where useful).
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
+| Reports | Department summary, Messages and missed calls, Put through, Call detail; filters as chips; PDF, Excel and CSV downloads, audited | Per organisation (operators: one or all) | Added |
 | Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (members only, no typed addresses) and what to include (caller details, summary, transcript). The transcript only goes to members who may read transcripts. It is sent only when the email server uses encryption (TLS), one email per person, and is audited (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
@@ -506,6 +507,8 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `calls.view`: call list, call detail, messages | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.transcripts`: transcripts in the call detail | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
 | `calls.export`: CSV export (follows the department limit) | ✓ | ✓ | switch (on) | | switch (off) |
+| `reports.view`: the Reports page and running a report (follows the department limit) | ✓ | ✓ | ✓ | | |
+| `reports.export`: report downloads | ✓ | ✓ | switch (on) | | |
 | `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
