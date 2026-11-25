@@ -41,7 +41,7 @@ from backend.routers import (
     voices,
     waiting_audio,
 )
-from backend.services import ai_notice, asterisk_config, call_tally, identity, membership_backfill
+from backend.services import ai_notice, asterisk_config, call_facts, call_tally, identity, membership_backfill
 from backend.services import roles as role_service
 from backend.services import alerts as alert_service
 from backend.services import updates as update_service
@@ -65,6 +65,7 @@ async def lifespan(_app: FastAPI):
     run_migrations(engine)
     with SessionLocal() as db:
         call_tally.backfill(db)
+        call_facts.backfill(db)  # once: department, person and after-hours on calls from before Reports
         membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
         role_service.backfill(db)  # the built-in roles, and every membership pointing at its role row
         asterisk_config.sync(db)  # Asterisk's trunks and routes match the organisations, even after a restore

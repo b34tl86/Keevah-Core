@@ -44,18 +44,23 @@ def department_name(tenant: Tenant, extension: str) -> str:
     return names.get(extension, f"ext {extension}")
 
 
+def reached(attempts: list[dict] | None) -> list[dict]:
+    """The attempts that reached someone, in order. A staff member dialling out reached nobody on the staff list:
+    never counted as put through."""
+    return [a for a in attempts or [] if a.get("outcome") in ("put_through", "accepted") and not a.get("dialled")]
+
+
 def breakdown_keys(tenant: Tenant, intent: str | None, extension: str | None,
                     attempts: list[dict] | None = None) -> list[tuple[str, str]]:
     """What a call counts under. The last attempt that reached someone decides the department and the person;
     without one, the extension it was transferred to names the department."""
     keys = [("intent", intent or "none")]
-    # A staff member dialling out reached nobody on the staff list: never counted as put through.
-    reached = [a for a in attempts or [] if a.get("outcome") in ("put_through", "accepted") and not a.get("dialled")]
-    if reached:
-        if reached[-1].get("department"):
-            keys.append(("department", reached[-1]["department"]))
-        if reached[-1].get("person"):
-            keys.append(("person", reached[-1]["person"]))
+    hit = reached(attempts)
+    if hit:
+        if hit[-1].get("department"):
+            keys.append(("department", hit[-1]["department"]))
+        if hit[-1].get("person"):
+            keys.append(("person", hit[-1]["person"]))
     elif extension and not any(a.get("dialled") for a in attempts or []):  # a dial-out isn't a department
         keys.append(("department", department_name(tenant, extension)))
     return keys
