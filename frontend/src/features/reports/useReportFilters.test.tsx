@@ -53,6 +53,10 @@ it("writes only what differs from the defaults, in a stable order, and reads bac
     .toBe("range=custom&date_from=2026-11-01&date_to=2026-11-10&departments=sales&departments=none&page=2");
   expect(parse(reportSearchParams(f).toString())).toEqual(f);
 });
+it("writes dates only for a custom range", () => {
+  const leftOver = { ...DEFAULT_FILTERS, range: "today" as const, date_from: "2026-11-01", date_to: "2026-11-10" };
+  expect(reportSearchParams(leftOver).toString()).toBe("range=today");
+});
 
 function Probe() {
   const { setSort, setFilters, setPage, clearAll } = useReportFilters();

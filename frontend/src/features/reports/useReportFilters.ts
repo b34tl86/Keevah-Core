@@ -160,6 +160,8 @@ export function parseReportView(params: URLSearchParams): ReportView {
 export function reportSearchParams(filters: ReportFilters, view: Partial<ReportView> = {}): URLSearchParams {
   const params = new URLSearchParams();
   for (const key of FILTER_ORDER) {
+    // Dates left over from an earlier custom range mean nothing to any other range.
+    if ((key === "date_from" || key === "date_to") && filters.range !== "custom") continue;
     const value = filters[key];
     if (Array.isArray(value)) {
       for (const item of value) params.append(key, item);
