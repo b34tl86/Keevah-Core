@@ -471,14 +471,16 @@ The page description ends with how long ago the numbers were updated.
 
 Filters show as chips (dates, departments, outcome and so on). Select a chip to change it, or remove it. The chips read the same on screen, in print and in the PDF, so a printed report says what it covers.
 
-- **Downloads:** PDF, Excel or CSV, for people with **Download reports**. A download stops at 50,000 rows of its long table and a PDF at 5,000, and says so; use Excel or CSV for the rest. Every download is recorded in the audit log.
+- **Downloads:** PDF, Excel or CSV, for people with **Download reports**, in the order the table is sorted on screen. A download stops at 50,000 rows of its long table and a PDF at 5,000, and says so; use Excel or CSV for the rest. Every download is recorded in the audit log.
 - **Call detail in a PDF** prints on landscape pages with every column. For long lists, Excel or CSV is better. Printing from the browser shows the rows on the page; people who can download are pointed to Excel or CSV for the rest.
 - **Durations** are shown as m:ss.
+- **Custom dates** run from 2000 to 2099.
 - **Time zones:** a report uses the organisation's time zone. An operator looking at one organisation sees it in that zone too, while the call log shows operators UTC, so totals for the same dates can differ near midnight.
 - **Blocked calls** count in report totals, as in the call log. The dashboard leaves them out, so its total can be lower for the same dates.
 - **Department limits:** a member limited to some departments sees calls offered to or about those departments, and a call that was about another department shows as **Other departments**.
-- **Hiding caller numbers** in a report also hides them in the filter chips.
-- **Calls from before this version** show **No department** unless they were put through, and have no wait time.
+- **Hiding caller numbers** shows any caller or callback number, however it was written, as its last three digits, in the filter chips too. Numbers written inside a call summary aren't hidden.
+- **Calls from before this version** get a department only when the last of their transfer attempts that reached someone names one of today's departments. Calls from before v1.0 don't record their attempts, so they and the rest show **No department**. None of them has a wait time.
+- **Put through filters:** choosing a person or a department counts what was theirs: calls put through to that person or about that department, and attempts to that person or department that nobody answered or that were declined, whoever took the call in the end.
 - **Fonts:** PDFs embed Noto Sans, Noto Sans Arabic and Noto Sans Math (SIL Open Font License; the files and where they came from are in `backend/assets/fonts/`). Their licence and those of the new Python libraries (openpyxl, reportlab, arabic-reshaper) are in `THIRD-PARTY-NOTICES.txt` in the packages.
 - **Upgrading:** existing Owners, Admins and Managers get **View reports** and **Download reports** when Keevah updates. Custom roles don't: an admin ticks them under **Settings → Roles & permissions**. Updating installs the new Python libraries by itself.
 
