@@ -7,6 +7,9 @@ import { SortableHead } from "@/features/users/table-parts";
 import { formatCell, isNumeric } from "./cells";
 import type { Column, Table as ReportTableData } from "./types";
 
+/** Text longer than this may break anywhere in print. */
+const PRINT_BREAK_FROM = 30;
+
 /**
  * One of the report's tables: the first column names each row, numbers right-align, and the total sits in the
  * foot. A head sorts (on the server) only when the server marks it sortable and the page passes onSort (R10).
@@ -30,19 +33,28 @@ export function ReportTable({ table, zone, sort = null, desc = true, onSort, onP
   const count = (n: number) => n.toLocaleString("en-GB");
   const align = (column: Column) => (isNumeric(column.kind) ? "text-right" : undefined);
   const cell = (column: Column, row: Record<string, unknown>) => formatCell(column, row[column.key], zone);
-  const rowCells = (row: Record<string, unknown>) => (
-    <>
-      <th scope="row" className="px-3 py-3 text-left font-medium whitespace-nowrap">{cell(first, row)}</th>
-      {rest.map((column) => (
-        <TableCell key={column.key} className={cn("tabular-nums", align(column))}>{cell(column, row)}</TableCell>
-      ))}
-    </>
-  );
+  // In print, long text (a summary, a pasted link) may break anywhere rather than push columns off the page. Short
+  // text, numbers and dates keep their words whole: the browser would otherwise squeeze them to fit.
+  const wrap = (column: Column, text: string) =>
+    column.kind === "text" && text.length > PRINT_BREAK_FROM && "print:[overflow-wrap:anywhere]";
+  const rowCells = (row: Record<string, unknown>) => {
+    const head = cell(first, row);
+    return (
+      <>
+        <th scope="row" className={cn("px-3 py-3 text-left font-medium whitespace-nowrap", wrap(first, head))}>{head}</th>
+        {rest.map((column) => {
+          const text = cell(column, row);
+          return <TableCell key={column.key} className={cn("tabular-nums", align(column), wrap(column, text))}>{text}</TableCell>;
+        })}
+      </>
+    );
+  };
 
   return (
     <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3">
       <SectionHead id={`${id}-title`} title={table.title} />
-      <div className="overflow-x-auto rounded-md border bg-card [contain:inline-size]">
+      {/* In print the table grows to the page (its heads and cells wrap, index.css) rather than scroll off it. */}
+      <div className="overflow-x-auto rounded-md border bg-card [contain:inline-size] print:overflow-visible print:[contain:none]">
         <Table aria-label={table.title}>
           <TableHeader>
             <TableRow>

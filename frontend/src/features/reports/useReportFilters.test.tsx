@@ -16,6 +16,14 @@ it("keeps a real custom range only", () => {
   expect(parse("range=today&date_from=2026-11-01")).toMatchObject({ range: "today", date_from: null });
   expect(parse("range=bogus").range).toBe("last_7_days");
 });
+it("keeps custom dates only from 2000 to 2099, as the server does", () => {
+  expect(parse("range=custom&date_from=9999-12-30&date_to=9999-12-31").range).toBe("last_7_days");
+  expect(parse("range=custom&date_from=0001-01-01&date_to=0001-01-02").range).toBe("last_7_days");
+  expect(parse("range=custom&date_from=1999-12-31&date_to=2000-01-01").range).toBe("last_7_days");
+  expect(parse("range=custom&date_from=2099-12-31&date_to=2100-01-01").range).toBe("last_7_days");
+  expect(parse("range=custom&date_from=2000-01-01&date_to=2000-01-02").range).toBe("custom");
+  expect(parse("range=custom&date_from=2099-12-30&date_to=2099-12-31").range).toBe("custom");
+});
 it("reads lists from repeated params, deduped, without blanks or unknown outcomes", () => {
   expect(parse("departments=sales&departments=none&departments=sales&departments=").departments).toEqual(["sales", "none"]);
   expect(parse("outcomes=voicemail&outcomes=bogus").outcomes).toEqual(["voicemail"]);
@@ -45,6 +53,13 @@ it("lets only super admins choose an organisation", () => {
 it("reads page, sort and direction", () => {
   expect(parseReportView(new URLSearchParams("page=3&sort=started_at&desc=false"))).toEqual({ page: 3, sort: "started_at", desc: false });
   expect(parseReportView(new URLSearchParams("sort=DROP%20TABLE"))).toEqual({ page: 1, sort: null, desc: true });
+});
+it("keeps only a column the server can sort by, and a page the server takes", () => {
+  expect(parseReportView(new URLSearchParams("sort=summary")).sort).toBeNull();
+  expect(parseReportView(new URLSearchParams("sort=ai_summary")).sort).toBeNull();
+  expect(parseReportView(new URLSearchParams("sort=caller_id")).sort).toBe("caller_id");
+  expect(parseReportView(new URLSearchParams("page=999999")).page).toBe(999_999);
+  expect(parseReportView(new URLSearchParams("page=1000001")).page).toBe(1); // over the server's 1,000,000
 });
 it("writes only what differs from the defaults, in a stable order, and reads back the same", () => {
   expect(reportSearchParams(DEFAULT_FILTERS).toString()).toBe("");

@@ -50,6 +50,9 @@ it("masks a starts-with number too, as the server's mask_number does", () => {
   expect(text("caller_number", { caller_number: "+971 50 555 0715", caller_match: "starts_with", mask_numbers: true }))
     .toBe("Caller number starts with •••715");
   expect([maskNumber("+971 (50) 555-0101"), maskNumber("anonymous"), maskNumber("+-")]).toEqual(["•••101", "anonymous", "+-"]);
+  // Any value with digits, in any script, as the server's mask_number (str.isdecimal there, \p{Nd} here).
+  expect(["050.123.4567", "0501234567 ext 12", "+971501234567 (mobile)", "٠٥٠١٢٣٤٥٦٧", "x²³"].map(maskNumber))
+    .toEqual(["•••567", "•••712", "•••567", "•••٥٦٧", "x²³"]);
 });
 it("offers only what isn't set yet", () => {
   expect(availableChips(DEFAULT_FILTERS, ctx))

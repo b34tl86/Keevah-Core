@@ -35,3 +35,17 @@ it("names each segment's count grouped as its total and the table are", () => {
 it("colours each series from the validated series tokens", () => {
   expect([seriesColor(0), seriesColor(7), seriesColor(8)]).toEqual(["var(--series-1)", "var(--series-8)", "var(--series-1)"]);
 });
+it("says so when there are no bars (tries missed, nobody put through), with no empty chart or table", () => {
+  const bars = { title: "Put through by department", series: [{ key: "warm", label: "Warm" }, { key: "cold", label: "Cold" }], rows: [] };
+  renderPage(<StackedBarsChart bars={bars} empty="Nobody was put through in these dates." />);
+  expect(screen.getByRole("heading", { name: "Put through by department" })).toBeInTheDocument();
+  expect(screen.getByText("Nobody was put through in these dates.")).toBeInTheDocument();
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Legend" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show as a table" })).not.toBeInTheDocument();
+});
+it("has a plain empty message of its own", () => {
+  renderPage(<StackedBarsChart bars={{ ...makeReportResult().bars!, rows: [] }} />);
+  expect(screen.getByText("No calls in these dates.")).toBeInTheDocument();
+});

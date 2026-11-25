@@ -61,7 +61,14 @@ const MAX_DEPARTMENT = 64;
 const MAX_PERSON = 120;
 const MAX_CALLER_NUMBER = 64;
 const MAX_SECONDS = 86_400;
-const SORT_KEY = /^[a-z_]{1,40}$/;
+// Call detail's sortable columns (SORTABLE in backend/services/reports/call_detail.py); no other report sorts.
+const SORTABLE = new Set([
+  "started_at", "caller_id", "caller_name", "caller_company", "disposition", "duration_seconds", "department",
+  "put_through_to", "transfer_wait_seconds", "returned_at",
+]);
+// Custom dates the server takes (FIRST_DAY and LAST_DAY in backend/schemas/reports.py).
+const FIRST_DAY = "2000-01-01";
+const LAST_DAY = "2099-12-31";
 const DAY_MS = 86_400_000;
 
 export interface ReportView {
@@ -95,8 +102,8 @@ const OUTCOMES = Object.keys(OUTCOME_LABELS) as ReportOutcome[];
 
 /**
  * URL params -> filters. A custom range keeps its dates only when they make a real range of at most MAX_DAYS
- * (otherwise the default range); a department-limited member keeps only their own departments (the server
- * narrows the same way, R17); only a super admin names an organisation.
+ * within 2000–2099 (otherwise the default range); a department-limited member keeps only their own departments
+ * (the server narrows the same way, R17); only a super admin names an organisation.
  */
 export function parseReportFilters(
   params: URLSearchParams,
@@ -108,7 +115,8 @@ export function parseReportFilters(
   if (range === "custom") {
     const from = params.get("date_from")?.trim() ?? "";
     const to = params.get("date_to")?.trim() ?? "";
-    if (isIsoDate(from) && isIsoDate(to) && from <= to && daysBetween(from, to) <= MAX_DAYS) {
+    const inRange = FIRST_DAY <= from && from <= to && to <= LAST_DAY; // ISO dates sort as text
+    if (isIsoDate(from) && isIsoDate(to) && inRange && daysBetween(from, to) <= MAX_DAYS) {
       Object.assign(filters, { range, date_from: from, date_to: to });
     }
   } else {
@@ -146,12 +154,12 @@ export function parseReportFilters(
   return filters;
 }
 
-/** URL params -> page, sort (a column key) and direction (descending unless desc=false). */
+/** URL params -> page (at most 999,999), sort (a column the server sorts by) and direction (descending unless desc=false). */
 export function parseReportView(params: URLSearchParams): ReportView {
   const sort = params.get("sort")?.trim() ?? "";
   return {
     page: parsePage(params.get("page")),
-    sort: SORT_KEY.test(sort) ? sort : null,
+    sort: SORTABLE.has(sort) ? sort : null,
     desc: params.get("desc")?.trim() !== "false",
   };
 }

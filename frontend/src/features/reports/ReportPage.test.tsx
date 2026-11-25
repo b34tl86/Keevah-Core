@@ -88,7 +88,7 @@ it("downloads a PDF under the server's file name and says so", async () => {
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["PDF", "Excel", "CSV"]);
   await user.click(screen.getByRole("menuitem", { name: "PDF" }));
   expect(await screen.findByText("Downloaded department-summary-20261124-100500.pdf")).toBeInTheDocument();
-  expect(exports[0]!.body).toEqual({ filters: DEFAULT_FILTERS, format: "pdf" });
+  expect(exports[0]!.body).toEqual({ filters: DEFAULT_FILTERS, format: "pdf", sort: null, desc: true });
   expect(exports[0]!.query.get("tenant_id")).toBe("7");
   expect(saved).toEqual(["department-summary-20261124-100500.pdf"]);
 });
@@ -208,4 +208,39 @@ it("a paged table's print note sends nobody to a download they can't make", asyn
   open("/reports/call_detail");
   expect(await screen.findByText("This print shows rows 1–1 of 120.")).toHaveClass("hidden", "print:block");
   expect(screen.queryByText(/Download Excel or CSV/)).not.toBeInTheDocument();
+});
+it("a download comes in the order on screen", async () => {
+  mockReport(callDetail());
+  stubSaving();
+  const exports = mockExport({ fileName: "call-detail.csv" });
+  const { user } = open("/reports/call_detail?sort=caller_id&desc=false");
+  await user.click(await screen.findByRole("button", { name: "Download" }));
+  await user.click(screen.getByRole("menuitem", { name: "CSV" }));
+  expect(await screen.findByText("Downloaded call-detail.csv")).toBeInTheDocument();
+  expect(exports[0]!.body).toMatchObject({ format: "csv", sort: "caller_id", desc: false });
+});
+it("prints every column: in print the table grows to the page instead of scrolling", async () => {
+  mockReport();
+  open();
+  const table = await screen.findByRole("table", { name: "By department" });
+  const scroller = table.closest("section")!.querySelector(".overflow-x-auto")!;
+  expect(scroller).toHaveClass("overflow-x-auto", "[contain:inline-size]", "print:overflow-visible", "print:[contain:none]");
+});
+it("in print, long text breaks anywhere rather than push columns off the page; short text, numbers and dates don't", async () => {
+  const link = `https://example.com/${"a".repeat(80)}`;
+  mockReport(callDetail({ rows: [{ started_at: "2026-11-20T10:00:00", caller_id: "+971505550101", reference_number: link }] }));
+  open("/reports/call_detail");
+  const table = await screen.findByRole("table", { name: "Calls" });
+  expect(within(table).getByRole("cell", { name: link })).toHaveClass("print:[overflow-wrap:anywhere]");
+  expect(within(table).getByRole("cell", { name: "+971505550101" })).not.toHaveClass("print:[overflow-wrap:anywhere]");
+  expect(within(table).getAllByRole("rowheader")[0]).not.toHaveClass("print:[overflow-wrap:anywhere]"); // the date
+});
+it("Put through with tries missed and nobody put through says so where its bars would be", async () => {
+  const tries = { key: "by_department", title: "By department", columns: [col("name", "Department", "text"), col("not_answered", "Not answered", "int")],
+    rows: [{ name: "Sales", not_answered: 2 }], total: null, total_rows: 1, page: 1, page_size: 1 };
+  mockReport(makeReportResult({ key: "put_through", title: "Put through", heatmap: null, tables: [tries],
+    bars: { title: "Put through by department", series: [{ key: "warm", label: "Warm" }, { key: "cold", label: "Cold" }], rows: [] } }));
+  open("/reports/put_through");
+  expect(await screen.findByText("Nobody was put through in these dates.")).toBeInTheDocument();
+  expect(screen.queryByRole("img", { name: "Put through by department" })).not.toBeInTheDocument();
 });

@@ -17,7 +17,7 @@ function busiestCell(heatmap: Heatmap): string | null {
   return `Busiest: ${heatmap.rows[best.row]} at ${heatmap.columns[best.col]}, ${pluralize(best.n, "call")}.`;
 }
 
-/** An hour column's label, short enough for 24 across a phone: "09:00" -> "09". */
+/** An hour column's label: "09:00" -> "09". */
 const shortHour = (label: string) => label.replace(/:00$/, "");
 
 /**
@@ -52,8 +52,17 @@ export function HeatmapGrid({ heatmap }: { heatmap: Heatmap }) {
               style={{ gridTemplateColumns: `2.25rem repeat(${heatmap.columns.length}, minmax(0, 1fr))` }}
             >
               <span />
+              {/* A phone has room for every third hour, each across its three columns (as BusiestTimes); from sm, every hour. */}
+              {heatmap.columns.map((col, c) =>
+                c % 3 === 0 ? (
+                  <span key={`phone-${col}`} className="text-[11px] text-muted-foreground tabular-nums sm:hidden"
+                        style={{ gridColumn: `span ${Math.min(3, heatmap.columns.length - c)}` }}>
+                    {shortHour(col)}
+                  </span>
+                ) : null,
+              )}
               {heatmap.columns.map((col) => (
-                <span key={col} className="truncate text-center text-[10px] text-muted-foreground tabular-nums">
+                <span key={col} className="hidden text-center text-[10px] text-muted-foreground tabular-nums sm:block">
                   {shortHour(col)}
                 </span>
               ))}

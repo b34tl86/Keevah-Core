@@ -26,6 +26,10 @@ it("the print stylesheet hides the shell and keeps colours, on a report only", (
   expect(print).toMatch(/:has\(\.report-print\)[^{]*\[data-slot="sidebar"\][^{]*\{[^}]*display:\s*none/);
   expect(print).toMatch(/\.report-print \*[^{]*\{[^}]*print-color-adjust:\s*exact/);
   expect(print).toMatch(/\.report-print \[data-slot="table-container"\][^{]*\{[^}]*overflow:\s*visible/);
+  // Heads and cells wrap in print, smaller and without the screen's letter-spacing, so every column fits the page.
+  expect(print).toMatch(/\.report-print \[data-slot="table"\] th,\s*\.report-print \[data-slot="table"\] td\s*\{[^}]*white-space:\s*normal/);
+  expect(print).toMatch(/\.report-print \[data-slot="table"\]\s*\{[^}]*font-size:/);
+  expect(print).toMatch(/\.report-print \[data-slot="table-head"\]\s*\{[^}]*letter-spacing:\s*0/);
   // Every rule is the report's: other pages print as they always have.
   const rules = [...print.slice(print.indexOf("{") + 1).matchAll(/([^{}]+)\{[^{}]*\}/g)].map((m) => m[1]!);
   expect(rules.length).toBeGreaterThan(0);

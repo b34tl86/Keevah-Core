@@ -151,6 +151,9 @@ export type ExportFormat = "pdf" | "xlsx" | "csv";
 export interface ExportRequest {
   filters: ReportFilters;
   format: ExportFormat;
+  /** The order on screen, so a download comes in it too. */
+  sort: string | null;
+  desc: boolean;
 }
 
 export interface ReportInfo {

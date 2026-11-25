@@ -28,3 +28,22 @@ it("says so when there are no calls, with no grid or table", () => {
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
+it("labels the hours so a phone can read them: every third hour below sm, every hour from sm, never an ellipsis", () => {
+  const columns = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
+  const day = heatmap.rows.map((_, r) => columns.map((__, h) => (r + h) % 5));
+  const { container } = renderPage(<HeatmapGrid heatmap={{ ...heatmap, columns, values: day }} />);
+  const grid = screen.getByRole("img", { name: "Peak hours" });
+  const phone = [...grid.children].filter((el): el is HTMLElement => el.classList.contains("sm:hidden"));
+  expect(phone.map((s) => s.textContent)).toEqual(["00", "03", "06", "09", "12", "15", "18", "21"]);
+  for (const label of phone) expect(label.style.gridColumn).toBe("span 3");
+  const wide = [...grid.children].filter((el): el is HTMLElement => el.classList.contains("sm:block"));
+  expect(wide).toHaveLength(24);
+  for (const label of wide) expect(label).toHaveClass("hidden");
+  expect(container.querySelector(".truncate")).toBeNull();
+});
+it("a phone's last hour label spans only the hours left", () => {
+  const columns = ["07:00", "08:00", "09:00", "10:00", "11:00"];
+  renderPage(<HeatmapGrid heatmap={{ ...heatmap, columns, values: heatmap.rows.map(() => [1, 2, 3, 4, 5]) }} />);
+  const phone = [...screen.getByRole("img", { name: "Peak hours" }).children].filter((el): el is HTMLElement => el.classList.contains("sm:hidden"));
+  expect(phone.map((s) => [s.textContent, s.style.gridColumn])).toEqual([["07", "span 3"], ["10", "span 2"]]);
+});

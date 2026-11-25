@@ -92,13 +92,15 @@ function datesLabel(from: string, to: string): string {
   return `${d1} ${M1} ${y1} – ${d2} ${M2} ${y2}`;
 }
 
-const NUMBER_LIKE = /^[\d\s+()-]+$/;
+const NOT_DIGIT = /\P{Nd}/gu;
 
-/** A phone number down to its last three digits ("•••101"); anything else ("anonymous") as given. The server's mask_number. */
+/**
+ * Any value with digits down to its last three ("•••101", "050.123.4567" -> "•••567"); one without ("anonymous") as
+ * given. Digits in any script (\p{Nd}), as the server's mask_number (str.isdecimal).
+ */
 export function maskNumber(n: string): string {
-  if (!NUMBER_LIKE.test(n)) return n;
-  const digits = n.replace(/\D/g, "");
-  return digits ? `•••${digits.slice(-3)}` : n;
+  const digits = [...n.replace(NOT_DIGIT, "")];
+  return digits.length ? `•••${digits.slice(-3).join("")}` : n;
 }
 
 function departmentName(key: string, ctx: ChipContext): string {

@@ -403,4 +403,20 @@
   .report-print [data-slot="table-container"] {
     overflow: visible !important;
   }
+  /* Every column prints: the table is set smaller than on screen (as the PDF's is) and its heads and cells wrap
+     between words so the widest report (Call detail) fits the page's width. No commas here: print.test.ts reads
+     each selector list. */
+  .report-print [data-slot="table"] {
+    font-size: 9px;
+  }
+  .report-print [data-slot="table"] th,
+  .report-print [data-slot="table"] td {
+    white-space: normal;
+    height: auto;
+    padding: 3px 4px;
+  }
+  .report-print [data-slot="table-head"] {
+    font-size: 8px;
+    letter-spacing: 0;
+  }
 }
