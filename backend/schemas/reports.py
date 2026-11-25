@@ -12,6 +12,8 @@ from backend.models import Disposition
 from backend.services.dashboard_stats import MAX_DAYS
 
 MAX_SECONDS = 86400  # a day; the screen caps the call length filter at the same
+FIRST_DAY, LAST_DAY = date(2000, 1, 1), date(2099, 12, 31)  # custom dates; the screen's URL parser keeps the same
+MAX_PAGE = 1_000_000  # far past any report, and well inside SQLite's OFFSET
 
 DepartmentFilter = Annotated[str, StringConstraints(min_length=1, max_length=64)]  # call_logs.department's length
 PersonFilter = Annotated[str, StringConstraints(min_length=1, max_length=120)]  # call_logs.put_through_to's length
@@ -59,6 +61,8 @@ class ReportFilters(BaseModel):
                 raise ValueError("Choose the first day too.")
             if self.date_to < self.date_from:
                 raise ValueError("The last day can't be before the first.")
+            if self.date_from < FIRST_DAY or self.date_to > LAST_DAY:
+                raise ValueError(f"Choose dates from {FIRST_DAY.year} to {LAST_DAY.year}.")
             if (self.date_to - self.date_from).days + 1 > MAX_DAYS:
                 raise ValueError(f"Choose at most {MAX_DAYS} days.")
         if self.min_seconds is not None and self.max_seconds is not None and self.max_seconds < self.min_seconds:
@@ -154,7 +158,7 @@ class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     filters: ReportFilters = ReportFilters()
-    page: Annotated[int, Field(ge=1)] = 1
+    page: Annotated[int, Field(ge=1, le=MAX_PAGE)] = 1
     page_size: Annotated[int, Field(ge=1, le=200)] = 50
     sort: Annotated[str, StringConstraints(max_length=40)] | None = None
     desc: bool = True
@@ -165,6 +169,8 @@ class ExportRequest(BaseModel):
 
     filters: ReportFilters
     format: Literal["pdf", "xlsx", "csv"]
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None  # the order on screen, as ReportRequest
+    desc: bool = True
 
 
 class ReportInfo(BaseModel):

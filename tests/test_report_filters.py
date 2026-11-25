@@ -110,6 +110,11 @@ def test_compared_with():
     ({"range": "custom", "date_from": date(2026, 1, 3), "date_to": date(2026, 1, 2)},
      "The last day can't be before the first."),
     ({"range": "custom", "date_from": date(2025, 1, 1), "date_to": date(2026, 1, 2)}, "Choose at most 366 days."),
+    ({"range": "custom", "date_from": date(1, 1, 1), "date_to": date(1, 1, 2)}, "Choose dates from 2000 to 2099."),
+    ({"range": "custom", "date_from": date(9999, 12, 30), "date_to": date(9999, 12, 31)},
+     "Choose dates from 2000 to 2099."),
+    ({"range": "custom", "date_from": date(1999, 12, 31), "date_to": date(2000, 1, 1)}, "Choose dates from 2000 to 2099."),
+    ({"range": "custom", "date_from": date(2099, 12, 31), "date_to": date(2100, 1, 1)}, "Choose dates from 2000 to 2099."),
     ({"min_seconds": 120, "max_seconds": 60}, "The longest can't be shorter than the shortest."),
     ({"surprise": 1}, "Extra inputs are not permitted"),
 ])
@@ -218,8 +223,15 @@ def test_each_chip(ctx, kwargs, chip):
 
 # --- text
 def test_mask_number():
-    assert [mask_number(n) for n in ("+971505550101", "+971 50 555 0101", "12", "anonymous", None)] == \
-        ["•••101", "•••101", "•••12", "anonymous", None]
+    assert [mask_number(n) for n in ("+971505550101", "+971 50 555 0101", "12", "anonymous", None, "")] == \
+        ["•••101", "•••101", "•••12", "anonymous", None, ""]
+
+
+def test_mask_number_masks_any_value_with_digits():
+    """A callback number is free text: whatever digits it holds, in any script, are a number to hide, as on screen."""
+    assert [mask_number(n) for n in ("050.123.4567", "0501234567 ext 12", "+971501234567 (mobile)", "٠٥٠١٢٣٤٥٦٧")] == \
+        ["•••567", "•••712", "•••567", "•••٥٦٧"]
+    assert mask_number("x²³") == "x²³"  # superscripts aren't decimal digits, here or on screen (\p{Nd})
 
 
 def test_text_helpers():
@@ -269,7 +281,8 @@ def test_a_blank_caller_number_is_no_filter_and_dates_count_only_for_custom():
     assert ReportFilters(date_from=date(2026, 1, 3)).range == "last_7_days"  # no "Choose the last day too."
 
 
-@pytest.mark.parametrize("kwargs", [{"page": 0}, {"page_size": 0}, {"page_size": 201}, {"sort": "x" * 41}, {"x": 1}])
+@pytest.mark.parametrize("kwargs", [{"page": 0}, {"page": 1_000_001}, {"page_size": 0}, {"page_size": 201},
+                                    {"sort": "x" * 41}, {"x": 1}])
 def test_report_request_bounds(kwargs):
     from backend.schemas.reports import ReportRequest
     with pytest.raises(ValidationError):

@@ -150,7 +150,8 @@ def export_report(key: str, body: ExportRequest, request: Request, db: Session =
     """The report as a file. Downloads take customer data out of the system, so each is audited."""
     report = _report(key)
     filters = _scoped(body.filters, scope)
-    result = report.build(db, scope, ReportRequest(filters=filters), _context(db, scope, for_export=True))
+    result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc),
+                          _context(db, scope, for_export=True))
     media_type, render = FORMATS[body.format]
     content = render(result)  # a CSV streams from the result after the response starts
     rows = len(result.tables[0].rows) if result.tables else 0

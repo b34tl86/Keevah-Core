@@ -152,6 +152,24 @@ def test_excel_and_pdf_downloads_open(owner_client, calls):
     assert pdf.headers["content-type"] == "application/pdf" and pdf.content[:4] == b"%PDF"
 
 
+def test_a_download_follows_the_sort_on_screen(owner_client, calls):
+    def numbers(**sort):
+        resp = owner_client.post("/api/reports/call_detail/export", json={"filters": DAY, "format": "csv", **sort},
+                                 headers=CSRF)
+        assert resp.status_code == 200
+        return [row[1].lstrip("'") for row in list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))[1:]]
+    assert numbers() == ["+15550002222", "+15550001111"]  # newest first, the later call breaking the tie
+    assert numbers(sort="caller_id", desc=False) == ["+15550001111", "+15550002222"]
+    assert numbers(sort="caller_id", desc=True) == ["+15550002222", "+15550001111"]
+
+
+def test_dates_at_the_calendars_edges_are_refused_not_a_crash(owner_client):
+    edge = {"range": "custom", "date_from": "9999-12-30", "date_to": "9999-12-31"}
+    resp = run(owner_client, filters=edge)
+    assert resp.status_code == 422 and "Choose dates from 2000 to 2099." in resp.text
+    assert export(owner_client, "csv", **edge).status_code == 422
+
+
 def test_every_download_is_audited_without_the_callers_number(owner_client, db, tenant, calls):
     export(owner_client, "csv", caller_number="+15550001111")
     (event,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.exported")).all()

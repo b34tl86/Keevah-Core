@@ -18,6 +18,7 @@ from backend.schemas.reports import (
     Table,
 )
 from backend.services.reports.filters import (
+    NO_DEPARTMENT,
     NO_DEPARTMENT_LABEL,
     OTHER_DEPARTMENTS_LABEL,
     card,
@@ -65,9 +66,13 @@ def _counted(attempt: dict) -> str | None:
 
 
 def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
+    """The people and departments filters pick what counts, not which calls are read: a call put through counts
+    under its person and department, and a try under its own, so a try that went to Ana on a call put through to Sam
+    counts when the filter is Ana and not when it is Sam. Every other filter, and the scope, picks the calls."""
     f = scoped_filters(req.filters, scope)
     period = resolve_period(f, ctx.time_zone, ctx.today)
-    calls = db.execute(report_query(scope, f, period.start, period.end, [
+    every = f.model_copy(update={"people": [], "departments": []})
+    calls = db.execute(report_query(scope, every, period.start, period.end, [
         CallLog.disposition, CallLog.transfer_warm, CallLog.put_through_to, CallLog.department,
         CallLog.transfer_attempts]))
     people: dict[str, Counter[str]] = {}
@@ -78,22 +83,24 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         for count in counts:
             tally[count] += 1
 
-    def add_person(name: str | None, *counts: str) -> None:
-        """A call or try with nobody named counts under "No one by name"; a people filter keeps only those chosen."""
-        name = name or NO_ONE
-        if not f.people or name in f.people:
-            add(people, name, *counts)
+    def chosen(person: str | None, department: str | None) -> bool:
+        """The filters, on one call put through or one try: "none" is no department, as on the call log."""
+        if f.people and person not in f.people:
+            return False
+        return not f.departments or (department or NO_DEPARTMENT) in f.departments
+
+    def add_both(person: str | None, department: str | None, *counts: str) -> None:
+        """A call or try with nobody named counts under "No one by name"."""
+        if chosen(person, department):
+            add(people, person or NO_ONE, *counts)
+            add(departments, department_cell(department, scope, ctx), *counts)
 
     for disposition, warm, person, department, attempts in calls:
         if disposition == Disposition.transferred:
-            style = "warm" if warm else "cold"
-            add_person(person, "put_through", style)
-            add(departments, department_cell(department, scope, ctx), "put_through", style)
+            add_both(person, department, "put_through", "warm" if warm else "cold")
         for attempt in attempts or []:
-            if (count := _counted(attempt)) is None:
-                continue
-            add_person(attempt.get("person"), count)
-            add(departments, department_cell(attempt.get("department"), scope, ctx), count)
+            if (count := _counted(attempt)) is not None:
+                add_both(attempt.get("person"), attempt.get("department"), count)
 
     by_person = _table("by_person", "By person", "Person", people)
     by_department = _table("by_department", "By department", "Department", departments, _LAST)

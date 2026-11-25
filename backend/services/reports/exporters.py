@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 import arabic_reshaper
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from reportlab.graphics.shapes import Drawing, Rect, String
@@ -92,6 +91,9 @@ def to_csv(result: ReportResult) -> Iterator[str]:
 _SHEET_NAME_BAD = re.compile(r"[\[\]:*?/\\]")
 _SHEET_NAME_MAX = 31
 _COLUMN_WIDTH_MAX = 50
+# What an XML file can't hold: openpyxl's ILLEGAL_CHARACTERS_RE (control characters), the noncharacters U+FFFE and
+# U+FFFF, and lone surrogates. A caller id is decoded with errors="replace", so any of them can reach a cell.
+_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _sheet_title(title: str, taken: set[str]) -> str:
@@ -120,7 +122,7 @@ def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> 
     elif column.kind == "bool":
         value = "Yes" if value else "No"
     elif column.kind != "int":
-        value = ILLEGAL_CHARACTERS_RE.sub("", str(value))
+        value = _NOT_XML.sub("", str(value))
     cell = WriteOnlyCell(ws, value=value)
     if column.kind == "text" and value is not None:
         cell.data_type = "s"  # openpyxl would otherwise store a leading "=" as a formula
@@ -405,6 +407,7 @@ def _pdf_cell(text: str, width: float, style: ParagraphStyle) -> str | Paragraph
 _TYPICAL = 0.9  # a column's usual width is this percentile of its cells' widths
 _FREE_TEXT = 150  # a text column whose usual cell is wider than this is free text (a summary): it takes what's left
 _FREE_MIN = 80
+_LONGEST_WORD = _FREE_MIN / _CELL_SIZE  # at 1 pt: a longer word (a pasted blob) breaks rather than widen its column
 
 
 def _text_width(text: str, font: str, size: float) -> float:
@@ -425,9 +428,9 @@ def _layout(columns: list[Column], lines: list[tuple[list[str], str]], frame: fl
     for i, column in enumerate(columns):
         cells = [_text_width(texts[i], font, 1) for texts, font in lines]  # at 1 pt; widths scale with the size
         typical.append(usual(cells))
-        if column.kind == "text":  # wraps between words: its usual longest word
-            least = usual([max((_text_width(word, font, 1) for word in texts[i].split()), default=0.0)
-                           for texts, font in lines])
+        if column.kind == "text":  # wraps between words: its usual longest word, and breaks a longer one than this
+            least = min(usual([max((_text_width(word, font, 1) for word in texts[i].split()), default=0.0)
+                               for texts, font in lines]), _LONGEST_WORD)
         else:  # a number, length, date or time never breaks
             least = max(cells, default=0.0)
         header = max((_text_width(word, "NotoSans-Bold", 1) for word in column.label.split()), default=0.0)
@@ -437,8 +440,9 @@ def _layout(columns: list[Column], lines: list[tuple[list[str], str]], frame: fl
         floors = [size * width + edge for width in unbroken]
         if sum(floors) <= frame:
             break
-    else:
-        return size, [f * frame / sum(floors) for f in floors]  # too many columns even then: every one shrinks
+    else:  # too many columns even then: every one gives up its room above the padding in proportion
+        return size, [edge + (f - edge) * (frame - edge * len(floors)) / (sum(floors) - edge * len(floors))
+                      for f in floors]
     naturals = [max(floor, size * common + edge) for floor, common in zip(floors, typical)]
     free = [column.kind == "text" and natural > _FREE_TEXT for column, natural in zip(columns, naturals)]
     widths = [max(floor, _FREE_MIN) if is_free else natural for floor, natural, is_free in zip(floors, naturals, free)]

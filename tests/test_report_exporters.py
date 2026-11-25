@@ -234,3 +234,23 @@ def test_a_full_day_heatmap_fits_the_page():
     assert sum(exporters._heatmap(heatmap, frame)._colWidths) <= frame
     text = pdf_text(to_pdf(sample().model_copy(update={"heatmap": heatmap})))
     assert "00:00" in text and "23:00" in text
+
+
+def test_xlsx_drops_characters_excel_cant_hold():
+    """Caller ids are decoded with errors="replace", so a noncharacter or a lone surrogate can reach a cell."""
+    rows = [{**ROWS[0], "department": "a\ufffeb\uffffc\ud800d\x01e"}]
+    ws = load_workbook(io.BytesIO(to_xlsx(sample(rows=rows))))["Departments"]
+    assert ws["A2"].value == "abcde"
+
+
+def test_a_pdf_renders_an_unbroken_word_of_thousands_of_characters():
+    """A pasted blob in a summary: the word breaks across lines and every other column keeps its width."""
+    from backend.services.reports.call_detail import COLUMNS as CALL_COLUMNS
+    from backend.services.reports.call_detail import SUMMARY_COLUMNS
+    columns = [*CALL_COLUMNS, *SUMMARY_COLUMNS]
+    rows = [{"started_at": datetime(2026, 11, 24, 10, 5), "caller_id": "•••101", "disposition": "Put through",
+             "ai_summary": "See " + "x" * 3_000, "caller_company": "y" * 1_000}]
+    wide = Table(key="calls", title="Calls", columns=columns, rows=rows, total_rows=1, page=1, page_size=1)
+    text = pdf_text(to_pdf(sample(tables=[wide])))
+    assert "2026-11-24 14:05" in text  # the date column kept its width: it didn't break
+    assert text.count("x") >= 3_000
