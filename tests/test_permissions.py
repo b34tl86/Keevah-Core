@@ -70,13 +70,13 @@ def test_switches_take_caps_away_from_everyone_but_owners_and_admins():
     assert effective_caps(builtin("manager"), Access(True, True, frozenset({"support"}))) == MANAGER - {
         Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS}
     assert effective_caps(builtin("owner"), Access(False, False, frozenset({"support"}))) == frozenset(Cap)
+    assert effective_caps(custom(Cap.CALLS_EXPORT, Cap.CALLS_VIEW), Access(True, False, None)) == {Cap.CALLS_VIEW}
 
 
 def test_the_export_switch_takes_report_downloads_too():
     off = effective_caps(builtin("manager"), Access(True, False, None))
     assert Cap.REPORTS_VIEW in off and Cap.REPORTS_EXPORT not in off and Cap.CALLS_EXPORT not in off
     assert Cap.REPORTS_EXPORT in effective_caps(builtin("manager"), Access(True, True, frozenset({"support"})))
-    assert effective_caps(custom(Cap.CALLS_EXPORT, Cap.CALLS_VIEW), Access(True, False, None)) == {Cap.CALLS_VIEW}
 
 
 def test_normalise_access():

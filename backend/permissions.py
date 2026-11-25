@@ -101,7 +101,7 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.REPORTS_VIEW: CapInfo("Reports", "View reports",
                               "Open the ready-made reports on calls, messages and departments."),
     Cap.REPORTS_EXPORT: CapInfo("Reports", "Download reports", "Download reports as PDF, Excel or CSV."),
-    Cap.USAGE_VIEW: CapInfo("Reports", "View usage","Minutes and calls used each month."),
+    Cap.USAGE_VIEW: CapInfo("Reports", "View usage", "Minutes and calls used each month."),
     Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
     Cap.INTEGRATIONS_MANAGE: CapInfo("Integrations", "Manage webhooks and API tokens",
                                      "Send call events to other systems and let them read calls and messages."),
