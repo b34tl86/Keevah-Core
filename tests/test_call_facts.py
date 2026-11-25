@@ -1,14 +1,19 @@
 from datetime import datetime
+from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from backend.database import run_migrations
-from backend.models import CallLog, Disposition, SystemSetting
-from backend.services import call_facts
+from backend.models import CallerOptOut, CallLog, CallTallyBreakdown, Disposition, SystemSetting
+from backend.schemas.call_log import CallLogIngest
+from backend.services import call_blocking, call_facts, call_service, caller_data
 from backend.services.call_facts import call_department, call_person, fill_report_fields
 from backend.services.call_tally import reached
+from backend.services.phone_numbers import e164
 from tests.conftest import make_call_log
+from tests.test_call_blocking import SPAMMER, block
 from tests.test_call_tally import WEEKDAYS_9_TO_6
+from tests.test_internal_router import SECRET, _ingest_payload
 
 KNOWN = {"billing", "support"}
 ACCEPTED_BILLING = {"department": "billing", "person": "Ann", "style": "warm", "outcome": "accepted",
@@ -98,3 +103,74 @@ def test_old_calls_are_filled_in_once(db, tenant):
     assert call_facts.backfill(db) == 0  # a second start leaves the calls alone
     db.expire_all()
     assert put_through.department is None
+
+
+# ------------------------------------------------------------------ saved with each call
+
+BLOCKED_UUID = "0d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+
+
+def _saved(client, db, **fields) -> CallLog:
+    uuid = str(uuid4())
+    resp = client.post(f"/internal/calls/ingest?tenant_id={fields.pop('tenant').id}", headers=SECRET,
+                       json=_ingest_payload(call_uuid=uuid, **fields))
+    assert resp.status_code == 201, resp.text
+    return db.scalar(select(CallLog).where(CallLog.call_uuid == uuid))
+
+
+def test_a_saved_call_records_its_facts(client, db, tenant):
+    tenant.time_zone, tenant.opening_hours = "Asia/Dubai", WEEKDAYS_9_TO_6
+    db.commit()
+    call = _saved(client, db, tenant=tenant, started_at="2026-10-20T16:00:00", disposition="transferred",
+                  transferred_to_extension="1001", transfer_warm=True, transfer_attempts=[ACCEPTED_BILLING],
+                  transfer_wait_seconds=14)
+    assert (call.department, call.put_through_to, call.transfer_wait_seconds, call.after_hours) == \
+        ("billing", "Ann", 14, True)
+
+
+def test_keevas_note_and_the_summarys_pick_name_the_department(client, db, tenant):
+    assert _saved(client, db, tenant=tenant, department_noted="support").department == "support"
+    assert _saved(client, db, tenant=tenant, summary_department="support").department == "support"
+    assert _saved(client, db, tenant=tenant, department_noted="billing",
+                  summary_department="support").department == "billing"
+    assert _saved(client, db, tenant=tenant, summary_department="marketing").department is None
+
+
+def test_an_older_telephony_service_still_saves(client, db, tenant):
+    call = _saved(client, db, tenant=tenant)  # none of the new fields
+    assert (call.department, call.put_through_to, call.transfer_wait_seconds, call.after_hours) == \
+        (None, None, None, None)
+
+
+def test_values_that_cant_be_right_are_refused(client, tenant):
+    for bad in ({"transfer_wait_seconds": -1}, {"department_noted": "x" * 65}):
+        resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET,
+                           json=_ingest_payload(**bad))
+        assert resp.status_code == 422
+
+
+def test_an_opted_out_caller_keeps_the_calls_department(client, db, tenant):
+    number = "+15550001234"  # _ingest_payload's caller_id
+    db.add(CallerOptOut(tenant_id=tenant.id,
+                        number_hash=caller_data.opt_out_hash(tenant.id, e164(number, tenant.country_code))))
+    db.commit()
+    call = _saved(client, db, tenant=tenant, disposition="voicemail", voicemail_message="Call me back",
+                  summary_department="support")
+    assert (call.voicemail_message, call.caller_name, call.department) == (None, None, "support")
+
+
+def test_a_blocked_call_records_after_hours(db, tenant):
+    tenant.time_zone, tenant.opening_hours = "Asia/Dubai", WEEKDAYS_9_TO_6
+    block(db, tenant)
+    call_blocking.screen(db, tenant, caller_id=SPAMMER, caller_name=None, call_uuid=BLOCKED_UUID,
+                         live_model="test", now=datetime(2026, 10, 20, 16, 0))
+    db.commit()
+    call = db.scalar(select(CallLog).where(CallLog.call_uuid == BLOCKED_UUID))
+    assert (call.after_hours, call.department, call.put_through_to) == (True, None, None)
+
+
+def test_the_dashboard_still_counts_departments_by_who_was_put_through(db, tenant):
+    data = CallLogIngest.model_validate(_ingest_payload(disposition="voicemail", department_noted="support"))
+    call, _ = call_service.ingest_call(db, tenant.id, data)
+    assert call.department == "support"
+    assert db.scalars(select(CallTallyBreakdown).where(CallTallyBreakdown.kind == "department")).all() == []

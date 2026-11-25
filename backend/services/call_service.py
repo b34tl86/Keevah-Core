@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_blocking, call_tally, caller_data, local_time, returning_callers, test_calls
+from backend.services import call_blocking, call_facts, call_tally, caller_data, local_time, returning_callers, test_calls
 from backend.services.knowledge import questions as knowledge_questions
 from backend.services.phone_numbers import e164
 
@@ -39,9 +39,10 @@ class CallLogFilters:
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
-    """Calls offered to any of these departments: one named in transfer_attempts (calls since v1.0), or put
-    through to one's extension (older calls, through the organisation's current extensions). A name the
-    organisation no longer has still matches the calls recorded under it; an empty set matches nothing."""
+    """Calls offered to, or about, any of these departments: one named in transfer_attempts (calls since v1.0), the
+    call's own department, or put through to one's extension (older calls, through the organisation's current
+    extensions). A name the organisation no longer has still matches the calls recorded under it; an empty set
+    matches nothing."""
     if not departments:
         return false()
     names = sorted(departments)
@@ -49,9 +50,10 @@ def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElem
     offered = exists(select(literal_column("1")).select_from(attempt)
                      .where(func.json_extract(attempt.c.value, "$.department").in_(names)))
     extensions = sorted({ext for name, ext in (tenant.department_extensions or {}).items() if name in departments and ext})
+    about = CallLog.department.in_(names)
     if not extensions:
-        return offered
-    return or_(offered, CallLog.transferred_to_extension.in_(extensions))
+        return or_(offered, about)
+    return or_(offered, about, CallLog.transferred_to_extension.in_(extensions))
 
 
 def _contains(value: str) -> str:
@@ -177,13 +179,17 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         if existing is not None:
             return existing, False
 
-    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={"transcripts", "unanswered_questions", "security_flags"}))
+    log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={
+        "transcripts", "unanswered_questions", "security_flags", "department_noted", "summary_department",
+        "transfer_wait_seconds"}))
     if data.security_flags:
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     tenant = db.get(Tenant, tenant_id)
+    call_facts.fill_report_fields(log, tenant, noted_department=data.department_noted,
+                                  summary_department=data.summary_department, wait_seconds=data.transfer_wait_seconds)
     # A number that asked not to be recorded or transcribed (issue #37): the call keeps its time and outcome only,
     # its questions aren't kept, and the caller is never saved as a contact.
     private = caller_data.is_opted_out(db, tenant_id, e164(data.caller_id, tenant.country_code))
