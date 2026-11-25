@@ -12,7 +12,8 @@ from telephony.audiosocket import KIND_AUDIO, KIND_UUID, encode_frame
 from telephony.consult import ACCEPTED
 from telephony.hold_music import MUSIC_PEAK, MUSIC_RMS, RATE, TRACKS, track_pcm
 from telephony.waiting import FADE_FRAMES, WaitingAudio, WaitingPlayer, load_upload
-from tests.test_call_session import FAST, FakeBridge, FakeTransferer, FakeWriter, build, hang_up, until
+from tests.test_call_session import (FAST, FakeBridge, FakeTransferer, FakeWriter, assert_valid_ingest, build, hang_up,
+                                     until, with_options)
 
 
 def samples(pcm: bytes) -> np.ndarray:
@@ -286,3 +287,68 @@ async def test_a_waiting_test_call_plays_then_hangs_up_and_reports_back(tmp_path
     assert sum(f in ambient for f in frames) >= 50 and writer.closed
     assert backend.finished == [(7, uuid)]
     assert (await service.call_ended({"agi_arg_1": uuid})) == {"KEEVAH_END": "hangup"}
+
+
+# ------------------------------------------------------------------ how long the caller waited (reports)
+
+
+async def test_the_wait_during_a_warm_transfer_is_recorded():
+    bridge = ComesBack()
+    session, reader, _ = build(bridge, transferer=FakeTransferer(ring_seconds=0.8, decision="declined"))
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes, timeout=3)
+    await until(lambda: not session._hold)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["transfer_wait_seconds"] == 1  # rang 0.8 s, then Keeva came back: about 0.85 s
+    assert_valid_ingest(payload)
+
+
+async def test_waits_add_up_across_a_transfer_and_a_missed_takeover():
+    bridge = ComesBack()
+    session, reader, _ = build(bridge, transferer=FakeTransferer(ring_seconds=0.8, decision="declined"))
+    call = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: bridge.notes, timeout=3)
+    await until(lambda: not session._hold)
+    session.transferer.answer = False  # the takeover rings 0.8 s and nobody answers
+    assert await asyncio.wait_for(session.put_through_task("100", by="Sam", reason="taken"), 3) == "no_answer"
+    hang_up(reader)
+    assert (await asyncio.wait_for(call, 3))["transfer_wait_seconds"] == 2  # about 1.7 s
+
+
+async def test_an_answered_takeover_records_the_wait_until_it_was_answered():
+    session, _reader, _ = build(FakeBridge(), transferer=FakeTransferer(ring_seconds=0.8, decision=ACCEPTED))
+    call = asyncio.create_task(session.run())
+    await until(lambda: any(t.get_name() == "silence" for t in session._tasks))
+    task = session.put_through_task("100", by="Sam Lee", reason="taken")
+    await asyncio.wait({task}, timeout=3)
+    payload = await asyncio.wait_for(call, 3)
+    assert payload["transferred_to_extension"] == "100" and payload["transfer_wait_seconds"] == 1
+
+
+@pytest.mark.parametrize("end", ["caller hangs up", "service restarts"])
+async def test_a_wait_cut_short_is_still_recorded(end):
+    session, reader, _ = build(FakeBridge(), transferer=FakeTransferer(answer=None))  # rings until cancelled
+    task = asyncio.create_task(session.run())
+    session.bridge.tool("request_warm_transfer", department="billing")
+    await until(lambda: session._hold)
+    await asyncio.sleep(0.8)
+    if end == "caller hangs up":
+        hang_up(reader)
+        payload = await asyncio.wait_for(task, 3)
+    else:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 3)
+        payload = session.backend.ingested[-1][1]
+    assert payload["transfer_wait_seconds"] == 1
+
+
+async def test_a_cold_transfer_has_no_wait_keeva_can_measure():
+    session, _reader, _ = build(FakeBridge())
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    task = asyncio.create_task(session.run())
+    session.bridge.tool("request_warm_transfer", department="billing")
+    assert "transfer_wait_seconds" not in await asyncio.wait_for(task, 3)

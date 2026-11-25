@@ -20,6 +20,7 @@ from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_HANGUP, encode_fra
 from telephony.call_session import CallContext, CallSession, Timing
 from telephony.consult import ConsultContext, ConsultResult
 from telephony.gemini_audio_bridge import INTERRUPTED, ToolCall
+from telephony.summary import Notes
 
 UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
 CHANNEL = "PJSIP/acme-trunk-00000001"
@@ -2137,3 +2138,54 @@ async def test_a_warm_transfer_names_the_callers_channel_for_after_the_bridge():
     assert payload["end_reason"] == "transferred"
     (consult,) = session.consults.opened.values()
     assert consult.caller_channel == CHANNEL
+
+
+# ---------------------------------------------------------------- reports: the department of the call
+
+async def test_keeva_notes_the_department_of_the_call():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("collect_caller_info", caller_name="Ann", department="billing")
+    await until(lambda: session.department_noted == "billing")
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["department_noted"] == "billing" and "summary_department" not in payload
+    assert_valid_ingest(payload)
+
+
+async def test_a_message_names_the_department_and_an_unknown_one_is_ignored():
+    bridge = FakeBridge()
+    session, _reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("leave_voicemail_note", message="Call me back", department="billing")
+    bridge.tool("leave_voicemail_note", message="Call me back today", department="marketing")
+    bridge.tool("end_call")
+    assert (await asyncio.wait_for(task, 3))["department_noted"] == "billing"
+
+
+async def test_a_call_with_no_department_or_wait_sends_neither():
+    session, reader, _ = build()
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert not {"department_noted", "summary_department", "transfer_wait_seconds"} & payload.keys()
+
+
+@pytest.mark.parametrize("noted, sent", [(None, {"summary_department": "billing"}),
+                                         ("billing", {"department_noted": "billing"})])
+async def test_the_summarys_department_is_sent_only_when_keeva_noted_none(noted, sent):
+    async def picking(transcripts, info, config=None):
+        return Notes("Asked about an invoice.", [], department="billing")
+
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "It's about my invoice", "timestamp_ms": 10}]
+    session, reader, _ = build(bridge, summarize=picking)
+    task = asyncio.create_task(session.run())
+    if noted:
+        bridge.tool("collect_caller_info", department=noted)
+        await until(lambda: session.department_noted == noted)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert {k: payload[k] for k in ("department_noted", "summary_department") if k in payload} == sent
+    assert_valid_ingest(payload)

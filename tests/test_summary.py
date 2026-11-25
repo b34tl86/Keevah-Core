@@ -1,5 +1,6 @@
 """Call summaries survive a busy, retired or hung Gemini model (a real call lost its summary to a 503)."""
 import asyncio
+import json
 
 import pytest
 
@@ -76,3 +77,36 @@ async def test_an_empty_or_identical_backup_means_retrying_the_main_model(fallba
     call = fake({"main": [Busy(), GOOD]})
     await summarize_call(resilient_generator(call, "main", fallback, retry_delay=0), TRANSCRIPT, {})
     assert call.calls == ["main", "main"]
+
+
+async def test_the_summary_picks_a_department_from_the_list():
+    prompts = []
+
+    async def generate(prompt):
+        prompts.append(prompt)
+        return '{"summary": "Double charge.", "action_items": [], "department": "billing"}'
+
+    notes = await summarize_call(generate, TRANSCRIPT, {}, departments=["billing", "sales"])
+    assert notes.department == "billing" and "departments the call was about: billing, sales" in prompts[0]
+    summary, items = notes  # still a pair
+    assert (summary, items) == ("Double charge.", [])
+
+
+@pytest.mark.parametrize("departments, picked", [(["billing", "sales"], "marketing"), ([], "billing"),
+                                                 (["billing"], "")])
+async def test_a_department_not_on_the_list_is_dropped(departments, picked):
+    async def generate(prompt):
+        return json.dumps({"summary": "x", "action_items": [], "department": picked})
+
+    assert (await summarize_call(generate, TRANSCRIPT, {}, departments=departments)).department is None
+
+
+async def test_without_departments_the_prompt_doesnt_ask_for_one():
+    prompts = []
+
+    async def generate(prompt):
+        prompts.append(prompt)
+        return GOOD
+
+    assert (await summarize_call(generate, TRANSCRIPT, {})).department is None
+    assert '"department"' not in prompts[0]
