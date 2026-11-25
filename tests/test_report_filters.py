@@ -190,7 +190,7 @@ def test_every_chip_in_order():
         include_test=True, returned="not_returned", min_seconds=60, max_seconds=300, needs_attention=True,
         flagged=True, spam=True, mask_numbers=True,
     ) == ["Date: 28 Oct – 3 Nov 2026", "After hours only", "Departments: Billing, No department",
-          "People: Ann Lee, Bob Ray", "Outcomes: Put through, Message taken", "Caller number starts with +9715",
+          "People: Ann Lee, Bob Ray", "Outcomes: Put through, Message taken", "Caller number starts with •••715",
           "Outside callers only", "Includes test calls", "Messages: not returned", "Call length: 1:00–5:00",
           "Needs attention", "Asked for instructions", "Likely spam", "Caller numbers masked",
           "Organisation: all (3)"]
@@ -256,7 +256,7 @@ def test_chips_keep_the_order_asked_in():
 @pytest.mark.parametrize("kwargs", [
     {"min_seconds": 86401}, {"max_seconds": 86401}, {"min_seconds": -1}, {"tenant_id": 0},
     {"departments": ["x" * 65]}, {"people": ["x" * 121]}, {"departments": ["a"] * 51},
-    {"caller_number": "1" * 65}, {"outcomes": ["missed"]},
+    {"caller_number": "1" * 65}, {"outcomes": ["missed"]}, {"departments": [""]}, {"people": [""]},
 ])
 def test_filters_refuse_out_of_bounds_values(kwargs):
     with pytest.raises(ValidationError):
@@ -281,3 +281,13 @@ def test_a_custom_range_through_today_compares_by_this_time():
                        "UTC", TODAY)
     assert p.to_today and compared_with(p) == "the 11 days before by this time"
     assert p.prev_end == p.prev_start + (NOW_UTC - p.start)
+
+
+@pytest.mark.parametrize("kwargs, chip", [
+    ({"caller_number": "+9715", "caller_match": "starts_with"}, "Caller number starts with +9715"),
+    ({"caller_number": "+9715", "caller_match": "starts_with", "mask_numbers": True},
+     "Caller number starts with •••715"),
+    ({"caller_number": "anonymous", "mask_numbers": True}, "Caller number: anonymous"),
+])
+def test_a_masked_report_never_shows_the_caller_number_in_its_chip(kwargs, chip):
+    assert chip in chips(**kwargs)

@@ -210,7 +210,10 @@ def _call_length(filters: ReportFilters) -> str | None:
 
 def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> list[str]:
     """What the report was asked for, in words, in a fixed order. Date, departments, person and test calls always
-    show; the rest only when set. Lists keep the order they were asked in."""
+    show; the rest only when set. Lists keep the order they were asked in.
+
+    Give it scoped_filters(...)'s output, never the raw request, so a department-limited viewer never sees another
+    department's key. A masked report masks the caller number here too: its chip must not undo the mask."""
     chips = [f"Date: {period.label if filters.range == 'custom' else _RANGE_WORDS[filters.range]}"]
     if filters.hours == "business":
         chips.append("Business hours only")
@@ -227,11 +230,9 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
     if filters.outcomes:
         chips.append("Outcomes: " + ", ".join(OUTCOME_LABELS[o.value] for o in filters.outcomes))
     if filters.caller_number:
-        if filters.caller_match == "starts_with":
-            chips.append(f"Caller number starts with {filters.caller_number}")
-        else:
-            shown = mask_number(filters.caller_number) if filters.mask_numbers else filters.caller_number
-            chips.append(f"Caller number: {shown}")
+        shown = mask_number(filters.caller_number) if filters.mask_numbers else filters.caller_number
+        chips.append(f"Caller number starts with {shown}" if filters.caller_match == "starts_with"
+                     else f"Caller number: {shown}")
     if filters.callers == "staff":
         chips.append("Staff only")
     elif filters.callers == "outside":
@@ -284,7 +285,7 @@ def duration_text(seconds: int | None) -> str:
 def change_note(now: int, before: int, unit: str, against: str) -> tuple[str, int]:
     """ "↑ 20% on the 7 days before" and its direction (1, -1, or 0 for "Same as …"). From fewer than 10 before,
     the plain difference in `unit` instead ("↑ 1 call on …"), never a percentage of next to nothing. The
-    dashboard's change line."""
+    dashboard's change line. The plural is `unit` + "s", so pass a count noun such as "call"."""
     difference = now - before
     size = abs(difference)
     if before < PLAIN_BELOW:
