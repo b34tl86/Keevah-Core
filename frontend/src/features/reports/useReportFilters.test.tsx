@@ -1,0 +1,82 @@
+import { screen } from "@testing-library/react";
+import { makeMe, renderPage } from "@/test/render";
+import { DEFAULT_FILTERS, parseReportFilters, parseReportView, reportSearchParams, useReportFilters } from "./useReportFilters";
+
+const parse = (qs: string, canFilterTenant = false, departments: string[] | null = null) =>
+  parseReportFilters(new URLSearchParams(qs), { canFilterTenant, departments });
+
+it("defaults to the last 7 days with everything else off", () => {
+  expect(parse("")).toEqual(DEFAULT_FILTERS);
+  expect(DEFAULT_FILTERS).toMatchObject({ range: "last_7_days", hours: "all", departments: [], returned: "all", include_test: false, tenant_id: null, mask_numbers: false });
+});
+it("keeps a real custom range only", () => {
+  expect(parse("range=custom&date_from=2026-11-01&date_to=2026-11-10")).toMatchObject({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-10" });
+  expect(parse("range=custom&date_from=2026-11-10&date_to=2026-11-01")).toMatchObject({ range: "last_7_days", date_from: null, date_to: null });
+  expect(parse("range=custom&date_from=2025-01-01&date_to=2026-11-10").range).toBe("last_7_days"); // over 366 days
+  expect(parse("range=today&date_from=2026-11-01")).toMatchObject({ range: "today", date_from: null });
+  expect(parse("range=bogus").range).toBe("last_7_days");
+});
+it("reads lists from repeated params, deduped, without blanks or unknown outcomes", () => {
+  expect(parse("departments=sales&departments=none&departments=sales&departments=").departments).toEqual(["sales", "none"]);
+  expect(parse("outcomes=voicemail&outcomes=bogus").outcomes).toEqual(["voicemail"]);
+  expect(parse("people=Ana%20Kaya&people=Bo%2C%20Lee").people).toEqual(["Ana Kaya", "Bo, Lee"]);
+});
+it("narrows a department-limited member's departments to theirs (R17)", () => {
+  expect(parse("departments=billing&departments=none&departments=support", false, ["support"]).departments).toEqual(["support"]);
+  expect(parse("departments=billing", false, ["support"]).departments).toEqual([]);
+});
+it("keeps whole, non-negative call lengths and drops a max under the min", () => {
+  expect(parse("min_seconds=30&max_seconds=10")).toMatchObject({ min_seconds: 30, max_seconds: null });
+  expect(parse("min_seconds=-5").min_seconds).toBeNull();
+  expect(parse("min_seconds=1.5").min_seconds).toBeNull();
+});
+it("reads choices and switches; a switch is only 'true'", () => {
+  expect(parse("hours=after&callers=staff&caller_number=%2B9715&caller_match=starts_with&returned=not_returned"))
+    .toMatchObject({ hours: "after", callers: "staff", caller_number: "+9715", caller_match: "starts_with", returned: "not_returned" });
+  expect(parse("needs_attention=true&flagged=true&spam=1&include_test=true&mask_numbers=true"))
+    .toMatchObject({ needs_attention: true, flagged: true, spam: false, include_test: true, mask_numbers: true });
+  expect(parse(`caller_number=${"1".repeat(80)}`).caller_number).toHaveLength(64);
+});
+it("lets only super admins choose an organisation", () => {
+  expect(parse("tenant_id=8").tenant_id).toBeNull();
+  expect(parse("tenant_id=8", true).tenant_id).toBe(8);
+  expect(parse("tenant_id=abc", true).tenant_id).toBeNull();
+});
+it("reads page, sort and direction", () => {
+  expect(parseReportView(new URLSearchParams("page=3&sort=started_at&desc=false"))).toEqual({ page: 3, sort: "started_at", desc: false });
+  expect(parseReportView(new URLSearchParams("sort=DROP%20TABLE"))).toEqual({ page: 1, sort: null, desc: true });
+});
+it("writes only what differs from the defaults, in a stable order, and reads back the same", () => {
+  expect(reportSearchParams(DEFAULT_FILTERS).toString()).toBe("");
+  const f = { ...DEFAULT_FILTERS, range: "custom" as const, date_from: "2026-11-01", date_to: "2026-11-10", departments: ["sales", "none"] };
+  expect(reportSearchParams(f, { page: 2 }).toString())
+    .toBe("range=custom&date_from=2026-11-01&date_to=2026-11-10&departments=sales&departments=none&page=2");
+  expect(parse(reportSearchParams(f).toString())).toEqual(f);
+});
+
+function Probe() {
+  const { setSort, setFilters, setPage, clearAll } = useReportFilters();
+  return (
+    <>
+      <button onClick={() => setSort("started_at")}>Sort</button>
+      <button onClick={() => setFilters({ hours: "after" })}>Hours</button>
+      <button onClick={() => setPage(3)}>Page 3</button>
+      <button onClick={clearAll}>Clear</button>
+    </>
+  );
+}
+it("a filter change goes back to page 1 and keeps the sort; sorting again flips the direction", async () => {
+  const { router, user } = renderPage(<Probe />, { path: "/r?page=3" });
+  await user.click(screen.getByRole("button", { name: "Sort" }));
+  expect(router.state.location.search).toBe("?sort=started_at");
+  await user.click(screen.getByRole("button", { name: "Sort" }));
+  expect(router.state.location.search).toBe("?sort=started_at&desc=false");
+  await user.click(screen.getByRole("button", { name: "Page 3" }));
+  await user.click(screen.getByRole("button", { name: "Hours" }));
+  expect(router.state.location.search).toBe("?hours=after&sort=started_at&desc=false");
+});
+it("clearing keeps a super admin's organisation", async () => {
+  const { router, user } = renderPage(<Probe />, { path: "/r?hours=after&tenant_id=8", me: makeMe("super_admin") });
+  await user.click(screen.getByRole("button", { name: "Clear" }));
+  expect(router.state.location.search).toBe("?tenant_id=8");
+});

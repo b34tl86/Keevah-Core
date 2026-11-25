@@ -89,6 +89,12 @@ export const routes: RouteObject[] = [
         ],
       },
       {
+        element: <RequireCap cap="reports.view" />,
+        children: [
+          { path: "reports", lazy: async () => ({ Component: (await import("@/features/reports/ReportsPage")).ReportsPage }) },
+        ],
+      },
+      {
         // Settings opens for anyone who can use one of its pages; each page checks its own capability.
         element: <RequireCap cap={SETTINGS_CAPS} />,
         children: [

@@ -14,8 +14,8 @@ export interface RequestOptions {
   query?: Query;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** "bytes" for a response that isn't JSON, such as a recording. */
-  responseType?: "json" | "bytes";
+  /** "bytes" for a response that isn't JSON, such as a recording; "file" for a download, with its name. */
+  responseType?: "json" | "bytes" | "file";
 }
 
 /** The API's 404 for an organisation the person can't use (backend/services/scope.py ORG_NOT_FOUND). */
@@ -44,6 +44,29 @@ export function toQueryString(query: Query = {}): string {
   }
   const qs = params.toString();
   return qs ? `?${qs}` : "";
+}
+
+/**
+ * The file name in a Content-Disposition header: filename* (RFC 5987, decoded) before filename, without any path,
+ * so a name can't point outside the downloads folder. Null when there is none.
+ */
+export function fileNameFrom(disposition: string | null): string | null {
+  if (!disposition) return null;
+  let name: string | null = null;
+  const extended = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(disposition);
+  if (extended) {
+    try {
+      name = decodeURIComponent(extended[1]!.trim());
+    } catch {
+      name = null; // a malformed escape: fall back to the plain filename
+    }
+  }
+  if (name === null) {
+    const plain = /filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(disposition);
+    name = plain ? (plain[1] ?? plain[2] ?? null) : null;
+  }
+  const base = name?.split(/[/\\]/).pop()?.trim();
+  return base || null;
 }
 
 function withTimeout(signal: AbortSignal | undefined, ms: number): { signal: AbortSignal; timedOut: () => boolean } {
@@ -112,6 +135,9 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   }
   if (resp.status === 204) return undefined as T;
   if (opts.responseType === "bytes") return (await resp.arrayBuffer()) as T;
+  if (opts.responseType === "file") {
+    return { blob: await resp.blob(), fileName: fileNameFrom(resp.headers.get("Content-Disposition")) } as T;
+  }
   const text = await resp.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
@@ -125,6 +151,9 @@ export const api = {
   /** POSTs JSON and returns the response's bytes (a recording). Same CSRF header, refresh-and-retry and errors. */
   postForBytes: (path: string, body?: unknown, timeoutMs?: number) =>
     request<ArrayBuffer>(path, { method: "POST", body, timeoutMs, responseType: "bytes" }),
+  /** POSTs JSON and returns the file it answers with and its name, if the server gave one (a report download). */
+  postForFile: (path: string, body?: unknown, opts: { query?: Query; timeoutMs?: number } = {}) =>
+    request<{ blob: Blob; fileName: string | null }>(path, { method: "POST", body, ...opts, responseType: "file" }),
   /** POSTs one file as multipart/form-data under `field`. Same CSRF header, refresh-and-retry and errors. */
   upload: <T>(path: string, file: File, field = "file", query?: Query) => {
     const form = new FormData();

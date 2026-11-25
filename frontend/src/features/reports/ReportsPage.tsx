@@ -1,0 +1,50 @@
+// The report catalogue: one row per report, each a link to the report itself.
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRightIcon } from "lucide-react";
+import { Link } from "react-router";
+import { PageHeader } from "@/components/common/PageHeader";
+import { ErrorState } from "@/components/common/states";
+import { Skeleton } from "@/components/ui/skeleton";
+import { catalogQuery } from "./api";
+
+export function ReportsPage() {
+  const catalog = useQuery(catalogQuery(null));
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Reports"
+        description="Ready-made reports of your calls. Open one to change its filters, print it or download it."
+      />
+      {catalog.isPending ? (
+        <div aria-hidden="true" className="divide-y divide-board-rule rounded-md border bg-card">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="space-y-2 px-4 py-3">
+              <Skeleton className="h-4 w-40 max-w-full" />
+              <Skeleton className="h-3 w-72 max-w-full" />
+            </div>
+          ))}
+        </div>
+      ) : catalog.isError ? (
+        <ErrorState error={catalog.error} title="Couldn't load the reports" onRetry={() => void catalog.refetch()} />
+      ) : (
+        <ul aria-label="Reports" className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
+          {catalog.data.reports.map((report) => (
+            <li key={report.key}>
+              <Link
+                to={`/reports/${report.key}`}
+                className="flex items-center gap-4 px-4 py-3 transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+              >
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="block font-medium">{report.title}</span>
+                  <span className="block text-sm text-muted-foreground">{report.description}</span>
+                </span>
+                <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

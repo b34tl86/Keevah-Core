@@ -1,6 +1,6 @@
 import { http, HttpResponse, delay } from "msw";
 import { server, testFile, uploadedFileName } from "@/test/msw";
-import { api, request, toQueryString } from "./api";
+import { api, fileNameFrom, request, toQueryString } from "./api";
 import { ApiError, NetworkError, TimeoutError, parseFieldErrors } from "./errors";
 import { setActiveOrgId } from "@/auth/active-org";
 import { onScopeChanged, onSessionExpired, sessionFlag } from "./session";
@@ -255,5 +255,29 @@ describe("the active organisation", () => {
     await Promise.allSettled([api.get("/api/a"), api.get("/api/b"), api.get("/api/c")]);
     stop();
     expect(signals).toBe(2);
+  });
+});
+
+describe("file downloads", () => {
+  it("fileNameFrom prefers filename*, decodes it and strips any path", () => {
+    expect(fileNameFrom('attachment; filename="department-summary-20261124-100500.pdf"')).toBe("department-summary-20261124-100500.pdf");
+    expect(fileNameFrom("attachment; filename*=UTF-8''Acme%20report.csv; filename=\"x.csv\"")).toBe("Acme report.csv");
+    expect(fileNameFrom('attachment; filename="../../x.pdf"')).toBe("x.pdf");
+    expect(fileNameFrom(null)).toBeNull();
+    expect(fileNameFrom("inline")).toBeNull();
+  });
+  it("postForFile sends the CSRF header and returns the bytes and the name, or the API's error", async () => {
+    const seen: { csrf?: string | null; body?: unknown } = {};
+    let refuse = false;
+    server.use(http.post("/api/r", async ({ request }) => {
+      seen.csrf = request.headers.get("X-CSRF-Token");
+      seen.body = await request.json();
+      if (refuse) return HttpResponse.json({ detail: "Too many downloads." }, { status: 429 });
+      return new HttpResponse("a,b\n", { headers: { "Content-Disposition": 'attachment; filename="r.csv"' } });
+    }));
+    const { blob, fileName } = await api.postForFile("/api/r", { x: 1 });
+    expect([fileName, await blob.text(), seen.csrf, seen.body]).toEqual(["r.csv", "a,b\n", "tok-1", { x: 1 }]);
+    refuse = true;
+    await expect(api.postForFile("/api/r", { x: 1 })).rejects.toMatchObject({ status: 429, message: "Too many downloads." });
   });
 });
