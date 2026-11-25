@@ -264,6 +264,8 @@ class CallSession:
         self.attention_reason: str | None = None
         self._attention_put_through = False  # Keeva already tried to put them through because of it
         self._failed_lookups = 0  # knowledge searches that found nothing: each a time Keeva couldn't help
+        # For reports: the last department Keeva named that is one of the organisation's; any other name is ignored.
+        self.department_noted: str | None = None
 
         self._end_reason: str | None = None
         self._notice = bytearray(notice or b"")  # played before _outbuf; never cleared
@@ -279,7 +281,11 @@ class CallSession:
         self._side_tasks: set[asyncio.Task] = set()
         self._ringback = False
         self._ringback_pos = 0
-        self._hold = False  # the caller is waiting: a warm transfer's check with a colleague, or a takeover ringing
+        # The caller is waiting: a warm transfer's check with a colleague, or a takeover ringing. Set through `_hold`,
+        # which times each wait; _waited is their total, None if the caller never waited.
+        self._holding = False
+        self._wait_since: float | None = None
+        self._waited: float | None = None
         self._waiting: WaitingPlayer | None = None  # what they hear meanwhile, and its fade once the wait is over
         self._transferring = False
         self._pin_keys: asyncio.Queue[str] | None = None  # keypad keys while a dial-out PIN is being keyed in
@@ -289,6 +295,25 @@ class CallSession:
         self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
         self._t0 = time.monotonic()
+
+    @property
+    def _hold(self) -> bool:
+        return self._holding
+
+    @_hold.setter
+    def _hold(self, on: bool) -> None:
+        """The caller waits while this is on (a warm transfer's check, a takeover ringing, until Keeva is back)."""
+        now = time.monotonic()
+        if on and not self._holding:
+            self._wait_since = now
+        elif not on and self._holding and self._wait_since is not None:
+            self._waited = (self._waited or 0.0) + now - self._wait_since
+            self._wait_since = None
+        self._holding = on
+
+    @property
+    def transfer_wait_seconds(self) -> int | None:
+        return None if self._waited is None else int(self._waited + 0.5)  # half up: 0.5 s is 1
 
     # ------------------------------------------------------------ lifecycle
 
@@ -690,10 +715,21 @@ class CallSession:
         intent = _clean(args.get("intent"), 50)
         if intent:
             self.info["intent"] = intent if intent in INTENTS else "other"
+        self._note_department(args.get("department"))
         await self.bridge.send_tool_result(call, {"recorded": True})
         await self._live(caller_name=self.info.get("caller_name"), caller_company=self.info.get("caller_company"),
                          intent=self.info.get("intent"))
         return False
+
+    def _note_department(self, value: object) -> None:
+        """The department Keeva named for the call, kept when it is one of the organisation's. Only for reports, so a
+        failure here is logged and never gets in the way of the tool's result."""
+        try:
+            name = _clean(value, 64)
+            if name and name in (self.ctx.config.get("department_extensions") or {}):
+                self.department_noted = name
+        except Exception:
+            log.exception("Call %s: the department could not be noted; the call carries on", self.ctx.call_uuid)
 
     async def _on_search_knowledge(self, call: ToolCall) -> bool:
         question = _clean(call.args.get("question"), 200)
@@ -749,6 +785,7 @@ class CallSession:
     async def _on_voicemail(self, call: ToolCall) -> bool:
         self.voicemail_message = _clean(call.args.get("message"), 20000)
         self.callback_number = _clean(call.args.get("callback_number"), 64)
+        self._note_department(call.args.get("department"))
         await self.bridge.send_tool_result(call, {
             "saved": True,
             "next_step": "Tell the caller the message is recorded and ask if there is anything else. If they correct "
@@ -1405,6 +1442,7 @@ class CallSession:
         return "abandoned"
 
     async def _finish(self) -> dict:
+        self._hold = False  # a wait still open when the call ended (hung up, service restarting) counts up to here
         duration = int(time.monotonic() - self._t0)
         spoken = list(getattr(self.bridge, "transcripts", None) or [])
         # The recording opened the call: the receptionist's first words, at 0 ms.
@@ -1413,19 +1451,20 @@ class CallSession:
             {"speaker": t["speaker"], "text": t["text"][:10000], "timestamp_ms": max(0, int(t["timestamp_ms"]))}
             for t in [*entries, *spoken][:5000]
         ]
-        summary, action_items = None, []
+        summary, action_items, summary_department = None, [], None
         self._scan_for_extraction()  # the last words, said after the watcher's final look
         if spoken:  # nothing said beyond the notice (hung up during it, the AI never connected): nothing to summarise
             try:
                 notes = await asyncio.wait_for(
                     self.summarizer(transcripts, self.info, self.ctx.config), self.timing.summary_timeout)
                 summary, action_items = notes
+                summary_department = getattr(notes, "department", None)
                 # The summary model also catches reworded attempts the patterns miss.
                 if getattr(notes, "asked_for_instructions", False) and not self.security_flags:
                     self.security_flags.append({"kind": "asked_for_instructions", "text": None, "timestamp_ms": None})
             except Exception:
                 log.exception("Call %s: summary unavailable; storing the call without it", self.ctx.call_uuid)
-                summary, action_items = None, []
+                summary, action_items, summary_department = None, [], None
         # Clamp to the ingest schema: one oversized item would otherwise get the whole record rejected.
         summary = summary[:20000] if summary else None
         action_items = [str(i).strip()[:500] for i in (action_items or []) if str(i).strip()][:50]
@@ -1460,6 +1499,14 @@ class CallSession:
         if self.attention_reason:  # likewise: a caller who needed attention (issue #42)
             payload["needs_attention"] = True
             payload["attention_reason"] = self.attention_reason[:200]
+        # For reports (likewise only when set): the department Keeva named, else the one the summary picked, and how
+        # long the caller waited. The backend keeps a department only if it is one of the organisation's.
+        if self.department_noted:
+            payload["department_noted"] = self.department_noted
+        elif isinstance(summary_department, str) and summary_department:
+            payload["summary_department"] = summary_department[:64]
+        if self.transfer_wait_seconds is not None:
+            payload["transfer_wait_seconds"] = min(self.transfer_wait_seconds, 86400)
         try:
             if not await self.backend.ingest(self.ctx.tenant_id, payload):
                 self._dead_letter(payload)

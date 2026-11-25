@@ -99,3 +99,28 @@ def test_nobody_is_offered_by_name_after_hours():
     assert "John Smith" not in bridge.system_instruction
     open_bridge = build_service().bridge_factory({**CONFIG, "staff_directory": staff})
     assert "John Smith" in open_bridge.system_instruction
+
+
+def test_keeva_can_note_a_department_when_the_office_is_closed():
+    from telephony.hours import DAYS
+
+    closed = build_service().bridge_factory({**CONFIG, "time_zone": "UTC", "opening_hours": {d: [] for d in DAYS}})
+    decls = {d["name"]: d for d in closed.tools[0]["function_declarations"]}
+    assert "request_warm_transfer" not in decls
+    assert decls["leave_voicemail_note"]["parameters"]["properties"]["department"]["enum"] == ["billing"]
+    assert "include it as `department`" in closed.system_instruction
+
+
+async def test_the_summary_is_offered_the_organisations_departments(monkeypatch):
+    from telephony import server
+
+    prompts = []
+
+    async def generate(prompt):
+        prompts.append(prompt)
+        return '{"summary": "Invoice query.", "action_items": [], "department": "billing"}'
+
+    monkeypatch.setattr(server, "gemini_generator", lambda *key: generate)
+    notes = await build_service().summarizer([{"speaker": "caller", "text": "My invoice", "timestamp_ms": 0}],
+                                             {}, CONFIG)
+    assert notes.department == "billing" and "departments the call was about: billing" in prompts[0]
