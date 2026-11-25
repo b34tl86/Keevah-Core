@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { mockTenants } from "@/features/call-logs/test-utils";
 import { makeMe, renderRoutes } from "@/test/render";
 import { withCaps } from "@/test/caps";
 import type { Me } from "@/types/api";
@@ -140,6 +141,40 @@ it("pages a long table", async () => {
   await user.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(calls.at(-1)!.body.page).toBe(2));
   expect(router.state.location.search).toBe("?page=2");
+});
+it("keeps the organisation editor open, with focus in it, while the new organisation's options load", async () => {
+  mockReport();
+  mockTenants();
+  const asked = mockCatalog();
+  const { router, user } = open(undefined, makeMe("super_admin"));
+  await user.click(await screen.findByRole("button", { name: "Organisation: all (2)" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Change organisation" })).getByRole("radio", { name: "Globex" }));
+  await waitFor(() => expect(router.state.location.search).toBe("?tenant_id=8"));
+  await waitFor(() => expect(asked.some((q) => q.get("tenant_id") === "8")).toBe(true));
+  const dialog = screen.getByRole("dialog", { name: "Change organisation" });
+  expect(within(dialog).getByRole("radio", { name: "Globex" })).toHaveFocus();
+  expect(await screen.findByRole("button", { name: "Organisation: Globex" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Change organisation" })).toBeInTheDocument();
+});
+it("says when the filter options couldn't load, and tries again", async () => {
+  mockReport();
+  mockCatalog({ status: 500 });
+  const { user } = open();
+  expect(await screen.findByText("Couldn't load the filter options.")).toBeInTheDocument();
+  mockCatalog();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Departments: all (2)" })).toBeInTheDocument();
+  expect(screen.queryByText("Couldn't load the filter options.")).not.toBeInTheDocument();
+});
+it("a department-limited viewer's department editor has no No department", async () => {
+  mockReport();
+  mockCatalog(makeCatalog({ departments: [{ key: "support", label: "Support" }] }));
+  const limited = makeMe("manager");
+  limited.active = { ...limited.active!, departments: ["support"] };
+  const { user } = open("/reports/department_summary?departments=support&departments=none", limited);
+  await user.click(await screen.findByRole("button", { name: "Departments: Support" }));
+  const dialog = screen.getByRole("dialog", { name: "Change departments" });
+  expect(within(dialog).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label"))).toEqual(["Support"]);
 });
 it("says on screen when downloads would stop at 50,000 rows (R7)", async () => {
   mockReport(makeReportResult({ truncated: true }));

@@ -1,5 +1,5 @@
 // One report: its header, the filters as editable chips, then the cards, charts and tables the server sends.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { FileQuestionIcon, InfoIcon, SearchXIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { cn } from "cn";
@@ -43,12 +43,15 @@ export function ReportPage() {
 function Report({ reportKey }: { reportKey: ReportKey }) {
   const user = useUser();
   const { filters, view, request, setFilters, setPage, setSort, clearAll } = useReportFilters();
-  const catalog = useQuery(catalogQuery(filters.tenant_id));
+  // Kept through an operator's change of organisation, so the chips stay mounted (with their editor open and focus in
+  // it) while the new organisation's options load; the old organisation's options are never offered meanwhile.
+  const catalog = useQuery({ ...catalogQuery(filters.tenant_id), placeholderData: keepPreviousData });
+  const options = catalog.isPlaceholderData ? undefined : catalog.data;
   const report = useQuery(reportQuery(reportKey, request));
   const result = report.data;
   useDocumentTitle(result?.title ?? REPORT_TITLES[reportKey]);
   // The member's export switch is in the catalogue: without it an export would 403, which the app reads as lost access.
-  const canDownload = can(user, "reports.export") && catalog.data?.can_export === true;
+  const canDownload = can(user, "reports.export") && options?.can_export === true;
 
   let body;
   if (report.isPending) {
@@ -120,11 +123,22 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
         />
       )}
       {catalog.isPending ? (
+        // Only before the first catalogue arrives: a later one (another organisation's) loads behind the chips.
         <div aria-hidden="true" className="flex flex-wrap gap-2">
           {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-7 w-32 rounded-full" />)}
         </div>
       ) : (
-        <FilterChips filters={filters} catalog={catalog.data} onChange={setFilters} />
+        <div className="space-y-2">
+          <FilterChips filters={filters} catalog={options} onChange={setFilters} />
+          {catalog.isError && (
+            <p role="alert" className="flex flex-wrap items-center gap-x-1 text-sm text-destructive">
+              Couldn't load the filter options.
+              <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void catalog.refetch()}>
+                Try again
+              </Button>
+            </p>
+          )}
+        </div>
       )}
       {result?.truncated && (
         <Alert>
