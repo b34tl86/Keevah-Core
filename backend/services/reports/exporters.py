@@ -4,7 +4,7 @@ import math
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from itertools import groupby
 from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
@@ -24,6 +24,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import (
+    LayoutError,
     LongTable,
     Paragraph,
     SimpleDocTemplate,
@@ -214,12 +215,24 @@ _ARABIC_LETTER = re.compile(f"[{_ARABIC}]")
 _ARABIC_RUN = re.compile(f"([{_ARABIC}](?:[{_ARABIC} ]*[{_ARABIC}])?)")  # Arabic letters and the spaces between
 
 
+class _Reshaper(arabic_reshaper.ArabicReshaper):
+    """arabic_reshaper 3.0.0 means to build its ligature pattern once, but its check misses the mangled name it
+    stores it under, so it builds it on every call (2 ms a name)."""
+
+    @cached_property
+    def _ligatures_re(self):
+        return super()._ligatures_re
+
+
+_RESHAPER = _Reshaper()
+
+
 def visual(text: str) -> str:
     """Text in the order a PDF draws it, left to right: Arabic shaped into its joined letter forms and each Arabic run
     reversed; when the text starts in Arabic, the runs too. Enough for names and short notes; not full bidi."""
     if not _ARABIC_LETTER.search(text):
         return text
-    shaped = arabic_reshaper.reshape(text)
+    shaped = _RESHAPER.reshape(text)
     runs = [part[::-1] if i % 2 else part for i, part in enumerate(_ARABIC_RUN.split(shaped)) if part]
     if _ARABIC_LETTER.match(next((ch for ch in shaped if ch.isalpha()), "")):
         runs.reverse()
@@ -266,13 +279,13 @@ def _clip(text: str, width: float, size: float) -> str:
 
 # --- PDF: the page
 _MARGIN = 15 * mm
-_PAD = 3  # a table cell's padding, left and right
+_PAD = 2  # a table cell's padding, left and right
 _CELL_SIZE = 7
+_CELL_SIZES = (_CELL_SIZE, 6.5, 6)  # a wide table steps down until no header word or date has to break
 
 
 def _styles() -> dict[str, ParagraphStyle]:
     base = ParagraphStyle("body", fontName="NotoSans", fontSize=9, leading=12, textColor=_INK)
-    cell = ParagraphStyle("cell", base, fontSize=_CELL_SIZE, leading=_CELL_SIZE + 2)
     return {
         "title": ParagraphStyle("title", base, fontName="NotoSans-Bold", fontSize=18, leading=23),
         "subtitle": ParagraphStyle("subtitle", base, fontSize=11, leading=15, textColor=_MUTED),
@@ -283,9 +296,14 @@ def _styles() -> dict[str, ParagraphStyle]:
         "card_label": ParagraphStyle("card_label", base, fontSize=8, leading=10, textColor=_MUTED),
         "card_value": ParagraphStyle("card_value", base, fontName="NotoSans-Bold", fontSize=16, leading=21),
         "card_note": ParagraphStyle("card_note", base, fontSize=7.5, leading=9.5, textColor=_MUTED),
-        "cell": cell,
-        "cell_bold": ParagraphStyle("cell_bold", cell, fontName="NotoSans-Bold"),
     }
+
+
+def _cell_styles(size: float) -> tuple[ParagraphStyle, ParagraphStyle, ParagraphStyle]:
+    """A table's cells, its total row, and its header, which wraps between words only."""
+    cell = ParagraphStyle("cell", fontName=FONTS[0], fontSize=size, leading=size + 2, textColor=_INK)
+    bold = ParagraphStyle("cell_bold", cell, fontName="NotoSans-Bold")
+    return cell, bold, ParagraphStyle("head", bold, splitLongWords=0)
 
 
 def _cards(result: ReportResult, s: dict[str, ParagraphStyle], width: float) -> Table:
@@ -373,28 +391,81 @@ def _pdf_cell(text: str, width: float, style: ParagraphStyle) -> str | Paragraph
     return _para(text, style)
 
 
-def _table(table: ReportTable, zone: ZoneInfo, s: dict[str, ParagraphStyle], width: float) -> list:
+_TYPICAL = 0.9  # a column's usual width is this percentile of its cells' widths
+_FREE_TEXT = 150  # a text column whose usual cell is wider than this is free text (a summary): it takes what's left
+_FREE_MIN = 80
+
+
+def _text_width(text: str, font: str, size: float) -> float:
+    return pdfmetrics.stringWidth(text, font, size) if text.isascii() else _width(text, size)
+
+
+def _layout(columns: list[Column], lines: list[tuple[list[str], str]], frame: float) -> tuple[float, list[float]]:
+    """A table's cell font size and column widths, from what the columns hold.
+
+    Each column is at least its longest header word, and for numbers, lengths, dates and times its longest cell, so
+    none of those breaks mid-word; a wide table steps its font down until those floors fit. Otherwise a column is
+    as wide as its usual cell; free text (a summary) gets the room that's left and wraps. When the columns are too
+    wide together, each gives up its room above its floor in proportion."""
+    def usual(widths: list[float]) -> float:
+        return sorted(widths)[int(len(widths) * _TYPICAL)] if widths else 0.0
+
+    unbroken, typical = [], []
+    for i, column in enumerate(columns):
+        cells = [_text_width(texts[i], font, 1) for texts, font in lines]  # at 1 pt; widths scale with the size
+        typical.append(usual(cells))
+        if column.kind == "text":  # wraps between words: its usual longest word
+            least = usual([max((_text_width(word, font, 1) for word in texts[i].split()), default=0.0)
+                           for texts, font in lines])
+        else:  # a number, length, date or time never breaks
+            least = max(cells, default=0.0)
+        header = max((_text_width(word, "NotoSans-Bold", 1) for word in column.label.split()), default=0.0)
+        unbroken.append(max(header, least))
+    edge = 2 * _PAD + 1  # the padding, and 1 pt to spare for rounding
+    for size in _CELL_SIZES:
+        floors = [size * width + edge for width in unbroken]
+        if sum(floors) <= frame:
+            break
+    else:
+        return size, [f * frame / sum(floors) for f in floors]  # too many columns even then: every one shrinks
+    naturals = [max(floor, size * common + edge) for floor, common in zip(floors, typical)]
+    free = [column.kind == "text" and natural > _FREE_TEXT for column, natural in zip(columns, naturals)]
+    widths = [max(floor, _FREE_MIN) if is_free else natural for floor, natural, is_free in zip(floors, naturals, free)]
+    room = frame - sum(widths)
+    if room < 0:  # the floors fit, so the room above them covers this
+        spare = [w - f for w, f in zip(widths, floors)]
+        return size, [w + room * s / sum(spare) for w, s in zip(widths, spare)]
+    grow = [i for i, is_free in enumerate(free) if is_free] or range(len(columns))
+    share = sum(naturals[i] for i in grow)
+    for i in grow:
+        widths[i] += room * naturals[i] / share
+    return size, widths
+
+
+def _table(table: ReportTable, zone: ZoneInfo, s: dict[str, ParagraphStyle], width: float, split_rows: bool) -> list:
     limit = PDF_ROW_LIMIT  # read at call time
-    weights = [2 if c.kind == "text" else 1 for c in table.columns]
-    widths = [width * w / sum(weights) for w in weights]
+    texts = [[cell_text(c, row.get(c.key), zone) for c in table.columns] for row in table.rows[:limit]]
+    total = [cell_text(c, table.total.get(c.key), zone) for c in table.columns] if table.total is not None else None
+    lines = [(line, FONTS[0]) for line in texts] + ([(total, "NotoSans-Bold")] if total is not None else [])
+    size, widths = _layout(table.columns, lines, width)
+    cell, bold, head = _cell_styles(size)
 
-    def line(row: dict, style: ParagraphStyle) -> list:
-        return [_pdf_cell(cell_text(c, row.get(c.key), zone), w, style) for c, w in zip(table.columns, widths)]
+    def line(cells: list[str], style: ParagraphStyle) -> list:
+        return [_pdf_cell(text, w, style) for text, w in zip(cells, widths)]
 
-    data = [[_para(c.label, s["cell_bold"]) for c in table.columns],
-            *(line(row, s["cell"]) for row in table.rows[:limit])]
-    commands = [("FONT", (0, 0), (-1, -1), FONTS[0], _CELL_SIZE, _CELL_SIZE + 2),
+    data = [[_para(c.label, head) for c in table.columns], *(line(cells, cell) for cells in texts)]
+    commands = [("FONT", (0, 0), (-1, -1), FONTS[0], size, size + 2),
                 ("TEXTCOLOR", (0, 0), (-1, -1), _INK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), _PAD), ("RIGHTPADDING", (0, 0), (-1, -1), _PAD),
                 ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
                 ("LINEBELOW", (0, 0), (-1, 0), 0.75, _INK),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, _STRIPE])]
     if table.total is not None:
-        data.append(line(table.total, s["cell_bold"]))
-        commands += [("FONT", (0, -1), (-1, -1), "NotoSans-Bold", _CELL_SIZE, _CELL_SIZE + 2),
+        data.append(line(total, bold))
+        commands += [("FONT", (0, -1), (-1, -1), "NotoSans-Bold", size, size + 2),
                      ("LINEABOVE", (0, -1), (-1, -1), 0.75, _INK), ("BACKGROUND", (0, -1), (-1, -1), colors.white)]
     out = [_para(table.title, s["heading"]),
-           LongTable(data, colWidths=widths, repeatRows=1, splitInRow=1, style=TableStyle(commands))]
+           LongTable(data, colWidths=widths, repeatRows=1, splitInRow=int(split_rows), style=TableStyle(commands))]
     if len(table.rows) > limit:
         out += [Spacer(1, 4),
                 _para(f"This PDF shows the first {limit:,} rows. Download Excel or CSV for all of them.", s["body"])]
@@ -430,6 +501,13 @@ class _NumberedCanvas(canvas.Canvas):
 def to_pdf(result: ReportResult) -> bytes:
     """The report as the screen shows it: header, filters, cards, charts and tables, on landscape A4."""
     _register()
+    try:
+        return _pdf(result, split_rows=False)
+    except LayoutError:  # a row taller than a page (a very long summary): again, letting rows split across pages
+        return _pdf(result, split_rows=True)  # which is slower, so only when it's needed
+
+
+def _pdf(result: ReportResult, *, split_rows: bool) -> bytes:
     s = _styles()
     zone = local_time.zone(result.time_zone)
     out = io.BytesIO()
@@ -448,7 +526,7 @@ def to_pdf(result: ReportResult) -> bytes:
     if result.heatmap is not None:
         story += [_para(result.heatmap.title, s["heading"]), _heatmap(result.heatmap)]
     for table in result.tables:
-        story += _table(table, zone, s, doc.width)
+        story += _table(table, zone, s, doc.width, split_rows)
     if result.truncated:
         story += [Spacer(1, 6), _para(TRUNCATED, s["body"])]
     doc.build(story, canvasmaker=partial(_NumberedCanvas, footer=f"{result.organisation} · {result.title}"))

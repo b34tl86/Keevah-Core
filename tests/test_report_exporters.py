@@ -180,3 +180,31 @@ def test_a_pdf_at_the_pdf_limit_renders_within_a_request():
 
 def test_heat_step_matches_the_dashboard():
     assert [heat_step(c, 10) for c in (0, 1, 2, 8, 10)] == [0, 1, 1, 4, 5] and heat_step(3, 0) == 0
+
+
+def test_a_wide_table_is_laid_out_by_its_content_on_landscape_pages():
+    """Call detail's 22 columns: widths come from what's in them, so no header word or date breaks mid-word, and the
+    summaries take the room that's left."""
+    from backend.services.reports.call_detail import COLUMNS as CALL_COLUMNS
+    from backend.services.reports.call_detail import SUMMARY_COLUMNS
+    columns = [*CALL_COLUMNS, *SUMMARY_COLUMNS]
+    rows = [{"started_at": datetime(2026, 11, 24, 10, 5), "caller_id": "•••101", "caller_name": "أحمد الحربي",
+             "caller_company": "Harbourline Logistics", "disposition": "Put through", "duration_seconds": 125,
+             "department": "Billing", "transfer_warm": True, "returned_at": datetime(2026, 11, 24, 11, 0),
+             "ai_summary": "The caller asked where their parcel was and was put through to billing. " * 4,
+             "action_items": "Call back; Check the order"} for _ in range(3)]
+    wide = Table(key="calls", title="Calls", columns=columns, rows=rows, total_rows=3, page=1, page_size=3)
+    reader = PdfReader(io.BytesIO(to_pdf(sample(tables=[wide]))))
+    box = reader.pages[0].mediabox
+    assert box.width > box.height  # landscape
+    text = "\n".join(page.extract_text() for page in reader.pages)
+    assert text.count("2026-11-24 14:05") == 3 and text.count("2026-11-24 15:00") == 3  # Dubai time, unbroken
+    words = set(text.split())
+    for column in columns:
+        assert all(word in words for word in column.label.split()), column.label
+
+
+def test_a_row_taller_than_a_page_splits_across_pages():
+    rows = [{"department": "Billing " + "word " * 3_000 + "the end", "calls": 1}]
+    text = pdf_text(to_pdf(sample(rows=rows)))
+    assert "the end" in text and "Page 2 of" in text
