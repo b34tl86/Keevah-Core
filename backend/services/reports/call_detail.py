@@ -9,19 +9,19 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
-from backend.database import utcnow
 from backend.models import CallLog
 from backend.permissions import Cap
 from backend.schemas.reports import Column, ReportRequest, ReportResult, Table
+from backend.services.call_service import in_scope
 from backend.services.reports import exporters
 from backend.services.reports.filters import (
     OUTCOME_LABELS,
     department_cell,
-    filter_chips,
-    mask_number,
+    report_header,
     report_query,
     resolve_period,
     scoped_filters,
+    shown_number,
 )
 
 if TYPE_CHECKING:
@@ -85,11 +85,13 @@ def over_limit(total_rows: int) -> bool:
     return total_rows > exporters.EXPORT_ROW_LIMIT
 
 
-def _summaries(db: Session, ids: list[int]) -> dict[int, tuple[str | None, str | None]]:
+def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[str | None, str | None]]:
+    """The page's summaries and action items, a chunk of ids at a time. The ids come from a scoped query; the scope is
+    applied again so that only an id it allows is ever decrypted."""
     found: dict[int, tuple[str | None, str | None]] = {}
     for i in range(0, len(ids), SUMMARY_CHUNK):
         for call_id, summary, items in db.execute(select(CallLog.id, CallLog.ai_summary, CallLog.action_items)
-                                                  .where(CallLog.id.in_(ids[i:i + SUMMARY_CHUNK]))):
+                                                  .where(*in_scope(scope), CallLog.id.in_(ids[i:i + SUMMARY_CHUNK]))):
             found[call_id] = (summary, "; ".join(items) if items else None)
     return found
 
@@ -105,23 +107,21 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN)
                       .order_by(by.desc() if req.desc else by.asc(), CallLog.id.desc())
                       .offset((first - 1) * size).limit(size)).mappings().all()
-    shown = mask_number if f.mask_numbers else (lambda number: number)
     rows = [{
         **{key: call.get(key) for key, _, _ in _COLUMNS},  # in column order; the keys below replace their values
-        "caller_id": shown(call["caller_id"]), "callback_number": shown(call["callback_number"]),
+        "caller_id": shown_number(call["caller_id"], f), "callback_number": shown_number(call["callback_number"], f),
         "disposition": OUTCOME_LABELS[call["disposition"].value],
         "department": department_cell(call["department"], scope, ctx), "spam": call["spam_reason"] is not None,
     } for call in page]
     columns = COLUMNS
     if scope.can(Cap.CALLS_VIEW):  # the call log's rule for summaries
         columns = [*COLUMNS, *SUMMARY_COLUMNS]
-        summaries = _summaries(db, [call["id"] for call in page])
+        summaries = _summaries(db, scope, [call["id"] for call in page])
         for row, call in zip(rows, page, strict=True):
             row["ai_summary"], row["action_items"] = summaries.get(call["id"], (None, None))
     return ReportResult(
         key="call_detail", title="Call detail", subtitle="Every call, one row each",
-        organisation=ctx.organisation, generated_by=ctx.generated_by, generated_at=utcnow(),
-        time_zone=ctx.time_zone, period_label=period.label, chips=filter_chips(f, period, ctx),
+        **report_header(f, period, ctx),
         tables=[Table(key="calls", title="Calls", columns=columns, rows=rows, total_rows=total, page=first,
                       page_size=size)],
         truncated=over_limit(total),

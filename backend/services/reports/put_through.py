@@ -7,11 +7,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
-from backend.database import utcnow
 from backend.models import CallLog, Disposition
 from backend.schemas.reports import (
     BarRow,
-    Card,
     Column,
     ReportRequest,
     ReportResult,
@@ -22,10 +20,10 @@ from backend.schemas.reports import (
 from backend.services.reports.filters import (
     NO_DEPARTMENT_LABEL,
     OTHER_DEPARTMENTS_LABEL,
+    card,
     department_cell,
-    filter_chips,
-    number_text,
     percent_text,
+    report_header,
     report_query,
     resolve_period,
     scoped_filters,
@@ -61,13 +59,9 @@ def _table(key: str, title: str, name: str, groups: dict[str, Counter[str]], las
 def _counted(attempt: dict) -> str | None:
     """The column a try counts in: one nobody answered or that was declined. A dial-out (a number dialled) and a
     takeover aren't tries to reach someone, so they never count."""
-    if "dialled" in attempt or attempt.get("style") == "takeover":
+    if attempt.get("dialled") or attempt.get("style") == "takeover":
         return None
     return MISSED.get(attempt.get("outcome"))
-
-
-def _card(key: str, label: str, value: int, note: str | None = None) -> Card:
-    return Card(key=key, label=label, value=value, display=number_text(value), note=note)
 
 
 def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
@@ -84,20 +78,21 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         for count in counts:
             tally[count] += 1
 
-    def person_shown(name: str) -> bool:
-        return not f.people or name in f.people
+    def add_person(name: str | None, *counts: str) -> None:
+        """A call or try with nobody named counts under "No one by name"; a people filter keeps only those chosen."""
+        name = name or NO_ONE
+        if not f.people or name in f.people:
+            add(people, name, *counts)
 
     for disposition, warm, person, department, attempts in calls:
         if disposition == Disposition.transferred:
             style = "warm" if warm else "cold"
-            if person_shown(person or NO_ONE):
-                add(people, person or NO_ONE, "put_through", style)
+            add_person(person, "put_through", style)
             add(departments, department_cell(department, scope, ctx), "put_through", style)
         for attempt in attempts or []:
             if (count := _counted(attempt)) is None:
                 continue
-            if attempt.get("person") and person_shown(attempt["person"]):
-                add(people, attempt["person"], count)
+            add_person(attempt.get("person"), count)
             add(departments, department_cell(attempt.get("department"), scope, ctx), count)
 
     by_person = _table("by_person", "By person", "Person", people)
@@ -106,13 +101,12 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     put_through, warm_calls = totals["put_through"], totals["warm"]
     return ReportResult(
         key="put_through", title="Put through", subtitle="Calls put through, by person and by department",
-        organisation=ctx.organisation, generated_by=ctx.generated_by, generated_at=utcnow(),
-        time_zone=ctx.time_zone, period_label=period.label, chips=filter_chips(f, period, ctx),
-        cards=[_card("put_through", "Put through", put_through),
-               _card("warm", "Warm", warm_calls,
-                     f"{percent_text(warm_calls / put_through)} of put through" if put_through else None),
-               _card("not_answered", "Not answered", totals["not_answered"]),
-               _card("declined", "Declined", totals["declined"])],
+        **report_header(f, period, ctx),
+        cards=[card("put_through", "Put through", put_through),
+               card("warm", "Warm", warm_calls,
+                    f"{percent_text(warm_calls / put_through)} of put through" if put_through else None),
+               card("not_answered", "Not answered", totals["not_answered"]),
+               card("declined", "Declined", totals["declined"])],
         bars=StackedBars(
             title="Put through by department",
             series=[Series(key="warm", label="Warm"), Series(key="cold", label="Cold")],
