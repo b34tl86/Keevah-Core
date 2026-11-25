@@ -195,3 +195,10 @@ it("a paged table says in print where to get every row", async () => {
   open("/reports/call_detail");
   expect(await screen.findByText("This print shows rows 1–1 of 120. Download Excel or CSV for every row.")).toHaveClass("hidden", "print:block");
 });
+it("a paged table's print note sends nobody to a download they can't make", async () => {
+  mockCatalog(makeCatalog({ can_export: false }));
+  mockReport(callDetail({ total_rows: 120 }));
+  open("/reports/call_detail");
+  expect(await screen.findByText("This print shows rows 1–1 of 120.")).toHaveClass("hidden", "print:block");
+  expect(screen.queryByText(/Download Excel or CSV/)).not.toBeInTheDocument();
+});
