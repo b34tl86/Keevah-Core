@@ -13,8 +13,8 @@ from backend.services.dashboard_stats import MAX_DAYS
 
 MAX_SECONDS = 86400  # a day; the screen caps the call length filter at the same
 
-DepartmentFilter = Annotated[str, StringConstraints(max_length=64)]  # call_logs.department's length
-PersonFilter = Annotated[str, StringConstraints(max_length=120)]  # call_logs.put_through_to's length
+DepartmentFilter = Annotated[str, StringConstraints(min_length=1, max_length=64)]  # call_logs.department's length
+PersonFilter = Annotated[str, StringConstraints(min_length=1, max_length=120)]  # call_logs.put_through_to's length
 Seconds = Annotated[int, Field(ge=0, le=MAX_SECONDS)]
 
 
