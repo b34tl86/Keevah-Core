@@ -1,6 +1,7 @@
-// One report: its header, the filters as editable chips, then the cards, charts and tables the server sends.
+// One report: its header, the filters as editable chips, then the cards, charts and tables the server sends. It prints
+// as the PDF reads: light, without the app's chrome or the controls, with the server's chips as one line.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { FileQuestionIcon, InfoIcon, SearchXIcon } from "lucide-react";
+import { FileQuestionIcon, InfoIcon, PrinterIcon, SearchXIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
@@ -14,6 +15,7 @@ import { catalogQuery, reportQuery } from "./api";
 import { DownloadMenu } from "./DownloadMenu";
 import { FilterChips } from "./FilterChips";
 import { HeatmapGrid } from "./HeatmapGrid";
+import { usePrintLightTheme } from "./print";
 import { ReportCards } from "./ReportCards";
 import { ReportHeader } from "./ReportHeader";
 import { ReportTable } from "./ReportTable";
@@ -50,6 +52,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   const report = useQuery(reportQuery(reportKey, request));
   const result = report.data;
   useDocumentTitle(result?.title ?? REPORT_TITLES[reportKey]);
+  usePrintLightTheme();
   // The member's export switch is in the catalogue: without it an export would 403, which the app reads as lost access.
   const canDownload = can(user, "reports.export") && options?.can_export === true;
 
@@ -80,7 +83,9 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
     const busy = report.isPlaceholderData;
     body = (
       <div aria-busy={busy} className={cn("space-y-6 transition-opacity", busy && "opacity-60")}>
-        <ReportCards cards={data.cards} />
+        <div className="break-inside-avoid">
+          <ReportCards cards={data.cards} />
+        </div>
         {(data.bars || data.heatmap) && (
           <div className="grid gap-6 xl:grid-cols-2">
             {data.bars && <StackedBarsChart bars={data.bars} />}
@@ -119,7 +124,19 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
         <ReportHeader
           reportKey={reportKey}
           result={result}
-          actions={canDownload ? <DownloadMenu reportKey={reportKey} filters={filters} /> : undefined}
+          actions={
+            (result || canDownload) && (
+              <div className="flex flex-wrap items-center gap-2 print:hidden">
+                {result && (
+                  <Button variant="outline" onClick={() => window.print()}>
+                    <PrinterIcon data-icon="inline-start" aria-hidden="true" />
+                    Print
+                  </Button>
+                )}
+                {canDownload && <DownloadMenu reportKey={reportKey} filters={filters} />}
+              </div>
+            )
+          }
         />
       )}
       {catalog.isPending ? (
@@ -131,7 +148,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
         <div className="space-y-2">
           <FilterChips filters={filters} catalog={options} onChange={setFilters} />
           {catalog.isError && (
-            <p role="alert" className="flex flex-wrap items-center gap-x-1 text-sm text-destructive">
+            <p role="alert" className="flex flex-wrap items-center gap-x-1 text-sm text-destructive print:hidden">
               Couldn't load the filter options.
               <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void catalog.refetch()}>
                 Try again

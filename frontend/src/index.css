@@ -378,3 +378,25 @@
   display: inline-block;
   animation: board-roll 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* Printing a report: an A4 landscape page, as the PDF is, without the app's chrome, keeping the charts' colours. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+  [data-slot="sidebar"],
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  [data-slot="table-container"] {
+    overflow: visible !important;
+  }
+  body {
+    background: #fff;
+  }
+}

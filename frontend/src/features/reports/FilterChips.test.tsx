@@ -126,3 +126,25 @@ it("lets a super admin choose an organisation, which clears departments and peop
   await user.click(within(screen.getByRole("dialog", { name: "Change organisation" })).getByRole("radio", { name: "Globex" }));
   expect(onChange).toHaveBeenLastCalledWith({ tenant_id: 8, departments: [], people: [] });
 });
+it("opens a chip from the keyboard, arrows change the choice, and Escape puts focus back", async () => {
+  const { onChange, user } = setup(filtersWith({ hours: "after" }));
+  const chip = screen.getByRole("button", { name: "After hours only" });
+  chip.focus();
+  await user.keyboard("{Enter}");
+  const dialog = screen.getByRole("dialog", { name: "Change hours" });
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  await user.keyboard("{ArrowUp}");
+  expect(onChange).toHaveBeenLastCalledWith({ hours: "business" });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(chip).toHaveFocus();
+});
+it("removing a filter by keyboard leaves focus on Add filter", async () => {
+  const { onChange, user } = setup(filtersWith({ hours: "after" }));
+  screen.getByRole("button", { name: "After hours only" }).focus();
+  await user.keyboard("{Enter}");
+  within(screen.getByRole("dialog", { name: "Change hours" })).getByRole("button", { name: "Remove filter" }).focus();
+  await user.keyboard("{Enter}");
+  expect(onChange).toHaveBeenLastCalledWith({ hours: "all" });
+  expect(screen.getByRole("button", { name: "Add filter" })).toHaveFocus();
+});

@@ -1,5 +1,7 @@
-import { Fragment, useId } from "react";
+import { Fragment, useId, useState } from "react";
 import { cn } from "cn";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { HEAT_SHADES, heatStep } from "@/features/dashboard/breakdowns";
 import { SectionHead } from "@/features/dashboard/SectionHead";
 import { pluralize } from "@/lib/format";
@@ -18,14 +20,25 @@ function busiestCell(heatmap: Heatmap): string | null {
 /** An hour column's label, short enough for 24 across a phone: "09:00" -> "09". */
 const shortHour = (label: string) => label.replace(/:00$/, "");
 
-/** Calls by weekday and hour in the six heat shades, with a sentence naming the busiest hour and a key. */
+/**
+ * Calls by weekday and hour in the six heat shades, with a sentence naming the busiest hour and a key. The grid is a
+ * picture; the same numbers as a table are the way through it by keyboard and screen reader (as BusiestTimes does).
+ */
 export function HeatmapGrid({ heatmap }: { heatmap: Heatmap }) {
   const id = useId();
+  const [showTable, setShowTable] = useState(false);
   const sentence = busiestCell(heatmap);
   const most = Math.max(0, ...heatmap.values.flat());
   return (
-    <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3">
-      <SectionHead id={`${id}-title`} title={heatmap.title} />
+    <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
+      <SectionHead id={`${id}-title`} title={heatmap.title}>
+        {sentence !== null && (
+          <Button type="button" variant="ghost" size="sm" className="ml-auto print:hidden" aria-expanded={showTable}
+                  onClick={() => setShowTable((s) => !s)}>
+            {showTable ? "Hide the table" : "Show as a table"}
+          </Button>
+        )}
+      </SectionHead>
       <div className="space-y-3 rounded-md border bg-card p-4">
         {sentence === null ? (
           <p className="py-10 text-center text-sm text-muted-foreground">No calls in these dates.</p>
@@ -67,6 +80,28 @@ export function HeatmapGrid({ heatmap }: { heatmap: Heatmap }) {
               ))}
               <span className="ml-0.5">up to {pluralize(most, "call")} in one hour slot</span>
             </p>
+            <Table aria-label={heatmap.title} className={cn("text-sm", !showTable && "sr-only")}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col" className="px-2">Day</TableHead>
+                  {heatmap.columns.map((col) => (
+                    <TableHead key={col} scope="col" className="px-2 text-right">{col}</TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody className="tabular-nums">
+                {heatmap.rows.map((row, r) => (
+                  <TableRow key={row}>
+                    <th scope="row" className="px-2 py-1 text-left font-normal">{row}</th>
+                    {heatmap.columns.map((col, c) => (
+                      <TableCell key={col} className="px-2 py-1 text-right">
+                        {(heatmap.values[r]?.[c] ?? 0).toLocaleString("en-GB")}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </>
         )}
       </div>
