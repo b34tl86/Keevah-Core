@@ -10,3 +10,6 @@ export function formatDuration(seconds: number | null | undefined): string {
   const ss = String(total % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
+
+/** A chart series' colour, from the validated series tokens (both themes), in order and round again after eight. */
+export const seriesColor = (index: number): string => `var(--series-${(index % 8) + 1})`;

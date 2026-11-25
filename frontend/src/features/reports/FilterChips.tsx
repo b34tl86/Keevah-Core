@@ -83,7 +83,8 @@ export function FilterChips({ filters, catalog, onChange }: {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    // Never printed: the print view has the server's chips as one line in the header (ReportHeader).
+    <div className="flex flex-wrap items-center gap-2 print:hidden">
       <ul aria-label="Filters" className="flex min-w-0 flex-wrap gap-2">
         {shown.map((kind) => (
           <li key={kind} className="max-w-full">

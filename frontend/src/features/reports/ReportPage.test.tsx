@@ -181,3 +181,17 @@ it("says on screen when downloads would stop at 50,000 rows (R7)", async () => {
   open();
   expect(await screen.findByText("Downloads stop at 50,000 rows. Narrow the dates or filters to get every row.")).toBeInTheDocument();
 });
+it("prints from a Print button, with the server's chips as one line, as the PDF has them", async () => {
+  mockReport();
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  const { user } = open();
+  await user.click(await screen.findByRole("button", { name: "Print" }));
+  expect(print).toHaveBeenCalledOnce();
+  expect(screen.getByText("Date: last 7 days · Departments: all (2) · Person: any · Excludes test calls")).toHaveClass("hidden", "print:block");
+  expect(screen.getByRole("list", { name: "Filters" }).parentElement).toHaveClass("print:hidden");
+});
+it("a paged table says in print where to get every row", async () => {
+  mockReport(callDetail({ total_rows: 120 }));
+  open("/reports/call_detail");
+  expect(await screen.findByText("This print shows rows 1–1 of 120. Download Excel or CSV for every row.")).toHaveClass("hidden", "print:block");
+});

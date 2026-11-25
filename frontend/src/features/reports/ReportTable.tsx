@@ -24,6 +24,8 @@ export function ReportTable({ table, zone, sort = null, desc = true, onSort, onP
   const id = useId();
   const [first, ...rest] = table.columns;
   if (!first) return null;
+  const firstRow = (table.page - 1) * table.page_size + 1;
+  const count = (n: number) => n.toLocaleString("en-GB");
   const align = (column: Column) => (isNumeric(column.kind) ? "text-right" : undefined);
   const cell = (column: Column, row: Record<string, unknown>) => formatCell(column, row[column.key], zone);
   const rowCells = (row: Record<string, unknown>) => (
@@ -72,7 +74,15 @@ export function ReportTable({ table, zone, sort = null, desc = true, onSort, onP
         </Table>
       </div>
       {onPageChange && table.total_rows > table.page_size && (
-        <Pagination page={table.page} pageSize={table.page_size} total={table.total_rows} onPageChange={onPageChange} busy={busy} />
+        <div className="print:hidden">
+          <Pagination page={table.page} pageSize={table.page_size} total={table.total_rows} onPageChange={onPageChange} busy={busy} />
+        </div>
+      )}
+      {table.rows.length > 0 && table.rows.length < table.total_rows && (
+        // Print shows only the rows on screen (the PDF stops at 5,000 rows, R24, so it isn't offered here).
+        <p className="hidden text-sm text-muted-foreground print:block">
+          {`This print shows rows ${count(firstRow)}–${count(firstRow + table.rows.length - 1)} of ${count(table.total_rows)}. Download Excel or CSV for every row.`}
+        </p>
       )}
     </section>
   );
