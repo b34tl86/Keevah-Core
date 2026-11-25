@@ -255,10 +255,11 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
 
 # --- text
 def mask_number(number: str | None) -> str | None:
-    """A phone number down to its last three digits ("•••101"); anything else ("anonymous") as given."""
-    if number is None or not _NUMBER_LIKE.fullmatch(number):
-        return number
-    digits = "".join(c for c in number if c.isdigit())
+    """Any value with digits down to its last three ("•••101", "050.123.4567" -> "•••567"); a value without any
+    ("anonymous") as given. Digits are decimal digits in any script, as the screen's maskNumber (\\p{Nd})."""
+    if number is None:
+        return None
+    digits = "".join(c for c in number if c.isdecimal())
     return f"{MASK}{digits[-3:]}" if digits else number
 
 

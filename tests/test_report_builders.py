@@ -2,7 +2,6 @@ import dataclasses
 from datetime import date, datetime
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import event, func, select
 
 from backend.models import CallLog, Disposition
@@ -138,8 +137,58 @@ def test_put_through_people_filter(db, owner, tenant, pt_calls):
     r = build_put_through(db, scope_for(db, owner, tenant), req(people=["Sam Lee"]), context())
     people = r.tables[0]
     assert ([x["name"] for x in people.rows], people.total["put_through"]) == (["Sam Lee"], 2)
-    # the cards count every try on the calls chosen, Ana's unanswered one too
-    assert [(c.key, c.value) for c in r.cards] == [("put_through", 2), ("warm", 1), ("not_answered", 1), ("declined", 0)]
+    # a try counts under its own person: Ana's unanswered try on a call put through to Sam isn't Sam's
+    assert [(c.key, c.value) for c in r.cards] == [("put_through", 2), ("warm", 1), ("not_answered", 0), ("declined", 0)]
+    assert people.total == r.tables[1].total
+
+
+def put_through_counts(r):
+    return [(c.key, c.value) for c in r.cards], [row for table in r.tables for row in table.rows]
+
+
+def test_put_through_people_filter_keeps_the_persons_own_unanswered_tries(db, owner, tenant, pt_calls):
+    r = build_put_through(db, scope_for(db, owner, tenant), req(people=["Ana Diaz"]), context())
+    ana = {"put_through": 0, "warm": 0, "cold": 0, "not_answered": 1, "declined": 0}
+    assert put_through_counts(r) == (
+        [("put_through", 0), ("warm", 0), ("not_answered", 1), ("declined", 0)],
+        [{"name": "Ana Diaz", **ana}, {"name": "Sales", **ana}])
+    assert r.tables[0].total == r.tables[1].total
+
+
+def test_put_through_department_filter_keeps_the_departments_own_tries(db, owner, tenant, pt_calls):
+    scope = scope_for(db, owner, tenant)
+    declined = {"put_through": 0, "warm": 0, "cold": 0, "not_answered": 0, "declined": 1}
+    r = build_put_through(db, scope, req(departments=["support"]), context())  # only a declined try, on a message
+    assert put_through_counts(r) == (
+        [("put_through", 0), ("warm", 0), ("not_answered", 0), ("declined", 1)],
+        [{"name": "No one by name", **declined}, {"name": "Support", **declined}])
+    sales = build_put_through(db, scope, req(departments=["sales"]), context())  # Ana's try on a call about billing
+    assert [(row["name"], row["not_answered"]) for row in sales.tables[1].rows] == [("Sales", 1)]
+    billing = build_put_through(db, scope, req(departments=["billing"]), context())
+    assert [(row["name"], row["put_through"], row["not_answered"]) for row in billing.tables[1].rows] == [
+        ("Billing", 2, 0)]  # no Sales row: Ana's try was Sales'
+    assert billing.tables[0].total == billing.tables[1].total
+    nobody = build_put_through(db, scope, req(departments=["none"]), context())  # the dial-out call
+    assert [(row["name"], row["put_through"]) for row in nobody.tables[1].rows] == [("No department", 1)]
+
+
+def test_put_through_for_a_limited_member_with_a_department_filter(db, staff_limited, tenant):
+    billing_try = {"department": "billing", "style": "cold", "outcome": "no_answer", "notes_due": False}
+    report_call(db, tenant, disposition=Disposition.transferred, department="billing",
+                transfer_attempts=[SUPPORT_DECLINED, billing_try])
+    report_call(db, tenant, disposition=Disposition.transferred, department="billing",
+                transfer_attempts=[billing_try, {**SAM_COLD}])  # never offered to support: not in their view
+    report_call(db, tenant, disposition=Disposition.transferred, department="support",
+                transfer_attempts=[{**SUPPORT_DECLINED, "outcome": "put_through"}])
+    r = build_put_through(db, scope_for(db, staff_limited, tenant), req(departments=["support"]),
+                          context(departments=("support",)))
+    assert [(row["name"], row["put_through"], row["not_answered"], row["declined"]) for row in r.tables[1].rows] == [
+        ("Support", 1, 0, 1)]
+    assert [(c.key, c.value) for c in r.cards] == [("put_through", 1), ("warm", 0), ("not_answered", 0), ("declined", 1)]
+    assert "illing" not in r.model_dump_json()
+    everything = build_put_through(db, scope_for(db, staff_limited, tenant), req(), context(departments=("support",)))
+    assert [row["name"] for row in everything.tables[1].rows] == ["Support", "Other departments"]
+    assert everything.tables[1].total["put_through"] == 2  # the call never offered to support stays out of view
 
 
 def test_put_through_never_names_another_department_to_a_limited_member(db, staff_limited, tenant):
@@ -171,9 +220,9 @@ def test_call_detail_sorts_by_whitelisted_columns_only(db, owner, tenant, five):
     t = build_call_detail(db, scope, req(sort="duration_seconds", desc=False), context()).tables[0]
     assert [row["duration_seconds"] for row in t.rows] == [10, 20, 30, 40, 50]
     assert [c.key for c in t.columns if c.sortable] == list(SORTABLE)
-    with pytest.raises(HTTPException) as refused:
-        build_call_detail(db, scope, req(sort="ai_summary"), context())
-    assert (refused.value.status_code, refused.value.detail) == (422, "You can't sort by that column.")
+    # a column it can't sort by (a hand-edited link) gets the usual order, newest first, never an error
+    t = build_call_detail(db, scope, req(sort="ai_summary", desc=False), context()).tables[0]
+    assert [row["started_at"].hour for row in t.rows] == [14, 13, 12, 11, 10]
 
 
 def test_call_detail_hides_summaries_without_call_log_access(db, owner, tenant, five, monkeypatch):

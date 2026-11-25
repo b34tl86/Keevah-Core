@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
@@ -28,7 +27,6 @@ if TYPE_CHECKING:
     from backend.services.reports.registry import ReportContext
     from backend.services.scope import OrgScope
 
-CANT_SORT = "You can't sort by that column."
 SUMMARY_CHUNK = 500  # page ids per summaries query, so a 50,000-row download never sends one huge IN
 
 SORTABLE: dict[str, InstrumentedAttribute] = {
@@ -97,15 +95,15 @@ def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[
 
 
 def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
-    if req.sort is not None and req.sort not in SORTABLE:
-        raise HTTPException(422, CANT_SORT)
     f = scoped_filters(req.filters, scope)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
     first, size = page_window(req, ctx)
-    by = SORTABLE[req.sort or "started_at"]
+    by, desc = SORTABLE.get(req.sort or "started_at"), req.desc
+    if by is None:  # a column it can't sort by (a hand-edited link): the usual order, newest first
+        by, desc = SORTABLE["started_at"], True
     page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN)
-                      .order_by(by.desc() if req.desc else by.asc(), CallLog.id.desc())
+                      .order_by(by.desc() if desc else by.asc(), CallLog.id.desc())
                       .offset((first - 1) * size).limit(size)).mappings().all()
     rows = [{
         **{key: call.get(key) for key, _, _ in _COLUMNS},  # in column order; the keys below replace their values
