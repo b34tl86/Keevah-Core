@@ -2,6 +2,7 @@
 // name, so events added later (for example organisation changes) still display sensibly.
 import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
+import { isReportKey, REPORT_TITLES } from "@/features/reports/types";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 
@@ -152,13 +153,6 @@ const LABELS: Record<string, string> = {
 };
 
 const CALENDAR_PROVIDERS: Record<string, string> = { google: "Google", microsoft: "Microsoft 365" };
-// The report catalogue's titles (backend/services/reports/registry.py); a report added later falls back to its key.
-const REPORT_TITLES: Record<string, string> = {
-  department_summary: "Department summary",
-  messages_and_missed: "Messages and missed calls",
-  put_through: "Put through",
-  call_detail: "Call detail",
-};
 const FORMAT_NAMES: Record<string, string> = { pdf: "PDF", xlsx: "Excel", csv: "CSV" };
 
 // Field names as the settings pages label them; anything else is humanised.
@@ -276,7 +270,8 @@ export function eventSummary(event: AuditEvent): string {
     return `${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}${filters.length ? `, filtered by ${filters.map(humanize).join(", ").toLowerCase()}` : ""}`;
   }
   if (event.action === "reports.exported" && typeof d.report === "string" && typeof d.format === "string" && typeof d.rows === "number") {
-    const title = REPORT_TITLES[d.report] ?? humanize(d.report);
+    // A report added later falls back to its key.
+    const title = isReportKey(d.report) ? REPORT_TITLES[d.report] : humanize(d.report);
     const format = FORMAT_NAMES[d.format] ?? d.format.toUpperCase();
     return `${title} as ${format}, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}`;
   }
