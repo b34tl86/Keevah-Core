@@ -27,7 +27,6 @@ from backend.services.reports.filters import (
     NO_DEPARTMENT_LABEL,
     OTHER_DEPARTMENTS_LABEL,
     OUTCOME_LABELS,
-    _round,
     change_note,
     compared_with,
     department_cell,
@@ -37,6 +36,7 @@ from backend.services.reports.filters import (
     percent_text,
     report_query,
     resolve_period,
+    round_half_up,
     scoped_filters,
 )
 
@@ -95,10 +95,10 @@ class _Tally:
             self.numbers[number] += 1
 
     def average_seconds(self) -> int | None:
-        return _round(self.seconds / self.timed) if self.timed else None
+        return round_half_up(self.seconds / self.timed) if self.timed else None
 
     def average_wait(self) -> int | None:
-        return _round(self.waits / self.waited) if self.waited else None
+        return round_half_up(self.waits / self.waited) if self.waited else None
 
     def repeat_callers(self) -> int:
         return sum(1 for calls in self.numbers.values() if calls > 1)

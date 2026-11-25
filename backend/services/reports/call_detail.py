@@ -1,0 +1,128 @@
+"""Call detail: every call, one row each, with the columns of the call log's export and the report's own. Plain columns
+for the page; summaries and action items, the only values decrypted, for the page's calls alone and only for those who
+may read them in the call log."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
+
+from backend.database import utcnow
+from backend.models import CallLog
+from backend.permissions import Cap
+from backend.schemas.reports import Column, ReportRequest, ReportResult, Table
+from backend.services.reports import exporters
+from backend.services.reports.filters import (
+    OUTCOME_LABELS,
+    department_cell,
+    filter_chips,
+    mask_number,
+    report_query,
+    resolve_period,
+    scoped_filters,
+)
+
+if TYPE_CHECKING:
+    from backend.services.reports.registry import ReportContext
+    from backend.services.scope import OrgScope
+
+CANT_SORT = "You can't sort by that column."
+SUMMARY_CHUNK = 500  # page ids per summaries query, so a 50,000-row download never sends one huge IN
+
+SORTABLE: dict[str, InstrumentedAttribute] = {
+    "started_at": CallLog.started_at, "caller_id": CallLog.caller_id, "caller_name": CallLog.caller_name,
+    "caller_company": CallLog.caller_company, "disposition": CallLog.disposition,
+    "duration_seconds": CallLog.duration_seconds, "department": CallLog.department,
+    "put_through_to": CallLog.put_through_to, "transfer_wait_seconds": CallLog.transfer_wait_seconds,
+    "returned_at": CallLog.returned_at,
+}
+
+_COLUMNS = [
+    ("started_at", "Date and time", "datetime"),
+    ("caller_id", "Caller number", "text"),
+    ("caller_name", "Caller name", "text"),
+    ("caller_company", "Company", "text"),
+    ("reference_number", "Reference", "text"),
+    ("intent_detected", "Reason for calling", "text"),
+    ("disposition", "Outcome", "text"),
+    ("duration_seconds", "Length", "duration"),
+    ("department", "Department", "text"),
+    ("put_through_to", "Put through to", "text"),
+    ("transferred_to_extension", "Extension", "text"),
+    ("transfer_warm", "Warm", "bool"),
+    ("transfer_wait_seconds", "Wait", "duration"),
+    ("after_hours", "After hours", "bool"),
+    ("callback_number", "Callback number", "text"),
+    ("returned_at", "Returned", "datetime"),
+    ("is_test", "Test call", "bool"),
+    ("flagged", "Asked for instructions", "bool"),
+    ("needs_attention", "Needs attention", "bool"),
+    ("spam", "Likely spam", "bool"),
+]
+_SUMMARY_COLUMNS = [("ai_summary", "Summary", "text"), ("action_items", "Action items", "text")]
+COLUMNS = [Column(key=key, label=label, kind=kind, sortable=key in SORTABLE) for key, label, kind in _COLUMNS]
+SUMMARY_COLUMNS = [Column(key=key, label=label, kind=kind) for key, label, kind in _SUMMARY_COLUMNS]
+
+# The page's plain columns: the table's own, but spam (from spam_reason) and the summaries.
+_PLAIN = (
+    CallLog.id, CallLog.started_at, CallLog.caller_id, CallLog.caller_name, CallLog.caller_company,
+    CallLog.reference_number, CallLog.intent_detected, CallLog.disposition, CallLog.duration_seconds,
+    CallLog.department, CallLog.put_through_to, CallLog.transferred_to_extension, CallLog.transfer_warm,
+    CallLog.transfer_wait_seconds, CallLog.after_hours, CallLog.callback_number, CallLog.returned_at, CallLog.is_test,
+    CallLog.flagged, CallLog.needs_attention, CallLog.spam_reason,
+)
+
+
+def page_window(req: ReportRequest, ctx: ReportContext) -> tuple[int, int]:
+    """The page and page size to read: the page asked for on screen; for a download, every row up to the limit."""
+    return (1, exporters.EXPORT_ROW_LIMIT) if ctx.for_export else (req.page, req.page_size)
+
+
+def over_limit(total_rows: int) -> bool:
+    """A download of this many rows would stop at the limit."""
+    return total_rows > exporters.EXPORT_ROW_LIMIT
+
+
+def _summaries(db: Session, ids: list[int]) -> dict[int, tuple[str | None, str | None]]:
+    found: dict[int, tuple[str | None, str | None]] = {}
+    for i in range(0, len(ids), SUMMARY_CHUNK):
+        for call_id, summary, items in db.execute(select(CallLog.id, CallLog.ai_summary, CallLog.action_items)
+                                                  .where(CallLog.id.in_(ids[i:i + SUMMARY_CHUNK]))):
+            found[call_id] = (summary, "; ".join(items) if items else None)
+    return found
+
+
+def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
+    if req.sort is not None and req.sort not in SORTABLE:
+        raise HTTPException(422, CANT_SORT)
+    f = scoped_filters(req.filters, scope)
+    period = resolve_period(f, ctx.time_zone, ctx.today)
+    total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
+    first, size = page_window(req, ctx)
+    by = SORTABLE[req.sort or "started_at"]
+    page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN)
+                      .order_by(by.desc() if req.desc else by.asc(), CallLog.id.desc())
+                      .offset((first - 1) * size).limit(size)).mappings().all()
+    shown = mask_number if f.mask_numbers else (lambda number: number)
+    rows = [{
+        **{key: call.get(key) for key, _, _ in _COLUMNS},  # in column order; the keys below replace their values
+        "caller_id": shown(call["caller_id"]), "callback_number": shown(call["callback_number"]),
+        "disposition": OUTCOME_LABELS[call["disposition"].value],
+        "department": department_cell(call["department"], scope, ctx), "spam": call["spam_reason"] is not None,
+    } for call in page]
+    columns = COLUMNS
+    if scope.can(Cap.CALLS_VIEW):  # the call log's rule for summaries
+        columns = [*COLUMNS, *SUMMARY_COLUMNS]
+        summaries = _summaries(db, [call["id"] for call in page])
+        for row, call in zip(rows, page, strict=True):
+            row["ai_summary"], row["action_items"] = summaries.get(call["id"], (None, None))
+    return ReportResult(
+        key="call_detail", title="Call detail", subtitle="Every call, one row each",
+        organisation=ctx.organisation, generated_by=ctx.generated_by, generated_at=utcnow(),
+        time_zone=ctx.time_zone, period_label=period.label, chips=filter_chips(f, period, ctx),
+        tables=[Table(key="calls", title="Calls", columns=columns, rows=rows, total_rows=total, page=first,
+                      page_size=size)],
+        truncated=over_limit(total),
+    )

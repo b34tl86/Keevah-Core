@@ -1,0 +1,207 @@
+import dataclasses
+from datetime import date, datetime
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from backend.models import CallLog, Disposition
+from backend.models import types as model_types
+from backend.permissions import Cap
+from backend.schemas.reports import ReportFilters, ReportRequest
+from backend.services.call_service import CallLogFilters, list_call_logs
+from backend.services.reports import call_detail, exporters
+from backend.services.reports.call_detail import SORTABLE, build_call_detail
+from backend.services.reports.messages import build_messages_and_missed
+from backend.services.reports.put_through import build_put_through
+from backend.services.reports.registry import REPORTS
+from tests.report_helpers import SUPPORT_DECLINED, context, freeze, report_call, scope_for
+
+SAM_WARM = {"department": "billing", "person": "Sam Lee", "style": "warm", "outcome": "accepted", "notes_due": False}
+SAM_COLD = {**SAM_WARM, "style": "cold", "outcome": "put_through"}
+ANA_NO_ANSWER = {"department": "sales", "person": "Ana Diaz", "style": "cold", "outcome": "no_answer", "notes_due": False}
+DIAL_OUT = {"department": None, "person": "Sara", "style": "cold", "notes_due": False, "dialled": "+971501234567"}
+TAKEOVER = {"department": None, "style": "takeover", "outcome": "no_answer", "notes_due": False, "by": "Sam", "reason": "taken"}
+
+
+@pytest.fixture(autouse=True)
+def _frozen(monkeypatch):
+    freeze(monkeypatch)
+
+
+def req(page=1, page_size=50, sort=None, desc=True, **filters):
+    return ReportRequest(filters=ReportFilters(**filters), page=page, page_size=page_size, sort=sort, desc=desc)
+
+
+@pytest.fixture
+def messages(db, tenant):
+    def at(hour, **kw):
+        return report_call(db, tenant, started_at=datetime(2026, 11, 20, hour), **kw)
+    return [at(10, disposition=Disposition.voicemail, department="billing", caller_id="+971505550101",
+               callback_number="+971505550222", returned_at=datetime(2026, 11, 21, 9)),
+            at(11, disposition=Disposition.voicemail), at(12, disposition=Disposition.voicemail),
+            at(13, disposition=Disposition.abandoned), at(14, disposition=Disposition.abandoned),
+            at(15, disposition=Disposition.completed), at(16, disposition=Disposition.completed),
+            at(17, disposition=Disposition.transferred)]
+
+
+@pytest.fixture
+def pt_calls(db, tenant):
+    t = Disposition.transferred
+    report_call(db, tenant, disposition=t, transfer_warm=True, put_through_to="Sam Lee", department="billing",
+                transfer_attempts=[SAM_WARM])
+    report_call(db, tenant, disposition=t, put_through_to="Sam Lee", department="billing",
+                transfer_attempts=[ANA_NO_ANSWER, SAM_COLD])
+    report_call(db, tenant, disposition=t, transfer_attempts=[{**DIAL_OUT, "outcome": "no_answer"},
+                                                             {**DIAL_OUT, "outcome": "put_through"}])
+    report_call(db, tenant, disposition=Disposition.voicemail, transfer_attempts=[SUPPORT_DECLINED])
+    report_call(db, tenant, disposition=Disposition.voicemail, transfer_attempts=[TAKEOVER])
+
+
+@pytest.fixture
+def five(db, tenant):  # newest is 14:00; the 10:00 call has no department
+    return [report_call(db, tenant, started_at=datetime(2026, 11, 20, 10 + i), duration_seconds=d,
+                        caller_id="+971505550111", department="billing" if i else None,
+                        ai_summary=f"Summary {i}", action_items=["Ring back"])
+            for i, d in enumerate((50, 10, 40, 20, 30))]
+
+
+# --- messages and missed calls
+def test_messages_are_messages_and_hang_ups_only(db, owner, tenant, messages):
+    r = build_messages_and_missed(db, scope_for(db, owner, tenant), req(), context())
+    t = r.tables[0]
+    assert (t.total_rows, len(t.rows), r.truncated) == (5, 5, False)
+    assert [(c.key, c.value) for c in r.cards] == [("messages", 3), ("not_returned", 2), ("abandoned", 2)]
+    assert [row["started_at"].hour for row in t.rows] == [14, 13, 12, 11, 10]
+    assert [row["outcome"] for row in t.rows] == ["Abandoned"] * 2 + ["Message taken"] * 3
+    assert [row["returned"] for row in t.rows] == [None, None, False, False, True]
+    assert (t.rows[-1]["returned_at"], t.rows[-1]["department"], t.rows[0]["department"]) == (
+        datetime(2026, 11, 21, 9), "Billing", "No department")
+
+
+def test_messages_outcome_filter_intersects(db, owner, tenant, messages):
+    scope = scope_for(db, owner, tenant)
+    assert build_messages_and_missed(db, scope, req(outcomes=["completed"]), context()).tables[0].total_rows == 0
+    assert build_messages_and_missed(db, scope, req(outcomes=["voicemail", "completed"]), context()).tables[0].total_rows == 3
+
+
+def test_messages_returned_filter(db, owner, tenant, messages):
+    rows = build_messages_and_missed(db, scope_for(db, owner, tenant), req(returned="returned"), context()).tables[0].rows
+    assert [row["returned_at"] for row in rows] == [datetime(2026, 11, 21, 9)]
+
+
+def test_messages_mask_numbers(db, owner, tenant, messages):
+    r = build_messages_and_missed(db, scope_for(db, owner, tenant), req(mask_numbers=True), context())
+    assert (r.tables[0].rows[-1]["caller_id"], r.tables[0].rows[-1]["callback_number"]) == ("•••101", "•••222")
+    assert "Caller numbers masked" in r.chips
+
+
+def test_messages_paged(db, owner, tenant, messages):
+    t = build_messages_and_missed(db, scope_for(db, owner, tenant), req(page=2, page_size=2), context()).tables[0]
+    assert ([row["started_at"].hour for row in t.rows], t.total_rows, t.page, t.page_size) == ([12, 11], 5, 2, 2)
+
+
+def test_messages_say_when_downloads_would_stop(db, owner, tenant, messages, monkeypatch):
+    monkeypatch.setattr(exporters, "EXPORT_ROW_LIMIT", 4)
+    scope = scope_for(db, owner, tenant)
+    on_screen = build_messages_and_missed(db, scope, req(), context())
+    assert (on_screen.truncated, len(on_screen.tables[0].rows)) == (True, 5)  # R7: said on screen too
+    exported = build_messages_and_missed(db, scope, req(), context(for_export=True))
+    assert (exported.truncated, len(exported.tables[0].rows)) == (True, 4)
+
+
+# --- put through
+def test_put_through_by_person_and_department_add_up(db, owner, tenant, pt_calls):
+    r = build_put_through(db, scope_for(db, owner, tenant), req(), context())
+    people, depts = r.tables
+
+    def row(table, name):
+        return next(x for x in table.rows if x["name"] == name)
+    assert [x["name"] for x in people.rows] == ["Sam Lee", "No one by name", "Ana Diaz"]
+    assert row(people, "Sam Lee") == {"name": "Sam Lee", "put_through": 2, "warm": 1, "cold": 1,
+                                      "not_answered": 0, "declined": 0}
+    assert row(people, "Ana Diaz")["not_answered"] == 1
+    assert [x["name"] for x in depts.rows] == ["Billing", "Sales", "Support", "No department"]
+    assert (row(depts, "Sales")["not_answered"], row(depts, "Support")["declined"]) == (1, 1)
+    raw = db.scalar(select(func.count()).select_from(CallLog).where(CallLog.disposition == Disposition.transferred))
+    assert people.total["put_through"] == depts.total["put_through"] == raw == 3
+    assert depts.total["not_answered"] == 1  # the takeover and the dial-out tries don't count
+    assert [(c.key, c.value) for c in r.cards] == [("put_through", 3), ("warm", 1), ("not_answered", 1), ("declined", 1)]
+    assert r.cards[1].note == "33% of put through"
+    assert [b.label for b in r.bars.rows] == ["Billing", "No department"]
+    assert (people.page_size, depts.page_size, people.total_rows) == (3, 4, 3)
+
+
+def test_put_through_people_filter(db, owner, tenant, pt_calls):
+    people = build_put_through(db, scope_for(db, owner, tenant), req(people=["Sam Lee"]), context()).tables[0]
+    assert ([x["name"] for x in people.rows], people.total["put_through"]) == (["Sam Lee"], 2)
+
+
+# --- call detail
+def test_call_detail_pages_and_decrypts_only_the_page(db, owner, tenant, five, monkeypatch):
+    seen, real = [], model_types.decrypt_value
+    monkeypatch.setattr(model_types, "decrypt_value", lambda t: seen.append(t) or real(t))
+    t = build_call_detail(db, scope_for(db, owner, tenant), req(page=2, page_size=2), context()).tables[0]
+    assert (t.total_rows, t.page, t.page_size, len(t.rows)) == (5, 2, 2, 2)
+    assert [row["started_at"].hour for row in t.rows] == [12, 11]  # newest first by default
+    assert len(seen) == 4  # 2 summaries and 2 action item lists
+    assert (t.rows[0]["ai_summary"], t.rows[0]["action_items"]) == ("Summary 2", "Ring back")
+
+
+def test_call_detail_sorts_by_whitelisted_columns_only(db, owner, tenant, five):
+    scope = scope_for(db, owner, tenant)
+    t = build_call_detail(db, scope, req(sort="duration_seconds", desc=False), context()).tables[0]
+    assert [row["duration_seconds"] for row in t.rows] == [10, 20, 30, 40, 50]
+    assert [c.key for c in t.columns if c.sortable] == list(SORTABLE)
+    with pytest.raises(HTTPException) as refused:
+        build_call_detail(db, scope, req(sort="ai_summary"), context())
+    assert (refused.value.status_code, refused.value.detail) == (422, "You can't sort by that column.")
+
+
+def test_call_detail_hides_summaries_without_call_log_access(db, owner, tenant, five, monkeypatch):
+    seen = []
+    monkeypatch.setattr(model_types, "decrypt_value", lambda t: seen.append(t) or "")
+    scope = dataclasses.replace(scope_for(db, owner, tenant), caps=frozenset({Cap.DASHBOARD_VIEW}))
+    t = build_call_detail(db, scope, req(), context()).tables[0]
+    assert "ai_summary" not in [c.key for c in t.columns] and "ai_summary" not in t.rows[0] and seen == []
+
+
+def test_call_detail_export_stops_at_the_limit_and_says_so(db, owner, tenant, five, monkeypatch):
+    monkeypatch.setattr(exporters, "EXPORT_ROW_LIMIT", 3)
+    scope = scope_for(db, owner, tenant)
+    r = build_call_detail(db, scope, req(page=2), context(for_export=True))
+    assert (len(r.tables[0].rows), r.tables[0].total_rows, r.truncated) == (3, 5, True)
+    assert build_call_detail(db, scope, req(), context()).truncated is True  # on screen too (R7)
+
+
+def test_call_detail_loads_summaries_in_chunks(db, owner, tenant, five, monkeypatch):
+    monkeypatch.setattr(call_detail, "SUMMARY_CHUNK", 2)
+    rows = build_call_detail(db, scope_for(db, owner, tenant), req(), context(for_export=True)).tables[0].rows
+    assert sorted(row["ai_summary"] for row in rows) == [f"Summary {i}" for i in range(5)]
+
+
+def test_call_detail_masks_numbers_and_labels_values(db, owner, tenant, five):
+    rows = build_call_detail(db, scope_for(db, owner, tenant), req(mask_numbers=True), context()).tables[0].rows
+    assert {row["caller_id"] for row in rows} == {"•••111"}
+    assert (rows[0]["disposition"], rows[0]["department"], rows[-1]["department"]) == (
+        "Answered by Keeva", "Billing", "No department")
+
+
+def test_call_detail_total_matches_the_call_log(db, owner, tenant, five):
+    report_call(db, tenant, is_test=True)
+    scope = scope_for(db, owner, tenant)
+    _, listed = list_call_logs(db, scope, CallLogFilters(date_from=date(2026, 11, 18), date_to=date(2026, 11, 24)), 1, 1)
+    assert build_call_detail(db, scope, req(include_test=True), context()).tables[0].total_rows == listed == 6
+
+
+def test_call_detail_never_names_another_department_to_a_limited_member(db, staff_limited, tenant):
+    report_call(db, tenant, department="billing", transfer_attempts=[SUPPORT_DECLINED])
+    t = build_call_detail(db, scope_for(db, staff_limited, tenant), req(), context(departments=("support",))).tables[0]
+    assert [row["department"] for row in t.rows] == ["Other departments"]
+
+
+def test_registry_lists_the_four_reports_in_order_and_each_builds(db, owner, tenant):
+    assert list(REPORTS) == ["department_summary", "messages_and_missed", "put_through", "call_detail"]
+    for key, d in REPORTS.items():
+        assert d.key == key and d.title and d.description
+        assert d.build(db, scope_for(db, owner, tenant), req(), context()).key == key
