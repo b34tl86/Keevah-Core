@@ -1,0 +1,127 @@
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.models import Disposition, MemberRole
+from backend.services import local_time
+from tests.conftest import authenticate, make_call_log, make_member, make_tenant
+
+CSRF = {"X-CSRF-Token": "test-csrf-token"}  # what authenticate() sets
+DAY = {"range": "custom", "date_from": "2026-10-20", "date_to": "2026-10-20"}  # make_call_log's default day
+
+
+def put_through(department):
+    return [{"department": department, "style": "cold", "outcome": "put_through", "notes_due": False}]
+
+
+@pytest.fixture
+def calls(db, tenant):
+    """A billing call and a support call, both put through, on 20 Oct 2026."""
+    return [make_call_log(db, tenant, disposition=Disposition.transferred, department=d,
+                          transfer_attempts=put_through(d), caller_id=number)
+            for d, number in (("billing", "+15550001111"), ("support", "+15550002222"))]
+
+
+@pytest.fixture
+def lead(db, tenant):
+    """A Manager who sees only support."""
+    return make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+
+
+@pytest.fixture
+def quiet(db, tenant):
+    """A Manager whose "can export" switch is off."""
+    return make_member(db, tenant, "quiet@test.com", MemberRole.manager, can_export=False)
+
+
+@pytest.fixture
+def directory(db, tenant):
+    tenant.department_extensions = {"billing": "1001", "support": "1002", "front_desk": "1003"}
+    tenant.staff_directory = [{"name": "Sara Ali", "extension": "201", "department": "billing"},
+                              {"name": "Omar Haddad", "extension": "202", "department": "support"},
+                              {"name": "Lina Park", "extension": "203", "department": None}]
+    db.commit()
+
+
+def run(client, key="call_detail", filters=DAY, query=""):
+    return client.post(f"/api/reports/{key}{query}", json={"filters": filters}, headers=CSRF)
+
+
+def test_the_catalogue_lists_the_reports_departments_and_people(owner_client, directory):
+    body = owner_client.get("/api/reports").json()
+    assert [(r["key"], r["title"]) for r in body["reports"]] == [
+        ("department_summary", "Department summary"), ("messages_and_missed", "Messages and missed calls"),
+        ("put_through", "Put through"), ("call_detail", "Call detail")]
+    assert body["departments"] == [{"key": "billing", "label": "Billing"}, {"key": "front_desk", "label": "Front desk"},
+                                   {"key": "support", "label": "Support"}, {"key": "none", "label": "No department"}]
+    assert body["people"] == ["Lina Park", "Omar Haddad", "Sara Ali"]
+    assert body["can_export"] is True
+
+
+def test_a_department_limited_manager_is_offered_only_their_departments(app, lead, directory):
+    body = authenticate(TestClient(app), lead).get("/api/reports").json()
+    assert body["departments"] == [{"key": "support", "label": "Support"}]  # no "none", no other department's name
+    assert body["people"] == ["Omar Haddad"]
+
+
+def test_without_the_export_switch_a_manager_can_view_but_not_download(app, quiet):
+    assert authenticate(TestClient(app), quiet).get("/api/reports").json()["can_export"] is False
+
+
+def test_a_report_names_its_organisation_author_and_time_zone(owner_client, db, tenant, calls):
+    tenant.time_zone = "Asia/Dubai"
+    db.commit()
+    body = run(owner_client, "department_summary").json()
+    assert (body["key"], body["title"]) == ("department_summary", "Department summary")
+    assert (body["organisation"], body["generated_by"], body["time_zone"]) == ("Test Corp", "Owner", "Asia/Dubai")
+
+
+def test_reports_label_departments_as_the_dashboard_does(owner_client, db, tenant, directory):
+    make_call_log(db, tenant, department="front_desk")
+    rows = run(owner_client, "department_summary").json()["tables"][0]["rows"]
+    assert [row["department"] for row in rows] == ["Front desk"]
+
+
+def test_a_limited_manager_never_sees_another_departments_calls(app, owner_client, lead, calls):
+    lead_client = authenticate(TestClient(app), lead)
+    assert [run(c).json()["tables"][0]["total_rows"] for c in (owner_client, lead_client)] == [2, 1]
+
+
+def test_the_filters_cannot_name_another_organisation(owner_client, db, calls):
+    other = make_tenant(db, "Other", "other")
+    make_call_log(db, other)
+    body = run(owner_client, filters={**DAY, "tenant_id": other.id}).json()
+    assert body["organisation"] == "Test Corp" and body["tables"][0]["total_rows"] == 2
+
+
+def test_an_operator_naming_no_organisation_sees_them_all(super_admin_client, db, calls):
+    make_call_log(db, make_tenant(db, "Other", "other"))
+    body = run(super_admin_client).json()
+    assert (body["organisation"], body["time_zone"], body["tables"][0]["total_rows"]) == ("All organisations", "UTC", 3)
+
+
+def test_an_operator_on_one_organisation_reads_its_day_in_its_zone(super_admin_client, db, harbourline, monkeypatch):
+    monkeypatch.setattr(local_time, "_now", lambda: datetime(2026, 11, 24, 8, 0, tzinfo=UTC))
+    make_call_log(db, harbourline, started_at=datetime(2026, 11, 23, 20, 30))  # 00:30 on 24 Nov in Dubai
+    make_call_log(db, harbourline, started_at=datetime(2026, 11, 23, 19, 30))  # 23:30 on 23 Nov in Dubai
+    body = run(super_admin_client, filters={"range": "today"}, query=f"?tenant_id={harbourline.id}").json()
+    assert (body["organisation"], body["time_zone"], body["period_label"]) == \
+        ("Harbourline Logistics", "Asia/Dubai", "24 Nov 2026")
+    assert body["tables"][0]["total_rows"] == 1
+
+
+def test_across_organisations_an_operator_reads_the_shared_zone_or_utc(super_admin_client, db, harbourline, bluebay):
+    assert run(super_admin_client, "department_summary").json()["time_zone"] == "UTC"  # Dubai and London
+    bluebay.time_zone = "Asia/Dubai"
+    db.commit()
+    assert run(super_admin_client, "department_summary").json()["time_zone"] == "Asia/Dubai"
+
+
+def test_an_unknown_report_is_not_found(owner_client):
+    resp = run(owner_client, "nope", filters={})
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Report not found")
+
+
+def test_staff_cannot_open_reports(staff_client):
+    assert staff_client.get("/api/reports").status_code == 403

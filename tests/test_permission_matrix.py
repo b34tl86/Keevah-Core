@@ -58,6 +58,7 @@ def classify(status: int) -> str:
 
 
 NOTE = {"source_id": "note_id"}
+REPORT = {"key": "report_key"}
 CONFIRM = {"confirm_name": "not the name"}  # wrong on purpose: past the guard it answers 400 and erases nothing
 
 # Every row names the outsider, an Admin of Bluebay who names Harbourline (tenant_id in the path, or in the query on
@@ -263,6 +264,9 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/caller-data/export", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/caller-data/erase", outsider(ADMINS, HIDDEN)),
     Row("PUT", "/api/tenants/{tenant_id}/caller-data/opt-out", outsider(ADMINS, HIDDEN)),
+    # --- reports (#49): reports.view (Owners, Admins, Managers, operators). Past the guard: 422, no body.
+    Row("GET", "/api/reports", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/reports/{key}", outsider(MANAGERS, HIDDEN), params=REPORT),
 ]
 
 # The public API (/api/v1) answers API tokens only, never a session: nobody's cookies get past its guard, whatever

@@ -24,7 +24,8 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
            Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT,
            Cap.CALLS_TAKE_OVER,  # sending a live call to the fallback (issue #16)
            Cap.CALLS_TAKE,  # and taking it to their own phone (issue #17)
-           Cap.CALLS_BLOCK}  # blocking spam callers (issue #35)
+           Cap.CALLS_BLOCK,  # blocking spam callers (issue #35)
+           Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT}  # ready-made reports (#49)
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK}
@@ -47,7 +48,8 @@ def test_role_caps_match_the_design():
 
 def test_receptionist_has_no_settings_people_knowledge_editing_or_usage():
     for cap in ROLE_CAPS["receptionist"]:
-        assert not cap.value.startswith(("settings.", "members.", "roles.", "usage.", "knowledge.", "audit."))
+        assert not cap.value.startswith(("settings.", "members.", "roles.", "usage.", "knowledge.", "audit.",
+                                         "reports."))
 
 
 def test_every_capability_is_explained_in_a_known_group():
@@ -68,6 +70,12 @@ def test_switches_take_caps_away_from_everyone_but_owners_and_admins():
     assert effective_caps(builtin("manager"), Access(True, True, frozenset({"support"}))) == MANAGER - {
         Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS}
     assert effective_caps(builtin("owner"), Access(False, False, frozenset({"support"}))) == frozenset(Cap)
+
+
+def test_the_export_switch_takes_report_downloads_too():
+    off = effective_caps(builtin("manager"), Access(True, False, None))
+    assert Cap.REPORTS_VIEW in off and Cap.REPORTS_EXPORT not in off and Cap.CALLS_EXPORT not in off
+    assert Cap.REPORTS_EXPORT in effective_caps(builtin("manager"), Access(True, True, frozenset({"support"})))
     assert effective_caps(custom(Cap.CALLS_EXPORT, Cap.CALLS_VIEW), Access(True, False, None)) == {Cap.CALLS_VIEW}
 
 

@@ -677,5 +677,6 @@ def world(db, harbourline, bluebay) -> World:
         "file_id": jingle.id, "track": "calm-piano", "waiting_test_id": waiting_test.id,
         "entry_id": blocked.id, "platform_entry_id": platform_blocked.id,
         "webhook_id": hook.id, "delivery_id": delivery.id, "token_id": api_token.id,  # webhooks and API tokens (#40)
+        "report_key": "department_summary",  # reports (#49)
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)
