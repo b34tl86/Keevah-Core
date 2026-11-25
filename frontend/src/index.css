@@ -379,24 +379,28 @@
   animation: board-roll 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Printing a report: an A4 landscape page, as the PDF is, without the app's chrome, keeping the charts' colours. */
+/* Printing a report: only while one is open, so every rule hangs off .report-print, on the report's root; other
+   pages print as they always have. The report sets its own A4 landscape page, as its PDF's (PRINT_PAGE, in
+   features/reports/print.ts). It prints without the app's chrome, on the paper's white, keeping the charts' colours. */
 @media print {
-  @page {
-    size: A4 landscape;
-    margin: 12mm;
-  }
-  [data-slot="sidebar"],
-  [data-sonner-toaster] {
+  body:has(.report-print) [data-slot="sidebar"],
+  body:has(.report-print) [data-sonner-toaster],
+  body:has(.report-print) [data-slot="sidebar-inset"] > header {
     display: none !important;
   }
-  * {
+  body:has(.report-print),
+  body:has(.report-print) [data-slot="sidebar-inset"] {
+    background: none;
+  }
+  body:has(.report-print) [data-slot="sidebar-inset"] > main {
+    padding: 0;
+  }
+  .report-print,
+  .report-print * {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  [data-slot="table-container"] {
+  .report-print [data-slot="table-container"] {
     overflow: visible !important;
-  }
-  body {
-    background: #fff;
   }
 }

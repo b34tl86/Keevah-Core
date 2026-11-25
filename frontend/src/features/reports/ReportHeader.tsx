@@ -23,7 +23,7 @@ export function ReportHeader({ reportKey, result, actions }: {
     <div className="space-y-2">
       <PageHeader
         title={result?.title ?? REPORT_TITLES[reportKey]}
-        back={{ to: "/reports", label: "Reports" }}
+        back={{ to: "/reports", label: "Reports", className: "print:hidden" }}
         description={
           result && (
             <>
