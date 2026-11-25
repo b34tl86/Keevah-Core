@@ -34,6 +34,9 @@ def call_person(attempts: list[dict]) -> str | None:
 
 def fill_report_fields(call: CallLog, tenant: Tenant, *, noted_department: str | None = None,
                        summary_department: str | None = None, wait_seconds: int | None = None) -> None:
+    """Set the four report facts on a call being saved. noted_department is Keeva's own note of the department the
+    call was about, summary_department the call summary's pick, and wait_seconds how long the caller waited to be put
+    through (None when not measured)."""
     attempts = call.transfer_attempts or []
     call.department = call_department(attempts, noted_department, set(tenant.department_extensions or {}),
                                       summary_department)
