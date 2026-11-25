@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Reports.** A new Reports page with four ready-made reports: **Department summary** (headline numbers, outcomes by department, peak hours and a department table with totals), **Messages and missed calls**, **Put through** (by person and department, warm or cold, and attempts nobody answered) and **Call detail**. Filters show as chips you can change, and read the same on screen, in print and in the PDF. Download as PDF, Excel or CSV; every download is recorded in the audit log. Two new permissions, **View reports** and **Download reports**, for Owners, Admins and Managers.
+
+### Changed
+- **Every call records the department it was about.** Keeva notes the department when she handles a call herself or takes a message, at any hour, not only when she puts it through; when she doesn't, the summary after the call picks one. Calls also record who they were put through to, how long the caller waited during a transfer, and whether they came in after hours. Older calls get a department from their transfers where they have one.
+- **Department-limited members see calls about their departments.** A call counts as theirs when it was about one of their departments, as well as when it was offered to one.
+
 ## [1.16.4] - 2026-11-24
 
 Test calls ring again, and line alerts can tell whether a trunk is registered.
