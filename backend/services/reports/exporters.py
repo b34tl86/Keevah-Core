@@ -208,11 +208,14 @@ def has_glyph(font: str, ch: str) -> bool:
     return ord(ch) in pdfmetrics.getFont(font).face.charToGlyph
 
 
-# Arabic, Arabic Supplement, and the two blocks of Arabic presentation forms (the shaped letters).
+# Arabic, Arabic Supplement, and the two blocks of Arabic presentation forms (the shaped letters), less the two sets of
+# Arabic-Indic digits (U+0660-0669, U+06F0-06F9): numbers read left to right, so they stay out of the reversed runs.
 _ARABIC = "".join(f"{chr(first)}-{chr(last)}" for first, last in
-                  ((0x0600, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)))
+                  ((0x0600, 0x065F), (0x066A, 0x06EF), (0x06FA, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF),
+                   (0xFE70, 0xFEFF)))
 _ARABIC_LETTER = re.compile(f"[{_ARABIC}]")
 _ARABIC_RUN = re.compile(f"([{_ARABIC}](?:[{_ARABIC} ]*[{_ARABIC}])?)")  # Arabic letters and the spaces between
+_EDGE_SPACES = re.compile(r"^(\s*)(.*?)(\s*)$", re.DOTALL)
 
 
 class _Reshaper(arabic_reshaper.ArabicReshaper):
@@ -229,14 +232,20 @@ _RESHAPER = _Reshaper()
 
 def visual(text: str) -> str:
     """Text in the order a PDF draws it, left to right: Arabic shaped into its joined letter forms and each Arabic run
-    reversed; when the text starts in Arabic, the runs too. Enough for names and short notes; not full bidi."""
+    reversed; when the text starts in Arabic, the runs too, each other run keeping its own order (numbers) with the
+    spaces at its edges swapped. Enough for names and short notes; not full bidi."""
     if not _ARABIC_LETTER.search(text):
         return text
     shaped = _RESHAPER.reshape(text)
-    runs = [part[::-1] if i % 2 else part for i, part in enumerate(_ARABIC_RUN.split(shaped)) if part]
-    if _ARABIC_LETTER.match(next((ch for ch in shaped if ch.isalpha()), "")):
-        runs.reverse()
-    return "".join(runs)
+    parts = [(bool(i % 2), part) for i, part in enumerate(_ARABIC_RUN.split(shaped)) if part]
+    if not _ARABIC_LETTER.match(next((ch for ch in shaped if ch.isalpha()), "")):
+        return "".join(part[::-1] if arabic else part for arabic, part in parts)
+    return "".join(part[::-1] if arabic else _swap_edges(part) for arabic, part in reversed(parts))
+
+
+def _swap_edges(part: str) -> str:
+    before, middle, after = _EDGE_SPACES.fullmatch(part).groups()
+    return after + middle + before
 
 
 @cache
@@ -363,10 +372,11 @@ def _bars(bars: StackedBars, width: float) -> list[Drawing]:
     return drawings
 
 
-def _heatmap(h: Heatmap) -> Table:
+def _heatmap(h: Heatmap, width: float) -> Table:
     busiest = max((v for row in h.values for v in row), default=0)
     commands = [("FONT", (0, 0), (-1, -1), FONTS[0], _CELL_SIZE, _CELL_SIZE + 2),
                 ("ALIGN", (1, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), _PAD), ("RIGHTPADDING", (0, 0), (-1, -1), _PAD),
                 ("TEXTCOLOR", (0, 0), (-1, -1), _INK), ("TEXTCOLOR", (0, 0), (-1, 0), _MUTED),
                 ("TEXTCOLOR", (0, 0), (0, -1), _MUTED)]
     for r, row in enumerate(h.values, start=1):
@@ -378,7 +388,8 @@ def _heatmap(h: Heatmap) -> Table:
             if step >= 4:
                 commands.append(("TEXTCOLOR", (c, r), (c, r), colors.white))
     data = [["", *h.columns], *([label, *(str(v) for v in values)] for label, values in zip(h.rows, h.values))]
-    return Table(data, colWidths=[36] + [32] * len(h.columns), hAlign="LEFT", style=TableStyle(commands))
+    hour = min(32, (width - 36) / len(h.columns))  # 24 hours fit the page
+    return Table(data, colWidths=[36] + [hour] * len(h.columns), hAlign="LEFT", style=TableStyle(commands))
 
 
 def _pdf_cell(text: str, width: float, style: ParagraphStyle) -> str | Paragraph:
@@ -524,7 +535,7 @@ def _pdf(result: ReportResult, *, split_rows: bool) -> bytes:
     if result.bars is not None and result.bars.rows:
         story += [_para(result.bars.title, s["heading"]), *_bars(result.bars, doc.width)]
     if result.heatmap is not None:
-        story += [_para(result.heatmap.title, s["heading"]), _heatmap(result.heatmap)]
+        story += [_para(result.heatmap.title, s["heading"]), _heatmap(result.heatmap, doc.width)]
     for table in result.tables:
         story += _table(table, zone, s, doc.width, split_rows)
     if result.truncated:

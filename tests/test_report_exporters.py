@@ -208,3 +208,29 @@ def test_a_row_taller_than_a_page_splits_across_pages():
     rows = [{"department": "Billing " + "word " * 3_000 + "the end", "calls": 1}]
     text = pdf_text(to_pdf(sample(rows=rows)))
     assert "the end" in text and "Page 2 of" in text
+
+
+def test_numbers_keep_their_order_and_their_space_in_arabic_text():
+    name, word = arabic_reshaper.reshape("أحمد")[::-1], arabic_reshaper.reshape("رقم")[::-1]
+    assert visual("أحمد 12") == "12 " + name  # read right to left: the name, a space, then 12
+    assert visual("رقم ١٢٣") == "١٢٣ " + word  # Arabic-Indic digits too
+
+
+def test_the_reshaper_builds_its_ligature_pattern_once(monkeypatch):
+    expected = arabic_reshaper.reshape("أحمد")
+    original = arabic_reshaper.ArabicReshaper._ligatures_re
+    built = []
+    monkeypatch.setattr(arabic_reshaper.ArabicReshaper, "_ligatures_re",
+                        property(lambda self: built.append(1) or original.fget(self)))
+    reshaper = exporters._Reshaper()
+    assert reshaper.reshape("أحمد") == reshaper.reshape("أحمد") == expected
+    assert len(built) == 1
+
+
+def test_a_full_day_heatmap_fits_the_page():
+    hours = [f"{h:02}:00" for h in range(24)]
+    heatmap = Heatmap(title="Peak hours", rows=["Mon"], columns=hours, values=[list(range(24))])
+    frame = exporters.landscape(exporters.A4)[0] - 2 * exporters._MARGIN  # the PDF's frame width
+    assert sum(exporters._heatmap(heatmap, frame)._colWidths) <= frame
+    text = pdf_text(to_pdf(sample().model_copy(update={"heatmap": heatmap})))
+    assert "00:00" in text and "23:00" in text
