@@ -23,6 +23,9 @@ import { StackedBarsChart } from "./StackedBarsChart";
 import { isReportKey, REPORT_TITLES, type ReportKey } from "./types";
 import { useReportFilters } from "./useReportFilters";
 
+/** What a report's bar chart says with no bars, where tries can make rows without a bar (Put through's). */
+const BARS_EMPTY: Partial<Record<ReportKey, string>> = { put_through: "Nobody was put through in these dates." };
+
 export function ReportPage() {
   const key = useParams().key ?? "";
   if (!isReportKey(key)) {
@@ -89,7 +92,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
         </div>
         {(data.bars || data.heatmap) && (
           <div className="grid gap-6 xl:grid-cols-2">
-            {data.bars && <StackedBarsChart bars={data.bars} />}
+            {data.bars && <StackedBarsChart bars={data.bars} empty={BARS_EMPTY[reportKey]} />}
             {data.heatmap && <HeatmapGrid heatmap={data.heatmap} />}
           </div>
         )}
@@ -137,7 +140,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
                     Print
                   </Button>
                 )}
-                {canDownload && <DownloadMenu reportKey={reportKey} filters={filters} />}
+                {canDownload && <DownloadMenu reportKey={reportKey} filters={filters} sort={view.sort} desc={view.desc} />}
               </div>
             )
           }

@@ -15,10 +15,18 @@ const FORMATS: { format: ExportFormat; label: string }[] = [
   { format: "csv", label: "CSV" },
 ];
 
-/** Download the report as shown, as a PDF, a spreadsheet or the main table as CSV. Says how it went in a toast. */
-export function DownloadMenu({ reportKey, filters }: { reportKey: ReportKey; filters: ReportFilters }) {
+/**
+ * Download the report as shown, in the order shown, as a PDF, a spreadsheet or the main table as CSV. Says how it
+ * went in a toast.
+ */
+export function DownloadMenu({ reportKey, filters, sort = null, desc = true }: {
+  reportKey: ReportKey;
+  filters: ReportFilters;
+  sort?: string | null;
+  desc?: boolean;
+}) {
   const download = useMutation({
-    mutationFn: (format: ExportFormat) => downloadReport(reportKey, { filters, format }),
+    mutationFn: (format: ExportFormat) => downloadReport(reportKey, { filters, format, sort, desc }),
     meta: { handlesErrors: true },
     onSuccess: (name) => toast.success(`Downloaded ${name}`),
     onError: (error) => toast.error(errorMessage(error)),

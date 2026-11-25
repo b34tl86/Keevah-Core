@@ -11,12 +11,23 @@ const count = (n: number) => n.toLocaleString("en-GB");
 /**
  * One bar per row, split into its series in their order, all scaled to the longest row's total. Hand-drawn in
  * CSS: no chart library, so the page stays as light as the dashboard on a phone. The bars are a picture; the
- * same numbers as a table are the way through them by keyboard and screen reader (as BusiestTimes does).
+ * same numbers as a table are the way through them by keyboard and screen reader (as BusiestTimes does). With no
+ * bars it says `empty` instead, as HeatmapGrid does.
  */
-export function StackedBarsChart({ bars }: { bars: StackedBars }) {
+export function StackedBarsChart({ bars, empty = "No calls in these dates." }: { bars: StackedBars; empty?: string }) {
   const id = useId();
   const [showTable, setShowTable] = useState(false);
   const most = Math.max(0, ...bars.rows.map((row) => row.total));
+  if (!bars.rows.length) {
+    return (
+      <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
+        <SectionHead id={`${id}-title`} title={bars.title} />
+        <div className="rounded-md border bg-card p-4">
+          <p className="py-10 text-center text-sm text-muted-foreground">{empty}</p>
+        </div>
+      </section>
+    );
+  }
   return (
     <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
       <SectionHead id={`${id}-title`} title={bars.title}>
