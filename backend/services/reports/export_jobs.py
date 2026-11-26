@@ -8,6 +8,7 @@ import html
 import logging
 import secrets
 import shutil
+import stat
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -313,6 +314,15 @@ def _kept_files(session_factory: sessionmaker) -> tuple[set[int], set[tuple[int,
     return tenant_ids, named
 
 
+def _older_file(path: Path, cutoff: float) -> bool:
+    """A plain file last written before `cutoff`; one that vanished meanwhile is not (the rest of the folder goes on)."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return not stat.S_ISDIR(info.st_mode) and info.st_mtime < cutoff
+
+
 def _sweep_orphans(tenant_ids: set[int], named: set[tuple[int, str]], now: datetime) -> None:
     """Files no row names, once older than ORPHAN_AGE, and the folders of organisations that are gone. A file that
     can't be deleted yet (on Windows, one still being downloaded) stays, and goes on a later run."""
@@ -336,7 +346,7 @@ def _sweep_orphans(tenant_ids: set[int], named: set[tuple[int, str]], now: datet
                 shutil.rmtree(folder)
             elif folder.is_dir():
                 exports.unlink_files([f for f in folder.iterdir() if (tenant_id, f.name) not in named
-                                      and not f.is_dir() and f.lstat().st_mtime < cutoff])
+                                      and _older_file(f, cutoff)])
         except OSError as exc:
             log.warning("Couldn't sweep the download files of organisation %s (%s)", tenant_id,
                         exc.strerror or type(exc).__name__)

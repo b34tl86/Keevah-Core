@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import HTTPException, Request
-from sqlalchemy import ColumnElement, case, delete, func, select
+from sqlalchemy import ColumnElement, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -171,6 +171,20 @@ def expire_ready(db: Session, tenant_id: int, *, reason: Literal["time", "erased
         audit_job(db, row, "reports.export_expired", rows=row.rows, reason=reason)
         paths += files_of(row)
     return paths
+
+
+SPOILED_EPOCH = -1  # never an organisation's epoch: finish refuses the build, and the job is built again
+
+
+def rebuild_reaching(db: Session, tenant_id: int, *, started_before: datetime) -> int:
+    """A retention purge deleted calls before `started_before`: a build running now that covers those days may have
+    read them, so its epoch is spoiled. finish then refuses it, discards the file and queues the job again, as after an
+    erase; the rebuild starts after the purge, so it can only read what is left. Only these jobs: bumping the
+    organisation's epoch would end every ready download each hour. Returns how many."""
+    return db.execute(update(ReportExport).where(
+        ReportExport.tenant_id == tenant_id, ReportExport.status == RUNNING,
+        ReportExport.period_start < started_before).values(epoch=SPOILED_EPOCH)
+        .execution_options(synchronize_session=False)).rowcount
 
 
 def _filters_of(row: ReportExport) -> dict:

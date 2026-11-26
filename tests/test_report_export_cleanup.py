@@ -11,11 +11,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import utcnow
-from backend.models import MemberRole, ReportExport
+from backend.models import MemberRole, ReportExport, Tenant
 from backend.schemas.reports import ReportFilters, ReportRequest
 from backend.services import caller_data, memberships, org_erasure, retention
 from backend.services.reports import epoch, export_jobs, exports, templates
+from backend.services.reports.filters import mask_number
 from tests.conftest import authenticate, make_call_log, make_member
+from tests.test_report_export_jobs import FakePool
 from tests.report_helpers import audit_lines, make_export, make_ready_export, make_template, manager_role, scope_for
 from tests.test_reports_router import CSRF
 
@@ -138,7 +140,12 @@ def test_a_caller_erase_counts_and_deletes_every_download_naming_the_caller(db, 
     template = make_template(db, owner, tenant, filters={"caller_number": "+15550001111"},
                              role_ids=[manager_role(db)])
     manager = make_member(db, tenant, "m@test.com", MemberRole.manager)
-    masked = make_export(db, manager, tenant, request_hash="t", template_id=template.id)
+    # As request_export stores it for someone else's template: the number masked (templates.filters_for)
+    shown = ReportFilters(caller_number=mask_number("+15550001111"))
+    assert shown.caller_number != "+15550001111" and not caller_data.find_caller(db, tenant, "+15550001111").is_theirs(
+        shown.caller_number)
+    masked = make_export(db, manager, tenant, request_hash="t", template_id=template.id,
+                         request_json=ReportRequest(filters=shown).model_dump_json())
     caller = caller_data.find_caller(db, tenant, "+15550001111")
     assert caller_data.counts(caller_data.search(caller))["report_downloads"] == 3
     erased = _erase(db, tenant)
@@ -149,18 +156,61 @@ def test_a_caller_erase_counts_and_deletes_every_download_naming_the_caller(db, 
     assert db.get(ReportExport, broad.id) is not None and db.get(ReportExport, someone_else.id) is not None
 
 
-def test_retention_ends_downloads_that_reach_past_the_cut_off(db, tenant, owner):
+def test_retention_ends_downloads_that_reach_past_the_cut_off(app, db, tenant, owner):
     tenant.retention_days = 30
     db.commit()
     make_call_log(db, tenant, started_at=utcnow() - timedelta(days=40))
     reaching = make_ready_export(db, owner, tenant, period_start=utcnow() - timedelta(days=40))
+    reaching_file = exports.file_path(reaching)
     recent = make_ready_export(db, owner, tenant, request_hash="r", period_start=utcnow() - timedelta(days=10))
     retention.purge_expired(db)
     db.expire_all()
-    assert reaching.status == "expired" and not exports.file_path(reaching).exists()
-    assert recent.status == "ready" and epoch.current(db, tenant.id) == 1
-    retention.purge_expired(db)  # nothing deleted: no bump
-    assert epoch.current(db, tenant.id) == 1
+    assert reaching.status == "expired" and not reaching_file.exists()
+    assert [line.details["reason"] for line in audit_lines(db, "reports.export_expired")] == ["retention"]
+    # The hourly purge leaves the epoch alone: a download within the period still downloads
+    assert recent.status == "ready" and epoch.current(db, tenant.id) == 0
+    r = authenticate(TestClient(app), owner).get(f"/api/reports/exports/{recent.public_id}/download")
+    assert r.status_code == 200
+
+
+async def test_a_build_covering_days_a_purge_deleted_meanwhile_is_never_marked_ready(factory, db, tenant, owner):
+    tenant.retention_days = 30
+    db.commit()
+    make_call_log(db, tenant, started_at=utcnow() - timedelta(days=15))  # read by the build, then purged
+    job = make_export(db, owner, tenant, period_start=utcnow() - timedelta(days=20))
+
+    def purge():  # the hourly purge, with a shorter period set while the file is being built
+        with factory() as other:
+            other.get(Tenant, tenant.id).retention_days = 10
+            other.commit()
+            assert retention.purge_expired(other) == {tenant.id: 1}
+    await export_jobs.run_next(factory, FakePool(during=purge))
+    db.expire_all()
+    # Refused like a build an erase overtook: the file goes and the job waits to be built again (no attempt used)
+    assert (job.status, job.attempts, job.file_name) == ("pending", 0, None)
+    assert [f.name for f in exports.exports_dir(tenant.id).iterdir()] == []
+    assert epoch.current(db, tenant.id) == 0  # only this job was spoiled, not the organisation's epoch
+    assert audit_lines(db, "reports.export_ready") == []
+    await export_jobs.run_next(factory, FakePool())  # built after the purge: only what is left
+    db.expire_all()
+    assert job.status == "ready" and exports.file_path(job).is_file()
+
+
+def test_the_sweep_goes_on_past_a_file_that_vanished(factory, db, tenant, monkeypatch):
+    folder = exports.exports_dir(tenant.id)
+    vanished, orphan = folder / "a.xlsx", folder / "b.xlsx"
+    for path in (vanished, orphan):
+        path.write_bytes(b"x")
+        os.utime(path, (time.time() - 7200,) * 2)
+    real = Path.lstat
+
+    def lstat(self, *args, **kwargs):  # deleted by someone else between the listing and the look
+        if self == vanished:
+            raise FileNotFoundError(2, "gone")
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "lstat", lstat)
+    export_jobs.sweep(factory)
+    assert not orphan.exists()
 
 
 def test_removing_a_member_deletes_their_downloads_and_files(db, tenant, owner):
@@ -221,3 +271,12 @@ def test_clear_historys_template_removal_fails_its_waiting_downloads(db, tenant,
     assert templates.remove_with_caller_numbers(db, tenant.id) == 1
     db.commit()
     _ended(db, waiting, built)
+
+
+def test_a_purge_spoils_only_running_builds_that_reach_past_the_cut_off(db, tenant, owner):
+    reaching = make_export(db, owner, tenant, status="running", epoch=0, period_start=utcnow() - timedelta(days=40))
+    kept = make_export(db, owner, tenant, request_hash="k", status="running", period_start=utcnow() - timedelta(days=5))
+    assert exports.rebuild_reaching(db, tenant.id, started_before=utcnow() - timedelta(days=30)) == 1
+    db.commit()
+    db.expire_all()
+    assert (reaching.epoch, kept.epoch) == (exports.SPOILED_EPOCH, 0)
