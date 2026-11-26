@@ -450,31 +450,29 @@ def _period(template: ReportTemplate | None, tenant: Tenant, intended: datetime)
         return None
 
 
-def _local_day(tenant: Tenant, intended: datetime) -> date:
-    return intended.replace(tzinfo=UTC).astimezone(local_time.zone(tenant.time_zone or "UTC")).date()
-
-
-def _new_run(schedule: ReportSchedule, tenant: Tenant, claimed: Claim, period: Period | None, status_: str,
+def _new_run(schedule: ReportSchedule, claimed: Claim, period: Period, status_: str,
              reason: str | None = None) -> ReportScheduleRun:
-    """A run row with the days it covers; a template that can't be read gives the local day it was due."""
-    first, last = (period.first_day, period.last_day) if period else (_local_day(tenant, claimed.intended_at),) * 2
-    return ReportScheduleRun(tenant_id=schedule.tenant_id, schedule_id=schedule.id, period_first_day=first,
-                             period_last_day=last, intended_at=claimed.intended_at, manual=claimed.manual,
+    """A run row with the days it covers. Never with guessed days: a row on any other day could take the place of a
+    later period in the unique index."""
+    return ReportScheduleRun(tenant_id=schedule.tenant_id, schedule_id=schedule.id, period_first_day=period.first_day,
+                             period_last_day=period.last_day, intended_at=claimed.intended_at, manual=claimed.manual,
                              status=status_, reason=reason, finished_at=None if status_ == SENDING else utcnow())
 
 
 def _claim_one(db: Session, schedule: ReportSchedule, tenant: Tenant, template: ReportTemplate | None,
                candidate: Claim, old: datetime, new: datetime | None) -> Claim | None:
-    """The claim and its `sending` row in one commit (T3). A period that already has its row is still claimed past,
+    """The claim and its `sending` row in one commit (T3). A template that can't be read pauses in that same commit,
+    so a claim is never left with neither a row nor a pause. A period that already has its row is still claimed past,
     alone, so it isn't due again every tick."""
     if not claim(db, schedule.id, old, new, manual=candidate.manual, commit=False):
         db.rollback()
         return None
     period = _period(template, tenant, candidate.intended_at)
-    if period is None:  # unreadable: prepare_run pauses it, with its audit line
+    if period is None:  # unreadable: there are no days to give a row
+        pause(db, schedule, "unreadable", actor=db.get(User, schedule.owner_user_id), actor_role="schedule")
         db.commit()
-        return candidate
-    row = _new_run(schedule, tenant, candidate, period, SENDING)
+        return None
+    row = _new_run(schedule, candidate, period, SENDING)
     db.add(row)
     try:
         db.commit()
@@ -565,8 +563,12 @@ def _record_run(db: Session, schedule: ReportSchedule, tenant: Tenant, claimed: 
             return None
         row.status, row.reason = status_, reason
         row.finished_at = None if status_ == SENDING else utcnow()
+        if status_ == SENDING:
+            # The run starts now. fail_interrupted ages a run from created_at, and every claim in a tick is made at
+            # the start of the tick, so a long tick's later runs would otherwise look interrupted.
+            row.created_at = utcnow()
         return row
-    row = _new_run(schedule, tenant, claimed, period, status_, reason)
+    row = _new_run(schedule, claimed, period, status_, reason)
     db.add(row)
     return row
 
@@ -582,8 +584,8 @@ def _commit_run(db: Session) -> bool:
 
 def prepare_run(db: Session, claimed: Claim) -> RunPlan | None:
     """Every check, at every run, against the database as it is now. None when nothing is to be sent: the schedule is
-    gone, the organisation is off (a skipped run), the owner or template no longer allows it (a pause), or this
-    period already has its run."""
+    gone or was paused since the claim, the organisation is off (a skipped run), the owner or template no longer
+    allows it (a pause), or this period already has its run."""
     schedule = _fresh(db, ReportSchedule, claimed.schedule_id)
     if schedule is None:
         return None
@@ -592,8 +594,16 @@ def prepare_run(db: Session, claimed: Claim) -> RunPlan | None:
     owner = _fresh(db, User, schedule.owner_user_id)
     period = _period(template, tenant, claimed.intended_at)  # first, so every run row below has its days
 
+    if schedule.status != "active":  # paused between the claim and now: its reason stands, with no second line
+        if claimed.run_id is not None:
+            _record_run(db, schedule, tenant, claimed, period, SKIPPED, schedule.paused_reason)
+            db.commit()
+        return None
+
     if not tenant.is_active:  # before everything else, an operator's schedule included; not a pause
-        if _record_run(db, schedule, tenant, claimed, period, SKIPPED, "organisation_off") is None:
+        # Unreadable gives no days, so no row: a guessed day could block a later period's row
+        if period is not None and _record_run(db, schedule, tenant, claimed, period, SKIPPED,
+                                              "organisation_off") is None:
             db.rollback()
             return None
         audit_service.record(db, "reports.schedule_skipped", tenant_id=schedule.tenant_id, actor=owner,
@@ -679,6 +689,10 @@ def fail_interrupted(db: Session, now: datetime) -> int:
             continue
         schedule = _fresh(db, ReportSchedule,
                           db.scalar(select(ReportScheduleRun.schedule_id).where(ReportScheduleRun.id == run_id)))
+        if schedule is None:  # never with foreign keys on; the run is still failed
+            db.commit()
+            failed += 1
+            continue
         audit_service.record(db, "reports.schedule_failed", tenant_id=schedule.tenant_id,
                              actor=db.get(User, schedule.owner_user_id), actor_role="schedule",
                              target_type="report_schedule", target_id=schedule.id,

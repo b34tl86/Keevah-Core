@@ -5,7 +5,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from backend.database import Base, get_engine, utcnow
@@ -25,9 +25,11 @@ from backend.services.reports.schedules import (
     claim_due,
     fail_interrupted,
     finish_run,
+    pause,
     prepare_run,
 )
 from tests.conftest import make_member
+from tests.report_helpers import audit_lines
 from tests.schedule_helpers import (
     apply_change,
     build_org,
@@ -330,3 +332,59 @@ def test_leftover_schedule_files_go_with_the_existing_sweep(db, org, engine):
 
     export_jobs.sweep(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False))
     assert not leftover.exists()
+
+
+# --- fix round 1
+def test_owner_pausing_between_claim_and_run_sends_nothing(db, org):
+    [c] = claim_due(db, datetime(2026, 11, 24, 10, 0))
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    pause(db, s, "by_owner", actor=org.owner, actor_role="owner"); db.commit()
+    org.template.version += 1; db.commit()  # a check that would fail too, if it ran
+    assert prepare_run(db, c) is None
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    assert (s.status, s.paused_reason) == ("paused", "by_owner")
+    [row] = runs(db)
+    assert (row.status, row.reason) == ("skipped", "by_owner") and row.finished_at is not None
+    assert len(audit_lines(db, "reports.schedule_paused")) == 1  # the owner's own, no second line
+
+
+def test_a_run_claimed_long_ago_but_started_now_is_not_interrupted(db, org):
+    [c] = claim_due(db, datetime(2026, 11, 24, 10, 0))
+    db.execute(update(ReportScheduleRun).values(created_at=utcnow() - timedelta(hours=2))); db.commit()  # a long tick
+    plan = prepare_run(db, c)
+    assert fail_interrupted(db, utcnow()) == 0
+    assert db.get(ReportScheduleRun, plan.run_id, populate_existing=True).status == "sending"
+
+
+def test_unreadable_template_pauses_in_the_claim_itself(db, org):
+    org.template.filters = {"range": "yesterday", "outcomes": ["no-such-outcome"]}; db.commit()
+    assert claim_due(db, datetime(2026, 11, 24, 10, 0)) == []
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    assert (s.status, s.paused_reason, s.next_run_at) == ("paused", "unreadable", None)
+    assert runs(db) == []
+    [line] = audit_lines(db, "reports.schedule_paused")
+    assert line.details == {"template_id": org.template.id, "reason": "unreadable"} and line.actor_role == "schedule"
+
+
+def test_organisation_off_with_unreadable_template_leaves_no_row_in_the_way(db, org):
+    """No guessed days: a row on the run's own local day would take the next period's place in the unique index."""
+    org.template.filters = {"range": "yesterday", "outcomes": ["no-such-outcome"]}
+    org.tenant.is_active = False; db.commit()
+    assert prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 24, 4), False)) is None
+    assert runs(db) == [] and last_audit(db, "reports.schedule_skipped").details["reason"] == "organisation_off"
+    org.template.filters = {"range": "yesterday"}
+    org.tenant.is_active = True; db.commit()
+    plan = prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 25, 4), False))
+    assert plan is not None and plan.period_first == date(2026, 11, 24)
+
+
+def test_fail_interrupted_survives_a_run_without_its_schedule(db, org):
+    plan = prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 24, 4), False))
+    db.commit()
+    db.execute(text("PRAGMA foreign_keys=OFF"))
+    try:
+        db.execute(text("DELETE FROM report_schedules WHERE id = :id"), {"id": org.schedule.id}); db.commit()
+    finally:
+        db.execute(text("PRAGMA foreign_keys=ON"))
+    assert fail_interrupted(db, utcnow() + timedelta(hours=2)) == 1
+    assert db.get(ReportScheduleRun, plan.run_id, populate_existing=True).reason == "interrupted"
