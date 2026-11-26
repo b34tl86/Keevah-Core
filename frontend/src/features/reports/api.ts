@@ -99,8 +99,10 @@ export const downloadsQuery = (tenantId: number | null, since: { current: number
         since.current = null;
         return false;
       }
-      since.current ??= query.state.dataUpdateCount;
-      return nextPollMs(query.state.dataUpdateCount - since.current);
+      // A failed ask counts too, so an outage or a 429 backs off further instead of hammering the server.
+      const asks = query.state.dataUpdateCount + query.state.errorUpdateCount;
+      since.current ??= asks;
+      return nextPollMs(Math.max(0, asks - since.current));
     },
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
