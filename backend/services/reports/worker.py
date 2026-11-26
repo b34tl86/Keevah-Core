@@ -1,5 +1,9 @@
 """The render pool: one spawned child process that builds download files, so a heavy or stuck build cannot stall the
-web server. Stop ends the child; so does a build that runs past the time limit."""
+web server. Stop ends the child; so does a build that runs past the time limit.
+
+Downloads and scheduled report emails share it (T10): one lock lets their calls in strictly one at a time, and a
+call's time limit starts only once it holds the lock, so waiting in line never counts and one call's time limit never
+ends another's build."""
 import asyncio
 import multiprocessing
 import os
@@ -43,6 +47,8 @@ class RenderPool:
         self._target = target
         self._timeout = timeout
         self._executor: ProcessPoolExecutor | None = None
+        self._lock: asyncio.Lock | None = None
+        self._lock_loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def started(self) -> bool:
@@ -81,8 +87,19 @@ class RenderPool:
             self.stop()
             self.start()
 
+    def _lock_here(self) -> asyncio.Lock:
+        """The lock, made for the running loop: an asyncio lock belongs to one loop (each test has its own)."""
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._lock_loop is not loop:
+            self._lock, self._lock_loop = asyncio.Lock(), loop
+        return self._lock
+
     async def run(self, spec: RenderSpec, out_path: Path) -> RenderOutcome:
-        executor = self._executor
+        async with self._lock_here():  # first come, first served: one letting go and asking again goes behind
+            return await self._run_alone(spec, out_path)
+
+    async def _run_alone(self, spec: RenderSpec, out_path: Path) -> RenderOutcome:
+        executor = self._executor  # read once the lock is held: the call before may have restarted or stopped it
         if executor is None:
             raise PoolStopped("the render pool is not running")
         try:

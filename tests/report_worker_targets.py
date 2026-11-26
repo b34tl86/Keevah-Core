@@ -10,6 +10,10 @@ def dispatch(spec, out_path):
     if spec.report_key == "pid":
         out_path.write_text(f"{os.getpid()} {multiprocessing.get_start_method()}")
         return RenderOutcome(1, False)
+    if spec.report_key.startswith("sleep:"):  # sleep:<seconds>, then a file
+        time.sleep(float(spec.report_key.split(":", 1)[1]))
+        out_path.write_text("slept")
+        return RenderOutcome(1, False)
     if spec.report_key == "slow":
         out_path.write_text("started")
         time.sleep(60)
