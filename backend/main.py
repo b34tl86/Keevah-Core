@@ -54,7 +54,7 @@ from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import restore as backup_restore
 from backend.services.backup import runner as backups
 from backend.services.knowledge import jobs as knowledge_jobs
-from backend.services.reports import export_jobs
+from backend.services.reports import export_jobs, schedules
 from backend.services.reports.worker import render_pool
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
@@ -95,7 +95,7 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     for job in export_jobs.jobs(SessionLocal):  # background downloads: expired files and old rows go hourly
         scheduler.add(job)
-    exports_task = None
+    exports_task = schedules_task = None
     holds_lock = await scheduler.start()
     if holds_lock:
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
@@ -108,15 +108,19 @@ async def lifespan(_app: FastAPI):
             except Exception:  # never stops the start; the worker fails anything still running before it claims
                 log.exception("Couldn't recover the downloads a restart interrupted")
             exports_task = asyncio.create_task(export_jobs.work(SessionLocal, render_pool))
+            # scheduled report emails: only where the timed jobs run, building through the same pool
+            schedules_task = asyncio.create_task(schedules.work(SessionLocal, render_pool))
         yield
     finally:
         alert_service.install(None)
-        # The downloads end before the lock is let go: another process may take it, and start its own worker, at once
+        # The downloads and scheduled emails end before the pool stops (T4), and before the lock is let go: another
+        # process may take it, and start its own, at once
         try:
-            if exports_task is not None:
-                exports_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await exports_task
+            for task in (schedules_task, exports_task):
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
         finally:
             render_pool.stop()
         await scheduler.stop()

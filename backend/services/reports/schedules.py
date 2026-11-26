@@ -9,16 +9,25 @@ an address always comes from the user record. Audit lines hold ids and keys only
 """
 from __future__ import annotations
 
+import asyncio
+import dataclasses
+import logging
+import secrets
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
+from pathlib import Path
+from typing import Literal
 
 from fastapi import HTTPException, status
 from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
-from backend.database import utcnow
+from backend.database import SessionLocal, utcnow
 from backend.models import (
     AuditEvent,
     Membership,
@@ -39,10 +48,16 @@ from backend.schemas.report_schedules import (
     ScheduleOut,
 )
 from backend.schemas.reports import Period, ReportFilters
-from backend.services import audit_service, local_time
-from backend.services.reports import epoch, templates
+from backend.services import audit_service, email_service, local_time
+from backend.services.reports import epoch, exports, render, templates, worker
+from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
+from backend.services.reports.render import RenderSpec
+from backend.services.reports.schedule_email import format_report_email, report_attachment
+from backend.services.reports.worker import PoolStopped, RenderPool
 from backend.services.scope import OrgScope, resolve_scope
+
+log = logging.getLogger(__name__)
 
 RANGE_NEEDS_MONTHLY = frozenset({"this_month", "last_month"})
 _SEARCH_DAYS = 400
@@ -701,3 +716,297 @@ def fail_interrupted(db: Session, now: datetime) -> int:
         db.commit()
         failed += 1
     return failed
+
+
+# --- sending: each recipient's own copy, through the render pool, by TLS mail only (Task 8)
+DISPATCH_EVERY = timedelta(seconds=30)
+ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+SKIP_REASONS: tuple[str, ...] = ("inactive", "no_access", "no_reports_view", "template_not_shared",
+                                 "erased_during_build", "send_failed")
+# Every database call and every send of the dispatcher: its own two threads, never the default pool, so a slow mail
+# server holds no thread of the web server and never delays the downloads' ready email (T9)
+_MAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="report-mail")
+
+
+@dataclass(frozen=True)
+class Recipient:
+    membership_id: int
+    user_id: int
+    email: str
+    mode: Literal["link", "attachment"]
+    fmt: str
+    downgraded: str | None
+    spec: RenderSpec
+    # The filters as the sent line keeps them (scoped_audit_filters, T11): never typed caller data
+    filters: dict = field(default_factory=dict, compare=False)
+
+
+def _domain(email: str) -> str | None:
+    return email.rsplit("@", 1)[1].lower() if "@" in email else None
+
+
+def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient | str:
+    """The recipient's copy, as their own access allows it now (S1), or why they get nothing. The address is the user
+    record's; the epoch is read here, for each recipient (T15)."""
+    tenant = _fresh(db, Tenant, plan.tenant_id)
+    membership = _fresh(db, Membership, membership_id)
+    if (tenant is None or not tenant.is_active or membership is None or not membership.is_active
+            or membership.accepted_at is None or membership.tenant_id != plan.tenant_id):
+        return "inactive"
+    user = _fresh(db, User, membership.user_id)
+    if user is None or not user.is_active:
+        return "inactive"
+    try:
+        rscope = resolve_scope(db, user, plan.tenant_id)
+    except HTTPException:
+        return "no_access"
+    if rscope.membership_id != membership_id:
+        return "no_access"
+    if not rscope.can(Cap.REPORTS_VIEW):
+        return "no_reports_view"
+    try:
+        template = templates.visible_template(db, rscope, plan.template_id)
+    except HTTPException:
+        return "template_not_shared"
+    try:
+        request = templates.template_request(db, rscope, template, 1, template.sort, template.desc)
+    except templates.TemplateRefused:  # OutsideDepartments and the rest: never a wider copy
+        return "no_access"
+    # The days the run was meant for, pinned: a catch-up run never covers the days around now
+    request = request.model_copy(update={"filters": request.filters.model_copy(update={
+        "range": "custom", "date_from": plan.period_first, "date_to": plan.period_last})})
+    attachment, downgraded = plan.delivery == "attachment", None
+    if attachment and not rscope.can(Cap.REPORTS_EXPORT):
+        attachment, downgraded = False, "no_export"
+    elif attachment and _domain(user.email) not in {d.lower() for d in tenant.report_attachment_domains or []}:
+        attachment, downgraded = False, "domain"
+    fmt = plan.fmt if attachment else "csv"  # a link's file only counts the rows, and is deleted unsent
+    spec = RenderSpec(tenant_id=plan.tenant_id, user_id=user.id, membership_id=membership_id,
+                      report_key=plan.report_key, template_id=plan.template_id, request_json=request.model_dump_json(),
+                      fmt=fmt, row_cap=render.row_cap_for(fmt), epoch=epoch.current(db, plan.tenant_id),
+                      mask_forced=attachment, fingerprint=exports.scope_fingerprint(rscope), needs_export=attachment)
+    ctx = render.report_context(db, rscope, for_export=True)
+    return Recipient(membership_id=membership_id, user_id=user.id, email=user.email,
+                     mode="attachment" if attachment else "link", fmt=fmt, downgraded=downgraded, spec=spec,
+                     filters=scoped_audit_filters(request.filters, rscope, ctx))
+
+
+def _period_out(plan: RunPlan) -> dict:
+    return {"from": plan.period_first.isoformat(), "to": plan.period_last.isoformat()}
+
+
+def _audit_run(db: Session, plan: RunPlan, action: str, details: dict) -> None:
+    """In the owner's name, as the schedule: never a recipient's account. Ids and counts only."""
+    audit_service.record(db, action, tenant_id=plan.tenant_id, actor=db.get(User, plan.owner_user_id),
+                         actor_role="schedule", target_type="report_schedule", target_id=plan.schedule_id,
+                         details={"schedule_id": plan.schedule_id, "template_id": plan.template_id, **details})
+
+
+def _skip(db: Session, plan: RunPlan, membership_id: int, reason: str) -> None:
+    _audit_run(db, plan, "reports.schedule_skipped",
+               {"period": _period_out(plan), "recipient": membership_id, "reason": reason})
+    db.commit()
+
+
+def _run_live(db: Session, plan: RunPlan) -> bool:
+    """The run's row is still sending and its schedule still active: a run whose row went (template deleted,
+    organisation erased) or whose schedule was paused sends nothing more (T14)."""
+    row_status = db.scalar(select(ReportScheduleRun.status).where(ReportScheduleRun.id == plan.run_id))
+    schedule_status = db.scalar(select(ReportSchedule.status).where(ReportSchedule.id == plan.schedule_id))
+    return row_status == SENDING and schedule_status == "active"
+
+
+def _next_recipient(db: Session, plan: RunPlan, membership_id: int) -> Recipient | str | None:
+    """The recipient's copy, or a recorded skip reason; None when the run is to send nothing more."""
+    if not _run_live(db, plan):
+        return None
+    found = recipient_for(db, plan, membership_id)
+    if isinstance(found, str):
+        _skip(db, plan, membership_id, found)
+    return found
+
+
+def _smtp_for(db: Session, plan: RunPlan):
+    return email_service.resolve_smtp_config(db, db.get(Tenant, plan.tenant_id))
+
+
+def _fail_run(db: Session, plan: RunPlan, reason: str) -> None:
+    _audit_run(db, plan, "reports.schedule_failed", {"reason": reason})
+    finish_run(db, plan.run_id, sent=0, skipped=0, failed=0, reason=reason)  # commits the line with the run
+
+
+def _finish(db: Session, run_id: int, sent: int, skipped: int, failed: int) -> None:
+    finish_run(db, run_id, sent=sent, skipped=skipped, failed=failed)
+
+
+def _pause_now(db: Session, plan: RunPlan, reason: str) -> None:
+    schedule = _fresh(db, ReportSchedule, plan.schedule_id)
+    if schedule is not None and schedule.status == "active":
+        pause(db, schedule, reason, actor=db.get(User, plan.owner_user_id), actor_role="schedule")
+        db.commit()
+
+
+def _deliver(db: Session, plan: RunPlan, rec: Recipient, config, message: tuple[str, str, str],
+             attachments: list | None, expected_epoch: int | None, rows: int, mode: str,
+             downgraded: str | None) -> tuple[str, int | None]:
+    """One send. An attachment goes only while no erase happened since its build began: the epoch is read here, just
+    before the send. Returns ("sent" | "failed" | "gone" | "erased", the new epoch when erased)."""
+    if not _run_live(db, plan):
+        return "gone", None
+    if expected_epoch is not None:
+        now_epoch = epoch.current(db, plan.tenant_id)
+        if now_epoch != expected_epoch:
+            return "erased", now_epoch
+    subject, text, html_body = message
+    sent, _ = email_service.send_email_sync(config, rec.email, subject, text, html_body, attachments=attachments)
+    if not sent:  # the server's words stay out of the log: they can name the address
+        _skip(db, plan, rec.membership_id, "send_failed")
+        return "failed", None
+    details = {"report": plan.report_key, "period": _period_out(plan), "recipient": rec.membership_id,
+               "to": rec.email, "delivery": mode, "rows": rows, "downgraded": downgraded, "manual": plan.manual,
+               "filters": rec.filters}
+    if mode == "attachment":
+        details["format"] = rec.spec.fmt
+    _audit_run(db, plan, "reports.schedule_sent", details)
+    db.commit()
+    return "sent", None
+
+
+def _unlink(path: Path) -> None:
+    exports.unlink_files([path, path.with_name(path.name + ".part")])
+
+
+def _refused_reason(refused: templates.TemplateRefused) -> str | None:
+    """A refusal the build met (T4): the pause it makes, or None for one that is this recipient's own."""
+    if isinstance(refused, templates.OutsideDepartments):
+        return None
+    if isinstance(refused, templates.MissingDepartment):
+        return "missing_department"
+    return "unreadable"
+
+
+async def _send_one(plan: RunPlan, rec: Recipient, config, off, pool: RenderPool) -> str:
+    """Build and send one recipient's copy: "sent", "skipped", "failed", or "stop" when the run ends here. Its file is
+    deleted on every path."""
+    spec = rec.spec
+    try:
+        out = exports.exports_dir(plan.tenant_id) / f"schedule-{secrets.token_urlsafe(16)}.{spec.fmt}"
+    except (exports.ExportStorageError, OSError):
+        log.exception("The downloads folder can't be used for scheduled report %s", plan.schedule_id)
+        await off(_skip, plan, rec.membership_id, "send_failed")
+        return "failed"
+    try:
+        for _ in range(2):  # built once more after an erase; a second erase skips them
+            try:
+                outcome = await pool.run(spec, out)
+            except render.AccessChanged:
+                if rec.user_id == plan.owner_user_id:
+                    await off(_pause_now, plan, "owner_access")
+                    return "stop"
+                await off(_skip, plan, rec.membership_id, "no_access")
+                return "skipped"
+            except templates.TemplateRefused as refused:
+                reason = _refused_reason(refused)
+                if reason is None:
+                    await off(_skip, plan, rec.membership_id, "no_access")
+                    return "skipped"
+                await off(_pause_now, plan, reason)
+                return "stop"
+            except PoolStopped:
+                raise  # shutting down: the run stays sending, for fail_interrupted
+            except (worker.RenderTimeout, worker.RenderCrashed) as err:
+                log.warning("A scheduled report copy couldn't be built (schedule %s): %s", plan.schedule_id,
+                            type(err).__name__)
+                await off(_skip, plan, rec.membership_id, "send_failed")
+                return "failed"
+            except Exception:
+                log.exception("A scheduled report copy couldn't be built (schedule %s)", plan.schedule_id)
+                await off(_skip, plan, rec.membership_id, "send_failed")
+                return "failed"
+            mode, downgraded = rec.mode, rec.downgraded
+            if mode == "attachment" and out.stat().st_size > ATTACHMENT_MAX_BYTES:
+                mode, downgraded = "link", "too_large"
+            attached = mode == "attachment"
+            message = format_report_email(
+                organisation=plan.organisation, template_name=plan.template_name, template_id=plan.template_id,
+                tenant_id=plan.tenant_id, period_label=plan.period_label, first=plan.period_first,
+                last=plan.period_last, rows=outcome.rows, truncated=outcome.truncated, owner_name=plan.owner_name,
+                attachment_format=spec.fmt if attached else None)
+            attachments = [report_attachment(spec.fmt, out, plan.report_key, plan.intended_at)] if attached else None
+            result, new_epoch = await off(_deliver, plan, rec, config, message, attachments,
+                                          spec.epoch if attached else None, outcome.rows, mode, downgraded)
+            if result != "erased":
+                return {"sent": "sent", "failed": "failed"}.get(result, "stop")
+            _unlink(out)  # what it holds may be what was erased
+            spec = dataclasses.replace(spec, epoch=new_epoch)
+        await off(_skip, plan, rec.membership_id, "erased_during_build")
+        return "skipped"
+    finally:
+        _unlink(out)
+
+
+async def _send_run(plan: RunPlan, off, pool: RenderPool) -> None:
+    config = await off(_smtp_for, plan)
+    if config is None or not email_service.is_encrypted(config):  # S8, D2: no scheduled report without TLS
+        await off(_fail_run, plan, "no_server" if config is None else "no_tls")
+        return
+    sent = skipped = failed = 0
+    for membership_id in plan.recipients:
+        await asyncio.sleep(0)  # between recipients, a waiting download gets the pool (T10)
+        found = await off(_next_recipient, plan, membership_id)
+        if found is None:
+            break
+        if isinstance(found, str):
+            skipped += 1
+            continue
+        outcome = await _send_one(plan, found, config, off, pool)
+        if outcome == "stop":
+            break
+        sent += outcome == "sent"
+        skipped += outcome == "skipped"
+        failed += outcome == "failed"
+    await off(_finish, plan.run_id, sent, skipped, failed)
+
+
+def _with_session(session_factory: sessionmaker, fn: Callable, *args):
+    with session_factory() as db:
+        return fn(db, *args)
+
+
+async def dispatch_due(now: datetime, *, session_factory: sessionmaker = SessionLocal,
+                       pool: RenderPool | None = None) -> int:
+    """One tick: runs cut off by a restart fail, then every due schedule is claimed and sent. Returns the runs
+    handled. Builds go through the render pool only; while it isn't running nothing is claimed."""
+    pool = pool if pool is not None else worker.render_pool
+    if not pool.started:
+        return 0
+    loop = asyncio.get_running_loop()
+
+    async def off(fn: Callable, *args):
+        return await loop.run_in_executor(_MAIL_POOL, partial(_with_session, session_factory, fn, *args))
+
+    await off(fail_interrupted, now)  # only here, at the start of the one loop's tick
+    handled = 0
+    for claimed in await off(claim_due, now):
+        try:
+            plan = await off(prepare_run, claimed)
+            if plan is None:
+                continue
+            handled += 1
+            await _send_run(plan, off, pool)
+        except PoolStopped:
+            return handled  # the runs left sending are failed as interrupted later
+        except Exception:
+            log.exception("A scheduled report run failed (schedule %s)", claimed.schedule_id)
+    return handled
+
+
+async def work(session_factory: sessionmaker, pool: RenderPool) -> None:
+    """For ever, in the one process that holds the scheduler lock: a tick, then a rest. A failed tick is logged and
+    never ends the loop. A task of its own, so the shutdown ends it before the render pool (T4)."""
+    while True:
+        try:
+            await dispatch_due(utcnow(), session_factory=session_factory, pool=pool)
+        except Exception:
+            log.exception("A scheduled report round failed")
+        await asyncio.sleep(DISPATCH_EVERY.total_seconds())
