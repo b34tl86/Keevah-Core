@@ -1,11 +1,14 @@
 import asyncio
 import html
 import logging
+import re
 import smtplib
 import ssl
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC
 from email.message import EmailMessage
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -66,6 +69,26 @@ def resolve_smtp_config(db: Session, tenant: Tenant | None = None) -> SmtpConfig
                       from_email=(from_email or "").strip() or default_from, use_tls=bool(use_tls))
 
 
+@dataclass(frozen=True)
+class Attachment:
+    filename: str
+    content_type: str
+    path: Path
+
+
+ATTACHMENT_NAME = re.compile(r"[a-z0-9-]+-\d{8}-\d{6}\.(csv|xlsx|pdf)")  # fullmatch: a "$" lets a trailing newline by
+ATTACHMENT_TYPES = frozenset({"text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                              "application/pdf"})
+_LINE_BREAKS = dict.fromkeys(map(ord, "\t\r\n\x0b\x0c\x85\u2028\u2029"), " ")
+_REMOVED = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+
+
+def clean_subject(value: str) -> str:
+    """One line, no control or direction-changing characters: a subject can't add headers or reorder itself."""
+    kept = "".join(c for c in value.translate(_LINE_BREAKS) if unicodedata.category(c) not in _REMOVED)
+    return " ".join(kept.split())
+
+
 def _sync_send_email(
     config: SmtpConfig,
     to_email: str,
@@ -73,14 +96,26 @@ def _sync_send_email(
     text_content: str,
     html_content: str,
     timeout: int = 12,
+    attachments: list[Attachment] | None = None,
 ) -> tuple[bool, str]:
-    """Synchronously send an email using Python's standard smtplib."""
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = config.from_email
-    msg["To"] = to_email
-    msg.set_content(text_content)
-    msg.add_alternative(html_content, subtype="html")
+    """Synchronously send an email using Python's standard smtplib. A message that can't be built fails here,
+    before any connection is opened, and never raises."""
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = clean_subject(subject)
+        msg["From"] = config.from_email
+        msg["To"] = to_email
+        msg.set_content(text_content)
+        msg.add_alternative(html_content, subtype="html")
+        for attachment in attachments or []:
+            if (not ATTACHMENT_NAME.fullmatch(attachment.filename)
+                    or attachment.content_type not in ATTACHMENT_TYPES):
+                return False, "Couldn't build the email: unexpected attachment"
+            maintype, subtype = attachment.content_type.split("/", 1)
+            msg.add_attachment(attachment.path.read_bytes(), maintype=maintype, subtype=subtype,
+                               filename=attachment.filename)
+    except Exception as exc:
+        return False, f"Couldn't build the email: {exc}"
 
     try:
         context = ssl.create_default_context()
@@ -111,9 +146,11 @@ def _sync_send_email(
         return False, f"Unexpected error sending email: {exc}"
 
 
-def send_email_sync(config: SmtpConfig, to_email: str, subject: str, text_content: str,
-                    html_content: str) -> tuple[bool, str]:
+def send_email_sync(config: SmtpConfig, to_email: str, subject: str, text_content: str, html_content: str,
+                    attachments: list[Attachment] | None = None) -> tuple[bool, str]:
     """For callers already off the event loop (sync routes, background tasks)."""
+    if attachments:
+        return _sync_send_email(config, to_email, subject, text_content, html_content, attachments=attachments)
     return _sync_send_email(config, to_email, subject, text_content, html_content)
 
 

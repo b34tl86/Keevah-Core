@@ -1,6 +1,7 @@
 """Call-summary emails: one platform email server, each organisation's own recipient, and failures nobody can miss."""
 import asyncio
 from datetime import UTC, datetime
+from email.message import EmailMessage
 
 import pytest
 
@@ -9,9 +10,14 @@ from backend.models import AuditEvent, CallLog, Disposition, Speaker, Tenant, Tr
 from backend.services import email_service
 from backend.services.email_service import (
     NO_SERVER,
+    Attachment,
+    SmtpConfig,
+    clean_subject,
+    deliver_call_summary,
     format_call_email,
     resolve_smtp_config,
     send_call_summary_job,
+    send_email_sync,
     should_send_email_for_call,
 )
 from backend.services.email_settings import (
@@ -354,3 +360,78 @@ def test_viewers_and_managers_cant_resend(db, tenant, viewer_client, manager_cli
     call = make_call_log(db, tenant)
     assert viewer_client.post(f"/api/call-logs/{call.id}/email", headers=H).status_code == 403
     assert manager_client.post(f"/api/call-logs/{call.id}/email", headers=H).status_code == 403
+
+
+# ---------------------------------------------------------------- building the message
+
+CONFIG = SmtpConfig(host="smtp.test", port=587, username=None, password=None,
+                    from_email="no-reply@keevah.test", use_tls=True)
+
+
+@pytest.fixture
+def smtp(monkeypatch) -> list[EmailMessage]:
+    """Messages handed to the email server; nothing leaves the test."""
+    sent: list[EmailMessage] = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None): pass
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def starttls(self, context=None): pass
+        def login(self, username, password): pass
+        def send_message(self, msg): sent.append(msg)
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", FakeSMTP)
+    return sent
+
+
+def test_clean_subject_strips_control_characters():
+    assert clean_subject("Report\r\nBcc: evil@x.test") == "Report Bcc: evil@x.test"
+    assert clean_subject("a\x00b\u202ec d") == "abc d"
+    assert clean_subject("  Weekly\t calls  \u2013 Nov ") == "Weekly calls \u2013 Nov"
+    assert clean_subject("تقرير المبيعات") == "تقرير المبيعات"
+
+
+def test_send_email_bad_subject_returns_false(smtp, monkeypatch):
+    monkeypatch.setattr(email_service, "clean_subject", lambda s: s)  # as if a bad subject got past the cleaning
+    ok, why = email_service._sync_send_email(CONFIG, "ann@x.test", "Hi\r\nBcc: evil@x.test", "t", "<p>t</p>")
+    assert ok is False and why and smtp == []
+    ok, _ = email_service._sync_send_email(CONFIG, "ann@x.test\r\nBcc: evil@x.test", "Hi", "t", "<p>t</p>")
+    assert ok is False and smtp == []
+
+
+def test_send_email_attaches_files(smtp, tmp_path):
+    path = tmp_path / "r.csv"
+    path.write_bytes(b"a,b\r\n1,2\r\n")
+    ok, _ = send_email_sync(CONFIG, "ann@x.test", "Calls", "text", "<p>html</p>",
+                            attachments=[Attachment("call-detail-20261126-080000.csv", "text/csv", path)])
+    (msg,) = smtp
+    assert ok and msg.get_body(("plain",)).get_content().strip() == "text"
+    (part,) = msg.iter_attachments()
+    assert (part.get_filename(), part.get_content_type(), part.get_payload(decode=True)) == \
+        ("call-detail-20261126-080000.csv", "text/csv", b"a,b\r\n1,2\r\n")
+    ok, _ = send_email_sync(CONFIG, "ann@x.test", "Calls", "t", "<p>t</p>",
+                            attachments=[Attachment("call-detail-20261126-080001.csv", "text/csv",
+                                                    tmp_path / "gone.csv")])
+    assert ok is False and len(smtp) == 1  # a missing file fails the send, nothing half-sent
+
+
+def test_send_email_refuses_a_bad_attachment_name_or_type(smtp, tmp_path):
+    path = tmp_path / "r.csv"
+    path.write_bytes(b"a\r\n")
+    for attachment in (Attachment("a\r\nBcc: x.csv", "text/csv", path),
+                       Attachment("call-detail-20261126-080000.csv\n", "text/csv", path),
+                       Attachment("call-detail-20261126-080000.csv", "text/html", path)):
+        ok, why = send_email_sync(CONFIG, "ann@x.test", "Calls", "t", "<p>t</p>", attachments=[attachment])
+        assert ok is False and why
+    assert smtp == []
+
+
+def test_a_call_summary_for_a_caller_named_with_a_line_break_is_sent(db, tenant, smtp, monkeypatch):
+    monkeypatch.setattr(email_service, "resolve_smtp_config", lambda db, tenant=None: CONFIG)
+    tenant.notification_email = "desk@acme.test"
+    db.commit()
+    call = make_call_log(db, tenant, caller_name="Ann\r\nBcc: evil@x.test")
+    assert deliver_call_summary(db, tenant, call) == (True, "")
+    (msg,) = smtp
+    assert "\n" not in msg["Subject"] and "Ann Bcc: evil@x.test" in msg["Subject"] and msg["Bcc"] is None
