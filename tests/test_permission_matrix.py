@@ -150,6 +150,7 @@ ROWS: list[Row] = [
     Row("GET", "/api/users/{user_id}", outsider(SUPER, DENY)),
     Row("PUT", "/api/users/{user_id}", outsider(SUPER, DENY)),  # accounts across the platform: operators only
     Row("DELETE", "/api/users/{user_id}", outsider(SUPER, DENY)),
+    Row("DELETE", "/api/users/{user_id}/permanent", outsider(SUPER, DENY)),  # deleted for good; 409 on a last Owner
     Row("POST", "/api/users/{user_id}/two-step/reset", outsider(SUPER, DENY)),
     # --- members of an organisation: members.view, members.invite and members.change_role (Owners, Admins and
     # operators)

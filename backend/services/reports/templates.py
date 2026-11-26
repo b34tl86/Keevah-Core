@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from backend.models import Membership, ReportTemplate, ReportTemplateShare
+from backend.models import Membership, ReportTemplate, ReportTemplateShare, User
 from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest
 from backend.services import audit_service, roles
@@ -231,6 +231,21 @@ def remove_owned(db: Session, scope: OrgScope, membership: Membership, request=N
                                                                 "why": "owner_removed"})
         db.delete(template)
     db.flush()  # before the membership goes: its cascade would otherwise reach the rows first
+    return len(owned)
+
+
+def remove_owned_by_account(db: Session, user: User, actor: User, request=None) -> int:
+    """An account is deleted for good: delete every template it owns, in any organisation or across all of them, one
+    audit line each in the template's organisation (ids and counts only). Returns the count."""
+    owned = list(db.scalars(select(ReportTemplate).where(ReportTemplate.owner_user_id == user.id)))
+    for template in owned:
+        audit_service.record(db, "reports.template_deleted", tenant_id=template.tenant_id, actor=actor,
+                             actor_role="super_admin", request=request, target_type="report_template",
+                             target_id=template.id, details={"report": template.report_key,
+                                                             "shares": len(template.shares),
+                                                             "why": "owner_deleted"})
+        db.delete(template)
+    db.flush()  # before the account goes: its cascade would otherwise reach the rows first
     return len(owned)
 
 

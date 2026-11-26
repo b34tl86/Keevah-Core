@@ -1,7 +1,8 @@
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from backend.models import AuditEvent, MemberRole, ReportTemplate, ReportTemplateShare
+from backend.models import AuditEvent, MemberRole, ReportTemplate, ReportTemplateShare, User, UserRole
 from backend.services import caller_data, roles
 from tests.conftest import authenticate, make_member
 from tests.report_helpers import make_template
@@ -60,3 +61,35 @@ def test_caller_erase_removes_templates_naming_the_number(db, tenant, owner):
     db.expire_all()
     assert db.get(ReportTemplate, theirs.id) is None and db.get(ReportTemplate, prefix.id) is None  # 10-digit prefix
     assert db.get(ReportTemplate, country.id) is not None and db.get(ReportTemplate, other.id) is not None
+
+
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")
+def test_permanent_account_delete_takes_its_templates_and_shares(super_admin_client, owner, db, tenant):
+    boss = make_member(db, tenant, "boss@test.com", MemberRole.admin)
+    private = make_template(db, boss, tenant)
+    shared = make_template(db, boss, tenant, role_ids=[roles.builtin(db, "manager").id], departments=["billing"])
+    kept = make_template(db, owner, tenant, role_ids=[roles.builtin(db, "manager").id])
+    gone = sorted([str(private.id), str(shared.id)])
+    boss_id, kept_id, owner_id = boss.id, kept.id, owner.id
+    assert super_admin_client.delete(f"/api/users/{boss_id}/permanent", headers=CSRF).status_code == 204
+    db.expire_all()
+    assert not db.scalars(select(ReportTemplate).where(ReportTemplate.owner_user_id == boss_id)).all()
+    assert db.scalar(select(func.count()).select_from(ReportTemplateShare)) == 1  # only the kept template's
+    assert db.get(ReportTemplate, kept_id).owner_user_id == owner_id
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_deleted")).all()
+    assert sorted(line.target_id for line in lines) == gone
+    assert {line.details["why"] for line in lines} == {"owner_deleted"}
+    assert all("Weekly" not in str(line.details) for line in lines)
+
+
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")
+def test_permanent_account_delete_takes_an_operators_all_organisation_templates(super_admin_client, owner, db, tenant):
+    other = User(email="op2@example.com", hashed_password="x", full_name="Op Two", role=UserRole.super_admin)
+    db.add(other)
+    db.commit()
+    mine_id = make_template(db, other, None).id
+    kept = make_template(db, owner, tenant)
+    other_id, kept_id = other.id, kept.id
+    assert super_admin_client.delete(f"/api/users/{other_id}/permanent", headers=CSRF).status_code == 204
+    db.expire_all()
+    assert db.get(ReportTemplate, mine_id) is None and db.get(ReportTemplate, kept_id) is not None
