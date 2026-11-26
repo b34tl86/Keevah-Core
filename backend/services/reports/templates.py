@@ -3,17 +3,23 @@
 A template is private to its owner until shared with roles or departments. Everything is checked against the
 viewer's organisation first, so a template id from another organisation is simply "not found".
 """
+import json
+
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.models import ReportTemplate
+from backend.models import ReportTemplate, ReportTemplateShare
 from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest
+from backend.services import roles
+from backend.services.memberships import UNKNOWN_DEPARTMENT
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
     department_keys,
+    mask_number,
+    scoped_filters,
     tenants_in_view,
 )
 from backend.services.reports.registry import REPORTS
@@ -120,3 +126,82 @@ def template_request(db: Session, scope: OrgScope, template: ReportTemplate, pag
         update["mask_numbers"] = True
     return ReportRequest(filters=filters.model_copy(update=update), page=page, page_size=page_size, sort=sort,
                          desc=desc)
+
+
+# --- saving (Task 4)
+PERSON_LIMIT = 100
+ORGANISATION_LIMIT = 500
+SHARE_LIMIT = 20
+FILTERS_LIMIT = 16 * 1024
+
+NOT_YOURS = "Clone this template to make a copy you can change."
+STALE = "Someone changed this template meanwhile. Reload it to see their changes."
+PERSON_FULL = "You have {limit} templates here. Delete one to save another."
+ORGANISATION_FULL = "This organisation has {limit} templates. Delete one to save another."
+TOO_MANY_SHARES = "Share with at most {limit} roles and departments."
+FILTERS_TOO_LONG = "These filters are too long to save."
+SHARE_ALL_ORGS = "Choose one organisation to share a template."
+OWN_DEPARTMENTS_ONLY = "You can share only with your own departments."
+CALLER_ALL_ORGS = "Choose one organisation to save a caller-number filter."
+NO_PEOPLE_LEFT = "This template names only people you can't see."
+
+
+def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: dict[str, str | None]) -> ReportFilters:
+    """The saved filters as this viewer may see them: the owner's as saved; anyone else's narrowed to their own
+    departments, with the caller number masked. Raises Unreadable."""
+    filters = load_filters(template)
+    if is_owner(scope, template):
+        return filters
+    filters = scoped_filters(filters, scope, people_departments)
+    return filters.model_copy(update={"caller_number": mask_number(filters.caller_number)})
+
+
+def saved_filters(filters: ReportFilters) -> dict:
+    saved = filters.model_dump(mode="json", exclude_defaults=True, exclude={"tenant_id"})
+    if len(json.dumps(saved)) > FILTERS_LIMIT:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, FILTERS_TOO_LONG)
+    return saved
+
+
+def check_departments(db: Session, scope: OrgScope, names: list[str]) -> None:
+    known = department_keys(tenants_in_view(db, scope)) | {NO_DEPARTMENT}
+    for name in names:
+        if name not in known:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
+
+
+def check_room(db: Session, scope: OrgScope) -> None:
+    here = ReportTemplate.tenant_id.is_(None) if scope.tenant_id is None else ReportTemplate.tenant_id == scope.tenant_id
+    mine = db.scalar(select(func.count(ReportTemplate.id)).where(here, ReportTemplate.owner_user_id == scope.user.id))
+    if mine >= PERSON_LIMIT:
+        raise HTTPException(status.HTTP_409_CONFLICT, PERSON_FULL.format(limit=PERSON_LIMIT))
+    everyone = db.scalar(select(func.count(ReportTemplate.id)).where(here))
+    if everyone >= ORGANISATION_LIMIT:
+        raise HTTPException(status.HTTP_409_CONFLICT, ORGANISATION_FULL.format(limit=ORGANISATION_LIMIT))
+
+
+def set_shares(db: Session, scope: OrgScope, template: ReportTemplate, role_ids: list[int],
+               departments: list[str]) -> None:
+    """Replace the template's shares with these roles and departments."""
+    role_ids = list(dict.fromkeys(role_ids))
+    departments = list(dict.fromkeys(departments))
+    if scope.tenant is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, SHARE_ALL_ORGS)
+    if len(role_ids) + len(departments) > SHARE_LIMIT:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, TOO_MANY_SHARES.format(limit=SHARE_LIMIT))
+    if scope.departments is not None and (role_ids or not set(departments) <= scope.departments):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWN_DEPARTMENTS_ONLY)
+    for role_id in role_ids:
+        roles.find(db, scope.tenant.id, role_id)
+    known = department_keys([scope.tenant])
+    for name in departments:
+        if name not in known:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
+    # Change only what differs: a replaced row would be inserted before its twin is deleted, against the unique keys.
+    for share in list(template.shares):
+        if (share.role_id not in role_ids) if share.role_id is not None else (share.department not in departments):
+            template.shares.remove(share)
+    have_roles = {s.role_id for s in template.shares}
+    have_departments = {s.department for s in template.shares}
+    template.shares.extend([ReportTemplateShare(role_id=r) for r in role_ids if r not in have_roles])
+    template.shares.extend([ReportTemplateShare(department=d) for d in departments if d not in have_departments])

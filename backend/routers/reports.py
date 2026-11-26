@@ -112,7 +112,7 @@ def _scoped(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
     return filters.model_copy(update={"tenant_id": scope.tenant_id})
 
 
-def _context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext:
+def report_context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext:
     tenants = tenants_in_view(db, scope)
     zone_name = _zone_name(tenants)
     return ReportContext(
@@ -145,7 +145,7 @@ def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
     report = _report(key)
     limit_per_user(_RUN, "report-run", scope.user.id)
     request = body.model_copy(update={"filters": _scoped(body.filters, scope)})
-    return report.build(db, scope, request, _context(db, scope, for_export=False))
+    return report.build(db, scope, request, report_context(db, scope, for_export=False))
 
 
 @router.post("/{key}/export")
@@ -155,7 +155,7 @@ def export_report(key: str, body: ExportRequest, request: Request, db: Session =
     report = _report(key)
     limit_per_user(_EXPORT, "report-export", scope.user.id)
     filters = _scoped(body.filters, scope)
-    ctx = _context(db, scope, for_export=True)
+    ctx = report_context(db, scope, for_export=True)
     result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc), ctx)
     media_type, render = FORMATS[body.format]
     content = render(result)  # a CSV streams from the result after the response starts
