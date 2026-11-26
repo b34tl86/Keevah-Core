@@ -200,6 +200,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "recognise_days", "INTEGER NOT NULL DEFAULT 30")
         _ensure_column(conn, "tenants", "save_caller_contacts", "BOOLEAN NOT NULL DEFAULT 1")
         _ensure_column(conn, "tenants", "country_code", "VARCHAR(3) NOT NULL DEFAULT '971'")
+        _ensure_column(conn, "tenants", "report_epoch", "INTEGER NOT NULL DEFAULT 0")
         contact_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contacts)")).fetchall()}
         if contact_cols and "source" not in contact_cols:
             _ensure_column(conn, "contacts", "source", "VARCHAR(10) NOT NULL DEFAULT 'admin'")

@@ -73,6 +73,7 @@ from tests.conftest import (
     make_tenant,
     make_user,
 )
+from tests.report_helpers import make_export
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
@@ -164,6 +165,7 @@ def populate(db, tenant, tag: str) -> dict:
                                shares=[ReportTemplateShare(department="billing")]),
                 ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
                                name="Monthly", report_key="department_summary", filters={"range": "last_month"})])
+    make_export(db, staff, tenant, status="ready", file_name=uuid.uuid4().hex + ".xlsx")  # no file on disk (Task 9)
     # Appointment booking (issue #39): a connected calendar, a sign-in in progress, the settings and a booking.
     from backend.models import Appointment, BookingSettings, CalendarConnection, CalendarOAuthState
 
