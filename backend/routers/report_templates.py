@@ -44,14 +44,24 @@ SHARE = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_SHARE, allow_platform=True)
 NO_NAME = "A colleague"
 
 
-def _shared_with(db: Session, template: ReportTemplate) -> list[str]:
+def _reach(scope: OrgScope, template: ReportTemplate) -> tuple[list[int], list[str], bool]:
+    """The role ids and department keys this viewer may choose among (a limited viewer: their own departments, no
+    roles: _share_options), and whether the template is shared with anything else, which they can't see or change."""
+    role_ids = sorted(s.role_id for s in template.shares if s.role_id is not None)
+    departments = sorted(s.department for s in template.shares if s.department is not None)
+    if scope.departments is None:
+        return role_ids, departments, False
+    mine = [d for d in departments if d in scope.departments]
+    return [], mine, len(mine) < len(role_ids) + len(departments)
+
+
+def _shared_with(db: Session, scope: OrgScope, template: ReportTemplate) -> list[str]:
+    role_ids, departments, _ = _reach(scope, template)
     names = []
-    for share in template.shares:
-        if share.role_id is not None:
-            role = db.get(Role, share.role_id)
-            names.append(role.name if role is not None else "")
-        else:
-            names.append(department_label(share.department))
+    for role_id in role_ids:
+        role = db.get(Role, role_id)
+        names.append(role.name if role is not None else "")
+    names += [department_label(d) for d in departments]
     return sorted((n for n in names if n), key=lambda n: (n.casefold(), n))
 
 
@@ -68,12 +78,12 @@ def _out(db: Session, scope: OrgScope, template: ReportTemplate, ctx: ReportCont
     except templates.TemplateRefused as refused:
         problem = refused.detail
     summary = _summary(db, scope, template)
+    reach = _reach(scope, template)
     return TemplateOut(
         **summary.model_dump(), version=template.version, filters=filters, sort=template.sort,
         desc=template.desc, problem=problem,
-        shares=SharesOut(roles=sorted(s.role_id for s in template.shares if s.role_id is not None),
-                         departments=sorted(s.department for s in template.shares if s.department is not None))
-        if summary.can_manage else None)
+        shares=SharesOut(roles=reach[0], departments=reach[1]) if summary.can_manage else None,
+        has_other_shares=summary.can_manage and reach[2])
 
 
 def _summary(db: Session, scope: OrgScope, template: ReportTemplate) -> TemplateSummary:
@@ -84,7 +94,7 @@ def _summary(db: Session, scope: OrgScope, template: ReportTemplate) -> Template
         owner_name=template.owner.full_name or NO_NAME, is_owner=templates.is_owner(scope, template),
         can_manage=templates.can_manage(scope, template),
         # Other departments' and roles' names are for the people who manage the template, not its recipients
-        shared_with=_shared_with(db, template) if templates.can_manage(scope, template) else [],
+        shared_with=_shared_with(db, scope, template) if templates.can_manage(scope, template) else [],
         tenant_id=template.tenant_id, updated_at=template.updated_at)
 
 
@@ -233,13 +243,7 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     shown: ReportFilters | None = None
     if "filters" in sent and body.filters is not None:
         _no_caller_number_in_all(scope, body.filters)
-        # Anyone but the owner keeps the saved number and match, read from the stored dict so it works even when the
-        # rest no longer validates.
-        stored = template.filters if isinstance(template.filters, dict) else {}
-        saved = ReportFilters.model_construct(caller_number=stored.get("caller_number"),
-                                              caller_match=stored.get("caller_match") or "exact")
-        shown = templates.apply_edit(scope, template, saved, body.filters)
-        shown = templates.keep_out_of_access(scope, stored, shown, ctx.people_departments)
+        shown = templates.apply_edit(scope, template, body.filters, ctx.people_departments)
         templates.check_departments(db, scope, shown.departments)
         template.filters = templates.saved_filters(shown)
         changed.append("filters")
@@ -277,7 +281,8 @@ def share_template(template_id: int, body: SharesIn, request: Request, db: Sessi
     _claim(db, template, seen)
     audit_service.record_in(db, scope, "reports.template_shared", request=request, target_type="report_template",
                             target_id=template.id, details={
-                                "roles": sorted(set(body.roles)), "departments": sorted(set(body.departments))})
+                                "roles": sorted(s.role_id for s in template.shares if s.role_id is not None),
+                                "departments": sorted(s.department for s in template.shares if s.department is not None)})
     db.commit()
     db.refresh(template)
     return _out(db, scope, template, report_context(db, scope, for_export=False))

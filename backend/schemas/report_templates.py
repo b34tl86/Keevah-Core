@@ -93,6 +93,7 @@ class TemplateOut(TemplateSummary):
     desc: bool
     problem: str | None
     shares: SharesOut | None
+    has_other_shares: bool = False  # shared with roles or departments a department-limited manager can't choose
 
 
 class TemplateList(BaseModel):
