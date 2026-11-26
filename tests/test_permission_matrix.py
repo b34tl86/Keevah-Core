@@ -19,7 +19,8 @@ from fastapi.testclient import TestClient
 from tests.conftest import authenticate, set_cookie
 
 ALLOW, DENY, HIDDEN = "allow", "deny", "hidden"  # status not in {401, 403, 404} | 403 | 404
-PEOPLE = ("super_admin", "owner", "admin", "manager", "receptionist", "staff", "staff_limited", "outsider")
+PEOPLE = ("super_admin", "owner", "admin", "manager", "manager_no_export", "manager_limited", "receptionist", "staff",
+          "staff_limited", "outsider")
 
 
 @dataclass(frozen=True)
@@ -31,14 +32,18 @@ class Row:
     params: dict[str, str] | None = None  # path parameter -> World.ids key, when not its own name
 
 
-EVERYONE = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": ALLOW, "receptionist": ALLOW,
-            "staff": ALLOW, "staff_limited": ALLOW}  # ALL_ROLES (and /api/events/calls)
-ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY, "receptionist": DENY,
-          "staff": DENY, "staff_limited": DENY}  # ADMIN_ROLES: Owners and Admins
-SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "receptionist": DENY, "staff": DENY,
+EVERYONE = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": ALLOW, "manager_no_export": ALLOW,
+            "manager_limited": ALLOW, "receptionist": ALLOW, "staff": ALLOW,
+            "staff_limited": ALLOW}  # ALL_ROLES (and /api/events/calls)
+ADMINS = {"super_admin": ALLOW, "owner": ALLOW, "admin": ALLOW, "manager": DENY, "manager_no_export": DENY,
+          "manager_limited": DENY, "receptionist": DENY, "staff": DENY,
+          "staff_limited": DENY}  # ADMIN_ROLES: Owners and Admins
+SUPER = {"super_admin": ALLOW, "owner": DENY, "admin": DENY, "manager": DENY, "manager_no_export": DENY,
+         "manager_limited": DENY, "receptionist": DENY, "staff": DENY,
          "staff_limited": DENY}  # SUPER_ADMIN_ONLY
 RETURNERS = {**EVERYONE, "staff_limited": HIDDEN}  # calls.mark_returned on A's billing call
-MANAGERS = {**ADMINS, "manager": ALLOW}  # settings.view, knowledge.view and knowledge.edit
+# settings.view, knowledge.view and knowledge.edit: every Manager, whatever their switches
+MANAGERS = {**ADMINS, "manager": ALLOW, "manager_no_export": ALLOW, "manager_limited": ALLOW}
 TAKERS = {**MANAGERS, "receptionist": ALLOW}  # calls.take_over and calls.take: not Staff
 BLOCKERS = TAKERS  # calls.block (issue #35): Owners, Admins, Managers and Receptionists; not Staff
 
@@ -66,7 +71,8 @@ CONFIRM = {"confirm_name": "not the name"}  # wrong on purpose: past the guard i
 ROWS: list[Row] = [
     # --- call logs
     Row("GET", "/api/call-logs", outsider(EVERYONE, HIDDEN)),
-    Row("GET", "/api/call-logs/export", outsider({**ADMINS, "manager": ALLOW}, HIDDEN)),  # calls.export: staff's switch is off
+    # calls.export: staff's switch is off; manager_no_export has it switched off too, manager_limited has it on
+    Row("GET", "/api/call-logs/export", outsider({**ADMINS, "manager": ALLOW, "manager_limited": ALLOW}, HIDDEN)),
     Row("GET", "/api/call-logs/messages", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/call-logs/{call_id}", outsider({**EVERYONE, "staff_limited": HIDDEN}, HIDDEN)),  # a billing call
     # calls.mark_returned, Staff included. Past the guard: 409, the billing call is not a message; staff_limited
@@ -78,14 +84,16 @@ ROWS: list[Row] = [
     Row("POST", "/api/call-logs/{call_id}/share", outsider(ADMINS, HIDDEN), body={"user_ids": [999999]}),  # past the guard: 422, not a member
     # --- dashboard
     Row("GET", "/api/dashboard", outsider(EVERYONE, HIDDEN)),
-    Row("GET", "/api/dashboard/status", outsider({**EVERYONE, "staff_limited": DENY}, HIDDEN)),  # never for limited people
+    # never for limited people
+    Row("GET", "/api/dashboard/status", outsider({**EVERYONE, "staff_limited": DENY, "manager_limited": DENY}, HIDDEN)),
     Row("GET", "/api/metrics", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/board", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/live-calls", outsider(EVERYONE, HIDDEN)),
     # Owners, admins, managers and receptionists send a live call to the fallback; staff can't (issue #16).
-    Row("POST", "/api/live-calls/{call_uuid}/transfer-fallback", outsider(TAKERS, HIDDEN)),
+    # a department-limited manager sees only live calls of their departments (registry.active); this call has none: 404
+    Row("POST", "/api/live-calls/{call_uuid}/transfer-fallback", outsider({**TAKERS, "manager_limited": HIDDEN}, HIDDEN)),
     # And take it to their own phone (issue #17). Past the guard: 409, nobody here has an extension.
-    Row("POST", "/api/live-calls/{call_uuid}/take", outsider(TAKERS, HIDDEN)),
+    Row("POST", "/api/live-calls/{call_uuid}/take", outsider({**TAKERS, "manager_limited": HIDDEN}, HIDDEN)),  # as above
     Row("GET", "/api/live-calls/options", outsider(EVERYONE, HIDDEN)),
     Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),
     # --- audit, usage, voices
@@ -120,7 +128,8 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/test-pbx", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-smtp", outsider(ADMINS, HIDDEN)),
     # settings.view and settings.departments, as the staff list it tests: past the guard, 422 (no caller_id)
-    Row("POST", "/api/tenants/{tenant_id}/staff-recognition/test", outsider(MANAGERS, HIDDEN)),
+    # a department limit removes settings.departments, which the test needs
+    Row("POST", "/api/tenants/{tenant_id}/staff-recognition/test", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
@@ -267,7 +276,15 @@ ROWS: list[Row] = [
     # --- reports (#49): reports.view (Owners, Admins, Managers, operators). Past the guard: 422, no body.
     Row("GET", "/api/reports", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/reports/{key}", outsider(MANAGERS, HIDDEN), params=REPORT),
-    Row("POST", "/api/reports/{key}/export", outsider(MANAGERS, HIDDEN), params=REPORT),  # reports.export; 422, no body
+    # reports.export; 422, no body. manager_no_export has the "can export" switch off.
+    Row("POST", "/api/reports/{key}/export", outsider({**MANAGERS, "manager_no_export": DENY}, HIDDEN), params=REPORT),
+    # --- report templates (#49 project 1): reports.build saves; changing needs the owner, or reports.share with every
+    # department; a role share lets every Manager see Harbourline's admin's template.
+    Row("POST", "/api/reports/templates", outsider(MANAGERS, HIDDEN)),  # past the guard: 422, no body
+    Row("PATCH", "/api/reports/templates/{template_id}", outsider(ADMINS, HIDDEN), body={"version": 1, "name": "Renamed"}),
+    Row("PUT", "/api/reports/templates/{template_id}/shares", outsider(ADMINS, HIDDEN), body={"roles": [], "departments": []}),
+    Row("POST", "/api/reports/templates/{template_id}/clone", outsider(MANAGERS, HIDDEN), body={"name": "Copy"}),
+    Row("DELETE", "/api/reports/templates/{template_id}", outsider(ADMINS, HIDDEN)),
 ]
 
 # The public API (/api/v1) answers API tokens only, never a session: nobody's cookies get past its guard, whatever
@@ -343,6 +360,15 @@ def _a_call_in_progress(world, db):
     registry.upsert(world.ids["call_uuid"], world.tenant_a.id, caller_id="+971501234567", status="in_progress")
     yield
     registry.clear()
+
+
+@pytest.fixture(autouse=True)
+def _a_shared_template(world, db):
+    """Harbourline's admin has a template shared with the Manager role."""
+    from tests.report_helpers import make_template, manager_role
+
+    template = make_template(db, world.people["admin"], world.tenant_a, role_ids=[manager_role(db)])
+    world.ids["template_id"] = template.id
 
 
 def _send(client, row: Row, world) -> int:
