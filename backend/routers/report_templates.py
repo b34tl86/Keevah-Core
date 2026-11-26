@@ -4,6 +4,7 @@ The organisation comes from ?tenant_id= through org_scope, never from the body. 
 templates.can_manage: its owner (who also needs reports.build), or a Share holder who sees every department.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
@@ -72,7 +73,8 @@ def _out(db: Session, scope: OrgScope, template: ReportTemplate, ctx: ReportCont
         if manage else None)
 
 
-def _audit_filters(filters: ReportFilters, ctx: ReportContext) -> dict:
+def _audit_filters(filters: ReportFilters, scope: OrgScope, ctx: ReportContext) -> dict:
+    filters = filters.model_copy(update={"tenant_id": scope.tenant_id})  # never the organisation the body names
     return audit_filters(filters, known_people=frozenset(ctx.people_departments),
                          known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})
 
@@ -97,6 +99,18 @@ def _changing(scope: OrgScope, template: ReportTemplate) -> None:
         scope.require(Cap.REPORTS_BUILD)
 
 
+def _claim(db: Session, template: ReportTemplate, version: int) -> None:
+    """Bump the version only if it is still `version`, in one statement, so two changes from the same version can't
+    both win; the loser gets the stale answer and nothing it did is kept."""
+    claimed = db.execute(update(ReportTemplate).where(ReportTemplate.id == template.id,
+                                                      ReportTemplate.version == version)
+                         .values(version=version + 1, updated_at=utcnow()), execution_options={
+                             "synchronize_session": False})
+    if claimed.rowcount == 0:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, templates.STALE)
+
+
 @router.post("", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
 def save_template(body: TemplateCreate, request: Request, db: Session = Depends(get_db),
                   scope: OrgScope = Depends(BUILD)) -> TemplateOut:
@@ -119,7 +133,7 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
     ctx = report_context(db, scope, for_export=False)
     audit_service.record_in(db, scope, "reports.template_saved", request=request, target_type="report_template",
                             target_id=template.id, details={
-                                "report": body.report_key, "filters": _audit_filters(body.filters, ctx),
+                                "report": body.report_key, "filters": _audit_filters(body.filters, scope, ctx),
                                 "shares": {"roles": len(body.shares.roles),
                                            "departments": len(body.shares.departments)}})
     db.commit()
@@ -137,6 +151,7 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     sent = body.model_fields_set
     changed = []
     ctx = report_context(db, scope, for_export=False)
+    _claim(db, template, body.version)
     shown: ReportFilters | None = None
     if "filters" in sent and body.filters is not None:
         _no_caller_number_in_all(scope, body.filters)
@@ -158,8 +173,6 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     if "sort" in sent:
         template.sort = body.sort
         changed.append("sort")
-    template.version += 1
-    template.updated_at = utcnow()
     if shown is None:
         try:
             shown = templates.load_filters(template)
@@ -167,7 +180,7 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
             shown = None
     details: dict = {"report": template.report_key, "changed": changed}
     if shown is not None:
-        details["filters"] = _audit_filters(shown, ctx)
+        details["filters"] = _audit_filters(shown, scope, ctx)
     audit_service.record_in(db, scope, "reports.template_changed", request=request, target_type="report_template",
                             target_id=template.id, details=details)
     db.commit()
@@ -180,9 +193,9 @@ def share_template(template_id: int, body: SharesIn, request: Request, db: Sessi
                    scope: OrgScope = Depends(SHARE)) -> TemplateOut:
     template = _manageable(db, scope, template_id)
     _changing(scope, template)
+    seen = template.version
     templates.set_shares(db, scope, template, body.roles, body.departments)
-    template.version += 1
-    template.updated_at = utcnow()
+    _claim(db, template, seen)
     audit_service.record_in(db, scope, "reports.template_shared", request=request, target_type="report_template",
                             target_id=template.id, details={
                                 "roles": sorted(set(body.roles)), "departments": sorted(set(body.departments))})

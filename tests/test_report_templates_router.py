@@ -166,3 +166,67 @@ def test_an_owner_without_build_cannot_change_or_clone_but_can_delete(app, db, t
     assert client.put(f"{url}/shares", json={"departments": ["billing"]}, headers=CSRF).status_code == 403
     assert client.post(f"{url}/clone", json={"name": "x"}, headers=CSRF).status_code == 403
     assert client.delete(url, headers=CSRF).status_code == 204
+
+
+def test_audit_lines_log_the_real_organisation_not_the_one_the_body_names(owner_client, db, tenant):
+    url = f"/api/reports/templates/{save(owner_client, filters={**DAY, 'tenant_id': 999}).json()['id']}"
+    changed = owner_client.patch(url, headers=CSRF, json={"version": 1, "filters": {**DAY, "tenant_id": 999}})
+    assert changed.status_code == 200
+    lines = db.scalars(select(AuditEvent).where(
+        AuditEvent.action.in_(["reports.template_saved", "reports.template_changed"]))).all()
+    assert len(lines) == 2
+    assert [line.details["filters"]["tenant_id"] for line in lines] == [tenant.id, tenant.id]
+
+
+def test_two_changes_with_the_same_version_do_not_both_win(owner_client, db, monkeypatch):
+    from sqlalchemy import update
+
+    from backend.routers import report_templates as router
+
+    row_id = save(owner_client).json()["id"]
+    url = f"/api/reports/templates/{row_id}"
+    real = router.report_context
+
+    def someone_else_saves_first(*args, **kwargs):  # after this request read version 1, before it writes
+        db.execute(update(ReportTemplate).where(ReportTemplate.id == row_id).values(version=2, name="Theirs"))
+        db.commit()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(router, "report_context", someone_else_saves_first)
+    late = owner_client.patch(url, json={"version": 1, "name": "Mine"}, headers=CSRF)
+    assert late.status_code == 409 and late.json()["detail"] == templates.STALE
+    db.expire_all()
+    row = db.get(ReportTemplate, row_id)
+    assert (row.name, row.version) == ("Theirs", 2)
+
+
+def test_two_share_changes_from_the_same_version_do_not_both_win(owner_client, db, monkeypatch):
+    from sqlalchemy import update
+
+    from backend.routers import report_templates as router
+
+    row_id = save(owner_client).json()["id"]
+    real = router.templates.set_shares
+
+    def someone_else_saves_first(*args, **kwargs):
+        db.execute(update(ReportTemplate).where(ReportTemplate.id == row_id).values(version=2))
+        db.commit()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(router.templates, "set_shares", someone_else_saves_first)
+    late = owner_client.put(f"/api/reports/templates/{row_id}/shares", json={"departments": ["billing"]},
+                            headers=CSRF)
+    assert late.status_code == 409 and late.json()["detail"] == templates.STALE
+
+
+def test_cloning_an_unreadable_template_is_refused(owner_client, db, tenant, owner):
+    broken = make_template(db, owner, tenant, filters={"range": "not a range"})
+    resp = owner_client.post(f"/api/reports/templates/{broken.id}/clone", json={"name": "Copy"}, headers=CSRF)
+    assert resp.status_code == 409 and resp.json()["detail"] == templates.UNREADABLE
+
+
+def test_cloning_for_someone_who_sees_none_of_the_people_is_refused(app, db, tenant, owner, lead):
+    named = make_template(db, owner, tenant, filters={"people": ["Zed Nobody"]}, departments=["support"])
+    client = authenticate(TestClient(app), lead)
+    resp = client.post(f"/api/reports/templates/{named.id}/clone", json={"name": "Copy"}, headers=CSRF)
+    assert resp.status_code == 409 and resp.json()["detail"] == templates.NO_PEOPLE_LEFT
