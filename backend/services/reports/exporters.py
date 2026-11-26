@@ -52,8 +52,21 @@ def _local(value: datetime | str, zone: ZoneInfo) -> datetime:
     return moment.astimezone(zone).replace(tzinfo=None)
 
 
+def _is_iso_time(column: Column, value: str) -> bool:
+    """A time column's value that is ISO text, which is read as a time."""
+    if column.kind != "datetime":
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def cell_text(column: Column, value, zone: ZoneInfo) -> str:
     """A cell as the screen writes it; the one display rule for CSV and PDF."""
+    if isinstance(value, str) and not _is_iso_time(column, value):
+        return value  # text is text, whatever the column's kind
     if column.kind == "duration":
         return duration_text(value)  # "—" for none, as on screen
     if value is None:
@@ -72,19 +85,23 @@ def to_csv(result: ReportResult) -> Iterator[str]:
     """The report's main table as shown, formula-safe, with a byte-order mark so Excel reads Arabic names."""
     yield "\N{BYTE ORDER MARK}"
     if not result.tables:
-        yield from csv_lines([result.title], [])
+        yield from csv_lines([neutralise(result.title)], [])
         return
     table = result.tables[0]
     zone = local_time.zone(result.time_zone)
 
+    def cell(column: Column, value) -> str:
+        text = cell_text(column, value, zone)
+        return neutralise(text) if isinstance(value, str) else text  # a number like -12 stays a number
+
     def rows() -> Iterator[list[str]]:
         lines = [*table.rows, table.total] if table.total is not None else table.rows
         for row in lines:
-            yield [csv_safe(cell_text(c, row.get(c.key), zone)) for c in table.columns]
+            yield [cell(c, row.get(c.key)) for c in table.columns]
         if result.truncated:
-            yield [TRUNCATED]
+            yield [neutralise(TRUNCATED)]
 
-    yield from csv_lines([c.label for c in table.columns], rows())
+    yield from csv_lines([neutralise(c.label) for c in table.columns], rows())
 
 
 # --- Excel
@@ -96,9 +113,16 @@ _COLUMN_WIDTH_MAX = 50
 _NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
+def neutralise(value: str) -> str:
+    """Text a spreadsheet will not run as a formula: control characters out first, then csv_safe's prefix."""
+    return csv_safe(_NOT_XML.sub("", value))
+
+
 def _sheet_title(title: str, taken: set[str]) -> str:
-    """A name Excel accepts: none of []:*?/\\, at most 31 characters, and unique (Excel ignores case)."""
-    base = _SHEET_NAME_BAD.sub("-", title)[:_SHEET_NAME_MAX] or "Report"
+    """A name Excel accepts: none of []:*?/\\ or control characters, at most 31 characters, no quote at either end,
+    and unique (Excel ignores case)."""
+    cleaned = _SHEET_NAME_BAD.sub("-", _NOT_XML.sub("", title))
+    base = cleaned[:_SHEET_NAME_MAX].strip("'") or "Report"
     name, n = base, 1
     while name.casefold() in taken:
         n += 1
@@ -108,7 +132,22 @@ def _sheet_title(title: str, taken: set[str]) -> str:
     return name
 
 
+def _xlsx_text(ws, value: str, bold: Font | None = None) -> WriteOnlyCell:
+    """A text cell, typed as a string: Excel never runs one, so a leading "=" stays text and the name stays readable."""
+    cell = WriteOnlyCell(ws, value=_NOT_XML.sub("", value))
+    cell.data_type = "s"
+    if bold:
+        cell.font = bold
+    return cell
+
+
 def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> WriteOnlyCell:
+    if isinstance(value, str) and not _is_iso_time(column, value):
+        return _xlsx_text(ws, value, bold)
+    if column.kind in ("int", "percent", "duration") and not (value is None or isinstance(value, int | float)):
+        return _xlsx_text(ws, str(value), bold)
+    if column.kind == "text" and value is not None:
+        return _xlsx_text(ws, str(value), bold)
     fmt = None
     if value is None:
         pass
@@ -122,10 +161,8 @@ def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> 
     elif column.kind == "bool":
         value = "Yes" if value else "No"
     elif column.kind != "int":
-        value = _NOT_XML.sub("", str(value))
+        return _xlsx_text(ws, str(value), bold)
     cell = WriteOnlyCell(ws, value=value)
-    if column.kind == "text" and value is not None:
-        cell.data_type = "s"  # openpyxl would otherwise store a leading "=" as a formula
     if fmt:
         cell.number_format = fmt
     if bold:
@@ -141,26 +178,24 @@ def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool) -> Non
         longest = max((len(cell_text(c, row.get(c.key), zone)) for row in lines), default=0)
         ws.column_dimensions[get_column_letter(i)].width = min(max(longest, len(c.label)) + 2, _COLUMN_WIDTH_MAX)
     ws.freeze_panes = "A2"
-    header = [WriteOnlyCell(ws, value=c.label) for c in table.columns]
-    for cell in header:
-        cell.font = bold
-    ws.append(header)
+    ws.append([_xlsx_text(ws, c.label, bold) for c in table.columns])
     for row in table.rows:
         ws.append([_xlsx_cell(ws, c, row.get(c.key), zone, None) for c in table.columns])
     if table.total is not None:
         ws.append([_xlsx_cell(ws, c, table.total.get(c.key), zone, bold) for c in table.columns])
     if truncated:
         ws.append([])
-        ws.append([TRUNCATED])
+        ws.append([_xlsx_text(ws, TRUNCATED)])
 
 
 def to_xlsx(result: ReportResult) -> bytes:
     """One sheet per table, numbers as numbers and text as text. Write-only keeps a 50,000-row file light."""
     wb = Workbook(write_only=True)
     zone = local_time.zone(result.time_zone)
-    taken: set[str] = set()
+    taken = {"history"}  # Excel reserves this name
     if not result.tables:
-        wb.create_sheet(_sheet_title("Report", taken)).append([result.title])
+        ws = wb.create_sheet(_sheet_title("Report", taken))
+        ws.append([_xlsx_text(ws, result.title)])
     for i, table in enumerate(result.tables):
         _write_sheet(wb.create_sheet(_sheet_title(table.title, taken)), table, zone, result.truncated and i == 0)
     out = io.BytesIO()
@@ -236,6 +271,7 @@ def visual(text: str) -> str:
     """Text in the order a PDF draws it, left to right: Arabic shaped into its joined letter forms and each Arabic run
     reversed; when the text starts in Arabic, the runs too, each other run keeping its own order (numbers) with the
     spaces at its edges swapped. Enough for names and short notes; not full bidi."""
+    text = _NOT_XML.sub("", text)
     if not _ARABIC_LETTER.search(text):
         return text
     shaped = _RESHAPER.reshape(text)
@@ -260,10 +296,15 @@ def font_runs(text: str) -> list[tuple[str, str]]:
     return [(font, "".join(chars)) for font, chars in groupby(text, _font_for)]
 
 
+def pdf_text(value: str) -> str:
+    """Text for inside paragraph markup: control characters dropped, then escaped, so data is never markup."""
+    return escape(_NOT_XML.sub("", value))
+
+
 def _para(text: str, style: ParagraphStyle) -> Paragraph:
     """A paragraph of someone's text: shaped, each run in a font that has it, and escaped, so data is never markup."""
     bold = "-Bold" if style.fontName.endswith("-Bold") else ""
-    return Paragraph("".join(f'<font name="{font}{bold}">{escape(run)}</font>'
+    return Paragraph("".join(f'<font name="{font}{bold}">{pdf_text(run)}</font>'
                              for font, run in font_runs(visual(text))), style)
 
 
@@ -280,12 +321,20 @@ def _width(text: str, size: float) -> float:
     return sum(pdfmetrics.stringWidth(run, font, size) for font, run in font_runs(visual(text)))
 
 
+CLIP_CHARS = 200  # a label is never measured past this many characters
+
+
 def _clip(text: str, width: float, size: float) -> str:
-    if _width(text, size) <= width:
+    if len(text) <= CLIP_CHARS and _width(text, size) <= width:
         return text
-    while text and _width(text + "…", size) > width:
-        text = text[:-1]
-    return text + "…"
+    low, high = 0, min(len(text), CLIP_CHARS)  # the longest prefix that fits with "…"
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _width(text[:mid] + "…", size) <= width:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low] + "…"
 
 
 # --- PDF: the page
@@ -389,7 +438,8 @@ def _heatmap(h: Heatmap, width: float) -> Table:
                          ("LINEBEFORE", (c, r), (c, r), 1, colors.white)]
             if step >= 4:
                 commands.append(("TEXTCOLOR", (c, r), (c, r), colors.white))
-    data = [["", *h.columns], *([label, *(str(v) for v in values)] for label, values in zip(h.rows, h.values))]
+    data = [["", *(_NOT_XML.sub("", c) for c in h.columns)],
+            *([_NOT_XML.sub("", label), *(str(v) for v in values)] for label, values in zip(h.rows, h.values))]
     hour = min(32, (width - 36) / len(h.columns))  # 24 hours fit the page
     return Table(data, colWidths=[36] + [hour] * len(h.columns), hAlign="LEFT", style=TableStyle(commands))
 
@@ -397,6 +447,7 @@ def _heatmap(h: Heatmap, width: float) -> Table:
 def _pdf_cell(text: str, width: float, style: ParagraphStyle) -> str | Paragraph:
     """A plain string when the text is all Noto Sans and fits on one line, which keeps 5,000 rows fast; else a
     paragraph, which wraps and draws Arabic."""
+    text = _NOT_XML.sub("", text)
     runs = font_runs(text)
     if len(runs) <= 1 and (not runs or runs[0][0] == FONTS[0]) and \
             pdfmetrics.stringWidth(text, style.fontName, style.fontSize) <= width - 2 * _PAD:

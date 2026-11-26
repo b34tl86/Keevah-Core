@@ -204,6 +204,23 @@ def test_put_through_never_names_another_department_to_a_limited_member(db, staf
     assert "illing" not in r.model_dump_json()  # neither "Billing" nor "billing", anywhere
 
 
+def test_put_through_limited_hides_other_department_people(db, owner, staff_limited, tenant):
+    omar = {**SUPPORT_DECLINED, "person": "Omar Haddad", "outcome": "put_through"}
+    report_call(db, tenant, disposition=Disposition.transferred, department="billing", put_through_to="Sam Lee",
+                transfer_attempts=[SUPPORT_DECLINED, ANA_NO_ANSWER, SAM_COLD])  # in view: offered to support
+    report_call(db, tenant, disposition=Disposition.transferred, department="support",
+                put_through_to="Omar Haddad", transfer_attempts=[omar])
+    r = build_put_through(db, scope_for(db, staff_limited, tenant), req(), context(departments=("support",)))
+    people, depts = r.tables
+    assert [row["name"] for row in people.rows] == ["Omar Haddad", "No one by name", "Other departments"]
+    assert people.rows[-1] == {"name": "Other departments", "put_through": 1, "warm": 0, "cold": 1,
+                               "not_answered": 1, "declined": 0}  # Sam's call and Ana's try
+    assert people.total == depts.total
+    assert "Sam" not in r.model_dump_json() and "Ana" not in r.model_dump_json()
+    everyone = build_put_through(db, scope_for(db, owner, tenant), req(), context()).tables[0]
+    assert {"Sam Lee", "Ana Diaz", "Omar Haddad"} <= {row["name"] for row in everyone.rows}
+
+
 # --- call detail
 def test_call_detail_pages_and_decrypts_only_the_page(db, owner, tenant, five, monkeypatch):
     seen, real = [], model_types.decrypt_value
@@ -291,3 +308,14 @@ def test_registry_lists_the_four_reports_in_order_and_each_builds(db, owner, ten
     for key, d in REPORTS.items():
         assert d.key == key and d.title and d.description
         assert d.build(db, scope_for(db, owner, tenant), req(), context()).key == key
+
+
+def test_caller_sort_refused_when_masked(db, owner, tenant):
+    for hour, number in ((10, "+971505550333"), (11, "+971505550111"), (12, "+971505550222")):
+        report_call(db, tenant, started_at=datetime(2026, 11, 20, hour), caller_id=number)
+    scope = scope_for(db, owner, tenant)
+    plain = build_call_detail(db, scope, req(sort="caller_id", desc=False), context()).tables[0]
+    assert [row["caller_id"][-3:] for row in plain.rows] == ["111", "222", "333"]
+    masked = build_call_detail(db, scope, req(sort="caller_id", desc=False, mask_numbers=True), context()).tables[0]
+    assert [row["started_at"].hour for row in masked.rows] == [12, 11, 10]  # newest first, never by number
+    assert "caller_id" not in [c.key for c in masked.columns if c.sortable]

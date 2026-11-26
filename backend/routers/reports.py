@@ -5,12 +5,13 @@ org_scope, never from the body, and a department-limited person is offered, and 
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
+from limits import parse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.dependencies import get_db, org_scope
-from backend.middleware.rate_limit import limiter
+from backend.middleware.rate_limit import limit_per_user
 from backend.models import Tenant
 from backend.permissions import Cap
 from backend.schemas.reports import (
@@ -24,10 +25,11 @@ from backend.schemas.reports import (
 )
 from backend.services import audit_service, local_time
 from backend.services.reports import exporters
+from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
     department_label,
-    mask_number,
+    scoped_filters,
 )
 from backend.services.reports.registry import REPORTS, ReportContext, ReportDef
 from backend.services.scope import OrgScope
@@ -36,7 +38,10 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 VIEW = org_scope(Cap.REPORTS_VIEW, allow_platform=True)
 EXPORT = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, allow_platform=True)
-EXPORT_LIMIT = "10/minute"  # as caller data's WRITE_LIMIT
+RUN_LIMIT = "30/minute"  # per person, see limit_per_user
+EXPORT_LIMIT = "10/minute"
+_RUN = parse(RUN_LIMIT)
+_EXPORT = parse(EXPORT_LIMIT)
 FORMATS = {
     "pdf": ("application/pdf", exporters.to_pdf),
     "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", exporters.to_xlsx),
@@ -82,11 +87,27 @@ def _department_options(tenants: list[Tenant], scope: OrgScope) -> list[Departme
     return options
 
 
+def _people_departments(tenants: list[Tenant], scope: OrgScope) -> dict[str, str | None]:
+    """Each staff name in view to its department. For a name listed more than once, the first entry in the viewer's
+    departments wins, else the first listed (this matters only for a limited viewer, who sees one organisation)."""
+    found: dict[str, str | None] = {}
+    for t in tenants:
+        for person in t.staff_directory or []:
+            name = person.get("name")
+            if not name:
+                continue
+            department = person.get("department")
+            if name not in found or (scope.departments is not None and found[name] not in scope.departments
+                                     and department in scope.departments):
+                found[name] = department
+    return found
+
+
 def _people(tenants: list[Tenant], scope: OrgScope) -> list[str]:
     """The staff directory's names; a department-limited person gets only their departments' people."""
-    names = {person.get("name") for t in tenants for person in (t.staff_directory or [])
-             if scope.departments is None or person.get("department") in scope.departments}
-    return sorted((n for n in names if n), key=str.casefold)
+    names = [name for name, department in _people_departments(tenants, scope).items()
+             if scope.departments is None or department in scope.departments]
+    return sorted(names, key=str.casefold)
 
 
 def _report(key: str) -> ReportDef:
@@ -113,6 +134,7 @@ def _context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext
         departments=tuple(o.key for o in _department_options(tenants, scope) if o.key != NO_DEPARTMENT),
         organisation_count=None if not scope.is_operator else len(tenants),
         for_export=for_export,
+        people_departments=_people_departments(tenants, scope),
     )
 
 
@@ -131,34 +153,30 @@ def catalog(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> R
 def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
                scope: OrgScope = Depends(VIEW)) -> ReportResult:
     report = _report(key)
+    limit_per_user(_RUN, "report-run", scope.user.id)
     request = body.model_copy(update={"filters": _scoped(body.filters, scope)})
     return report.build(db, scope, request, _context(db, scope, for_export=False))
 
 
-def _audit_filters(filters: ReportFilters) -> dict:
-    """The filters a download used, as the audit log keeps them: never a caller's full number."""
-    used = filters.model_dump(mode="json", exclude_defaults=True)
-    if "caller_number" in used:
-        used["caller_number"] = mask_number(used["caller_number"])
-    return used
-
-
 @router.post("/{key}/export")
-@limiter.limit(EXPORT_LIMIT)
 def export_report(key: str, body: ExportRequest, request: Request, db: Session = Depends(get_db),
                   scope: OrgScope = Depends(EXPORT)) -> Response:
     """The report as a file. Downloads take customer data out of the system, so each is audited."""
     report = _report(key)
+    limit_per_user(_EXPORT, "report-export", scope.user.id)
     filters = _scoped(body.filters, scope)
-    result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc),
-                          _context(db, scope, for_export=True))
+    ctx = _context(db, scope, for_export=True)
+    result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc), ctx)
     media_type, render = FORMATS[body.format]
     content = render(result)  # a CSV streams from the result after the response starts
     rows = len(result.tables[0].rows) if result.tables else 0
     if body.format == "pdf":
         rows = min(rows, exporters.PDF_ROW_LIMIT)
     audit_service.record_in(db, scope, "reports.exported", request=request, details={
-        "report": key, "format": body.format, "rows": rows, "filters": _audit_filters(filters)})
+        "report": key, "format": body.format, "rows": rows, "filters": audit_filters(
+            scoped_filters(filters, scope, ctx.people_departments),
+            known_people=frozenset(ctx.people_departments),
+            known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})})
     db.commit()
     headers = {"Content-Disposition":
                f'attachment; filename="{key.replace("_", "-")}-{utcnow():%Y%m%d-%H%M%S}.{body.format}"'}

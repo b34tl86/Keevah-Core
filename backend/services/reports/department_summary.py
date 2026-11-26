@@ -158,7 +158,7 @@ def _heatmap(slots: Counter[tuple[int, int]]) -> Heatmap | None:
 
 
 def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
-    f = scoped_filters(req.filters, scope)
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     tz = local_time.zone(ctx.time_zone)
 

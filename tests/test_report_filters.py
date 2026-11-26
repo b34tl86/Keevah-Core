@@ -8,7 +8,7 @@ from backend.models import CallLog, Disposition
 from backend.schemas.reports import ReportFilters
 from backend.services.reports.filters import (
     change_note, compared_with, department_label, duration_text, filter_chips, mask_number, number_text,
-    percent_text, report_query, resolve_period, scoped_filters)
+    percent_text, report_query, resolve_period, scoped_filters, NOBODY)
 from tests.report_helpers import (
     END, NOW, START, SUPPORT_ACCEPTED, TODAY, context, freeze, report_call, scope_for)
 
@@ -160,8 +160,8 @@ def test_a_department_limited_member_sees_only_their_departments(db, staff_limit
 
 def test_a_limited_member_asking_for_other_departments_is_narrowed_to_theirs(db, staff_limited, tenant, calls):
     scope = scope_for(db, staff_limited, tenant)
-    assert scoped_filters(ReportFilters(departments=["billing", "none"]), scope).departments == []
-    assert scoped_filters(ReportFilters(departments=["billing", "support"]), scope).departments == ["support"]
+    assert scoped_filters(ReportFilters(departments=["billing", "none"]), scope, {}).departments == []
+    assert scoped_filters(ReportFilters(departments=["billing", "support"]), scope, {}).departments == ["support"]
     for asked in (["billing", "none"], ["billing"], ["billing", "support"]):
         assert ids(db, scope, ReportFilters(departments=asked)) == {calls["b"].id}
 
@@ -257,7 +257,7 @@ def test_department_cell(db, owner, staff_limited, tenant):
 
 def test_a_full_scope_keeps_every_department_asked_for(db, owner, tenant):
     f = ReportFilters(departments=["support", "none", "billing"])
-    assert scoped_filters(f, scope_for(db, owner, tenant)).departments == ["support", "none", "billing"]
+    assert scoped_filters(f, scope_for(db, owner, tenant), {}).departments == ["support", "none", "billing"]
 
 
 def test_chips_keep_the_order_asked_in():
@@ -304,3 +304,16 @@ def test_a_custom_range_through_today_compares_by_this_time():
 ])
 def test_a_masked_report_never_shows_the_caller_number_in_its_chip(kwargs, chip):
     assert chip in chips(**kwargs)
+
+
+PEOPLE = {"Omar Haddad": "support", "Sara Ali": "billing", "Lina Park": None}
+
+
+def test_scoped_filters_keeps_only_people_in_the_viewers_departments(db, owner, staff_limited, tenant):
+    asked = ReportFilters(people=["Sara Ali", "Omar Haddad", "Lina Park", "Nobody Listed"])
+    limited, full = scope_for(db, staff_limited, tenant), scope_for(db, owner, tenant)
+    assert scoped_filters(asked, limited, PEOPLE).people == ["Omar Haddad"]
+    assert scoped_filters(asked, full, PEOPLE).people == asked.people  # full access: as asked
+    assert scoped_filters(asked, limited, {}).people == [NOBODY]  # no directory: nobody, never everybody
+    assert scoped_filters(ReportFilters(people=["Sara Ali"]), limited, PEOPLE).people == [NOBODY]
+    assert scoped_filters(ReportFilters(), limited, PEOPLE).people == []  # nobody asked for: any of theirs

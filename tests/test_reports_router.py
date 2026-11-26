@@ -1,4 +1,5 @@
 import csv
+import json
 import io
 import re
 from datetime import UTC, datetime
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import select
 
+from backend.middleware.rate_limit import LIMIT_EXCEEDED
 from backend.models import AuditEvent, Disposition, MemberRole
 from backend.services import local_time
 from tests.conftest import authenticate, make_call_log, make_member, make_tenant
@@ -163,6 +165,13 @@ def test_a_download_follows_the_sort_on_screen(owner_client, calls):
     assert numbers(sort="caller_id", desc=True) == ["+15550002222", "+15550001111"]
 
 
+def test_a_masked_download_ignores_a_caller_sort(owner_client, calls):
+    resp = owner_client.post("/api/reports/call_detail/export", headers=CSRF, json={
+        "filters": {**DAY, "mask_numbers": True}, "format": "csv", "sort": "caller_id", "desc": False})
+    numbers = [row[1] for row in list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))[1:]]
+    assert numbers == ["•••222", "•••111"]  # newest first; sorted by number it would be 111, 222
+
+
 def test_dates_at_the_calendars_edges_are_refused_not_a_crash(owner_client):
     edge = {"range": "custom", "date_from": "9999-12-30", "date_to": "9999-12-31"}
     resp = run(owner_client, filters=edge)
@@ -189,5 +198,90 @@ def test_without_the_export_switch_downloads_are_refused(app, quiet, calls):
     assert export(authenticate(TestClient(app), quiet), "csv").status_code == 403
 
 
-def test_downloads_are_rate_limited(owner_client, calls):
+def test_run_report_31st_call_429(app, owner_client, lead, calls):
+    assert [run(owner_client).status_code for _ in range(30)] == [200] * 30
+    resp = run(owner_client)
+    assert (resp.status_code, resp.json()["detail"]) == (429, LIMIT_EXCEEDED)
+    assert int(resp.headers["Retry-After"]) > 0
+    assert run(authenticate(TestClient(app), lead)).status_code == 200  # the same address, another person
+
+
+def test_downloads_are_limited_per_person(app, owner_client, lead, calls):
     assert [export(owner_client, "csv").status_code for _ in range(11)] == [200] * 10 + [429]
+    assert export(authenticate(TestClient(app), lead), "csv").status_code == 200
+
+
+def test_a_limited_manager_never_sees_another_departments_people(app, lead, directory, calls):
+    body = run(authenticate(TestClient(app), lead), "department_summary",
+               filters={**DAY, "people": ["Sara Ali", "Omar Haddad"]}).json()
+    assert "Person: Omar Haddad" in body["chips"]
+    assert "Sara Ali" not in json.dumps(body, ensure_ascii=False)
+
+
+def test_a_name_listed_in_two_departments_counts_as_the_viewers(app, db, tenant, lead, directory):
+    tenant.staff_directory = [*tenant.staff_directory,
+                              {"name": "Sara Ali", "extension": "204", "department": "support"}]
+    db.commit()
+    lead_client = authenticate(TestClient(app), lead)
+    assert "Sara Ali" in lead_client.get("/api/reports").json()["people"]
+    chips = run(lead_client, "department_summary", filters={**DAY, "people": ["Sara Ali"]}).json()["chips"]
+    assert "Person: Sara Ali" in chips
+
+
+def test_asking_only_for_other_departments_people_shows_no_calls(app, lead, directory, calls):
+    lead_client = authenticate(TestClient(app), lead)
+    detail = run(lead_client, "call_detail", filters={**DAY, "people": ["Sara Ali"]}).json()
+    assert detail["tables"][0]["total_rows"] == 0  # not the support call, which went to no one by name
+    assert "Person: none in your departments" in detail["chips"] and "Person: any" not in detail["chips"]
+    put = run(lead_client, "put_through", filters={**DAY, "people": ["Sara Ali"]}).json()
+    assert [t["rows"] for t in put["tables"]] == [[], []]
+
+
+def test_call_detail_limited_hides_other_department_put_through_to(app, db, tenant, owner_client, lead, directory):
+    declined = {"department": "support", "style": "warm", "outcome": "declined", "notes_due": False}
+    make_call_log(db, tenant, disposition=Disposition.transferred, department="billing", put_through_to="Sam Lee",
+                  transferred_to_extension="1001", transfer_attempts=[declined, *put_through("billing")])
+    lead_client = authenticate(TestClient(app), lead)
+    body = lead_client.post("/api/reports/call_detail", headers=CSRF,
+                            json={"filters": DAY, "sort": "put_through_to"}).json()
+    (row,) = body["tables"][0]["rows"]  # in view: it was offered to support
+    assert (row["put_through_to"], row["transferred_to_extension"]) == ("Other departments", None)
+    assert "Sam Lee" not in json.dumps(body, ensure_ascii=False)
+    assert "put_through_to" not in [c["key"] for c in body["tables"][0]["columns"] if c["sortable"]]
+    assert run(owner_client).json()["tables"][0]["rows"][0]["put_through_to"] == "Sam Lee"
+
+
+def test_call_detail_limited_cannot_sort_by_department_or_put_through_to(app, db, tenant, owner_client, lead, directory):
+    declined = {"department": "support", "style": "warm", "outcome": "declined", "notes_due": False}
+    for hour, department in ((8, "billing"), (9, "support"), (10, "front_desk")):  # department order is opposite to time
+        make_call_log(db, tenant, disposition=Disposition.transferred, department=department, put_through_to="Sam Lee",
+                      started_at=datetime(2026, 10, 20, hour), transfer_attempts=[declined, *put_through(department)])
+    lead_client = authenticate(TestClient(app), lead)
+
+    def sorted_by(client, key):
+        return client.post("/api/reports/call_detail", headers=CSRF,
+                           json={"filters": DAY, "sort": key, "desc": False}).json()["tables"][0]
+
+    def hours(table):
+        return [row["started_at"] for row in table["rows"]]
+
+    for key in ("department", "put_through_to"):  # a hand-edited link: newest first, and the column says so
+        table = sorted_by(lead_client, key)
+        assert hours(table) == sorted(hours(table), reverse=True) and len(table["rows"]) == 3
+        assert key not in [c["key"] for c in table["columns"] if c["sortable"]]
+    owner_table = sorted_by(owner_client, "department")
+    assert [row["department"] for row in owner_table["rows"]] == ["Billing", "Front desk", "Support"]
+    assert "department" in [c["key"] for c in owner_table["columns"] if c["sortable"]]
+
+
+def test_no_reports_audit_line_contains_number_or_name_filter(app, owner_client, lead, db, directory, calls):
+    export(owner_client, "csv", caller_number="+15550001111")
+    export(owner_client, "xlsx", caller_number="+1555000", caller_match="starts_with")
+    export(owner_client, "csv", caller_number="Ahmed Ali", caller_match="starts_with", people=["Ahmed Ali"],
+           departments=["Ahmed Ali"])
+    export(authenticate(TestClient(app), lead), "csv", people=["Sara Ali"])
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action.like("reports.%"))).all()
+    assert len(lines) == 4
+    for line in lines:
+        details = json.dumps(line.details, ensure_ascii=False)
+        assert not any(typed in details for typed in ("5550001111", "+1555000", "Ahmed", "Sara Ali"))
