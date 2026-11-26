@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from backend.models import ReportTemplate
 from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest
-from backend.services.memberships import UNKNOWN_DEPARTMENT
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
     department_keys,
@@ -21,6 +20,7 @@ from backend.services.reports.registry import REPORTS
 from backend.services.scope import OrgScope
 
 TEMPLATE_NOT_FOUND = "Template not found"
+MISSING_DEPARTMENT = "This template names a department that no longer exists"
 OUTSIDE_DEPARTMENTS = "This template covers only departments you can't see"
 UNREADABLE = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report."
 MAX_TEMPLATES = 500  # the most an organisation can have
@@ -36,8 +36,7 @@ class TemplateRefused(Exception):
 
 
 class MissingDepartment(TemplateRefused):
-    def __init__(self, name: str):
-        super().__init__(UNKNOWN_DEPARTMENT.format(name=name))
+    detail = MISSING_DEPARTMENT  # never names the department: a limited recipient must not learn its key
 
 
 class OutsideDepartments(TemplateRefused):
@@ -113,7 +112,7 @@ def template_request(db: Session, scope: OrgScope, template: ReportTemplate, pag
     known = department_keys(tenants_in_view(db, scope))
     for name in filters.departments:
         if name != NO_DEPARTMENT and name not in known:
-            raise MissingDepartment(name)
+            raise MissingDepartment
     if scope.departments is not None and filters.departments and not set(filters.departments) & scope.departments:
         raise OutsideDepartments
     update: dict = {"tenant_id": scope.tenant_id}
