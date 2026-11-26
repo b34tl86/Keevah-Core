@@ -48,6 +48,8 @@ it("lists each download with its state as a dot and a word", async () => {
     expect.stringMatching(/Call detail · Excel.*12,345 rows.*Ready/), expect.stringMatching(/Preparing…/),
     expect.stringMatching(/Failed.*This download couldn't be prepared\. Try again\./), expect.stringMatching(/Expired/)]);
   expect(within(list).getAllByRole("button", { name: "Download" })).toHaveLength(1);
+  // A job that fails while the page is open is announced (a live region)
+  expect(within(list).getByRole("status")).toHaveTextContent("This download couldn't be prepared. Try again.");
   expect(screen.getByText("Downloads of 5,000 rows or more are prepared here. Each is kept for 24 hours.")).toBeInTheDocument();
 });
 it("says when a download stopped at the limit", async () => {

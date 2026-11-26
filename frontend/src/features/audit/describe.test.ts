@@ -432,6 +432,20 @@ describe("report downloads", () => {
     expect(eventSummary(event("reports.export_failed", { report: "call_detail", format: "csv", reason: "something_new" })))
       .toBe("Call detail as CSV");
   });
+  it("word every reason the backend writes; only a caller erase expires with reason erased", () => {
+    const why = (action: string, reason: string) =>
+      eventSummary(event(`reports.export_${action}`, { report: "call_detail", format: "csv", reason }));
+    expect(why("expired", "erased")).toBe("Call detail as CSV. A caller's data was erased.");
+    expect(why("failed", "template_refused")).toBe("Call detail as CSV. The template no longer allowed it.");
+    expect(why("failed", "timeout")).toBe("Call detail as CSV. It took too long to build.");
+    expect(why("failed", "crashed")).toBe("Call detail as CSV. The build stopped unexpectedly.");
+    for (const [action, reason] of [["failed", "error"], ["failed", "storage"], ["failed", "access_changed"],
+      ["failed", "interrupted"], ["failed", "template_deleted"], ["expired", "time"], ["expired", "retention"],
+      ["expired", "missing"]] as const) {
+      expect(why(action, reason)).toMatch(/^Call detail as CSV\. \S/);
+    }
+    expect(why("failed", "access")).toBe("Call detail as CSV"); // never written: no wording kept for it
+  });
 });
 
 describe("report template events", () => {
