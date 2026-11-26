@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Delete operators and accounts.** Operators (super admins) can permanently delete another user or operator account from Settings → Platform → Accounts (`DELETE /api/users/{user_id}/permanent`), with a confirmation prompt and audit logging (`user.deleted`). Own accounts and the last active Owner of any organisation are protected.
+
 ### Security
 - **Email subjects stay on one line.** Line breaks and control characters are taken out of every email subject. A call summary for a caller whose name held a line break used to fail; it now goes.
 - **Reports keep to each person's departments.** A department-limited member's person filter keeps only people in their departments; asking only for someone else's shows no calls. Put through and Call detail show anyone else as **Other departments**.

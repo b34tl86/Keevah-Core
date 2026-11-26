@@ -23,6 +23,10 @@ function mockAccounts(list: Account[] = accounts) {
       deleted.push(new URL(request.url).pathname);
       return new HttpResponse(null, { status: 204 });
     }),
+    http.delete("/api/users/:id/permanent", ({ request }) => {
+      deleted.push(new URL(request.url).pathname);
+      return new HttpResponse(null, { status: 204 });
+    }),
     http.post("/api/users", async ({ request }) => {
       posted.push(await request.json());
       return HttpResponse.json(makeAccount({ id: 9, is_super_admin: true }), { status: 201 });
@@ -112,5 +116,19 @@ describe("Accounts", () => {
     await user.click(await screen.findByRole("option", { name: "Operators" }));
     expect(screen.queryByRole("row", { name: /Ana Kaya/ })).not.toBeInTheDocument();
     expect(screen.getByRole("row", { name: /Sam Super/ })).toBeInTheDocument();
+  });
+
+  it("permanently deletes another operator after confirmation", async () => {
+    const list = [
+      ...accounts,
+      makeAccount({ id: 9, full_name: "Omar Operator", email: "omar@keevah.test", is_super_admin: true, organisations: 0 }),
+    ];
+    const { deleted } = mockAccounts(list);
+    const { user } = await renderAccounts();
+    await user.click(screen.getByRole("button", { name: "Actions for Omar Operator" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(await screen.findByText("This permanently removes the account and all its memberships. This cannot be undone.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await waitFor(() => expect(deleted).toEqual(["/api/users/9/permanent"]));
   });
 });
