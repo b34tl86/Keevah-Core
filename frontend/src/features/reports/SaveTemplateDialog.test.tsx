@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { setActiveOrgId } from "@/auth/active-org";
 import { withCaps } from "@/test/caps";
 import { makeMe, renderRoutes } from "@/test/render";
@@ -60,8 +60,12 @@ it("saves once when Save is pressed twice", async () => {
   const { user, router, dialog } = await openSaveDialog();
   const saved = mockTemplateSave(makeTemplate({ id: 21 }), { delayMs: 300 });
   await user.type(within(dialog).getByLabelText("Name"), "Today's calls");
-  const button = within(dialog).getByRole("button", { name: "Save template" });
-  await user.dblClick(button);
+  // Two submits with no render between them, so the disabled button can't be what stops the second.
+  const form = dialog.querySelector("form")!;
+  await act(async () => {
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+  });
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(router.state.location.pathname).toBe("/reports/call_detail"); // asserted before it navigates away
   await waitFor(() => expect(router.state.location.pathname).toBe("/reports/t/21"));
