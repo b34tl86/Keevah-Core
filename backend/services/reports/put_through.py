@@ -23,6 +23,7 @@ from backend.services.reports.filters import (
     OTHER_DEPARTMENTS_LABEL,
     card,
     department_cell,
+    in_view,
     percent_text,
     report_header,
     report_query,
@@ -69,7 +70,7 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     """The people and departments filters pick what counts, not which calls are read: a call put through counts
     under its person and department, and a try under its own, so a try that went to Ana on a call put through to Sam
     counts when the filter is Ana and not when it is Sam. Every other filter, and the scope, picks the calls."""
-    f = scoped_filters(req.filters, scope)
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     every = f.model_copy(update={"people": [], "departments": []})
     calls = db.execute(report_query(scope, every, period.start, period.end, [
@@ -90,9 +91,10 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         return not f.departments or (department or NO_DEPARTMENT) in f.departments
 
     def add_both(person: str | None, department: str | None, *counts: str) -> None:
-        """A call or try with nobody named counts under "No one by name"."""
+        """A call or try with nobody named counts under "No one by name"; one outside the viewer's departments, under
+        "Other departments"."""
         if chosen(person, department):
-            add(people, person or NO_ONE, *counts)
+            add(people, (person or NO_ONE) if in_view(department, scope) else OTHER_DEPARTMENTS_LABEL, *counts)
             add(departments, department_cell(department, scope, ctx), *counts)
 
     for disposition, warm, person, department, attempts in calls:
@@ -102,7 +104,7 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
             if (count := _counted(attempt)) is not None:
                 add_both(attempt.get("person"), attempt.get("department"), count)
 
-    by_person = _table("by_person", "By person", "Person", people)
+    by_person = _table("by_person", "By person", "Person", people, (OTHER_DEPARTMENTS_LABEL,))
     by_department = _table("by_department", "By department", "Department", departments, _LAST)
     totals = by_department.total
     put_through, warm_calls = totals["put_through"], totals["warm"]

@@ -2,6 +2,7 @@ import csv
 import io
 import time
 import unicodedata
+import zipfile
 from datetime import datetime, timedelta
 from datetime import time as clock
 from zoneinfo import ZoneInfo
@@ -27,6 +28,7 @@ from backend.services.reports.exporters import (
     font_runs,
     has_glyph,
     heat_step,
+    neutralise,
     to_csv,
     to_pdf,
     to_xlsx,
@@ -254,3 +256,87 @@ def test_a_pdf_renders_an_unbroken_word_of_thousands_of_characters():
     text = pdf_text(to_pdf(sample(tables=[wide])))
     assert "2026-11-24 14:05" in text  # the date column kept its width: it didn't break
     assert text.count("x") >= 3_000
+
+
+EVIL = ["=1+1", "+cmd", "@SUM(A1)", "\x01x", "-2+3"]
+
+
+def formulas(xlsx: bytes) -> list[str]:
+    """Sheets that hold a formula element anywhere."""
+    with zipfile.ZipFile(io.BytesIO(xlsx)) as z:
+        return [n for n in z.namelist() if n.startswith("xl/worksheets/") and b"<f>" in z.read(n)]
+
+
+def test_neutralise_makes_text_formula_safe_and_drops_control_characters():
+    assert [neutralise(v) for v in ("=1+1", "+cmd", "@SUM(A1)", "\x01=x", "-2+3", "\t=1", "Billing", "a￾b")] \
+        == ["'=1+1", "'+cmd", "'@SUM(A1)", "'=x", "'-2+3", "'\t=1", "Billing", "ab"]
+
+
+def test_xlsx_header_and_title_never_formulas():
+    columns = [Column(key=f"c{i}", label=label, kind="text") for i, label in enumerate(EVIL)]
+    evil = Table(key="t", title="=1+1", columns=columns, rows=[{"c0": "x"}], total_rows=1, page=1, page_size=1)
+    xlsx = to_xlsx(sample(tables=[evil], truncated=True))
+    ws = load_workbook(io.BytesIO(xlsx)).worksheets[0]
+    assert [(c.value, c.data_type) for c in ws[1]] == \
+        [("=1+1", "s"), ("+cmd", "s"), ("@SUM(A1)", "s"), ("x", "s"), ("-2+3", "s")]
+    assert ws.title == "=1+1" and ws.cell(row=ws.max_row, column=1).data_type == "s"
+    bare = to_xlsx(sample(tables=[]).model_copy(update={"title": "=1+1"}))
+    assert load_workbook(io.BytesIO(bare)).active["A1"].data_type == "s"
+    assert formulas(xlsx) == formulas(bare) == []
+
+
+def test_xlsx_string_in_numeric_column_is_text():
+    row = {key: "=1+1" for key in ("department", "calls", "rate", "avg", "started", "returned")}
+    result = sample(rows=[row, {"department": "Billing", "started": "2026-11-23T05:30:00"}])
+    xlsx = to_xlsx(result)
+    ws = load_workbook(io.BytesIO(xlsx))["Departments"]
+    assert [(c.value, c.data_type) for c in ws[2]] == [("=1+1", "s")] * 6
+    assert ws["E3"].value == datetime(2026, 11, 23, 9, 30) and ws["E3"].is_date  # ISO text stays a time
+    assert formulas(xlsx) == []
+    assert csv_rows(result)[1] == ["'=1+1"] * 6
+    assert to_pdf(result)[:4] == b"%PDF"  # drawn as text, never a crash
+
+
+def test_csv_header_and_title_neutralised_and_numbers_stay_numbers():
+    columns = [Column(key="name", label="=1+1", kind="text"), Column(key="change", label="\x01@x", kind="int")]
+    t = Table(key="t", title="T", columns=columns, rows=[{"name": "-12", "change": -12}], total_rows=1, page=1,
+              page_size=1)
+    rows = csv_rows(sample(tables=[t]))
+    assert rows[0] == ["'=1+1", "'@x"]
+    assert rows[1] == ["'-12", "-12"]  # a caller's text is neutralised; a number stays a number
+    assert csv_rows(sample(tables=[]).model_copy(update={"title": "+cmd"}))[0] == ["'+cmd"]
+
+
+def test_sheet_names_drop_control_characters_edge_quotes_and_history():
+    wb = load_workbook(io.BytesIO(to_xlsx(sample(tables=[table("'Quoted'"), table("a\x01b"), table("History")]))))
+    assert wb.sheetnames == ["Quoted", "ab", "History (2)"]
+
+
+MARKUP = '<b>x</b> & </para><font name="Bogus">'
+
+
+def test_pdf_text_escapes_markup_and_drops_control_characters():
+    assert exporters.pdf_text('<b>x</b> & "q"\x01￿') == '&lt;b&gt;x&lt;/b&gt; &amp; "q"'
+
+
+def test_pdf_draws_markup_and_control_characters_as_text_everywhere():
+    evil = MARKUP + "\x01￿"
+    column = Column(key="name", label=evil, kind="text")
+    t = Table(key="t", title=evil, columns=[column], rows=[{"name": evil}], total_rows=1, page=1, page_size=1)
+    result = sample(tables=[t]).model_copy(update={
+        "title": evil, "subtitle": evil, "organisation": evil, "generated_by": evil, "period_label": evil,
+        "chips": [evil], "cards": [Card(key="c", label=evil, value=1, display="1", note=evil)],
+        "bars": StackedBars(title=evil, series=[Series(key="s", label=evil)],
+                            rows=[BarRow(label=evil, values=[1], total=1)]),
+        "heatmap": Heatmap(title=evil, rows=[evil], columns=["09:00"], values=[[1]])})
+    text = pdf_text(to_pdf(result))
+    assert text.count("<b>x</b> &") >= 8  # drawn as text in the title, headings, chips, cards, labels and cells
+    assert "&lt;" not in text and "&amp;" not in text  # escaped once, never shown escaped
+
+
+def test_a_long_bar_label_clips_quickly():
+    started = time.monotonic()
+    clipped = exporters._clip("x" * 5_000, 142, 8)
+    assert time.monotonic() - started < 0.2
+    assert clipped.endswith("…") and exporters._width(clipped, 8) <= 142
+    assert exporters._clip("Billing", 142, 8) == "Billing"

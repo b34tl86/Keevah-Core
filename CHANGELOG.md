@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- **Email subjects stay on one line.** Line breaks and control characters are taken out of every email subject. A call summary for a caller whose name held a line break used to fail; it now goes.
+- **Reports keep to each person's departments.** A department-limited member's person filter keeps only people in their departments; asking only for someone else's shows no calls. Put through and Call detail show anyone else as **Other departments**.
+- **Downloads are safe to open.** Excel and CSV never hold a formula, in any column, header, title or sheet name, and numbers stay numbers. PDF text is always drawn as text.
+- **The audit log keeps less.** A download's audit line keeps a fixed list of its filters: the caller number masked, as before; people and departments only when they are the organisation's; and anything else typed recorded only as used.
+
+### Changed
+- **No sorting by caller number while numbers are masked.** The order would give the numbers away.
+- **Report limits are per person.** Running reports is limited to 30 a minute and downloads to 10 a minute for each person, instead of for everyone at the same address.
+- **The database's 5-second wait for a lock is now set explicitly.** It no longer depends on Python's default.
+
 ## [1.17.0] - 2026-11-25
 
 A new Reports page with four ready-made reports you can print or download, and every call now records the department it was about.

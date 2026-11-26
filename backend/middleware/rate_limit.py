@@ -1,8 +1,8 @@
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from limits import parse
+from limits import RateLimitItem, parse
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -59,6 +59,18 @@ class DefaultRateLimitMiddleware:
         retry_after = max(1, int(reset_at - time.time()) + 1)
         response = JSONResponse({"detail": LIMIT_EXCEEDED}, status_code=429, headers={"Retry-After": str(retry_after)})
         await response(scope, receive, send)
+
+
+def limit_per_user(item: RateLimitItem, name: str, user_id: int) -> None:
+    """Counts one hit for this person under `name` and answers 429 once their limit is used up.
+
+    Unlike @limiter.limit this is keyed by person, not by address, so an office behind one address
+    does not share a limit. Call it after the checks that should not use a hit up (such as a 404).
+    """
+    if not limiter.enabled or limiter.limiter.hit(item, name, str(user_id)):
+        return
+    reset_at, _remaining = limiter.limiter.get_window_stats(item, name, str(user_id))
+    raise HTTPException(429, LIMIT_EXCEEDED, headers={"Retry-After": str(max(1, int(reset_at - time.time()) + 1))})
 
 
 def attach_to_app(app: FastAPI) -> None:

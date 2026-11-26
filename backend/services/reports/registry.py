@@ -1,6 +1,6 @@
 """What a report is built with, and which reports there are."""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from sqlalchemy.orm import Session
@@ -27,6 +27,8 @@ class ReportContext:
     departments: tuple[str, ...]
     organisation_count: int | None = None  # None for a member (no Organisation chip); an operator's organisations
     for_export: bool = False
+    # Each staff name in view to its department, for narrowing a limited viewer's person filter.
+    people_departments: dict[str, str | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

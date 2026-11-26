@@ -14,8 +14,10 @@ from backend.schemas.reports import Column, ReportRequest, ReportResult, Table
 from backend.services.call_service import in_scope
 from backend.services.reports import exporters
 from backend.services.reports.filters import (
+    OTHER_DEPARTMENTS_LABEL,
     OUTCOME_LABELS,
     department_cell,
+    in_view,
     report_header,
     report_query,
     resolve_period,
@@ -29,6 +31,8 @@ if TYPE_CHECKING:
 
 SUMMARY_CHUNK = 500  # page ids per summaries query, so a 50,000-row download never sends one huge IN
 
+# Every column here whose value goes through shown_number must also be in MASKED_UNSORTABLE below (callback_number is
+# masked too, but is not sortable). A new sortable number column is added to both.
 SORTABLE: dict[str, InstrumentedAttribute] = {
     "started_at": CallLog.started_at, "caller_id": CallLog.caller_id, "caller_name": CallLog.caller_name,
     "caller_company": CallLog.caller_company, "disposition": CallLog.disposition,
@@ -59,6 +63,8 @@ _COLUMNS = [
     ("needs_attention", "Needs attention", "bool"),
     ("spam", "Likely spam", "bool"),
 ]
+LIMITED_UNSORTABLE = frozenset({"put_through_to", "department"})  # a department-limited sort would order the hidden names and departments
+MASKED_UNSORTABLE = frozenset({"caller_id"})  # while numbers are masked, the order would give them away
 _SUMMARY_COLUMNS = [("ai_summary", "Summary", "text"), ("action_items", "Action items", "text")]
 COLUMNS = [Column(key=key, label=label, kind=kind, sortable=key in SORTABLE) for key, label, kind in _COLUMNS]
 SUMMARY_COLUMNS = [Column(key=key, label=label, kind=kind) for key, label, kind in _SUMMARY_COLUMNS]
@@ -95,11 +101,13 @@ def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[
 
 
 def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
-    f = scoped_filters(req.filters, scope)
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
     first, size = page_window(req, ctx)
-    by, desc = SORTABLE.get(req.sort or "started_at"), req.desc
+    unsortable = ((LIMITED_UNSORTABLE if scope.departments is not None else frozenset())
+                  | (MASKED_UNSORTABLE if f.mask_numbers else frozenset()))
+    by, desc = (None if req.sort in unsortable else SORTABLE.get(req.sort or "started_at")), req.desc
     if by is None:  # a column it can't sort by (a hand-edited link): the usual order, newest first
         by, desc = SORTABLE["started_at"], True
     page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN)
@@ -111,9 +119,13 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         "disposition": OUTCOME_LABELS[call["disposition"].value],
         "department": department_cell(call["department"], scope, ctx), "spam": call["spam_reason"] is not None,
     } for call in page]
-    columns = COLUMNS
+    for row, call in zip(rows, page, strict=True):
+        if not in_view(call["department"], scope):
+            row["put_through_to"] = OTHER_DEPARTMENTS_LABEL if call["put_through_to"] else call["put_through_to"]
+            row["transferred_to_extension"] = None
+    columns = [c.model_copy(update={"sortable": False}) if c.key in unsortable else c for c in COLUMNS]
     if scope.can(Cap.CALLS_VIEW):  # the call log's rule for summaries
-        columns = [*COLUMNS, *SUMMARY_COLUMNS]
+        columns = [*columns, *SUMMARY_COLUMNS]
         summaries = _summaries(db, scope, [call["id"] for call in page])
         for row, call in zip(rows, page, strict=True):
             row["ai_summary"], row["action_items"] = summaries.get(call["id"], (None, None))

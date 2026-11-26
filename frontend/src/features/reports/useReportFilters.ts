@@ -62,10 +62,13 @@ const MAX_PERSON = 120;
 const MAX_CALLER_NUMBER = 64;
 const MAX_SECONDS = 86_400;
 // Call detail's sortable columns (SORTABLE in backend/services/reports/call_detail.py); no other report sorts.
+// Every column here whose value is a caller number must also be in MASKED_UNSORTABLE below.
 const SORTABLE = new Set([
   "started_at", "caller_id", "caller_name", "caller_company", "disposition", "duration_seconds", "department",
   "put_through_to", "transfer_wait_seconds", "returned_at",
 ]);
+// Columns the server won't sort by while numbers are masked (MASKED_UNSORTABLE in call_detail.py): the order would give them away.
+const MASKED_UNSORTABLE = new Set(["caller_id"]);
 // Custom dates the server takes (FIRST_DAY and LAST_DAY in backend/schemas/reports.py).
 const FIRST_DAY = "2000-01-01";
 const LAST_DAY = "2099-12-31";
@@ -154,12 +157,12 @@ export function parseReportFilters(
   return filters;
 }
 
-/** URL params -> page (at most 999,999), sort (a column the server sorts by) and direction (descending unless desc=false). */
-export function parseReportView(params: URLSearchParams): ReportView {
+/** URL params -> page (at most 999,999), sort (a column the server sorts by, and not a number while masked) and direction (descending unless desc=false). */
+export function parseReportView(params: URLSearchParams, masked = false): ReportView {
   const sort = params.get("sort")?.trim() ?? "";
   return {
     page: parsePage(params.get("page")),
-    sort: SORTABLE.has(sort) ? sort : null,
+    sort: SORTABLE.has(sort) && !(masked && MASKED_UNSORTABLE.has(sort)) ? sort : null,
     desc: params.get("desc")?.trim() !== "false",
   };
 }
@@ -199,7 +202,7 @@ export function useReportFilters() {
     () => parseReportFilters(searchParams, { canFilterTenant, departments }),
     [searchParams, canFilterTenant, departments],
   );
-  const view = useMemo(() => parseReportView(searchParams), [searchParams]);
+  const view = useMemo(() => parseReportView(searchParams, filters.mask_numbers), [searchParams, filters.mask_numbers]);
   const request = useMemo<ReportRequest>(
     () => ({ filters, page: view.page, page_size: REPORT_PAGE_SIZE, sort: view.sort, desc: view.desc }),
     [filters, view],

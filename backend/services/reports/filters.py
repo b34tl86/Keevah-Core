@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, Select, or_, select
+from sqlalchemy import ColumnElement, Select, false, or_, select
 
 from backend.database import utcnow
 from backend.models import CallLog, Disposition
@@ -25,6 +25,8 @@ NO_DEPARTMENT = "none"
 OTHER_DEPARTMENTS = "other"
 OTHER_DEPARTMENTS_LABEL = "Other departments"
 NO_DEPARTMENT_LABEL = "No department"
+# The person filter of a limited viewer who asked for people and has none left. No stored name equals it.
+NOBODY = "\x00"
 
 OUTCOME_LABELS = {
     "completed": "Answered by Keeva", "transferred": "Put through", "voicemail": "Message taken",
@@ -70,12 +72,31 @@ def department_cell(key: str | None, scope: OrgScope, ctx: ReportContext) -> str
 
 
 # --- scope
-def scoped_filters(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
+def in_view(department: str | None, scope: OrgScope) -> bool:
+    """Whether a department is one the viewer may see named. A department-limited member sees only their own; a call
+    about none is out of view, as department_cell treats it."""
+    return scope.departments is None or department in scope.departments
+
+
+def _own_departments(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
     """A department-limited member's departments filter keeps only their own departments; none left means all of
     theirs."""
     if scope.departments is None:
         return filters
     return filters.model_copy(update={"departments": [d for d in filters.departments if d in scope.departments]})
+
+
+def scoped_filters(filters: ReportFilters, scope: OrgScope, people_departments: dict[str, str | None]) -> ReportFilters:
+    """What a department-limited member may ask for: their own departments, and only people in them (a name with no
+    known department is dropped). People asked for and none left gives [NOBODY], never [] (which means any person).
+    Full access: the filters as asked."""
+    if scope.departments is None:
+        return filters
+    narrowed = _own_departments(filters, scope)
+    people = [p for p in filters.people if people_departments.get(p) in scope.departments]
+    if filters.people and not people:
+        people = [NOBODY]
+    return narrowed.model_copy(update={"people": people})
 
 
 # --- the period
@@ -156,7 +177,9 @@ def _clauses(filters: ReportFilters) -> list[ColumnElement[bool]]:
         if NO_DEPARTMENT in filters.departments:
             either.append(CallLog.department.is_(None))
         where.append(or_(*either))
-    if filters.people:
+    if filters.people == [NOBODY]:
+        where.append(false())
+    elif filters.people:
         where.append(CallLog.put_through_to.in_(filters.people))
     if filters.outcomes:
         where.append(CallLog.disposition.in_(filters.outcomes))
@@ -194,7 +217,7 @@ def report_query(scope: OrgScope, filters: ReportFilters, start: datetime, end: 
     organisations: filters.tenant_id is how the request chose its scope, and never widens it."""
     return select(*columns).where(
         *in_scope(scope), CallLog.started_at >= start, CallLog.started_at < end,
-        *_clauses(scoped_filters(filters, scope)))
+        *_clauses(_own_departments(filters, scope)))
 
 
 # --- chips
@@ -214,7 +237,7 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
     show; the rest only when set. Lists keep the order they were asked in.
 
     Give it scoped_filters(...)'s output, never the raw request, so a department-limited viewer never sees another
-    department's key. A masked report masks the caller number here too: its chip must not undo the mask."""
+    department's key or person. A masked report masks the caller number here too: its chip must not undo the mask."""
     chips = [f"Date: {period.label if filters.range == 'custom' else _RANGE_WORDS[filters.range]}"]
     if filters.hours == "business":
         chips.append("Business hours only")
@@ -226,6 +249,8 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
         chips.append(f"Departments: all ({len(ctx.departments)})" if ctx.departments else "Departments: all")
     if not filters.people:
         chips.append("Person: any")
+    elif filters.people == [NOBODY]:
+        chips.append("Person: none in your departments")
     else:
         chips.append(f"{'Person' if len(filters.people) == 1 else 'People'}: {', '.join(filters.people)}")
     if filters.outcomes:
