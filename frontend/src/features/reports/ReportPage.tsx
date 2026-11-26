@@ -1,14 +1,13 @@
 // One report: its header, the filters as editable chips, then the cards, charts and tables the server sends. It prints
 // as the PDF reads: light, without the app's chrome or the controls, with the server's chips as one line.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { BookmarkPlusIcon, FileQuestionIcon, InfoIcon, PrinterIcon } from "lucide-react";
+import { BookmarkPlusIcon, FileQuestionIcon, PrinterIcon } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { getActiveOrgId } from "@/auth/active-org";
 import { useUser } from "@/auth/auth";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/states";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { can } from "@/lib/capabilities";
@@ -20,6 +19,7 @@ import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import { templatesQuery } from "./templates";
+import { TruncatedNotice } from "./TruncatedNotice";
 import { hasRows, isReportKey, REPORT_TITLES, type ReportKey } from "./types";
 import { useReportFilters } from "./useReportFilters";
 
@@ -115,12 +115,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
           )}
         </div>
       )}
-      {result?.truncated && (
-        <Alert>
-          <InfoIcon aria-hidden="true" />
-          <AlertDescription>Downloads stop at 50,000 rows. Narrow the dates or filters to get every row.</AlertDescription>
-        </Alert>
-      )}
+      {result?.truncated && <TruncatedNotice />}
       {saving && (
         <SaveTemplateDialog
           mode="save"

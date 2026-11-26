@@ -12,7 +12,7 @@ from backend.dependencies import get_db, org_scope
 from backend.models import ReportTemplate, Role
 from backend.permissions import Cap
 from backend.middleware.rate_limit import limit_per_user
-from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response, report_context
+from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response
 from backend.schemas.report_templates import (
     ShareOption,
     ShareOptions,
@@ -33,6 +33,7 @@ from backend.services.reports import templates
 from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_keys, department_label
 from backend.services.reports.registry import REPORTS, ReportContext
+from backend.services.reports.render import report_context
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/reports/templates", tags=["reports"])
