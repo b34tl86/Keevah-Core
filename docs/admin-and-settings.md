@@ -507,8 +507,8 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `calls.view`: call list, call detail, messages | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.transcripts`: transcripts in the call detail | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
 | `calls.export`: CSV export (follows the department limit) | ✓ | ✓ | switch (on) | | switch (off) |
-| `reports.view`: the Reports page and running a report (follows the department limit) | ✓ | ✓ | ✓ | | |
-| `reports.export`: report downloads | ✓ | ✓ | switch (on) | | |
+| `reports.view`: the Reports page and running a report (follows the department limit; 30 runs a minute per person) | ✓ | ✓ | ✓ | | |
+| `reports.export`: report downloads (10 a minute per person) | ✓ | ✓ | switch (on) | | |
 | `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
