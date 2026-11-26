@@ -280,3 +280,28 @@ def test_a_purge_spoils_only_running_builds_that_reach_past_the_cut_off(db, tena
     db.commit()
     db.expire_all()
     assert (reaching.epoch, kept.epoch) == (exports.SPOILED_EPOCH, 0)
+
+
+def test_a_build_finishing_inside_the_purge_is_never_left_ready(factory, db, tenant, owner, monkeypatch):
+    """The purge's two steps with a build finishing between them: whichever comes first, no ready file holds purged
+    calls (rebuild_reaching opens the write transaction before expire_ready reads)."""
+    from backend.services.reports.render import RenderOutcome
+
+    tenant.retention_days = 30
+    db.commit()
+    make_call_log(db, tenant, started_at=utcnow() - timedelta(days=40))
+    job = make_export(db, owner, tenant, period_start=utcnow() - timedelta(days=40))
+    with factory() as worker:
+        claimed = export_jobs.claim_next(worker)
+    claimed.out_path.write_bytes(b"file")
+    real = exports.expire_ready
+
+    def expire_then_finish(*args, **kwargs):
+        paths = real(*args, **kwargs)
+        with factory() as worker:  # the build finishes right after the purge looked for ready files
+            export_jobs.finish(worker, claimed, RenderOutcome(rows=3, truncated=False))
+        return paths
+    monkeypatch.setattr(exports, "expire_ready", expire_then_finish)
+    retention.purge_expired(db)
+    db.expire_all()
+    assert job.status != "ready" and not claimed.out_path.exists()

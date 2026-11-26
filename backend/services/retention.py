@@ -43,12 +43,14 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
         if count:
             audit_service.record(db, "call_logs.purged", tenant_id=tenant.id,
                                  details={"deleted": count, "retention_days": tenant.retention_days})
-            # A download covering the deleted days may hold them, in this same transaction: a ready one expires, a
-            # build running now is refused and built again. The organisation's epoch stays (bumping it would end
-            # every ready download each hour)
+            # A download covering the deleted days may hold them, in this same transaction: a build running now is
+            # refused and built again, a ready one expires. The organisation's epoch stays (bumping it would end every
+            # ready download each hour). The order matters: rebuild_reaching's UPDATE takes the write lock first, so a
+            # build finishing now either committed before it (and is READY for expire_ready's read below) or waits
+            # for this commit and fails its compare and set. Read first, and a build could be marked ready in between.
             cutoff = now - timedelta(days=tenant.retention_days)
-            paths = exports.expire_ready(db, tenant.id, reason="retention", started_before=cutoff)
             exports.rebuild_reaching(db, tenant.id, started_before=cutoff)
+            paths = exports.expire_ready(db, tenant.id, reason="retention", started_before=cutoff)
             db.commit()
             exports.unlink_files(paths)
             deleted[tenant.id] = count
