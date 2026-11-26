@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from backend.services.reports.registry import ReportContext
     from backend.services.scope import OrgScope
 
-SUMMARY_CHUNK = 500  # page ids per summaries query, so a 50,000-row download never sends one huge IN
+SUMMARY_CHUNK = 500  # page ids per summaries query, so a download of any size never sends one huge IN
 CHUNK = 1_000  # rows of the long table read per query when a download is streamed; always read as call_detail.CHUNK
 
 # Every column here whose value goes through shown_number must also be in MASKED_UNSORTABLE below (callback_number is

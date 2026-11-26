@@ -113,7 +113,8 @@ def export_response(db: Session, scope: OrgScope, request: Request, key: str, re
     count = render.count_rows(db, scope, REPORTS[key], report_request, ctx)
     if scope.tenant is None:  # the all-organisations view never creates a job (S4)
         if count > exports.ALL_ORGANISATIONS_MAX:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exports.CHOOSE_ONE_ORGANISATION)
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exports.CHOOSE_ONE_ORGANISATION
+                                if REPORTS[key].stream is not None else exports.CHOOSE_ONE_ORGANISATION_CALLS)
     elif count >= exports.BACKGROUND_FROM:
         job = exports.request_export(db, scope, key, report_request, ctx, fmt, count, request=request,
                                      template_id=template_id)

@@ -41,6 +41,8 @@ MAX_ON_SERVER = 20
 KEEP_FOR = timedelta(hours=24)
 
 CHOOSE_ONE_ORGANISATION = "Choose one organisation for downloads over 5,000 rows"
+# A report with no long table (a summary) is capped by the calls it reads, so it says so
+CHOOSE_ONE_ORGANISATION_CALLS = "Choose one organisation for downloads over 5,000 calls"
 TOO_MANY_YOURS = f"You already have {MAX_PER_PERSON} downloads being prepared. Wait for one to finish."
 TOO_MANY_HERE = (f"This organisation already has {MAX_PER_ORGANISATION} downloads being prepared. "
                  "Try again in a few minutes.")
@@ -167,6 +169,8 @@ def expire_ready(db: Session, tenant_id: int, *, reason: Literal["time", "erased
         query = query.where(ReportExport.period_start < started_before)
     paths: list[Path] = []
     for row in db.scalars(query):
+        if row in db.deleted:  # a caller erase deletes it in this transaction: no line for a row that goes
+            continue
         row.status = EXPIRED
         audit_job(db, row, "reports.export_expired", rows=row.rows, reason=reason)
         paths += files_of(row)
@@ -238,8 +242,9 @@ def fail_template_jobs(db: Session, template_ids: Collection[int]) -> int:
     set, so a job failed here while waiting stays failed; one being built is never marked ready. Returns the count."""
     if not template_ids:
         return 0
-    rows = list(db.scalars(select(ReportExport).where(ReportExport.template_id.in_(list(template_ids)),
-                                                      ReportExport.status.in_(ACTIVE))))
+    rows = [row for row in db.scalars(select(ReportExport).where(ReportExport.template_id.in_(list(template_ids)),
+                                                                 ReportExport.status.in_(ACTIVE)))
+            if row not in db.deleted]  # a caller erase deletes it in this transaction: no line for a row that goes
     for row in rows:
         row.status, row.error, row.finished_at, row.file_name = FAILED, TEMPLATE_DELETED, utcnow(), None
         audit_job(db, row, "reports.export_failed", rows=row.counted_rows, reason="template_deleted")

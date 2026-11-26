@@ -85,8 +85,16 @@ class RenderPool:
         executor = self._executor
         if executor is None:
             raise PoolStopped("the render pool is not running")
-        future = asyncio.wrap_future(executor.submit(self._target, spec, out_path))
         try:
+            try:
+                submitted = executor.submit(self._target, spec, out_path)
+            except BrokenProcessPool:  # the child died while idle: none of this build ran, so start afresh, once
+                self._restart_if_current(executor)
+                if self._executor is None:
+                    raise PoolStopped("the render pool is not running") from None
+                executor = self._executor
+                submitted = executor.submit(self._target, spec, out_path)
+            future = asyncio.wrap_future(submitted)
             # asyncio.wait, not wait_for: a TimeoutError raised by the build itself must reach the caller as is.
             try:
                 done, _ = await asyncio.wait({future}, timeout=self._timeout)

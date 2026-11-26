@@ -55,6 +55,23 @@ def test_the_hourly_sweep_expires_old_files_and_forgets_old_rows(factory, db, te
         (lapsed.public_id, "time")]
 
 
+def test_the_sweep_ends_jobs_left_waiting_or_running_past_the_keep_time(factory, db, tenant, owner):
+    """After a backup restore, old jobs must not build and email people: past KEEP_ROWS they fail and go (M7)."""
+    old = utcnow() - export_jobs.KEEP_ROWS - timedelta(minutes=1)
+    waiting = make_export(db, owner, tenant, request_hash="w", created_at=old)
+    running = make_export(db, owner, tenant, status="running", request_hash="r", created_at=old,
+                          file_name="c" * 32 + ".xlsx")
+    exports.file_path(running).with_name(running.file_name + ".part").write_bytes(b"x")
+    recent = make_export(db, owner, tenant, request_hash="n")
+    ids, public_ids = (waiting.id, running.id), (waiting.public_id, running.public_id)
+    export_jobs.sweep(factory)
+    db.expire_all()
+    assert all(db.get(ReportExport, i) is None for i in ids) and recent.status == "pending"
+    assert sorted((line.target_id, line.details["reason"]) for line in audit_lines(db, "reports.export_failed")) == \
+        sorted((p, "interrupted") for p in public_ids)
+    assert not (exports.exports_dir(tenant.id) / ("c" * 32 + ".xlsx.part")).exists()
+
+
 def test_the_sweep_keeps_a_running_jobs_part_file(factory, db, tenant, owner):
     running = make_export(db, owner, tenant, status="running", file_name="b" * 32 + ".xlsx")
     part = exports.exports_dir(tenant.id) / (running.file_name + ".part")
@@ -154,6 +171,20 @@ def test_a_caller_erase_counts_and_deletes_every_download_naming_the_caller(db, 
         assert db.get(ReportExport, gone.id) is None
     assert not exports.file_path(ready).exists()
     assert db.get(ReportExport, broad.id) is not None and db.get(ReportExport, someone_else.id) is not None
+
+
+def test_a_caller_erase_writes_no_ended_lines_for_the_downloads_it_deletes(db, tenant, owner):
+    """A download naming the caller is deleted: it is not also expired, or failed with its template (M3)."""
+    ready = make_ready_export(db, owner, tenant, request_hash="r", request_json=ReportRequest(
+        filters=ReportFilters(caller_number="+15550001111")).model_dump_json())
+    template = make_template(db, owner, tenant, filters={"caller_number": "+15550001111"})
+    waiting = make_export(db, owner, tenant, request_hash="w", template_id=template.id)
+    kept = make_ready_export(db, owner, tenant, request_hash="k")
+    db.autoflush = False  # as the app's SessionLocal: the erase's deletes are still pending when expire_ready reads
+    _erase(db, tenant)
+    assert db.get(ReportExport, ready.id) is None and db.get(ReportExport, waiting.id) is None
+    assert [line.target_id for line in audit_lines(db, "reports.export_expired")] == [kept.public_id]
+    assert audit_lines(db, "reports.export_failed") == []
 
 
 def test_retention_ends_downloads_that_reach_past_the_cut_off(app, db, tenant, owner):

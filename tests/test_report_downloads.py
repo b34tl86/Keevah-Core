@@ -161,6 +161,16 @@ def test_all_organisations_view_downloads_up_to_5000_rows_only(super_admin_clien
     assert db.scalar(select(func.count()).select_from(ReportExport)) == 0
 
 
+@pytest.mark.parametrize("key", ["department_summary", "put_through"])
+def test_the_all_organisations_cap_on_a_summary_report_counts_calls(super_admin_client, db, tenant, calls,
+                                                                    monkeypatch, key):
+    """A report with no long table is capped by the calls it reads (M5), so the message says calls, not rows."""
+    monkeypatch.setattr(exports, "ALL_ORGANISATIONS_MAX", 3)
+    make_call_log(db, tenant)
+    r = ask(super_admin_client, key=key, fmt="csv")
+    assert (r.status_code, r.json()["detail"]) == (422, "Choose one organisation for downloads over 5,000 calls")
+
+
 def test_an_operator_on_one_organisation_gets_a_job_of_their_own(super_admin_client, db, tenant, super_admin, calls,
                                                                  small):
     assert ask(super_admin_client, query=f"?tenant_id={tenant.id}").status_code == 202
