@@ -170,13 +170,15 @@ const FORMAT_NAMES: Record<string, string> = { pdf: "PDF", xlsx: "Excel", csv: "
 const EXPORT_REASONS: Record<string, string> = {
   error: "Something went wrong while building it.",
   storage: "The file could not be stored.",
-  access: "Your access changed before it was built.",
   access_changed: "Your access changed before it was built.",
   interrupted: "It was interrupted by a restart.",
   template_deleted: "The template was deleted.",
+  template_refused: "The template no longer allowed it.",
+  timeout: "It took too long to build.",
+  crashed: "The build stopped unexpectedly.",
   retention: "The calls it covered passed the retention period.",
   time: "Kept for a day.",
-  erased: "The history was cleared.",
+  erased: "A caller's data was erased.", // only a caller erase expires with this reason; Clear history deletes them
   missing: "The file was gone.",
 };
 const BACKGROUND_EXPORTS = new Set(["requested", "ready", "downloaded", "failed", "expired"].map((s) => `reports.export_${s}`));

@@ -43,7 +43,7 @@ function DownloadRow({ job }: { job: ExportJob }) {
           <StateWord tone={state.tone} className="text-sm">
             {state.word}
           </StateWord>
-          {job.status === "failed" && job.error && <p className="text-sm text-muted-foreground wrap-anywhere">{job.error}</p>}
+          {job.status === "failed" && job.error && <p role="status" className="text-sm text-muted-foreground wrap-anywhere">{job.error}</p>}
         </div>
         {job.status === "ready" && (
           <Button variant="outline" size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
