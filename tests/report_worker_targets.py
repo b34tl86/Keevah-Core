@@ -13,6 +13,8 @@ def dispatch(spec, out_path):
     if spec.report_key == "slow":
         out_path.write_text("started")
         time.sleep(60)
+    if spec.report_key == "timeout":
+        raise TimeoutError("the database timed out")
     if spec.report_key == "crash":
         os._exit(1)
     raise ValueError(spec.report_key)
