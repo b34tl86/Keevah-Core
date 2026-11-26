@@ -110,12 +110,15 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         alert_service.install(None)
+        # The downloads end before the lock is let go: another process may take it, and start its own worker, at once
+        try:
+            if exports_task is not None:
+                exports_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await exports_task
+        finally:
+            render_pool.stop()
         await scheduler.stop()
-        if exports_task is not None:
-            exports_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await exports_task
-        render_pool.stop()
 
 
 def create_app() -> FastAPI:

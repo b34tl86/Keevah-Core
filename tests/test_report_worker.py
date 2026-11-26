@@ -89,6 +89,25 @@ async def test_a_crashed_child_gives_a_fresh_pool(tmp_path):
         pool.stop()
 
 
+async def test_a_child_that_dies_while_idle_does_not_break_later_builds(tmp_path):
+    pool = RenderPool(target=targets.dispatch)
+    pool.start()
+    try:
+        assert (await asyncio.wait_for(pool.run(SPEC, tmp_path / "a"), 60)).rows == 1
+        executor = pool._executor
+        for child in pool.processes():
+            child.kill()
+            child.join(5)
+        await until(lambda: executor._broken)  # the executor has seen its child die
+        try:
+            outcome = await asyncio.wait_for(pool.run(SPEC, tmp_path / "b"), 90)
+        except RenderCrashed:  # at worst the first build fails cleanly; the next one must work
+            outcome = await asyncio.wait_for(pool.run(SPEC, tmp_path / "c"), 90)
+        assert outcome.rows == 1
+    finally:
+        pool.stop()
+
+
 async def test_a_pool_that_is_not_started_builds_nothing(tmp_path):
     with pytest.raises(PoolStopped):
         await RenderPool(target=targets.dispatch).run(SPEC, tmp_path / "f")

@@ -391,3 +391,33 @@ def test_the_app_starts_and_stops_the_pool_when_recovery_fails(engine, tmp_path,
     with TestClient(main.create_app()):
         pass
     assert (pool.started, pool.stopped) == (True, True)
+
+
+def test_shutdown_ends_the_downloads_before_the_scheduler_lets_go_of_its_lock(engine, tmp_path, monkeypatch):
+    """M4: another process may take the lock the moment it is released, so the worker and the pool end first; and a
+    scheduler that fails to stop never leaves the pool running."""
+    from backend import main
+
+    sched = Scheduler(sessionmaker(bind=engine), lock_path=tmp_path / "s.lock")
+    pool, began, seen = LifecyclePool(), threading.Event(), {}
+
+    async def start() -> bool:
+        return True
+
+    async def work(session_factory, p):
+        began.set()
+        await asyncio.Event().wait()  # a worker waiting for its next job: only a cancel ends it
+
+    async def stop():
+        seen["pool_stopped"] = pool.stopped
+        raise RuntimeError("couldn't release the lock")
+    monkeypatch.setattr(sched, "start", start)
+    monkeypatch.setattr(sched, "stop", stop)
+    monkeypatch.setattr(main, "scheduler", sched)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(main, "render_pool", pool)
+    monkeypatch.setattr(main.export_jobs, "work", work)
+    with pytest.raises(RuntimeError, match="release the lock"):
+        with TestClient(main.create_app()):
+            assert began.wait(10)
+    assert seen == {"pool_stopped": True} and pool.stopped

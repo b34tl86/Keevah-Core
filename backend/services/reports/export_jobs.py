@@ -290,7 +290,8 @@ ORPHAN_AGE = timedelta(hours=1)  # a file no row names is deleted once it is thi
 
 
 def _expire_lapsed(session_factory: sessionmaker, now: datetime) -> None:
-    """Ready files past their 24 hours, one organisation at a time: marked expired and committed, then deleted."""
+    """Ready files past their 24 hours, one organisation at a time: marked expired and committed, then deleted. Jobs
+    still waiting or running past KEEP_ROWS fail; then rows past KEEP_ROWS are forgotten."""
     with session_factory() as db:
         tenant_ids = list(db.scalars(select(ReportExport.tenant_id).where(ReportExport.status == exports.READY)
                                      .distinct()))
@@ -298,6 +299,11 @@ def _expire_lapsed(session_factory: sessionmaker, now: datetime) -> None:
             paths = exports.expire_ready(db, tenant_id, reason="time", now=now)
             db.commit()
             exports.unlink_files(paths)
+        # A job still waiting or running this long after it was asked for came back with a restored backup: it
+        # fails (and is forgotten just below), so it never builds or emails anyone
+        for row in list(db.scalars(select(ReportExport).where(ReportExport.status.in_(exports.ACTIVE),
+                                                              ReportExport.created_at < now - KEEP_ROWS))):
+            _fail_row(db, row, FAILED_RESTART, "interrupted")
         db.execute(delete(ReportExport).where(ReportExport.status.not_in(exports.ACTIVE),
                                               ReportExport.created_at < now - KEEP_ROWS))
         db.commit()
