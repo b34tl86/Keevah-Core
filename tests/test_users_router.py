@@ -108,3 +108,20 @@ def test_switching_an_account_off_withdraws_its_invites(super_admin_client, db, 
 
 def test_the_user_role_keeps_its_values_until_the_clean_up():
     assert {r.value for r in UserRole} == {"super_admin", "admin", "viewer", "member"}
+
+
+def test_an_operator_can_permanently_delete_another_operator(super_admin_client, db):
+    created = super_admin_client.post("/api/users", json=OPERATOR, headers=H).json()
+    resp = super_admin_client.delete(f"/api/users/{created['id']}/permanent", headers=H)
+    assert resp.status_code == 204
+    db.expire_all()
+    assert db.get(User, created["id"]) is None
+    audit = last_audit(db, "user.deleted")
+    assert audit.tenant_id is None and audit.target_id == str(created["id"])
+
+
+def test_permanent_delete_refuses_self_and_last_owner(super_admin_client, super_admin, owner):
+    assert super_admin_client.delete(f"/api/users/{super_admin.id}/permanent", headers=H).status_code == 400
+    resp = super_admin_client.delete(f"/api/users/{owner.id}/permanent", headers=H)
+    assert (resp.status_code, resp.json()["detail"]) == (409, LAST_OWNER)
+    assert super_admin_client.delete("/api/users/99999/permanent", headers=H).status_code == 404
