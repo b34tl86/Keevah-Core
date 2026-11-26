@@ -1,12 +1,10 @@
 // A saved template, opened at /reports/t/:id. It runs in the viewer's own access, in the template's saved order until
 // the viewer sorts. Those who may change it edit its filters as chips and save; everyone else reads them as pills.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CopyIcon, FileQuestionIcon, InfoIcon, PrinterIcon, Share2Icon, Trash2Icon } from "lucide-react";
+import { CopyIcon, FileQuestionIcon, InfoIcon, PrinterIcon, Share2Icon } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { toast } from "sonner";
+import { Link, useParams, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
-import { useConfirm } from "@/components/common/confirm";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -15,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { can } from "@/lib/capabilities";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { catalogQuery } from "./api";
+import { DeleteTemplate } from "./DeleteTemplate";
 import { DownloadMenu } from "./DownloadMenu";
 import { FilterChips } from "./FilterChips";
 import { PRINT_PAGE, usePrintLightTheme } from "./print";
@@ -22,7 +21,7 @@ import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import {
-  changeTemplate, deleteTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
+  changeTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
 } from "./templates";
 import { hasRows, type ReportFilters } from "./types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, type ReportView } from "./useReportFilters";
@@ -50,8 +49,6 @@ export function TemplatePage() {
 
 function Template({ id }: { id: number }) {
   const user = useUser();
-  const navigate = useNavigate();
-  const confirm = useConfirm();
   const queryClient = useQueryClient();
   const [params] = useSearchParams();
   // Only an operator names the organisation; everyone else's requests go to their own.
@@ -100,14 +97,6 @@ function Template({ id }: { id: number }) {
       setNotice("Saved");
     },
   });
-  const remove = useMutation({
-    mutationFn: () => deleteTemplate(id, tenantId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: templateKeys.all });
-      toast.success("Template deleted");
-      void navigate("/reports");
-    },
-  });
 
   // Gone for good: deleted, or no longer shared (the template's own 404, or a run's when it went mid-session).
   if (isStatus(found.error, 404) || isStatus(run.error, 404)) return <Gone />;
@@ -129,16 +118,6 @@ function Template({ id }: { id: number }) {
     setNotice("");
     save.reset();
     setChosen((now) => (now ? { ...now, page: 1 } : now));
-  };
-  const onDelete = async () => {
-    const shared = template.shares !== null && (template.shares.roles.length > 0 || template.shares.departments.length > 0);
-    const ok = await confirm({
-      title: `Delete "${template.name}"?`,
-      description: shared ? "People it is shared with will lose it too. This can't be undone." : "This can't be undone.",
-      confirmLabel: "Delete template",
-      destructive: true,
-    });
-    if (ok) remove.mutate();
   };
   const editable = canManage && template.filters !== null;
   const rows = hasRows(result);
@@ -174,12 +153,6 @@ function Template({ id }: { id: number }) {
                 <Button variant="outline" onClick={() => setDialog("clone")}>
                   <CopyIcon data-icon="inline-start" aria-hidden="true" />
                   Clone…
-                </Button>
-              )}
-              {canManage && (
-                <Button variant="outline" disabled={remove.isPending} onClick={() => void onDelete()}>
-                  <Trash2Icon data-icon="inline-start" aria-hidden="true" />
-                  Delete
                 </Button>
               )}
             </div>
@@ -277,6 +250,7 @@ function Template({ id }: { id: number }) {
           canDownload={canDownload && edited === null}
         />
       )}
+      {canManage && <DeleteTemplate template={template} tenantId={tenantId} />}
     </div>
   );
 }

@@ -170,8 +170,8 @@ it("has no Share in the all-organisations view, where there is nothing to share 
   const asked = mockTemplateList({ mine: [], shared: [], can_build: true, share_options: null });
   mockTemplateRun(makeReportResult());
   renderRoutes(templateRoutes, { path: "/reports/t/12", me: operator() });
-  await screen.findByRole("button", { name: "Delete" });
+  await screen.findByRole("button", { name: "Delete template…" });
   await waitFor(() => expect(asked).toHaveLength(1)); // the options have been asked for and came back empty
-  await waitFor(() => expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete template…" })).toBeEnabled());
   expect(screen.queryByRole("button", { name: "Share…" })).not.toBeInTheDocument();
 });
