@@ -68,7 +68,7 @@ export function makeReportResult(overrides: Partial<ReportResult> = {}): ReportR
   };
 }
 
-type Failure = { status: number; detail?: string };
+type Failure = { status: number; detail?: unknown };
 const fail = (f: Failure) => HttpResponse.json({ detail: f.detail ?? "Something went wrong." }, { status: f.status });
 
 /** GET /api/reports. Returns each request's query. */
@@ -186,4 +186,35 @@ export function mockTemplateDelete() {
     return new HttpResponse(null, { status: 204 });
   }));
   return deleted;
+}
+
+/** POST /api/reports/templates. Returns the parsed bodies; delayMs holds the answer back. */
+export function mockTemplateSave(result: ReportTemplate | Failure = makeTemplate(), { delayMs = 0 }: { delayMs?: number } = {}) {
+  const saved: unknown[] = [];
+  server.use(http.post("/api/reports/templates", async ({ request }) => {
+    saved.push(await request.json());
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return "status" in result ? fail(result) : HttpResponse.json(result, { status: 201 });
+  }));
+  return saved;
+}
+
+/** POST /api/reports/templates/:id/clone. Returns the parsed bodies. */
+export function mockTemplateClone(result: ReportTemplate | Failure = makeTemplate()) {
+  const cloned: unknown[] = [];
+  server.use(http.post("/api/reports/templates/:id/clone", async ({ request }) => {
+    cloned.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result, { status: 201 });
+  }));
+  return cloned;
+}
+
+/** PUT /api/reports/templates/:id/shares. Returns the parsed bodies. */
+export function mockTemplateShare(result: ReportTemplate | Failure = makeTemplate()) {
+  const shared: unknown[] = [];
+  server.use(http.put("/api/reports/templates/:id/shares", async ({ request }) => {
+    shared.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result);
+  }));
+  return shared;
 }
