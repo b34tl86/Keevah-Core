@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- **Reports keep to each person's departments.** A department-limited member's person filter keeps only people in their departments; asking only for someone else's shows no calls.
+
 ## [1.17.0] - 2026-11-25
 
 A new Reports page with four ready-made reports you can print or download, and every call now records the department it was about.

@@ -95,7 +95,7 @@ def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[
 
 
 def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
-    f = scoped_filters(req.filters, scope)
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
     first, size = page_window(req, ctx)

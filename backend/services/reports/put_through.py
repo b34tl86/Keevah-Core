@@ -69,7 +69,7 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     """The people and departments filters pick what counts, not which calls are read: a call put through counts
     under its person and department, and a try under its own, so a try that went to Ana on a call put through to Sam
     counts when the filter is Ana and not when it is Sam. Every other filter, and the scope, picks the calls."""
-    f = scoped_filters(req.filters, scope)
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     every = f.model_copy(update={"people": [], "departments": []})
     calls = db.execute(report_query(scope, every, period.start, period.end, [
