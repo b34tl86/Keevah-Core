@@ -251,6 +251,29 @@ def test_call_detail_limited_hides_other_department_put_through_to(app, db, tena
     assert run(owner_client).json()["tables"][0]["rows"][0]["put_through_to"] == "Sam Lee"
 
 
+def test_call_detail_limited_cannot_sort_by_department_or_put_through_to(app, db, tenant, owner_client, lead, directory):
+    declined = {"department": "support", "style": "warm", "outcome": "declined", "notes_due": False}
+    for hour, department in ((8, "billing"), (9, "support"), (10, "front_desk")):  # department order is opposite to time
+        make_call_log(db, tenant, disposition=Disposition.transferred, department=department, put_through_to="Sam Lee",
+                      started_at=datetime(2026, 10, 20, hour), transfer_attempts=[declined, *put_through(department)])
+    lead_client = authenticate(TestClient(app), lead)
+
+    def sorted_by(client, key):
+        return client.post("/api/reports/call_detail", headers=CSRF,
+                           json={"filters": DAY, "sort": key, "desc": False}).json()["tables"][0]
+
+    def hours(table):
+        return [row["started_at"] for row in table["rows"]]
+
+    for key in ("department", "put_through_to"):  # a hand-edited link: newest first, and the column says so
+        table = sorted_by(lead_client, key)
+        assert hours(table) == sorted(hours(table), reverse=True) and len(table["rows"]) == 3
+        assert key not in [c["key"] for c in table["columns"] if c["sortable"]]
+    owner_table = sorted_by(owner_client, "department")
+    assert [row["department"] for row in owner_table["rows"]] == ["Billing", "Front desk", "Support"]
+    assert "department" in [c["key"] for c in owner_table["columns"] if c["sortable"]]
+
+
 def test_no_reports_audit_line_contains_number_or_name_filter(app, owner_client, lead, db, directory, calls):
     export(owner_client, "csv", caller_number="+15550001111")
     export(owner_client, "xlsx", caller_number="+1555000", caller_match="starts_with")
