@@ -249,7 +249,7 @@ def test_clear_history_erases_calls_questions_usage_tests_and_dead_letters_only(
 
     assert resp.status_code == 200
     assert resp.json() == {"erased": {"calls": 3, "questions": 2, "usage_hours": 2, "test_calls": 1,
-                                      "dead_letters": 1}}
+                                      "dead_letters": 1, "report_templates": 1}}
     db.expire_all()
     counts = _counts(db, org.id)
     for table in ("call_logs", "knowledge_questions", "call_tallies", "call_tally_breakdowns", "test_calls",
@@ -696,3 +696,17 @@ def test_a_new_user_given_a_removed_users_id_sees_none_of_their_activity(super_a
 
     assert newcomer.id == old_id  # SQLite hands out the highest id again once its row is gone
     assert activity.feed(db, newcomer) == []
+
+
+def test_clear_history_removes_a_starts_with_caller_template_and_audits_the_count(super_admin_client, db, tenant, owner):
+    from tests.report_helpers import make_template
+    prefix = make_template(db, owner, tenant, filters={"caller_number": "+971501", "caller_match": "starts_with"})
+    prefix_id = prefix.id
+    private = make_template(db, owner, tenant, name="No caller", filters={})
+    private_id = private.id
+    resp = _clear(super_admin_client, tenant.id)
+    assert resp.status_code == 200 and resp.json()["erased"]["report_templates"] == 1
+    db.expire_all()
+    assert db.get(ReportTemplate, prefix_id) is None and db.get(ReportTemplate, private_id) is not None
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.history_cleared")).one()
+    assert line.details["erased"]["report_templates"] == 1

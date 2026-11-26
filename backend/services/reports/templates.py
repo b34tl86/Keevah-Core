@@ -97,8 +97,10 @@ def load_filters(template: ReportTemplate) -> ReportFilters:
     """The saved filters, or Unreadable when they no longer validate or the report is gone (R9)."""
     if template.report_key not in REPORTS:
         raise Unreadable
+    if not isinstance(template.filters, dict):
+        raise Unreadable
     try:
-        return ReportFilters.model_validate({k: v for k, v in (template.filters or {}).items() if k != "tenant_id"})
+        return ReportFilters.model_validate({k: v for k, v in template.filters.items() if k != "tenant_id"})
     except ValidationError:
         raise Unreadable from None
 
@@ -253,13 +255,28 @@ def _digits(text: str) -> str:
     return "".join(c for c in text if c.isdigit())
 
 
+def _written_as(numbers: tuple[str, ...], country_code: str) -> list[str]:
+    """The digits a person could start typing one of these numbers with: with its country code, without it (the
+    national number), with a trunk 0, and with the 00 international prefix. The national forms need the
+    organisation's country code, so they apply to its own country's numbers only."""
+    forms = []
+    for number in numbers:
+        digits = _digits(number)
+        forms += [digits, "00" + digits]
+        if country_code and digits.startswith(country_code):
+            national = digits[len(country_code):]
+            forms += [national, "0" + national]
+    return forms
+
+
 def name_caller(db: Session, tenant_id: int, numbers: tuple[str, ...],
-                is_theirs: Callable[[str | None], bool]) -> list[ReportTemplate]:
+                is_theirs: Callable[[str | None], bool], country_code: str = "") -> list[ReportTemplate]:
     """The organisation's templates whose saved caller number is one of `numbers`. An exact match is theirs when
     `is_theirs` says so; a starts-with prefix of at least PREFIX_DIGITS digits is theirs when one of their numbers
-    starts with it. A shorter prefix stays. Unreadable templates count too: the stored dict is read as it is."""
-    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id).limit(MAX_TEMPLATES))
-    theirs_digits = [_digits(n) for n in numbers]
+    starts with it, however it is written (see _written_as). A shorter prefix stays. Unreadable templates count
+    too: the stored dict is read as it is. Every template of the organisation is looked at, whatever the order."""
+    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
+    theirs_digits = _written_as(numbers, country_code)
     found = []
     for template in mine:
         saved = template.filters if isinstance(template.filters, dict) else {}

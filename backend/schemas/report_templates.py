@@ -14,7 +14,7 @@ def _clean_name(value: str) -> str:
         raise ValueError("Give the template a name.")
     if len(value) > 80:
         raise ValueError("Use 80 characters or fewer.")
-    if any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value):
         raise ValueError("Take the control characters out of the name.")
     return value
 

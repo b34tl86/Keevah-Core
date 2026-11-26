@@ -71,7 +71,7 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
         }
         _delete(db, CallTallyBreakdown, tenant_id)  # usage too: the counts by intent and department
         _delete(db, WebhookDelivery, tenant_id)  # webhook deliveries carry the calls' details (#40)
-        remove_with_caller_numbers(db, tenant_id)  # saved report templates that name a caller
+        erased["report_templates"] = remove_with_caller_numbers(db, tenant_id)  # templates that save a caller number
         audit_service.record(db, "tenant.history_cleared", actor=actor, actor_role="super_admin", request=request,
                              tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id, details={"erased": erased})

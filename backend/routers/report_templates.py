@@ -81,7 +81,9 @@ def _summary(db: Session, scope: OrgScope, template: ReportTemplate) -> Template
         id=template.id, name=template.name, report_key=template.report_key,
         report_title=report.title if report else template.report_key,
         owner_name=template.owner.full_name or NO_NAME, is_owner=templates.is_owner(scope, template),
-        can_manage=templates.can_manage(scope, template), shared_with=_shared_with(db, template),
+        can_manage=templates.can_manage(scope, template),
+        # Other departments' and roles' names are for the people who manage the template, not its recipients
+        shared_with=_shared_with(db, template) if templates.can_manage(scope, template) else [],
         tenant_id=template.tenant_id, updated_at=template.updated_at)
 
 
@@ -209,8 +211,8 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
     audit_service.record_in(db, scope, "reports.template_saved", request=request, target_type="report_template",
                             target_id=template.id, details={
                                 "report": body.report_key, "filters": _audit_filters(body.filters, scope, ctx),
-                                "shares": {"roles": len(body.shares.roles),
-                                           "departments": len(body.shares.departments)}})
+                                "shares": {"roles": len(set(body.shares.roles)),
+                                           "departments": len(set(body.shares.departments))}})
     db.commit()
     db.refresh(template)
     return _out(db, scope, template, ctx)
@@ -232,7 +234,7 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
         _no_caller_number_in_all(scope, body.filters)
         # Anyone but the owner keeps the saved number and match, read from the stored dict so it works even when the
         # rest no longer validates.
-        stored = template.filters or {}
+        stored = template.filters if isinstance(template.filters, dict) else {}
         saved = ReportFilters.model_construct(caller_number=stored.get("caller_number"),
                                               caller_match=stored.get("caller_match") or "exact")
         shown = templates.apply_edit(scope, template, saved, body.filters)
@@ -286,9 +288,10 @@ def clone_template(template_id: int, body: TemplateClone, request: Request, db: 
     templates.check_room(db, scope)
     ctx = report_context(db, scope, for_export=False)
     try:
+        templates.template_request(db, scope, source, 1, None, True)  # one that refuses to run isn't copied wider
         filters = templates.filters_for(scope, source, ctx.people_departments)
-    except templates.Unreadable:
-        raise HTTPException(status.HTTP_409_CONFLICT, templates.UNREADABLE) from None
+    except templates.TemplateRefused as refusal:
+        raise _refused(refusal) from None
     if filters.people == [NOBODY]:
         raise HTTPException(status.HTTP_409_CONFLICT, templates.NO_PEOPLE_LEFT)
     filters = filters.model_copy(update={"caller_number": None, "caller_match": "exact"})
