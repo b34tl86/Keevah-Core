@@ -22,12 +22,15 @@ it("polls only while something is preparing, never in a hidden tab", () => {
   const options = downloadsQuery(7);
   expect(options.refetchIntervalInBackground).toBe(false);
   expect(options.refetchOnWindowFocus).toBe(true);
-  const asQuery = (data: ExportJob[], count = 1) => ({ state: { data, dataUpdateCount: count } }) as never;
+  const asQuery = (data: ExportJob[], count = 1, errors = 0) => ({ state: { data, dataUpdateCount: count, errorUpdateCount: errors } }) as never;
   const interval = options.refetchInterval as (q: never) => number | false;
   expect(interval(asQuery([makeExportJob({ status: "ready" })]))).toBe(false);
   expect(interval(asQuery([makeExportJob({ status: "preparing" })]))).toBe(2000);
   expect(interval(asQuery([makeExportJob({ status: "preparing" })], 2))).toBe(4000);
   expect(interval(asQuery([makeExportJob({ status: "preparing" })], 3))).toBe(8000);
+  // A failed ask counts as one, so an outage keeps backing off.
+  expect(interval(asQuery([makeExportJob({ status: "preparing" })], 3, 1))).toBe(16000);
+  expect(interval(asQuery([makeExportJob({ status: "preparing" })], 3, 3))).toBe(30000);
   // Nothing is preparing any more: the count starts over for the next download.
   expect(interval(asQuery([makeExportJob({ status: "ready" })], 4))).toBe(false);
   expect(interval(asQuery([makeExportJob({ status: "preparing" })], 5))).toBe(2000);
@@ -96,34 +99,44 @@ const until = async (check: () => void) => {
   }
 };
 
+// Each answer shows a different row count, so the test knows the page has the answer (and the interval is re-armed) before it moves the clock.
+function mockCountingDownloads(statusAt: (n: number) => "preparing" | "ready") {
+  const asked: number[] = [];
+  server.use(http.get("/api/reports/exports", () => {
+    asked.push(asked.length + 1);
+    return HttpResponse.json([makeExportJob({ status: statusAt(asked.length), rows: 5_000 + asked.length })]);
+  }));
+  return asked;
+}
+const shown = (n: number) => until(() => expect(screen.getByText(new RegExp(`^${(5_000 + n).toLocaleString("en-US")} rows`))).toBeInTheDocument());
+
 it("asks again after 2, 4 and 8 seconds while a download is preparing, then stops once it is ready", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const asked = mockDownloads([makeExportJob({ status: "preparing" })]);
+  const asked = mockCountingDownloads((n) => (n < 4 ? "preparing" : "ready"));
   renderPage();
-  await until(() => expect(asked).toHaveLength(1));
+  await shown(1);
   await tick(1_999);
   expect(asked).toHaveLength(1);
   await tick(1);
-  await until(() => expect(asked).toHaveLength(2));
+  await shown(2);
   await tick(3_999);
   expect(asked).toHaveLength(2);
   await tick(1);
-  await until(() => expect(asked).toHaveLength(3));
+  await shown(3);
   await tick(7_999);
   expect(asked).toHaveLength(3);
-  const later = mockDownloads([makeExportJob({ status: "ready" })]);
   await tick(1);
-  await until(() => expect(later).toHaveLength(1));
-  await until(() => expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument());
+  await shown(4);
+  expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
   await tick(120_000);
-  expect(later).toHaveLength(1);
+  expect(asked).toHaveLength(4);
 });
 it("doesn't ask again while the tab is hidden", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   const asked = mockDownloads([makeExportJob({ status: "preparing" })]);
   renderPage();
-  await until(() => expect(asked).toHaveLength(1));
+  await until(() => expect(screen.getByText("Preparing…")).toBeInTheDocument());
   await tick(60_000);
   expect(asked).toHaveLength(1);
 });
