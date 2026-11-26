@@ -156,6 +156,22 @@ export interface ExportRequest {
   desc: boolean;
 }
 
+export type ExportStatus = "preparing" | "ready" | "failed" | "expired";
+
+/** A background download (backend ExportOut). */
+export interface ExportJob {
+  id: string;
+  report: string;
+  title: string;
+  format: ExportFormat;
+  status: ExportStatus;
+  rows: number;
+  truncated: boolean;
+  created_at: string;
+  expires_at: string | null;
+  error: string | null;
+}
+
 export interface ReportInfo {
   key: ReportKey;
   title: string;
