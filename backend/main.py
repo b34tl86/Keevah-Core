@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 
 from fastapi import FastAPI
@@ -51,6 +52,8 @@ from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import restore as backup_restore
 from backend.services.backup import runner as backups
 from backend.services.knowledge import jobs as knowledge_jobs
+from backend.services.reports import export_jobs
+from backend.services.reports.worker import render_pool
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.services.test_calls import jobs as test_call_jobs
@@ -87,14 +90,24 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     for job in webhooks.jobs(SessionLocal):  # sending webhook events: only where the timed jobs run
         scheduler.add(job)
+    exports_task = None
     if await scheduler.start():
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
         knowledge_jobs.resume_interrupted(engine)  # likewise once: reads the last run left unfinished
+        # Background downloads: likewise one process only, so builds run one at a time
+        render_pool.start()
+        export_jobs.recover_interrupted(SessionLocal)
+        exports_task = asyncio.create_task(export_jobs.work(SessionLocal, render_pool))
     try:
         yield
     finally:
         alert_service.install(None)
         await scheduler.stop()
+        if exports_task is not None:
+            exports_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await exports_task
+        render_pool.stop()
 
 
 def create_app() -> FastAPI:
