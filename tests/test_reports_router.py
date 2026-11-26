@@ -218,3 +218,17 @@ def test_asking_only_for_other_departments_people_shows_no_calls(app, lead, dire
     assert "Person: none in your departments" in detail["chips"] and "Person: any" not in detail["chips"]
     put = run(lead_client, "put_through", filters={**DAY, "people": ["Sara Ali"]}).json()
     assert [t["rows"] for t in put["tables"]] == [[], []]
+
+
+def test_call_detail_limited_hides_other_department_put_through_to(app, db, tenant, owner_client, lead, directory):
+    declined = {"department": "support", "style": "warm", "outcome": "declined", "notes_due": False}
+    make_call_log(db, tenant, disposition=Disposition.transferred, department="billing", put_through_to="Sam Lee",
+                  transferred_to_extension="1001", transfer_attempts=[declined, *put_through("billing")])
+    lead_client = authenticate(TestClient(app), lead)
+    body = lead_client.post("/api/reports/call_detail", headers=CSRF,
+                            json={"filters": DAY, "sort": "put_through_to"}).json()
+    (row,) = body["tables"][0]["rows"]  # in view: it was offered to support
+    assert (row["put_through_to"], row["transferred_to_extension"]) == ("Other departments", None)
+    assert "Sam Lee" not in json.dumps(body, ensure_ascii=False)
+    assert "put_through_to" not in [c["key"] for c in body["tables"][0]["columns"] if c["sortable"]]
+    assert run(owner_client).json()["tables"][0]["rows"][0]["put_through_to"] == "Sam Lee"
