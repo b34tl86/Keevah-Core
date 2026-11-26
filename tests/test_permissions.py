@@ -25,7 +25,8 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
            Cap.CALLS_TAKE_OVER,  # sending a live call to the fallback (issue #16)
            Cap.CALLS_TAKE,  # and taking it to their own phone (issue #17)
            Cap.CALLS_BLOCK,  # blocking spam callers (issue #35)
-           Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT}  # ready-made reports (#49)
+           Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT,  # ready-made reports (#49)
+           Cap.REPORTS_BUILD}  # saved report templates
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK}
@@ -140,3 +141,11 @@ def test_membership_access_reads_the_stored_values(db, harbourline):
 
     m = make_member(db, harbourline, "s@harbourline.test", MemberRole.staff, departments=[]).memberships[0]
     assert m.access == Access(True, False, frozenset())
+
+
+def test_new_report_permissions_are_explained():
+    assert (CAP_INFO[Cap.REPORTS_BUILD].group, CAP_INFO[Cap.REPORTS_BUILD].label) == ("Reports", "Build and save reports")
+    assert (CAP_INFO[Cap.REPORTS_SHARE].group, CAP_INFO[Cap.REPORTS_SHARE].label) == ("Reports", "Share report templates")
+    assert Cap.REPORTS_SHARE not in ROLE_CAPS["manager"]
+    quiet = effective_caps(builtin("manager"), Access(True, False, None))  # "can export" off
+    assert Cap.REPORTS_BUILD in quiet and Cap.REPORTS_EXPORT not in quiet

@@ -11,6 +11,8 @@ describe("capabilities", () => {
     expect(canAny(makeMe("manager"), ["members.view", "settings.view"])).toBe(true);
     expect(canAny(makeMe("manager"), ["members.view", "audit.view"])).toBe(false);
     expect(can(makeMe("manager"), "reports.export")).toBe(true);
+    expect(can(makeMe("manager"), "reports.build")).toBe(true);
+    expect(can(makeMe("manager"), "reports.share")).toBe(false);
     expect(can(makeMe("receptionist"), "reports.view")).toBe(false);
   });
 
@@ -23,7 +25,7 @@ describe("capabilities", () => {
 describe("makeMe", () => {
   it("gives Staff the role's capabilities with export switched off", () => {
     expect(makeMe("staff").active?.capabilities).toEqual(ROLE_CAPS.staff.filter((c) => c !== "calls.export"));
-    expect(makeMe("owner").active?.capabilities).toHaveLength(29);
+    expect(makeMe("owner").active?.capabilities).toHaveLength(31);
     expect(makeMe("manager").active?.capabilities).toEqual(capsFor("manager"));
   });
 
