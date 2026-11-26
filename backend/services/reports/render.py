@@ -1,12 +1,20 @@
 """Building a report outside the router: its context, the viewer's choices, the download formats, and counting the
 rows a download would read. The router's routes and, later, the background download jobs both build on this."""
-from collections.abc import Callable, Iterator
+import dataclasses
+import io
+import os
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
+from pathlib import Path
+from typing import Literal
 
+from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from backend.models import Tenant
+from backend.database import SessionLocal
+from backend.models import ReportTemplate, Tenant, User
+from backend.permissions import Cap
 from backend.schemas.reports import (
     DepartmentOption,
     ReportFilters,
@@ -24,11 +32,12 @@ from backend.services.reports.filters import (
     scoped_filters,
     tenants_in_view,
 )
-from backend.services.reports.registry import ReportContext, ReportDef
-from backend.services.scope import OrgScope
+from backend.services.reports.registry import REPORTS, ReportContext, ReportDef
+from backend.services.scope import OrgScope, resolve_scope
 
-__all__ = ["ALL_ORGANISATIONS", "FORMATS", "count_rows", "department_options", "file_name", "people",
-           "people_departments", "report_context", "scoped", "tenants_in_view"]
+__all__ = ["ALL_ORGANISATIONS", "FORMATS", "AccessChanged", "RenderOutcome", "RenderSpec", "count_rows",
+           "department_options", "file_name", "load_scope", "people", "people_departments", "render_in",
+           "render_to_file", "report_context", "row_cap_for", "scoped", "tenants_in_view"]
 
 ALL_ORGANISATIONS = "All organisations"
 FORMATS: dict[str, tuple[str, Callable[[ReportResult], bytes | Iterator[str]]]] = {
@@ -120,3 +129,135 @@ def count_rows(db: Session, scope: OrgScope, report: ReportDef, req: ReportReque
     f = scoped_filters(scoped(req.filters, scope), scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     return db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
+
+
+# --- building a file with no request (background downloads)
+@dataclasses.dataclass(frozen=True)
+class RenderSpec:
+    """Everything a worker needs to build one download: plain values only, so it crosses a process boundary."""
+    tenant_id: int
+    user_id: int
+    membership_id: int | None
+    report_key: str
+    template_id: int | None
+    request_json: str
+    fmt: Literal["pdf", "xlsx", "csv"]
+    row_cap: int
+    epoch: int
+    mask_forced: bool
+    fingerprint: str  # the row's, from the request: the access the file is later checked against
+    needs_export: bool = True  # Project 3 sets False for a link-only recipient's row count, whose file is never sent
+
+
+@dataclasses.dataclass(frozen=True)
+class RenderOutcome:
+    rows: int
+    truncated: bool
+
+
+class AccessChanged(Exception):
+    """The requester's access (or the template) is no longer what the download was asked in: it is refused, never widened."""
+
+
+def row_cap_for(fmt: str) -> int:
+    return exporters.PDF_ROW_LIMIT if fmt == "pdf" else exporters.EXPORT_ROW_LIMIT
+
+
+def load_scope(db: Session, *, tenant_id: int, user_id: int, membership_id: int | None,
+               needs_export: bool = True) -> OrgScope:
+    """The requester's access now (S2), or AccessChanged."""
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise AccessChanged("The account is no longer active")
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None or not tenant.is_active:
+        raise AccessChanged("The organisation is no longer active")
+    try:
+        scope = resolve_scope(db, user, tenant_id)
+    except HTTPException:
+        raise AccessChanged("The account no longer has access to the organisation") from None
+    if scope.membership_id != membership_id:
+        raise AccessChanged("The membership has changed")
+    if not scope.can(Cap.REPORTS_VIEW) or (needs_export and not scope.can(Cap.REPORTS_EXPORT)):
+        raise AccessChanged("The account can no longer download this report")
+    return scope
+
+
+def _request_for(db: Session, scope: OrgScope, spec: RenderSpec) -> tuple[ReportDef, ReportRequest]:
+    saved = ReportRequest.model_validate_json(spec.request_json)
+    if spec.template_id is None:
+        report, req = REPORTS[spec.report_key], saved
+    else:
+        # Imported here: templates builds on the report registry and filters, as render does (no cycle today; kept local)
+        from backend.services.reports import templates
+
+        template = db.get(ReportTemplate, spec.template_id)
+        if template is None or not templates.is_visible(scope, template):
+            raise AccessChanged("The template is gone or no longer shared with you")  # never falls back to the saved request
+        report = REPORTS[template.report_key] if template.report_key in REPORTS else REPORTS[spec.report_key]
+        # a TemplateRefused propagates with its .detail: the job fails, it is never widened (Q9)
+        req = templates.template_request(db, scope, template, 1, saved.sort, saved.desc)
+    req = req.model_copy(update={"filters": scoped(req.filters, scope)})
+    if spec.mask_forced:  # before building, so resolve_sort sees it
+        req = req.model_copy(update={"filters": req.filters.model_copy(update={"mask_numbers": True})})
+    return report, req
+
+
+def _open_part(part: Path):
+    # Opened once, here, so no writer follows a link or takes the umask's mode (as backup.runner._keep_for_download)
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    return os.fdopen(fd, "wb")
+
+
+def render_in(db: Session, spec: RenderSpec, out_path: Path) -> RenderOutcome:
+    """Build the download at `out_path` in the requester's access now. Nothing is written before the access checks."""
+    # Imported here: exports imports render (Task 6), so a module-level import would be a cycle.
+    from backend.services.reports.exports import scope_fingerprint
+
+    scope = load_scope(db, tenant_id=spec.tenant_id, user_id=spec.user_id, membership_id=spec.membership_id,
+                       needs_export=spec.needs_export)
+    if scope_fingerprint(scope) != spec.fingerprint:
+        raise AccessChanged("The access changed after the download was asked for")
+    report, req = _request_for(db, scope, spec)
+    streamed = report.stream is not None
+    ctx = dataclasses.replace(report_context(db, scope, for_export=True), row_cap=spec.row_cap, streamed=streamed)
+    result = report.build(db, scope, req, ctx)
+    if streamed:
+        source: Iterable[list[dict]] = report.stream(db, scope, req, ctx)
+    else:
+        source = [result.tables[0].rows] if result.tables else []
+    rows = 0
+
+    def counted() -> Iterator[list[dict]]:
+        nonlocal rows
+        for chunk in source:
+            rows += len(chunk)
+            yield chunk
+
+    part = out_path.with_name(out_path.name + ".part")
+    try:
+        with _open_part(part) as raw:
+            if spec.fmt == "csv":
+                text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
+                exporters.write_csv(result, text, counted(), spec.row_cap)
+                text.flush()
+                text.detach()  # raw is closed by its own with
+            elif spec.fmt == "xlsx":
+                exporters.write_xlsx(result, raw, counted(), spec.row_cap)
+            else:
+                if result.tables:  # at most the PDF cap, because of row_cap
+                    rows_in = [row for chunk in counted() for row in chunk]
+                    result = result.model_copy(update={"tables": [
+                        result.tables[0].model_copy(update={"rows": rows_in}), *result.tables[1:]]})
+                raw.write(exporters.to_pdf(result, spec.row_cap))
+        os.replace(part, out_path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    return RenderOutcome(rows=rows, truncated=result.truncated)
+
+
+def render_to_file(spec: RenderSpec, out_path: Path) -> RenderOutcome:
+    """What the child process runs: its own session, so nothing is shared with the worker."""
+    with SessionLocal() as db:
+        return render_in(db, spec, out_path)
