@@ -505,3 +505,65 @@ def test_a_full_sharer_running_edited_filters_still_gets_the_saved_number_masked
 def test_line_and_paragraph_separators_are_refused_in_a_template_name(owner_client):
     for bad in ("Weekly\u2028x", "Weekly\u2029x"):
         assert save(owner_client, name=bad).status_code == 422, repr(bad)
+
+
+# --- a department-limited owner and the other departments' people (Project 3, Task 0)
+def _limited_owner_template(app, db, tenant, lead, **kwargs):
+    template = make_template(db, lead, tenant, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"],
+                                                        "departments": ["billing", "support"]}, **kwargs)
+    return authenticate(TestClient(app), lead), template, f"/api/reports/templates/{template.id}"
+
+
+def test_a_limited_owners_get_names_no_other_departments_person(app, db, tenant, lead, directory):
+    client, _, url = _limited_owner_template(app, db, tenant, lead)
+    seen = client.get(url).json()["filters"]
+    assert (seen["people"], seen["departments"]) == (["Omar Haddad"], ["support"])
+    only_billing = make_template(db, lead, tenant, filters={**DAY, "people": ["Sara Ali"]}, name="Billing")
+    assert client.get(f"/api/reports/templates/{only_billing.id}").json()["filters"]["people"] == []
+
+
+def test_a_limited_owners_patch_keeps_what_they_cannot_see(app, db, tenant, lead, directory):
+    client, template, url = _limited_owner_template(app, db, tenant, lead)
+    db.autoflush = False
+    empty = client.patch(url, headers=CSRF, json={"version": 1, "filters": {**DAY, "people": [], "departments": []}})
+    assert empty.status_code == 200
+    db.expire_all()
+    row = db.get(ReportTemplate, template.id)
+    assert (row.filters["people"], row.filters["departments"]) == (["Sara Ali"], ["billing"])  # never widened
+    changed = client.patch(url, headers=CSRF, json={"version": 2, "filters": {
+        **DAY, "people": ["Omar Haddad"], "departments": ["support"]}})
+    assert changed.status_code == 200 and changed.json()["filters"]["people"] == ["Omar Haddad"]
+    db.expire_all()
+    row = db.get(ReportTemplate, template.id)
+    assert set(row.filters["people"]) == {"Omar Haddad", "Sara Ali"}
+    assert set(row.filters["departments"]) == {"support", "billing"}
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_changed")).all()[-1]
+    assert line.details["changed"] == ["filters"]
+
+
+def _sharer(app, db, tenant):
+    role = Role(tenant_id=tenant.id, name="Support lead", caps=["reports.view", "reports.build", "reports.share"])
+    db.add(role)
+    db.commit()
+    member = make_member(db, tenant, "sl2@test.com", role, departments=["support"])
+    return authenticate(TestClient(app), member), member
+
+
+def test_a_limited_owners_share_keeps_what_already_exists_outside_their_departments(app, db, tenant):
+    client, member = _sharer(app, db, tenant)
+    template = make_template(db, member, tenant, role_ids=[manager_role(db)], departments=["billing", "support"])
+    url = f"/api/reports/templates/{template.id}/shares"
+    resp = client.put(url, headers=CSRF, json={"roles": [], "departments": []})  # sends only what it could choose
+    assert resp.status_code == 200
+    assert resp.json()["shares"] == {"roles": [manager_role(db)], "departments": ["billing"]}  # support was theirs to drop
+    again = client.put(url, headers=CSRF, json={"roles": [manager_role(db)], "departments": ["billing", "support"]})
+    assert again.status_code == 200 and again.json()["shares"]["departments"] == ["billing", "support"]
+
+
+def test_a_limited_owner_adding_an_out_of_department_share_is_still_refused(app, db, tenant):
+    client, member = _sharer(app, db, tenant)
+    template = make_template(db, member, tenant, departments=["support"])
+    url = f"/api/reports/templates/{template.id}/shares"
+    for body in ({"roles": [], "departments": ["support", "billing"]}, {"roles": [manager_role(db)], "departments": []}):
+        resp = client.put(url, headers=CSRF, json=body)
+        assert resp.status_code == 403 and resp.json()["detail"] == templates.OWN_DEPARTMENTS_ONLY

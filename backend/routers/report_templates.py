@@ -239,6 +239,7 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
         saved = ReportFilters.model_construct(caller_number=stored.get("caller_number"),
                                               caller_match=stored.get("caller_match") or "exact")
         shown = templates.apply_edit(scope, template, saved, body.filters)
+        shown = templates.keep_out_of_access(scope, stored, shown, ctx.people_departments)
         templates.check_departments(db, scope, shown.departments)
         template.filters = templates.saved_filters(shown)
         changed.append("filters")

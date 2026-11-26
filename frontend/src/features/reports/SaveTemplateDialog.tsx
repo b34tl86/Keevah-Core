@@ -154,7 +154,10 @@ function TemplateForm(props: SaveTemplateDialogProps & { onPending: (pending: bo
         {props.mode === "save" && !options && props.acrossOrganisations && (
           <p className="text-sm text-muted-foreground">Templates saved across all organisations are private.</p>
         )}
-        {props.mode === "share" && <ShareFields options={props.options} value={shares} onChange={setShares} disabled={busy} />}
+        {props.mode === "share" && (
+          <ShareFields options={props.options} value={shares} onChange={setShares} disabled={busy}
+            hasOthers={hasOthers(shares, props.options)} />
+        )}
       </FieldGroup>
 
       <DialogFooter>
@@ -169,3 +172,8 @@ function TemplateForm(props: SaveTemplateDialogProps & { onPending: (pending: bo
     </form>
   );
 }
+
+/** Whether the template is shared with a role or department the person has no checkbox for. */
+const hasOthers = (shares: Shares, options: ShareOptions) =>
+  shares.roles.some((r) => !options.roles.some((o) => o.id === r)) ||
+  shares.departments.some((d) => !options.departments.some((o) => o.key === d));
