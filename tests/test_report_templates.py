@@ -159,6 +159,6 @@ def test_a_limited_owners_run_preview_is_what_save_stores_for_departments(db, te
 def test_a_limited_owners_run_preview_is_what_save_stores_for_people(db, tenant, lead, directory):
     saved, preview = _preview_and_saved(db, tenant, lead, ReportFilters(people=["Omar Haddad", "Lina Park"]))
     assert saved.people == preview.people == ["Omar Haddad", "Sara Ali"]  # the new out-of-access Lina Park is dropped
-    # people [] keeps Sara Ali saved; the owner sees "any person", so their own run is everyone in their departments
+    # people [] keeps Sara Ali saved, and the preview names her too: the run then fails closed (no one of theirs)
     saved, preview = _preview_and_saved(db, tenant, lead, ReportFilters())
-    assert saved.people == ["Sara Ali"] and preview.people == []
+    assert saved.people == preview.people == ["Sara Ali"]

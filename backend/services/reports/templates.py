@@ -141,13 +141,11 @@ def keep_out_of_access(scope: OrgScope, stored: dict, edited: ReportFilters,
 def template_request(db: Session, scope: OrgScope, template: ReportTemplate, page: int, sort: str | None, desc: bool,
                      *, edited: ReportFilters | None = None, page_size: int = 50) -> ReportRequest:
     filters = load_filters(template)
-    limited = scope.departments is not None
-    if limited:
+    if edited is not None:
         from backend.services.reports.render import people_departments  # here: render builds on this module
 
-        known_people = people_departments(tenants_in_view(db, scope), scope)
-    if edited is not None:
-        filters = apply_edit(scope, template, edited, known_people if limited else {})
+        known_people = people_departments(tenants_in_view(db, scope), scope) if scope.departments is not None else {}
+        filters = apply_edit(scope, template, edited, known_people)
     known = department_keys(tenants_in_view(db, scope))
     for name in filters.departments:
         if name != NO_DEPARTMENT and name not in known:
@@ -155,9 +153,6 @@ def template_request(db: Session, scope: OrgScope, template: ReportTemplate, pag
     if scope.departments is not None and filters.departments and not set(filters.departments) & scope.departments:
         raise OutsideDepartments
     update: dict = {"tenant_id": scope.tenant_id}
-    if limited and is_owner(scope, template) and filters.people and not any(
-            known_people.get(p) in scope.departments for p in filters.people):
-        update["people"] = []  # the owner sees "any person" (_out), so their own run is everyone in their departments
     if filters.caller_number and not is_owner(scope, template):
         update["mask_numbers"] = True
     return ReportRequest(filters=filters.model_copy(update=update), page=page, page_size=page_size, sort=sort,
