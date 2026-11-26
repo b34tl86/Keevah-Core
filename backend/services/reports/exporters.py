@@ -271,6 +271,7 @@ def visual(text: str) -> str:
     """Text in the order a PDF draws it, left to right: Arabic shaped into its joined letter forms and each Arabic run
     reversed; when the text starts in Arabic, the runs too, each other run keeping its own order (numbers) with the
     spaces at its edges swapped. Enough for names and short notes; not full bidi."""
+    text = _NOT_XML.sub("", text)
     if not _ARABIC_LETTER.search(text):
         return text
     shaped = _RESHAPER.reshape(text)
@@ -295,10 +296,15 @@ def font_runs(text: str) -> list[tuple[str, str]]:
     return [(font, "".join(chars)) for font, chars in groupby(text, _font_for)]
 
 
+def pdf_text(value: str) -> str:
+    """Text for inside paragraph markup: control characters dropped, then escaped, so data is never markup."""
+    return escape(_NOT_XML.sub("", value))
+
+
 def _para(text: str, style: ParagraphStyle) -> Paragraph:
     """A paragraph of someone's text: shaped, each run in a font that has it, and escaped, so data is never markup."""
     bold = "-Bold" if style.fontName.endswith("-Bold") else ""
-    return Paragraph("".join(f'<font name="{font}{bold}">{escape(run)}</font>'
+    return Paragraph("".join(f'<font name="{font}{bold}">{pdf_text(run)}</font>'
                              for font, run in font_runs(visual(text))), style)
 
 
@@ -315,12 +321,20 @@ def _width(text: str, size: float) -> float:
     return sum(pdfmetrics.stringWidth(run, font, size) for font, run in font_runs(visual(text)))
 
 
+CLIP_CHARS = 200  # a label is never measured past this many characters
+
+
 def _clip(text: str, width: float, size: float) -> str:
-    if _width(text, size) <= width:
+    if len(text) <= CLIP_CHARS and _width(text, size) <= width:
         return text
-    while text and _width(text + "…", size) > width:
-        text = text[:-1]
-    return text + "…"
+    low, high = 0, min(len(text), CLIP_CHARS)  # the longest prefix that fits with "…"
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _width(text[:mid] + "…", size) <= width:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low] + "…"
 
 
 # --- PDF: the page
@@ -424,7 +438,8 @@ def _heatmap(h: Heatmap, width: float) -> Table:
                          ("LINEBEFORE", (c, r), (c, r), 1, colors.white)]
             if step >= 4:
                 commands.append(("TEXTCOLOR", (c, r), (c, r), colors.white))
-    data = [["", *h.columns], *([label, *(str(v) for v in values)] for label, values in zip(h.rows, h.values))]
+    data = [["", *(_NOT_XML.sub("", c) for c in h.columns)],
+            *([_NOT_XML.sub("", label), *(str(v) for v in values)] for label, values in zip(h.rows, h.values))]
     hour = min(32, (width - 36) / len(h.columns))  # 24 hours fit the page
     return Table(data, colWidths=[36] + [hour] * len(h.columns), hAlign="LEFT", style=TableStyle(commands))
 
@@ -432,6 +447,7 @@ def _heatmap(h: Heatmap, width: float) -> Table:
 def _pdf_cell(text: str, width: float, style: ParagraphStyle) -> str | Paragraph:
     """A plain string when the text is all Noto Sans and fits on one line, which keeps 5,000 rows fast; else a
     paragraph, which wraps and draws Arabic."""
+    text = _NOT_XML.sub("", text)
     runs = font_runs(text)
     if len(runs) <= 1 and (not runs or runs[0][0] == FONTS[0]) and \
             pdfmetrics.stringWidth(text, style.fontName, style.fontSize) <= width - 2 * _PAD:
