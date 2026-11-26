@@ -137,7 +137,7 @@ Back up before every update, roll back from the dashboard, and keep secrets out 
 ### Changed
 - The backend now logs its own messages at `INFO` by default (before, only warnings showed). Chatty libraries (httpx, websockets, google-genai and others) stay at `WARNING`, even with `LOG_LEVEL=DEBUG`, because at debug level they print whole requests, AI instructions included (#11).
 
-- **Email subjects stay on one line.** Line breaks and control characters are taken out of every email subject. A call summary for a caller whose name held a line break used to fail; it now goes.
+### Security
 - Keys, tokens and passwords are taken out of every log line of the backend and the telephony service, including error tracebacks and the web server's request lines, and replaced with `[REDACTED]` (#11). This covers Google/Gemini, OpenAI, Anthropic, GitHub and AWS keys, age secret keys, private keys, JWTs, `Bearer` tokens, `password=`/`secret=`/`token=`/`api_key=` in links, forms and JSON, passwords in `user:password@` links, the secret settings' exact values, and keys and passwords saved in the dashboard once they are used.
 - The telephony service no longer logs the backend's reply when a call record or live update is refused: a validation error repeats what was sent, which could be a call's transcript. It logs the field and the reason only (#11).
 
