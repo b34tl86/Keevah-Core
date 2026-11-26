@@ -115,6 +115,16 @@ export function mockExport({ fileName, status, detail, preparing }: { fileName?:
   return calls;
 }
 
+/** GET /api/reports/exports: the person's background downloads. Returns each request's query, as mockCatalog does. */
+export function mockDownloads(jobs: ExportJob[] | Failure = []) {
+  const asked: URLSearchParams[] = [];
+  server.use(http.get("/api/reports/exports", ({ request }) => {
+    asked.push(new URL(request.url).searchParams);
+    return "status" in jobs ? fail(jobs) : HttpResponse.json(jobs);
+  }));
+  return asked;
+}
+
 /** jsdom can't save files: records each saved name instead. */
 export function stubSaving(): string[] {
   const saved: string[] = [];

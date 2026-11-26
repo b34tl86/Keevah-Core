@@ -1,12 +1,16 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { routes as appRoutes } from "@/router";
 import { makeMe, renderRoutes } from "@/test/render";
 import { ReportsPage } from "./ReportsPage";
-import { makeTemplateSummary, mockCatalog, mockShell, mockTemplateList } from "./test-utils";
+import { makeTemplateSummary, mockCatalog, mockDownloads, mockShell, mockTemplateList } from "./test-utils";
 import type { TemplateList } from "./templates";
 
 const open = (me = makeMe("manager")) => renderRoutes([{ path: "/reports", element: <ReportsPage /> }], { path: "/reports", me });
 const noTemplates: TemplateList = { mine: [], shared: [], share_options: null, can_build: true };
+
+// The Downloads section asks for the list on every Reports page, so each test answers it (empty unless it says otherwise).
+beforeEach(() => { mockDownloads([]); });
 
 it("lists the four reports, each a link with its description", async () => {
   const asked = mockCatalog(); mockTemplateList(noTemplates);
@@ -17,6 +21,7 @@ it("lists the four reports, each a link with its description", async () => {
     .toEqual(["/reports/department_summary", "/reports/messages_and_missed", "/reports/put_through", "/reports/call_detail"]);
   expect(screen.getByRole("heading", { level: 1, name: "Reports" })).toBeInTheDocument();
   expect(asked[0]!.get("tenant_id")).toBe("7");
+  expect(await screen.findByRole("heading", { level: 2, name: "Downloads" })).toBeInTheDocument();
 });
 it("says when the list couldn't load, and tries again", async () => {
   mockCatalog({ status: 500 }); mockTemplateList(noTemplates);
@@ -88,4 +93,21 @@ it("keeps the ready-made list when templates can't load, and tries again", async
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Nothing is shared with you yet.")).toBeInTheDocument();
   expect(screen.queryByText("Couldn't load your templates")).not.toBeInTheDocument();
+});
+
+it("opens at the Downloads section, scrolled to and focused, from /reports#downloads", async () => {
+  mockCatalog(); mockTemplateList(noTemplates);
+  const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+  renderRoutes([{ path: "/reports", element: <ReportsPage /> }], { path: "/reports#downloads", me: makeMe("manager") });
+  const section = (await screen.findByRole("heading", { level: 2, name: "Downloads" })).closest("section")!;
+  expect(section).toHaveAttribute("id", "downloads");
+  await waitFor(() => expect(section).toHaveFocus());
+  expect(scrolled.mock.contexts).toContain(section);
+  scrolled.mockRestore();
+});
+it("shows the Downloads the server lists, and leaves the section out for someone who can't download", async () => {
+  mockCatalog(); mockTemplateList(noTemplates);
+  open(makeMe("manager", { active: { ...makeMe("manager").active!, capabilities: ["reports.view"] } }));
+  expect(await screen.findByRole("link", { name: /Call detail/ })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Downloads" })).not.toBeInTheDocument();
 });

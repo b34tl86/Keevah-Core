@@ -42,6 +42,8 @@ export function useScrollToHash() {
       const target = focusTarget(el);
       if (!target) {
         el.scrollIntoView({ block: "start" });
+        // A section that can take focus (tabindex="-1") gets it, so a keyboard or screen-reader user lands there too.
+        if (el.getAttribute("tabindex") === "-1") el.focus({ preventScroll: true });
         return;
       }
       el.scrollIntoView({ block: "center" });
