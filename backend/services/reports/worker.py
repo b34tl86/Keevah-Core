@@ -88,7 +88,11 @@ class RenderPool:
         future = asyncio.wrap_future(executor.submit(self._target, spec, out_path))
         try:
             # asyncio.wait, not wait_for: a TimeoutError raised by the build itself must reach the caller as is.
-            done, _ = await asyncio.wait({future}, timeout=self._timeout)
+            try:
+                done, _ = await asyncio.wait({future}, timeout=self._timeout)
+            except asyncio.CancelledError:  # the caller was cancelled (shutdown): a build not yet begun never begins
+                future.cancel()
+                raise
             if not done:
                 future.cancel()
                 self._restart_if_current(executor)

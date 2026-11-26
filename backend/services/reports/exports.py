@@ -13,12 +13,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import ReportExport
+from backend.models import ReportExport, ReportTemplate
 from backend.permissions import Cap
 from backend.schemas.reports import ExportOut, ReportRequest
 from backend.services import audit_service, identity
 from backend.services.crypto import keyed_digest
-from backend.services.reports import epoch, render
+from backend.services.reports import epoch, render, templates
 from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
 from backend.services.reports.registry import REPORTS, ReportContext
@@ -154,6 +154,21 @@ def pinned(req: ReportRequest, ctx: ReportContext) -> tuple[ReportRequest, datet
     return req.model_copy(update={"filters": filters}), period.start
 
 
+def _as_seen(db: Session, scope: OrgScope, template_id: int, saved: ReportRequest,
+             ctx: ReportContext) -> ReportRequest:
+    """A template job stores the filters as the requester may see them: someone else's template narrowed to their
+    departments with the caller number masked (templates.filters_for), never the owner's number. Only the pinned days,
+    the organisation and the masking choice are kept from the request: the job rebuilds through the template anyway."""
+    template = db.get(ReportTemplate, template_id)
+    if template is None or templates.is_owner(scope, template):
+        return saved
+    asked = saved.filters
+    seen = templates.filters_for(scope, template, ctx.people_departments).model_copy(update={
+        "range": asked.range, "date_from": asked.date_from, "date_to": asked.date_to, "tenant_id": asked.tenant_id,
+        "mask_numbers": asked.mask_numbers})
+    return saved.model_copy(update={"filters": seen})
+
+
 def _waiting(db: Session, scope: OrgScope, request_hash: str) -> ReportExport | None:
     return db.scalar(select(ReportExport).where(
         ReportExport.tenant_id == scope.tenant_id, ReportExport.user_id == scope.user.id,
@@ -165,9 +180,14 @@ def request_export(db: Session, scope: OrgScope, report_key: str, req: ReportReq
     """Queue a download in the requester's scope, or answer the identical one already waiting. The caps are checked
     under the database's write lock, so two requests arriving together can't both pass one (S9)."""
     saved, period_start = pinned(req, ctx)
+    if template_id is not None:
+        saved = _as_seen(db, scope, template_id, saved, ctx)
     request_json = saved.model_dump_json()
-    request_hash = keyed_digest("report-export", scope.tenant_id, scope.user.id, report_key, template_id, fmt,
-                                request_json)
+    fingerprint = scope_fingerprint(scope)
+    # The membership and the access are in the hash: after an access change the same request is a new job, never the
+    # stale one (which fails when the worker reaches it)
+    request_hash = keyed_digest("report-export", scope.tenant_id, scope.user.id, scope.membership_id, fingerprint,
+                                report_key, template_id, fmt, request_json)
     db.commit()  # ends anything the request opened
     db.connection().exec_driver_sql("BEGIN IMMEDIATE")  # the lock; held for a few small statements only
     existing = _waiting(db, scope, request_hash)
@@ -184,7 +204,7 @@ def request_export(db: Session, scope: OrgScope, report_key: str, req: ReportReq
     job = ReportExport(
         public_id=new_public_id(), tenant_id=scope.tenant_id, user_id=scope.user.id,
         membership_id=scope.membership_id, report_key=report_key, template_id=template_id, fmt=fmt,
-        request_json=request_json, request_hash=request_hash, fingerprint=scope_fingerprint(scope),
+        request_json=request_json, request_hash=request_hash, fingerprint=fingerprint,
         mask_forced=False, period_start=period_start, counted_rows=rows)
     db.add(job)
     try:
