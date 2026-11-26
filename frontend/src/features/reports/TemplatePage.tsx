@@ -1,7 +1,7 @@
 // A saved template, opened at /reports/t/:id. It runs in the viewer's own access, in the template's saved order until
 // the viewer sorts. Those who may change it edit its filters as chips and save; everyone else reads them as pills.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileQuestionIcon, InfoIcon, PrinterIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, FileQuestionIcon, InfoIcon, PrinterIcon, Share2Icon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -20,8 +20,9 @@ import { FilterChips } from "./FilterChips";
 import { PRINT_PAGE, usePrintLightTheme } from "./print";
 import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
+import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import {
-  changeTemplate, deleteTemplate, templateKeys, templateQuery, templateRunQuery, type ReportTemplate, type TemplateRunRequest,
+  changeTemplate, deleteTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
 } from "./templates";
 import { hasRows, type ReportFilters } from "./types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, type ReportView } from "./useReportFilters";
@@ -65,7 +66,8 @@ function Template({ id }: { id: number }) {
   const [chosen, setChosen] = useState<ReportView | null>(null);
   const view: ReportView = chosen ?? { page: 1, sort: template?.sort ?? null, desc: template?.desc ?? true };
   const [edited, setEdited] = useState<ReportFilters | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState(""); // "Saved" or "Sharing saved", said in the page's status line
+  const [dialog, setDialog] = useState<"share" | "clone" | null>(null);
 
   const problem = template?.problem ?? null;
   const runnable = template !== undefined && problem === null && template.filters !== null;
@@ -81,6 +83,9 @@ function Template({ id }: { id: number }) {
 
   const canManage = template?.can_manage === true;
   const canDownload = can(user, "reports.export") && options?.can_export === true;
+  const canClone = can(user, "reports.build"); // a clone is a new saved template
+  // The sharing choices come with the list; none (an operator across all organisations, or no Share) means no Share.
+  const sharing = useQuery({ ...templatesQuery(tenantId), enabled: canManage }).data?.share_options ?? null;
   useDocumentTitle(template?.name ?? "Template");
   usePrintLightTheme();
 
@@ -92,7 +97,7 @@ function Template({ id }: { id: number }) {
       queryClient.setQueryData(templateKeys.one(id, tenantId), next);
       void queryClient.invalidateQueries({ queryKey: templateKeys.all });
       setEdited(null);
-      setSaved(true);
+      setNotice("Saved");
     },
   });
   const remove = useMutation({
@@ -121,7 +126,7 @@ function Template({ id }: { id: number }) {
 
   const change = (next: ReportFilters) => {
     setEdited(next);
-    setSaved(false);
+    setNotice("");
     save.reset();
     setChosen((now) => (now ? { ...now, page: 1 } : now));
   };
@@ -147,7 +152,7 @@ function Template({ id }: { id: number }) {
         title={template.name}
         subtitle={template.report_title}
         actions={
-          (rows || canDownload || canManage) && (
+          (rows || canDownload || canManage || canClone) && (
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               {rows && (
                 <Button variant="outline" onClick={() => window.print()}>
@@ -159,6 +164,18 @@ function Template({ id }: { id: number }) {
               {canDownload && runnable && edited === null && (
                 <DownloadMenu templateId={id} tenantId={tenantId} sort={view.sort} desc={view.desc} />
               )}
+              {canManage && sharing !== null && (
+                <Button variant="outline" onClick={() => setDialog("share")}>
+                  <Share2Icon data-icon="inline-start" aria-hidden="true" />
+                  Share…
+                </Button>
+              )}
+              {canClone && (
+                <Button variant="outline" onClick={() => setDialog("clone")}>
+                  <CopyIcon data-icon="inline-start" aria-hidden="true" />
+                  Clone…
+                </Button>
+              )}
               {canManage && (
                 <Button variant="outline" disabled={remove.isPending} onClick={() => void onDelete()}>
                   <Trash2Icon data-icon="inline-start" aria-hidden="true" />
@@ -169,6 +186,21 @@ function Template({ id }: { id: number }) {
           )
         }
       />
+      {!editable && <p role="status" className="text-sm text-muted-foreground print:hidden">{notice}</p>}
+      {dialog === "share" && sharing !== null && (
+        <SaveTemplateDialog
+          mode="share"
+          open
+          onOpenChange={(next) => setDialog(next ? "share" : null)}
+          tenantId={tenantId}
+          template={template}
+          options={sharing}
+          onShared={() => setNotice("Sharing saved")}
+        />
+      )}
+      {dialog === "clone" && (
+        <SaveTemplateDialog mode="clone" open onOpenChange={(next) => setDialog(next ? "clone" : null)} tenantId={tenantId} template={template} />
+      )}
       {problem !== null && (
         <Alert variant="destructive">
           <InfoIcon aria-hidden="true" />
@@ -193,7 +225,7 @@ function Template({ id }: { id: number }) {
                   Save changes
                 </Button>
               )}
-              <p role="status" className="text-sm text-muted-foreground">{saved ? "Saved" : ""}</p>
+              <p role="status" className="text-sm text-muted-foreground">{notice}</p>
               {isStatus(save.error, 409) ? (
                 <p className="flex flex-wrap items-center gap-x-1 text-sm text-destructive">
                   {errorMessage(save.error)}

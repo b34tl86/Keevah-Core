@@ -1,8 +1,10 @@
 // One report: its header, the filters as editable chips, then the cards, charts and tables the server sends. It prints
 // as the PDF reads: light, without the app's chrome or the controls, with the server's chips as one line.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { FileQuestionIcon, InfoIcon, PrinterIcon } from "lucide-react";
+import { BookmarkPlusIcon, FileQuestionIcon, InfoIcon, PrinterIcon } from "lucide-react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { getActiveOrgId } from "@/auth/active-org";
 import { useUser } from "@/auth/auth";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/states";
@@ -16,6 +18,8 @@ import { FilterChips } from "./FilterChips";
 import { PRINT_PAGE, usePrintLightTheme } from "./print";
 import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
+import { SaveTemplateDialog } from "./SaveTemplateDialog";
+import { templatesQuery } from "./templates";
 import { hasRows, isReportKey, REPORT_TITLES, type ReportKey } from "./types";
 import { useReportFilters } from "./useReportFilters";
 
@@ -52,6 +56,11 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   // The member's export switch is in the catalogue: without it an export would 403, which the app reads as lost access.
   const canDownload = can(user, "reports.export") && options?.can_export === true;
   const rows = hasRows(result);
+  // Saving needs Build and save reports; the sharing choices come with the person's template list.
+  const canBuild = can(user, "reports.build");
+  const [saving, setSaving] = useState(false);
+  const templates = useQuery({ ...templatesQuery(filters.tenant_id), enabled: canBuild });
+  const acrossOrganisations = user.is_super_admin && filters.tenant_id === null && getActiveOrgId() === null;
 
   return (
     // .report-print: the print rules in index.css apply only inside a report.
@@ -68,7 +77,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
           reportKey={reportKey}
           result={result}
           actions={
-            (rows || canDownload) && (
+            (rows || canDownload || canBuild) && (
               <div className="flex flex-wrap items-center gap-2 print:hidden">
                 {rows && (
                   <Button variant="outline" onClick={() => window.print()}>
@@ -77,6 +86,12 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
                   </Button>
                 )}
                 {canDownload && <DownloadMenu reportKey={reportKey} filters={filters} sort={view.sort} desc={view.desc} />}
+                {canBuild && (
+                  <Button variant="outline" onClick={() => setSaving(true)}>
+                    <BookmarkPlusIcon data-icon="inline-start" aria-hidden="true" />
+                    Save as template
+                  </Button>
+                )}
               </div>
             )
           }
@@ -105,6 +120,17 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
           <InfoIcon aria-hidden="true" />
           <AlertDescription>Downloads stop at 50,000 rows. Narrow the dates or filters to get every row.</AlertDescription>
         </Alert>
+      )}
+      {saving && (
+        <SaveTemplateDialog
+          mode="save"
+          open
+          onOpenChange={setSaving}
+          tenantId={filters.tenant_id}
+          draft={{ report_key: reportKey, filters: { ...filters, tenant_id: null }, sort: view.sort, desc: view.desc }}
+          options={templates.data?.share_options ?? null}
+          acrossOrganisations={acrossOrganisations}
+        />
       )}
       <ReportBody
         reportKey={reportKey}
