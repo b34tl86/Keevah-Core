@@ -29,7 +29,7 @@ from backend.schemas.report_templates import (
 )
 from backend.schemas.reports import DepartmentOption, ReportFilters, ReportResult
 from backend.services import audit_service, roles
-from backend.services.reports import templates
+from backend.services.reports import schedules, templates
 from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_keys, department_label
 from backend.services.reports.registry import REPORTS, ReportContext
@@ -240,6 +240,7 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     changed = []
     ctx = report_context(db, scope, for_export=False)
     _claim(db, template, body.version)
+    schedules.template_edited(db, template, scope.user)
     shown: ReportFilters | None = None
     if "filters" in sent and body.filters is not None:
         _no_caller_number_in_all(scope, body.filters)
@@ -279,6 +280,7 @@ def share_template(template_id: int, body: SharesIn, request: Request, db: Sessi
     seen = template.version
     templates.set_shares(db, scope, template, body.roles, body.departments)
     _claim(db, template, seen)
+    schedules.template_edited(db, template, scope.user)
     audit_service.record_in(db, scope, "reports.template_shared", request=request, target_type="report_template",
                             target_id=template.id, details={
                                 "roles": sorted(s.role_id for s in template.shares if s.role_id is not None),
