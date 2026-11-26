@@ -7,7 +7,7 @@ from backend.models import Membership, MemberRole, ReportTemplate, ReportTemplat
 from backend.schemas.reports import ReportFilters
 from backend.services import roles
 from backend.services.reports.templates import (
-    MissingDepartment, OutsideDepartments, Unreadable, can_manage, template_request, visible_template,
+    MISSING_DEPARTMENT, MissingDepartment, OutsideDepartments, Unreadable, can_manage, template_request, visible_template,
     visible_templates)
 from tests.conftest import make_member, make_tenant, make_user
 from tests.report_helpers import make_template, manager_role, scope_for
@@ -100,7 +100,7 @@ def test_template_with_missing_department_refuses_not_widens(db, tenant, owner):
     t = make_template(db, owner, tenant, filters={"departments": ["sales"]})
     with pytest.raises(MissingDepartment) as e:
         template_request(db, scope(db, owner, tenant), t, 1, None, True)
-    assert "sales" in e.value.detail
+    assert e.value.detail == MISSING_DEPARTMENT
     t.filters = {"departments": ["support", "none"]}; db.commit()
     assert template_request(db, scope(db, owner, tenant), t, 1, None, True).filters.departments == ["support", "none"]
 
