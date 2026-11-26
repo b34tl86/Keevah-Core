@@ -1,20 +1,23 @@
 import json
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from limits import parse
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from backend.database import Base, get_engine
-from backend.models import MemberRole, ReportExport, Tenant, User
+from backend.database import Base, get_engine, utcnow
+from backend.middleware import rate_limit
+from backend.models import MemberRole, ReportExport, Tenant, User, UserRole
 from backend.schemas.reports import ReportFilters, ReportRequest
 from backend.services.reports import exports, render
-from tests.conftest import authenticate, make_call_log, make_member, make_tenant
-from tests.report_helpers import audit_lines, freeze, make_export, make_template, scope_for
+from tests.conftest import add_membership, authenticate, make_call_log, make_member, make_tenant, make_user
+from tests.report_helpers import audit_lines, freeze, make_export, make_ready_export, make_template, scope_for
 
 CSRF = {"X-CSRF-Token": "test-csrf-token"}
 DAY = {"range": "custom", "date_from": "2026-10-20", "date_to": "2026-10-20"}
@@ -36,6 +39,7 @@ def ask(client, key="call_detail", fmt="xlsx", filters=DAY, query=""):
 
 
 lines = audit_lines
+ready = make_ready_export
 
 
 def test_a_small_download_is_still_a_file(owner_client, db, calls, monkeypatch):
@@ -162,3 +166,140 @@ def test_an_operator_on_one_organisation_gets_a_job_of_their_own(super_admin_cli
     assert ask(super_admin_client, query=f"?tenant_id={tenant.id}").status_code == 202
     job = db.scalar(select(ReportExport))
     assert (job.user_id, job.membership_id, job.tenant_id) == (super_admin.id, None, tenant.id)
+
+
+# --- the Downloads list and fetching a prepared file
+def fetch(client, job):
+    return client.get(f"/api/reports/exports/{job.public_id}/download")
+
+
+def test_the_downloads_list_shows_only_your_own_in_this_organisation(owner_client, db, tenant, owner):
+    bluebay = make_tenant(db, "Bluebay", "bluebay")
+    add_membership(db, owner, bluebay, MemberRole.owner)
+    waiting = make_export(db, owner, tenant, created_at=datetime(2026, 10, 20, 9, 0))
+    done = ready(db, owner, tenant, request_hash="b")
+    old = make_export(db, owner, tenant, status="ready", request_hash="c", expires_at=utcnow() - timedelta(minutes=1),
+                      created_at=datetime(2026, 10, 19, 9, 0))
+    make_export(db, make_member(db, tenant, "c@test.com", MemberRole.manager), tenant)  # a colleague's
+    make_export(db, owner, bluebay)  # their own, in another organisation
+    body = owner_client.get(f"/api/reports/exports?tenant_id={tenant.id}").json()
+    assert [(e["id"], e["status"]) for e in body] == [
+        (done.public_id, "ready"), (waiting.public_id, "preparing"), (old.public_id, "expired")]
+
+
+def test_the_downloads_list_is_the_newest_twenty(owner_client, db, tenant, owner):
+    for n in range(22):
+        make_export(db, owner, tenant, request_hash=str(n), created_at=datetime(2026, 10, 1) + timedelta(hours=n))
+    assert len(owner_client.get("/api/reports/exports").json()) == 20
+
+
+def test_one_operator_never_lists_anothers_downloads(app, db, tenant, super_admin):
+    make_export(db, super_admin, tenant)  # membership_id None, like every operator's
+    first = authenticate(TestClient(app), super_admin)
+    second = authenticate(TestClient(app), make_user(db, "op2@example.com", UserRole.super_admin))
+    assert len(first.get(f"/api/reports/exports?tenant_id={tenant.id}").json()) == 1
+    assert second.get(f"/api/reports/exports?tenant_id={tenant.id}").json() == []  # EX-16
+
+
+def test_polling_downloads_skips_the_shared_address_limit(owner_client, monkeypatch):
+    monkeypatch.setattr(rate_limit, "_default", parse("3/minute"))
+    for _ in range(6):
+        assert owner_client.get("/api/reports/exports").status_code == 200
+    assert owner_client.get("/api/reports").status_code == 200  # the address's 3 are untouched
+
+
+def test_anonymous_polling_is_still_limited_per_address(app, monkeypatch):
+    monkeypatch.setattr(rate_limit, "_poll_address", parse("3/minute"))
+    anonymous = TestClient(app)
+    assert [anonymous.get("/api/reports/exports").status_code for _ in range(4)] == [401, 401, 401, 429]
+
+
+def test_downloads_list_has_its_own_limit_per_person(app, owner, manager):
+    mine, theirs = authenticate(TestClient(app), owner), authenticate(TestClient(app), manager)
+    assert all(mine.get("/api/reports/exports").status_code == 200 for _ in range(60))
+    assert mine.get("/api/reports/exports").status_code == 429
+    assert theirs.get("/api/reports/exports").status_code == 200  # same address, another person
+
+
+def test_a_ready_download_is_streamed_from_disk_and_audited(owner_client, db, tenant, owner, monkeypatch):
+    job = ready(db, owner, tenant, created_at=datetime(2026, 10, 20, 9, 30))
+    from backend.routers import reports as router
+
+    served = []
+
+    class Spy(router.FileResponse):  # the file goes out as a streamed FileResponse, never read into memory
+        def __init__(self, path, *args, **kwargs):
+            served.append(Path(path))
+            super().__init__(path, *args, **kwargs)
+
+    monkeypatch.setattr(router, "FileResponse", Spy)
+    r = fetch(owner_client, job)
+    assert served == [exports.file_path(job)]
+    assert r.status_code == 200 and r.content == b"PK\x03\x04 a workbook"
+    assert r.headers["content-disposition"] == 'attachment; filename="call-detail-20261020-093000.xlsx"'
+    assert r.headers["cache-control"] == "private, no-store" and r.headers["x-content-type-options"] == "nosniff"
+    [line] = lines(db, "reports.export_downloaded")
+    assert (line.target_id, line.details) == (job.public_id, {"report": "call_detail", "format": "xlsx", "rows": 3})
+
+
+def test_download_answers_404_to_anyone_else(app, db, tenant, owner, super_admin):
+    job = ready(db, owner, tenant)
+    colleague = authenticate(TestClient(app), make_member(db, tenant, "c@test.com", MemberRole.manager))
+    operator = authenticate(TestClient(app), super_admin)
+    assert fetch(colleague, job).status_code == 404
+    assert operator.get(f"/api/reports/exports/{job.public_id}/download?tenant_id={tenant.id}").status_code == 404
+    assert fetch(authenticate(TestClient(app), owner), job).status_code == 200
+
+
+def test_download_answers_410_once_access_has_changed(app, db, tenant):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["billing", "support"])
+    job, client = ready(db, lead, tenant), authenticate(TestClient(app), lead)
+    lead.memberships[0].departments = ["support", "billing"]
+    db.commit()
+    assert fetch(client, job).status_code == 200  # the same departments in another order
+    lead.memberships[0].departments = ["support"]
+    db.commit()
+    r = fetch(client, job)
+    assert (r.status_code, r.json()["detail"]) == (410, "Your access has changed since this download was prepared")
+
+
+def test_download_answers_410_after_an_erase_since_it_was_built(owner_client, db, tenant, owner):
+    from backend.services.reports import epoch
+
+    job = ready(db, owner, tenant, epoch=epoch.current(db, tenant.id))
+    epoch.bump(db, tenant.id)
+    db.commit()
+    r = fetch(owner_client, job)
+    assert (r.status_code, r.json()["detail"]) == (410, exports.EXPIRED_MESSAGE)
+
+
+def test_an_operators_download_stops_when_the_organisation_is_switched_off(app, db, tenant, super_admin):
+    job, client = ready(db, super_admin, tenant), authenticate(TestClient(app), super_admin)
+    tenant.is_active = False
+    db.commit()
+    assert client.get(f"/api/reports/exports/{job.public_id}/download?tenant_id={tenant.id}").status_code == 410
+
+
+def test_download_needs_reports_export_still(app, db, tenant):
+    manager = make_member(db, tenant, "m@test.com", MemberRole.manager)
+    job, client = ready(db, manager, tenant), authenticate(TestClient(app), manager)
+    manager.memberships[0].can_export = False
+    db.commit()
+    assert fetch(client, job).status_code == 403
+
+
+def test_download_of_an_unfinished_expired_or_missing_file(owner_client, db, tenant, owner):
+    waiting = make_export(db, owner, tenant)
+    failed = make_export(db, owner, tenant, status="failed", request_hash="f")
+    lapsed = ready(db, owner, tenant, request_hash="l", expires_at=utcnow() - timedelta(seconds=1))
+    gone = ready(db, owner, tenant, request_hash="g")
+    exports.file_path(gone).unlink()
+    answers = [fetch(owner_client, job) for job in (waiting, failed, lapsed, gone)]
+    assert [(r.status_code, r.json()["detail"]) for r in answers] == [
+        (409, "This download isn't ready yet"), (409, "This download couldn't be prepared"),
+        (410, "This download has expired. Download the report again."),
+        (410, "This download has expired. Download the report again.")]
+    db.refresh(gone)
+    assert gone.status == "expired"
+    [line] = lines(db, "reports.export_expired")  # a missing file is written down (ruling Q16)
+    assert (line.target_id, line.details["report"]) == (gone.public_id, "call_detail")

@@ -12,12 +12,13 @@ from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.database import utcnow
 from backend.models import ReportExport
 from backend.permissions import Cap
 from backend.schemas.reports import ExportOut, ReportRequest
 from backend.services import audit_service, identity
 from backend.services.crypto import keyed_digest
-from backend.services.reports import render
+from backend.services.reports import epoch, render
 from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
 from backend.services.reports.registry import REPORTS, ReportContext
@@ -200,3 +201,41 @@ def export_out(export: ReportExport, now: datetime) -> ExportOut:
     return ExportOut(id=export.public_id, report=export.report_key, title=REPORTS[export.report_key].title,
                      format=export.fmt, status=status, rows=rows, truncated=export.truncated,
                      created_at=export.created_at, expires_at=export.expires_at, error=export.error)
+
+
+# --- listing and fetching
+NOT_READY = "This download isn't ready yet"
+NOT_PREPARED = "This download couldn't be prepared"
+EXPIRED_MESSAGE = "This download has expired. Download the report again."
+ACCESS_CHANGED = "Your access has changed since this download was prepared"
+
+
+def list_own(db: Session, scope: OrgScope, limit: int = 20) -> list[ReportExport]:
+    """This person's newest downloads in this organisation (the same ownership rule as everywhere else)."""
+    return list(db.scalars(select(ReportExport).where(*owned_by(scope))
+                           .order_by(ReportExport.created_at.desc(), ReportExport.id.desc()).limit(limit)))
+
+
+def ready_file(db: Session, scope: OrgScope, export: ReportExport, *, request: Request | None = None) -> Path:
+    """The path of a finished download's file, once access is re-checked as it is now. The path comes only from the
+    stored record. Never serves a file that was built before an erase, or under access the person no longer has."""
+    if scope.tenant is not None and not scope.tenant.is_active:
+        raise HTTPException(410, ACCESS_CHANGED)
+    if export.status in ACTIVE:
+        raise HTTPException(409, NOT_READY)
+    if export.status == FAILED:
+        raise HTTPException(409, NOT_PREPARED)
+    if export.status == EXPIRED or (export.expires_at is not None and export.expires_at <= utcnow()):
+        raise HTTPException(410, EXPIRED_MESSAGE)
+    path = file_path(export)
+    if path is None or not path.is_file():
+        export.status = EXPIRED
+        audit_service.record_in(db, scope, "reports.export_expired", request=request, target_type="report_export",
+                                target_id=export.public_id, details={"report": export.report_key, "reason": "missing"})
+        db.commit()
+        raise HTTPException(410, EXPIRED_MESSAGE)
+    if export.epoch != epoch.current(db, export.tenant_id):
+        raise HTTPException(410, EXPIRED_MESSAGE)  # an erase happened after the file was built
+    if export.fingerprint != scope_fingerprint(scope):
+        raise HTTPException(410, ACCESS_CHANGED)
+    return path
