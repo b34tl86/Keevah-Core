@@ -52,9 +52,28 @@ async def test_a_render_over_the_time_limit_is_ended_and_the_pool_starts_again(t
     pool = RenderPool(target=targets.dispatch, timeout=8)  # the child's start-up fits inside 8 s
     pool.start()
     try:
+        task = asyncio.create_task(pool.run(dataclasses.replace(SPEC, report_key="slow"), tmp_path / "slow"))
+        await until(lambda: (tmp_path / "slow").exists())
+        children = pool.processes()
         with pytest.raises(RenderTimeout):
-            await pool.run(dataclasses.replace(SPEC, report_key="slow"), tmp_path / "slow")
+            await asyncio.wait_for(task, 30)
+        assert children and not any(p.is_alive() for p in children)
+        pool._timeout = 60  # the fresh pool's cold start must not race the 8 s limit
+        assert (await asyncio.wait_for(pool.run(SPEC, tmp_path / "f"), 90)).rows == 1
+    finally:
+        pool.stop()
+
+
+async def test_a_timeout_raised_by_the_build_is_not_a_render_timeout(tmp_path):
+    pool = RenderPool(target=targets.dispatch)
+    pool.start()
+    try:
         assert (await asyncio.wait_for(pool.run(SPEC, tmp_path / "f"), 60)).rows == 1
+        children = pool.processes()
+        with pytest.raises(TimeoutError) as caught:
+            await asyncio.wait_for(pool.run(dataclasses.replace(SPEC, report_key="timeout"), tmp_path / "x"), 60)
+        assert not isinstance(caught.value, RenderTimeout)
+        assert pool.processes() == children and all(p.is_alive() for p in children)  # no restart
     finally:
         pool.stop()
 
