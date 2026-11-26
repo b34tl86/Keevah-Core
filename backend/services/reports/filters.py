@@ -72,6 +72,12 @@ def department_cell(key: str | None, scope: OrgScope, ctx: ReportContext) -> str
 
 
 # --- scope
+def in_view(department: str | None, scope: OrgScope) -> bool:
+    """Whether a department is one the viewer may see named. A department-limited member sees only their own; a call
+    about none is out of view, as department_cell treats it."""
+    return scope.departments is None or department in scope.departments
+
+
 def _own_departments(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
     """A department-limited member's departments filter keeps only their own departments; none left means all of
     theirs."""

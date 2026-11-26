@@ -472,6 +472,7 @@ The page description ends with how long ago the numbers were updated.
 Filters show as chips (dates, departments, outcome and so on). Select a chip to change it, or remove it. The chips read the same on screen, in print and in the PDF, so a printed report says what it covers.
 
 - **Downloads:** PDF, Excel or CSV, for people with **Download reports**, in the order the table is sorted on screen. A download stops at 50,000 rows of its long table and a PDF at 5,000, and says so; use Excel or CSV for the rest. Every download is recorded in the audit log.
+- A department-limited member sees people outside their departments as **Other departments** in Put through and Call detail, and the person filter offers and keeps only their departments' people.
 - **Call detail in a PDF** prints on landscape pages with every column. For long lists, Excel or CSV is better. Printing from the browser shows the rows on the page; people who can download are pointed to Excel or CSV for the rest.
 - **Durations** are shown as m:ss.
 - **Custom dates** run from 2000 to 2099.

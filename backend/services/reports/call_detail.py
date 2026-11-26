@@ -14,8 +14,10 @@ from backend.schemas.reports import Column, ReportRequest, ReportResult, Table
 from backend.services.call_service import in_scope
 from backend.services.reports import exporters
 from backend.services.reports.filters import (
+    OTHER_DEPARTMENTS_LABEL,
     OUTCOME_LABELS,
     department_cell,
+    in_view,
     report_header,
     report_query,
     resolve_period,
@@ -59,6 +61,7 @@ _COLUMNS = [
     ("needs_attention", "Needs attention", "bool"),
     ("spam", "Likely spam", "bool"),
 ]
+LIMITED_UNSORTABLE = frozenset({"put_through_to"})  # a department-limited sort on it would order the hidden names
 _SUMMARY_COLUMNS = [("ai_summary", "Summary", "text"), ("action_items", "Action items", "text")]
 COLUMNS = [Column(key=key, label=label, kind=kind, sortable=key in SORTABLE) for key, label, kind in _COLUMNS]
 SUMMARY_COLUMNS = [Column(key=key, label=label, kind=kind) for key, label, kind in _SUMMARY_COLUMNS]
@@ -99,7 +102,8 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     period = resolve_period(f, ctx.time_zone, ctx.today)
     total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
     first, size = page_window(req, ctx)
-    by, desc = SORTABLE.get(req.sort or "started_at"), req.desc
+    unsortable = LIMITED_UNSORTABLE if scope.departments is not None else frozenset()
+    by, desc = (None if req.sort in unsortable else SORTABLE.get(req.sort or "started_at")), req.desc
     if by is None:  # a column it can't sort by (a hand-edited link): the usual order, newest first
         by, desc = SORTABLE["started_at"], True
     page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN)
@@ -111,9 +115,13 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         "disposition": OUTCOME_LABELS[call["disposition"].value],
         "department": department_cell(call["department"], scope, ctx), "spam": call["spam_reason"] is not None,
     } for call in page]
-    columns = COLUMNS
+    for row, call in zip(rows, page, strict=True):
+        if not in_view(call["department"], scope):
+            row["put_through_to"] = OTHER_DEPARTMENTS_LABEL if call["put_through_to"] else call["put_through_to"]
+            row["transferred_to_extension"] = None
+    columns = [c.model_copy(update={"sortable": False}) if c.key in unsortable else c for c in COLUMNS]
     if scope.can(Cap.CALLS_VIEW):  # the call log's rule for summaries
-        columns = [*COLUMNS, *SUMMARY_COLUMNS]
+        columns = [*columns, *SUMMARY_COLUMNS]
         summaries = _summaries(db, scope, [call["id"] for call in page])
         for row, call in zip(rows, page, strict=True):
             row["ai_summary"], row["action_items"] = summaries.get(call["id"], (None, None))
