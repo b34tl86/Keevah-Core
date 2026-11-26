@@ -80,15 +80,24 @@ def _fail_row(db: Session, row: ReportExport, message: str, reason: str) -> None
     files = _files_of(row)
     row.status, row.error, row.finished_at = exports.FAILED, message, utcnow()
     row.file_name = None
-    _audit(db, row, "reports.export_failed", reason=reason)
+    _audit(db, row, "reports.export_failed", reason=reason,
+           rows=row.rows if row.rows is not None else row.counted_rows)
     db.commit()
     exports.unlink_files(files)
 
 
 # --- one round
+def _fail_left_running(db: Session) -> None:
+    """Only one loop builds, so when it is about to claim nothing may be running: a row still running was left by a
+    round that failed after its build (a locked database, say). It fails, so it frees its place under the caps."""
+    for row in list(db.scalars(select(ReportExport).where(ReportExport.status == exports.RUNNING))):
+        _fail_row(db, row, FAILED_ERROR, "error")
+
+
 def claim_next(db: Session) -> Claimed | None:
     """The oldest waiting job, marked running, if its requester's access is still what it was asked in. A job whose
     access changed fails here, before anything is built, and the next is taken."""
+    _fail_left_running(db)
     while True:
         row = db.scalar(select(ReportExport).where(ReportExport.status == exports.PENDING)
                         .order_by(ReportExport.created_at, ReportExport.id).limit(1))
@@ -101,20 +110,28 @@ def claim_next(db: Session) -> Claimed | None:
         if scope is None or exports.scope_fingerprint(scope) != row.fingerprint:
             _fail_row(db, row, ACCESS_CHANGED_WAITING, "access_changed")
             continue
-        row.file_name = f"{secrets.token_hex(16)}.{row.fmt}"  # random: never a report or template name
+        file_name = f"{secrets.token_hex(16)}.{row.fmt}"  # random: never a report or template name
         try:
-            out_path = exports.file_path(row)
+            out_path = exports.exports_dir(row.tenant_id) / file_name
         except (exports.ExportStorageError, OSError):
             log.exception("The downloads folder can't be used")
             _fail_row(db, row, FAILED_ERROR, "storage")
             continue
-        row.status, row.attempts = exports.RUNNING, row.attempts + 1
-        row.epoch, row.started_at = epoch.current(db, row.tenant_id), utcnow()
+        current = epoch.current(db, row.tenant_id)
+        # Compare and set: a job another writer changed meanwhile (failed when its template went) is never revived
+        claimed = db.execute(
+            update(ReportExport).where(ReportExport.id == row.id, ReportExport.status == exports.PENDING)
+            .values(status=exports.RUNNING, attempts=ReportExport.attempts + 1, epoch=current, file_name=file_name,
+                    started_at=utcnow())
+            .execution_options(synchronize_session=False))
+        if claimed.rowcount != 1:
+            db.rollback()
+            continue
+        db.commit()
         spec = RenderSpec(tenant_id=row.tenant_id, user_id=row.user_id, membership_id=row.membership_id,
                           report_key=row.report_key, template_id=row.template_id, request_json=row.request_json,
-                          fmt=row.fmt, row_cap=row_cap_for(row.fmt), epoch=row.epoch, mask_forced=row.mask_forced,
+                          fmt=row.fmt, row_cap=row_cap_for(row.fmt), epoch=current, mask_forced=row.mask_forced,
                           fingerprint=row.fingerprint)
-        db.commit()
         return Claimed(export_id=row.id, public_id=row.public_id, spec=spec, out_path=out_path)
 
 
@@ -246,13 +263,18 @@ async def work(session_factory: sessionmaker, pool: RenderPool) -> None:
 
 # --- after a restart
 def _sweep_part_files() -> None:
-    """Part files a killed build left. Run before the worker starts, so no build is writing one."""
+    """Part files a killed build left. Run before the worker starts, so no build is writing one. A folder it can't
+    read is logged and ends the sweep: it never stops Keevah starting."""
     root = identity.data_home() / exports.FOLDER
-    if root.is_symlink() or not root.is_dir():
-        return
-    for folder in root.iterdir():
-        if folder.is_dir() and not folder.is_symlink():
-            exports.unlink_files(folder.glob("*.part"))
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return
+        for folder in root.iterdir():
+            if folder.is_dir() and not folder.is_symlink():
+                exports.unlink_files(list(folder.glob("*.part")))
+    except OSError as exc:
+        log.warning("Couldn't sweep the unfinished download files in %s (%s)", exports.FOLDER,
+                    exc.strerror or type(exc).__name__)
 
 
 def recover_interrupted(session_factory: sessionmaker) -> int:
