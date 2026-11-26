@@ -61,6 +61,11 @@ it("keeps only a column the server can sort by, and a page the server takes", ()
   expect(parseReportView(new URLSearchParams("page=999999")).page).toBe(999_999);
   expect(parseReportView(new URLSearchParams("page=1000001")).page).toBe(1); // over the server's 1,000,000
 });
+it("drops a caller-number sort while numbers are masked", () => {
+  expect(parseReportView(new URLSearchParams("sort=caller_id"), true).sort).toBeNull();
+  expect(parseReportView(new URLSearchParams("sort=caller_id"), false).sort).toBe("caller_id");
+  expect(parseReportView(new URLSearchParams("sort=started_at&desc=false"), true)).toEqual({ page: 1, sort: "started_at", desc: false });
+});
 it("writes only what differs from the defaults, in a stable order, and reads back the same", () => {
   expect(reportSearchParams(DEFAULT_FILTERS).toString()).toBe("");
   const f = { ...DEFAULT_FILTERS, range: "custom" as const, date_from: "2026-11-01", date_to: "2026-11-10", departments: ["sales", "none"] };
