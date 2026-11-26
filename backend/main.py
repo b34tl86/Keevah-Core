@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import FastAPI
@@ -119,8 +119,12 @@ async def lifespan(_app: FastAPI):
             for task in (schedules_task, exports_task):
                 if task is not None:
                     task.cancel()
-                    with suppress(asyncio.CancelledError):
+                    try:  # each on its own: one failing on its way out never skips the other or the pool
                         await task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        log.exception("A background task failed while stopping")
         finally:
             render_pool.stop()
         await scheduler.stop()

@@ -98,7 +98,12 @@ def _lines(org, action: str) -> list[AuditEvent]:
 
 
 def sent_line(org, to: str) -> AuditEvent:
-    [line] = [l for l in _lines(org, "reports.schedule_sent") if l.details.get("to") == to]
+    """The sent line of the member at `to`: found by their membership id, as the line holds no address."""
+    from backend.models import Membership
+
+    membership_id = org.db.scalar(select(Membership.id).join(User, Membership.user_id == User.id)
+                                  .where(User.email == to, Membership.tenant_id == org.tenant.id))
+    [line] = [l for l in _lines(org, "reports.schedule_sent") if l.details.get("recipient") == membership_id]
     return line
 
 

@@ -318,7 +318,21 @@ async def test_a_template_refused_in_the_build_pauses_the_schedule(org, mail, db
     s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
     assert (s.status, s.paused_reason) == ("paused", "missing_department")
     assert [m["to"] for m in mail] == ["full@allowed.test"] and len(pool.calls) == 2  # nothing more after the pause
-    assert latest_run(db).status == "sent"
+    r = latest_run(db)
+    assert (r.status, r.reason, r.sent, r.skipped, r.failed) == ("sent", "missing_department", 1, 0, 0)
+    assert s.consecutive_failures == 0  # a pause is not a failed run
+
+
+async def test_a_run_paused_before_anything_went_is_skipped_with_the_pause_code(org, mail, db):
+    db.add(ReportScheduleRecipient(tenant_id=org.tenant.id, schedule_id=org.schedule.id,
+                                   membership_id=mid(org.owner)))  # the owner's copy is built first
+    db.commit()
+    pool = FakePool(error=lambda n: render.AccessChanged("owner narrowed") if n == 1 else None)
+    await run(org, pool)
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    assert (s.status, s.paused_reason) == ("paused", "owner_access") and mail == []
+    r = latest_run(db)
+    assert (r.status, r.reason, r.sent, r.failed) == ("skipped", "owner_access", 0, 0)
 
 
 async def test_a_stopped_pool_leaves_the_run_for_recovery(org, mail, db):
@@ -359,6 +373,75 @@ async def test_run_record_counts_and_the_sent_line(org, mail, fake_pool, db):
         "recipient": mid(org.billing_only), "delivery": "attachment", "format": "csv", "rows": 1,
         "downgraded": None, "manual": False}
     assert "format" not in sent_line(org, "ann@gmail.test").details  # a link has no format
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action.like("reports.schedule_%"))).all()
+    assert lines and not any("@" in json.dumps(l.details) for l in lines)  # ids only: no address in any line
+
+
+# --- fix round 1: one recipient's error never ends the run, and a send that went is always audited
+async def test_an_error_formatting_one_copy_fails_that_recipient_only(org, mail, fake_pool, db, monkeypatch):
+    original = schedules.format_report_email
+
+    def broken_first(**kw):
+        if not mail and len(fake_pool.calls) == 1:  # full's copy
+            raise RuntimeError("database is locked")
+        return original(**kw)
+    monkeypatch.setattr(schedules, "format_report_email", broken_first)
+    await run(org, fake_pool)
+    assert sorted(m["to"] for m in mail) == ["ann@gmail.test", "billing@allowed.test", "nocalls@allowed.test",
+                                             "noexport@allowed.test"]
+    r = latest_run(db)
+    assert (r.status, r.sent, r.skipped, r.failed) == ("sent", 4, 0, 1)
+    assert skipped_line(org, mid(org.full)).details["reason"] == "send_failed"
+    assert not any(path.exists() for _, path in fake_pool.calls)
+
+
+async def test_an_error_finding_one_recipient_fails_that_recipient_only(org, mail, fake_pool, db, monkeypatch):
+    real = schedules.recipient_for
+
+    def locked_for_full(db_, plan, membership_id):
+        if membership_id == mid(org.full):
+            raise RuntimeError("database is locked")
+        return real(db_, plan, membership_id)
+    monkeypatch.setattr(schedules, "recipient_for", locked_for_full)
+    await run(org, fake_pool)
+    assert len(mail) == 4 and (latest_run(db).sent, latest_run(db).failed) == (4, 1)
+
+
+async def test_a_sent_line_whose_first_commit_fails_is_written_on_the_retry(org, mail, fake_pool, db, monkeypatch):
+    real, failed_once = schedules._audit_run, []
+
+    def flaky(db_, plan, action, details):
+        if action == "reports.schedule_sent" and not failed_once:
+            failed_once.append(True)
+            raise RuntimeError("database is locked")
+        return real(db_, plan, action, details)
+    monkeypatch.setattr(schedules, "_audit_run", flaky)
+    await run(org, fake_pool)
+    assert failed_once and sent_line(org, "full@allowed.test")       # written on the second try
+    assert len(mail) == 5 and (latest_run(db).sent, latest_run(db).failed) == (5, 0)
+
+
+async def test_a_sent_copy_whose_line_cant_be_written_is_logged_and_still_counted_sent(org, mail, fake_pool, db,
+                                                                                       monkeypatch, caplog):
+    real = schedules._audit_run
+
+    def never_for_full(db_, plan, action, details):
+        if action == "reports.schedule_sent" and details["recipient"] == mid(org.full):
+            raise RuntimeError("database is locked")
+        return real(db_, plan, action, details)
+    monkeypatch.setattr(schedules, "_audit_run", never_for_full)
+    await run(org, fake_pool)
+    assert len(mail) == 5 and (latest_run(db).sent, latest_run(db).failed) == (5, 0)  # it went: never send_failed
+    assert not [l for l in org.db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.schedule_skipped"))]
+    assert any("audit line couldn't be written" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_run_that_cant_be_finished_is_logged(org, mail, fake_pool, db, monkeypatch, caplog):
+    def locked(*args, **kwargs):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(schedules, "finish_run", locked)
+    assert await run(org, fake_pool) == 1 and len(mail) == 5
+    assert any("couldn't be finished" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_run_whose_row_went_meanwhile_sends_nothing_more(org, mail, db, engine):
@@ -428,3 +511,48 @@ def test_lifespan_stops_the_schedules_before_the_pool(engine, tmp_path, monkeypa
     with TestClient(main.create_app()):
         assert began.wait(10)
     assert seen == [(True, False)] and pool.stopped
+
+
+def test_a_task_that_raises_on_its_way_out_never_skips_the_other_or_the_pool(engine, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import main
+    from backend.services.scheduler import Scheduler
+
+    sched = Scheduler(sessionmaker(bind=engine), lock_path=tmp_path / "s.lock")
+
+    async def start() -> bool:
+        return True
+
+    class Pool:
+        started = stopped = False
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+    pool, began, ended = Pool(), threading.Event(), []
+
+    async def raising(session_factory, p):
+        began.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise RuntimeError("database is locked") from None
+
+    async def downloads(session_factory, p):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            ended.append(pool.stopped)
+            raise
+    monkeypatch.setattr(sched, "start", start)
+    monkeypatch.setattr(main, "scheduler", sched)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(main, "render_pool", pool)
+    monkeypatch.setattr(main.export_jobs, "work", downloads)
+    monkeypatch.setattr(main.schedules, "work", raising)
+    with TestClient(main.create_app()):
+        assert began.wait(10)
+    assert ended == [False] and pool.stopped

@@ -665,10 +665,15 @@ def _count_run(db: Session, schedule: ReportSchedule, failed: bool, now: datetim
         pause(db, schedule, "failures", actor=db.get(User, schedule.owner_user_id), actor_role="schedule")
 
 
-def finish_run(db: Session, run_id: int, *, sent: int, skipped: int, failed: int, reason: str | None = None) -> None:
+def finish_run(db: Session, run_id: int, *, sent: int, skipped: int, failed: int, reason: str | None = None,
+               paused: str | None = None) -> None:
     """The run's outcome, once. A run row gone meanwhile (template deleted, organisation erased) or already finished
-    ends quietly (T14)."""
-    outcome = FAILED if reason is not None or (failed > 0 and sent == 0) else SENT if sent > 0 else SKIPPED
+    ends quietly (T14). A run its schedule's pause ended part-way keeps the pause code as its reason: sent when
+    anything went, otherwise skipped, and never a failure."""
+    if paused is not None:
+        outcome, reason = (SENT if sent > 0 else SKIPPED), paused
+    else:
+        outcome = FAILED if reason is not None or (failed > 0 and sent == 0) else SENT if sent > 0 else SKIPPED
     now = utcnow()
     marked = db.execute(update(ReportScheduleRun)
                         .where(ReportScheduleRun.id == run_id, ReportScheduleRun.status == SENDING)
@@ -835,8 +840,8 @@ def _fail_run(db: Session, plan: RunPlan, reason: str) -> None:
     finish_run(db, plan.run_id, sent=0, skipped=0, failed=0, reason=reason)  # commits the line with the run
 
 
-def _finish(db: Session, run_id: int, sent: int, skipped: int, failed: int) -> None:
-    finish_run(db, run_id, sent=sent, skipped=skipped, failed=failed)
+def _finish(db: Session, run_id: int, sent: int, skipped: int, failed: int, paused: str | None) -> None:
+    finish_run(db, run_id, sent=sent, skipped=skipped, failed=failed, paused=paused)
 
 
 def _pause_now(db: Session, plan: RunPlan, reason: str) -> None:
@@ -862,14 +867,29 @@ def _deliver(db: Session, plan: RunPlan, rec: Recipient, config, message: tuple[
     if not sent:  # the server's words stay out of the log: they can name the address
         _skip(db, plan, rec.membership_id, "send_failed")
         return "failed", None
+    # Ids only: the recipient is their membership, never their address
     details = {"report": plan.report_key, "period": _period_out(plan), "recipient": rec.membership_id,
-               "to": rec.email, "delivery": mode, "rows": rows, "downgraded": downgraded, "manual": plan.manual,
+               "delivery": mode, "rows": rows, "downgraded": downgraded, "manual": plan.manual,
                "filters": rec.filters}
     if mode == "attachment":
         details["format"] = rec.spec.fmt
-    _audit_run(db, plan, "reports.schedule_sent", details)
-    db.commit()
+    _record_sent(db, plan, rec, details)
     return "sent", None
+
+
+def _record_sent(db: Session, plan: RunPlan, rec: Recipient, details: dict) -> None:
+    """The sent line for a copy that went: tried twice, and never raises, so a copy that went is never taken for
+    one that failed. A line that can't be written at all is logged."""
+    for attempt in range(2):
+        try:
+            _audit_run(db, plan, "reports.schedule_sent", details)
+            db.commit()
+            return
+        except Exception:
+            db.rollback()
+            if attempt:
+                log.exception("A scheduled report went out but its audit line couldn't be written "
+                              "(schedule %s, recipient %s)", plan.schedule_id, rec.membership_id)
 
 
 def _unlink(path: Path) -> None:
@@ -886,8 +906,8 @@ def _refused_reason(refused: templates.TemplateRefused) -> str | None:
 
 
 async def _send_one(plan: RunPlan, rec: Recipient, config, off, pool: RenderPool) -> str:
-    """Build and send one recipient's copy: "sent", "skipped", "failed", or "stop" when the run ends here. Its file is
-    deleted on every path."""
+    """Build and send one recipient's copy: "sent", "skipped", "failed", "paused:<code>" when a pause ends the run, or
+    "stop" when the run is to send nothing more. Its file is deleted on every path."""
     spec = rec.spec
     try:
         out = exports.exports_dir(plan.tenant_id) / f"schedule-{secrets.token_urlsafe(16)}.{spec.fmt}"
@@ -902,7 +922,7 @@ async def _send_one(plan: RunPlan, rec: Recipient, config, off, pool: RenderPool
             except render.AccessChanged:
                 if rec.user_id == plan.owner_user_id:
                     await off(_pause_now, plan, "owner_access")
-                    return "stop"
+                    return "paused:owner_access"
                 await off(_skip, plan, rec.membership_id, "no_access")
                 return "skipped"
             except templates.TemplateRefused as refused:
@@ -911,7 +931,7 @@ async def _send_one(plan: RunPlan, rec: Recipient, config, off, pool: RenderPool
                     await off(_skip, plan, rec.membership_id, "no_access")
                     return "skipped"
                 await off(_pause_now, plan, reason)
-                return "stop"
+                return f"paused:{reason}"
             except PoolStopped:
                 raise  # shutting down: the run stays sending, for fail_interrupted
             except (worker.RenderTimeout, worker.RenderCrashed) as err:
@@ -951,21 +971,47 @@ async def _send_run(plan: RunPlan, off, pool: RenderPool) -> None:
         await off(_fail_run, plan, "no_server" if config is None else "no_tls")
         return
     sent = skipped = failed = 0
+    paused = None
     for membership_id in plan.recipients:
         await asyncio.sleep(0)  # between recipients, a waiting download gets the pool (T10)
-        found = await off(_next_recipient, plan, membership_id)
-        if found is None:
-            break
-        if isinstance(found, str):
-            skipped += 1
-            continue
-        outcome = await _send_one(plan, found, config, off, pool)
+        outcome = await _recipient_round(plan, membership_id, config, off, pool)
         if outcome == "stop":
+            break
+        if outcome.startswith("paused:"):
+            paused = outcome.removeprefix("paused:")
             break
         sent += outcome == "sent"
         skipped += outcome == "skipped"
         failed += outcome == "failed"
-    await off(_finish, plan.run_id, sent, skipped, failed)
+    try:
+        await off(_finish, plan.run_id, sent, skipped, failed, paused)
+    except Exception:  # the row stays sending, and fail_interrupted takes it within the hour
+        log.exception("A scheduled report run couldn't be finished (schedule %s, run %s)", plan.schedule_id,
+                      plan.run_id)
+
+
+async def _recipient_round(plan: RunPlan, membership_id: int, config, off, pool: RenderPool) -> str:
+    """One recipient, start to finish. Any error (a locked database, say) fails that recipient only: logged, recorded
+    as send_failed as far as it can be, and the run goes on to the next. A copy that went is never counted here: its
+    send never raises (_deliver)."""
+    try:
+        found = await off(_next_recipient, plan, membership_id)
+        if found is None:
+            return "stop"
+        if isinstance(found, str):
+            return "skipped"
+        return await _send_one(plan, found, config, off, pool)
+    except PoolStopped:
+        raise
+    except Exception:
+        log.exception("A scheduled report copy couldn't be sent (schedule %s, recipient %s)", plan.schedule_id,
+                      membership_id)
+        try:
+            await off(_skip, plan, membership_id, "send_failed")
+        except Exception:
+            log.exception("Couldn't record the failed copy (schedule %s, recipient %s)", plan.schedule_id,
+                          membership_id)
+        return "failed"
 
 
 def _with_session(session_factory: sessionmaker, fn: Callable, *args):
