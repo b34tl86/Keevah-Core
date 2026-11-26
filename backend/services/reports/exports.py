@@ -70,6 +70,18 @@ def file_path(export: ReportExport) -> Path | None:
     return exports_dir(export.tenant_id) / export.file_name if export.file_name else None
 
 
+def existing_file(export: ReportExport) -> Path | None:
+    """The file if it is there, found without creating any folder (a read must not make them). A symbolic link is
+    never followed."""
+    if not export.file_name:
+        return None
+    folder = identity.data_home() / FOLDER / str(export.tenant_id)
+    path = folder / export.file_name
+    if folder.is_symlink() or path.is_symlink() or not path.is_file():
+        return None
+    return path
+
+
 def new_public_id() -> str:
     return secrets.token_urlsafe(16)
 
@@ -227,11 +239,13 @@ def ready_file(db: Session, scope: OrgScope, export: ReportExport, *, request: R
         raise HTTPException(409, NOT_PREPARED)
     if export.status == EXPIRED or (export.expires_at is not None and export.expires_at <= utcnow()):
         raise HTTPException(410, EXPIRED_MESSAGE)
-    path = file_path(export)
-    if path is None or not path.is_file():
+    path = existing_file(export)
+    if path is None:
         export.status = EXPIRED
         audit_service.record_in(db, scope, "reports.export_expired", request=request, target_type="report_export",
-                                target_id=export.public_id, details={"report": export.report_key, "reason": "missing"})
+                                target_id=export.public_id,
+                                details={"report": export.report_key, "format": export.fmt, "rows": export.rows,
+                                         "reason": "missing"})
         db.commit()
         raise HTTPException(410, EXPIRED_MESSAGE)
     if export.epoch != epoch.current(db, export.tenant_id):
