@@ -24,10 +24,11 @@ from backend.schemas.reports import (
 )
 from backend.services import audit_service, local_time
 from backend.services.reports import exporters
+from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
     department_label,
-    mask_number,
+    scoped_filters,
 )
 from backend.services.reports.registry import REPORTS, ReportContext, ReportDef
 from backend.services.scope import OrgScope
@@ -152,14 +153,6 @@ def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
     return report.build(db, scope, request, _context(db, scope, for_export=False))
 
 
-def _audit_filters(filters: ReportFilters) -> dict:
-    """The filters a download used, as the audit log keeps them: never a caller's full number."""
-    used = filters.model_dump(mode="json", exclude_defaults=True)
-    if "caller_number" in used:
-        used["caller_number"] = mask_number(used["caller_number"])
-    return used
-
-
 @router.post("/{key}/export")
 @limiter.limit(EXPORT_LIMIT)
 def export_report(key: str, body: ExportRequest, request: Request, db: Session = Depends(get_db),
@@ -167,15 +160,18 @@ def export_report(key: str, body: ExportRequest, request: Request, db: Session =
     """The report as a file. Downloads take customer data out of the system, so each is audited."""
     report = _report(key)
     filters = _scoped(body.filters, scope)
-    result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc),
-                          _context(db, scope, for_export=True))
+    ctx = _context(db, scope, for_export=True)
+    result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc), ctx)
     media_type, render = FORMATS[body.format]
     content = render(result)  # a CSV streams from the result after the response starts
     rows = len(result.tables[0].rows) if result.tables else 0
     if body.format == "pdf":
         rows = min(rows, exporters.PDF_ROW_LIMIT)
     audit_service.record_in(db, scope, "reports.exported", request=request, details={
-        "report": key, "format": body.format, "rows": rows, "filters": _audit_filters(filters)})
+        "report": key, "format": body.format, "rows": rows, "filters": audit_filters(
+            scoped_filters(filters, scope, ctx.people_departments),
+            known_people=frozenset(ctx.people_departments),
+            known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})})
     db.commit()
     headers = {"Content-Disposition":
                f'attachment; filename="{key.replace("_", "-")}-{utcnow():%Y%m%d-%H%M%S}.{body.format}"'}
