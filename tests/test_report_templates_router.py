@@ -628,3 +628,14 @@ def test_a_full_access_owners_patch_is_taken_as_sent(owner_client, db, tenant, o
     db.expire_all()
     row = db.get(ReportTemplate, template.id)
     assert (row.filters["people"], row.filters["departments"]) == (["Omar Haddad", "Lina Park"], ["support", "none"])
+
+
+def test_a_limited_owner_whose_template_names_only_another_departments_person_runs_empty(app, db, tenant, lead,
+                                                                                         directory, calls):
+    template = make_template(db, lead, tenant, filters={**DAY, "people": ["Sara Ali"]})
+    client, url = authenticate(TestClient(app), lead), f"/api/reports/templates/{template.id}"
+    run = client.post(f"{url}/run", json={}, headers=CSRF)
+    assert run.status_code == 200 and run.json()["tables"][0]["total_rows"] == 0  # fails closed, as for a recipient
+    assert "Person: none in your departments" in run.json()["chips"] and "Sara Ali" not in json.dumps(run.json())
+    csv_text = client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF).text
+    assert "+15550002222" not in csv_text and "+15550001111" not in csv_text
