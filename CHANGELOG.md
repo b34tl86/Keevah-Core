@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- **Report templates.** Save a report with its filters and sort as a template, private to you or shared with roles and departments. Everyone runs a template in their own access, so a department-limited member still sees only their departments, and a saved caller number shows masked to others. Clone a shared template into your own, and delete one from its Danger zone by typing its name. Templates are kept in organisation backups, and are removed with their owner, with an erased caller, and when history is cleared. Two new permissions: **Build and save reports** (Owners, Admins and Managers) and **Share report templates** (Owners and Admins). Custom roles tick them under Settings → Roles & permissions.
+- **Report templates.** Save a report with its filters and sort as a template, private to you or shared with roles and departments. Everyone runs a template in their own access, so a department-limited member still sees only their departments, and a saved caller number shows masked to others. Clone a shared template into your own, and delete one from its Danger zone by typing its name. Templates are kept in organisation backups, and are removed with their owner, with an erased caller, and, when history is cleared, those that save a caller number. Two new permissions: **Build and save reports** (Owners, Admins and Managers) and **Share report templates** (Owners and Admins). Custom roles tick them under Settings → Roles & permissions.
 
 ## [1.18.0] - 2026-11-26
 
