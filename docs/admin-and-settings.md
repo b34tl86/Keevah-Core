@@ -551,6 +551,8 @@ can't be demoted, switched off or removed. For the built-ins that works out as:
 An organisation's admins change a person's sign-in details (email, password, two-step) only when that person
 belongs to no other organisation. Otherwise only the person (My account) or a super admin can.
 
+- **Upgrade:** the built-in Manager now holds `reports.build`, so a custom role with `members.change_role` but without `reports.build` can no longer give or manage Managers; tick Build and save reports on that role to restore it.
+
 The table below is the earlier, per-feature view; where it says "Admin" read Owner and Admin, and "Viewer" Staff.
 
 | Capability | Super admin | Admin | Viewer |

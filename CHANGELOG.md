@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Report templates.** Save a report with its filters and sort as a template, private to you or shared with roles and departments. Everyone runs a template in their own access, so a department-limited member still sees only their departments, and a saved caller number shows masked to others. Clone a shared template into your own, and delete one from its Danger zone by typing its name. Templates are kept in organisation backups, and are removed with their owner, with an erased caller, and, when history is cleared, those that save a caller number. Two new permissions: **Build and save reports** (Owners, Admins and Managers) and **Share report templates** (Owners and Admins). Custom roles tick them under Settings → Roles & permissions.
 
+### Changed
+- **Managers can build reports, so custom roles may need Build.** A custom role with `members.change_role` but without `reports.build` can no longer give or manage Managers, because the built-in Manager now holds it. Tick **Build and save reports** on that role to restore it.
+- **Clearing history is audited for templates.** The `tenant.history_cleared` line counts the report templates removed, and the confirmation says they go.
+
 ## [1.18.0] - 2026-11-26
 
 Super admins can permanently delete operators and accounts from the Accounts page, alongside report security and email fixes.
