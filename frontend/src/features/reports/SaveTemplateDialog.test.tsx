@@ -175,3 +175,32 @@ it("has no Share in the all-organisations view, where there is nothing to share 
   await waitFor(() => expect(screen.getByRole("button", { name: "Delete template…" })).toBeEnabled());
   expect(screen.queryByRole("button", { name: "Share…" })).not.toBeInTheDocument();
 });
+it("counts characters, not UTF-16 units: 80 emoji are accepted", async () => {
+  const { user, dialog } = await openSaveDialog();
+  const saved = mockTemplateSave(makeTemplate({ id: 21 }));
+  const emoji = "😀".repeat(80); // 160 UTF-16 units, 80 characters: the server accepts it
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: emoji } });
+  await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toMatchObject({ name: emoji });
+});
+it("refuses 81 emoji", async () => {
+  const { user, dialog } = await openSaveDialog();
+  const saved = mockTemplateSave(makeTemplate({ id: 21 }));
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "😀".repeat(81) } });
+  await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+  expect(await within(dialog).findByText("Use 80 characters or fewer.")).toBeInTheDocument();
+  expect(saved).toHaveLength(0);
+});
+it("clones a template named with 80 emoji under a default name the form accepts", async () => {
+  mockCatalog(); mockTemplate(makeTemplate({ id: 12, name: "😀".repeat(80), is_owner: false, can_manage: false }));
+  mockTemplateRun(makeReportResult());
+  const cloned = mockTemplateClone(makeTemplate({ id: 22 }));
+  const { user } = renderRoutes([...templateRoutes, { path: "/reports/t/22", element: <p>Copy opened</p> }],
+    { path: "/reports/t/12", me: makeMe("manager") });
+  await user.click(await screen.findByRole("button", { name: "Clone…" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByLabelText("Name")).toHaveValue(`Copy of ${"😀".repeat(72)}`);
+  await user.click(within(dialog).getByRole("button", { name: "Clone" }));
+  await waitFor(() => expect(cloned).toHaveLength(1));
+});

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { afterEach, describe, expect, it } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
+import { templateKeys } from "@/features/reports/templates";
 import type { CallerFound, CallerSearch } from "./api";
 import { looksLikeNumber } from "./api";
 import { CallerDataPage } from "./CallerDataPage";
@@ -86,10 +87,10 @@ function mockApi(found: CallerSearch = { caller: makeCaller(), matches: null, op
 
 async function searchFor(text: string) {
   const user = userEvent.setup();
-  renderPage(<CallerDataPage />, { path: "/settings/caller-data", me: makeMe("admin") });
+  const { queryClient } = renderPage(<CallerDataPage />, { path: "/settings/caller-data", me: makeMe("admin") });
   await user.type(await screen.findByLabelText("Phone number or name"), text);
   await user.click(screen.getByRole("button", { name: "Search" }));
-  return user;
+  return Object.assign(user, { queryClient });
 }
 
 describe("CallerDataPage", () => {
@@ -138,6 +139,16 @@ describe("CallerDataPage", () => {
     await waitFor(() => expect(sent.erased).toHaveLength(2));
     expect(sent.erased[1]).toEqual({ number: "050 123 4567", confirm: "0501234567", opt_out: true });
     await waitFor(() => expect(sent.searches).toHaveLength(2)); // looked again after the erase
+  });
+
+  it("asks again for the report templates once a caller is erased (some went with them)", async () => {
+    mockApi();
+    const user = await searchFor("050 123 4567");
+    user.queryClient.setQueryData(templateKeys.list(7), { mine: [], shared: [] });
+    const erase = await screen.findByRole("region", { name: "Erase this caller's data" });
+    await user.type(within(erase).getByLabelText("Type the number to confirm"), "0501234567");
+    await user.click(within(erase).getByRole("button", { name: "Erase this caller's data" }));
+    await waitFor(() => expect(user.queryClient.getQueryState(templateKeys.list(7))?.isInvalidated).toBe(true));
   });
 
   it("stops recording and transcribing a number, and starts again", async () => {
