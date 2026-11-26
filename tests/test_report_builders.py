@@ -308,3 +308,14 @@ def test_registry_lists_the_four_reports_in_order_and_each_builds(db, owner, ten
     for key, d in REPORTS.items():
         assert d.key == key and d.title and d.description
         assert d.build(db, scope_for(db, owner, tenant), req(), context()).key == key
+
+
+def test_caller_sort_refused_when_masked(db, owner, tenant):
+    for hour, number in ((10, "+971505550333"), (11, "+971505550111"), (12, "+971505550222")):
+        report_call(db, tenant, started_at=datetime(2026, 11, 20, hour), caller_id=number)
+    scope = scope_for(db, owner, tenant)
+    plain = build_call_detail(db, scope, req(sort="caller_id", desc=False), context()).tables[0]
+    assert [row["caller_id"][-3:] for row in plain.rows] == ["111", "222", "333"]
+    masked = build_call_detail(db, scope, req(sort="caller_id", desc=False, mask_numbers=True), context()).tables[0]
+    assert [row["started_at"].hour for row in masked.rows] == [12, 11, 10]  # newest first, never by number
+    assert "caller_id" not in [c.key for c in masked.columns if c.sortable]

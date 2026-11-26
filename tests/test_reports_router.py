@@ -164,6 +164,13 @@ def test_a_download_follows_the_sort_on_screen(owner_client, calls):
     assert numbers(sort="caller_id", desc=True) == ["+15550002222", "+15550001111"]
 
 
+def test_a_masked_download_ignores_a_caller_sort(owner_client, calls):
+    resp = owner_client.post("/api/reports/call_detail/export", headers=CSRF, json={
+        "filters": {**DAY, "mask_numbers": True}, "format": "csv", "sort": "caller_id", "desc": False})
+    numbers = [row[1] for row in list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))[1:]]
+    assert numbers == ["•••222", "•••111"]  # newest first; sorted by number it would be 111, 222
+
+
 def test_dates_at_the_calendars_edges_are_refused_not_a_crash(owner_client):
     edge = {"range": "custom", "date_from": "9999-12-30", "date_to": "9999-12-31"}
     resp = run(owner_client, filters=edge)

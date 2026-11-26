@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
 SUMMARY_CHUNK = 500  # page ids per summaries query, so a 50,000-row download never sends one huge IN
 
+# Every column here whose value goes through shown_number must also be in MASKED_UNSORTABLE below (callback_number is
+# masked too, but is not sortable). A new sortable number column is added to both.
 SORTABLE: dict[str, InstrumentedAttribute] = {
     "started_at": CallLog.started_at, "caller_id": CallLog.caller_id, "caller_name": CallLog.caller_name,
     "caller_company": CallLog.caller_company, "disposition": CallLog.disposition,
@@ -62,6 +64,7 @@ _COLUMNS = [
     ("spam", "Likely spam", "bool"),
 ]
 LIMITED_UNSORTABLE = frozenset({"put_through_to"})  # a department-limited sort on it would order the hidden names
+MASKED_UNSORTABLE = frozenset({"caller_id"})  # while numbers are masked, the order would give them away
 _SUMMARY_COLUMNS = [("ai_summary", "Summary", "text"), ("action_items", "Action items", "text")]
 COLUMNS = [Column(key=key, label=label, kind=kind, sortable=key in SORTABLE) for key, label, kind in _COLUMNS]
 SUMMARY_COLUMNS = [Column(key=key, label=label, kind=kind) for key, label, kind in _SUMMARY_COLUMNS]
@@ -102,7 +105,8 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     period = resolve_period(f, ctx.time_zone, ctx.today)
     total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
     first, size = page_window(req, ctx)
-    unsortable = LIMITED_UNSORTABLE if scope.departments is not None else frozenset()
+    unsortable = ((LIMITED_UNSORTABLE if scope.departments is not None else frozenset())
+                  | (MASKED_UNSORTABLE if f.mask_numbers else frozenset()))
     by, desc = (None if req.sort in unsortable else SORTABLE.get(req.sort or "started_at")), req.desc
     if by is None:  # a column it can't sort by (a hand-edited link): the usual order, newest first
         by, desc = SORTABLE["started_at"], True
