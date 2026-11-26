@@ -2,7 +2,7 @@
 // People are invited to an organisation from its Members page; here operators add other operators, fix an account's
 // details, and switch a login off everywhere.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { EllipsisIcon, PencilIcon, PlusIcon, SearchXIcon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
+import { EllipsisIcon, PencilIcon, PlusIcon, SearchXIcon, Trash2Icon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -13,7 +13,13 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTableControls } from "@/hooks/use-table-controls";
 import { errorMessage } from "@/lib/errors";
@@ -110,6 +116,15 @@ export function UsersPage() {
       invalidate();
     },
   });
+  const deleteAccount = useMutation({
+    mutationFn: (account: Account) => accountApi.remove(account.id),
+    meta: { handlesErrors: true },
+    onSuccess: (_d, account) => {
+      toast.success(`${account.full_name} deleted`);
+      invalidate();
+    },
+    onError: (error) => toast.error(errorMessage(error), { duration: Infinity }),
+  });
 
   const onSwitchOff = async (account: Account, trigger: HTMLElement | null) => {
     const ok = await confirm({
@@ -120,6 +135,16 @@ export function UsersPage() {
     });
     refocusSoon(trigger);
     if (ok) switchOff.mutate(account);
+  };
+  const onDelete = async (account: Account, trigger: HTMLElement | null) => {
+    const ok = await confirm({
+      title: `Delete ${account.full_name}?`,
+      description: "This permanently removes the account and all its memberships. This cannot be undone.",
+      confirmLabel: "Delete account",
+      destructive: true,
+    });
+    refocusSoon(trigger);
+    if (ok) deleteAccount.mutate(account);
   };
 
   const clearFilters = () => {
@@ -244,6 +269,7 @@ export function UsersPage() {
                               onEdit={openEdit}
                               onSwitchOff={(a, trigger) => void onSwitchOff(a, trigger)}
                               onSwitchOn={(a) => switchOn.mutate(a)}
+                              onDelete={(a, trigger) => void onDelete(a, trigger)}
                             />
                           )}
                         </TableCell>
@@ -273,11 +299,13 @@ function RowActions({
   onEdit,
   onSwitchOff,
   onSwitchOn,
+  onDelete,
 }: {
   account: Account;
   onEdit: (account: Account, trigger: HTMLElement | null) => void;
   onSwitchOff: (account: Account, trigger: HTMLElement | null) => void;
   onSwitchOn: (account: Account) => void;
+  onDelete: (account: Account, trigger: HTMLElement | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   // When an item opens a dialog, that dialog owns focus; don't let the menu pull it back.
@@ -323,6 +351,17 @@ function RowActions({
             Switch on
           </DropdownMenuItem>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          onSelect={() => {
+            handOff.current = true;
+            onDelete(account, trigger.current);
+          }}
+        >
+          <Trash2Icon aria-hidden="true" />
+          Delete
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

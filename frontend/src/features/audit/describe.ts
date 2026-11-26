@@ -33,6 +33,7 @@ const LABELS: Record<string, string> = {
   "user.password_reset": "Reset a user's password",
   "user.two_step_reset": "Reset two-step sign-in",
   "user.deactivated": "Deactivated a user",
+  "user.deleted": "Deleted an account",
   "user.reactivated": "Reactivated a user",
   "user.invited": "Invited a user",
   "user.invite_resent": "Sent an invite again",
