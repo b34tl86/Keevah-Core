@@ -1,0 +1,75 @@
+import asyncio
+import dataclasses
+import os
+import time
+
+import pytest
+
+import tests.report_worker_targets as targets
+from backend.services.reports.render import RenderOutcome, RenderSpec
+from backend.services.reports.worker import PoolStopped, RenderCrashed, RenderPool, RenderTimeout
+
+SPEC = RenderSpec(tenant_id=1, user_id=1, membership_id=None, report_key="pid", template_id=None,
+                  request_json="{}", fmt="csv", row_cap=10, epoch=0, mask_forced=False, fingerprint="x")
+
+
+async def until(condition, seconds=30):
+    for _ in range(int(seconds * 10)):
+        if condition():
+            return
+        await asyncio.sleep(0.1)
+    raise AssertionError("timed out")
+
+
+async def test_render_runs_in_a_spawned_child(tmp_path):
+    pool = RenderPool(target=targets.dispatch)
+    pool.start()
+    try:
+        assert await asyncio.wait_for(pool.run(SPEC, tmp_path / "f"), 60) == RenderOutcome(1, False)
+    finally:
+        pool.stop()
+    pid, method = (tmp_path / "f").read_text().split()
+    assert int(pid) != os.getpid() and method == "spawn"
+
+
+async def test_stop_ends_a_running_render_within_2_seconds_and_nothing_restarts_the_pool(tmp_path):
+    pool = RenderPool(target=targets.dispatch)
+    pool.start()
+    task = asyncio.create_task(pool.run(dataclasses.replace(SPEC, report_key="slow"), tmp_path / "f"))
+    await until(lambda: (tmp_path / "f").exists())
+    children, began = pool.processes(), time.monotonic()
+    pool.stop()
+    assert time.monotonic() - began < 2 and children and not any(p.is_alive() for p in children)
+    with pytest.raises(PoolStopped):
+        await asyncio.wait_for(task, 30)
+    assert not pool.started and pool.processes() == []  # run did not bring the pool back (Q10)
+    with pytest.raises(PoolStopped):
+        await pool.run(SPEC, tmp_path / "g")
+    pool.stop()  # idempotent
+
+
+async def test_a_render_over_the_time_limit_is_ended_and_the_pool_starts_again(tmp_path):
+    pool = RenderPool(target=targets.dispatch, timeout=8)  # the child's start-up fits inside 8 s
+    pool.start()
+    try:
+        with pytest.raises(RenderTimeout):
+            await pool.run(dataclasses.replace(SPEC, report_key="slow"), tmp_path / "slow")
+        assert (await asyncio.wait_for(pool.run(SPEC, tmp_path / "f"), 60)).rows == 1
+    finally:
+        pool.stop()
+
+
+async def test_a_crashed_child_gives_a_fresh_pool(tmp_path):
+    pool = RenderPool(target=targets.dispatch)
+    pool.start()
+    try:
+        with pytest.raises(RenderCrashed):
+            await asyncio.wait_for(pool.run(dataclasses.replace(SPEC, report_key="crash"), tmp_path / "x"), 60)
+        assert (await asyncio.wait_for(pool.run(SPEC, tmp_path / "f"), 60)).rows == 1
+    finally:
+        pool.stop()
+
+
+async def test_a_pool_that_is_not_started_builds_nothing(tmp_path):
+    with pytest.raises(PoolStopped):
+        await RenderPool(target=targets.dispatch).run(SPEC, tmp_path / "f")
