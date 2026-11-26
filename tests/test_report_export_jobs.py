@@ -312,3 +312,82 @@ def test_lifespan_starts_the_pool_and_worker_only_with_the_scheduler_lock(engine
         if holds_lock:
             assert began.wait(10)  # Q16: wait for the worker to begin, never race the shutdown
     assert (pool.started, worked == [pool], pool.stopped) == (holds_lock, holds_lock, True)
+
+
+# --- fix round 1
+async def test_a_job_left_running_by_a_failed_round_is_failed_and_frees_its_slot(factory, db, tenant, owner,
+                                                                                 monkeypatch):
+    stuck, after = make_export(db, owner, tenant), make_export(db, owner, tenant, request_hash="after")
+    real = export_jobs.finish
+
+    def locked(*args):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(export_jobs, "finish", locked)
+    with pytest.raises(RuntimeError):
+        await export_jobs.run_next(factory, FakePool())
+    db.refresh(stuck)
+    left = exports.file_path(stuck)
+    assert stuck.status == "running" and left.is_file()
+    monkeypatch.setattr(export_jobs, "finish", real)
+    await export_jobs.run_next(factory, FakePool())  # the only loop is about to claim: nothing may be running
+    db.refresh(stuck), db.refresh(after)
+    assert (stuck.status, stuck.error, after.status) == ("failed", export_jobs.FAILED_ERROR, "ready")
+    assert not left.exists()
+    assert [l.details["reason"] for l in lines(db, "reports.export_failed")] == ["error"]
+
+
+async def test_the_failed_audit_line_names_the_report_format_and_rows(factory, db, tenant, owner):
+    make_export(db, owner, tenant, counted_rows=7, membership_id=None)  # access changed: another membership
+    await export_jobs.run_next(factory, FakePool())
+    assert lines(db, "reports.export_failed")[0].details == {
+        "report": "call_detail", "format": "xlsx", "rows": 7, "reason": "access_changed"}
+
+
+def test_a_job_failed_between_the_look_and_the_claim_stays_failed(factory, db, tenant, owner, monkeypatch):
+    job = make_export(db, owner, tenant)
+    real = export_jobs.load_scope
+
+    def meanwhile(db_, **kw):  # as deleting its template (Task 9) fails it, from another session
+        with factory() as other:
+            other.get(ReportExport, job.id).status = "failed"
+            other.commit()
+        return real(db_, **kw)
+    monkeypatch.setattr(export_jobs, "load_scope", meanwhile)
+    with factory() as session:
+        assert export_jobs.claim_next(session) is None
+    db.refresh(job)
+    assert (job.status, job.attempts) == ("failed", 0)
+
+
+def test_a_start_up_sweep_that_cannot_read_the_folder_never_stops_the_start(factory, tenant, monkeypatch):
+    exports.exports_dir(tenant.id)
+
+    def unreadable(self, *a):
+        raise PermissionError("denied")
+    monkeypatch.setattr(type(exports.exports_root()), "glob", unreadable)
+    assert export_jobs.recover_interrupted(factory) == 0
+
+
+def test_the_app_starts_and_stops_the_pool_when_recovery_fails(engine, tmp_path, monkeypatch):
+    from backend import main
+
+    sched = Scheduler(sessionmaker(bind=engine), lock_path=tmp_path / "s.lock")
+
+    async def start() -> bool:
+        return True
+
+    async def work(session_factory, p):
+        return None
+
+    def broken(session_factory):
+        raise RuntimeError("database is locked")
+    pool = LifecyclePool()
+    monkeypatch.setattr(sched, "start", start)
+    monkeypatch.setattr(main, "scheduler", sched)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(main, "render_pool", pool)
+    monkeypatch.setattr(main.export_jobs, "recover_interrupted", broken)
+    monkeypatch.setattr(main.export_jobs, "work", work)
+    with TestClient(main.create_app()):
+        pass
+    assert (pool.started, pool.stopped) == (True, True)

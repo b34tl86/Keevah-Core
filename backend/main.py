@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 
@@ -62,6 +63,7 @@ from backend.spa import register_spa
 
 # Before the app starts: keys and passwords are taken out of every log line, and the level is LOG_LEVEL's (INFO).
 log_safety.configure(settings)
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -91,14 +93,18 @@ async def lifespan(_app: FastAPI):
     for job in webhooks.jobs(SessionLocal):  # sending webhook events: only where the timed jobs run
         scheduler.add(job)
     exports_task = None
-    if await scheduler.start():
+    holds_lock = await scheduler.start()
+    if holds_lock:
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
         knowledge_jobs.resume_interrupted(engine)  # likewise once: reads the last run left unfinished
-        # Background downloads: likewise one process only, so builds run one at a time
-        render_pool.start()
-        export_jobs.recover_interrupted(SessionLocal)
-        exports_task = asyncio.create_task(export_jobs.work(SessionLocal, render_pool))
     try:
+        if holds_lock:  # background downloads: likewise one process only, so builds run one at a time
+            render_pool.start()  # inside the try, so the finally always stops it
+            try:
+                export_jobs.recover_interrupted(SessionLocal)
+            except Exception:  # never stops the start; the worker fails anything still running before it claims
+                log.exception("Couldn't recover the downloads a restart interrupted")
+            exports_task = asyncio.create_task(export_jobs.work(SessionLocal, render_pool))
         yield
     finally:
         alert_service.install(None)
