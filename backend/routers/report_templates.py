@@ -1,4 +1,4 @@
-"""Saved report templates (#49): save, change, share, clone and delete. Listing, opening and running are Task 5's.
+"""Saved report templates (#49): list, open, run, download, save, change, share, clone and delete.
 
 The organisation comes from ?tenant_id= through org_scope, never from the body. Who may change a template is
 templates.can_manage: its owner (who also needs reports.build), or a Share holder who sees every department.
@@ -11,20 +11,27 @@ from backend.database import utcnow
 from backend.dependencies import get_db, org_scope
 from backend.models import ReportTemplate, Role
 from backend.permissions import Cap
-from backend.routers.reports import REPORT_NOT_FOUND, report_context
+from backend.middleware.rate_limit import limit_per_user
+from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response, report_context
 from backend.schemas.report_templates import (
+    ShareOption,
+    ShareOptions,
     SharesIn,
     SharesOut,
     TemplateChange,
     TemplateClone,
     TemplateCreate,
+    TemplateExport,
+    TemplateList,
     TemplateOut,
+    TemplateRun,
+    TemplateSummary,
 )
-from backend.schemas.reports import ReportFilters
-from backend.services import audit_service
+from backend.schemas.reports import DepartmentOption, ReportFilters, ReportResult
+from backend.services import audit_service, roles
 from backend.services.reports import templates
 from backend.services.reports.audit import audit_filters
-from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_label
+from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_keys, department_label
 from backend.services.reports.registry import REPORTS, ReportContext
 from backend.services.scope import OrgScope
 
@@ -59,18 +66,23 @@ def _out(db: Session, scope: OrgScope, template: ReportTemplate, ctx: ReportCont
         problem = None
     except templates.TemplateRefused as refused:
         problem = refused.detail
-    manage = templates.can_manage(scope, template)
-    report = REPORTS.get(template.report_key)
+    summary = _summary(db, scope, template)
     return TemplateOut(
-        id=template.id, name=template.name, report_key=template.report_key,
-        report_title=report.title if report else template.report_key,
-        owner_name=template.owner.full_name or NO_NAME, is_owner=templates.is_owner(scope, template),
-        can_manage=manage, shared_with=_shared_with(db, template), tenant_id=template.tenant_id,
-        updated_at=template.updated_at, version=template.version, filters=filters, sort=template.sort,
+        **summary.model_dump(), version=template.version, filters=filters, sort=template.sort,
         desc=template.desc, problem=problem,
         shares=SharesOut(roles=sorted(s.role_id for s in template.shares if s.role_id is not None),
                          departments=sorted(s.department for s in template.shares if s.department is not None))
-        if manage else None)
+        if summary.can_manage else None)
+
+
+def _summary(db: Session, scope: OrgScope, template: ReportTemplate) -> TemplateSummary:
+    report = REPORTS.get(template.report_key)
+    return TemplateSummary(
+        id=template.id, name=template.name, report_key=template.report_key,
+        report_title=report.title if report else template.report_key,
+        owner_name=template.owner.full_name or NO_NAME, is_owner=templates.is_owner(scope, template),
+        can_manage=templates.can_manage(scope, template), shared_with=_shared_with(db, template),
+        tenant_id=template.tenant_id, updated_at=template.updated_at)
 
 
 def _audit_filters(filters: ReportFilters, scope: OrgScope, ctx: ReportContext) -> dict:
@@ -109,6 +121,69 @@ def _claim(db: Session, template: ReportTemplate, version: int) -> None:
     if claimed.rowcount == 0:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, templates.STALE)
+
+
+def _share_options(db: Session, scope: OrgScope) -> ShareOptions | None:
+    if scope.tenant is None or not scope.can(Cap.REPORTS_SHARE):
+        return None
+    keys = department_keys([scope.tenant]) - {NO_DEPARTMENT}
+    if scope.departments is not None:
+        keys &= scope.departments
+    options = sorted((DepartmentOption(key=k, label=department_label(k)) for k in keys),
+                     key=lambda o: (o.label.casefold(), o.key))
+    visible_roles = [] if scope.departments is not None else roles.visible(db, scope.tenant.id)
+    return ShareOptions(roles=[ShareOption(id=r.id, name=r.name) for r in visible_roles], departments=options)
+
+
+def _refused(refusal: templates.TemplateRefused) -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, refusal.detail)
+
+
+@router.get("", response_model=TemplateList)
+def list_templates(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> TemplateList:
+    summaries = [_summary(db, scope, t) for t in templates.visible_templates(db, scope)]
+    return TemplateList(
+        mine=[s for s in summaries if s.is_owner], shared=[s for s in summaries if not s.is_owner],
+        share_options=_share_options(db, scope), can_build=scope.can(Cap.REPORTS_BUILD))
+
+
+@router.get("/{template_id}", response_model=TemplateOut)
+def open_template(template_id: int, db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> TemplateOut:
+    template = templates.visible_template(db, scope, template_id)
+    return _out(db, scope, template, report_context(db, scope, for_export=False))
+
+
+@router.post("/{template_id}/run", response_model=ReportResult)
+def run_template(template_id: int, body: TemplateRun, db: Session = Depends(get_db),
+                 scope: OrgScope = Depends(VIEW)) -> ReportResult:
+    """The template as the viewer's own access sees it. Unsaved filters are for those who may change the template:
+    anyone else is refused (not ignored), whatever else they hold."""
+    template = templates.visible_template(db, scope, template_id)
+    if body.filters is not None:
+        if not templates.can_manage(scope, template):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, templates.NOT_YOURS)
+        _changing(scope, template)
+    limit_per_user(_RUN, "report-run", scope.user.id)
+    try:
+        request = templates.template_request(db, scope, template, body.page, body.sort, body.desc,
+                                             edited=body.filters, page_size=body.page_size)
+    except templates.TemplateRefused as refusal:
+        raise _refused(refusal) from None
+    # The builder narrows the filters to the viewer's departments and people (scoped_filters), as run_report relies on
+    return REPORTS[template.report_key].build(db, scope, request, report_context(db, scope, for_export=False))
+
+
+@router.post("/{template_id}/export")
+def export_template(template_id: int, body: TemplateExport, request: Request, db: Session = Depends(get_db),
+                    scope: OrgScope = Depends(EXPORT)) -> Response:
+    template = templates.visible_template(db, scope, template_id)
+    limit_per_user(_EXPORT, "report-export", scope.user.id)
+    try:
+        report_request = templates.template_request(db, scope, template, 1, body.sort, body.desc)
+    except templates.TemplateRefused as refusal:
+        raise _refused(refusal) from None
+    return export_response(db, scope, request, template.report_key, report_request, body.format,
+                           audit_extra={"template": template.id})
 
 
 @router.post("", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)

@@ -281,6 +281,11 @@ ROWS: list[Row] = [
     # --- report templates (#49 project 1): reports.build saves; changing needs the owner, or reports.share with every
     # department; a role share lets every Manager see Harbourline's admin's template.
     Row("POST", "/api/reports/templates", outsider(MANAGERS, HIDDEN)),  # past the guard: 422, no body
+    Row("GET", "/api/reports/templates", outsider(MANAGERS, HIDDEN)),
+    Row("GET", "/api/reports/templates/{template_id}", outsider(MANAGERS, HIDDEN)),
+    Row("POST", "/api/reports/templates/{template_id}/run", outsider(MANAGERS, HIDDEN), body={}),
+    Row("POST", "/api/reports/templates/{template_id}/export", outsider({**MANAGERS, "manager_no_export": DENY}, HIDDEN),
+        body={"format": "csv"}),  # reports.export
     Row("PATCH", "/api/reports/templates/{template_id}", outsider(ADMINS, HIDDEN), body={"version": 1, "name": "Renamed"}),
     Row("PUT", "/api/reports/templates/{template_id}/shares", outsider(ADMINS, HIDDEN), body={"roles": [], "departments": []}),
     Row("POST", "/api/reports/templates/{template_id}/clone", outsider(MANAGERS, HIDDEN), body={"name": "Copy"}),

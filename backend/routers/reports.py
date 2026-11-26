@@ -152,24 +152,32 @@ def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
 def export_report(key: str, body: ExportRequest, request: Request, db: Session = Depends(get_db),
                   scope: OrgScope = Depends(EXPORT)) -> Response:
     """The report as a file. Downloads take customer data out of the system, so each is audited."""
-    report = _report(key)
+    _report(key)
     limit_per_user(_EXPORT, "report-export", scope.user.id)
-    filters = _scoped(body.filters, scope)
+    report_request = ReportRequest(filters=_scoped(body.filters, scope), sort=body.sort, desc=body.desc)
+    return export_response(db, scope, request, key, report_request, body.format)
+
+
+def export_response(db: Session, scope: OrgScope, request: Request, key: str, report_request: ReportRequest,
+                    fmt: str, *, audit_extra: dict | None = None) -> Response:
+    """Build, render, audit and answer a download. The file name is the report's key and the time, never anything a
+    person typed. The caller counts the rate limit hit, so each route counts one."""
+    filters = report_request.filters
     ctx = report_context(db, scope, for_export=True)
-    result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc), ctx)
-    media_type, render = FORMATS[body.format]
+    result = REPORTS[key].build(db, scope, report_request, ctx)
+    media_type, render = FORMATS[fmt]
     content = render(result)  # a CSV streams from the result after the response starts
     rows = len(result.tables[0].rows) if result.tables else 0
-    if body.format == "pdf":
+    if fmt == "pdf":
         rows = min(rows, exporters.PDF_ROW_LIMIT)
     audit_service.record_in(db, scope, "reports.exported", request=request, details={
-        "report": key, "format": body.format, "rows": rows, "filters": audit_filters(
+        "report": key, "format": fmt, "rows": rows, "filters": audit_filters(
             scoped_filters(filters, scope, ctx.people_departments),
             known_people=frozenset(ctx.people_departments),
-            known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})})
+            known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT}), **(audit_extra or {})})
     db.commit()
     headers = {"Content-Disposition":
-               f'attachment; filename="{key.replace("_", "-")}-{utcnow():%Y%m%d-%H%M%S}.{body.format}"'}
-    if body.format == "csv":
+               f'attachment; filename="{key.replace("_", "-")}-{utcnow():%Y%m%d-%H%M%S}.{fmt}"'}
+    if fmt == "csv":
         return StreamingResponse(content, media_type=media_type, headers=headers)
     return Response(content, media_type=media_type, headers=headers)
