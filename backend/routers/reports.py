@@ -6,7 +6,6 @@ org_scope, never from the body, and a department-limited person is offered, and 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from limits import parse
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
@@ -28,8 +27,10 @@ from backend.services.reports import exporters
 from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
+    department_keys,
     department_label,
     scoped_filters,
+    tenants_in_view,
 )
 from backend.services.reports.registry import REPORTS, ReportContext, ReportDef
 from backend.services.scope import OrgScope
@@ -51,32 +52,21 @@ REPORT_NOT_FOUND = "Report not found"
 ALL_ORGANISATIONS = "All organisations"
 
 
-def _tenants_in_view(db: Session, scope: OrgScope) -> list[Tenant]:
-    """The scope's organisation, or every one by name for an operator's all-organisations view."""
-    if scope.tenant is None:
-        return list(db.scalars(select(Tenant).order_by(Tenant.name)))
-    return [scope.tenant]
-
-
 def _zone_name(tenants: list[Tenant]) -> str:
     """The zone the organisations all share, else UTC. Never scope.zone, which is UTC for operators."""
     zones = {t.time_zone or "UTC" for t in tenants}
     return zones.pop() if len(zones) == 1 else "UTC"
 
 
-def _department_keys(tenants: list[Tenant]) -> set[str]:
-    return {key for t in tenants for key in (t.department_extensions or {})}
-
-
 def _department_labels(tenants: list[Tenant]) -> dict[str, str]:
-    keys = _department_keys(tenants) | {NO_DEPARTMENT}
+    keys = department_keys(tenants) | {NO_DEPARTMENT}
     return {key: department_label(key) for key in keys}
 
 
 def _department_options(tenants: list[Tenant], scope: OrgScope) -> list[DepartmentOption]:
     """The departments the viewer may choose from, by label; "No department" last, and only for someone who sees
     every department."""
-    keys = _department_keys(tenants)
+    keys = department_keys(tenants)
     if scope.departments is not None:
         keys &= scope.departments
     keys.discard(NO_DEPARTMENT)
@@ -123,7 +113,7 @@ def _scoped(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
 
 
 def _context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext:
-    tenants = _tenants_in_view(db, scope)
+    tenants = tenants_in_view(db, scope)
     zone_name = _zone_name(tenants)
     return ReportContext(
         organisation=scope.tenant.name if scope.tenant is not None else ALL_ORGANISATIONS,
@@ -140,7 +130,7 @@ def _context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext
 
 @router.get("", response_model=ReportCatalog)
 def catalog(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> ReportCatalog:
-    tenants = _tenants_in_view(db, scope)
+    tenants = tenants_in_view(db, scope)
     return ReportCatalog(
         reports=[ReportInfo(key=r.key, title=r.title, description=r.description) for r in REPORTS.values()],
         departments=_department_options(tenants, scope),

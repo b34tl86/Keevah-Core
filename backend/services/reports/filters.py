@@ -11,13 +11,15 @@ from typing import TYPE_CHECKING
 from sqlalchemy import ColumnElement, Select, false, or_, select
 
 from backend.database import utcnow
-from backend.models import CallLog, Disposition
+from backend.models import CallLog, Disposition, Tenant
 from backend.schemas.reports import Card, Period, ReportFilters
 from backend.services import local_time
 from backend.services.call_service import _NUMBER_LIKE, _NUMBER_SEPARATORS, in_scope
 from backend.services.returning_callers import STAFF_MATCHES
 
 if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
     from backend.services.reports.registry import ReportContext
     from backend.services.scope import OrgScope
 
@@ -72,6 +74,17 @@ def department_cell(key: str | None, scope: OrgScope, ctx: ReportContext) -> str
 
 
 # --- scope
+def tenants_in_view(db: Session, scope: OrgScope) -> list[Tenant]:
+    """The scope's organisation, or every one by name for an operator's all-organisations view."""
+    if scope.tenant is None:
+        return list(db.scalars(select(Tenant).order_by(Tenant.name)))
+    return [scope.tenant]
+
+
+def department_keys(tenants: list[Tenant]) -> set[str]:
+    return {key for t in tenants for key in (t.department_extensions or {})}
+
+
 def in_view(department: str | None, scope: OrgScope) -> bool:
     """Whether a department is one the viewer may see named. A department-limited member sees only their own; a call
     about none is out of view, as department_cell treats it."""
