@@ -364,6 +364,22 @@ def manager(db, tenant):
 
 
 @pytest.fixture
+def lead(db, tenant):
+    """A Manager who sees only support."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+
+
+@pytest.fixture
+def billing_lead(db, tenant):
+    """A Manager who sees only billing."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "billing@test.com", MemberRole.manager, departments=["billing"])
+
+
+@pytest.fixture
 def staff(db, tenant):
     from backend.models import MemberRole
 

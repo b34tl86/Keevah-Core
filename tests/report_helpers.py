@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
-from backend.models import CallLog
-from backend.services import local_time
+from backend.models import CallLog, ReportTemplate, ReportTemplateShare
+from backend.services import local_time, roles
 from backend.services.reports.registry import ReportContext
 from backend.services.scope import OrgScope, resolve_scope
 from tests.conftest import make_call_log
@@ -30,3 +30,23 @@ def context(**overrides) -> ReportContext:
         "organisation": "Test Corp", "generated_by": "Owner", "time_zone": "UTC", "today": TODAY,
         "department_labels": {"billing": "Billing", "support": "Support"}, "departments": ("billing", "support"),
         "organisation_count": None, "for_export": False, **overrides})
+
+
+def make_template(db, user, tenant, *, report_key="call_detail", filters=None, role_ids=(), departments=(),
+                  name="Weekly calls") -> ReportTemplate:
+    """A saved template owned by `user` in `tenant`; tenant None makes an operator's all-organisations one."""
+    membership = next((m for m in user.memberships if tenant is not None and m.tenant_id == tenant.id), None)
+    row = ReportTemplate(
+        tenant_id=tenant.id if tenant else None, owner_user_id=user.id,
+        owner_membership_id=membership.id if membership else None, name=name, report_key=report_key,
+        filters=filters or {},
+        shares=[*(ReportTemplateShare(role_id=r) for r in role_ids),
+                *(ReportTemplateShare(department=d) for d in departments)])
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def manager_role(db) -> int:
+    return roles.builtin(db, "manager").id

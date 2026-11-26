@@ -333,6 +333,8 @@ ORG_ROWS: dict[str, str] = {
     "webhooks": "tenant_id = :t",  # #40; the signing secret and address stay encrypted with the server's key
     "webhook_deliveries": "tenant_id = :t",
     "caller_opt_outs": "tenant_id = :t",  # #37: hashes of numbers not to transcribe, never the numbers
+    "report_templates": "tenant_id = :t",  # saved reports; an operator's all-organisations ones (no organisation) stay out
+    "report_template_shares": "template_id IN (SELECT id FROM report_templates)",
 }
 # Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, calendar sign-ins still in
 # progress, and backups' own records.
