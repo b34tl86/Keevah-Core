@@ -1,11 +1,11 @@
 """Saved report templates: what is sent to save, change, share and clone one, and what comes back."""
 import unicodedata
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-from backend.schemas.reports import DepartmentFilter, DepartmentOption, ReportFilters
+from backend.schemas.reports import MAX_PAGE, DepartmentFilter, DepartmentOption, ReportFilters
 
 
 def _clean_name(value: str) -> str:
@@ -93,3 +93,30 @@ class TemplateOut(TemplateSummary):
     desc: bool
     problem: str | None
     shares: SharesOut | None
+
+
+class TemplateList(BaseModel):
+    mine: list[TemplateSummary]
+    shared: list[TemplateSummary]
+    share_options: ShareOptions | None
+    can_build: bool
+
+
+class TemplateRun(BaseModel):
+    """Running a saved template. `filters` are an unsaved change, for people who may change the template."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filters: ReportFilters | None = None
+    page: Annotated[int, Field(ge=1, le=MAX_PAGE)] = 1
+    page_size: Annotated[int, Field(ge=1, le=200)] = 50
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None
+    desc: bool = True
+
+
+class TemplateExport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["pdf", "xlsx", "csv"]
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None
+    desc: bool = True

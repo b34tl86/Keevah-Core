@@ -1,14 +1,17 @@
 import json
+import re
+from datetime import datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from backend.models import AuditEvent, ReportTemplate, Role
+from backend.middleware.rate_limit import LIMIT_EXCEEDED
+from backend.models import AuditEvent, MemberRole, ReportTemplate, Role
 from backend.services import roles
 from backend.services.reports import templates
-from tests.conftest import authenticate, make_member
-from tests.report_helpers import make_template
-from tests.test_reports_router import CSRF, DAY
+from tests.conftest import authenticate, make_call_log, make_member
+from tests.report_helpers import make_template, manager_role
+from tests.test_reports_router import CSRF, DAY, calls, directory  # noqa: F401  (shared fixtures, not copies)
 
 
 def save(client, query="", **body):
@@ -230,3 +233,220 @@ def test_cloning_for_someone_who_sees_none_of_the_people_is_refused(app, db, ten
     client = authenticate(TestClient(app), lead)
     resp = client.post(f"/api/reports/templates/{named.id}/clone", json={"name": "Copy"}, headers=CSRF)
     assert resp.status_code == 409 and resp.json()["detail"] == templates.NO_PEOPLE_LEFT
+
+
+def test_others_cannot_change_the_saved_caller_number(owner_client, admin_client, db):
+    body = save(owner_client, filters={**DAY, "caller_number": "+971501234567"},
+                shares={"roles": [roles.builtin(db, "admin").id]}).json()
+    url = f"/api/reports/templates/{body['id']}"
+    seen = admin_client.get(url).json()
+    assert seen["filters"]["caller_number"] == "•••567" and seen["can_manage"] and not seen["is_owner"]
+    assert admin_client.patch(url, headers=CSRF, json={"version": 1, "filters": {
+        **seen["filters"], "range": "today"}}).status_code == 200
+    db.expire_all()
+    row = db.get(ReportTemplate, body["id"])
+    assert (row.filters["caller_number"], row.filters["range"]) == ("+971501234567", "today")
+    # Anything a non-owner sends for the number or the match is ignored, not taken
+    for version, sent in ((2, {"caller_number": None}), (3, {"caller_number": "+9715", "caller_match": "starts_with"})):
+        assert admin_client.patch(url, headers=CSRF, json={"version": version, "filters": {
+            **DAY, "range": "today", **sent}}).status_code == 200
+        db.expire_all()
+        row = db.get(ReportTemplate, body["id"])
+        assert row.filters["caller_number"] == "+971501234567" and row.filters.get("caller_match", "exact") == "exact"
+
+
+def test_non_owner_rows_chips_and_download_hide_the_saved_number(owner_client, manager_client, db, tenant):
+    for hour in (9, 11):
+        make_call_log(db, tenant, caller_id="+971501234567", started_at=datetime(2026, 10, 20, hour, 0))
+    tid = save(owner_client, filters={**DAY, "caller_number": "+971501234567"},
+               shares={"roles": [manager_role(db)]}).json()["id"]
+    url = f"/api/reports/templates/{tid}"
+    run = manager_client.post(f"{url}/run", json={"sort": "caller_id", "desc": False}, headers=CSRF)
+    assert run.status_code == 200
+    text = json.dumps(run.json())
+    assert "+971501234567" not in text and "501234567" not in text
+    started = [r["started_at"] for r in run.json()["tables"][0]["rows"]]
+    assert started == sorted(started, reverse=True) and len(started) == 2  # Project 0: a masked caller sort is newest first
+    csv_text = manager_client.post(f"{url}/export", json={"format": "csv", "sort": "caller_id"}, headers=CSRF).text
+    assert "+971501234567" not in csv_text and "501234567" not in csv_text
+    assert "+971501234567" in json.dumps(owner_client.post(f"{url}/run", json={}, headers=CSRF).json())  # the owner's own
+
+
+def test_get_and_clone_of_shared_template_hide_out_of_scope_people(owner_client, app, db, lead, directory):
+    tid = save(owner_client, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"], "departments": ["billing", "support"],
+                                      "caller_number": "+971501234567"},
+               shares={"roles": [manager_role(db)]}).json()["id"]
+    client = authenticate(TestClient(app), lead)
+    seen = client.get(f"/api/reports/templates/{tid}").json()["filters"]
+    assert (seen["people"], seen["departments"], seen["caller_number"]) == (["Omar Haddad"], ["support"], "•••567")
+    clone = client.post(f"/api/reports/templates/{tid}/clone", json={"name": "Mine"}, headers=CSRF).json()
+    row = db.get(ReportTemplate, clone["id"])
+    assert row.filters["people"] == ["Omar Haddad"] and row.filters["departments"] == ["support"]
+    assert "caller_number" not in row.filters and "caller_match" not in row.filters
+    only_billing = save(owner_client, name="Billing people", filters={**DAY, "people": ["Sara Ali"]},
+                        shares={"roles": [manager_role(db)]}).json()["id"]
+    assert client.get(f"/api/reports/templates/{only_billing}").json()["filters"]["people"] == []
+    refused = client.post(f"/api/reports/templates/{only_billing}/clone", json={"name": "x"}, headers=CSRF)
+    assert refused.status_code == 409 and refused.json()["detail"] == templates.NO_PEOPLE_LEFT
+
+
+def test_list_excludes_unshared_private_templates(owner_client, manager_client, staff_client, db):
+    own_private = save(owner_client, name="Owner private").json()["id"]
+    own_shared = save(owner_client, name="For managers", shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    mgr_private = save(manager_client, name="Manager private").json()["id"]
+    seen = manager_client.get("/api/reports/templates").json()
+    assert [t["id"] for t in seen["mine"]] == [mgr_private] and [t["id"] for t in seen["shared"]] == [own_shared]
+    assert seen["share_options"] is None and seen["can_build"] is True
+    owner_seen = owner_client.get("/api/reports/templates").json()
+    assert {t["id"] for t in owner_seen["mine"]} == {own_private, own_shared} and owner_seen["shared"] == []
+    assert staff_client.get("/api/reports/templates").status_code == 403
+
+
+def test_list_offers_share_options_to_sharers_only(owner_client, app, db, tenant, directory):
+    options = owner_client.get("/api/reports/templates").json()["share_options"]
+    assert {"Owner", "Admin", "Manager"} <= {r["name"] for r in options["roles"]}
+    labels = [d["label"] for d in options["departments"]]
+    assert labels == sorted(labels, key=str.casefold)
+    assert {"billing", "support"} <= {d["key"] for d in options["departments"]}
+    sharer = Role(tenant_id=tenant.id, name="Support lead", caps=["reports.view", "reports.build", "reports.share"])
+    db.add(sharer)
+    db.commit()
+    limited = authenticate(TestClient(app), make_member(db, tenant, "sl@test.com", sharer, departments=["support"]))
+    seen = limited.get("/api/reports/templates").json()["share_options"]
+    assert seen["roles"] == [] and [d["key"] for d in seen["departments"]] == ["support"]
+
+
+def test_an_owner_with_no_full_name_is_listed_as_a_colleague(admin_client, manager, db, tenant):
+    manager.full_name = ""
+    db.commit()
+    make_template(db, manager, tenant, role_ids=[roles.builtin(db, "admin").id])
+    shared = admin_client.get("/api/reports/templates").json()["shared"]
+    assert [t["owner_name"] for t in shared] == ["A colleague"]
+
+
+def test_private_template_of_colleague_is_404_on_get_run_clone(manager_client, app, db, tenant):
+    tid = save(manager_client).json()["id"]
+    colleague = authenticate(TestClient(app), make_member(db, tenant, "m2@test.com", MemberRole.manager))
+    url = f"/api/reports/templates/{tid}"
+    for resp in (colleague.get(url), colleague.post(f"{url}/run", json={}, headers=CSRF),
+                 colleague.post(f"{url}/clone", json={"name": "x"}, headers=CSRF),
+                 colleague.post(f"{url}/export", json={"format": "csv"}, headers=CSRF),
+                 colleague.patch(url, json={"version": 1, "name": "x"}, headers=CSRF),
+                 colleague.delete(url, headers=CSRF)):
+        assert resp.status_code == 404 and resp.json()["detail"] == templates.TEMPLATE_NOT_FOUND
+
+
+def test_private_template_is_404_to_full_sharers(manager_client, admin_client, super_admin_client, tenant):
+    # can_manage's "has shares" branch: Share and every department still never reach a private template
+    url = f"/api/reports/templates/{save(manager_client).json()['id']}"
+    for client, query in ((admin_client, ""), (super_admin_client, f"?tenant_id={tenant.id}")):
+        for resp in (client.put(f"{url}/shares{query}", json={"roles": [], "departments": ["billing"]}, headers=CSRF),
+                     client.patch(f"{url}{query}", json={"version": 1, "name": "x"}, headers=CSRF),
+                     client.delete(f"{url}{query}", headers=CSRF)):
+            assert resp.status_code == 404 and resp.json()["detail"] == templates.TEMPLATE_NOT_FOUND
+
+
+def test_template_of_another_organisation_is_404_everywhere(owner_client, outsider, db, bluebay):
+    theirs = make_template(db, outsider, bluebay)
+    url = f"/api/reports/templates/{theirs.id}"
+    for method, path, body in (("GET", url, None), ("PATCH", url, {"version": 1, "name": "x"}),
+                               ("PUT", f"{url}/shares", {"roles": []}), ("POST", f"{url}/clone", {"name": "x"}),
+                               ("DELETE", url, None), ("POST", f"{url}/run", {}),
+                               ("POST", f"{url}/export", {"format": "csv"})):
+        assert owner_client.request(method, path, json=body, headers=CSRF).status_code == 404, (method, path)
+
+
+def test_shared_template_runs_in_viewer_scope(owner_client, app, db, tenant, calls, lead):
+    reader_role = Role(tenant_id=tenant.id, name="Reader", caps=["reports.view"])
+    db.add(reader_role)
+    db.commit()
+    reader = make_member(db, tenant, "reader@test.com", reader_role)
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id, reader_role.id]}).json()["id"]
+    rows = authenticate(TestClient(app), lead).post(f"/api/reports/templates/{tid}/run", json={}, headers=CSRF) \
+        .json()["tables"][0]["rows"]
+    assert [r["caller_id"] for r in rows] == ["+15550002222"]  # support only, as the lead's own access
+    columns = authenticate(TestClient(app), reader).post(f"/api/reports/templates/{tid}/run", json={},
+                                                         headers=CSRF).json()["tables"][0]["columns"]
+    assert "ai_summary" not in {c["key"] for c in columns}  # no calls.view: no summaries
+
+
+def test_shared_template_chip_hides_out_of_scope_people(owner_client, app, db, lead, directory):
+    tid = save(owner_client, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"]},
+               shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    run = authenticate(TestClient(app), lead).post(f"/api/reports/templates/{tid}/run", json={}, headers=CSRF)
+    assert run.status_code == 200
+    assert "Person: Omar Haddad" in run.json()["chips"] and "Sara Ali" not in json.dumps(run.json())
+
+
+def test_a_limited_recipients_download_audit_never_names_another_departments_people(owner_client, app, db, lead,
+                                                                                    directory, calls):
+    tid = save(owner_client, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"]},
+               shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    resp = authenticate(TestClient(app), lead).post(f"/api/reports/templates/{tid}/export", json={"format": "csv"},
+                                                   headers=CSRF)
+    assert resp.status_code == 200 and "Sara Ali" not in resp.text
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.exported")).one()
+    assert "Sara Ali" not in json.dumps(line.details) and "Omar Haddad" in json.dumps(line.details)
+
+
+def test_running_with_changed_filters_needs_manage(owner_client, manager_client, db):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    # manager holds reports.build (Task 1); that doesn't let a recipient run their own filters
+    refused = manager_client.post(url, json={"filters": {"range": "today"}}, headers=CSRF)
+    assert refused.status_code == 403 and refused.json()["detail"] == templates.NOT_YOURS
+    assert "Date: today" in owner_client.post(url, json={"filters": {"range": "today"}}, headers=CSRF).json()["chips"]
+
+
+def test_missing_department_answers_409(owner_client, db, tenant):
+    tid = save(owner_client, filters={**DAY, "departments": ["billing"]}).json()["id"]
+    tenant.department_extensions = {"support": "1002"}
+    db.commit()
+    url = f"/api/reports/templates/{tid}"
+    assert owner_client.get(url).json()["problem"] == templates.MISSING_DEPARTMENT
+    for resp in (owner_client.post(f"{url}/run", json={}, headers=CSRF),
+                 owner_client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF)):
+        assert resp.status_code == 409 and resp.json()["detail"] == templates.MISSING_DEPARTMENT
+
+
+def test_unreadable_saved_filters_refuse_and_can_be_deleted(owner_client, db, owner, tenant):
+    t = make_template(db, owner, tenant, filters={"range": "fortnight"})
+    url = f"/api/reports/templates/{t.id}"
+    body = owner_client.get(url).json()
+    assert body["filters"] is None and body["problem"] == templates.UNREADABLE
+    assert owner_client.post(f"{url}/run", json={}, headers=CSRF).status_code == 409
+    assert owner_client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF).status_code == 409
+    assert owner_client.delete(url, headers=CSRF).status_code == 204
+
+
+def test_a_template_for_a_report_that_is_gone_is_unreadable_not_a_crash(owner_client, db, owner, tenant):
+    gone = make_template(db, owner, tenant, report_key="retired_report")
+    url = f"/api/reports/templates/{gone.id}"
+    assert owner_client.get(url).json()["problem"] == templates.UNREADABLE
+    for resp in (owner_client.post(f"{url}/run", json={}, headers=CSRF),
+                 owner_client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF)):
+        assert resp.status_code == 409 and resp.json()["detail"] == templates.UNREADABLE
+
+
+def test_template_download_file_name_is_report_key_and_time(owner_client, db, calls):
+    tid = save(owner_client, name='Weekly" ; filename="evil.exe').json()["id"]
+    resp = owner_client.post(f"/api/reports/templates/{tid}/export", json={"format": "csv"}, headers=CSRF)
+    assert re.fullmatch(r'attachment; filename="call-detail-\d{8}-\d{6}\.csv"', resp.headers["content-disposition"])
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.exported")).one()
+    assert line.details["template"] == tid and line.details["report"] == "call_detail"
+
+
+def test_template_runs_share_the_per_person_run_limit(owner_client):
+    tid = save(owner_client).json()["id"]
+    assert all(owner_client.post("/api/reports/call_detail", json={"filters": DAY}, headers=CSRF).status_code == 200
+               for _ in range(30))
+    assert owner_client.post(f"/api/reports/templates/{tid}/run", json={}, headers=CSRF).status_code == 429
+
+
+def test_template_downloads_share_the_ready_made_download_limit(owner_client, calls):
+    tid = save(owner_client).json()["id"]
+    ready_made = [owner_client.post("/api/reports/call_detail/export", json={"filters": DAY, "format": "csv"},
+                                    headers=CSRF).status_code for _ in range(10)]
+    assert ready_made == [200] * 10
+    limited = owner_client.post(f"/api/reports/templates/{tid}/export", json={"format": "csv"}, headers=CSRF)
+    assert (limited.status_code, limited.json()["detail"]) == (429, LIMIT_EXCEEDED)
