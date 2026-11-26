@@ -474,6 +474,7 @@ const CALLER_DATA_WORDS: Record<string, [string, string]> = {
   unsaved_calls: ["unsaved call", "unsaved calls"],
   audit_lines: ["audit line blanked", "audit lines blanked"],
   report_templates: ["report template", "report templates"],
+  report_downloads: ["report download", "report downloads"],
 };
 
 /** Caller data requests (#37): which caller (a reference, never the number), and how much was found or erased. */

@@ -1,19 +1,21 @@
 """Background report downloads (#49): the private folder their files live in, and the one rule for whose they are.
 
 The folder is never served statically and never goes into a backup (services.backup.archive keeps it out)."""
+import json
 import logging
 import secrets
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import HTTPException, Request
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import ColumnElement, case, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import ReportExport, ReportTemplate
+from backend.models import ReportExport, ReportTemplate, User
 from backend.permissions import Cap
 from backend.schemas.reports import ExportOut, ReportRequest
 from backend.services import audit_service, identity
@@ -129,6 +131,105 @@ def remove_tenant_exports(tenant_id: int) -> None:
     except (OSError, ExportStorageError) as exc:
         log.warning("Couldn't delete an organisation's download files in %s (%s)", FOLDER,
                     getattr(exc, "strerror", None) or type(exc).__name__)
+
+
+def files_of(row: ReportExport) -> list[Path]:
+    """The row's file and the part file a build writes first; never creates a folder."""
+    if not row.file_name:
+        return []
+    path = identity.data_home() / FOLDER / str(row.tenant_id) / row.file_name
+    return [path, path.with_name(path.name + ".part")]
+
+
+def audit_job(db: Session, row: ReportExport, action: str, **details) -> None:
+    """A line about a download that no request made (the worker, the sweep, an erase): ids and counts only."""
+    audit_service.record(db, action, tenant_id=row.tenant_id, actor=db.get(User, row.user_id), actor_role=None,
+                         target_type="report_export", target_id=row.public_id,
+                         details={"report": row.report_key, "format": row.fmt, **details})
+
+
+# --- what a download doesn't outlive (S7): a day, an erase, retention, a member, an account, its template.
+# Each adds to the caller's transaction and returns the files to unlink once it has committed.
+TEMPLATE_DELETED = "The template for this download was deleted."
+
+
+def expire_ready(db: Session, tenant_id: int, *, reason: Literal["time", "erased", "retention"],
+                 started_before: datetime | None = None, now: datetime | None = None) -> list[Path]:
+    """Ready downloads that must not be served any more, marked expired and audited. "time": past their 24 hours;
+    "retention": covering days before `started_before`; "erased": every one (built before the erase). file_name stays,
+    so the sweep still finds a file that couldn't be deleted."""
+    query = select(ReportExport).where(ReportExport.tenant_id == tenant_id, ReportExport.status == READY)
+    if reason == "time":
+        query = query.where(ReportExport.expires_at <= (now or utcnow()))
+    elif reason == "retention":
+        if started_before is None:
+            raise ValueError("A retention expiry needs started_before")
+        query = query.where(ReportExport.period_start < started_before)
+    paths: list[Path] = []
+    for row in db.scalars(query):
+        row.status = EXPIRED
+        audit_job(db, row, "reports.export_expired", rows=row.rows, reason=reason)
+        paths += files_of(row)
+    return paths
+
+
+def _filters_of(row: ReportExport) -> dict:
+    try:
+        filters = json.loads(row.request_json).get("filters")
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    return filters if isinstance(filters, dict) else {}
+
+
+def name_caller(db: Session, tenant_id: int, names: Callable[[dict], bool],
+                template_ids: Collection[int] = ()) -> list[ReportExport]:
+    """The organisation's downloads, in any status, that name a caller: their saved filters do (`names` is
+    templates.caller_matcher, the one rule for that), or they rebuild through a template that does (a job on someone
+    else's template stores the number masked, so only its template says whose it is)."""
+    rows = db.scalars(select(ReportExport).where(ReportExport.tenant_id == tenant_id))
+    return [row for row in rows if row.template_id in template_ids or names(_filters_of(row))]
+
+
+def forget(db: Session, rows: Iterable[ReportExport]) -> list[Path]:
+    """Delete these downloads (a caller erase: name_caller's). Returns their files, to unlink after the commit."""
+    paths: list[Path] = []
+    for row in rows:
+        paths += files_of(row)
+        db.delete(row)
+    return paths
+
+
+def clear_tenant(db: Session, tenant_id: int) -> int:
+    """Clear history: every download of the organisation goes (its folder goes after the commit)."""
+    return db.execute(delete(ReportExport).where(ReportExport.tenant_id == tenant_id)).rowcount
+
+
+def _files_where(db: Session, *where: ColumnElement[bool]) -> list[Path]:
+    return [path for row in db.scalars(select(ReportExport).where(*where)) for path in files_of(row)]
+
+
+def files_of_membership(db: Session, membership_id: int) -> list[Path]:
+    """The files of a membership's downloads, read before it goes (its rows cascade with it)."""
+    return _files_where(db, ReportExport.membership_id == membership_id)
+
+
+def files_of_user(db: Session, user_id: int) -> list[Path]:
+    """The files of an account's downloads, read before it is deleted for good (its rows cascade with it)."""
+    return _files_where(db, ReportExport.user_id == user_id)
+
+
+def fail_template_jobs(db: Session, template_ids: Collection[int]) -> int:
+    """A template is deleted: its waiting downloads fail, so a newer template given the same id can never be built in
+    their place. A finished file stays (it was built from the template as it was). The worker's claims compare and
+    set, so a job failed here while waiting stays failed; one being built is never marked ready. Returns the count."""
+    if not template_ids:
+        return 0
+    rows = list(db.scalars(select(ReportExport).where(ReportExport.template_id.in_(list(template_ids)),
+                                                      ReportExport.status.in_(ACTIVE))))
+    for row in rows:
+        row.status, row.error, row.finished_at, row.file_name = FAILED, TEMPLATE_DELETED, utcnow(), None
+        audit_job(db, row, "reports.export_failed", rows=row.counted_rows, reason="template_deleted")
+    return len(rows)
 
 
 # --- asking for a download

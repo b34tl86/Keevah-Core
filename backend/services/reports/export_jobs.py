@@ -7,24 +7,27 @@ import asyncio
 import html
 import logging
 import secrets
+import shutil
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import TypeVar
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.database import utcnow
-from backend.models import ReportExport, Tenant, User
-from backend.services import audit_service, email_service, identity, public_links
+from backend.models import ReportExport, Tenant
+from backend.services import email_service, identity, public_links
 from backend.services.reports import epoch, exports
 from backend.services.reports.registry import REPORTS
 from backend.services.reports.render import AccessChanged, RenderOutcome, RenderSpec, load_scope, row_cap_for
 from backend.services.reports.templates import TemplateRefused
 from backend.services.reports.worker import PoolStopped, RenderCrashed, RenderPool, RenderTimeout
+from backend.services.scheduler import Job
 
 log = logging.getLogger(__name__)
 
@@ -61,27 +64,13 @@ def _part(path: Path) -> Path:
     return path.with_name(path.name + ".part")
 
 
-def _files_of(row: ReportExport) -> list[Path]:
-    """The row's file and the part file a build writes first; never creates a folder."""
-    if not row.file_name:
-        return []
-    path = identity.data_home() / exports.FOLDER / str(row.tenant_id) / row.file_name
-    return [path, _part(path)]
-
-
-def _audit(db: Session, row: ReportExport, action: str, **details) -> None:
-    audit_service.record(db, action, tenant_id=row.tenant_id, actor=db.get(User, row.user_id), actor_role=None,
-                         target_type="report_export", target_id=row.public_id,
-                         details={"report": row.report_key, "format": row.fmt, **details})
-
-
 def _fail_row(db: Session, row: ReportExport, message: str, reason: str) -> None:
     """Failed for good, in plain words, audited and committed; its files go."""
-    files = _files_of(row)
+    files = exports.files_of(row)
     row.status, row.error, row.finished_at = exports.FAILED, message, utcnow()
     row.file_name = None
-    _audit(db, row, "reports.export_failed", reason=reason,
-           rows=row.rows if row.rows is not None else row.counted_rows)
+    exports.audit_job(db, row, "reports.export_failed", reason=reason,
+                      rows=row.rows if row.rows is not None else row.counted_rows)
     db.commit()
     exports.unlink_files(files)
 
@@ -151,7 +140,7 @@ def finish(db: Session, claimed: Claimed, outcome: RenderOutcome) -> bool:
         .execution_options(synchronize_session=False))
     if marked.rowcount == 1:
         row = db.get(ReportExport, claimed.export_id, populate_existing=True)
-        _audit(db, row, "reports.export_ready", rows=outcome.rows, truncated=outcome.truncated)
+        exports.audit_job(db, row, "reports.export_ready", rows=outcome.rows, truncated=outcome.truncated)
         db.commit()
         return True
     db.rollback()
@@ -284,7 +273,7 @@ def recover_interrupted(session_factory: sessionmaker) -> int:
         rows = list(db.scalars(select(ReportExport).where(ReportExport.status == exports.RUNNING)))
         for row in rows:
             if row.attempts < MAX_ATTEMPTS:
-                files = _files_of(row)
+                files = exports.files_of(row)
                 row.status, row.file_name, row.started_at = exports.PENDING, None, None
                 db.commit()
                 exports.unlink_files(files)
@@ -292,3 +281,75 @@ def recover_interrupted(session_factory: sessionmaker) -> int:
                 _fail_row(db, row, FAILED_RESTART, "interrupted")
     _sweep_part_files()
     return len(rows)
+
+
+# --- the hourly sweep: nothing outlives a day (S7)
+KEEP_ROWS = timedelta(days=7)  # a row is forgotten this long after it was asked for
+ORPHAN_AGE = timedelta(hours=1)  # a file no row names is deleted once it is this old (never one being written)
+
+
+def _expire_lapsed(session_factory: sessionmaker, now: datetime) -> None:
+    """Ready files past their 24 hours, one organisation at a time: marked expired and committed, then deleted."""
+    with session_factory() as db:
+        tenant_ids = list(db.scalars(select(ReportExport.tenant_id).where(ReportExport.status == exports.READY)
+                                     .distinct()))
+        for tenant_id in tenant_ids:
+            paths = exports.expire_ready(db, tenant_id, reason="time", now=now)
+            db.commit()
+            exports.unlink_files(paths)
+        db.execute(delete(ReportExport).where(ReportExport.status.not_in(exports.ACTIVE),
+                                              ReportExport.created_at < now - KEEP_ROWS))
+        db.commit()
+
+
+def _kept_files(session_factory: sessionmaker) -> tuple[set[int], set[tuple[int, str]]]:
+    """The organisations there are, and the files a ready or running row names (a running row owns its part file)."""
+    with session_factory() as db:
+        tenant_ids = set(db.scalars(select(Tenant.id)))
+        named = set()
+        for tenant_id, name in db.execute(select(ReportExport.tenant_id, ReportExport.file_name).where(
+                ReportExport.status.in_((exports.READY, exports.RUNNING)), ReportExport.file_name.is_not(None))):
+            named |= {(tenant_id, name), (tenant_id, name + ".part")}
+    return tenant_ids, named
+
+
+def _sweep_orphans(tenant_ids: set[int], named: set[tuple[int, str]], now: datetime) -> None:
+    """Files no row names, once older than ORPHAN_AGE, and the folders of organisations that are gone. A file that
+    can't be deleted yet (on Windows, one still being downloaded) stays, and goes on a later run."""
+    cutoff = (now - ORPHAN_AGE).replace(tzinfo=UTC).timestamp()
+    root = identity.data_home() / exports.FOLDER
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return
+        folders = list(root.iterdir())
+    except OSError as exc:
+        log.warning("Couldn't sweep %s (%s)", exports.FOLDER, exc.strerror or type(exc).__name__)
+        return
+    for folder in folders:
+        if not folder.name.isdigit():
+            continue  # not an organisation's: left alone
+        tenant_id = int(folder.name)
+        try:
+            if folder.is_symlink():
+                folder.unlink()
+            elif tenant_id not in tenant_ids:
+                shutil.rmtree(folder)
+            elif folder.is_dir():
+                exports.unlink_files([f for f in folder.iterdir() if (tenant_id, f.name) not in named
+                                      and not f.is_dir() and f.lstat().st_mtime < cutoff])
+        except OSError as exc:
+            log.warning("Couldn't sweep the download files of organisation %s (%s)", tenant_id,
+                        exc.strerror or type(exc).__name__)
+
+
+def sweep(session_factory: sessionmaker, now: datetime | None = None) -> None:
+    """Hourly: expire ready files past their 24 hours, forget rows older than KEEP_ROWS that aren't waiting or being
+    built, delete files no row names and the folders of organisations that are gone. Never raises on a file."""
+    now = now or utcnow()
+    _expire_lapsed(session_factory, now)
+    tenant_ids, named = _kept_files(session_factory)
+    _sweep_orphans(tenant_ids, named, now)
+
+
+def jobs(session_factory: sessionmaker) -> list[Job]:
+    return [Job("report-exports-sweep", partial(sweep, session_factory), every=timedelta(hours=1))]

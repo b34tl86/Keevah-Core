@@ -72,7 +72,7 @@ function ClearHistory({ tenant, backupsNote }: { tenant: Tenant; backupsNote: st
           onOpenChange={onOpenChange}
           trigger={<Button variant="destructive">Clear history…</Button>}
           title={`Clear ${possessive(tenant.name)} history?`}
-          consequence="Its calls, transcripts, messages, Couldn't answer questions, usage figures, test calls and report templates that save a caller number are erased for good; its settings, users and knowledge stay."
+          consequence="Its calls, transcripts, messages, Couldn't answer questions, usage figures, test calls, report downloads and report templates that save a caller number are erased for good; its settings, users and knowledge stay."
           notes={["On its setup checklist, “Test call completed” goes back to “To do”.", backupsNote]}
           nameLabel="Type the organisation's name to confirm"
           confirmLabel="Clear history"
@@ -90,8 +90,9 @@ function ClearHistory({ tenant, backupsNote }: { tenant: Tenant; backupsNote: st
       }
     >
       <p className="max-w-[65ch] text-muted-foreground">
-        Erase this organisation's calls, transcripts, messages, Couldn't answer questions, usage figures, test calls
-        and report templates that save a caller number. Its settings, users and knowledge stay. This can't be undone.
+        Erase this organisation's calls, transcripts, messages, Couldn't answer questions, usage figures, test calls,
+        report downloads and report templates that save a caller number. Its settings, users and knowledge stay. This
+        can't be undone.
       </p>
       {/* Always there, so the first result is announced too; an empty one takes no room. */}
       <div role="status">{announcement && <p className="font-medium">{announcement}</p>}</div>
