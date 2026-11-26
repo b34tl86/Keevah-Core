@@ -241,6 +241,12 @@ Exact copy beyond what is written here, following DESIGN.md. Column widths, char
    - A member's saved department list keeps the names of removed departments. That is deliberate in the members code, and their access is the same as before.
    - Emailing a call to a member doesn't check the recipient's departments. That is a separate fix to the call-email feature.
 
+## Rulings made while building (calls to check)
+Project 2 (background downloads) differs from the spec above in three places:
+14. **The fingerprint leaves out masking.** The access fingerprint a download is tied to doesn't include the mask choice (decision 3), so changing it doesn't end a download.
+15. **Clear history deletes jobs.** It removes background downloads (and their files) instead of rebuilding them (decision 6). That fails closed: nothing built before the clear can be served.
+16. **Retention doesn't bump the erase marker.** `report_epoch` rises for Clear history and a caller erase only. A retention purge instead expires ready downloads whose dates reach into the purged days and unlinks their files, and marks running builds that reach them so they rebuild after the purge. Other downloads keep their 24 hours. This replaces the plan's rule that a purge which deleted calls raises `report_epoch`.
+
 ## Shared names across the plans
 The six plans are written separately. These names are fixed, so later plans can rely on earlier ones.
 
