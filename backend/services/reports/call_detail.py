@@ -63,7 +63,7 @@ _COLUMNS = [
     ("needs_attention", "Needs attention", "bool"),
     ("spam", "Likely spam", "bool"),
 ]
-LIMITED_UNSORTABLE = frozenset({"put_through_to"})  # a department-limited sort on it would order the hidden names
+LIMITED_UNSORTABLE = frozenset({"put_through_to", "department"})  # a department-limited sort would order the hidden names and departments
 MASKED_UNSORTABLE = frozenset({"caller_id"})  # while numbers are masked, the order would give them away
 _SUMMARY_COLUMNS = [("ai_summary", "Summary", "text"), ("action_items", "Action items", "text")]
 COLUMNS = [Column(key=key, label=label, kind=kind, sortable=key in SORTABLE) for key, label, kind in _COLUMNS]
