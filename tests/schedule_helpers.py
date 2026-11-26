@@ -26,3 +26,15 @@ def make_schedule(db, template, owner: User, recipients: list[User], **fields) -
     db.commit()
     db.refresh(row)
     return row
+
+
+def scope_of(db, user: User, tenant):
+    """The person's scope in `tenant`, as a route resolves it."""
+    from backend.services.scope import resolve_scope
+
+    return resolve_scope(db, user, tenant.id)
+
+
+def mid(user: User, tenant=None) -> int:
+    """The person's membership id: in `tenant`, or their only one."""
+    return next(m for m in user.memberships if tenant is None or m.tenant_id == tenant.id).id
