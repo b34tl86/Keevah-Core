@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 - **Reports keep to each person's departments.** A department-limited member's person filter keeps only people in their departments; asking only for someone else's shows no calls. Put through and Call detail show anyone else as **Other departments**.
 - **Downloads are safe to open.** Excel and CSV never hold a formula, in any column, header, title or sheet name, and numbers stay numbers. PDF text is always drawn as text.
+- **The audit log keeps less.** A download's audit line keeps a fixed list of its filters: the caller number masked, as before; people and departments only when they are the organisation's; and anything else typed recorded only as used.
 
 ## [1.17.0] - 2026-11-25
 

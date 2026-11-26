@@ -232,3 +232,16 @@ def test_call_detail_limited_hides_other_department_put_through_to(app, db, tena
     assert "Sam Lee" not in json.dumps(body, ensure_ascii=False)
     assert "put_through_to" not in [c["key"] for c in body["tables"][0]["columns"] if c["sortable"]]
     assert run(owner_client).json()["tables"][0]["rows"][0]["put_through_to"] == "Sam Lee"
+
+
+def test_no_reports_audit_line_contains_number_or_name_filter(app, owner_client, lead, db, directory, calls):
+    export(owner_client, "csv", caller_number="+15550001111")
+    export(owner_client, "xlsx", caller_number="+1555000", caller_match="starts_with")
+    export(owner_client, "csv", caller_number="Ahmed Ali", caller_match="starts_with", people=["Ahmed Ali"],
+           departments=["Ahmed Ali"])
+    export(authenticate(TestClient(app), lead), "csv", people=["Sara Ali"])
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action.like("reports.%"))).all()
+    assert len(lines) == 4
+    for line in lines:
+        details = json.dumps(line.details, ensure_ascii=False)
+        assert not any(typed in details for typed in ("5550001111", "+1555000", "Ahmed", "Sara Ali"))
