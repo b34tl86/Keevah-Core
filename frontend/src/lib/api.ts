@@ -118,6 +118,13 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
   }
 }
 
+/** A file answer: its bytes, the server's name for it (if any) and the HTTP status (202 when it is a job, not a file). */
+export interface FileResult {
+  blob: Blob;
+  fileName: string | null;
+  status: number;
+}
+
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   let resp = await send(path, opts);
   if (resp.status === 401 && !NO_REFRESH.has(path)) {
@@ -136,7 +143,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   if (resp.status === 204) return undefined as T;
   if (opts.responseType === "bytes") return (await resp.arrayBuffer()) as T;
   if (opts.responseType === "file") {
-    return { blob: await resp.blob(), fileName: fileNameFrom(resp.headers.get("Content-Disposition")) } as T;
+    return { blob: await resp.blob(), fileName: fileNameFrom(resp.headers.get("Content-Disposition")), status: resp.status } as T;
   }
   const text = await resp.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -153,7 +160,10 @@ export const api = {
     request<ArrayBuffer>(path, { method: "POST", body, timeoutMs, responseType: "bytes" }),
   /** POSTs JSON and returns the file it answers with and its name, if the server gave one (a report download). */
   postForFile: (path: string, body?: unknown, opts: { query?: Query; timeoutMs?: number } = {}) =>
-    request<{ blob: Blob; fileName: string | null }>(path, { method: "POST", body, ...opts, responseType: "file" }),
+    request<FileResult>(path, { method: "POST", body, ...opts, responseType: "file" }),
+  /** GETs a file: the same shape. */
+  getFile: (path: string, opts: { query?: Query; timeoutMs?: number } = {}) =>
+    request<FileResult>(path, { ...opts, responseType: "file" }),
   /** POSTs one file as multipart/form-data under `field`. Same CSRF header, refresh-and-retry and errors. */
   upload: <T>(path: string, file: File, field = "file", query?: Query) => {
     const form = new FormData();

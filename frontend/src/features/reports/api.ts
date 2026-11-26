@@ -1,7 +1,7 @@
 // The reports API: the catalogue, a report run and a download (backend/routers/reports.py).
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { api, request, type Query } from "@/lib/api";
-import type { ExportRequest, ReportCatalog, ReportFilters, ReportKey, ReportRequest, ReportResult } from "./types";
+import { api, request, type FileResult, type Query } from "@/lib/api";
+import type { ExportJob, ExportRequest, ReportCatalog, ReportFilters, ReportKey, ReportRequest, ReportResult } from "./types";
 
 /** A report over a year of calls takes longer than an ordinary request. */
 export const REPORT_TIMEOUT_MS = 30_000;
@@ -44,7 +44,7 @@ export const reportQuery = (key: ReportKey, req: ReportRequest) =>
     placeholderData: keepPreviousData,
   });
 
-function saveBlob(blob: Blob, fileName: string) {
+export function saveBlob(blob: Blob, fileName: string) {
   const href = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = href;
@@ -53,13 +53,30 @@ function saveBlob(blob: Blob, fileName: string) {
   URL.revokeObjectURL(href);
 }
 
-/** Downloads the report and saves it under the server's name (or the report's key). Returns the saved name. */
-export async function downloadReport(key: ReportKey, req: ExportRequest): Promise<string> {
-  const { blob, fileName } = await api.postForFile(`/api/reports/${key}/export`, req, {
+/** What a download came to: a file saved now, or a job the server will prepare (a large download, answered 202). */
+export type DownloadOutcome = { kind: "saved"; name: string } | { kind: "preparing"; job: ExportJob };
+
+/** Saves a file answer under the server's name (or `fallback`); a 202 is a job, and nothing is saved. */
+export async function saveOrJob(result: FileResult, fallback: string): Promise<DownloadOutcome> {
+  if (result.status === 202) return { kind: "preparing", job: JSON.parse(await result.blob.text()) as ExportJob };
+  const name = result.fileName ?? fallback;
+  saveBlob(result.blob, name);
+  return { kind: "saved", name };
+}
+
+/** Downloads the report: saved under the server's name (or the report's key), or handed to the background. */
+export async function downloadReport(key: ReportKey, req: ExportRequest): Promise<DownloadOutcome> {
+  const result = await api.postForFile(`/api/reports/${key}/export`, req, {
     query: tenantQuery(req.filters),
     timeoutMs: EXPORT_TIMEOUT_MS,
   });
-  const name = fileName ?? `${key.replaceAll("_", "-")}.${req.format}`;
+  return saveOrJob(result, `${key.replaceAll("_", "-")}.${req.format}`);
+}
+
+/** Saves a prepared download under the server's name. Returns the saved name. */
+export async function downloadExport(job: ExportJob): Promise<string> {
+  const { blob, fileName } = await api.getFile(`/api/reports/exports/${job.id}/download`, { timeoutMs: EXPORT_TIMEOUT_MS });
+  const name = fileName ?? `${job.report.replaceAll("_", "-")}.${job.format}`;
   saveBlob(blob, name);
   return name;
 }

@@ -417,6 +417,21 @@ describe("report downloads", () => {
     expect(eventSummary(event("reports.exported", { report: "call_detail", format: "pdf", rows: 1, filters: {} })))
       .toBe("Call detail as PDF, 1 row");
   });
+  it("name the background download's steps", () => {
+    expect(["requested", "ready", "downloaded", "failed", "expired"].map((s) => eventLabel(`reports.export_${s}`))).toEqual([
+      "Asked for a report download", "Report download ready", "Downloaded a prepared report",
+      "Couldn't prepare a report download", "A report download expired"]);
+    expect(eventSummary(event("reports.export_ready", { report: "call_detail", format: "xlsx", rows: 12345 })))
+      .toBe("Call detail as Excel, 12,345 rows");
+  });
+  it("give a plain reason for a failed or expired download, and never a caller or a template name", () => {
+    expect(eventSummary(event("reports.export_failed", { report: "call_detail", format: "pdf", rows: 9000, reason: "storage", template: 5, filters: { caller: "0501234567" } })))
+      .toBe("Call detail as PDF, 9,000 rows. The file could not be stored.");
+    expect(eventSummary(event("reports.export_expired", { report: "call_detail", format: "csv", rows: 1, reason: "time" })))
+      .toBe("Call detail as CSV, 1 row. Kept for a day.");
+    expect(eventSummary(event("reports.export_failed", { report: "call_detail", format: "csv", reason: "something_new" })))
+      .toBe("Call detail as CSV");
+  });
 });
 
 describe("report template events", () => {
