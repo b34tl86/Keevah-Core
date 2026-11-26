@@ -28,6 +28,7 @@ export type Capability =
   | "reports.view"
   | "reports.export"
   | "reports.build"
+  | "reports.schedule"
   | "reports.share"
   | "setup.run"
   | "audit.view"

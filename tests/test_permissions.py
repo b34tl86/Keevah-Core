@@ -26,7 +26,8 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
            Cap.CALLS_TAKE,  # and taking it to their own phone (issue #17)
            Cap.CALLS_BLOCK,  # blocking spam callers (issue #35)
            Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT,  # ready-made reports (#49)
-           Cap.REPORTS_BUILD}  # saved report templates
+           Cap.REPORTS_BUILD,  # saved report templates
+           Cap.REPORTS_SCHEDULE}  # scheduled report emails (#49)
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK}
@@ -149,3 +150,12 @@ def test_new_report_permissions_are_explained():
     assert Cap.REPORTS_SHARE not in ROLE_CAPS["manager"]
     quiet = effective_caps(builtin("manager"), Access(True, False, None))  # "can export" off
     assert Cap.REPORTS_BUILD in quiet and Cap.REPORTS_EXPORT not in quiet
+
+
+def test_can_export_off_removes_schedule():
+    manager = builtin("manager")
+    off = effective_caps(manager, Access(True, False, None))
+    assert Cap.REPORTS_SCHEDULE not in off and Cap.REPORTS_EXPORT not in off and Cap.REPORTS_VIEW in off
+    assert Cap.REPORTS_SCHEDULE in effective_caps(manager, Access(True, True, None))
+    assert Cap.REPORTS_SCHEDULE in effective_caps(builtin("admin"), Access(True, False, None))  # full access
+    assert Cap.REPORTS_SCHEDULE not in ROLE_CAPS["staff"] | ROLE_CAPS["receptionist"]

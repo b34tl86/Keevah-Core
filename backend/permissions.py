@@ -37,6 +37,7 @@ class Cap(StrEnum):
     USAGE_VIEW = "usage.view"
     REPORTS_VIEW = "reports.view"  # the ready-made reports (#49)
     REPORTS_EXPORT = "reports.export"  # and downloading them; the "can export" switch takes it away
+    REPORTS_SCHEDULE = "reports.schedule"  # a saved template emailed on a schedule; the "can export" switch takes it away
     REPORTS_BUILD = "reports.build"  # save a report and its filters as a template
     REPORTS_SHARE = "reports.share"  # share templates with roles and departments, and manage shared ones
     SETUP_RUN = "setup.run"
@@ -107,6 +108,7 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                "Save a report and its filters as a template, and copy templates shared with them."),
     Cap.REPORTS_SHARE: CapInfo("Reports", "Share report templates",
                                "Share templates with roles and departments, and change or delete any shared template."),
+    Cap.REPORTS_SCHEDULE: CapInfo("Reports", "Schedule reports", "Have a saved report emailed on a schedule."),
     Cap.USAGE_VIEW: CapInfo("Reports", "View usage", "Minutes and calls used each month."),
     Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
     Cap.INTEGRATIONS_MANAGE: CapInfo("Integrations", "Manage webhooks and API tokens",
@@ -162,7 +164,7 @@ _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TR
                                 Cap.CALLS_BLOCK})  # they see the spam first (#35)
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
                                Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK,
-                               Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, Cap.REPORTS_BUILD}
+                               Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, Cap.REPORTS_BUILD, Cap.REPORTS_SCHEDULE}
 
 # In the order roles are offered, highest first.
 BUILTIN_ROLES: dict[str, BuiltinRole] = {
@@ -240,7 +242,7 @@ def effective_caps(role: RoleSpec, access: Access) -> frozenset[Cap]:
     if not access.can_read_transcripts:
         caps = caps - {Cap.CALLS_TRANSCRIPTS}
     if not access.can_export:
-        caps = caps - {Cap.CALLS_EXPORT, Cap.REPORTS_EXPORT}
+        caps = caps - {Cap.CALLS_EXPORT, Cap.REPORTS_EXPORT, Cap.REPORTS_SCHEDULE}
     if access.departments is not None:  # caller data requests span every department
         caps = caps - {Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLER_DATA}
     return caps
