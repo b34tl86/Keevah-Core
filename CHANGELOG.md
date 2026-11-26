@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-11-26
+
+Super admins can permanently delete operators and accounts from the Accounts page, alongside report security and email fixes.
+
 ### Added
 - **Delete operators and accounts.** Operators (super admins) can permanently delete another user or operator account from Settings → Platform → Accounts (`DELETE /api/users/{user_id}/permanent`), with a confirmation prompt and audit logging (`user.deleted`). Own accounts and the last active Owner of any organisation are protected.
 
