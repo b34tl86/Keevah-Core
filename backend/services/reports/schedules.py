@@ -9,11 +9,13 @@ an address always comes from the user record. Audit lines hold ids and keys only
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime, time, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy import delete as sql_delete
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
@@ -38,7 +40,7 @@ from backend.schemas.report_schedules import (
 )
 from backend.schemas.reports import Period, ReportFilters
 from backend.services import audit_service, local_time
-from backend.services.reports import templates
+from backend.services.reports import epoch, templates
 from backend.services.reports.filters import resolve_period
 from backend.services.scope import OrgScope, resolve_scope
 
@@ -226,8 +228,8 @@ def _audit(db: Session, scope: OrgScope, action: str, schedule: ReportSchedule, 
 
 def _write(db: Session, scope: OrgScope, schedule: ReportSchedule, template: ReportTemplate, body: ScheduleChange,
            people: list[Membership], action: str) -> ReportSchedule:
-    for field in ("every", "at", "weekday", "monthday", "delivery", "format"):
-        setattr(schedule, field, getattr(body, field))
+    for name in ("every", "at", "weekday", "monthday", "delivery", "format"):
+        setattr(schedule, name, getattr(body, name))
     schedule.template_version = _fresh_version(db, template)
     if schedule.status == "active":
         schedule.next_run_at = next_run(schedule, scope.tenant, utcnow())
@@ -374,3 +376,314 @@ def schedule_out(db: Session, schedule: ReportSchedule, scope: OrgScope | None =
         last_run=None if last is None else RunOut(at=last.created_at, status=last.status, sent=last.sent,
                                                   skipped=last.skipped, failed=last.failed),
         send_now_pending=schedule.send_now_at is not None)
+
+
+# --- claiming due schedules and checking the owner (Task 7)
+PAUSE_AFTER_FAILURES = 3
+CLAIMS_PER_TICK = 200
+INTERRUPTED_AFTER = timedelta(hours=1)
+SENDING, SENT, SKIPPED, FAILED = "sending", "sent", "skipped", "failed"
+
+
+@dataclass(frozen=True)
+class Claim:
+    schedule_id: int
+    intended_at: datetime
+    manual: bool
+    # The run row claim_due committed with the claim (T3); None when prepare_run is to make it
+    run_id: int | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class RunPlan:
+    """One run, in plain values. The period is pinned from the time the run was meant for: the sender asks for these
+    days as custom dates, so a catch-up run covers the days it was due for, never the days around now."""
+    run_id: int
+    schedule_id: int
+    tenant_id: int
+    template_id: int
+    report_key: str
+    owner_user_id: int
+    owner_name: str
+    organisation: str
+    template_name: str
+    period_first: date
+    period_last: date
+    period_label: str
+    intended_at: datetime
+    delivery: str
+    fmt: str
+    manual: bool
+    epoch: int
+    recipients: tuple[int, ...]  # membership ids
+
+
+def claim(db: Session, schedule_id: int, old: datetime, new: datetime | None, *, manual: bool,
+          commit: bool = True) -> bool:
+    """Compare and set: the schedule moves on only while it still holds `old`, so two ticks never take the same
+    period. With commit=False the claim stays in the open transaction, for the caller to commit with its run row."""
+    if manual:
+        query = (update(ReportSchedule).where(ReportSchedule.id == schedule_id, ReportSchedule.send_now_at == old)
+                 .values(send_now_at=None))
+    else:
+        query = (update(ReportSchedule).where(ReportSchedule.id == schedule_id, ReportSchedule.status == "active",
+                                              ReportSchedule.next_run_at == old)
+                 .values(next_run_at=new))
+    won = db.execute(query.execution_options(synchronize_session=False)).rowcount == 1
+    if commit:
+        db.commit()
+    return won
+
+
+def _fresh(db: Session, model, key):
+    """The row as the database holds it now: the app's sessions keep objects across commits (expire_on_commit off)."""
+    return None if key is None else db.get(model, key, populate_existing=True)
+
+
+def _period(template: ReportTemplate | None, tenant: Tenant, intended: datetime) -> Period | None:
+    """The days the run covers, or None while the template can't be read (it pauses at its own step)."""
+    if template is None:
+        return None
+    try:
+        return period_for(templates.load_filters(template), tenant, intended)
+    except templates.TemplateRefused:
+        return None
+
+
+def _local_day(tenant: Tenant, intended: datetime) -> date:
+    return intended.replace(tzinfo=UTC).astimezone(local_time.zone(tenant.time_zone or "UTC")).date()
+
+
+def _new_run(schedule: ReportSchedule, tenant: Tenant, claimed: Claim, period: Period | None, status_: str,
+             reason: str | None = None) -> ReportScheduleRun:
+    """A run row with the days it covers; a template that can't be read gives the local day it was due."""
+    first, last = (period.first_day, period.last_day) if period else (_local_day(tenant, claimed.intended_at),) * 2
+    return ReportScheduleRun(tenant_id=schedule.tenant_id, schedule_id=schedule.id, period_first_day=first,
+                             period_last_day=last, intended_at=claimed.intended_at, manual=claimed.manual,
+                             status=status_, reason=reason, finished_at=None if status_ == SENDING else utcnow())
+
+
+def _claim_one(db: Session, schedule: ReportSchedule, tenant: Tenant, template: ReportTemplate | None,
+               candidate: Claim, old: datetime, new: datetime | None) -> Claim | None:
+    """The claim and its `sending` row in one commit (T3). A period that already has its row is still claimed past,
+    alone, so it isn't due again every tick."""
+    if not claim(db, schedule.id, old, new, manual=candidate.manual, commit=False):
+        db.rollback()
+        return None
+    period = _period(template, tenant, candidate.intended_at)
+    if period is None:  # unreadable: prepare_run pauses it, with its audit line
+        db.commit()
+        return candidate
+    row = _new_run(schedule, tenant, candidate, period, SENDING)
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        claim(db, schedule.id, old, new, manual=candidate.manual)
+        return None
+    return Claim(candidate.schedule_id, candidate.intended_at, candidate.manual, run_id=row.id)
+
+
+def claim_due(db: Session, now: datetime) -> list[Claim]:
+    """Active schedules due now (a missed run sends only the latest period) and Send now requests, each claimed with
+    its run row, at most CLAIMS_PER_TICK schedules a tick. A schedule with both gives two claims: the scheduled run
+    and the manual one."""
+    due = list(db.scalars(
+        select(ReportSchedule).where(ReportSchedule.status == "active",
+                                     or_(ReportSchedule.next_run_at <= now, ReportSchedule.send_now_at.is_not(None)))
+        .order_by(ReportSchedule.next_run_at, ReportSchedule.id).limit(CLAIMS_PER_TICK)
+        .execution_options(populate_existing=True)))
+    claims: list[Claim] = []
+    for schedule in due:
+        old_next, old_asked = schedule.next_run_at, schedule.send_now_at
+        tenant = db.get(Tenant, schedule.tenant_id)
+        template = db.get(ReportTemplate, schedule.template_id)
+        wanted = []
+        if old_next is not None and old_next <= now:
+            wanted.append((Claim(schedule.id, latest_due(schedule, tenant, now), False), old_next,
+                           next_run(schedule, tenant, now)))
+        if old_asked is not None:
+            wanted.append((Claim(schedule.id, now, True), old_asked, None))
+        for candidate, old, new in wanted:
+            won = _claim_one(db, schedule, tenant, template, candidate, old, new)
+            if won is not None:
+                claims.append(won)
+    return claims
+
+
+def _owner_problem(db: Session, schedule: ReportSchedule, owner: User,
+                   recipients: list[int]) -> tuple[str | None, OrgScope | None]:
+    """The owner-side checks, in the global order: the account, an operator still an operator, resolve_scope for
+    that same membership, then the caps. Returns (pause reason, scope)."""
+    if not owner.is_active:
+        return "owner_access", None
+    if schedule.owner_membership_id is None and not owner.is_super_admin:
+        return "owner_access", None
+    try:
+        scope = resolve_scope(db, owner, schedule.tenant_id)
+    except HTTPException:
+        return "owner_access", None
+    if scope.membership_id != schedule.owner_membership_id:
+        return "owner_access", None
+    if not (scope.can(Cap.REPORTS_VIEW) and scope.can(Cap.REPORTS_SCHEDULE)):
+        return "owner_access", None
+    if schedule.delivery == "attachment" and not scope.can(Cap.REPORTS_EXPORT):
+        return "owner_access", None
+    if any(r != schedule.owner_membership_id for r in recipients) and not scope.can(Cap.REPORTS_SHARE):
+        return "owner_access", None
+    return None, scope
+
+
+def _template_problem(db: Session, schedule: ReportSchedule, scope: OrgScope) -> str | None:
+    try:
+        template = templates.visible_template(db, scope, schedule.template_id)
+    except HTTPException:
+        return "template_hidden"
+    if _fresh_version(db, template) != schedule.template_version:
+        return "template_changed"
+    try:
+        filters = templates.load_filters(template)  # before any range check (T5)
+        if range_problem(filters, schedule.every):
+            return "range"
+        templates.template_request(db, scope, template, 1, template.sort, template.desc)
+    except templates.MissingDepartment:
+        return "missing_department"
+    except templates.OutsideDepartments:
+        return "owner_access"
+    except templates.TemplateRefused:  # Unreadable, and any later kind of it
+        return "unreadable"
+    return None
+
+
+def _record_run(db: Session, schedule: ReportSchedule, tenant: Tenant, claimed: Claim, period: Period | None,
+                status_: str, reason: str | None = None) -> ReportScheduleRun | None:
+    """The claim's own row, now with its outcome, or a new row. None when the claim's row is gone or already done."""
+    if claimed.run_id is not None:
+        row = _fresh(db, ReportScheduleRun, claimed.run_id)
+        if row is None or row.status != SENDING:
+            return None
+        row.status, row.reason = status_, reason
+        row.finished_at = None if status_ == SENDING else utcnow()
+        return row
+    row = _new_run(schedule, tenant, claimed, period, status_, reason)
+    db.add(row)
+    return row
+
+
+def _commit_run(db: Session) -> bool:
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()  # the unique index: that period was already sent
+        return False
+    return True
+
+
+def prepare_run(db: Session, claimed: Claim) -> RunPlan | None:
+    """Every check, at every run, against the database as it is now. None when nothing is to be sent: the schedule is
+    gone, the organisation is off (a skipped run), the owner or template no longer allows it (a pause), or this
+    period already has its run."""
+    schedule = _fresh(db, ReportSchedule, claimed.schedule_id)
+    if schedule is None:
+        return None
+    tenant = _fresh(db, Tenant, schedule.tenant_id)
+    template = _fresh(db, ReportTemplate, schedule.template_id)
+    owner = _fresh(db, User, schedule.owner_user_id)
+    period = _period(template, tenant, claimed.intended_at)  # first, so every run row below has its days
+
+    if not tenant.is_active:  # before everything else, an operator's schedule included; not a pause
+        if _record_run(db, schedule, tenant, claimed, period, SKIPPED, "organisation_off") is None:
+            db.rollback()
+            return None
+        audit_service.record(db, "reports.schedule_skipped", tenant_id=schedule.tenant_id, actor=owner,
+                             actor_role="schedule", target_type="report_schedule", target_id=schedule.id,
+                             details={"template_id": schedule.template_id, "reason": "organisation_off"})
+        _commit_run(db)
+        return None
+
+    recipients = list(db.scalars(select(ReportScheduleRecipient.membership_id)
+                                 .where(ReportScheduleRecipient.schedule_id == schedule.id)
+                                 .order_by(ReportScheduleRecipient.membership_id)))
+    reason, scope = _owner_problem(db, schedule, owner, recipients)
+    if reason is None:
+        reason = _template_problem(db, schedule, scope)
+    if reason is None and not recipients:
+        reason = "no_recipients"
+    if reason is not None:
+        if claimed.run_id is not None:  # the claim's row says why nothing went
+            _record_run(db, schedule, tenant, claimed, period, SKIPPED, reason)
+        pause(db, schedule, reason, actor=owner, actor_role="schedule")
+        db.commit()
+        return None
+
+    row = _record_run(db, schedule, tenant, claimed, period, SENDING)
+    if row is None:
+        db.rollback()
+        return None
+    if not _commit_run(db):
+        return None
+    return RunPlan(
+        run_id=row.id, schedule_id=schedule.id, tenant_id=schedule.tenant_id, template_id=template.id,
+        report_key=template.report_key, owner_user_id=owner.id, owner_name=_name(owner), organisation=tenant.name,
+        template_name=template.name, period_first=period.first_day, period_last=period.last_day,
+        period_label=period.label, intended_at=claimed.intended_at, delivery=schedule.delivery, fmt=schedule.format,
+        manual=claimed.manual, epoch=epoch.current(db, schedule.tenant_id), recipients=tuple(recipients))
+
+
+def _count_run(db: Session, schedule: ReportSchedule, failed: bool, now: datetime) -> None:
+    schedule.last_run_at = now
+    if not failed:
+        return
+    schedule.consecutive_failures = (schedule.consecutive_failures or 0) + 1
+    if schedule.consecutive_failures >= PAUSE_AFTER_FAILURES and schedule.status == "active":
+        pause(db, schedule, "failures", actor=db.get(User, schedule.owner_user_id), actor_role="schedule")
+
+
+def finish_run(db: Session, run_id: int, *, sent: int, skipped: int, failed: int, reason: str | None = None) -> None:
+    """The run's outcome, once. A run row gone meanwhile (template deleted, organisation erased) or already finished
+    ends quietly (T14)."""
+    outcome = FAILED if reason is not None or (failed > 0 and sent == 0) else SENT if sent > 0 else SKIPPED
+    now = utcnow()
+    marked = db.execute(update(ReportScheduleRun)
+                        .where(ReportScheduleRun.id == run_id, ReportScheduleRun.status == SENDING)
+                        .values(status=outcome, reason=reason, sent=sent, skipped=skipped, failed=failed,
+                                finished_at=now)
+                        .execution_options(synchronize_session=False))
+    if marked.rowcount != 1:
+        db.rollback()
+        return
+    schedule_id = db.scalar(select(ReportScheduleRun.schedule_id).where(ReportScheduleRun.id == run_id))
+    schedule = _fresh(db, ReportSchedule, schedule_id)
+    if schedule is not None:
+        if outcome == SENT:
+            schedule.consecutive_failures = 0
+        _count_run(db, schedule, outcome == FAILED, now)
+    db.commit()
+
+
+def fail_interrupted(db: Session, now: datetime) -> int:
+    """Runs still sending an hour after they began were cut off by a restart: failed, counted as failures, audited
+    (T3). Files a cut-off run left go with Project 2's hourly orphan sweep: no folder is made or swept here (T18)."""
+    stale = list(db.scalars(select(ReportScheduleRun.id).where(ReportScheduleRun.status == SENDING,
+                                                               ReportScheduleRun.created_at < now - INTERRUPTED_AFTER)
+                            .order_by(ReportScheduleRun.id)))
+    failed = 0
+    for run_id in stale:
+        marked = db.execute(update(ReportScheduleRun)
+                            .where(ReportScheduleRun.id == run_id, ReportScheduleRun.status == SENDING)
+                            .values(status=FAILED, reason="interrupted", finished_at=now)
+                            .execution_options(synchronize_session=False))
+        if marked.rowcount != 1:
+            db.rollback()
+            continue
+        schedule = _fresh(db, ReportSchedule,
+                          db.scalar(select(ReportScheduleRun.schedule_id).where(ReportScheduleRun.id == run_id)))
+        audit_service.record(db, "reports.schedule_failed", tenant_id=schedule.tenant_id,
+                             actor=db.get(User, schedule.owner_user_id), actor_role="schedule",
+                             target_type="report_schedule", target_id=schedule.id,
+                             details={"template_id": schedule.template_id, "reason": "interrupted"})
+        _count_run(db, schedule, True, now)
+        db.commit()
+        failed += 1
+    return failed
