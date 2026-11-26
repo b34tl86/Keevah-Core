@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.database import utcnow
 from backend.dependencies import get_db, org_scope, platform_operator
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User
@@ -47,7 +48,7 @@ from backend.services import (
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_secret, encrypt_value
-from backend.services.reports import templates
+from backend.services.reports import schedules, templates
 from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
 from telephony.staff_calls import Rules, match
@@ -318,6 +319,8 @@ def update_tenant(
             _audit(db, "reports.template_shares_removed", scope, tenant, request,
                    details={"departments": sorted(dropped), "shares": n})
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
+    if "time_zone" in changed:
+        schedules.replan_tenant(db, tenant, utcnow())
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below
     notice_changed = "ai_notice_template" in changed

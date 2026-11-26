@@ -1,6 +1,7 @@
 """Scheduled report emails (Project 3): the tables (one run per period, nothing outlives what it hangs on), and the
 rules for who may schedule which template, to whom."""
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import HTTPException
@@ -10,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.database import run_migrations, utcnow
 from backend.models import (
+    AuditEvent,
     MemberRole,
     ReportSchedule,
     ReportScheduleRecipient,
@@ -25,6 +27,7 @@ from backend.services.reports.schedules import (
     create,
     delete,
     list_own,
+    next_run,
     own_schedule,
     pause,
     recipient_options,
@@ -457,3 +460,71 @@ def test_list_own_and_schedule_out(db, tenant, owner, manager):
     assert out.last_run is not None and (out.last_run.status, out.last_run.sent) == ("sent", 2)
     assert {(r.name, r.is_you, r.can_open) for r in out.recipients} == {("Owner", True, True), ("Manager", False, True)}
     assert schedule_out(db, second).last_run is None
+
+
+# --- a template edit or a zone change reaches its schedules (Task 9)
+
+def _edit_template(client, template_id, **change):
+    t = client.get(f"/api/reports/templates/{template_id}").json()
+    return client.patch(f"/api/reports/templates/{template_id}", json={"version": t["version"], **change}, headers=CSRF)
+
+
+def test_template_edit_by_someone_else_pauses_schedule(admin_client, db, tenant, owner, admin):
+    db.autoflush = False
+    t = make_template(db, tenant, owner, share_departments=["billing"])
+    s = make_schedule(db, t, owner, [owner])
+    assert _edit_template(admin_client, t.id, name="Weekly calls (all)").status_code == 200
+    db.refresh(s)
+    assert (s.status, s.paused_reason, s.next_run_at) == ("paused", "template_changed", None)
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.schedule_paused")).one()
+    assert (line.actor_id, line.actor_role, line.details) == (
+        owner.id, "schedule", {"template_id": t.id, "reason": "template_changed"})
+
+
+def test_share_change_by_someone_else_pauses_schedule(admin_client, db, tenant, owner):
+    db.autoflush = False
+    t = make_template(db, tenant, owner, share_departments=["billing"])
+    s = make_schedule(db, t, owner, [owner])
+    r = admin_client.put(f"/api/reports/templates/{t.id}/shares", json={"roles": [], "departments": []}, headers=CSRF)
+    assert r.status_code == 200
+    db.refresh(s)
+    assert (s.status, s.paused_reason) == ("paused", "template_changed")
+
+
+def test_owner_edit_keeps_schedule_running(owner_client, db, tenant, owner):
+    db.autoflush = False
+    t = make_template(db, tenant, owner)
+    s = make_schedule(db, t, owner, [owner])
+    assert _edit_template(owner_client, t.id, name="Renamed").status_code == 200
+    db.refresh(s)
+    db.refresh(t)
+    assert s.status == "active" and s.template_version == t.version and t.version > 1
+
+
+def test_owner_share_change_keeps_schedule_running(owner_client, db, tenant, owner):
+    db.autoflush = False
+    t = make_template(db, tenant, owner, share_departments=["billing"])
+    s = make_schedule(db, t, owner, [owner])
+    r = owner_client.put(f"/api/reports/templates/{t.id}/shares", json={"roles": [], "departments": []}, headers=CSRF)
+    assert r.status_code == 200
+    db.refresh(s)
+    db.refresh(t)
+    assert s.status == "active" and s.template_version == t.version
+
+
+def test_time_zone_change_moves_next_runs(owner_client, db, tenant, owner):
+    db.autoflush = False
+    tenant.time_zone = "Asia/Dubai"
+    db.commit()
+    s = make_schedule(db, make_template(db, tenant, owner), owner, [owner], every="day", at="08:00")
+    s.next_run_at = next_run(s, tenant, utcnow())
+    paused = make_schedule(db, make_template(db, tenant, owner), owner, [owner], status="paused",
+                           paused_reason="by_owner", next_run_at=None)
+    db.commit()
+    r = owner_client.put(f"/api/tenants/{tenant.id}", headers=CSRF, json={"time_zone": "Europe/London"})
+    assert r.status_code == 200
+    db.refresh(s)
+    db.refresh(paused)
+    local = s.next_run_at.replace(tzinfo=UTC).astimezone(ZoneInfo("Europe/London"))
+    assert local.strftime("%H:%M") == "08:00" and s.next_run_at > utcnow()
+    assert paused.next_run_at is None and paused.status == "paused"

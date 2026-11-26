@@ -297,6 +297,32 @@ def pause(db: Session, schedule: ReportSchedule, reason: str, *, actor: User, ac
                          details={"template_id": schedule.template_id, "reason": reason})
 
 
+def template_edited(db: Session, template: ReportTemplate, editor: User) -> int:
+    """Call right after the version bump, before the commit. The editor's own schedules take the new version; anyone
+    else's active schedule on the template pauses, as `template_changed` (T6). Returns how many paused."""
+    version = _fresh_version(db, template)
+    paused = 0
+    for schedule in db.scalars(select(ReportSchedule).where(ReportSchedule.template_id == template.id,
+                                                            ReportSchedule.status == "active")):
+        if schedule.owner_user_id == editor.id:
+            schedule.template_version = version
+            continue
+        owner = db.get(User, schedule.owner_user_id)
+        pause(db, schedule, "template_changed", actor=owner, actor_role="schedule")
+        paused += 1
+    return paused
+
+
+def replan_tenant(db: Session, tenant: Tenant, now: datetime) -> int:
+    """The organisation's zone changed: every active schedule's next run is worked out again in the new zone."""
+    count = 0
+    for schedule in db.scalars(select(ReportSchedule).where(ReportSchedule.tenant_id == tenant.id,
+                                                            ReportSchedule.status == "active")):
+        schedule.next_run_at = next_run(schedule, tenant, now)
+        count += 1
+    return count
+
+
 def _recipient_memberships(db: Session, schedule: ReportSchedule) -> list[Membership]:
     return list(db.scalars(select(Membership).join(ReportScheduleRecipient,
                                                    ReportScheduleRecipient.membership_id == Membership.id)
