@@ -1,8 +1,11 @@
+import threading
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from backend.database import get_engine, utcnow
+from backend import database
+from backend.database import BUSY_TIMEOUT_MS, get_engine, utcnow
 from backend.models import CallLog, Disposition, Speaker, Tenant, Transcript, User, UserRole
 from backend.services.crypto import decrypt_value, encrypt_value
 
@@ -83,6 +86,23 @@ def test_file_database_uses_wal(tmp_path):
     engine = get_engine(f"sqlite:///{tmp_path / 'wal.db'}")
     with engine.connect() as conn:
         assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+    engine.dispose()
+
+
+def test_file_database_waits_for_a_lock(tmp_path, monkeypatch):
+    real = database.create_engine
+    monkeypatch.setattr(database, "create_engine", lambda url, **kw: real(  # sqlite3 itself waits 0 s
+        url, **{**kw, "connect_args": {**kw.get("connect_args", {}), "timeout": 0}}))
+    engine = database.get_engine(f"sqlite:///{tmp_path / 'busy.db'}")
+    with engine.begin() as conn:
+        assert conn.execute(text("PRAGMA busy_timeout")).scalar() == BUSY_TIMEOUT_MS == 5000
+        conn.execute(text("CREATE TABLE t (x INTEGER)"))
+    holder = engine.raw_connection()
+    holder.cursor().execute("BEGIN IMMEDIATE")  # another writer holds the lock for 0.3 s
+    threading.Timer(0.3, holder.commit).start()
+    with engine.begin() as conn:  # waits for it instead of "database is locked"
+        conn.execute(text("INSERT INTO t VALUES (1)"))
+    holder.close()
     engine.dispose()
 
 
