@@ -310,3 +310,33 @@ def test_csv_header_and_title_neutralised_and_numbers_stay_numbers():
 def test_sheet_names_drop_control_characters_edge_quotes_and_history():
     wb = load_workbook(io.BytesIO(to_xlsx(sample(tables=[table("'Quoted'"), table("a\x01b"), table("History")]))))
     assert wb.sheetnames == ["Quoted", "ab", "History (2)"]
+
+
+MARKUP = '<b>x</b> & </para><font name="Bogus">'
+
+
+def test_pdf_text_escapes_markup_and_drops_control_characters():
+    assert exporters.pdf_text('<b>x</b> & "q"\x01￿') == '&lt;b&gt;x&lt;/b&gt; &amp; "q"'
+
+
+def test_pdf_draws_markup_and_control_characters_as_text_everywhere():
+    evil = MARKUP + "\x01￿"
+    column = Column(key="name", label=evil, kind="text")
+    t = Table(key="t", title=evil, columns=[column], rows=[{"name": evil}], total_rows=1, page=1, page_size=1)
+    result = sample(tables=[t]).model_copy(update={
+        "title": evil, "subtitle": evil, "organisation": evil, "generated_by": evil, "period_label": evil,
+        "chips": [evil], "cards": [Card(key="c", label=evil, value=1, display="1", note=evil)],
+        "bars": StackedBars(title=evil, series=[Series(key="s", label=evil)],
+                            rows=[BarRow(label=evil, values=[1], total=1)]),
+        "heatmap": Heatmap(title=evil, rows=[evil], columns=["09:00"], values=[[1]])})
+    text = pdf_text(to_pdf(result))
+    assert text.count("<b>x</b> &") >= 8  # drawn as text in the title, headings, chips, cards, labels and cells
+    assert "&lt;" not in text and "&amp;" not in text  # escaped once, never shown escaped
+
+
+def test_a_long_bar_label_clips_quickly():
+    started = time.monotonic()
+    clipped = exporters._clip("x" * 5_000, 142, 8)
+    assert time.monotonic() - started < 0.2
+    assert clipped.endswith("…") and exporters._width(clipped, 8) <= 142
+    assert exporters._clip("Billing", 142, 8) == "Billing"
