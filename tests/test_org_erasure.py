@@ -36,6 +36,8 @@ from backend.models import (
     MemberRole,
     Membership,
     RecoveryCode,
+    ReportTemplate,
+    ReportTemplateShare,
     Role,
     Speaker,
     StaffPin,
@@ -157,6 +159,11 @@ def populate(db, tenant, tag: str) -> dict:
     db.add(desk)
     db.flush()
     roles.assign(staff.memberships[0], desk)
+    db.add_all([ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
+                               name="Weekly", report_key="call_detail", filters={"caller_number": "+15550001111"},
+                               shares=[ReportTemplateShare(department="billing")]),
+                ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
+                               name="Monthly", report_key="department_summary", filters={"range": "last_month"})])
     # Appointment booking (issue #39): a connected calendar, a sign-in in progress, the settings and a booking.
     from backend.models import Appointment, BookingSettings, CalendarConnection, CalendarOAuthState
 
