@@ -4,16 +4,23 @@ The folder is never served statically and never goes into a backup (services.bac
 import logging
 import secrets
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import HTTPException
-from sqlalchemy import ColumnElement, select
+from fastapi import HTTPException, Request
+from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.models import ReportExport
 from backend.permissions import Cap
-from backend.services import identity
+from backend.schemas.reports import ExportOut, ReportRequest
+from backend.services import audit_service, identity
 from backend.services.crypto import keyed_digest
+from backend.services.reports import render
+from backend.services.reports.audit import scoped_audit_filters
+from backend.services.reports.filters import resolve_period
+from backend.services.reports.registry import REPORTS, ReportContext
 from backend.services.scope import OrgScope
 
 log = logging.getLogger(__name__)
@@ -22,6 +29,19 @@ PENDING, RUNNING, READY, FAILED, EXPIRED = "pending", "running", "ready", "faile
 ACTIVE = (PENDING, RUNNING)
 FOLDER = "report-exports"  # the same name as backup.archive.REPORT_EXPORTS_FOLDER
 NOT_FOUND = "Download not found"
+
+BACKGROUND_FROM = 5_000  # rows at or above this are prepared in the background (read at call time)
+ALL_ORGANISATIONS_MAX = 5_000  # the most rows the all-organisations view downloads, always as a file
+MAX_PER_PERSON = 2
+MAX_PER_ORGANISATION = 5
+MAX_ON_SERVER = 20
+KEEP_FOR = timedelta(hours=24)
+
+CHOOSE_ONE_ORGANISATION = "Choose one organisation for downloads over 5,000 rows"
+TOO_MANY_YOURS = f"You already have {MAX_PER_PERSON} downloads being prepared. Wait for one to finish."
+TOO_MANY_HERE = (f"This organisation already has {MAX_PER_ORGANISATION} downloads being prepared. "
+                 "Try again in a few minutes.")
+TOO_MANY_SERVER = "Keevah is preparing as many downloads as it can. Try again in a few minutes."
 
 
 class ExportStorageError(Exception):
@@ -96,3 +116,87 @@ def remove_tenant_exports(tenant_id: int) -> None:
     except (OSError, ExportStorageError) as exc:
         log.warning("Couldn't delete an organisation's download files in %s (%s)", FOLDER,
                     getattr(exc, "strerror", None) or type(exc).__name__)
+
+
+# --- asking for a download
+def _active_counts(db: Session, scope: OrgScope) -> tuple[int, int, int]:
+    """Active jobs for this person, for this organisation and on the server, in one query."""
+    def count_where(condition: ColumnElement[bool]):
+        return func.coalesce(func.sum(case((condition, 1), else_=0)), 0)
+
+    person, organisation, server = db.execute(select(
+        count_where(ReportExport.user_id == scope.user.id),
+        count_where(ReportExport.tenant_id == scope.tenant_id),
+        func.count(),
+    ).where(ReportExport.status.in_(ACTIVE))).one()
+    return int(person), int(organisation), int(server)
+
+
+def pinned(req: ReportRequest, ctx: ReportContext) -> tuple[ReportRequest, datetime]:
+    """The request with a relative range turned into the days it means today (decision 2), and the period's UTC start,
+    so a job built later still covers the days that were asked for."""
+    period = resolve_period(req.filters, ctx.time_zone, ctx.today)
+    filters = req.filters.model_copy(update={"range": "custom", "date_from": period.first_day,
+                                             "date_to": period.last_day})
+    return req.model_copy(update={"filters": filters}), period.start
+
+
+def _waiting(db: Session, scope: OrgScope, request_hash: str) -> ReportExport | None:
+    return db.scalar(select(ReportExport).where(
+        ReportExport.tenant_id == scope.tenant_id, ReportExport.user_id == scope.user.id,
+        ReportExport.request_hash == request_hash, ReportExport.status.in_(ACTIVE)))
+
+
+def request_export(db: Session, scope: OrgScope, report_key: str, req: ReportRequest, ctx: ReportContext, fmt: str,
+                   rows: int, *, request: Request | None, template_id: int | None = None) -> ReportExport:
+    """Queue a download in the requester's scope, or answer the identical one already waiting. The caps are checked
+    under the database's write lock, so two requests arriving together can't both pass one (S9)."""
+    saved, period_start = pinned(req, ctx)
+    request_json = saved.model_dump_json()
+    request_hash = keyed_digest("report-export", scope.tenant_id, scope.user.id, report_key, template_id, fmt,
+                                request_json)
+    db.commit()  # ends anything the request opened
+    db.connection().exec_driver_sql("BEGIN IMMEDIATE")  # the lock; held for a few small statements only
+    existing = _waiting(db, scope, request_hash)
+    if existing is not None:
+        db.commit()
+        return existing
+    person, organisation, server = _active_counts(db, scope)
+    for over, message in ((person >= MAX_PER_PERSON, TOO_MANY_YOURS),
+                          (organisation >= MAX_PER_ORGANISATION, TOO_MANY_HERE),
+                          (server >= MAX_ON_SERVER, TOO_MANY_SERVER)):
+        if over:
+            db.rollback()
+            raise HTTPException(429, message)
+    job = ReportExport(
+        public_id=new_public_id(), tenant_id=scope.tenant_id, user_id=scope.user.id,
+        membership_id=scope.membership_id, report_key=report_key, template_id=template_id, fmt=fmt,
+        request_json=request_json, request_hash=request_hash, fingerprint=scope_fingerprint(scope),
+        mask_forced=False, period_start=period_start, counted_rows=rows)
+    db.add(job)
+    try:
+        db.flush()
+    except IntegrityError:  # the same request got in first (the waiting-row index)
+        db.rollback()
+        winner = _waiting(db, scope, request_hash)
+        if winner is None:
+            raise
+        return winner
+    details: dict = {"report": report_key, "format": fmt, "rows": rows,
+                     "filters": scoped_audit_filters(saved.filters, scope, ctx)}
+    if template_id is not None:
+        details["template"] = template_id
+    audit_service.record_in(db, scope, "reports.export_requested", request=request, target_type="report_export",
+                            target_id=job.public_id, details=details)
+    db.commit()
+    return job
+
+
+def export_out(export: ReportExport, now: datetime) -> ExportOut:
+    expired = export.status == EXPIRED or (export.status == READY and export.expires_at is not None
+                                           and export.expires_at <= now)
+    status = "preparing" if export.status in ACTIVE else "expired" if expired else export.status
+    rows = export.rows if export.rows is not None else min(export.counted_rows, render.row_cap_for(export.fmt))
+    return ExportOut(id=export.public_id, report=export.report_key, title=REPORTS[export.report_key].title,
+                     format=export.fmt, status=status, rows=rows, truncated=export.truncated,
+                     created_at=export.created_at, expires_at=export.expires_at, error=export.error)

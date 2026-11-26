@@ -4,7 +4,7 @@ reports.view opens them and reports.export downloads them; the organisation come
 org_scope, never from the body, and a department-limited person is offered, and shown, only their own departments.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from limits import parse
 from sqlalchemy.orm import Session
 
@@ -20,15 +20,10 @@ from backend.schemas.reports import (
     ReportResult,
 )
 from backend.services import audit_service
-from backend.services.reports import exporters, render
-from backend.services.reports.audit import audit_filters
-from backend.services.reports.filters import (
-    NO_DEPARTMENT,
-    scoped_filters,
-    tenants_in_view,
-)
+from backend.services.reports import exporters, exports, render
+from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.registry import REPORTS, ReportDef
-from backend.services.reports.render import report_context
+from backend.services.reports.render import report_context, tenants_in_view
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -80,11 +75,21 @@ def export_report(key: str, body: ExportRequest, request: Request, db: Session =
 
 
 def export_response(db: Session, scope: OrgScope, request: Request, key: str, report_request: ReportRequest,
-                    fmt: str, *, audit_extra: dict | None = None) -> Response:
-    """Build, render, audit and answer a download. The file name is the report's key and the time, never anything a
-    person typed. The caller counts the rate limit hit, so each route counts one."""
+                    fmt: str, *, template_id: int | None = None) -> Response:
+    """Answer a download: a file at once when it is small, otherwise a background job and a 202. The one place that
+    decides, for the ready-made and the template routes alike. The file name is the report's key and the time, never
+    anything a person typed. The caller counts the rate limit hit, so each route counts one."""
     filters = report_request.filters
     ctx = report_context(db, scope, for_export=True)
+    count = render.count_rows(db, scope, REPORTS[key], report_request, ctx)
+    if scope.tenant is None:  # the all-organisations view never creates a job (S4)
+        if count > exports.ALL_ORGANISATIONS_MAX:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exports.CHOOSE_ONE_ORGANISATION)
+    elif count >= exports.BACKGROUND_FROM:
+        job = exports.request_export(db, scope, key, report_request, ctx, fmt, count, request=request,
+                                     template_id=template_id)
+        return JSONResponse(exports.export_out(job, utcnow()).model_dump(mode="json"),
+                            status_code=status.HTTP_202_ACCEPTED)
     result = REPORTS[key].build(db, scope, report_request, ctx)
     media_type, write = render.FORMATS[fmt]
     content = write(result)  # a CSV streams from the result after the response starts
@@ -92,10 +97,8 @@ def export_response(db: Session, scope: OrgScope, request: Request, key: str, re
     if fmt == "pdf":
         rows = min(rows, exporters.PDF_ROW_LIMIT)
     audit_service.record_in(db, scope, "reports.exported", request=request, details={
-        "report": key, "format": fmt, "rows": rows, "filters": audit_filters(
-            scoped_filters(filters, scope, ctx.people_departments),
-            known_people=frozenset(ctx.people_departments),
-            known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT}), **(audit_extra or {})})
+        "report": key, "format": fmt, "rows": rows, "filters": scoped_audit_filters(filters, scope, ctx),
+        **({"template": template_id} if template_id is not None else {})})
     db.commit()
     headers = {"Content-Disposition":
                f'attachment; filename="{render.file_name(key, utcnow(), fmt)}"'}
