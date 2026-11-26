@@ -41,6 +41,12 @@ const LABELS: Record<string, string> = {
   "user.invite_failed": "Couldn't email an invite",
   "call_logs.exported": "Exported call logs",
   "reports.exported": "Downloaded a report",
+  "reports.template_saved": "Saved a report template",
+  "reports.template_changed": "Changed a report template",
+  "reports.template_shared": "Shared a report template",
+  "reports.template_cloned": "Cloned a report template",
+  "reports.template_deleted": "Deleted a report template",
+  "reports.template_shares_removed": "Took a removed department off report templates",
   "call_logs.purged": "Deleted old calls (data retention)",
   "call_logs.email_failed": "Couldn't email a call summary",
   "call_logs.email_resent": "Sent a call summary again",
@@ -276,6 +282,22 @@ export function eventSummary(event: AuditEvent): string {
     const format = FORMAT_NAMES[d.format] ?? d.format.toUpperCase();
     return `${title} as ${format}, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}`;
   }
+  if (event.action === "reports.template_shared") {
+    const roles = Array.isArray(d.roles) ? d.roles.length : 0;
+    const departments = Array.isArray(d.departments) ? d.departments.length : 0;
+    const parts = [roles ? `${roles} ${roles === 1 ? "role" : "roles"}` : null,
+      departments ? `${departments} ${departments === 1 ? "department" : "departments"}` : null].filter(Boolean);
+    return parts.length ? `With ${parts.join(" and ")}` : "Private";
+  }
+  if (event.action === "reports.template_shares_removed" && Array.isArray(d.departments)) {
+    const shares = typeof d.shares === "number" ? `, ${d.shares} ${d.shares === 1 ? "share" : "shares"}` : "";
+    return `${d.departments.map((key) => humanize(String(key))).join(", ")}${shares}`;
+  }
+  if (event.action.startsWith("reports.template_") && typeof d.report === "string") {
+    const title = isReportKey(d.report) ? REPORT_TITLES[d.report] : humanize(d.report);
+    const withOwner = event.action === "reports.template_deleted" && (d.why === "owner_removed" || d.why === "owner_deleted");
+    return withOwner ? `${title}, with its owner` : title;
+  }
   if (event.action === "auth.sessions_revoked" && typeof d.ended === "number") return `${d.ended} signed out`;
   if (event.action === "call_logs.email_failed" && typeof d.reason === "string") {
     return typeof d.to === "string" ? `To ${d.to}: ${d.reason}` : d.reason;
@@ -451,6 +473,7 @@ const CALLER_DATA_WORDS: Record<string, [string, string]> = {
   webhook_deliveries: ["webhook delivery", "webhook deliveries"],
   unsaved_calls: ["unsaved call", "unsaved calls"],
   audit_lines: ["audit line blanked", "audit lines blanked"],
+  report_templates: ["report template", "report templates"],
 };
 
 /** Caller data requests (#37): which caller (a reference, never the number), and how much was found or erased. */
