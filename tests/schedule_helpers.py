@@ -1,4 +1,5 @@
 """Builders for scheduled report emails (Project 3)."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -83,3 +84,55 @@ def scope_of(db, user: User, tenant):
 def mid(user: User, tenant=None) -> int:
     """The person's membership id: in `tenant`, or their only one."""
     return next(m for m in user.memberships if tenant is None or m.tenant_id == tenant.id).id
+
+
+# --- sending (Task 8)
+def one(mail: list[dict], to: str) -> dict:
+    """The one email sent to `to`."""
+    [email] = [m for m in mail if m["to"] == to]
+    return email
+
+
+def _lines(org, action: str) -> list[AuditEvent]:
+    return list(org.db.scalars(select(AuditEvent).where(AuditEvent.action == action).order_by(AuditEvent.id)))
+
+
+def sent_line(org, to: str) -> AuditEvent:
+    [line] = [l for l in _lines(org, "reports.schedule_sent") if l.details.get("to") == to]
+    return line
+
+
+def skipped_line(org, membership_id: int) -> AuditEvent:
+    [line] = [l for l in _lines(org, "reports.schedule_skipped") if l.details.get("recipient") == membership_id]
+    return line
+
+
+def latest_run(db):
+    from backend.models import ReportScheduleRun
+
+    return db.scalars(select(ReportScheduleRun).order_by(ReportScheduleRun.id.desc()).limit(1)
+                      .execution_options(populate_existing=True)).one()
+
+
+def erase_now(engine, tenant_id: int) -> bool:
+    """An erase somewhere else: the organisation's report epoch goes up, in its own session, committed."""
+    from sqlalchemy.orm import Session
+
+    from backend.services.reports import epoch
+
+    with Session(engine) as other:
+        epoch.bump(other, tenant_id)
+        other.commit()
+    return True
+
+
+class CountingExecutor(ThreadPoolExecutor):
+    """Counts the work handed to it."""
+
+    def __init__(self):
+        super().__init__(max_workers=1)
+        self.submitted = 0
+
+    def submit(self, *args, **kwargs):
+        self.submitted += 1
+        return super().submit(*args, **kwargs)
