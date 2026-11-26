@@ -41,6 +41,8 @@ export interface ReportTemplate extends TemplateSummary {
   desc: boolean;
   problem: string | null;
   shares: Shares | null;
+  /** Shared with roles or departments this person can't choose; the server keeps those whatever is sent. */
+  has_other_shares?: boolean;
 }
 
 export interface TemplateList {
