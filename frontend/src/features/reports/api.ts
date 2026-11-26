@@ -80,3 +80,28 @@ export async function downloadExport(job: ExportJob): Promise<string> {
   saveBlob(blob, name);
   return name;
 }
+
+/** The wait before asking again about a download in progress: 2 seconds, doubling, never more than 30. */
+export const nextPollMs = (polls: number) => Math.min(30_000, 2_000 * 2 ** polls);
+
+/**
+ * The person's own downloads (newest 20). While one is preparing it asks again after nextPollMs, backing off; with
+ * none preparing it stops, and a hidden tab never polls (it catches up when the tab is shown again). `since` holds
+ * the update count at which the list was first seen preparing, so the back-off starts over for the next download;
+ * the caller keeps it (a ref), so it isn't shared between pages or kept anywhere.
+ */
+export const downloadsQuery = (tenantId: number | null, since: { current: number | null } = { current: null }) =>
+  queryOptions({
+    queryKey: reportKeys.exports(tenantId),
+    queryFn: ({ signal }) => api.get<ExportJob[]>("/api/reports/exports", undefined, signal),
+    refetchInterval: (query) => {
+      if (!query.state.data?.some((job) => job.status === "preparing")) {
+        since.current = null;
+        return false;
+      }
+      since.current ??= query.state.dataUpdateCount;
+      return nextPollMs(query.state.dataUpdateCount - since.current);
+    },
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
