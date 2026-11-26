@@ -569,6 +569,8 @@ export interface ErasedCounts {
   dead_letters: number;
   /** Saved report templates that save a caller number. */
   report_templates: number;
+  /** Background report downloads, with their files. */
+  report_downloads: number;
 }
 
 /** POST /api/tenants/{id}/clear-history. */

@@ -15,6 +15,7 @@ from backend.database import utcnow
 from backend.models import CallLog, Contact, Tenant, Transcript
 from backend.models.contact import SOURCE_CALL
 from backend.services import audit_service
+from backend.services.reports import epoch, exports
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,13 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
         if count:
             audit_service.record(db, "call_logs.purged", tenant_id=tenant.id,
                                  details={"deleted": count, "retention_days": tenant.retention_days})
+            # A download covering the deleted days may hold them: the epoch moves on (a build running now is never
+            # marked ready) and a ready file reaching past the cut-off expires, with this line
+            epoch.bump(db, tenant.id)
+            paths = exports.expire_ready(db, tenant.id, reason="retention",
+                                         started_before=now - timedelta(days=tenant.retention_days))
             db.commit()
+            exports.unlink_files(paths)
             deleted[tenant.id] = count
         _purge_caller_contacts(db, tenant, now)
     return deleted

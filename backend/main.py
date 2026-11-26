@@ -92,6 +92,8 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     for job in webhooks.jobs(SessionLocal):  # sending webhook events: only where the timed jobs run
         scheduler.add(job)
+    for job in export_jobs.jobs(SessionLocal):  # background downloads: expired files and old rows go hourly
+        scheduler.add(job)
     exports_task = None
     holds_lock = await scheduler.start()
     if holds_lock:

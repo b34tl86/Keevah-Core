@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { afterEach, describe, expect, it } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
+import { reportKeys } from "@/features/reports/api";
 import { templateKeys } from "@/features/reports/templates";
 import type { CallerFound, CallerSearch } from "./api";
 import { looksLikeNumber } from "./api";
@@ -141,14 +142,16 @@ describe("CallerDataPage", () => {
     await waitFor(() => expect(sent.searches).toHaveLength(2)); // looked again after the erase
   });
 
-  it("asks again for the report templates once a caller is erased (some went with them)", async () => {
+  it("asks again for the report templates and downloads once a caller is erased (some went with them)", async () => {
     mockApi();
     const user = await searchFor("050 123 4567");
     user.queryClient.setQueryData(templateKeys.list(7), { mine: [], shared: [] });
+    user.queryClient.setQueryData(reportKeys.exports(7), []);
     const erase = await screen.findByRole("region", { name: "Erase this caller's data" });
     await user.type(within(erase).getByLabelText("Type the number to confirm"), "0501234567");
     await user.click(within(erase).getByRole("button", { name: "Erase this caller's data" }));
     await waitFor(() => expect(user.queryClient.getQueryState(templateKeys.list(7))?.isInvalidated).toBe(true));
+    expect(user.queryClient.getQueryState(reportKeys.exports(7))?.isInvalidated).toBe(true);
   });
 
   it("stops recording and transcribing a number, and starts again", async () => {

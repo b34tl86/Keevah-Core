@@ -316,6 +316,6 @@ def delete_template(template_id: int, request: Request, db: Session = Depends(ge
     audit_service.record_in(db, scope, "reports.template_deleted", request=request, target_type="report_template",
                             target_id=template.id, details={"report": template.report_key,
                                                             "shares": len(template.shares)})
-    db.delete(template)
+    templates.delete_template(db, template)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

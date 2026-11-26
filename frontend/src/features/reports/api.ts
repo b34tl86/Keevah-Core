@@ -12,6 +12,9 @@ export const reportKeys = {
   all: ["reports"] as const,
   catalog: (tenantId: number | null) => ["reports", "catalog", tenantId] as const,
   run: (key: ReportKey, req: ReportRequest) => ["reports", "run", key, req] as const,
+  // Background downloads (GET /api/reports/exports): every organisation's list, and one organisation's
+  exportsAll: ["reports", "exports"] as const,
+  exports: (tenantId: number | null) => ["reports", "exports", tenantId] as const,
 };
 
 /** The server takes the organisation from the query. Unnamed, the request names the tab's own (withOrganisation). */

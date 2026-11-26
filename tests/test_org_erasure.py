@@ -66,6 +66,7 @@ from backend.services import (
 from backend.services.crypto import encrypt_value
 from backend.services.knowledge import storage
 from backend.services.knowledge.index import embedding_tag, has_knowledge
+from backend.services.reports import exports
 from tests.conftest import (
     add_membership,
     authenticate,
@@ -73,7 +74,7 @@ from tests.conftest import (
     make_tenant,
     make_user,
 )
-from tests.report_helpers import make_export
+from tests.report_helpers import make_ready_export
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
@@ -165,7 +166,7 @@ def populate(db, tenant, tag: str) -> dict:
                                shares=[ReportTemplateShare(department="billing")]),
                 ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
                                name="Monthly", report_key="department_summary", filters={"range": "last_month"})])
-    make_export(db, staff, tenant, status="ready", file_name=uuid.uuid4().hex + ".xlsx")  # no file on disk (Task 9)
+    report = make_ready_export(db, staff, tenant)  # a finished download, its file on disk
     # Appointment booking (issue #39): a connected calendar, a sign-in in progress, the settings and a booking.
     from backend.models import Appointment, BookingSettings, CalendarConnection, CalendarOAuthState
 
@@ -207,6 +208,7 @@ def populate(db, tenant, tag: str) -> dict:
         "staff": staff, "call_ids": [call.id, voicemail.id, test_log.id],
         "knowledge_file": storage.save(tenant.id, source.id, "prices.pdf", b"%PDF price list"),
         "dead_letter": _dead_letter(tenant.id), "notice_audio": _notice_audio(db, tenant),
+        "report_file": exports.file_path(report),
     }
 
 
@@ -251,16 +253,17 @@ def test_clear_history_erases_calls_questions_usage_tests_and_dead_letters_only(
 
     assert resp.status_code == 200
     assert resp.json() == {"erased": {"calls": 3, "questions": 2, "usage_hours": 2, "test_calls": 1,
-                                      "dead_letters": 1, "report_templates": 1}}
+                                      "dead_letters": 1, "report_templates": 1, "report_downloads": 1}}
     db.expire_all()
     counts = _counts(db, org.id)
     for table in ("call_logs", "knowledge_questions", "call_tallies", "call_tally_breakdowns", "test_calls",
-                  "webhook_deliveries"):
+                  "webhook_deliveries", "report_exports"):
         assert counts[table] == 0, table
     assert _transcripts(db, made["call_ids"]) == 0
-    assert not made["dead_letter"].exists()
+    assert not made["dead_letter"].exists() and not made["report_file"].exists()
     # Kept: the organisation and its settings, its people, what it taught the receptionist, its incidents.
-    assert _settings_of(db, org.id) == settings_before
+    # (its report epoch moves on, so no download built before the clear is ever served)
+    assert _settings_of(db, org.id) == {**settings_before, "report_epoch": settings_before["report_epoch"] + 1}
     for table in ("users", "knowledge_sources", "knowledge_pages", "knowledge_chunks", "incidents", "webhooks",
                   "api_tokens"):
         assert counts[table] >= 1, table
@@ -279,7 +282,7 @@ def test_clear_history_leaves_other_organisations_untouched(super_admin_client, 
     assert _counts(db, org.id)["call_logs"] == 0  # this organisation's history did go
     assert _counts(db, other.id) == before
     assert _transcripts(db, other_made["call_ids"]) == 2
-    assert other_made["dead_letter"].is_file()
+    assert other_made["dead_letter"].is_file() and other_made["report_file"].is_file()
 
 
 def test_clear_history_deletes_templates_that_name_a_caller_number(super_admin_client, db, two_orgs):
@@ -440,10 +443,10 @@ def test_remove_deletes_knowledge_files_and_notice_audio_after_commit(super_admi
 
     assert not folder.exists()
     assert not made["notice_audio"].exists()
-    assert not made["dead_letter"].exists()
+    assert not made["dead_letter"].exists() and not made["report_file"].exists()
     assert other_made["knowledge_file"].is_file()
     assert other_made["notice_audio"].is_file()
-    assert other_made["dead_letter"].is_file()
+    assert other_made["dead_letter"].is_file() and other_made["report_file"].is_file()
 
 
 def test_a_failed_commit_leaves_the_rows_and_files_in_place(db, two_orgs, super_admin, monkeypatch):

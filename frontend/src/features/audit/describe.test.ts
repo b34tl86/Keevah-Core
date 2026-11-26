@@ -443,5 +443,6 @@ describe("report template events", () => {
   });
   it("count templates in an erased caller data summary", () => {
     expect(eventSummary(event("caller_data.erased", { erased: { calls: 1, report_templates: 2 } }))).toBe("erased 1 call, 2 report templates");
+    expect(eventSummary(event("caller_data.erased", { erased: { calls: 1, report_downloads: 1 } }))).toBe("erased 1 call, 1 report download");
   });
 });
