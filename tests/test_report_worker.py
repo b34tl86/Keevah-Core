@@ -92,3 +92,24 @@ async def test_a_crashed_child_gives_a_fresh_pool(tmp_path):
 async def test_a_pool_that_is_not_started_builds_nothing(tmp_path):
     with pytest.raises(PoolStopped):
         await RenderPool(target=targets.dispatch).run(SPEC, tmp_path / "f")
+
+
+async def test_cancelling_the_caller_cancels_the_build_it_waits_for(tmp_path):
+    import concurrent.futures
+
+    class Held:  # an executor whose build never starts, so only the caller's cancel can end it
+        def __init__(self):
+            self.future = concurrent.futures.Future()
+
+        def submit(self, *args):
+            return self.future
+    pool, held = RenderPool(target=targets.dispatch), Held()
+    pool._executor = held
+    task = asyncio.create_task(pool.run(SPEC, tmp_path / "f"))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0)  # the cancel reaches the concurrent future through a callback
+    assert held.future.cancelled()
+    pool._executor = None

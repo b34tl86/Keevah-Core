@@ -315,3 +315,39 @@ def test_a_download_never_creates_folders_and_a_missing_folder_is_a_missing_file
     assert not (exports.exports_root() / str(tenant.id)).exists()  # reading made nothing
     db.refresh(job)
     assert job.status == "expired"
+
+
+def test_a_shared_template_job_stores_only_what_the_requester_may_see(db, tenant, owner, monkeypatch):
+    from backend.services.reports import templates
+    from tests.report_helpers import manager_role
+
+    freeze(monkeypatch)
+    tenant.department_extensions = {"billing": "201", "support": "202"}
+    db.commit()
+    template = make_template(db, owner, tenant, role_ids=(manager_role(db),),
+                             filters={"caller_number": "+15550001111", "departments": ["billing", "support"]})
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+    scope = scope_for(db, lead, tenant)
+    ctx = render.report_context(db, scope, for_export=True)
+    req = templates.template_request(db, scope, template, 1, None, True)
+    job = exports.request_export(db, scope, "call_detail", req, ctx, "csv", 5_000, request=None,
+                                 template_id=template.id)
+    saved = ReportRequest.model_validate_json(job.request_json)
+    assert "0001111" not in job.request_json and saved.filters.caller_number == "•••111"  # masked, as filters_for
+    assert saved.filters.departments == ["support"] and saved.filters.mask_numbers  # narrowed
+    assert (saved.filters.range, saved.filters.date_from, saved.filters.tenant_id) == ("custom", date(2026, 11, 18),
+                                                                                      tenant.id)  # still pinned
+
+
+def test_the_same_request_after_an_access_change_is_a_new_job(db, tenant):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["billing", "support"])
+
+    def ask_now():
+        scope = scope_for(db, lead, tenant)
+        ctx = render.report_context(db, scope, for_export=True)
+        return exports.request_export(db, scope, "call_detail", ReportRequest(), ctx, "xlsx", 5_000, request=None)
+    first = ask_now()
+    assert ask_now().id == first.id
+    lead.memberships[0].departments = ["support"]  # the waiting job's fingerprint is stale now: it will fail
+    db.commit()
+    assert ask_now().id != first.id

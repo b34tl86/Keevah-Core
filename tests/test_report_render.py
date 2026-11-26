@@ -210,3 +210,22 @@ def test_a_template_job_whose_template_is_gone_fails_and_never_falls_back(db, te
     with pytest.raises(render.AccessChanged):
         render.render_in(db, dataclasses.replace(spec, template_id=theirs.id), tmp_path / "f.csv")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_template_job_keeps_the_days_it_was_asked_for(db, tenant, owner, tmp_path, monkeypatch):
+    freeze(monkeypatch)  # Tue 24 Nov 2026: the template's "last 7 days" would be 18-24 Nov
+    report_call(db, tenant, caller_id="+15550001111")  # 20 Nov
+    report_call(db, tenant, caller_id="+15550002222", started_at=datetime(2026, 10, 20, 10, 0))
+    template = make_template(db, owner, tenant)
+    asked = ReportFilters(range="custom", date_from=datetime(2026, 10, 20).date(), date_to=datetime(2026, 10, 20).date())
+    render.render_in(db, template_spec(owner, tenant, template, filters=asked), tmp_path / "f.csv")
+    assert [r["Caller number"] for r in read_csv(tmp_path / "f.csv")] == ["'+15550002222"]  # decision 2
+
+
+def test_a_template_job_whose_id_now_names_another_report_fails(db, tenant, owner, tmp_path, monkeypatch):
+    freeze(monkeypatch)
+    report_call(db, tenant)
+    template = make_template(db, owner, tenant, report_key="department_summary")  # a reused id, another report
+    with pytest.raises(render.AccessChanged):
+        render.render_in(db, template_spec(owner, tenant, template), tmp_path / "f.csv")
+    assert list(tmp_path.iterdir()) == []

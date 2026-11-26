@@ -185,18 +185,22 @@ def load_scope(db: Session, *, tenant_id: int, user_id: int, membership_id: int 
 
 def _request_for(db: Session, scope: OrgScope, spec: RenderSpec) -> tuple[ReportDef, ReportRequest]:
     saved = ReportRequest.model_validate_json(spec.request_json)
+    report = REPORTS[spec.report_key]
     if spec.template_id is None:
-        report, req = REPORTS[spec.report_key], saved
+        req = saved
     else:
         # Imported here: templates builds on the report registry and filters, as render does (no cycle today; kept local)
         from backend.services.reports import templates
 
         template = db.get(ReportTemplate, spec.template_id)
-        if template is None or not templates.is_visible(scope, template):
+        # A different report means the id was reused by a newer template: refused, as a gone one is
+        if template is None or template.report_key != spec.report_key or not templates.is_visible(scope, template):
             raise AccessChanged("The template is gone or no longer shared with you")  # never falls back to the saved request
-        report = REPORTS[template.report_key] if template.report_key in REPORTS else REPORTS[spec.report_key]
         # a TemplateRefused propagates with its .detail: the job fails, it is never widened (Q9)
         req = templates.template_request(db, scope, template, 1, saved.sort, saved.desc)
+        if saved.filters.range == "custom":  # the days pinned when it was asked for, never the day it runs (decision 2)
+            req = req.model_copy(update={"filters": req.filters.model_copy(update={
+                "range": "custom", "date_from": saved.filters.date_from, "date_to": saved.filters.date_to})})
     req = req.model_copy(update={"filters": scoped(req.filters, scope)})
     if spec.mask_forced:  # before building, so resolve_sort sees it
         req = req.model_copy(update={"filters": req.filters.model_copy(update={"mask_numbers": True})})
