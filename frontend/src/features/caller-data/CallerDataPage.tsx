@@ -2,7 +2,7 @@
 // as a file, erase it, and stop recording or transcribing their calls. callers.data_requests: Owners and Admins.
 // Each place a caller's data can be comes from the API as a "source", so a new one (calendar bookings, recordings)
 // shows here without a change.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DownloadIcon, SearchIcon, Trash2Icon, UserSearchIcon } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
@@ -18,6 +18,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OrgGate } from "@/features/integrations/parts";
+import { templateKeys } from "@/features/reports/templates";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { formatDateTime, pluralize } from "@/lib/format";
 import {
@@ -325,12 +326,14 @@ function EraseCaller({
   const [problem, setProblem] = useState<string | null>(null);
   const kept = caller.sources.reduce((sum, s) => sum + s.kept, 0);
   const appointments = caller.sources.find((s) => s.key === "appointments")?.count ?? 0;
+  const queryClient = useQueryClient();
   const erase = useMutation({
     mutationFn: () => callerDataApi.erase(tenantId, { number, confirm: confirm.trim(), opt_out: optOut }),
     meta: { handlesErrors: true },
     onSuccess: (done) => {
       const calls = done.erased.calls ?? 0;
       toast.success(`Erased ${pluralize(calls, "call")} and everything with them`);
+      void queryClient.invalidateQueries({ queryKey: templateKeys.all }); // templates that saved this number went too
       setConfirm("");
       setProblem(null);
       onErased();

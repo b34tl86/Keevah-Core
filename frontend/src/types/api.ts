@@ -567,6 +567,8 @@ export interface ErasedCounts {
   test_calls: number;
   /** Unsaved call records the phone service was waiting to send again. */
   dead_letters: number;
+  /** Saved report templates that save a caller number. */
+  report_templates: number;
 }
 
 /** POST /api/tenants/{id}/clear-history. */
