@@ -157,3 +157,33 @@ export function mockTemplateRun(result: ReportResult | Failure = makeReportResul
 }
 
 export const filtersWith = (partial: Partial<typeof DEFAULT_FILTERS>) => ({ ...DEFAULT_FILTERS, ...partial });
+
+/** PATCH /api/reports/templates/:id. Returns the parsed bodies; a Failure answers with its status and detail. */
+export function mockTemplatePatch(result: ReportTemplate | Failure = makeTemplate()) {
+  const patches: unknown[] = [];
+  server.use(http.patch("/api/reports/templates/:id", async ({ request }) => {
+    patches.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result);
+  }));
+  return patches;
+}
+
+/** POST /api/reports/templates/:id/export: "a,b\n". Returns the parsed bodies. */
+export function mockTemplateExport() {
+  const asked: unknown[] = [];
+  server.use(http.post("/api/reports/templates/:id/export", async ({ request }) => {
+    asked.push(await request.json());
+    return new HttpResponse("a,b\n", { headers: { "Content-Type": "application/octet-stream" } });
+  }));
+  return asked;
+}
+
+/** DELETE /api/reports/templates/:id. Returns the deleted ids. */
+export function mockTemplateDelete() {
+  const deleted: string[] = [];
+  server.use(http.delete("/api/reports/templates/:id", ({ params }) => {
+    deleted.push(String(params.id));
+    return new HttpResponse(null, { status: 204 });
+  }));
+  return deleted;
+}

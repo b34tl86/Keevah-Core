@@ -1,5 +1,5 @@
 // Saved report templates API and shapes, mirroring backend/schemas/report_templates.py (router: /api/reports/templates).
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, request, type Query } from "@/lib/api";
 import { EXPORT_TIMEOUT_MS, REPORT_TIMEOUT_MS } from "./api";
 import type { ExportFormat, ReportFilters, ReportKey, ReportResult } from "./types";
@@ -145,6 +145,13 @@ export async function downloadTemplate(
   saveBlob(blob, name);
   return name;
 }
+
+export const templateRunQuery = (id: number, req: TemplateRunRequest, tenantId: number | null) =>
+  queryOptions({
+    queryKey: templateKeys.run(id, req),
+    queryFn: ({ signal }) => runTemplate(id, req, tenantId, signal),
+    placeholderData: keepPreviousData,
+  });
 
 /** An operator's link carries the template's organisation, so it opens in the right one. */
 export const templateHref = (t: TemplateSummary, operator: boolean) =>
