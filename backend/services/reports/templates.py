@@ -113,6 +113,22 @@ def apply_edit(scope: OrgScope, template: ReportTemplate, saved: ReportFilters, 
     return edited.model_copy(update={"caller_number": saved.caller_number, "caller_match": saved.caller_match})
 
 
+def keep_out_of_access(scope: OrgScope, stored: dict, edited: ReportFilters,
+                       people_departments: dict[str, str | None]) -> ReportFilters:
+    """A department-limited editor never sees saved people and departments outside their access (filters_for), so
+    their edit can only speak for the part they see: that part comes from `edited`, the rest stays as `stored`. It can
+    never widen ([] never replaces a saved list that held entries they can't see) or drop what they can't see."""
+    if scope.departments is None:
+        return edited
+    mine = scope.departments
+    keep_departments = [d for d in stored.get("departments") or [] if isinstance(d, str) and d not in mine]
+    keep_people = [p for p in stored.get("people") or [] if isinstance(p, str) and people_departments.get(p) not in mine]
+    departments = [d for d in edited.departments if d in mine] + keep_departments
+    people = [p for p in edited.people if people_departments.get(p) in mine] + keep_people
+    return edited.model_copy(update={"departments": list(dict.fromkeys(departments)),
+                                     "people": list(dict.fromkeys(people))})
+
+
 def template_request(db: Session, scope: OrgScope, template: ReportTemplate, page: int, sort: str | None, desc: bool,
                      *, edited: ReportFilters | None = None, page_size: int = 50) -> ReportRequest:
     filters = load_filters(template)
@@ -150,12 +166,11 @@ NO_PEOPLE_LEFT = "This template names only people you can't see."
 
 
 def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: dict[str, str | None]) -> ReportFilters:
-    """The saved filters as this viewer may see them: the owner's as saved; anyone else's narrowed to their own
-    departments, with the caller number masked. Raises Unreadable."""
-    filters = load_filters(template)
+    """The saved filters as this viewer may see them: narrowed to their own departments and people, with the caller
+    number masked for anyone but the owner. Raises Unreadable. A saving owner goes through keep_out_of_access."""
+    filters = scoped_filters(load_filters(template), scope, people_departments)
     if is_owner(scope, template):
         return filters
-    filters = scoped_filters(filters, scope, people_departments)
     return filters.model_copy(update={"caller_number": mask_number(filters.caller_number)})
 
 
@@ -192,14 +207,20 @@ def set_shares(db: Session, scope: OrgScope, template: ReportTemplate, role_ids:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, SHARE_ALL_ORGS)
     if len(role_ids) + len(departments) > SHARE_LIMIT:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, TOO_MANY_SHARES.format(limit=SHARE_LIMIT))
-    if scope.departments is not None and (role_ids or not set(departments) <= scope.departments):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, OWN_DEPARTMENTS_ONLY)
-    for role_id in role_ids:
+    kept_roles = {s.role_id for s in template.shares if s.role_id is not None}
+    kept_departments = {s.department for s in template.shares if s.department is not None}
+    if scope.departments is not None and (set(role_ids) - kept_roles
+                                          or not set(departments) - kept_departments <= scope.departments):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWN_DEPARTMENTS_ONLY)  # only what they ADD is refused
+    for role_id in set(role_ids) - kept_roles:
         roles.find(db, scope.tenant.id, role_id)
     known = department_keys([scope.tenant])
-    for name in departments:
+    for name in set(departments) - kept_departments:
         if name not in known:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
+    if scope.departments is not None:  # what they can't choose stays as it is, whatever they sent
+        role_ids = list(dict.fromkeys([*role_ids, *kept_roles]))
+        departments = list(dict.fromkeys([*departments, *(d for d in kept_departments if d not in scope.departments)]))
     # Change only what differs: a replaced row would be inserted before its twin is deleted, against the unique keys.
     for share in list(template.shares):
         if (share.role_id not in role_ids) if share.role_id is not None else (share.department not in departments):
