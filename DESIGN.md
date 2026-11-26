@@ -410,13 +410,13 @@ Settings → Organisation → Knowledge. Plain sections on hairline cards, with 
 - **Errors** sit inline under the control that caused them, with a live region. The page raises no toast for them. Focus returns to a sensible control after a remove or a closed sheet.
 
 ### Danger zone
-The pattern for actions that erase for good. Today it is the foot of an organisation's Data retention page (super admins only): Clear history and Remove organisation.
+The pattern for actions that erase for good. It is at the foot of an organisation's Data retention page (super admins only): Clear history and Remove organisation. It is also at the foot of a report template's page, for those who can change it, with one row: Delete template.
 
 - **The card:** a hairline card like the settings sections, titled "Danger zone", with a 30% Destructive Red hairline instead of the usual one. Nothing else on it is red except the buttons.
 - **A row per action,** divided by hairlines: the action's name in semibold, one plain sentence in Quiet Ink saying what goes and what stays, and a Destructive button on the right ("Clear history…", "Remove organisation…"; stacked beneath on phones). The ellipsis says a question follows.
 - **Confirm by typing the name.** The button opens an alert dialog that starts on Cancel, so Enter never erases anything. The title names the organisation, one sentence says what is erased, and a line each for anything else worth knowing first (what a clear does to the setup checklist; that earlier nightly backups keep a copy until the last {keep} backups have been replaced, with the server's configured count, or that backups aren't set up). The organisation's name is typed exactly: case counts, spaces around it don't. The danger button stays off until it matches, and while the request is out the dialog can't be closed or sent twice.
 - **A precondition is said, not hidden.** Remove stays visible but off while the organisation is on, with "Switch the organisation off first." beside it, described to screen readers by that line.
-- **Errors and results.** A wrong name is shown under the field; anything else (switched back on meanwhile, too many tries, no connection) sits above the buttons. No toast for errors. A clear is announced in a status line on the row once the dialog has closed; a removal leaves the page for the Organisations list and says so in a toast.
+- **Errors and results.** A wrong name is shown under the field; anything else (switched back on meanwhile, too many tries, no connection) sits above the buttons. No toast for errors. A clear is announced in a status line on the row once the dialog has closed; a removal leaves the page for the Organisations list and says so in a toast. Deleting a template returns to Reports with the one toast, "Deleted {name}".
 - **Words:** say what is erased and that it can't be undone, in plain words; never "Are you sure?".
 
 ### Backups page

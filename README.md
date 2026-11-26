@@ -1,6 +1,6 @@
 # Keevah
 
-Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard, with a call log and ready-made reports; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
+Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Staff review calls in a multi-tenant admin dashboard, with a call log and ready-made reports you can save as templates and share; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
 
 ---
 
@@ -414,6 +414,8 @@ organisation.
 | Export call logs to CSV | ✓ | ✓ | switch (on) | | switch (off) |
 | Reports: view the ready-made reports | ✓ | ✓ | ✓ | | |
 | Download reports (PDF, Excel, CSV) | ✓ | ✓ | switch (on) | | |
+| Build and save reports | ✓ | ✓ | ✓ | | |
+| Share report templates | ✓ | ✓ | | | |
 | Take a live call to their own extension; send one to the fallback | ✓ | ✓ | ✓ | ✓ | |
 | Block and unblock callers; the allow list | ✓ | ✓ | ✓ | ✓ | |
 | Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | | |
@@ -471,6 +473,7 @@ The page description ends with how long ago the numbers were updated.
 
 Filters show as chips (dates, departments, outcome and so on). Select a chip to change it, or remove it. The chips read the same on screen, in print and in the PDF, so a printed report says what it covers.
 
+- **Templates:** **Save as template** keeps a report with its filters and sort under a name, for people with **Build and save reports**. A template is private to you until you share it with roles or departments (**Share report templates**). Everyone runs a template in their own access: a department-limited member sees only their departments, and a caller number saved in a template shows masked to others. **Clone** copies a template shared with you into your own (it needs **Build and save reports**; the caller number is not copied). People with **Share report templates** who see every department can change or delete any shared template. Delete a template from the **Danger zone** at the foot of its page, by typing its name. Limits: 100 templates per person, 500 per organisation and 20 shares per template. A template is removed when its owner is removed from the organisation or their account is permanently deleted, when the caller it names is erased under Settings → Privacy, and when the organisation's history is cleared. Removing a department drops that department's shares. Organisation backups include templates.
 - **Downloads:** PDF, Excel or CSV, for people with **Download reports**, in the order the table is sorted on screen. A download stops at 50,000 rows of its long table and a PDF at 5,000, and says so; use Excel or CSV for the rest. Every download is recorded in the audit log.
 - A department-limited member sees people outside their departments as **Other departments** in Put through and Call detail, and the person filter offers and keeps only their departments' people.
 - Text in Excel and CSV downloads is never run as a formula.
@@ -486,7 +489,7 @@ Filters show as chips (dates, departments, outcome and so on). Select a chip to 
 - **Calls from before this version** get a department only when the last of their transfer attempts that reached someone names one of today's departments. Calls from before v1.0 don't record their attempts, so they and the rest show **No department**. None of them has a wait time.
 - **Put through filters:** choosing a person or a department counts what was theirs: calls put through to that person or about that department, and attempts to that person or department that nobody answered or that were declined, whoever took the call in the end.
 - **Fonts:** PDFs embed Noto Sans, Noto Sans Arabic and Noto Sans Math (SIL Open Font License; the files and where they came from are in `backend/assets/fonts/`). Their licence and those of the new Python libraries (openpyxl, reportlab, arabic-reshaper) are in `THIRD-PARTY-NOTICES.txt` in the packages.
-- **Upgrading:** existing Owners, Admins and Managers get **View reports** and **Download reports** when Keevah updates. Custom roles don't: an admin ticks them under **Settings → Roles & permissions**. Updating installs the new Python libraries by itself.
+- **Upgrading:** existing Owners, Admins and Managers get **View reports** and **Download reports** when Keevah updates, and **Build and save reports** (Owners, Admins and Managers) and **Share report templates** (Owners and Admins) as in the table above. Custom roles don't: an admin ticks them under **Settings → Roles & permissions**. Updating installs the new Python libraries by itself.
 
 Each organisation has the same dashboard for itself at `/organisations/<id>`, which is also its staff's home. It adds:
 - the organisation's band (local time, open or closed, today's 24-hour strip);
