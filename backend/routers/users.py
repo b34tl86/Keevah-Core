@@ -172,3 +172,22 @@ def switch_off_account(user_id: int, request: Request, db: Session = Depends(get
         _audit(db, "user.deactivated", operator, target, request)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/{user_id}/permanent", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(user_id: int, request: Request, db: Session = Depends(get_db),
+                   operator: User = Depends(platform_operator)):
+    """Permanently delete a user or operator account. Refused (400) for own account, or (409) if it is the last active
+    Owner of any organisation."""
+    target = _account(db, user_id)
+    if target.id == operator.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot delete your own account")
+    owned = _owned(db, target)
+    if any(active_owner_count(db, tenant_id) <= 1 for tenant_id in owned):
+        raise HTTPException(status.HTTP_409_CONFLICT, LAST_OWNER)
+    revoke_all_sessions(db, target)
+    _audit(db, "user.deleted", operator, target, request,
+           full_name=target.full_name, is_super_admin=target.is_super_admin)
+    db.delete(target)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -21,6 +21,8 @@ export const accountApi = {
   /** Switches the login off everywhere and signs it out. 409: it's the last owner of an organisation. */
   switchOff: (id: number) => api.delete(`/api/users/${id}`),
   switchOn: (id: number) => api.put<Account>(`/api/users/${id}`, { is_active: true }),
+  /** Permanently deletes the account. 400: own account; 409: last owner of an organisation. */
+  remove: (id: number) => api.delete(`/api/users/${id}/permanent`),
   /** Turns their two-step sign-in off (lost phone) and signs them out everywhere. */
   resetTwoStep: (id: number) => api.post<void>(`/api/users/${id}/two-step/reset`),
 };
