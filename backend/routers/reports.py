@@ -4,7 +4,7 @@ reports.view opens them and reports.export downloads them; the organisation come
 org_scope, never from the body, and a department-limited person is offered, and shown, only their own departments.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from limits import parse
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,7 @@ from backend.dependencies import get_db, org_scope
 from backend.middleware.rate_limit import limit_per_user
 from backend.permissions import Cap
 from backend.schemas.reports import (
+    ExportOut,
     ExportRequest,
     ReportCatalog,
     ReportInfo,
@@ -30,10 +31,14 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 VIEW = org_scope(Cap.REPORTS_VIEW, allow_platform=True)
 EXPORT = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, allow_platform=True)
+LISTED = org_scope(Cap.REPORTS_VIEW)  # one organisation always: there is no all-organisations Downloads view
+DOWNLOAD = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT)
 RUN_LIMIT = "30/minute"  # per person, see limit_per_user
 EXPORT_LIMIT = "10/minute"
 _RUN = parse(RUN_LIMIT)
+POLL_LIMIT = "60/minute"  # the Downloads list, per person; the address has its own bucket (rate_limit)
 _EXPORT = parse(EXPORT_LIMIT)
+_POLL = parse(POLL_LIMIT)
 REPORT_NOT_FOUND = "Report not found"
 
 
@@ -54,6 +59,30 @@ def catalog(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> R
         can_export=scope.can(Cap.REPORTS_EXPORT),
     )
 
+
+# Declared before any `GET /{...}` route (there is none today), so "exports" is never read as a report key.
+@router.get("/exports", response_model=list[ExportOut])
+def list_exports(db: Session = Depends(get_db), scope: OrgScope = Depends(LISTED)) -> list[ExportOut]:
+    """The person's own newest downloads in this organisation."""
+    limit_per_user(_POLL, "report-status", scope.user.id)
+    now = utcnow()
+    return [exports.export_out(e, now) for e in exports.list_own(db, scope)]
+
+
+@router.get("/exports/{export_id}/download")
+def download_export(export_id: str, request: Request, db: Session = Depends(get_db),
+                    scope: OrgScope = Depends(DOWNLOAD)) -> FileResponse:
+    """A prepared file, only for the person who asked. Access is re-checked now; the file's path is the stored one."""
+    export = exports.own_export(db, scope, export_id)
+    path = exports.ready_file(db, scope, export, request=request)
+    media_type = render.FORMATS[export.fmt][0]
+    name = render.file_name(export.report_key, export.created_at, export.fmt)
+    audit_service.record_in(db, scope, "reports.export_downloaded", request=request, target_type="report_export",
+                            target_id=export.public_id,
+                            details={"report": export.report_key, "format": export.fmt, "rows": export.rows})
+    db.commit()
+    return FileResponse(path, media_type=media_type, filename=name,
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 @router.post("/{key}", response_model=ReportResult)
 def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),

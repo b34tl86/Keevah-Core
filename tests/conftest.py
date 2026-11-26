@@ -672,6 +672,9 @@ def world(db, harbourline, bluebay) -> World:
         "manager_limited": make_member(db, a, "lead@harbourline.test", MemberRole.manager, departments=["billing"]),
         "outsider": make_user(db, "admin@bluebay.test", UserRole.admin, b),
     }
+    from tests.report_helpers import make_export
+
+    running = make_export(db, people["manager"], a, status="running")  # the manager's download, still being built
     member = make_member(db, a, "member@harbourline.test", MemberRole.staff)
     desk = Role(tenant_id=a.id, name="Front desk", description="", caps=["calls.view"], is_builtin=False)
     db.add(desk)
@@ -696,5 +699,6 @@ def world(db, harbourline, bluebay) -> World:
         "entry_id": blocked.id, "platform_entry_id": platform_blocked.id,
         "webhook_id": hook.id, "delivery_id": delivery.id, "token_id": api_token.id,  # webhooks and API tokens (#40)
         "report_key": "department_summary",  # reports (#49)
+        "export_id": running.public_id,
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)

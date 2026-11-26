@@ -45,6 +45,10 @@ RETURNERS = {**EVERYONE, "staff_limited": HIDDEN}  # calls.mark_returned on A's 
 # settings.view, knowledge.view and knowledge.edit: every Manager, whatever their switches
 MANAGERS = {**ADMINS, "manager": ALLOW, "manager_no_export": ALLOW, "manager_limited": ALLOW}
 TAKERS = {**MANAGERS, "receptionist": ALLOW}  # calls.take_over and calls.take: not Staff
+# Only the person who asked (World: the manager's download, still being built: past the guard, 409).
+THE_REQUESTER = {"super_admin": HIDDEN, "owner": HIDDEN, "admin": HIDDEN, "manager": ALLOW, "receptionist": DENY,
+                 "staff": DENY, "staff_limited": DENY,
+                 "manager_no_export": DENY, "manager_limited": HIDDEN}  # Project 1's two people
 BLOCKERS = TAKERS  # calls.block (issue #35): Owners, Admins, Managers and Receptionists; not Staff
 
 
@@ -279,6 +283,8 @@ ROWS: list[Row] = [
     Row("POST", "/api/reports/{key}", outsider(MANAGERS, HIDDEN), params=REPORT),
     # reports.export; 422, no body. manager_no_export has the "can export" switch off.
     Row("POST", "/api/reports/{key}/export", outsider({**MANAGERS, "manager_no_export": DENY}, HIDDEN), params=REPORT),
+    Row("GET", "/api/reports/exports", outsider(MANAGERS, HIDDEN)),  # reports.view: one's own downloads
+    Row("GET", "/api/reports/exports/{export_id}/download", outsider(THE_REQUESTER, HIDDEN)),
     # --- report templates (#49 project 1): reports.build saves; changing needs the owner, or reports.share with every
     # department; a role share lets every Manager see Harbourline's admin's template.
     Row("POST", "/api/reports/templates", outsider(MANAGERS, HIDDEN)),  # past the guard: 422, no body

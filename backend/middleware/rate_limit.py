@@ -13,12 +13,15 @@ REFRESH_LIMIT = "10/minute"
 CODE_LIMIT = "10/minute"  # entering a two-step or emailed code; the codes also have their own attempt caps
 RESET_REQUEST_LIMIT = "3/minute"  # asking for a password-reset email
 DEFAULT_LIMIT = "200/minute"
+POLL_ADDRESS_LIMIT = "300/minute"  # the Downloads list, per address, in its own bucket (it has a per-person limit too)
+OWN_LIMITS: frozenset[tuple[str, str]] = frozenset({("GET", "/api/reports/exports")})
 LIMITED_PREFIXES = ("/api/", "/auth/")
 LIMIT_EXCEEDED = "Rate limit exceeded. Try again later."
 
 # Per-route limits (sign-in, refresh, connection tests) come from @limiter.limit decorators.
 limiter = Limiter(key_func=get_remote_address)
 _default = parse(DEFAULT_LIMIT)
+_poll_address = parse(POLL_ADDRESS_LIMIT)
 
 
 def _retry_after_seconds(request: Request) -> int:
@@ -53,9 +56,12 @@ class DefaultRateLimitMiddleware:
         if scope["type"] != "http" or not limiter.enabled or not scope["path"].startswith(LIMITED_PREFIXES):
             return await self.app(scope, receive, send)
         client = (scope.get("client") or ("unknown",))[0]
-        if limiter.limiter.hit(_default, "default", client):
+        # Routes with their own per-person limit are counted in a bucket of their own, so polling never uses up the
+        # address's shared one. They are still counted per address, before sign-in is checked (a flood of 401s is limited).
+        item, bucket = (_poll_address, "poll") if (scope["method"], scope["path"]) in OWN_LIMITS else (_default, "default")
+        if limiter.limiter.hit(item, bucket, client):
             return await self.app(scope, receive, send)
-        reset_at, _remaining = limiter.limiter.get_window_stats(_default, "default", client)
+        reset_at, _remaining = limiter.limiter.get_window_stats(item, bucket, client)
         retry_after = max(1, int(reset_at - time.time()) + 1)
         response = JSONResponse({"detail": LIMIT_EXCEEDED}, status_code=429, headers={"Retry-After": str(retry_after)})
         await response(scope, receive, send)

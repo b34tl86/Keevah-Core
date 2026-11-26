@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from backend.models import CallLog, ReportTemplate, ReportTemplateShare
 from backend.services import local_time, roles
@@ -71,6 +71,21 @@ def make_export(db, user, tenant, **overrides):
     db.commit()
     db.refresh(row)
     return row
+
+
+def make_ready_export(db, user, tenant, data=b"PK\x03\x04 a workbook", **overrides):
+    """A finished download with its file on disk. Made an hour ago, so a sweep never forgets it as older than 7 days."""
+    import uuid
+
+    from backend.database import utcnow
+    from backend.services.reports import exports
+
+    job = make_export(db, user, tenant, **{
+        "status": "ready", "file_name": uuid.uuid4().hex + ".xlsx", "rows": 3,
+        "created_at": utcnow() - timedelta(hours=1), "finished_at": utcnow(),
+        "expires_at": utcnow() + timedelta(hours=24), **overrides})
+    exports.file_path(job).write_bytes(data)
+    return job
 
 
 def audit_lines(db, action):
