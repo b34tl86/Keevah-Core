@@ -88,7 +88,10 @@ class RenderPool:
             self.start()
 
     def _lock_here(self) -> asyncio.Lock:
-        """The lock, made for the running loop: an asyncio lock belongs to one loop (each test has its own)."""
+        """The lock, made for the running loop: an asyncio lock belongs to one loop (each test has its own).
+
+        Only ONE event loop may use the pool at a time. Calls from two loops at once would each get their own lock,
+        so they would no longer be one at a time. The app has one loop: the server's."""
         loop = asyncio.get_running_loop()
         if self._lock is None or self._lock_loop is not loop:
             self._lock, self._lock_loop = asyncio.Lock(), loop
