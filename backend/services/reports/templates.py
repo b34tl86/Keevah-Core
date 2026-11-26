@@ -285,7 +285,8 @@ def name_caller(db: Session, tenant_id: int, numbers: tuple[str, ...],
             continue
         if saved.get("caller_match", "exact") == "starts_with":
             prefix = _digits(number)
-            named = len(prefix) >= PREFIX_DIGITS and any(d.startswith(prefix) for d in theirs_digits)
+            significant = len(prefix) - 2 if prefix.startswith("00") else len(prefix)  # the 00 is no digit of the number
+            named = significant >= PREFIX_DIGITS and any(d.startswith(prefix) for d in theirs_digits)
         else:
             named = is_theirs(number)
         if named:

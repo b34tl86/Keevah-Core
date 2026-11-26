@@ -123,3 +123,18 @@ def test_caller_erase_does_not_depend_on_how_many_templates_there_are(db, tenant
     db.commit()
     db.expire_all()
     assert db.get(ReportTemplate, mine.id) is None
+
+
+def test_a_00_prefix_counts_only_the_digits_after_the_00(db, tenant, owner):
+    """"009715" means "every UAE number starting 5": it doesn't name the caller (the 00 isn't a digit of the number)."""
+    broad = make_template(db, owner, tenant, filters={"caller_number": "009715", "caller_match": "starts_with"})
+    still_broad = make_template(db, owner, tenant, filters={"caller_number": "0097150", "caller_match": "starts_with"})
+    named = make_template(db, owner, tenant, filters={"caller_number": "00971501234", "caller_match": "starts_with"})
+    kept = [broad.id, still_broad.id]
+    gone = named.id
+    caller = caller_data.find_caller(db, tenant, "+971501234567")
+    assert caller_data.erase(caller)["report_templates"] == 1
+    db.commit()
+    db.expire_all()
+    assert db.get(ReportTemplate, gone) is None
+    assert all(db.get(ReportTemplate, i) is not None for i in kept)
