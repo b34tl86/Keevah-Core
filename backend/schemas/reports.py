@@ -173,6 +173,20 @@ class ExportRequest(BaseModel):
     desc: bool = True
 
 
+class ExportOut(BaseModel):
+    """A background download as its owner sees it."""
+    id: str  # the public id
+    report: str
+    title: str
+    format: Literal["pdf", "xlsx", "csv"]
+    status: Literal["preparing", "ready", "failed", "expired"]
+    rows: int
+    truncated: bool
+    created_at: datetime
+    expires_at: datetime | None = None
+    error: str | None = None
+
+
 class ReportInfo(BaseModel):
     key: str
     title: str

@@ -71,3 +71,12 @@ def make_export(db, user, tenant, **overrides):
     db.commit()
     db.refresh(row)
     return row
+
+
+def audit_lines(db, action):
+    """The audit lines with this action, oldest first."""
+    from sqlalchemy import select
+
+    from backend.models import AuditEvent
+
+    return list(db.scalars(select(AuditEvent).where(AuditEvent.action == action).order_by(AuditEvent.id)))
