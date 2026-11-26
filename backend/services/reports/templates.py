@@ -4,16 +4,17 @@ A template is private to its owner until shared with roles or departments. Every
 viewer's organisation first, so a template id from another organisation is simply "not found".
 """
 import json
+from collections.abc import Callable
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from backend.models import ReportTemplate, ReportTemplateShare
+from backend.models import Membership, ReportTemplate, ReportTemplateShare
 from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest
-from backend.services import roles
+from backend.services import audit_service, roles
 from backend.services.memberships import UNKNOWN_DEPARTMENT
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
@@ -205,3 +206,65 @@ def set_shares(db: Session, scope: OrgScope, template: ReportTemplate, role_ids:
     have_departments = {s.department for s in template.shares}
     template.shares.extend([ReportTemplateShare(role_id=r) for r in role_ids if r not in have_roles])
     template.shares.extend([ReportTemplateShare(department=d) for d in departments if d not in have_departments])
+
+
+# --- what a template does not outlive (Task 6): a department, its owner, a caller, the call history
+PREFIX_DIGITS = 6  # a shorter starts-with prefix names a country or an area, not a caller
+
+
+def prune_department_shares(db: Session, tenant_id: int, kept: set[str]) -> int:
+    """Delete the department shares of this organisation's templates whose department is not in `kept`. Returns how
+    many went. A department created again later starts with no shares."""
+    mine = select(ReportTemplate.id).where(ReportTemplate.tenant_id == tenant_id)
+    return db.execute(delete(ReportTemplateShare).where(
+        ReportTemplateShare.template_id.in_(mine), ReportTemplateShare.department.is_not(None),
+        ReportTemplateShare.department.not_in(kept))).rowcount
+
+
+def remove_owned(db: Session, scope: OrgScope, membership: Membership, request=None) -> int:
+    """Delete the templates this membership owns, one audit line each (ids and counts only). Returns the count."""
+    owned = list(db.scalars(select(ReportTemplate).where(ReportTemplate.owner_membership_id == membership.id)))
+    for template in owned:
+        audit_service.record_in(db, scope, "reports.template_deleted", request=request, target_type="report_template",
+                                target_id=template.id, details={"report": template.report_key,
+                                                                "shares": len(template.shares),
+                                                                "why": "owner_removed"})
+        db.delete(template)
+    db.flush()  # before the membership goes: its cascade would otherwise reach the rows first
+    return len(owned)
+
+
+def _digits(text: str) -> str:
+    return "".join(c for c in text if c.isdigit())
+
+
+def name_caller(db: Session, tenant_id: int, numbers: tuple[str, ...],
+                is_theirs: Callable[[str | None], bool]) -> list[ReportTemplate]:
+    """The organisation's templates whose saved caller number is one of `numbers`. An exact match is theirs when
+    `is_theirs` says so; a starts-with prefix of at least PREFIX_DIGITS digits is theirs when one of their numbers
+    starts with it. A shorter prefix stays. Unreadable templates count too: the stored dict is read as it is."""
+    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id).limit(MAX_TEMPLATES))
+    theirs_digits = [_digits(n) for n in numbers]
+    found = []
+    for template in mine:
+        saved = template.filters if isinstance(template.filters, dict) else {}
+        number = saved.get("caller_number")
+        if not isinstance(number, str) or not number:
+            continue
+        if saved.get("caller_match", "exact") == "starts_with":
+            prefix = _digits(number)
+            named = len(prefix) >= PREFIX_DIGITS and any(d.startswith(prefix) for d in theirs_digits)
+        else:
+            named = is_theirs(number)
+        if named:
+            found.append(template)
+    return found
+
+
+def remove_with_caller_numbers(db: Session, tenant_id: int) -> int:
+    """Clear history: delete every template of the organisation that saves a caller number. Returns the count."""
+    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
+    named = [t for t in mine if isinstance(t.filters, dict) and t.filters.get("caller_number")]
+    for template in named:
+        db.delete(template)
+    return len(named)

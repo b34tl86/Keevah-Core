@@ -1,0 +1,62 @@
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from backend.models import AuditEvent, MemberRole, ReportTemplate, ReportTemplateShare
+from backend.services import caller_data, roles
+from tests.conftest import authenticate, make_member
+from tests.report_helpers import make_template
+from tests.test_reports_router import CSRF
+
+
+def put_departments(client, tenant, extensions):
+    return client.put(f"/api/tenants/{tenant.id}", json={"department_extensions": extensions}, headers=CSRF)
+
+
+def test_department_share_dropped_on_department_removal(owner_client, db, owner, tenant):
+    t = make_template(db, owner, tenant, departments=["billing", "support"])
+    assert put_departments(owner_client, tenant, {"support": "1002"}).status_code == 200
+    db.expire_all()
+    assert [s.department for s in db.get(ReportTemplate, t.id).shares] == ["support"]
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_shares_removed")).one()
+    assert line.details == {"departments": ["billing"], "shares": 1}
+
+
+def test_recreated_department_revives_no_share(owner_client, app, db, owner, tenant):
+    t = make_template(db, owner, tenant, departments=["billing"])
+    put_departments(owner_client, tenant, {"support": "1002"})
+    put_departments(owner_client, tenant, {"billing": "1001", "support": "1002"})
+    db.expire_all()
+    assert db.get(ReportTemplate, t.id).shares == []
+    billing = authenticate(TestClient(app), make_member(db, tenant, "b@test.com", MemberRole.manager,
+                                                        departments=["billing"]))
+    assert billing.get(f"/api/reports/templates/{t.id}").status_code == 404
+
+
+def test_removed_member_templates_deleted_and_audited(owner_client, manager_client, app, db, tenant):
+    boss = make_member(db, tenant, "boss@test.com", MemberRole.admin)
+    private = make_template(db, boss, tenant)
+    shared = make_template(db, boss, tenant, role_ids=[roles.builtin(db, "manager").id])
+    ids = sorted([str(private.id), str(shared.id)])
+    private_id, shared_id = private.id, shared.id
+    assert owner_client.delete(f"/api/tenants/{tenant.id}/members/{boss.id}", headers=CSRF).status_code < 300
+    db.expire_all()
+    assert db.get(ReportTemplate, private_id) is None and db.get(ReportTemplate, shared_id) is None
+    assert db.scalar(select(func.count()).select_from(ReportTemplateShare)) == 0
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_deleted")).all()
+    assert sorted(line.target_id for line in lines) == ids
+    assert {line.details["why"] for line in lines} == {"owner_removed"}
+    assert manager_client.get("/api/reports/templates").json()["shared"] == []
+
+
+def test_caller_erase_removes_templates_naming_the_number(db, tenant, owner):
+    theirs = make_template(db, owner, tenant, filters={"caller_number": "+1 555 000 1111"})
+    prefix = make_template(db, owner, tenant, filters={"caller_number": "+1555000111", "caller_match": "starts_with"})
+    country = make_template(db, owner, tenant, filters={"caller_number": "+1", "caller_match": "starts_with"})
+    other = make_template(db, owner, tenant, filters={"caller_number": "+15550009999"})
+    caller = caller_data.find_caller(db, tenant, "+15550001111")
+    assert {s["key"]: s["count"] for s in caller_data.search(caller)["sources"]}["report_templates"] == 2
+    assert caller_data.erase(caller)["report_templates"] == 2
+    db.commit()
+    db.expire_all()
+    assert db.get(ReportTemplate, theirs.id) is None and db.get(ReportTemplate, prefix.id) is None  # 10-digit prefix
+    assert db.get(ReportTemplate, country.id) is not None and db.get(ReportTemplate, other.id) is not None

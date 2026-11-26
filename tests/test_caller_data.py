@@ -200,7 +200,7 @@ def test_erase_deletes_the_caller_everywhere_and_keeps_the_dashboard_counts(owne
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["erased"] == {"calls": 4, "contacts": 1, "webhook_deliveries": 2, "unsaved_calls": 1,
-                              "audit_lines": 1, "appointments": 0}
+                              "audit_lines": 1, "appointments": 0, "report_templates": 0}
     db.expire_all()
     assert _count(db, CallLog, CallLog.id.in_(caller["call_ids"])) == 0
     assert _count(db, Transcript, Transcript.call_log_id.in_(caller["call_ids"])) == 0

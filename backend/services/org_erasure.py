@@ -43,6 +43,7 @@ from backend.models import (
 )
 from backend.services import ai_models, ai_notice, audit_service, system_status, waiting_audio
 from backend.services.crypto import decrypt_value
+from backend.services.reports.templates import remove_with_caller_numbers
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
         }
         _delete(db, CallTallyBreakdown, tenant_id)  # usage too: the counts by intent and department
         _delete(db, WebhookDelivery, tenant_id)  # webhook deliveries carry the calls' details (#40)
+        remove_with_caller_numbers(db, tenant_id)  # saved report templates that name a caller
         audit_service.record(db, "tenant.history_cleared", actor=actor, actor_role="super_admin", request=request,
                              tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id, details={"erased": erased})

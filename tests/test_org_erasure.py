@@ -280,6 +280,20 @@ def test_clear_history_leaves_other_organisations_untouched(super_admin_client, 
     assert other_made["dead_letter"].is_file()
 
 
+def test_clear_history_deletes_templates_that_name_a_caller_number(super_admin_client, db, two_orgs):
+    org, _made, other, _ = two_orgs
+
+    def names(tenant_id):
+        return sorted(db.scalars(select(ReportTemplate.name).where(ReportTemplate.tenant_id == tenant_id)))
+
+    assert names(org.id) == ["Monthly", "Weekly"]
+    assert _clear(super_admin_client, org.id).status_code == 200
+    db.expire_all()
+    assert names(org.id) == ["Monthly"]  # the caller-number one went
+    assert names(other.id) == ["Monthly", "Weekly"]  # the other organisation's stay
+    assert db.scalar(select(func.count()).select_from(ReportTemplateShare)) == 1  # its share went with it
+
+
 def test_clear_history_works_while_the_organisation_is_switched_off(super_admin_client, db, two_orgs):
     org, *_ = two_orgs
     _switch_off(db, org)
