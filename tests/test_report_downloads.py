@@ -302,4 +302,16 @@ def test_download_of_an_unfinished_expired_or_missing_file(owner_client, db, ten
     db.refresh(gone)
     assert gone.status == "expired"
     [line] = lines(db, "reports.export_expired")  # a missing file is written down (ruling Q16)
-    assert (line.target_id, line.details["report"]) == (gone.public_id, "call_detail")
+    assert (line.target_id, line.details) == (gone.public_id, {
+        "report": "call_detail", "format": "xlsx", "rows": 3, "reason": "missing"})
+
+
+def test_a_download_never_creates_folders_and_a_missing_folder_is_a_missing_file(owner_client, db, tenant, owner):
+    job = ready(db, owner, tenant)
+    exports.remove_tenant_exports(tenant.id)  # the organisation's whole folder is gone
+    assert not (exports.exports_root() / str(tenant.id)).exists()
+    r = fetch(owner_client, job)
+    assert (r.status_code, r.json()["detail"]) == (410, exports.EXPIRED_MESSAGE)
+    assert not (exports.exports_root() / str(tenant.id)).exists()  # reading made nothing
+    db.refresh(job)
+    assert job.status == "expired"
