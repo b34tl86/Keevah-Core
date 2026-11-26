@@ -6,9 +6,9 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from backend.schemas.reports import ReportRequest, ReportResult
-from backend.services.reports.call_detail import build_call_detail
+from backend.services.reports.call_detail import build_call_detail, stream_call_detail
 from backend.services.reports.department_summary import build_department_summary
-from backend.services.reports.messages import build_messages_and_missed, count_messages
+from backend.services.reports.messages import build_messages_and_missed, count_messages, stream_messages
 from backend.services.reports.put_through import build_put_through
 from backend.services.scope import OrgScope
 
@@ -52,8 +52,9 @@ REPORTS: dict[str, ReportDef] = {d.key: d for d in (
               build_department_summary),
     ReportDef("messages_and_missed", "Messages and missed calls",
               "Messages taken and calls that hung up, and whether each was returned.", build_messages_and_missed,
-              count=count_messages),
+              count=count_messages, stream=stream_messages),
     ReportDef("put_through", "Put through",
               "Calls put through, by person and by department, and the tries nobody answered.", build_put_through),
-    ReportDef("call_detail", "Call detail", "Every call, one row each.", build_call_detail),
+    ReportDef("call_detail", "Call detail", "Every call, one row each.", build_call_detail,
+              stream=stream_call_detail),
 )}
