@@ -82,11 +82,27 @@ def _department_options(tenants: list[Tenant], scope: OrgScope) -> list[Departme
     return options
 
 
+def _people_departments(tenants: list[Tenant], scope: OrgScope) -> dict[str, str | None]:
+    """Each staff name in view to its department. For a name listed more than once, the first entry in the viewer's
+    departments wins, else the first listed (this matters only for a limited viewer, who sees one organisation)."""
+    found: dict[str, str | None] = {}
+    for t in tenants:
+        for person in t.staff_directory or []:
+            name = person.get("name")
+            if not name:
+                continue
+            department = person.get("department")
+            if name not in found or (scope.departments is not None and found[name] not in scope.departments
+                                     and department in scope.departments):
+                found[name] = department
+    return found
+
+
 def _people(tenants: list[Tenant], scope: OrgScope) -> list[str]:
     """The staff directory's names; a department-limited person gets only their departments' people."""
-    names = {person.get("name") for t in tenants for person in (t.staff_directory or [])
-             if scope.departments is None or person.get("department") in scope.departments}
-    return sorted((n for n in names if n), key=str.casefold)
+    names = [name for name, department in _people_departments(tenants, scope).items()
+             if scope.departments is None or department in scope.departments]
+    return sorted(names, key=str.casefold)
 
 
 def _report(key: str) -> ReportDef:
@@ -113,6 +129,7 @@ def _context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext
         departments=tuple(o.key for o in _department_options(tenants, scope) if o.key != NO_DEPARTMENT),
         organisation_count=None if not scope.is_operator else len(tenants),
         for_export=for_export,
+        people_departments=_people_departments(tenants, scope),
     )
 
 

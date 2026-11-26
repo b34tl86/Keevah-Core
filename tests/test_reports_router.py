@@ -1,4 +1,5 @@
 import csv
+import json
 import io
 import re
 from datetime import UTC, datetime
@@ -191,3 +192,29 @@ def test_without_the_export_switch_downloads_are_refused(app, quiet, calls):
 
 def test_downloads_are_rate_limited(owner_client, calls):
     assert [export(owner_client, "csv").status_code for _ in range(11)] == [200] * 10 + [429]
+
+
+def test_a_limited_manager_never_sees_another_departments_people(app, lead, directory, calls):
+    body = run(authenticate(TestClient(app), lead), "department_summary",
+               filters={**DAY, "people": ["Sara Ali", "Omar Haddad"]}).json()
+    assert "Person: Omar Haddad" in body["chips"]
+    assert "Sara Ali" not in json.dumps(body, ensure_ascii=False)
+
+
+def test_a_name_listed_in_two_departments_counts_as_the_viewers(app, db, tenant, lead, directory):
+    tenant.staff_directory = [*tenant.staff_directory,
+                              {"name": "Sara Ali", "extension": "204", "department": "support"}]
+    db.commit()
+    lead_client = authenticate(TestClient(app), lead)
+    assert "Sara Ali" in lead_client.get("/api/reports").json()["people"]
+    chips = run(lead_client, "department_summary", filters={**DAY, "people": ["Sara Ali"]}).json()["chips"]
+    assert "Person: Sara Ali" in chips
+
+
+def test_asking_only_for_other_departments_people_shows_no_calls(app, lead, directory, calls):
+    lead_client = authenticate(TestClient(app), lead)
+    detail = run(lead_client, "call_detail", filters={**DAY, "people": ["Sara Ali"]}).json()
+    assert detail["tables"][0]["total_rows"] == 0  # not the support call, which went to no one by name
+    assert "Person: none in your departments" in detail["chips"] and "Person: any" not in detail["chips"]
+    put = run(lead_client, "put_through", filters={**DAY, "people": ["Sara Ali"]}).json()
+    assert [t["rows"] for t in put["tables"]] == [[], []]

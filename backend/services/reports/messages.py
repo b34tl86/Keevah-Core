@@ -41,7 +41,7 @@ COLUMNS = [
 
 
 def build_messages_and_missed(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
-    f = scoped_filters(req.filters, scope)
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     outcomes = [o for o in (f.outcomes or OUTCOMES) if o in OUTCOMES]
     first, size = page_window(req, ctx)
