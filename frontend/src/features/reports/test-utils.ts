@@ -1,6 +1,10 @@
+import { createElement } from "react";
 import { http, HttpResponse } from "msw";
 import { vi } from "vitest";
 import { server } from "@/test/msw";
+import { makeMe, renderRoutes } from "@/test/render";
+import type { Me } from "@/types/api";
+import { TemplatePage } from "./TemplatePage";
 import { DEFAULT_FILTERS } from "./useReportFilters";
 import type { ReportTemplate, TemplateList, TemplateSummary } from "./templates";
 import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportRequest, type ReportCatalog,
@@ -218,3 +222,8 @@ export function mockTemplateShare(result: ReportTemplate | Failure = makeTemplat
   }));
   return shared;
 }
+
+/** Renders the template page at /reports/t/:id, with /reports to land on. */
+export const open = (who: Me = makeMe("manager"), path = "/reports/t/12") =>
+  renderRoutes([{ path: "/reports/t/:id", element: createElement(TemplatePage) }, { path: "/reports", element: createElement("p", null, "Reports list") }],
+    { path, me: who });

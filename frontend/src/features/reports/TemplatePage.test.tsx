@@ -1,13 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { makeMe, renderRoutes } from "@/test/render";
-import type { Me } from "@/types/api";
-import { TemplatePage } from "./TemplatePage";
 import type { ReportRequest } from "./types";
-import { makeReportResult, makeTemplate, mockCatalog, mockTemplate, mockTemplateDelete, mockTemplateExport,
+import { makeReportResult, makeTemplate, mockCatalog, open, mockTemplate, mockTemplateDelete, mockTemplateExport,
   mockTemplatePatch, mockTemplateRun, stubSaving } from "./test-utils";
 
-const routes = [{ path: "/reports/t/:id", element: <TemplatePage /> }, { path: "/reports", element: <p>Reports list</p> }];
-const open = (who: Me = makeMe("manager"), path = "/reports/t/12") => renderRoutes(routes, { path, me: who });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60)); // lets a run that was going to be asked reach the server
 const UNREADABLE_COPY = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report.";
 const STALE_COPY = "Someone changed this template meanwhile. Reload it to see their changes.";
@@ -38,7 +33,7 @@ it("shows a colleague's template's filters read only, with how to change them", 
   expect(await within(chips).findByText("Date: last 7 days")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Date:/ })).not.toBeInTheDocument();
   expect(screen.getByText("Clone this template to change its filters.")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Danger zone" })).not.toBeInTheDocument();
 });
 it("lets the owner change a filter, see it, and save it", async () => {
   mockTemplate(makeTemplate({ version: 3, sort: "started_at", desc: false }));
@@ -117,8 +112,11 @@ it("offers a template whose filters can't be read only the problem and Delete", 
   await waitFor(() => expect(catalogAsked.length).toBeGreaterThan(0));
   await settle();
   expect(runs).toEqual([]);
-  await user.click(screen.getByRole("button", { name: "Delete" }));
-  await user.click(await screen.findByRole("button", { name: "Delete template" }));
+  const zone = screen.getByRole("region", { name: "Danger zone" });
+  await user.click(within(zone).getByRole("button", { name: "Delete template…" }));
+  const dialog = screen.getByRole("alertdialog", { name: "Delete Weekly sales" });
+  await user.type(within(dialog).getByLabelText("Type the template's name to confirm"), "Weekly sales");
+  await user.click(within(dialog).getByRole("button", { name: "Delete template" }));
   await waitFor(() => expect(deleted).toEqual(["12"]));
   expect(await screen.findByText("Reports list")).toBeInTheDocument();
 });
@@ -127,7 +125,20 @@ it("shows someone who can't manage an unreadable template the problem, and no De
   mockTemplateRun(makeReportResult());
   open();
   expect(await screen.findByRole("alert")).toHaveTextContent(UNREADABLE_COPY);
-  expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Danger zone" })).not.toBeInTheDocument();
+});
+it("hides Download while there are unsaved edits, and brings it back once they're saved", async () => {
+  mockTemplate(makeTemplate({ version: 3 }));
+  mockTemplateRun(makeReportResult());
+  mockTemplatePatch(makeTemplate({ version: 4 }));
+  const { user } = open();
+  expect(await screen.findByRole("button", { name: "Download" })).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: /^Date:/ }));
+  await user.click(screen.getByRole("radio", { name: "Today" }));
+  await screen.findByRole("button", { name: "Save changes" });
+  expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  expect(await screen.findByRole("button", { name: "Download" })).toBeInTheDocument();
 });
 it("downloads through the template, without sending filters", async () => {
   mockTemplate(makeTemplate({ id: 12, sort: "started_at", desc: false }));
