@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import select
 
+from backend.middleware.rate_limit import LIMIT_EXCEEDED
 from backend.models import AuditEvent, Disposition, MemberRole
 from backend.services import local_time
 from tests.conftest import authenticate, make_call_log, make_member, make_tenant
@@ -197,8 +198,17 @@ def test_without_the_export_switch_downloads_are_refused(app, quiet, calls):
     assert export(authenticate(TestClient(app), quiet), "csv").status_code == 403
 
 
-def test_downloads_are_rate_limited(owner_client, calls):
+def test_run_report_31st_call_429(app, owner_client, lead, calls):
+    assert [run(owner_client).status_code for _ in range(30)] == [200] * 30
+    resp = run(owner_client)
+    assert (resp.status_code, resp.json()["detail"]) == (429, LIMIT_EXCEEDED)
+    assert int(resp.headers["Retry-After"]) > 0
+    assert run(authenticate(TestClient(app), lead)).status_code == 200  # the same address, another person
+
+
+def test_downloads_are_limited_per_person(app, owner_client, lead, calls):
     assert [export(owner_client, "csv").status_code for _ in range(11)] == [200] * 10 + [429]
+    assert export(authenticate(TestClient(app), lead), "csv").status_code == 200
 
 
 def test_a_limited_manager_never_sees_another_departments_people(app, lead, directory, calls):

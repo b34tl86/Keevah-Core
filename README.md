@@ -475,6 +475,7 @@ Filters show as chips (dates, departments, outcome and so on). Select a chip to 
 - A department-limited member sees people outside their departments as **Other departments** in Put through and Call detail, and the person filter offers and keeps only their departments' people.
 - Text in Excel and CSV downloads is never run as a formula.
 - While caller numbers are masked, Call detail can't be sorted by caller number, because the order would give the numbers away.
+- Running reports is limited to 30 a minute for each person, and downloads to 10 a minute.
 - **Call detail in a PDF** prints on landscape pages with every column. For long lists, Excel or CSV is better. Printing from the browser shows the rows on the page; people who can download are pointed to Excel or CSV for the rest.
 - **Durations** are shown as m:ss.
 - **Custom dates** run from 2000 to 2099.

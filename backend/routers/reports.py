@@ -5,12 +5,13 @@ org_scope, never from the body, and a department-limited person is offered, and 
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
+from limits import parse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.dependencies import get_db, org_scope
-from backend.middleware.rate_limit import limiter
+from backend.middleware.rate_limit import limit_per_user
 from backend.models import Tenant
 from backend.permissions import Cap
 from backend.schemas.reports import (
@@ -37,7 +38,10 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 VIEW = org_scope(Cap.REPORTS_VIEW, allow_platform=True)
 EXPORT = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, allow_platform=True)
-EXPORT_LIMIT = "10/minute"  # as caller data's WRITE_LIMIT
+RUN_LIMIT = "30/minute"  # per person, see limit_per_user
+EXPORT_LIMIT = "10/minute"
+_RUN = parse(RUN_LIMIT)
+_EXPORT = parse(EXPORT_LIMIT)
 FORMATS = {
     "pdf": ("application/pdf", exporters.to_pdf),
     "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", exporters.to_xlsx),
@@ -149,16 +153,17 @@ def catalog(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> R
 def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
                scope: OrgScope = Depends(VIEW)) -> ReportResult:
     report = _report(key)
+    limit_per_user(_RUN, "report-run", scope.user.id)
     request = body.model_copy(update={"filters": _scoped(body.filters, scope)})
     return report.build(db, scope, request, _context(db, scope, for_export=False))
 
 
 @router.post("/{key}/export")
-@limiter.limit(EXPORT_LIMIT)
 def export_report(key: str, body: ExportRequest, request: Request, db: Session = Depends(get_db),
                   scope: OrgScope = Depends(EXPORT)) -> Response:
     """The report as a file. Downloads take customer data out of the system, so each is audited."""
     report = _report(key)
+    limit_per_user(_EXPORT, "report-export", scope.user.id)
     filters = _scoped(body.filters, scope)
     ctx = _context(db, scope, for_export=True)
     result = report.build(db, scope, ReportRequest(filters=filters, sort=body.sort, desc=body.desc), ctx)
