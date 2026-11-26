@@ -20,6 +20,10 @@ def make_schedule(db, template, owner: User, recipients: list[User], **fields) -
     tenant_id = template.tenant_id
     membership = lambda user: next((m for m in user.memberships if m.tenant_id == tenant_id), None)
     own = membership(owner)
+    # A schedule a route deleted in its own session stays in this one, and SQLite gives its id to the next row
+    kept = set(db.scalars(select(ReportSchedule.id)))
+    for stale in [o for o in db.identity_map.values() if isinstance(o, ReportSchedule) and o.id not in kept]:
+        db.expunge(stale)
     row = ReportSchedule(**{
         "tenant_id": tenant_id, "template_id": template.id, "owner_user_id": owner.id,
         "owner_membership_id": own.id if own else None, "every": "day", "at": "07:00",
