@@ -630,6 +630,25 @@ def test_identity_never_goes_into_a_backup(tmp_path, recipient):
     assert archive._allowed("knowledge/identity/server_id") is False
 
 
+def test_report_downloads_never_go_into_a_backup(tmp_path, recipient):
+    root = tmp_path / "live"
+    root.mkdir()
+    sources = make_install(root)
+    held = root / "data" / "report-exports" / "1" / "0a1b.xlsx"
+    held.parent.mkdir(parents=True)
+    held.write_bytes(b"PK")
+    sources = archive.Sources(root=root, database=sources.database, env_file=sources.env_file,
+                              knowledge=root / "data", failed_ingest=sources.failed_ingest)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    plain = archive.build(staging, sources=sources, recipient_text=recipient)
+    import tarfile
+
+    with tarfile.open(plain) as tar:
+        assert not [n for n in tar.getnames() if "report-exports" in n.split("/")]
+    assert archive._allowed("knowledge/report-exports/1/0a1b.xlsx") is False
+
+
 def test_status_shows_server_id_and_edition(super_admin_client):
     body = super_admin_client.get("/api/system/status").json()
     assert identity.ID_PATTERN.fullmatch(body["server_id"])

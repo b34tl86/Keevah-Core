@@ -50,3 +50,24 @@ def make_template(db, user, tenant, *, report_key="call_detail", filters=None, r
 
 def manager_role(db) -> int:
     return roles.builtin(db, "manager").id
+
+
+def make_export(db, user, tenant, **overrides):
+    """A pending Call detail xlsx download asked for by `user` in `tenant` (membership None for an operator)."""
+    import uuid
+
+    from backend.models import ReportExport
+    from backend.schemas.reports import ReportRequest
+    from backend.services.reports import exports
+
+    membership = next((m for m in user.memberships if m.tenant_id == tenant.id), None)
+    row = ReportExport(**{
+        "public_id": exports.new_public_id(), "tenant_id": tenant.id, "user_id": user.id,
+        "membership_id": membership.id if membership else None, "report_key": "call_detail", "fmt": "xlsx",
+        "request_json": ReportRequest().model_dump_json(), "request_hash": uuid.uuid4().hex,
+        "fingerprint": exports.scope_fingerprint(scope_for(db, user, tenant)), "period_start": datetime(2026, 11, 18),
+        **overrides})
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row

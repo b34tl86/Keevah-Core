@@ -35,3 +35,7 @@ __all__ += ["CallerOptOut"]
 from backend.models.report_template import ReportTemplate, ReportTemplateShare  # noqa: E402 - saved reports
 
 __all__ += ["ReportTemplate", "ReportTemplateShare"]
+
+from backend.models.report_export import ReportExport  # noqa: E402 - background report downloads (#49)
+
+__all__ += ["ReportExport"]
