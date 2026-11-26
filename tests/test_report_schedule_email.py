@@ -82,16 +82,22 @@ def test_format_names_are_the_download_ones():
     ("csv", "text/csv"), ("pdf", "application/pdf")])
 def test_attachment_per_format(tmp_path, fmt, ctype):
     path = tmp_path / f"anything-{fmt}"
-    att = report_attachment(fmt, path, datetime(2026, 11, 22, 9, 5, 7))
+    att = report_attachment(fmt, path, "call_log", datetime(2026, 11, 22, 9, 5, 7))
     assert att.content_type == ctype and ctype in ATTACHMENT_TYPES and att.path == path
-    assert att.filename == f"report-20261122-090507.{fmt}" and ATTACHMENT_NAME.fullmatch(att.filename)
+    assert att.filename == f"call-log-20261122-090507.{fmt}" and ATTACHMENT_NAME.fullmatch(att.filename)
+
+
+def test_attachment_uses_the_intended_time_and_report_key(tmp_path):
+    att = report_attachment("pdf", tmp_path / "x", "weekly_calls", datetime(2026, 11, 16, 8, 0, 0))
+    assert att.filename == "weekly-calls-20261116-080000.pdf"
 
 
 def test_attachment_rejects_unknown_format(tmp_path):
     with pytest.raises(KeyError):
-        report_attachment("exe", tmp_path / "x", datetime(2026, 1, 1))
+        report_attachment("exe", tmp_path / "x", "call_log", datetime(2026, 1, 1))
 
 
-def test_attachment_name_never_comes_from_the_template(tmp_path):
-    att = report_attachment("pdf", tmp_path / "../../etc/passwd", datetime(2026, 1, 1))
-    assert ATTACHMENT_NAME.fullmatch(att.filename) and "passwd" not in att.filename
+def test_attachment_rejects_unsafe_report_key(tmp_path):
+    for key in ("../../etc/passwd", "Calls\r\nBcc: x", "", "a.b"):
+        with pytest.raises(ValueError):
+            report_attachment("pdf", tmp_path / "x", key, datetime(2026, 1, 1))

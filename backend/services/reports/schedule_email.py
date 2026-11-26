@@ -1,16 +1,15 @@
 """The scheduled report email: the template's name, the period, a row count and a sign-in link. Never caller data (S8).
 
 The body names the owner and how to stop (T20). With an allowed attachment domain the file rides along; the file name
-is fixed and never built from the template's name."""
+is built from the report key and run time, never from the template's name."""
 import html
 from datetime import date, datetime
 from pathlib import Path
 
-from backend.services.email_service import ATTACHMENT_TYPES, Attachment, clean_subject
+from backend.services.email_service import ATTACHMENT_NAME, ATTACHMENT_TYPES, Attachment, clean_subject
 from backend.services.public_links import public_url
 from backend.services.reports.export_jobs import FORMAT_NAMES
 
-assert {"text/csv", "application/pdf"} <= ATTACHMENT_TYPES  # the explicit map below stays inside Project 0's list
 _CONTENT_TYPES = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "csv": "text/csv",
@@ -24,11 +23,16 @@ def _short(value: str) -> str:
     return value if len(value) <= _SUBJECT_PART else value[:_SUBJECT_PART - 1].rstrip() + "…"
 
 
-def report_attachment(fmt: str, path: Path, built_at: datetime) -> Attachment:
-    """The built file as an attachment. KeyError for a format that isn't xlsx, csv or pdf."""
+def report_attachment(fmt: str, path: Path, report_key: str, intended: datetime) -> Attachment:
+    """The built file as an attachment, named from the report key and the INTENDED run time (not the build time).
+    KeyError for a format that isn't xlsx, csv or pdf; ValueError for anything the name check refuses."""
     content_type = _CONTENT_TYPES[fmt]
-    assert content_type in ATTACHMENT_TYPES
-    return Attachment(filename=f"report-{built_at:%Y%m%d-%H%M%S}.{fmt}", content_type=content_type, path=path)
+    if content_type not in ATTACHMENT_TYPES:
+        raise ValueError("Attachment type not allowed")
+    filename = f"{report_key.replace('_', '-')}-{intended:%Y%m%d-%H%M%S}.{fmt}"
+    if not ATTACHMENT_NAME.fullmatch(filename):
+        raise ValueError("Attachment name not allowed")
+    return Attachment(filename=filename, content_type=content_type, path=path)
 
 
 def format_report_email(*, organisation: str, template_name: str, template_id: int, tenant_id: int,
