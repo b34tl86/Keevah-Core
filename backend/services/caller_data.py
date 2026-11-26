@@ -431,7 +431,8 @@ def _erase_dead_letters(caller: Caller) -> int:
 def _named_templates(caller: Caller) -> list:
     from backend.services.reports import templates  # here: reports import this module's neighbours
 
-    return templates.name_caller(caller.db, caller.tenant.id, caller.numbers, caller.is_theirs)
+    return templates.name_caller(caller.db, caller.tenant.id, caller.numbers, caller.is_theirs,
+                               caller.tenant.country_code)
 
 
 def _find_templates(caller: Caller) -> Found:

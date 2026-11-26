@@ -450,3 +450,58 @@ def test_template_downloads_share_the_ready_made_download_limit(owner_client, ca
     assert ready_made == [200] * 10
     limited = owner_client.post(f"/api/reports/templates/{tid}/export", json={"format": "csv"}, headers=CSRF)
     assert (limited.status_code, limited.json()["detail"]) == (429, LIMIT_EXCEEDED)
+
+
+def test_a_limited_recipient_is_not_told_which_departments_it_is_shared_with(owner_client, app, db, lead):
+    tid = save(owner_client, shares={"departments": ["billing", "support"]}).json()["id"]
+    assert owner_client.get(f"/api/reports/templates/{tid}").json()["shared_with"] == ["Billing", "Support"]
+    client = authenticate(TestClient(app), lead)
+    listed = client.get("/api/reports/templates").json()["shared"]
+    assert [t["shared_with"] for t in listed] == [[]]
+    assert client.get(f"/api/reports/templates/{tid}").json()["shared_with"] == []
+
+
+def test_a_recipient_who_may_not_manage_sees_no_share_list(owner_client, manager_client, db):
+    tid = save(owner_client, shares={"roles": [manager_role(db)]}).json()["id"]
+    assert manager_client.get(f"/api/reports/templates/{tid}").json()["shared_with"] == []
+
+
+def test_cloning_a_template_whose_departments_are_all_out_of_reach_is_refused(owner_client, app, db, lead):
+    tid = save(owner_client, filters={**DAY, "departments": ["billing"]}, shares={"departments": ["support"]}).json()["id"]
+    client = authenticate(TestClient(app), lead)
+    resp = client.post(f"/api/reports/templates/{tid}/clone", json={"name": "Copy"}, headers=CSRF)
+    assert resp.status_code == 409 and resp.json()["detail"] == templates.OUTSIDE_DEPARTMENTS
+    assert db.scalars(select(ReportTemplate).where(ReportTemplate.name == "Copy")).first() is None
+
+
+def test_filters_that_are_not_an_object_are_unreadable_not_a_crash(owner_client, db, owner, tenant):
+    broken = make_template(db, owner, tenant, filters=["not", "an", "object"])
+    url = f"/api/reports/templates/{broken.id}"
+    body = owner_client.get(url)
+    assert body.status_code == 200 and body.json()["problem"] == templates.UNREADABLE
+    assert owner_client.post(f"{url}/run", json={}, headers=CSRF).status_code == 409
+    assert owner_client.post(f"{url}/clone", json={"name": "Copy"}, headers=CSRF).status_code == 409
+    fixed = owner_client.patch(url, json={"version": 1, "filters": DAY}, headers=CSRF)
+    assert fixed.status_code == 200 and fixed.json()["problem"] is None
+
+
+def test_the_saved_audit_line_counts_each_role_and_department_once(owner_client, db):
+    role = manager_role(db)
+    save(owner_client, shares={"roles": [role, role], "departments": ["billing", "billing"]})
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_saved")).one()
+    assert line.details["shares"] == {"roles": 1, "departments": 1}
+
+
+def test_a_full_sharer_running_edited_filters_still_gets_the_saved_number_masked(owner_client, admin_client, db, calls):
+    tid = save(owner_client, filters={**DAY, "caller_number": "+15550002222"},
+               shares={"roles": [roles.builtin(db, "admin").id]}).json()["id"]
+    run = admin_client.post(f"/api/reports/templates/{tid}/run", headers=CSRF,
+                            json={"filters": {**DAY, "caller_number": "+15550001111"}})
+    assert run.status_code == 200
+    rows = run.json()["tables"][0]["rows"]
+    assert [r["caller_id"] for r in rows] == ["•••222"]  # the saved number's call, not the edited one, and masked
+
+
+def test_line_and_paragraph_separators_are_refused_in_a_template_name(owner_client):
+    for bad in ("Weekly\u2028x", "Weekly\u2029x"):
+        assert save(owner_client, name=bad).status_code == 422, repr(bad)

@@ -399,6 +399,7 @@ class ErasedCounts(BaseModel):
     usage_hours: int  # hourly usage figures
     test_calls: int
     dead_letters: int  # unsaved call records waiting to be sent again
+    report_templates: int  # saved report templates that name a caller number
 
 
 class HistoryCleared(BaseModel):

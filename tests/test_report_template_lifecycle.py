@@ -93,3 +93,33 @@ def test_permanent_account_delete_takes_an_operators_all_organisation_templates(
     assert super_admin_client.delete(f"/api/users/{other_id}/permanent", headers=CSRF).status_code == 204
     db.expire_all()
     assert db.get(ReportTemplate, mine_id) is None and db.get(ReportTemplate, kept_id) is not None
+
+
+def test_caller_erase_removes_templates_typed_in_local_form(db, tenant, owner):
+    """The organisation's numbers are +971; a template may name the same caller as 0501234567 (I1)."""
+    exact = make_template(db, owner, tenant, filters={"caller_number": "0501234567"})
+    local = make_template(db, owner, tenant, filters={"caller_number": "050123", "caller_match": "starts_with"})
+    national = make_template(db, owner, tenant, filters={"caller_number": "501234", "caller_match": "starts_with"})
+    long_form = make_template(db, owner, tenant, filters={"caller_number": "0097150123",
+                                                          "caller_match": "starts_with"})
+    short = make_template(db, owner, tenant, filters={"caller_number": "05012", "caller_match": "starts_with"})
+    other = make_template(db, owner, tenant, filters={"caller_number": "050999", "caller_match": "starts_with"})
+    caller = caller_data.find_caller(db, tenant, "+971501234567")
+    assert caller_data.erase(caller)["report_templates"] == 4
+    db.commit()
+    db.expire_all()
+    for gone in (exact, local, national, long_form):
+        assert db.get(ReportTemplate, gone.id) is None
+    assert db.get(ReportTemplate, short.id) is not None and db.get(ReportTemplate, other.id) is not None
+
+
+def test_caller_erase_does_not_depend_on_how_many_templates_there_are(db, tenant, owner, monkeypatch):
+    from backend.services.reports import templates
+    monkeypatch.setattr(templates, "MAX_TEMPLATES", 1)
+    make_template(db, owner, tenant, filters={"caller_number": "+15550009999"})
+    mine = make_template(db, owner, tenant, filters={"caller_number": "+15550001111"})
+    caller = caller_data.find_caller(db, tenant, "+15550001111")
+    assert caller_data.erase(caller)["report_templates"] == 1
+    db.commit()
+    db.expire_all()
+    assert db.get(ReportTemplate, mine.id) is None
