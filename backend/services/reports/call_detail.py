@@ -79,14 +79,22 @@ _PLAIN = (
 )
 
 
+def row_cap(ctx: ReportContext) -> int:
+    """How many rows of the long table a download reads: the context's cap, else the usual limit (read when used)."""
+    return exporters.EXPORT_ROW_LIMIT if ctx.row_cap is None else ctx.row_cap
+
+
 def page_window(req: ReportRequest, ctx: ReportContext) -> tuple[int, int]:
-    """The page and page size to read: the page asked for on screen; for a download, every row up to the limit."""
-    return (1, exporters.EXPORT_ROW_LIMIT) if ctx.for_export else (req.page, req.page_size)
+    """The page and page size to read: none when the rows are streamed; for a download, every row up to the cap; else
+    the page asked for on screen."""
+    if ctx.streamed:
+        return (1, 0)
+    return (1, row_cap(ctx)) if ctx.for_export else (req.page, req.page_size)
 
 
-def over_limit(total_rows: int) -> bool:
-    """A download of this many rows would stop at the limit."""
-    return total_rows > exporters.EXPORT_ROW_LIMIT
+def over_limit(total_rows: int, ctx: ReportContext) -> bool:
+    """A download of this many rows would stop at the cap."""
+    return total_rows > row_cap(ctx)
 
 
 def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[str | None, str | None]]:
@@ -134,5 +142,5 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         **report_header(f, period, ctx),
         tables=[Table(key="calls", title="Calls", columns=columns, rows=rows, total_rows=total, page=first,
                       page_size=size)],
-        truncated=over_limit(total),
+        truncated=over_limit(total, ctx),
     )

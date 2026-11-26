@@ -39,9 +39,15 @@ from backend.services import local_time
 from backend.services.csv_export import csv_lines, csv_safe
 from backend.services.reports.filters import duration_text, round_half_up
 
-EXPORT_ROW_LIMIT = 50_000  # a download stops at this many rows of its long table, and says so
+EXPORT_ROW_LIMIT = 100_000  # a download stops at this many rows of its long table, and says so
 PDF_ROW_LIMIT = 5_000  # a PDF's long table stops here and points to Excel or CSV for the rest
-TRUNCATED = f"This download stops at {EXPORT_ROW_LIMIT:,} rows. Narrow the filters to get the rest."
+
+
+def truncated_note(cap: int) -> str:
+    return f"This download stops at {cap:,} rows. Narrow the filters to get the rest."
+
+
+TRUNCATED = truncated_note(EXPORT_ROW_LIMIT)  # for the immediate path; the writers below read the limit when used
 
 
 def _local(value: datetime | str, zone: ZoneInfo) -> datetime:
@@ -99,7 +105,7 @@ def to_csv(result: ReportResult) -> Iterator[str]:
         for row in lines:
             yield [cell(c, row.get(c.key)) for c in table.columns]
         if result.truncated:
-            yield [neutralise(TRUNCATED)]
+            yield [neutralise(truncated_note(EXPORT_ROW_LIMIT))]
 
     yield from csv_lines([neutralise(c.label) for c in table.columns], rows())
 
@@ -185,7 +191,7 @@ def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool) -> Non
         ws.append([_xlsx_cell(ws, c, table.total.get(c.key), zone, bold) for c in table.columns])
     if truncated:
         ws.append([])
-        ws.append([_xlsx_text(ws, TRUNCATED)])
+        ws.append([_xlsx_text(ws, truncated_note(EXPORT_ROW_LIMIT))])
 
 
 def to_xlsx(result: ReportResult) -> bytes:
@@ -594,6 +600,6 @@ def _pdf(result: ReportResult, *, split_rows: bool) -> bytes:
     for table in result.tables:
         story += _table(table, zone, s, doc.width, split_rows)
     if result.truncated:
-        story += [Spacer(1, 6), _para(TRUNCATED, s["body"])]
+        story += [Spacer(1, 6), _para(truncated_note(EXPORT_ROW_LIMIT), s["body"])]
     doc.build(story, canvasmaker=partial(_NumberedCanvas, footer=f"{result.organisation} · {result.title}"))
     return out.getvalue()

@@ -23,6 +23,7 @@ import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import {
   changeTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
 } from "./templates";
+import { TruncatedNotice } from "./TruncatedNotice";
 import { hasRows, type ReportFilters } from "./types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, type ReportView } from "./useReportFilters";
 
@@ -233,12 +234,7 @@ function Template({ id }: { id: number }) {
             </div>
           )
         ))}
-      {result?.truncated && (
-        <Alert>
-          <InfoIcon aria-hidden="true" />
-          <AlertDescription>Downloads stop at 50,000 rows. Narrow the dates or filters to get every row.</AlertDescription>
-        </Alert>
-      )}
+      {result?.truncated && <TruncatedNotice />}
       {runnable && (
         <ReportBody
           reportKey={template.report_key}

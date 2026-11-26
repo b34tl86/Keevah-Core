@@ -40,6 +40,17 @@ COLUMNS = [
 ]
 
 
+def count_messages(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> int:
+    """The calls the report keeps: messages and hang-ups the filters match, narrowed as the build narrows them."""
+    f = scoped_filters(req.filters, scope, ctx.people_departments)
+    outcomes = [o for o in (f.outcomes or OUTCOMES) if o in OUTCOMES]
+    if not outcomes:
+        return 0
+    period = resolve_period(f, ctx.time_zone, ctx.today)
+    asked = f.model_copy(update={"outcomes": outcomes})
+    return db.scalar(report_query(scope, asked, period.start, period.end, [func.count()])) or 0
+
+
 def build_messages_and_missed(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
     f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
@@ -74,5 +85,5 @@ def build_messages_and_missed(db: Session, scope: OrgScope, req: ReportRequest, 
                card("abandoned", "Abandoned", abandoned or 0)],
         tables=[Table(key="calls", title="Calls", columns=COLUMNS, rows=rows, total_rows=total, page=first,
                       page_size=size)],
-        truncated=over_limit(total),
+        truncated=over_limit(total, ctx),
     )
