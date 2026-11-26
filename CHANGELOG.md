@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **No sorting by caller number while numbers are masked.** The order would give the numbers away.
 - **Report limits are per person.** Running reports is limited to 30 a minute and downloads to 10 a minute for each person, instead of for everyone at the same address.
+- **The database waits for a lock.** Keevah waits up to 5 seconds for the database instead of failing at once when it is busy.
 
 ## [1.17.0] - 2026-11-25
 

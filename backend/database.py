@@ -8,6 +8,9 @@ from sqlalchemy.pool import StaticPool
 from backend.config import settings
 
 
+BUSY_TIMEOUT_MS = 5000
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -35,6 +38,7 @@ def get_engine(url: str) -> Engine:
         def _sqlite_pragmas(dbapi_conn, _record) -> None:
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
+            cur.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
             if not _is_memory_url(url):
                 cur.execute("PRAGMA journal_mode=WAL")
             cur.close()
