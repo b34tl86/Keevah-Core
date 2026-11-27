@@ -106,9 +106,11 @@ def build_period_summary(db: Session, scope: OrgScope, req: ReportRequest, ctx: 
         f.model_copy(update={"range": "custom", "date_from": first, "date_to": last}), ctx.time_zone, ctx.today))
         for first, last in buckets(period.first_day, period.last_day, by)]
 
-    # One read, from the first period's comparison span to the end; every count below is a slice of it.
+    # One read, from the earliest comparison span to the end (a cut-short first period has the latest, not the
+    # earliest); every count below is a slice of it.
     found = db.execute(report_query(
-        scope, f, spans[0][2].prev_start, period.end, [CallLog.started_at, CallLog.disposition, CallLog.duration_seconds],
+        scope, f, min(span.prev_start for _, _, span in spans), period.end,
+        [CallLog.started_at, CallLog.disposition, CallLog.duration_seconds],
         zone=ctx.time_zone).order_by(CallLog.started_at)).all()
     times = [started_at for started_at, _, _ in found]
     calls = [(disposition.value, seconds) for _, disposition, seconds in found]
