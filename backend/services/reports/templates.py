@@ -140,8 +140,11 @@ def keep_out_of_access(scope: OrgScope, stored: dict, edited: ReportFilters,
 
 
 def template_request(db: Session, scope: OrgScope, template: ReportTemplate, page: int, sort: str | None, desc: bool,
-                     *, edited: ReportFilters | None = None, page_size: int = 50) -> ReportRequest:
+                     *, edited: ReportFilters | None = None, page_size: int = 50,
+                     dates: dict | None = None) -> ReportRequest:
     filters = load_filters(template)
+    if dates is not None:  # the period only; the rest stays as saved, then narrows to the viewer below
+        filters = filters.model_copy(update=dates)
     if edited is not None:
         from backend.services.reports.render import people_departments  # here: render builds on this module
 

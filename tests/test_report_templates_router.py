@@ -639,3 +639,52 @@ def test_a_limited_owner_whose_template_names_only_another_departments_person_ru
     assert "Person: none in your departments" in run.json()["chips"] and "Sara Ali" not in json.dumps(run.json())
     csv_text = client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF).text
     assert "+15550002222" not in csv_text and "+15550001111" not in csv_text
+
+
+# --- a date-only override: what an email link's period needs, for anyone who can open the template
+def _dates(first, last=None):
+    return {"range": "custom", "date_from": first, "date_to": last or first}
+
+
+def test_a_recipient_runs_with_only_the_dates_changed(owner_client, manager_client, db, calls):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    other = manager_client.post(url, json={"dates": _dates("2026-10-19")}, headers=CSRF)
+    assert other.status_code == 200
+    saved = manager_client.post(url, json={}, headers=CSRF).json()
+    assert other.json()["period_label"] != saved["period_label"]
+    assert saved["period_label"].startswith("20 Oct")  # the saved period is untouched
+
+
+def test_a_recipient_changing_anything_else_is_still_refused(owner_client, manager_client, db):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    for change in ({"people": ["Sara Ali"]}, {"departments": ["support"]}):
+        refused = manager_client.post(url, json={"filters": {**DAY, **change}}, headers=CSRF)
+        assert refused.status_code == 403 and refused.json()["detail"] == templates.NOT_YOURS
+    # a date override can't carry anything else
+    assert manager_client.post(url, json={"dates": {**_dates("2026-10-19"), "people": ["Sara Ali"]}},
+                               headers=CSRF).status_code == 422
+
+
+def test_a_bad_date_override_is_refused(owner_client, manager_client, db):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    for dates in ({"range": "custom"}, _dates("2026-10-20", "2026-10-01"), {"range": "forever"}):
+        assert manager_client.post(url, json={"dates": dates}, headers=CSRF).status_code == 422, dates
+
+
+def test_a_date_override_never_widens_the_people_or_departments(owner_client, app, db, lead, directory):
+    tid = save(owner_client, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"]},
+               shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    run = authenticate(TestClient(app), lead).post(f"/api/reports/templates/{tid}/run",
+                                                   json={"dates": _dates("2026-10-19", "2026-10-21")}, headers=CSRF)
+    assert run.status_code == 200
+    assert "Person: Omar Haddad" in run.json()["chips"] and "Sara Ali" not in json.dumps(run.json())
+    assert run.json()["period_label"] == "19–21 Oct 2026"
+
+
+def test_a_date_override_to_someone_who_cannot_open_the_template_is_404(manager_client, owner_client):
+    tid = save(owner_client).json()["id"]  # private
+    assert manager_client.post(f"/api/reports/templates/{tid}/run", json={"dates": _dates("2026-10-19")},
+                               headers=CSRF).status_code == 404

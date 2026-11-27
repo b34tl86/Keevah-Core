@@ -54,6 +54,8 @@ export interface TemplateList {
 
 export interface TemplateRunRequest {
   filters?: ReportFilters | null;
+  /** Another period, open to anyone who can open the template; nothing else changes. */
+  dates?: Pick<ReportFilters, "range" | "date_from" | "date_to">;
   page: number;
   page_size: number;
   sort: string | null;

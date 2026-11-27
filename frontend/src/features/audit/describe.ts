@@ -327,7 +327,7 @@ function scheduleSummary(event: AuditEvent): string | null {
   if (event.action === "tenant.report_attachment_domains_changed") return `From ${listOrNone(d.before)} to ${listOrNone(d.after)}`;
   if (event.action === "reports.schedule_sent") {
     const how = d.delivery === "attachment" ? (typeof d.format === "string" ? (FORMAT_TEXT[d.format as keyof typeof FORMAT_TEXT] ?? d.format.toUpperCase()) : "an attachment") : "a link";
-    const to = typeof d.recipient === "number" ? `member ${d.recipient}` : "a member";
+    const to = typeof d.recipient === "number" ? `a member (#${d.recipient})` : "a member";
     const rows = typeof d.rows === "number" ? `, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}` : "";
     const why = typeof d.downgraded === "string" ? `, a link instead (${DOWNGRADES[d.downgraded] ?? humanize(d.downgraded).toLowerCase()})` : "";
     return `To ${to} as ${how}${rows}${why}`;
