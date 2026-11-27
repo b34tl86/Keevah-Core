@@ -12,8 +12,12 @@ const H = 200;
 const RIGHT = 12;
 const TOP = 10;
 const BOTTOM = 22;
-/** At most this many labels along the bottom, evenly picked, as the PDF's chart has them. */
-const MAX_LABELS = 8;
+/** At most this many labels along the bottom, evenly spaced, as the PDF's chart has; fewer when they are long. */
+const MAX_LABELS = 12;
+/** A label's width in the viewBox, from its length: 11px text, a little wider than the average glyph. */
+const CHAR_W = 6.5;
+/** The least room between two labels. */
+const LABEL_GAP = 12;
 /** With more points than this the dots crowd the line: only the one under the pointer is drawn. */
 const MAX_DOTS = 40;
 
@@ -41,16 +45,23 @@ export function LineChart({ chart, groupName }: { chart: LineChartData; groupNam
   }
   const { top, ticks } = chartScale(Math.max(0, ...points.map((p) => p.value)));
   const left = Math.max(30, 12 + 6.5 * count(top).length);
-  const plotW = W - left - RIGHT;
+  // Labels are centred under their points, so the line starts and ends half the longest label in from the edges:
+  // "19 Nov 2026" or "Week of 16 Nov 2026" stays inside the picture.
+  const labelW = Math.min(W / 3, CHAR_W * Math.max(...points.map((p) => p.label.length)));
+  const start = Math.max(left, labelW / 2);
+  const plotW = W - start - Math.max(RIGHT, labelW / 2);
   const plotH = H - TOP - BOTTOM;
-  const x = (i: number) => left + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+  const x = (i: number) => start + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
   const y = (v: number) => TOP + plotH - (v / top) * plotH;
-  const stride = Math.max(1, Math.ceil(points.length / MAX_LABELS));
+  // As many labels as fit side by side, at most MAX_LABELS: every stride-th point, so two drawn labels are always at
+  // least a label and a gap apart.
+  const fits = Math.min(MAX_LABELS, Math.max(1, Math.floor(plotW / (labelW + LABEL_GAP)) + 1));
+  const stride = fits <= 1 || points.length <= 1 ? points.length : Math.ceil((points.length - 1) / (fits - 1));
   const nearest = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     if (!box.width) return;
     const at = ((event.clientX - box.left) / box.width) * W;
-    const i = points.length === 1 ? 0 : Math.round(((at - left) / plotW) * (points.length - 1));
+    const i = points.length === 1 ? 0 : Math.round(((at - start) / plotW) * (points.length - 1));
     setActive(Math.min(points.length - 1, Math.max(0, i)));
   };
   const point = active === null ? undefined : points[active];

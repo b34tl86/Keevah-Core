@@ -40,3 +40,19 @@ it("a table without groups is one body, as before", () => {
   expect(screen.getAllByRole("rowgroup")).toHaveLength(2);
   expect(screen.queryByRole("rowheader", { name: /continued/ })).toBeNull();
 });
+
+it("a subtotal or total counts a Yes/No column, and prints its words as given", () => {
+  const columns = [col("started_at", "Date and time", "datetime"), col("flagged", "Asked for instructions", "bool")];
+  render(<ReportTable zone="UTC" table={{ ...CALLS, columns, total_rows: 3,
+    rows: [{ started_at: "2026-11-24T09:05:00", flagged: true }, { started_at: "2026-11-24T10:05:00", flagged: false }],
+    groups: [{ label: "Billing", start: 0, count: 2, continued: false, subtotal: { started_at: "Subtotal: 2 calls", flagged: 1 } }],
+    total: { started_at: "Total: 1,234 calls", flagged: 0 } }} />);
+  const rows = screen.getAllByRole("row");
+  expect(rows[2]).toHaveTextContent("24 Nov 2026, 09:05Yes");
+  expect(rows[3]).toHaveTextContent("24 Nov 2026, 10:05No");
+  expect(rows.at(-2)).toHaveTextContent("Subtotal: 2 calls1");
+  expect(rows.at(-1)).toHaveTextContent("Total: 1,234 calls0");
+  const counts = { ...CALLS, columns, total_rows: 1, rows: [], total: { started_at: "Total: 5 calls", flagged: 2 } };
+  render(<ReportTable zone="UTC" table={counts} />);
+  expect(screen.getAllByRole("row").at(-1)).toHaveTextContent("Total: 5 calls2");
+});
