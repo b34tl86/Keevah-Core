@@ -3,7 +3,6 @@
 import { departmentLabel } from "@/features/dashboard/breakdowns";
 import { isPreset, type PeriodParams, type Preset } from "@/features/dashboard/period";
 import { formatDuration } from "./format";
-import { countNumbers } from "./numberList";
 import { DEFAULT_FILTERS } from "./useReportFilters";
 import {
   NO_DEPARTMENT,
@@ -100,8 +99,6 @@ export interface ChipContext {
   operator: boolean;
   /** The report the chips are for: Period summary alone has Totals by. */
   reportKey: ReportKey;
-  /** The organisation's country code for local numbers, when the screen knows it; else the server's default (971). */
-  countryCode?: string | null;
 }
 
 /** The filters that switch on with nothing more to choose: added from the menu at once. */
@@ -215,8 +212,9 @@ export function chipText(kind: ChipKind, f: ReportFilters, ctx: ChipContext): st
       return f.caller_match === "starts_with" ? `Caller number starts with ${shown}` : `Caller number: ${shown}`;
     }
     case "number_list":
-      // The server's count: each number in standard form once, as it will match them (F21).
-      return `Caller numbers: list of ${COUNT.format(countNumbers(f.number_list, ctx.countryCode))}`;
+      // The distinct numbers as typed. The server counts them after it normalises them, so "0501234567" and
+      // "+971501234567" are 2 here and 1 in print and downloads (an accepted known limit, F21).
+      return `Caller numbers: list of ${COUNT.format(new Set(f.number_list).size)}`;
     case "caller_name":
       return `Caller name contains ${f.caller_name ?? ""}`;
     case "caller_company":
