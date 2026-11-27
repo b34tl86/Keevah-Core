@@ -324,6 +324,8 @@ def share_template(template_id: int, body: SharesIn, request: Request, db: Sessi
 def clone_template(template_id: int, body: TemplateClone, request: Request, db: Session = Depends(get_db),
                    scope: OrgScope = Depends(BUILD)) -> TemplateOut:
     source = _runnable(db, scope, template_id)  # never a copy of a report they can't run
+    if REPORTS[source.report_key].needs_number:  # its number isn't copied, so the copy could never run
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, templates.CALLER_HISTORY_NOT_COPIED)
     templates.check_room(db, scope)
     ctx = report_context(db, scope, for_export=False)
     try:

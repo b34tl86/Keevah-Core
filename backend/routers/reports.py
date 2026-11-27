@@ -6,6 +6,7 @@ org_scope, never from the body, and a department-limited person is offered, and 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from limits import parse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
@@ -86,8 +87,13 @@ def download_export(export_id: str, request: Request, db: Session = Depends(get_
     path = exports.ready_file(db, scope, export, request=request)
     media_type = render.FORMATS[export.fmt][0]
     name = render.file_name(export.report_key, export.created_at, export.fmt)
-    seen = {} if export.report_key != "caller_history" else registry.view_details(  # the caller's ref (F29)
-        REPORTS["caller_history"], ReportRequest.model_validate_json(export.request_json).filters, scope)
+    seen = {}
+    if export.report_key == "caller_history":  # the caller's ref (F29); never served without it
+        try:
+            asked = ReportRequest.model_validate_json(export.request_json)
+        except ValidationError:  # stored by an older version that no longer reads
+            raise HTTPException(status.HTTP_410_GONE, exports.EXPIRED_MESSAGE) from None
+        seen = registry.view_details(REPORTS["caller_history"], asked.filters, scope)
     audit_service.record_in(db, scope, "reports.export_downloaded", request=request, target_type="report_export",
                             target_id=export.public_id,
                             details={"report": export.report_key, "format": export.fmt, "rows": export.rows, **seen})

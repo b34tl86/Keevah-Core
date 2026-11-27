@@ -1,6 +1,6 @@
 """A size limit on report request bodies (a pasted list of caller numbers), checked before the app reads a byte.
 
-The body's declared length decides: over the limit is 413, and a body sent without one (chunked) is 411. Uvicorn
+The body's declared length decides: over the limit is 413, and a chunked body is 411, even with a length too. Uvicorn
 (h11) never passes on more bytes than the declared length, so the length bounds what the app reads. A request with
 neither a length nor chunked encoding has no body, and passes.
 """
@@ -30,11 +30,10 @@ class BodyLimit:
             return
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         length = headers.get(b"content-length")
-        if length is None:
-            if b"transfer-encoding" in headers:
-                await _refuse(send, 411, LENGTH_REQUIRED)
-                return
-        else:
+        if b"transfer-encoding" in headers:  # with or without a length: under h11 the chunked body wins (T-E beats C-L)
+            await _refuse(send, 411, LENGTH_REQUIRED)
+            return
+        if length is not None:
             try:
                 size = int(length)
             except ValueError:

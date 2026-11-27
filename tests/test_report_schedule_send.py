@@ -615,3 +615,33 @@ async def test_an_owner_who_lost_calls_view_pauses_a_caller_schedule(org, mail, 
     await run(org, fake_pool)
     db.refresh(schedule)
     assert (schedule.status, schedule.paused_reason) == ("paused", "owner_access") and mail == []
+
+
+# --- final review I1: a Caller history template with no readable caller number
+def _no_skip_lines(org) -> list:
+    return [l for l in org.db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.schedule_skipped"))
+            if l.details.get("recipient") is not None]
+
+
+async def test_a_caller_history_schedule_with_no_number_pauses_once(org, mail, fake_pool, db):
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    schedule = _caller_schedule(org, "caller_history", [org.full, org.billing_only])  # no caller_number saved
+    await run(org, fake_pool)
+    db.refresh(schedule)
+    assert (schedule.status, schedule.paused_reason) == ("paused", "unreadable")
+    assert _no_skip_lines(org) == [] and mail == [] and fake_pool.calls == []
+
+
+async def test_a_recipients_refusal_other_than_404_is_not_no_calls_view(org, mail, fake_pool, db, monkeypatch):
+    """Only "they can't run this report" is no_calls_view. Any other refusal is the template's, and pauses."""
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    schedule = _caller_schedule(org, "caller_history", [org.full, org.billing_only])
+    monkeypatch.setattr(schedules, "_template_problem", lambda db, schedule, scope: None)  # as if it changed mid-run
+    await run(org, fake_pool)
+    db.refresh(schedule)
+    assert (schedule.status, schedule.paused_reason) == ("paused", "unreadable")
+    assert [l.details["reason"] for l in _no_skip_lines(org)] == [] and mail == []

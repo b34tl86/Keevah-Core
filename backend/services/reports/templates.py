@@ -189,6 +189,7 @@ SHARE_ALL_ORGS = "Choose one organisation to share a template."
 OWN_DEPARTMENTS_ONLY = "You can share only with your own departments."
 CALLER_ALL_ORGS = "Choose one organisation to save a caller-number filter."
 NO_PEOPLE_LEFT = "This template names only people you can't see."
+CALLER_HISTORY_NOT_COPIED = "A Caller history template can't be copied, because its caller number isn't copied."
 
 
 def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: dict[str, str | None]) -> ReportFilters:

@@ -797,3 +797,15 @@ def test_a_caller_template_waits_while_numbers_are_prepared(owner_client, db, te
     # the date-only override still reaches the same rules
     dated = owner_client.post(f"{url}/run", headers=CSRF, json={"dates": _dates("2026-10-19")})
     assert dated.status_code == 200 and dated.json()["preparing"] is True
+
+
+def test_a_caller_history_template_is_never_copied(owner_client, admin_client, manager_client, db):
+    """Final review I1: its caller number isn't copied, so the copy could never run."""
+    body = save(admin_client, report_key="caller_history", filters={**DAY, "caller_number": "+15550001111"},
+                shares={"roles": [roles.builtin(db, "manager").id]}).json()
+    before = db.scalars(select(ReportTemplate)).all()
+    for client in (admin_client, manager_client):  # the owner too: one rule
+        resp = client.post(f"/api/reports/templates/{body['id']}/clone", json={"name": "My copy"}, headers=CSRF)
+        assert (resp.status_code, resp.json()["detail"]) == (422, templates.CALLER_HISTORY_NOT_COPIED)
+    assert len(db.scalars(select(ReportTemplate)).all()) == len(before)
+    assert "copied" in templates.CALLER_HISTORY_NOT_COPIED
