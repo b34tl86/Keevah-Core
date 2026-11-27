@@ -14,7 +14,7 @@ from backend.services import roles
 from backend.services.reports import exporters, exports, render, templates
 from backend.services.reports.registry import REPORTS
 from tests.conftest import make_member, make_tenant
-from tests.report_helpers import context, freeze, make_template, report_call, scope_for
+from tests.report_helpers import context, freeze, make_template, numbers_ready, report_call, scope_for
 
 
 def test_the_report_context_is_built_outside_the_router(db, owner, tenant):
@@ -32,10 +32,11 @@ def test_count_rows_counts_what_each_download_would_read(db, owner, tenant, monk
         report_call(db, tenant, disposition=outcome)
     report_call(db, tenant, spam_reason="no_speech", transfer_attempts=[  # one likely spam call and one dial-out
         {"person": "Sara Ali", "style": "cold", "outcome": "put_through", "dialled": "+971501234567"}])
+    numbers_ready(db)  # all four from +15550001111: one repeat caller; Caller history with no number lists none
     scope, ctx = scope_for(db, owner, tenant), context(for_export=True)
     assert {key: render.count_rows(db, scope, r, ReportRequest(), ctx) for key, r in REPORTS.items()} == {
         "department_summary": 4, "messages_and_missed": 2, "put_through": 4, "call_detail": 4, "period_summary": 4,
-        "peak_hours": 4, "spam_and_blocked": 1, "staff_dial_out": 1}
+        "peak_hours": 4, "top_callers": 1, "caller_history": 0, "spam_and_blocked": 1, "staff_dial_out": 1}
 
 
 def test_count_rows_stays_inside_the_viewers_departments(db, tenant, monkeypatch):

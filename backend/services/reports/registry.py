@@ -3,12 +3,21 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 
+from fastapi import Request
 from sqlalchemy.orm import Session
 
 from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest, ReportResult
-from backend.services import caller_numbers
+from backend.services import audit_service, caller_data, caller_numbers
+from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.call_detail import build_call_detail, stream_call_detail
+from backend.services.reports.callers import (
+    build_caller_history,
+    build_top_callers,
+    count_caller_history,
+    count_top_callers,
+    history_number,
+)
 from backend.services.reports.department_summary import build_department_summary
 from backend.services.reports.dial_out import build_staff_dial_out, count_dial_out
 from backend.services.reports.filters import report_header, resolve_period, scoped_filters
@@ -67,8 +76,8 @@ class ReportDef:
 
 
 __all__ = ["LIST_TOO_BIG_TO_QUEUE", "NEED_NUMBER", "NOTHING_READABLE", "ONE_ORGANISATION", "ONE_ORGANISATION_LIST",
-           "PREPARING", "REPORTS", "REPORT_NOT_FOUND", "Refused", "ReportContext", "ReportDef", "check", "preparing",
-           "runnable", "waits"]
+           "PREPARING", "REPORTS", "REPORT_NOT_FOUND", "Refused", "ReportContext", "ReportDef", "audit_view", "check",
+           "preparing", "runnable", "view_details", "waits"]
 
 
 def runnable(report: ReportDef, scope: OrgScope) -> bool:
@@ -112,6 +121,31 @@ def preparing(report: ReportDef, filters: ReportFilters, scope: OrgScope, ctx: R
                         preparing=True)
 
 
+def view_details(report: ReportDef, filters: ReportFilters, scope: OrgScope) -> dict:
+    """What every line recording a view or download of this report adds: for Caller history the caller's ref (never
+    the number), so each caller's trail can be found; nothing for any other report."""
+    if report.key != "caller_history" or scope.tenant is None:
+        return {}
+    number = history_number(filters, scope)
+    return {} if number is None else {"caller_ref": caller_data.caller_ref(scope.tenant.id, number)}
+
+
+def audit_view(db: Session, scope: OrgScope, report: ReportDef, filters: ReportFilters, result: ReportResult,
+               request: Request | None, ctx: ReportContext) -> None:
+    """The line for a caller report shown on screen; other reports' views aren't recorded. Commits when it writes.
+    Top and repeat callers lists many callers the viewer didn't name: its row count and filters, no ref per caller
+    (Ruling 2)."""
+    if report.key == "caller_history":
+        audit_service.record_in(db, scope, "reports.caller_history_viewed", request=request,
+                                details=view_details(report, filters, scope))
+    elif report.key == "top_callers":
+        audit_service.record_in(db, scope, "reports.top_callers_viewed", request=request, details={
+            "rows": result.tables[0].total_rows, "filters": scoped_audit_filters(filters, scope, ctx)})
+    else:
+        return
+    db.commit()
+
+
 # The ready-made reports, in the order the reports page lists them.
 REPORTS: dict[str, ReportDef] = {d.key: d for d in (
     ReportDef("department_summary", "Department summary", "Calls and outcomes by department, with peak hours.",
@@ -126,6 +160,10 @@ REPORTS: dict[str, ReportDef] = {d.key: d for d in (
     ReportDef("period_summary", "Period summary", "Calls by day, week or month, with the change on the period before.",
               build_period_summary),
     ReportDef("peak_hours", "Peak hours", "Calls by weekday and hour, on the organisation's clock.", build_peak_hours),
+    ReportDef("top_callers", "Top and repeat callers", "Callers who rang more than once, most calls first.",
+              build_top_callers, count=count_top_callers, needs=Cap.CALLS_VIEW, callers=True),
+    ReportDef("caller_history", "Caller history", "Every call from one number.", build_caller_history,
+              count=count_caller_history, needs=Cap.CALLS_VIEW, callers=True, needs_number=True),
     ReportDef("spam_and_blocked", "Spam and blocked", "Blocked calls and likely spam, and why.", build_spam_and_blocked,
               count=count_spam),
     ReportDef("staff_dial_out", "Staff dial-out", "Outside calls staff made through Keeva, by person.",
