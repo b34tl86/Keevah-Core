@@ -16,3 +16,12 @@ it("refuses a file over 1 MB before reading it", async () => {
   await expect(readNumberFile(new File(["x".repeat(MAX_FILE_BYTES)], "n.csv"))).resolves.toHaveLength(MAX_FILE_BYTES);
   await expect(readNumberFile(new File(["0501234567"], "n.csv"))).resolves.toBe("0501234567");
 });
+it("counts a token over 64 characters as unreadable, as the server caps each number at 64", () => {
+  const long = "0".repeat(65);
+  expect(parseNumberList(`${long}\n0501234567`)).toEqual({ numbers: ["0501234567"], unreadable: 1, tooMany: false });
+  expect(parseNumberList("0".repeat(64)).numbers).toHaveLength(1);
+});
+it("reads a non-breaking or thin space inside a number as a space", () => {
+  expect(parseNumberList("050 123 4567\n050 765 4321\n050 123 4567")).toEqual({
+    numbers: ["050 123 4567", "050 765 4321"], unreadable: 0, tooMany: false });
+});

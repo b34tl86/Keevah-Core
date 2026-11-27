@@ -37,11 +37,17 @@ export const runReport = (key: ReportKey, req: ReportRequest, signal?: AbortSign
     timeoutMs: REPORT_TIMEOUT_MS,
   });
 
+/** While the server is still preparing caller numbers (result.preparing), a report asks again every 15 seconds. */
+export const PREPARING_REFETCH_MS = 15_000;
+export const refetchWhilePreparing = (query: { state: { data?: ReportResult } }): number | false =>
+  query.state.data?.preparing ? PREPARING_REFETCH_MS : false;
+
 export const reportQuery = (key: ReportKey, req: ReportRequest) =>
   queryOptions({
     queryKey: reportKeys.run(key, req),
     queryFn: ({ signal }) => runReport(key, req, signal),
     placeholderData: keepPreviousData,
+    refetchInterval: refetchWhilePreparing,
   });
 
 export function saveBlob(blob: Blob, fileName: string) {

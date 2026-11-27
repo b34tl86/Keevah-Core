@@ -41,6 +41,8 @@ const LABELS: Record<string, string> = {
   "user.invite_accepted": "Set their password from an invite",
   "user.invite_failed": "Couldn't email an invite",
   "call_logs.exported": "Exported call logs",
+  "reports.caller_history_viewed": "Viewed a caller's history",
+  "reports.top_callers_viewed": "Viewed top and repeat callers",
   "reports.exported": "Downloaded a report",
   "reports.export_requested": "Asked for a report download",
   "reports.export_ready": "Report download ready",
@@ -358,6 +360,13 @@ export function eventSummary(event: AuditEvent): string {
     const rows = typeof d.rows === "number" ? `, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}` : "";
     const why = typeof d.reason === "string" ? EXPORT_REASONS[d.reason] : undefined;
     return `${title} as ${format}${rows}${why ? `. ${why}` : ""}`;
+  }
+  // Caller history names the caller by reference only, never the number, as caller data requests do.
+  if (event.action === "reports.caller_history_viewed") {
+    return typeof d.caller_ref === "string" ? `Caller ${d.caller_ref.slice(0, 8)}` : "";
+  }
+  if (event.action === "reports.top_callers_viewed" && typeof d.rows === "number") {
+    return `${d.rows.toLocaleString()} ${d.rows === 1 ? "caller" : "callers"}`;
   }
   if (event.action === "reports.template_shared") {
     const roles = Array.isArray(d.roles) ? d.roles.length : 0;

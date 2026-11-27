@@ -1,6 +1,7 @@
 // The report's filters as chips worded as the printed report's, each opening a small editor, and an Add filter menu.
 import { ListFilterPlusIcon, XIcon } from "lucide-react";
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { cn } from "cn";
+import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useUser } from "@/auth/auth";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
 import { departmentLabel } from "@/features/dashboard/breakdowns";
 import { Calendar } from "@/features/dashboard/DateRangePicker";
 import { useTenantNames } from "@/features/tenants/api";
@@ -24,6 +26,7 @@ import {
   type ChipContext,
   type ChipKind,
 } from "./chips";
+import { MAX_NUMBERS, parseNumberList, readNumberFile } from "./numberList";
 import {
   NO_DEPARTMENT,
   OUTCOME_LABELS,
@@ -121,9 +124,10 @@ export function FilterChips({ reportKey, filters, catalog, onChange }: {
                 align="start"
                 aria-label={`Change ${CHIP_NAMES[kind].toLowerCase()}`}
                 className={
-                  kind === "date"
-                    ? "w-auto max-w-[calc(100vw-2rem)] max-h-(--radix-popover-content-available-height) overflow-y-auto"
-                    : "w-72 max-w-[calc(100vw-2rem)] max-h-(--radix-popover-content-available-height) overflow-y-auto"
+                  cn(
+                    "max-w-[calc(100vw-2rem)] max-h-(--radix-popover-content-available-height) overflow-y-auto",
+                    kind === "date" ? "w-auto" : kind === "number_list" ? "w-80" : "w-72",
+                  )
                 }
                 onOpenAutoFocus={RADIO_KINDS.has(kind) ? focusCheckedRadio : undefined}
                 onInteractOutside={() => {
@@ -204,6 +208,15 @@ function Editor({ kind, filters, ctx, catalog, onChange, onApply }: {
   switch (kind) {
     case "date":
       return <DateEditor filters={filters} onChange={onChange} onApply={onApply} />;
+    case "period_by":
+      return (
+        <Choices
+          legend="Totals by"
+          value={filters.period_by}
+          options={[["day", "Day"], ["week", "Week"], ["month", "Month"]]}
+          onChoose={(period_by) => onChange({ period_by })}
+        />
+      );
     case "hours":
       return (
         <Choices
@@ -272,8 +285,18 @@ function Editor({ kind, filters, ctx, catalog, onChange, onApply }: {
       return <TestCallsEditor filters={filters} onChange={onChange} />;
     case "caller_number":
       return <CallerNumberEditor filters={filters} onApply={onApply} />;
+    case "number_list":
+      return <NumberListEditor filters={filters} onApply={onApply} />;
+    case "caller_name":
+    case "caller_company":
+    case "caller_reference":
+      return <TextEditor kind={kind} filters={filters} onApply={onApply} />;
+    case "time_of_day":
+      return <TimeOfDayEditor filters={filters} onApply={onApply} />;
     case "length":
-      return <LengthEditor filters={filters} onApply={onApply} />;
+      return <RangeEditor min="min_seconds" max="max_seconds" labels={LENGTH_LABELS} filters={filters} onApply={onApply} />;
+    case "wait":
+      return <RangeEditor min="min_wait_seconds" max="max_wait_seconds" labels={WAIT_LABELS} filters={filters} onApply={onApply} />;
     default:
       return null; // the switches: their chip says it all, and holds only Remove filter
   }
@@ -423,19 +446,48 @@ function seconds(text: string): number | null | undefined {
   return /^\d{1,5}$/.test(value) && Number(value) <= MAX_SECONDS ? Number(value) : undefined;
 }
 
-function LengthEditor({ filters, onApply }: { filters: ReportFilters; onApply: Change }) {
+type RangeKey = "min_seconds" | "max_seconds" | "min_wait_seconds" | "max_wait_seconds";
+interface RangeLabels {
+  shortest: string;
+  longest: string;
+  /** Neither is entered. */
+  empty: string;
+  /** The longest is under the shortest. */
+  order: string;
+}
+const LENGTH_LABELS: RangeLabels = {
+  shortest: "Shortest (seconds)",
+  longest: "Longest (seconds)",
+  empty: "Enter a shortest or a longest length.",
+  order: "The longest can't be shorter than the shortest.",
+};
+const WAIT_LABELS: RangeLabels = {
+  shortest: "Shortest wait (seconds)",
+  longest: "Longest wait (seconds)",
+  empty: "Enter a shortest or a longest wait.",
+  order: "The longest wait can't be shorter than the shortest.",
+};
+
+/** A shortest and a longest number of seconds, either left empty: the call length, or the wait during transfer. */
+function RangeEditor({ min, max, labels, filters, onApply }: {
+  min: RangeKey;
+  max: RangeKey;
+  labels: RangeLabels;
+  filters: ReportFilters;
+  onApply: Change;
+}) {
   const id = useId();
-  const [shortest, setShortest] = useState(filters.min_seconds === null ? "" : String(filters.min_seconds));
-  const [longest, setLongest] = useState(filters.max_seconds === null ? "" : String(filters.max_seconds));
+  const [shortest, setShortest] = useState(filters[min] === null ? "" : String(filters[min]));
+  const [longest, setLongest] = useState(filters[max] === null ? "" : String(filters[max]));
   const [error, setError] = useState<string | null>(null);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const min = seconds(shortest);
-    const max = seconds(longest);
-    if (min === undefined || max === undefined) return setError(`Enter whole seconds, up to ${MAX_SECONDS.toLocaleString("en-GB")}.`);
-    if (min === null && max === null) return setError("Enter a shortest or a longest length.");
-    if (min !== null && max !== null && max < min) return setError("The longest can't be shorter than the shortest.");
-    onApply({ min_seconds: min, max_seconds: max });
+    const low = seconds(shortest);
+    const high = seconds(longest);
+    if (low === undefined || high === undefined) return setError(`Enter whole seconds, up to ${MAX_SECONDS.toLocaleString("en-GB")}.`);
+    if (low === null && high === null) return setError(labels.empty);
+    if (low !== null && high !== null && high < low) return setError(labels.order);
+    onApply({ [min]: low, [max]: high });
   };
   const field = (key: "min" | "max", label: string, value: string, set: (v: string) => void) => (
     <div className="grid gap-1.5">
@@ -458,10 +510,183 @@ function LengthEditor({ filters, onApply }: { filters: ReportFilters; onApply: C
   return (
     <form noValidate onSubmit={submit} className="grid gap-3">
       <div className="grid grid-cols-2 gap-3">
-        {field("min", "Shortest (seconds)", shortest, setShortest)}
-        {field("max", "Longest (seconds)", longest, setLongest)}
+        {field("min", labels.shortest, shortest, setShortest)}
+        {field("max", labels.longest, longest, setLongest)}
       </div>
       {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
+    </form>
+  );
+}
+
+/** The server's TextFilter: trimmed, 2 to 100 characters. */
+const TEXT_MIN = 2;
+const TEXT_MAX = 100;
+
+/** Caller name, company or reference contains: a search of the caller's details, for this run (never saved). */
+function TextEditor({ kind, filters, onApply }: {
+  kind: "caller_name" | "caller_company" | "caller_reference";
+  filters: ReportFilters;
+  onApply: Change;
+}) {
+  const id = useId();
+  const [text, setText] = useState(filters[kind] ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const value = text.trim();
+    if (value.length < TEXT_MIN || value.length > TEXT_MAX) return setError("Enter 2 to 100 characters.");
+    onApply({ [kind]: value });
+  };
+  return (
+    <form noValidate onSubmit={submit} className="grid gap-3">
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${id}-text`}>Contains</Label>
+        <Input
+          id={`${id}-text`}
+          value={text}
+          autoComplete="off"
+          aria-invalid={!!error}
+          aria-describedby={error ? `${id}-error` : undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setError(null);
+          }}
+        />
+        {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      </div>
+      <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
+    </form>
+  );
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** A start and an end time of day; an end before the start runs past midnight (22:00–06:00). */
+function TimeOfDayEditor({ filters, onApply }: { filters: ReportFilters; onApply: Change }) {
+  const id = useId();
+  const [from, setFrom] = useState(filters.time_from ?? "");
+  const [to, setTo] = useState(filters.time_to ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    // A browser's time field can give seconds ("09:00:00"); the server takes hours and minutes.
+    const start = from.slice(0, 5);
+    const end = to.slice(0, 5);
+    if (!TIME.test(start) || !TIME.test(end)) return setError("Choose a start and an end time.");
+    if (start === end) return setError("Choose a different end time.");
+    onApply({ time_from: start, time_to: end });
+  };
+  const field = (key: "from" | "to", label: string, value: string, set: (v: string) => void) => (
+    <div className="grid gap-1.5">
+      <Label htmlFor={`${id}-${key}`}>{label}</Label>
+      <Input
+        id={`${id}-${key}`}
+        type="time"
+        value={value}
+        aria-invalid={!!error}
+        aria-describedby={error ? `${id}-note ${id}-error` : `${id}-note`}
+        onChange={(e) => {
+          set(e.target.value);
+          setError(null);
+        }}
+        className="tabular-nums"
+      />
+    </div>
+  );
+  return (
+    <form noValidate onSubmit={submit} className="grid gap-3">
+      <div className="grid grid-cols-2 gap-3">
+        {field("from", "From", from, setFrom)}
+        {field("to", "To", to, setTo)}
+      </div>
+      <p id={`${id}-note`} className="text-xs text-muted-foreground">
+        In the organisation's time zone. An end before the start runs past midnight.
+      </p>
+      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
+    </form>
+  );
+}
+
+const COUNT = new Intl.NumberFormat("en-US");
+
+/** "120 numbers", "120 numbers. 3 lines couldn't be read.": what the box holds, as it changes. */
+function listStatus(numbers: number, unreadable: number): string {
+  if (!numbers && !unreadable) return "";
+  const read = `${COUNT.format(numbers)} ${numbers === 1 ? "number" : "numbers"}`;
+  if (!unreadable) return read;
+  return `${read}. ${COUNT.format(unreadable)} ${unreadable === 1 ? "line" : "lines"} couldn't be read.`;
+}
+
+/**
+ * A list of caller numbers, pasted or read from a file into the box (so the person sees and can change what was
+ * read), for this run only: the list is never put in the address or saved.
+ */
+function NumberListEditor({ filters, onApply }: { filters: ReportFilters; onApply: Change }) {
+  const id = useId();
+  const [text, setText] = useState(() => ((filters.number_list as string[] | undefined) ?? []).join("\n"));
+  const [error, setError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const parsed = useMemo(() => parseNumberList(text), [text]);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!parsed.numbers.length) return setError("Paste or choose at least one number.");
+    if (parsed.tooMany) return setError(`A list can have up to ${COUNT.format(MAX_NUMBERS)} numbers.`);
+    onApply({ number_list: parsed.numbers });
+  };
+  const choose = async (file: File | undefined) => {
+    if (!file) return;
+    setFileError(null);
+    try {
+      const read = await readNumberFile(file);
+      setText(read);
+      setError(null);
+    } catch (e) {
+      setFileError(e instanceof Error ? e.message : "Couldn't read that file.");
+    }
+  };
+  return (
+    <form noValidate onSubmit={submit} className="grid gap-3">
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${id}-list`}>Paste numbers, one per line</Label>
+        <Textarea
+          id={`${id}-list`}
+          value={text}
+          rows={5}
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${id}-status ${id}-error` : `${id}-status`}
+          onChange={(e) => {
+            setText(e.target.value);
+            setError(null);
+          }}
+          className="max-h-48 font-mono tabular-nums"
+        />
+        <p id={`${id}-status`} role="status" className="text-xs text-muted-foreground">
+          {listStatus(parsed.numbers.length, parsed.unreadable)}
+        </p>
+        {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${id}-file`}>Or choose a file (CSV or text, up to 1 MB)</Label>
+        <input
+          id={`${id}-file`}
+          type="file"
+          accept=".csv,.txt,text/csv,text/plain"
+          aria-invalid={!!fileError}
+          aria-describedby={fileError ? `${id}-file-error` : undefined}
+          onChange={(e) => {
+            const input = e.currentTarget;
+            void choose(input.files?.[0]).finally(() => {
+              input.value = ""; // the same file chosen again is read again
+            });
+          }}
+          className="text-xs file:mr-3 file:h-7 file:rounded-md file:border file:bg-card file:px-2.5 file:text-xs file:font-medium hover:file:bg-muted"
+        />
+        {fileError && <FieldError id={`${id}-file-error`}>{fileError}</FieldError>}
+      </div>
       <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
     </form>
   );
