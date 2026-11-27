@@ -505,3 +505,193 @@ def test_a_full_sharer_running_edited_filters_still_gets_the_saved_number_masked
 def test_line_and_paragraph_separators_are_refused_in_a_template_name(owner_client):
     for bad in ("Weekly\u2028x", "Weekly\u2029x"):
         assert save(owner_client, name=bad).status_code == 422, repr(bad)
+
+
+# --- a department-limited owner and the other departments' people (Project 3, Task 0)
+def _limited_owner_template(app, db, tenant, lead, **kwargs):
+    template = make_template(db, lead, tenant, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"],
+                                                        "departments": ["billing", "support"]}, **kwargs)
+    return authenticate(TestClient(app), lead), template, f"/api/reports/templates/{template.id}"
+
+
+def test_a_limited_owners_get_names_no_other_departments_person(app, db, tenant, lead, directory):
+    client, _, url = _limited_owner_template(app, db, tenant, lead)
+    seen = client.get(url).json()["filters"]
+    assert (seen["people"], seen["departments"]) == (["Omar Haddad"], ["support"])
+    only_billing = make_template(db, lead, tenant, filters={**DAY, "people": ["Sara Ali"]}, name="Billing")
+    assert client.get(f"/api/reports/templates/{only_billing.id}").json()["filters"]["people"] == []
+
+
+def test_a_limited_owners_patch_keeps_what_they_cannot_see(app, db, tenant, lead, directory):
+    client, template, url = _limited_owner_template(app, db, tenant, lead)
+    db.autoflush = False
+    empty = client.patch(url, headers=CSRF, json={"version": 1, "filters": {**DAY, "people": [], "departments": []}})
+    assert empty.status_code == 200
+    db.expire_all()
+    row = db.get(ReportTemplate, template.id)
+    assert (row.filters["people"], row.filters["departments"]) == (["Sara Ali"], ["support", "billing"])  # never widened, never only theirs-unseen
+    changed = client.patch(url, headers=CSRF, json={"version": 2, "filters": {
+        **DAY, "people": ["Omar Haddad"], "departments": ["support"]}})
+    assert changed.status_code == 200 and changed.json()["filters"]["people"] == ["Omar Haddad"]
+    db.expire_all()
+    row = db.get(ReportTemplate, template.id)
+    assert set(row.filters["people"]) == {"Omar Haddad", "Sara Ali"}
+    assert set(row.filters["departments"]) == {"support", "billing"}
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_changed")).all()[-1]
+    assert line.details["changed"] == ["filters"]
+
+
+def _sharer(app, db, tenant):
+    role = Role(tenant_id=tenant.id, name="Support lead", caps=["reports.view", "reports.build", "reports.share"])
+    db.add(role)
+    db.commit()
+    member = make_member(db, tenant, "sl2@test.com", role, departments=["support"])
+    return authenticate(TestClient(app), member), member
+
+
+def test_a_limited_owners_share_keeps_what_already_exists_outside_their_departments(app, db, tenant):
+    client, member = _sharer(app, db, tenant)
+    template = make_template(db, member, tenant, role_ids=[manager_role(db)], departments=["billing", "support"])
+    url = f"/api/reports/templates/{template.id}/shares"
+    resp = client.put(url, headers=CSRF, json={"roles": [], "departments": []})  # sends only what it could choose
+    assert resp.status_code == 200
+    assert resp.json()["shares"] == {"roles": [], "departments": []} and resp.json()["has_other_shares"] is True
+    assert resp.json()["shared_with"] == []  # what they can't choose is neither named nor keyed to them
+    db.expire_all()
+    assert {(s.role_id, s.department) for s in db.get(ReportTemplate, template.id).shares} == {
+        (manager_role(db), None), (None, "billing")}  # support was theirs to drop; the rest stays
+    audit = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.template_shared")).one()
+    assert audit.details == {"roles": [manager_role(db)], "departments": ["billing"]}  # the result, not what was sent
+    again = client.put(url, headers=CSRF, json={"roles": [manager_role(db)], "departments": ["billing", "support"]})
+    assert again.status_code == 200 and again.json()["shares"]["departments"] == ["support"]
+
+
+def test_a_limited_owner_adding_an_out_of_department_share_is_still_refused(app, db, tenant):
+    client, member = _sharer(app, db, tenant)
+    template = make_template(db, member, tenant, departments=["support"])
+    url = f"/api/reports/templates/{template.id}/shares"
+    for body in ({"roles": [], "departments": ["support", "billing"]}, {"roles": [manager_role(db)], "departments": []}):
+        resp = client.put(url, headers=CSRF, json=body)
+        assert resp.status_code == 403 and resp.json()["detail"] == templates.OWN_DEPARTMENTS_ONLY
+
+
+def test_a_limited_owner_sees_only_the_shares_they_can_choose_and_is_told_of_the_rest(app, db, tenant):
+    client, member = _sharer(app, db, tenant)
+    template = make_template(db, member, tenant, role_ids=[manager_role(db)], departments=["billing", "support"])
+    body = client.get(f"/api/reports/templates/{template.id}").json()
+    assert (body["shares"], body["shared_with"], body["has_other_shares"]) == (
+        {"roles": [], "departments": ["support"]}, ["Support"], True)
+    listed = client.get("/api/reports/templates").json()["mine"]
+    assert [t["shared_with"] for t in listed] == [["Support"]]
+    mine_only = make_template(db, member, tenant, departments=["support"], name="Mine only")
+    assert client.get(f"/api/reports/templates/{mine_only.id}").json()["has_other_shares"] is False
+
+
+def test_a_put_with_an_extra_out_of_reach_share_next_to_kept_ones_is_still_refused(app, db, tenant):
+    client, member = _sharer(app, db, tenant)
+    other = Role(tenant_id=tenant.id, name="Other", caps=["reports.view"])
+    db.add(other)
+    db.commit()
+    template = make_template(db, member, tenant, role_ids=[manager_role(db)], departments=["billing"])
+    url = f"/api/reports/templates/{template.id}/shares"
+    for body in ({"roles": [manager_role(db), other.id], "departments": ["billing"]},
+                 {"roles": [manager_role(db)], "departments": ["billing", "front_desk"]}):
+        resp = client.put(url, headers=CSRF, json=body)
+        assert resp.status_code == 403 and resp.json()["detail"] == templates.OWN_DEPARTMENTS_ONLY
+
+
+def test_the_share_limit_counts_the_kept_shares(app, db, tenant, monkeypatch):
+    client, member = _sharer(app, db, tenant)
+    template = make_template(db, member, tenant, role_ids=[manager_role(db)], departments=["billing"])
+    monkeypatch.setattr(templates, "SHARE_LIMIT", 2)
+    resp = client.put(f"/api/reports/templates/{template.id}/shares", headers=CSRF,
+                      json={"roles": [], "departments": ["support"]})
+    assert resp.status_code == 422 and resp.json()["detail"] == templates.TOO_MANY_SHARES.format(limit=2)
+
+
+def test_a_limited_owner_cannot_add_people_or_departments_outside_their_access(app, db, tenant, lead, directory):
+    template = make_template(db, lead, tenant, filters={**DAY, "people": ["Omar Haddad"], "departments": ["support"]})
+    client, url = authenticate(TestClient(app), lead), f"/api/reports/templates/{template.id}"
+    resp = client.patch(url, headers=CSRF, json={"version": 1, "filters": {
+        **DAY, "people": ["Omar Haddad", "Sara Ali", "Lina Park"], "departments": ["support", "billing", "none"]}})
+    assert resp.status_code == 200
+    db.expire_all()
+    row = db.get(ReportTemplate, template.id)
+    assert (row.filters["people"], row.filters["departments"]) == (["Omar Haddad"], ["support"])
+
+
+def test_a_full_access_owners_patch_is_taken_as_sent(owner_client, db, tenant, owner, directory):
+    template = make_template(db, owner, tenant, filters={**DAY, "people": ["Sara Ali"], "departments": ["billing"]})
+    resp = owner_client.patch(f"/api/reports/templates/{template.id}", headers=CSRF, json={"version": 1, "filters": {
+        **DAY, "people": ["Omar Haddad", "Lina Park"], "departments": ["support", "none"]}})
+    assert resp.status_code == 200
+    db.expire_all()
+    row = db.get(ReportTemplate, template.id)
+    assert (row.filters["people"], row.filters["departments"]) == (["Omar Haddad", "Lina Park"], ["support", "none"])
+
+
+def test_a_limited_owner_whose_template_names_only_another_departments_person_runs_empty(app, db, tenant, lead,
+                                                                                         directory, calls):
+    template = make_template(db, lead, tenant, filters={**DAY, "people": ["Sara Ali"]})
+    client, url = authenticate(TestClient(app), lead), f"/api/reports/templates/{template.id}"
+    run = client.post(f"{url}/run", json={}, headers=CSRF)
+    assert run.status_code == 200 and run.json()["tables"][0]["total_rows"] == 0  # fails closed, as for a recipient
+    assert "Person: none in your departments" in run.json()["chips"] and "Sara Ali" not in json.dumps(run.json())
+    csv_text = client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF).text
+    assert "+15550002222" not in csv_text and "+15550001111" not in csv_text
+
+
+# --- a date-only override: what an email link's period needs, for anyone who can open the template
+def _dates(first, last=None):
+    return {"range": "custom", "date_from": first, "date_to": last or first}
+
+
+def test_a_recipient_runs_with_only_the_dates_changed(owner_client, manager_client, db, calls):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    other = manager_client.post(url, json={"dates": _dates("2026-10-19")}, headers=CSRF)
+    assert other.status_code == 200
+    saved = manager_client.post(url, json={}, headers=CSRF).json()
+    assert other.json()["period_label"] != saved["period_label"]
+    assert saved["period_label"].startswith("20 Oct")  # the saved period is untouched
+
+
+def test_a_recipient_changing_anything_else_is_still_refused(owner_client, manager_client, db):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    for change in ({"people": ["Sara Ali"]}, {"departments": ["support"]}):
+        refused = manager_client.post(url, json={"filters": {**DAY, **change}}, headers=CSRF)
+        assert refused.status_code == 403 and refused.json()["detail"] == templates.NOT_YOURS
+    # a date override can't carry anything else
+    assert manager_client.post(url, json={"dates": {**_dates("2026-10-19"), "people": ["Sara Ali"]}},
+                               headers=CSRF).status_code == 422
+
+
+def test_a_bad_date_override_is_refused(owner_client, manager_client, db):
+    tid = save(owner_client, shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    url = f"/api/reports/templates/{tid}/run"
+    for dates in ({"range": "custom"}, _dates("2026-10-20", "2026-10-01"), {"range": "forever"}):
+        assert manager_client.post(url, json={"dates": dates}, headers=CSRF).status_code == 422, dates
+
+
+def test_a_date_override_never_widens_the_people_or_departments(owner_client, app, db, lead, directory):
+    tid = save(owner_client, filters={**DAY, "people": ["Sara Ali", "Omar Haddad"]},
+               shares={"roles": [roles.builtin(db, "manager").id]}).json()["id"]
+    run = authenticate(TestClient(app), lead).post(f"/api/reports/templates/{tid}/run",
+                                                   json={"dates": _dates("2026-10-19", "2026-10-21")}, headers=CSRF)
+    assert run.status_code == 200
+    assert "Person: Omar Haddad" in run.json()["chips"] and "Sara Ali" not in json.dumps(run.json())
+    assert run.json()["period_label"] == "19–21 Oct 2026"
+
+
+def test_a_date_override_to_someone_who_cannot_open_the_template_is_404(manager_client, owner_client):
+    tid = save(owner_client).json()["id"]  # private
+    assert manager_client.post(f"/api/reports/templates/{tid}/run", json={"dates": _dates("2026-10-19")},
+                               headers=CSRF).status_code == 404
+
+
+def test_filters_and_dates_together_are_refused(owner_client):
+    tid = save(owner_client).json()["id"]
+    both = owner_client.post(f"/api/reports/templates/{tid}/run", headers=CSRF,
+                             json={"filters": {"range": "today"}, "dates": _dates("2026-10-19")})
+    assert both.status_code == 422

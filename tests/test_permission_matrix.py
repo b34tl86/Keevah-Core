@@ -49,6 +49,13 @@ TAKERS = {**MANAGERS, "receptionist": ALLOW}  # calls.take_over and calls.take: 
 THE_REQUESTER = {"super_admin": HIDDEN, "owner": HIDDEN, "admin": HIDDEN, "manager": ALLOW, "receptionist": DENY,
                  "staff": DENY, "staff_limited": DENY,
                  "manager_no_export": DENY, "manager_limited": HIDDEN}  # Project 1's two people
+# reports.schedule: Owners, Admins, Managers (export switch on), operators
+SCHEDULERS = {**MANAGERS, "manager_no_export": DENY}
+OWN_SCHEDULE = {"super_admin": HIDDEN, "owner": ALLOW, "admin": HIDDEN, "manager": HIDDEN,
+                "receptionist": DENY, "staff": DENY, "staff_limited": DENY,
+                "manager_no_export": DENY, "manager_limited": HIDDEN}  # only its owner, else 404
+SCHEDULE_CHANGE = {"every": "week", "at": "08:00", "weekday": 0, "monthday": 1, "delivery": "link",
+                   "format": "pdf", "recipients": []}  # past the guard: 422, nobody chosen
 BLOCKERS = TAKERS  # calls.block (issue #35): Owners, Admins, Managers and Receptionists; not Staff
 
 
@@ -297,6 +304,16 @@ ROWS: list[Row] = [
     Row("PUT", "/api/reports/templates/{template_id}/shares", outsider(ADMINS, HIDDEN), body={"roles": [], "departments": []}),
     Row("POST", "/api/reports/templates/{template_id}/clone", outsider(MANAGERS, HIDDEN), body={"name": "Copy"}),
     Row("DELETE", "/api/reports/templates/{template_id}", outsider(ADMINS, HIDDEN)),
+    # --- scheduled report emails (project 3): reports.view and reports.schedule, one organisation; a schedule is
+    # reached only through its owner, so anyone else gets 404. Past the guard: 422 (no template, or nobody chosen).
+    Row("GET", "/api/report-schedules", outsider(SCHEDULERS, HIDDEN)),
+    Row("POST", "/api/report-schedules", outsider(SCHEDULERS, HIDDEN)),
+    Row("GET", "/api/report-schedules/recipients", outsider(SCHEDULERS, HIDDEN)),
+    Row("PUT", "/api/report-schedules/{schedule_id}", outsider(OWN_SCHEDULE, HIDDEN), body=SCHEDULE_CHANGE),
+    Row("POST", "/api/report-schedules/{schedule_id}/pause", outsider(OWN_SCHEDULE, HIDDEN)),
+    Row("POST", "/api/report-schedules/{schedule_id}/resume", outsider(OWN_SCHEDULE, HIDDEN)),
+    Row("POST", "/api/report-schedules/{schedule_id}/send-now", outsider(OWN_SCHEDULE, HIDDEN)),
+    Row("DELETE", "/api/report-schedules/{schedule_id}", outsider(OWN_SCHEDULE, HIDDEN)),
 ]
 
 # The public API (/api/v1) answers API tokens only, never a session: nobody's cookies get past its guard, whatever
@@ -381,6 +398,10 @@ def _a_shared_template(world, db):
 
     template = make_template(db, world.people["admin"], world.tenant_a, role_ids=[manager_role(db)])
     world.ids["template_id"] = template.id
+    from tests.schedule_helpers import make_schedule
+
+    owner = world.people["owner"]  # the one person who may reach this schedule
+    world.ids["schedule_id"] = make_schedule(db, template, owner, [owner]).id
 
 
 def _send(client, row: Row, world) -> int:

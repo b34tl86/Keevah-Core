@@ -6,6 +6,7 @@ import { callLogKeys } from "@/features/call-logs/api";
 import { dashboardKeys, type DashboardData } from "@/features/dashboard/api";
 import { knowledgeKeys } from "@/features/knowledge/api";
 import { reportKeys } from "@/features/reports/api";
+import { scheduleKeys } from "@/features/reports/schedules/api";
 import { templateKeys } from "@/features/reports/templates";
 import { setupKeys } from "@/features/setup/api";
 import { usageKeys } from "@/features/usage/api";
@@ -48,6 +49,7 @@ export function refreshAfterClear(queryClient: QueryClient, tenantId: number) {
     knowledgeKeys.all, // its Couldn't answer questions
     templateKeys.all, // the templates that saved a caller number
     reportKeys.exportsAll, // its report downloads, all deleted
+    scheduleKeys.all, // its schedules, deleted with its templates
     auditKeys.all,
   ]) {
     void queryClient.invalidateQueries({ queryKey });
@@ -107,6 +109,7 @@ export function forgetOrganisation(queryClient: QueryClient, tenantId: number) {
     userKeys.all, // its people are gone too
     templateKeys.all, // and its templates
     reportKeys.exportsAll, // and its report downloads
+    scheduleKeys.all, // and its schedules
     auditKeys.all,
   ]) {
     void queryClient.invalidateQueries({ queryKey });

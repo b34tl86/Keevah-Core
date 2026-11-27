@@ -87,6 +87,25 @@ describe("Settings: a page per job", () => {
     expect(routing).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("puts Report attachments on the email page for whoever may edit email summaries, and saves the lines", async () => {
+    const { puts } = mockApi();
+    const { user, unmount } = renderRoutes(routes, { me: makeMe("owner"), path: "/settings/email-summaries" });
+
+    const card = await screen.findByRole("region", { name: "Report attachments" });
+    const box = within(card).getByLabelText("Allowed email domains");
+    expect(card).toHaveTextContent("Leave it empty to send links only.");
+    await user.type(box, "Harbour.ae");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ report_attachment_domains: ["Harbour.ae"] });
+    unmount();
+
+    // A Manager can't edit email summaries, so there is no such page for them.
+    renderRoutes(routes, { me: makeMe("manager"), path: "/settings/email-summaries" });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+    expect(screen.queryByText("Report attachments")).toBeNull();
+  });
+
   it("shows Setup's progress until the required steps are done", async () => {
     mockApi();
     const { unmount } = renderRoutes(routes, { path: "/settings/hours" });

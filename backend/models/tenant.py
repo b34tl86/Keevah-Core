@@ -97,6 +97,8 @@ class Tenant(Base):
     email_trigger: Mapped[str] = mapped_column(String(32), default="all")  # "all" | "action_required"
     # Summary emails leave out the call transcript unless the organisation asks for it.
     email_include_transcript: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Email domains a scheduled report may be attached to (none: links only).
+    report_attachment_domains: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     # No longer used: the email server is a platform setting (System page). Kept so nothing is lost.
     smtp_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
     smtp_port: Mapped[int | None] = mapped_column(Integer, nullable=True)

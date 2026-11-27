@@ -17,11 +17,13 @@ function Choice({ id, label, checked, disabled, onChange }: {
   );
 }
 
-export function ShareFields({ options, value, onChange, disabled = false }: {
+export function ShareFields({ options, value, onChange, disabled = false, hasOthers = false }: {
   options: ShareOptions;
   value: Shares;
   onChange: (next: Shares) => void;
   disabled?: boolean;
+  /** Shares exist that this person has no option to change; the server keeps them. */
+  hasOthers?: boolean;
 }) {
   const id = useId();
   return (
@@ -47,6 +49,7 @@ export function ShareFields({ options, value, onChange, disabled = false }: {
           ))}
         </FieldSet>
       )}
+      {hasOthers && <p className="text-sm text-muted-foreground">Also shared with others you can&apos;t change.</p>}
     </div>
   );
 }

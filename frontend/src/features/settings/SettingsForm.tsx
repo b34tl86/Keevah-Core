@@ -20,6 +20,7 @@ import { CallHandlingSection, DialOutSection } from "./CallHandlingSection";
 import { DepartmentsSection } from "./DepartmentsSection";
 import { HoursSection } from "./HoursSection";
 import { OrganisationSection } from "./OrganisationSection";
+import { ReportAttachmentsSection } from "./ReportAttachmentsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
@@ -207,6 +208,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <DialOutSection form={form} />;
       case "notifications":
         return <NotificationsSection form={form} tenant={tenant} emailTest={emailTest} saving={save.isPending} />;
+      case "report-attachments":
+        return <ReportAttachmentsSection form={form} />;
       case "departments":
         return <DepartmentsSection form={form} savedNames={savedNames} />;
       case "fallback":

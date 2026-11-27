@@ -39,3 +39,11 @@ __all__ += ["ReportTemplate", "ReportTemplateShare"]
 from backend.models.report_export import ReportExport  # noqa: E402 - background report downloads (#49)
 
 __all__ += ["ReportExport"]
+
+from backend.models.report_schedule import (  # noqa: E402 - scheduled report emails
+    ReportSchedule,
+    ReportScheduleRecipient,
+    ReportScheduleRun,
+)
+
+__all__ += ["ReportSchedule", "ReportScheduleRecipient", "ReportScheduleRun"]

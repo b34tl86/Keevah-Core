@@ -36,6 +36,9 @@ from backend.models import (
     MemberRole,
     Membership,
     RecoveryCode,
+    ReportSchedule,
+    ReportScheduleRecipient,
+    ReportScheduleRun,
     ReportTemplate,
     ReportTemplateShare,
     Role,
@@ -161,11 +164,23 @@ def populate(db, tenant, tag: str) -> dict:
     db.add(desk)
     db.flush()
     roles.assign(staff.memberships[0], desk)
-    db.add_all([ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
-                               name="Weekly", report_key="call_detail", filters={"caller_number": "+15550001111"},
-                               shares=[ReportTemplateShare(department="billing")]),
+    weekly = ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
+                            name="Weekly", report_key="call_detail", filters={"caller_number": "+15550001111"},
+                            shares=[ReportTemplateShare(department="billing")])
+    db.add_all([weekly,
                 ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
                                name="Monthly", report_key="department_summary", filters={"range": "last_month"})])
+    db.flush()
+    schedule = ReportSchedule(tenant_id=tenant.id, template_id=weekly.id, owner_user_id=staff.id,
+                              owner_membership_id=staff.memberships[0].id, every="week", at="07:00",
+                              template_version=weekly.version, next_run_at=FUTURE)
+    db.add(schedule)
+    db.flush()
+    db.add_all([ReportScheduleRecipient(tenant_id=tenant.id, schedule_id=schedule.id,
+                                        membership_id=staff.memberships[0].id),
+                ReportScheduleRun(tenant_id=tenant.id, schedule_id=schedule.id, period_first_day=date(2026, 11, 16),
+                                  period_last_day=date(2026, 11, 22), intended_at=datetime(2026, 11, 23, 4),
+                                  status="sent", sent=1)])
     report = make_ready_export(db, staff, tenant)  # a finished download, its file on disk
     # Appointment booking (issue #39): a connected calendar, a sign-in in progress, the settings and a booking.
     from backend.models import Appointment, BookingSettings, CalendarConnection, CalendarOAuthState

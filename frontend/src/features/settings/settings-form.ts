@@ -51,15 +51,20 @@ export const SECTIONS = [
   { id: "staff-recognition", label: "Staff recognition", page: "staff", cap: "settings.departments" },
   { id: "dial-out", label: "Dialling out", page: "dial-out", cap: "dial_out.manage" },
   { id: "notifications", label: "Email summaries", page: "email", cap: "settings.reception" },
+  { id: "report-attachments", label: "Report attachments", page: "email", cap: "settings.reception" },
   { id: "retention", label: "Data retention", page: "retention", cap: "settings.reception" },
   { id: "organisation", label: "Organisation", page: "phone-system", cap: "settings.reception" },
   { id: "pbx", label: "PBX connection", page: "phone-system", cap: "settings.reception" },
 ] as const satisfies readonly { id: string; label: string; page: string; cap: Capability }[];
 
+/** An Owner or Admin of the organisation (the server's full_access); operators are checked before this. */
+const fullAccess = (me: Me) => me.active?.role === "owner" || me.active?.role === "admin";
+
 /** Is the card this person's to use? Operators use every one. */
 export function canUseSection(me: Me, id: SectionId): boolean {
   if (me.is_super_admin) return true;
   const cap = SECTIONS.find((s) => s.id === id)?.cap;
+  if (id === "report-attachments" && !fullAccess(me)) return false; // as the server: Owner or Admin only
   return !!cap && can(me, "settings.view") && can(me, cap);
 }
 
@@ -103,6 +108,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   notification_email: "notifications",
   email_trigger: "notifications",
   email_include_transcript: "notifications",
+  report_attachment_domains: "report-attachments",
   departments: "departments",
   staff: "staff",
   staff_extension_length: "staff-recognition",
@@ -425,6 +431,17 @@ export function parsePrefixes(text: string): string[] {
   return [...new Set(items)];
 }
 
+export const DOMAINS_MESSAGE = "Enter domains like example.com, one per line.";
+const MAX_DOMAINS = 20;
+/** One domain a line, as typed: the server lower-cases them, drops a leading @ and repeats. */
+export function parseDomains(text: string): string[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+// The server's rule (backend/schemas/tenant.py DOMAIN_RE), after the same tidying.
+const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const domainsValid = (text: string) =>
+  parseDomains(text).every((d) => DOMAIN_RE.test(d.replace(/^@/, "").toLowerCase()));
+
 const prefixesValid = (text: string) => parsePrefixes(text).every((p) => /^[0-9]{1,15}$/.test(p));
 
 /** A plain-words warning about the staff list's extensions: they still save, but some calls won't be recognised. */
@@ -574,6 +591,10 @@ export function makeSchema(isSuper: boolean) {
     ai_notice_template: z.string(), // its rules need the organisation, so the API checks them, in its own words
     ai_notice_enabled: z.boolean(),
     email_include_transcript: z.boolean(),
+    report_attachment_domains: z
+      .string()
+      .refine(domainsValid, DOMAINS_MESSAGE)
+      .refine((v) => parseDomains(v).length <= MAX_DOMAINS, `Up to ${MAX_DOMAINS} domains.`),
     asterisk_trunk: wiring,
     asterisk_context: wiring,
     sip_extension: sipExtension,
@@ -675,6 +696,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ai_notice_template: tenant.ai_notice_template ?? "",
     ai_notice_enabled: tenant.ai_notice_enabled ?? true,
     email_include_transcript: tenant.email_include_transcript ?? false,
+    report_attachment_domains: (tenant.report_attachment_domains ?? []).join("\n"),
     asterisk_trunk: tenant.asterisk_trunk ?? "",
     asterisk_context: tenant.asterisk_context ?? "",
     sip_extension: tenant.sip_extension ?? "",
@@ -792,6 +814,7 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
     email_include_transcript: values.email_include_transcript,
+    report_attachment_domains: parseDomains(values.report_attachment_domains),
     department_extensions: departmentsDict(values.departments),
     // Sent with the departments, so a renamed one keeps its options and a removed one takes them with it.
     department_options: departmentOptionsDict(values.departments),
@@ -850,6 +873,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   notification_email: "settings.reception",
   email_trigger: "settings.reception",
   email_include_transcript: "settings.reception",
+  report_attachment_domains: "settings.reception",
   ai_notice_enabled: "settings.ai_notice",
   ai_notice_template: "settings.ai_notice",
   opening_hours: "settings.hours",
@@ -870,6 +894,7 @@ const FIELD_CAPS: Record<string, Capability> = {
 export function canEditField(me: Me, field: string): boolean {
   if (me.is_super_admin) return true;
   const cap = FIELD_CAPS[field];
+  if (field === "report_attachment_domains" && !fullAccess(me)) return false;
   return cap !== undefined && can(me, "settings.view") && can(me, cap);
 }
 
@@ -908,6 +933,7 @@ const DIRECT_FIELDS = [
   "ai_fallback_extension",
   "notification_email",
   "email_trigger",
+  "report_attachment_domains",
 ] as const satisfies readonly SettingsPath[];
 const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status", ...WIRING_FIELDS, "sip_extension", "sip_password"]);
 const FIELD_LABELS: Record<string, string> = {
@@ -941,6 +967,7 @@ const FIELD_LABELS: Record<string, string> = {
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",
   email_include_transcript: "Include the transcript in summary emails",
+  report_attachment_domains: "Allowed email domains",
   asterisk_trunk: "Trunk name",
   asterisk_context: "Route name",
   sip_extension: "AI receptionist's extension",

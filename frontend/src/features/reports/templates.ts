@@ -41,6 +41,8 @@ export interface ReportTemplate extends TemplateSummary {
   desc: boolean;
   problem: string | null;
   shares: Shares | null;
+  /** Shared with roles or departments this person can't choose; the server keeps those whatever is sent. */
+  has_other_shares?: boolean;
 }
 
 export interface TemplateList {
@@ -52,6 +54,8 @@ export interface TemplateList {
 
 export interface TemplateRunRequest {
   filters?: ReportFilters | null;
+  /** Another period, open to anyone who can open the template; nothing else changes. */
+  dates?: Pick<ReportFilters, "range" | "date_from" | "date_to">;
   page: number;
   page_size: number;
   sort: string | null;

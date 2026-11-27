@@ -28,6 +28,7 @@ const DEFAULT_EMAIL_SETTINGS: SystemEmailSettings = {
   smtp_from_email: "no-reply@example.com",
   smtp_use_tls: true,
   has_smtp_password: true,
+  encrypted: true,
 };
 
 function mockSystem(

@@ -11,6 +11,7 @@ from backend.services.reports.templates import (
     visible_templates)
 from tests.conftest import make_member, make_tenant, make_user
 from tests.report_helpers import make_template, manager_role, scope_for
+from tests.test_reports_router import directory  # noqa: F401  (shared fixture, not a copy)
 
 
 def test_a_share_names_a_role_or_a_department_never_both(db, tenant, owner):
@@ -136,3 +137,28 @@ def test_a_report_that_no_longer_exists_is_unreadable(db, tenant, owner):
     t = make_template(db, owner, tenant, report_key="gone_report")
     with pytest.raises(Unreadable):
         template_request(db, scope(db, owner, tenant), t, 1, None, True)
+
+
+def _preview_and_saved(db, tenant, lead, edited):
+    from backend.services.reports.render import people_departments
+    from backend.services.reports.templates import apply_edit
+
+    t = make_template(db, lead, tenant, filters={"people": ["Sara Ali"], "departments": ["billing"]})
+    me = scope(db, lead, tenant)
+    saved = apply_edit(me, t, edited, people_departments([tenant], me))
+    return saved, template_request(db, me, t, 1, None, True, edited=edited).filters
+
+
+def test_a_limited_owners_run_preview_is_what_save_stores_for_departments(db, tenant, lead, directory):
+    for edited in (ReportFilters(), ReportFilters(departments=["support", "front_desk"])):
+        saved, preview = _preview_and_saved(db, tenant, lead, edited)
+        # [] never widens, a new out-of-access department is dropped, and they never hold only departments they can't see
+        assert saved.departments == preview.departments == ["support", "billing"]
+
+
+def test_a_limited_owners_run_preview_is_what_save_stores_for_people(db, tenant, lead, directory):
+    saved, preview = _preview_and_saved(db, tenant, lead, ReportFilters(people=["Omar Haddad", "Lina Park"]))
+    assert saved.people == preview.people == ["Omar Haddad", "Sara Ali"]  # the new out-of-access Lina Park is dropped
+    # people [] keeps Sara Ali saved, and the preview names her too: the run then fails closed (no one of theirs)
+    saved, preview = _preview_and_saved(db, tenant, lead, ReportFilters())
+    assert saved.people == preview.people == ["Sara Ali"]

@@ -1,9 +1,9 @@
 """Saved report templates: what is sent to save, change, share and clone one, and what comes back."""
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from backend.schemas.reports import MAX_PAGE, DepartmentFilter, DepartmentOption, ReportFilters
 
@@ -93,6 +93,7 @@ class TemplateOut(TemplateSummary):
     desc: bool
     problem: str | None
     shares: SharesOut | None
+    has_other_shares: bool = False  # shared with roles or departments a department-limited manager can't choose
 
 
 class TemplateList(BaseModel):
@@ -102,16 +103,38 @@ class TemplateList(BaseModel):
     can_build: bool
 
 
+class DateOverride(BaseModel):
+    """Only the period of a run: what a link in a report email names. Open to anyone who can open the template."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    range: Literal["today", "yesterday", "last_7_days", "last_30_days", "this_month", "last_month", "custom"]
+    date_from: date | None = None
+    date_to: date | None = None
+
+    @model_validator(mode="after")
+    def _is_a_period(self) -> "DateOverride":
+        ReportFilters(range=self.range, date_from=self.date_from, date_to=self.date_to)  # the same date rules
+        return self
+
+
 class TemplateRun(BaseModel):
     """Running a saved template. `filters` are an unsaved change, for people who may change the template."""
 
     model_config = ConfigDict(extra="forbid")
 
     filters: ReportFilters | None = None
+    dates: DateOverride | None = None  # a different period, for anyone who can open it; nothing else changes
     page: Annotated[int, Field(ge=1, le=MAX_PAGE)] = 1
     page_size: Annotated[int, Field(ge=1, le=200)] = 50
     sort: Annotated[str, StringConstraints(max_length=40)] | None = None
     desc: bool = True
+
+    @model_validator(mode="after")
+    def _one_kind_of_change(self) -> "TemplateRun":
+        if self.filters is not None and self.dates is not None:
+            raise ValueError("Send either filters or dates, not both.")
+        return self
 
 
 class TemplateExport(BaseModel):
