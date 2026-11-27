@@ -312,6 +312,9 @@ it("asks whose calls before running Caller history", async () => {
   const { user } = open("/reports/caller_history");
   await user.click(await screen.findByRole("button", { name: "Show calls" }));
   expect(screen.getByText("Enter the caller's phone number.")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter the caller's phone number.");
+  expect(screen.getByLabelText("Caller number")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByLabelText("Caller number")).toHaveAccessibleDescription("Enter the caller's phone number.");
   expect(calls).toHaveLength(0);
   await user.type(screen.getByLabelText("Caller number"), "0501234567");
   await user.click(screen.getByRole("button", { name: "Show calls" }));

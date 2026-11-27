@@ -6,6 +6,7 @@ import { useUser } from "@/auth/auth";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -399,8 +400,10 @@ function TestCallsEditor({ filters, onChange }: { filters: ReportFilters; onChan
   );
 }
 
-function FieldError({ id, children }: { id: string; children: ReactNode }) {
-  return <p id={id} className="text-xs text-destructive">{children}</p>;
+/** An editor's error, under its field: announced as it appears (role="alert", the shared FieldError), since focus
+ *  stays on Apply. */
+function EditorError({ id, children }: { id: string; children: ReactNode }) {
+  return <FieldError id={id} className="text-xs">{children}</FieldError>;
 }
 
 function CallerNumberEditor({ filters, onApply }: { filters: ReportFilters; onApply: Change }) {
@@ -431,7 +434,7 @@ function CallerNumberEditor({ filters, onApply }: { filters: ReportFilters; onAp
             setError(null);
           }}
         />
-        {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+        {error && <EditorError id={`${id}-error`}>{error}</EditorError>}
       </div>
       <Choices legend="Match" value={match} options={[["exact", "Exact"], ["starts_with", "Starts with"]]} onChoose={setMatch} />
       <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
@@ -513,7 +516,7 @@ function RangeEditor({ min, max, labels, filters, onApply }: {
         {field("min", labels.shortest, shortest, setShortest)}
         {field("max", labels.longest, longest, setLongest)}
       </div>
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {error && <EditorError id={`${id}-error`}>{error}</EditorError>}
       <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
     </form>
   );
@@ -553,7 +556,7 @@ function TextEditor({ kind, filters, onApply }: {
             setError(null);
           }}
         />
-        {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+        {error && <EditorError id={`${id}-error`}>{error}</EditorError>}
       </div>
       <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
     </form>
@@ -603,7 +606,7 @@ function TimeOfDayEditor({ filters, onApply }: { filters: ReportFilters; onApply
       <p id={`${id}-note`} className="text-xs text-muted-foreground">
         In the organisation's time zone. An end before the start runs past midnight.
       </p>
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {error && <EditorError id={`${id}-error`}>{error}</EditorError>}
       <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
     </form>
   );
@@ -667,7 +670,7 @@ function NumberListEditor({ filters, onApply }: { filters: ReportFilters; onAppl
         <p id={`${id}-status`} role="status" className="text-xs text-muted-foreground">
           {listStatus(parsed.numbers.length, parsed.unreadable)}
         </p>
-        {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+        {error && <EditorError id={`${id}-error`}>{error}</EditorError>}
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor={`${id}-file`}>Or choose a file (CSV or text, up to 1 MB)</Label>
@@ -685,7 +688,7 @@ function NumberListEditor({ filters, onApply }: { filters: ReportFilters; onAppl
           }}
           className="text-xs file:mr-3 file:h-7 file:rounded-md file:border file:bg-card file:px-2.5 file:text-xs file:font-medium hover:file:bg-muted"
         />
-        {fileError && <FieldError id={`${id}-file-error`}>{fileError}</FieldError>}
+        {fileError && <EditorError id={`${id}-file-error`}>{fileError}</EditorError>}
       </div>
       <Button type="submit" size="sm" className="justify-self-end">Apply</Button>
     </form>

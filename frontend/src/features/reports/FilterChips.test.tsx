@@ -168,6 +168,7 @@ it("checks the time of day and the wait before applying", async () => {
   await user.type(within(dialog).getByLabelText("To"), "09:00");
   await user.click(within(dialog).getByRole("button", { name: "Apply" }));
   expect(within(dialog).getByText("Choose a different end time.")).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Choose a different end time.");
   await user.clear(within(dialog).getByLabelText("To"));
   await user.type(within(dialog).getByLabelText("To"), "06:00");
   await user.click(within(dialog).getByRole("button", { name: "Apply" }));
@@ -181,6 +182,9 @@ it("searches a caller name of 2 to 100 characters", async () => {
   await user.type(within(dialog).getByLabelText("Contains"), "S");
   await user.click(within(dialog).getByRole("button", { name: "Apply" }));
   expect(within(dialog).getByText("Enter 2 to 100 characters.")).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter 2 to 100 characters.");
+  expect(within(dialog).getByLabelText("Contains")).toHaveAttribute("aria-invalid", "true");
+  expect(within(dialog).getByLabelText("Contains")).toHaveAccessibleDescription("Enter 2 to 100 characters.");
   await user.type(within(dialog).getByLabelText("Contains"), "am");
   await user.click(within(dialog).getByRole("button", { name: "Apply" }));
   expect(onChange).toHaveBeenLastCalledWith({ caller_name: "Sam" });
