@@ -186,3 +186,51 @@ def test_a_first_owner_who_cant_be_added_leaves_no_organisation(super_admin_clie
     assert resp.status_code == 503
     db.expire_all()
     assert db.query(Tenant).filter_by(subdomain=NEW_TENANT["subdomain"]).count() == 0
+
+
+# ---------------------------------------------------------------- allowed email domains for report attachments
+
+def test_domains_are_tidied(admin_client, tenant):
+    r = admin_client.put(f"/api/tenants/{tenant.id}", headers=H,
+                         json={"report_attachment_domains": [" @Example.COM ", "example.com", "harbour.ae"]})
+    assert r.status_code == 200 and r.json()["report_attachment_domains"] == ["example.com", "harbour.ae"]
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("bad", ["*.evil", "*", "a@b.com", "two words.com", "example", "evil\x07.com", "a\x00b.com",
+                                 "x" * 64 + ".com", ("a" * 60 + ".") * 5 + "com", "", "-a.com", "a..com"])
+def test_bad_domains_are_refused(admin_client, tenant, bad):
+    r = admin_client.put(f"/api/tenants/{tenant.id}", headers=H, json={"report_attachment_domains": [bad]})
+    assert r.status_code == 422
+
+
+def test_at_most_twenty_domains(admin_client, tenant):
+    many = [f"d{i}.example.com" for i in range(21)]
+    assert admin_client.put(f"/api/tenants/{tenant.id}", headers=H,
+                            json={"report_attachment_domains": many}).status_code == 422
+    assert admin_client.put(f"/api/tenants/{tenant.id}", headers=H,
+                            json={"report_attachment_domains": many[:20]}).status_code == 200
+
+
+def test_managers_cannot_set_attachment_domains(manager_client, tenant):
+    r = manager_client.put(f"/api/tenants/{tenant.id}", headers=H, json={"report_attachment_domains": ["gmail.com"]})
+    assert r.status_code == 403
+
+
+def test_domain_change_audited_with_both_lists(admin_client, db, tenant):
+    from tests.schedule_helpers import last_audit
+    admin_client.put(f"/api/tenants/{tenant.id}", headers=H, json={"report_attachment_domains": ["harbour.ae"]})
+    admin_client.put(f"/api/tenants/{tenant.id}", headers=H, json={"report_attachment_domains": ["example.com"]})
+    line = last_audit(db, "tenant.report_attachment_domains_changed")
+    assert line.details == {"before": ["harbour.ae"], "after": ["example.com"]}
+
+
+def test_an_unchanged_domain_list_is_not_audited(admin_client, db, tenant):
+    from sqlalchemy import select
+    from backend.models import AuditEvent
+    admin_client.put(f"/api/tenants/{tenant.id}", headers=H, json={"report_attachment_domains": ["harbour.ae"]})
+    admin_client.put(f"/api/tenants/{tenant.id}", headers=H, json={"report_attachment_domains": ["harbour.ae"]})
+    n = db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.report_attachment_domains_changed")).all()
+    assert len(n) == 1

@@ -88,7 +88,7 @@ describe("visibleSections", () => {
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(15);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(16);
   });
 });
 
@@ -155,6 +155,7 @@ describe("buildPayload", () => {
       notification_email: null,
       email_trigger: "all",
       email_include_transcript: false,
+      report_attachment_domains: [],
       department_extensions: { sales_team: "1003" },
       department_options: {},
       staff_directory: [],
@@ -300,6 +301,35 @@ describe("phone system wiring", () => {
     expect(wiringClashField("Another organisation already uses this trunk.")).toBe("asterisk_trunk");
     expect(wiringClashField("Another organisation already uses this route.")).toBe("asterisk_context");
     expect(wiringClashField("Subdomain already in use")).toBeNull();
+  });
+});
+
+describe("report attachment domains", () => {
+  it("shows the saved domains one per line", () => {
+    expect(valuesFrom(makeTenant({ report_attachment_domains: ["example.com", "harbour.ae"] })).report_attachment_domains).toBe(
+      "example.com\nharbour.ae",
+    );
+    expect(valuesFrom(makeTenant()).report_attachment_domains).toBe("");
+  });
+
+  it("sends a line each, leaving the tidying to the server, and nothing for someone who can't edit them", () => {
+    const typed = values({ report_attachment_domains: "Example.com\nharbour.ae\n\n" });
+    expect(buildPayload(typed, makeMe("owner"), makeTenant()).report_attachment_domains).toEqual(["Example.com", "harbour.ae"]);
+    expect("report_attachment_domains" in buildPayload(typed, makeMe("manager"), makeTenant())).toBe(false);
+  });
+
+  it("refuses what isn't a domain, in the server's words", () => {
+    const problem = (text: string) =>
+      makeSchema(false).safeParse(values({ report_attachment_domains: text })).error?.issues.map((i) => [i.path.join("."), i.message]);
+    const message = "Enter domains like example.com, one per line.";
+    expect(problem("not a domain")).toEqual([["report_attachment_domains", message]]);
+    expect(problem("*.evil.com")).toEqual([["report_attachment_domains", message]]);
+    expect(problem("a@b.com")).toEqual([["report_attachment_domains", message]]);
+    expect(problem("Example.com\n@harbour.ae\n")).toBeUndefined();
+    expect(problem("")).toBeUndefined();
+    expect(problem(Array.from({ length: 21 }, (_, i) => `d${i}.example.com`).join("\n"))).toEqual([
+      ["report_attachment_domains", "Up to 20 domains."],
+    ]);
   });
 });
 
