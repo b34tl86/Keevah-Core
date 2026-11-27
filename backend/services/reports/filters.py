@@ -259,7 +259,8 @@ def offset_segments(start: datetime, end: datetime, tz: ZoneInfo) -> list[tuple[
             continue
         lo, hi = at, step  # the offset is `offset` at lo and differs at hi
         while hi - lo > timedelta(minutes=1):
-            mid = lo + timedelta(minutes=(hi - lo) // timedelta(minutes=1) // 2)
+            # at least a minute on, or a gap of 1–2 minutes (an `end` with seconds) would never close
+            mid = lo + timedelta(minutes=max(1, (hi - lo) // timedelta(minutes=1) // 2))
             lo, hi = (mid, hi) if _offset(mid, tz) == offset else (lo, mid)
         if hi < end:  # a change at `end` itself is outside the period
             segments.append((seg_start, hi, offset))
