@@ -67,6 +67,13 @@ it("shows the server's refusal in the preview, announced", async () => {
   expect(within(screen.getByRole("region", { name: "Preview" })).getByRole("alert")).toBe(alert);
 });
 
+it("shows the request validator's refusal as the server sends it (a list about the whole body)", async () => {
+  mockReport({ status: 422, detail: [{ type: "value_error", loc: ["body"], msg: `Value error, ${HOUR_REFUSAL}` }] });
+  open("/reports/new");
+  const preview = screen.getByRole("region", { name: "Preview" });
+  expect(await within(preview).findByRole("alert")).toHaveTextContent(HOUR_REFUSAL);
+});
+
 it("lists the definition's problems instead of previewing it", async () => {
   const runs = mockReport(custom());
   const { user } = open("/reports/new");

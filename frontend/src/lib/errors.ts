@@ -33,16 +33,32 @@ export class TimeoutError extends Error {
 
 type ValidationItem = { loc?: Array<string | number>; msg?: string };
 
+/** An item's place in the request with the leading "body" or "query" dropped: empty when it is about the whole body. */
+const fieldOf = (item: ValidationItem): string =>
+  (item.loc ?? []).filter((part, i) => !(i === 0 && (part === "body" || part === "query"))).join(".");
+
+/** The server's own words, without pydantic's "Value error, " in front. */
+const cleanMessage = (msg: string): string => msg.replace(/^Value error, /, "");
+
 /** FastAPI 422 detail[] -> { "department_extensions.billing": "String should match…" }. */
 export function parseFieldErrors(detail: unknown): FieldErrors {
   if (!Array.isArray(detail)) return {};
   const out: FieldErrors = {};
   for (const item of detail as ValidationItem[]) {
-    const loc = (item.loc ?? []).filter((part, i) => !(i === 0 && (part === "body" || part === "query")));
-    const key = loc.join(".");
-    if (key && item.msg && !(key in out)) out[key] = item.msg.replace(/^Value error, /, "");
+    const key = fieldOf(item);
+    if (key && item.msg && !(key in out)) out[key] = cleanMessage(item.msg);
   }
   return out;
+}
+
+/** The first message in a 422 detail[] about the request as a whole (a model validator's, loc ["body"]). No field
+ * shows it, so it becomes the error's message. */
+export function bodyMessage(detail: unknown): string | null {
+  if (!Array.isArray(detail)) return null;
+  for (const item of detail as ValidationItem[]) {
+    if (!fieldOf(item) && item.msg) return cleanMessage(item.msg);
+  }
+  return null;
 }
 
 export async function apiErrorFrom(resp: Response): Promise<ApiError> {
@@ -60,6 +76,8 @@ export async function apiErrorFrom(resp: Response): Promise<ApiError> {
     }
   }
   const fields = parseFieldErrors(detail);
+  const whole = bodyMessage(detail);
+  if (whole) return new ApiError(resp.status, whole, fields);
   if (Object.keys(fields).length) return new ApiError(resp.status, "Please fix the highlighted fields.", fields);
   return new ApiError(resp.status, defaultMessage(resp.status));
 }
