@@ -110,8 +110,11 @@ function Body({ reportKey, query, view, onSort, onPageChange, onClear, canDownlo
         <div className="grid gap-6 xl:grid-cols-2">
           {data.bars && <StackedBarsChart bars={data.bars} empty={reportKey === "custom" ? undefined : BARS_EMPTY[reportKey]} />}
           {data.heatmap && <HeatmapGrid heatmap={data.heatmap} />}
-          {/* Its table's first head is the group's name, as the summary table's first column has it ("Day"). */}
-          {data.line && <LineChart chart={data.line} groupName={data.tables[0]?.columns[0]?.label ?? "Group"} />}
+          {/* Its table's first head is the group's name, as the summary table's first column has it ("Day"). The only
+              chart of a custom report, it takes both columns, as wide as the table below. */}
+          {data.line && (
+            <LineChart chart={data.line} groupName={data.tables[0]?.columns[0]?.label ?? "Group"} className="xl:col-span-2" />
+          )}
         </div>
       )}
       {data.tables.map((table, i) =>

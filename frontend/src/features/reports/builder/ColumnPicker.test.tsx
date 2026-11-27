@@ -129,6 +129,14 @@ describe("ColumnPicker", () => {
     expect(name.className).not.toMatch(/(^|s)w-d|truncate/);
   });
 
+  it("gives the name its own line in the narrow desktop form, so it shows about 20 characters", () => {
+    // From lg the form is a 24rem column beside the preview: the name and its field fill the row, and the buttons wrap
+    // below, as on a phone. Between sm and lg the form is full width and all three share one line.
+    renderPicker(DEFAULT_DEFINITION);
+    const field = within(rows()[1]!).getByRole("textbox", { name: "Name for Caller name" });
+    expect(field.closest(".sm\\:basis-0")).toHaveClass("basis-full", "lg:basis-full");
+  });
+
   it("won't remove the last column", () => {
     renderPicker({ ...DEFAULT_DEFINITION, columns: [{ field: "started_at", label: null }] });
     expect(screen.getByRole("button", { name: "Remove Date and time" })).toBeDisabled();

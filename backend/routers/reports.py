@@ -145,8 +145,10 @@ def export_response(db: Session, scope: OrgScope, request: Request, key: str, re
     count = render.count_rows(db, scope, report, report_request, ctx)
     if scope.tenant is None:  # the all-organisations view never creates a job (S4)
         if count > exports.ALL_ORGANISATIONS_MAX:
+            # A custom summary streams its groups but counts calls, as a summary report does
+            of_rows = report.stream is not None and (definition is None or definition.layout == "table")
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exports.CHOOSE_ONE_ORGANISATION
-                                if report.stream is not None else exports.CHOOSE_ONE_ORGANISATION_CALLS)
+                                if of_rows else exports.CHOOSE_ONE_ORGANISATION_CALLS)
     elif count >= exports.BACKGROUND_FROM:
         _checked(report, filters, scope, queued=True, definition=definition)  # a job never takes a number list
         job = exports.request_export(db, scope, key, report_request, ctx, fmt, count, request=request,

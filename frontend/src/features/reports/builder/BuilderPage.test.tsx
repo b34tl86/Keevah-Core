@@ -42,13 +42,81 @@ it("previews the definition as it changes, waiting for a pause", async () => {
   expect(runs[0]!.body).toEqual({ filters: DEFAULT_FILTERS, definition: DEFAULT_DEFINITION, page: 1, page_size: 50, sort: null, desc: true });
 
   await user.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "department");
-  await user.click(screen.getByRole("radio", { name: "Portrait" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add a column" }), "department");
   await waitFor(() => expect(runs.at(-1)!.body.definition!.group_by).toBe("department"));
   // The two changes came within the pause, so they were asked for once.
   expect(runs).toHaveLength(2);
-  expect(runs[1]!.body.definition).toMatchObject({ group_by: "department", orientation: "portrait" });
+  expect(runs[1]!.body.definition!.columns.at(-1)).toEqual({ field: "department", label: null });
   expect(runs[1]!.body.filters).toEqual(DEFAULT_FILTERS);
   expect(await screen.findByRole("table", { name: "By department" })).toBeInTheDocument();
+});
+
+describe("what the preview spends", () => {
+  // A page of calls whose cells show the formats: a name, a date and a length.
+  const calls = () => custom({
+    tables: [{ key: "calls", title: "Calls", total: null, total_rows: 1, page: 1, page_size: 50, groups: [],
+      columns: [
+        { key: "started_at", label: "Date and time", kind: "datetime", sortable: true },
+        { key: "caller_name", label: "Caller name", kind: "text", sortable: true },
+        { key: "duration_seconds", label: "Length", kind: "duration", sortable: true },
+      ],
+      rows: [{ started_at: "2026-11-24T10:05:00", caller_name: "Ana", duration_seconds: 65 }] }],
+    formats: { date: "d mmm yyyy", duration: "m:ss" },
+  });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 600));
+
+  it("shows a column's name, the page and the formats at once, without running the report again", async () => {
+    const runs = mockReport(calls());
+    const { user } = open("/reports/new");
+    const preview = screen.getByRole("region", { name: "Preview" });
+    expect(await within(preview).findByRole("columnheader", { name: /Caller name/ })).toBeInTheDocument();
+    await waitFor(() => expect(runs).toHaveLength(1));
+
+    await user.type(screen.getByRole("textbox", { name: "Name for Caller name" }), "Who rang");
+    await user.click(screen.getByRole("radio", { name: "Portrait" }));
+    await user.click(screen.getByRole("radio", { name: "Letter" }));
+    await user.click(screen.getByRole("radio", { name: "2026-11-24" }));
+    await user.click(screen.getByRole("radio", { name: "Seconds" }));
+    expect(within(preview).getByRole("columnheader", { name: /Who rang/ })).toBeInTheDocument();
+    expect(within(preview).getByRole("rowheader", { name: /^2026-11-24 \d\d:05$/ })).toBeInTheDocument();
+    expect(within(preview).getByText("65")).toBeInTheDocument();
+    expect([...document.querySelectorAll("style")].map((s) => s.textContent).join(" ")).toContain("size: Letter portrait");
+    await pause();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("runs it again when the columns, grouping or order change", async () => {
+    const runs = mockReport(calls());
+    const { user } = open("/reports/new");
+    await waitFor(() => expect(runs).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Move Caller name down" }));
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.body.definition!.columns.map((c) => c.field)).toEqual(["started_at", "disposition", "caller_name", "duration_seconds"]);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "day");
+    await waitFor(() => expect(runs).toHaveLength(3));
+    // Grouped by date, the date format names the groups, so it runs the report too.
+    await user.click(screen.getByRole("radio", { name: "2026-11-24" }));
+    await waitFor(() => expect(runs).toHaveLength(4));
+    expect(runs[3]!.body.definition).toMatchObject({ group_by: "day", date_format: "yyyy-mm-dd" });
+  });
+
+  it("saves the names, page and formats it didn't send", async () => {
+    mockReport(calls());
+    const saved = mockTemplateSave(makeTemplate({ id: 41, report_key: "custom", tenant_id: 7 }));
+    const { user } = open("/reports/new");
+    await user.type(await screen.findByRole("textbox", { name: "Name for Caller name" }), "Who rang");
+    await user.click(screen.getByRole("radio", { name: "Letter" }));
+    await user.click(screen.getByRole("radio", { name: "Seconds" }));
+    await user.click(screen.getByRole("button", { name: "Save report" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as template" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Mine");
+    await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+    expect(await screen.findByText("Template 41")).toBeInTheDocument();
+    expect((saved[0] as { definition: CustomDefinition }).definition).toMatchObject({
+      paper: "letter", duration_format: "seconds",
+      columns: expect.arrayContaining([{ field: "caller_name", label: "Who rang" }]),
+    });
+  });
 });
 
 it("sends the filters chosen on the chips", async () => {

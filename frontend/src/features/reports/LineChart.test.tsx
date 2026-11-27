@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { LineChart } from "./LineChart";
 
@@ -70,4 +71,35 @@ it("draws at most 12 labels however short", () => {
   const hours = Array.from({ length: 48 }, (_, i) => ({ label: String(i % 24), value: 1 }));
   const { container } = render(<LineChart groupName="Hour" chart={{ title: "Calls by hour", points: hours }} />);
   expect(bottomLabels(container).length).toBeLessThanOrEqual(12);
+});
+
+describe("on a narrow screen", () => {
+  /** The chart's box measures `width` px, as a phone's card does. */
+  function measuring(width: number) {
+    return vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it("draws at the box's own width, so its 11px labels stay 11px", () => {
+    measuring(300);
+    const { container } = render(<LineChart groupName="Day" chart={DAYS} />);
+    expect(container.querySelector("svg")).toHaveAttribute("viewBox", "0 0 300 200");
+    expect(container.querySelector("svg text")).toHaveClass("text-[11px]");
+  });
+
+  it("keeps long week labels inside the picture and apart", () => {
+    measuring(256); // a 320px phone's card, less its padding
+    const weeks = Array.from({ length: 10 }, (_, i) => ({ label: `Week of ${i + 10} Nov 2026`, value: i }));
+    const { container } = render(<LineChart groupName="Week" chart={{ title: "Calls by week", points: weeks }} />);
+    const labels = bottomLabels(container);
+    expect(labels.length).toBeGreaterThanOrEqual(1);
+    for (const l of labels) expect([l.from >= 0, l.to <= 256]).toEqual([true, true]);
+    for (let i = 1; i < labels.length; i++) expect(labels[i]!.from).toBeGreaterThanOrEqual(labels[i - 1]!.to);
+  });
+
+  it("draws at 640 wide until the box can be measured", () => {
+    measuring(0);
+    const { container } = render(<LineChart groupName="Day" chart={DAYS} />);
+    expect(container.querySelector("svg")).toHaveAttribute("viewBox", "0 0 640 200");
+  });
 });
