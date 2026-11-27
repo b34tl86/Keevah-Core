@@ -395,3 +395,45 @@ def test_an_owner_without_a_full_name_is_a_colleague_in_the_email_never_an_addre
     db.commit()
     plan = prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 24, 4), False))
     assert plan.owner_name == "A colleague"
+
+
+# --- final review fixes
+def test_pausing_drops_a_pending_send_now(db, org):
+    from backend.services.reports.schedules import schedule_out
+
+    org.schedule.send_now_at = datetime(2026, 11, 24, 9, 0); db.commit()
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    pause(db, s, "by_owner", actor=org.owner, actor_role="owner"); db.commit()
+    assert claim_due(db, datetime(2026, 11, 24, 10, 0)) == []
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    assert s.send_now_at is None and schedule_out(db, s).send_now_pending is False
+
+
+def test_after_resume_a_dropped_send_now_waits_for_the_next_slot(db, org):
+    from backend.services.reports.schedules import resume
+    from tests.schedule_helpers import scope_of
+
+    org.schedule.send_now_at = datetime(2026, 11, 24, 9, 0); db.commit()
+    s = db.get(ReportSchedule, org.schedule.id, populate_existing=True)
+    pause(db, s, "by_owner", actor=org.owner, actor_role="owner"); db.commit()
+    resume(db, scope_of(db, org.owner, org.tenant), s, datetime(2026, 11, 24, 10, 0))
+    assert claim_due(db, datetime(2026, 11, 24, 10, 1)) == []  # nothing at once
+    assert claim_due(db, datetime(2026, 11, 25, 4, 0)) == [Claim(s.id, datetime(2026, 11, 25, 4), False)]
+
+
+def test_unreadable_template_with_a_send_now_pauses_once(db, org):
+    org.schedule.send_now_at = datetime(2026, 11, 24, 9, 0)
+    org.template.filters = {"range": "yesterday", "outcomes": ["no-such-outcome"]}; db.commit()
+    assert claim_due(db, datetime(2026, 11, 24, 10, 0)) == []
+    assert len(audit_lines(db, "reports.schedule_paused")) == 1
+    assert db.get(ReportSchedule, org.schedule.id, populate_existing=True).send_now_at is None
+
+
+def test_organisation_off_closes_the_claims_row_even_when_the_template_turned_unreadable(db, org):
+    [c] = claim_due(db, datetime(2026, 11, 24, 10, 0))
+    org.template.filters = {"range": "yesterday", "outcomes": ["no-such-outcome"]}
+    org.tenant.is_active = False; db.commit()
+    assert prepare_run(db, c) is None
+    [row] = runs(db)
+    assert (row.id, row.status, row.reason) == (c.run_id, "skipped", "organisation_off")
+    assert row.finished_at is not None

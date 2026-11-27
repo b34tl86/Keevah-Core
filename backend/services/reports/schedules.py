@@ -304,10 +304,11 @@ def change(db: Session, scope: OrgScope, schedule: ReportSchedule, body: Schedul
 
 
 def pause(db: Session, schedule: ReportSchedule, reason: str, *, actor: User, actor_role: str) -> None:
-    """Stop it until its owner resumes it. Doesn't commit: the caller commits it with whatever caused it."""
+    """Stop it until its owner resumes it. A waiting Send now is dropped with it, so a resume never sends at once.
+    Doesn't commit: the caller commits it with whatever caused it."""
     if reason not in PAUSE_REASONS:
         raise ValueError(f"Unknown pause reason {reason!r}")
-    schedule.status, schedule.paused_reason, schedule.next_run_at = "paused", reason, None
+    schedule.status, schedule.paused_reason, schedule.next_run_at, schedule.send_now_at = "paused", reason, None, None
     audit_service.record(db, "reports.schedule_paused", tenant_id=schedule.tenant_id, actor=actor,
                          actor_role=actor_role, target_type="report_schedule", target_id=schedule.id,
                          details={"template_id": schedule.template_id, "reason": reason})
@@ -447,7 +448,8 @@ def recipient_options(db: Session, scope: OrgScope, template: ReportTemplate) ->
     show = scope.can(Cap.MEMBERS_VIEW)
     people = [_recipient_out(db, m, u, template, scope.membership_id, show) for m, u in members]
     return RecipientOptions(people=_by_name(people),
-                            attachments_allowed=bool(scope.tenant and scope.tenant.report_attachment_domains))
+                            attachments_allowed=bool(scope.tenant and scope.tenant.report_attachment_domains),
+                            organisation=scope.tenant.name, time_zone=scope.tenant.time_zone or "UTC")
 
 
 def schedule_out(db: Session, schedule: ReportSchedule, scope: OrgScope | None = None) -> ScheduleOut:
@@ -466,8 +468,8 @@ def schedule_out(db: Session, schedule: ReportSchedule, scope: OrgScope | None =
         delivery=schedule.delivery, format=schedule.format,
         recipients=_by_name([_recipient_out(db, m, u, template, schedule.owner_membership_id, show) for m, u in rows]),
         status=schedule.status, paused_reason=schedule.paused_reason, next_run_at=schedule.next_run_at,
-        last_run=None if last is None else RunOut(at=last.created_at, status=last.status, sent=last.sent,
-                                                  skipped=last.skipped, failed=last.failed),
+        last_run=None if last is None else RunOut(at=last.created_at, status=last.status, reason=last.reason,
+                                                  sent=last.sent, skipped=last.skipped, failed=last.failed),
         send_now_pending=schedule.send_now_at is not None)
 
 
@@ -694,8 +696,9 @@ def prepare_run(db: Session, claimed: Claim) -> RunPlan | None:
         return None
 
     if not tenant.is_active:  # before everything else, an operator's schedule included; not a pause
-        # Unreadable gives no days, so no row: a guessed day could block a later period's row
-        if period is not None and _record_run(db, schedule, tenant, claimed, period, SKIPPED,
+        # Unreadable gives no days, so no new row: a guessed day could block a later period's row. The claim's own row
+        # already has its days, so it is closed whatever the template is now.
+        if (period is not None or claimed.run_id is not None) and _record_run(db, schedule, tenant, claimed, period, SKIPPED,
                                               "organisation_off") is None:
             db.rollback()
             return None

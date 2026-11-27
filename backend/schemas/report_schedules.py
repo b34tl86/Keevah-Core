@@ -40,11 +40,14 @@ class RecipientOut(BaseModel):
 class RecipientOptions(BaseModel):
     people: list[RecipientOut]
     attachments_allowed: bool
+    organisation: str  # the schedule's organisation, and the zone its times are in
+    time_zone: str
 
 
 class RunOut(BaseModel):
     at: datetime
     status: str
+    reason: str | None  # why a skipped or failed run sent nothing, as a code
     sent: int
     skipped: int
     failed: int

@@ -52,9 +52,10 @@ def change_schedule(schedule_id: int, body: ScheduleChange, db: Session = Depend
 @router.post("/{schedule_id}/pause", response_model=ScheduleOut)
 def pause_schedule(schedule_id: int, db: Session = Depends(get_db), scope: OrgScope = Depends(SCHEDULE)) -> ScheduleOut:
     schedule = schedules.own_schedule(db, scope, schedule_id)
-    schedules.pause(db, schedule, "by_owner", actor=scope.user, actor_role=scope.actor_role)
-    db.commit()
-    db.refresh(schedule)
+    if schedule.status == "active":  # one already paused keeps its reason, with no second line
+        schedules.pause(db, schedule, "by_owner", actor=scope.user, actor_role=scope.actor_role)
+        db.commit()
+        db.refresh(schedule)
     return schedules.schedule_out(db, schedule, scope)
 
 

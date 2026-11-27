@@ -562,3 +562,21 @@ def test_option_without_a_full_name_shows_the_address_only_to_members_view(db, t
                              if p.membership_id == mid(staff))
     assert named(owner) == staff.email          # an Owner holds members.view
     assert named(sharing) == "A colleague"      # a sharer without members.view doesn't
+
+
+def test_last_run_carries_its_reason(db, tenant, owner):
+    s = make_schedule(db, make_template(db, tenant, owner), owner, [owner])
+    row = _run(s, reason="no_tls", sent=0, skipped=1, failed=0)
+    row.status = "skipped"
+    db.add(row); db.commit()
+    last = schedule_out(db, s).last_run
+    assert (last.status, last.reason) == ("skipped", "no_tls")
+
+
+def test_recipient_options_name_the_organisation_and_its_zone(db, tenant, owner, super_admin):
+    """The dialog's time-zone hint: for an operator naming an organisation too, never their own."""
+    tenant.time_zone = "Asia/Dubai"; db.commit()
+    t = make_template(db, tenant, owner)
+    for who in (owner, super_admin):
+        options = recipient_options(db, scope_of(db, who, tenant), t)
+        assert (options.organisation, options.time_zone) == (tenant.name, "Asia/Dubai")
