@@ -211,6 +211,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "contacts", "suggested_name", "VARCHAR(80)")
         _ensure_column(conn, "contacts", "dismissed_name", "VARCHAR(80)")
         _ensure_column(conn, "contacts", "other_numbers", "JSON")
+        # Reports: domains a scheduled report may be attached to (none: links only).
+        _ensure_column(conn, "tenants", "report_attachment_domains", "JSON NOT NULL DEFAULT '[]'")
         # Reports: the facts every report reads off a call, and the indexes its queries use.
         for column, ddl in (("department", "VARCHAR(64)"), ("put_through_to", "VARCHAR(120)"),
                             ("transfer_wait_seconds", "INTEGER"), ("after_hours", "BOOLEAN")):

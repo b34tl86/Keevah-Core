@@ -10,6 +10,7 @@ import type { BoardRow } from "@/features/board/api";
 import { knowledgeKeys } from "@/features/knowledge/api";
 import { setupKeys } from "@/features/setup/api";
 import { reportKeys } from "@/features/reports/api";
+import { scheduleKeys } from "@/features/reports/schedules/api";
 import { templateKeys } from "@/features/reports/templates";
 import { systemKeys } from "@/features/system/api";
 import type { AiNotice, BackupStatus, Me, Tenant } from "@/types/api";
@@ -207,6 +208,7 @@ describe("Danger zone: Remove organisation", () => {
     }
     queryClient.setQueryData(templateKeys.list(7), { mine: [], shared: [] });
     queryClient.setQueryData(reportKeys.exports(8), []);
+    queryClient.setQueryData(scheduleKeys.list(5, 7), []);
     const zone = await dangerZone();
     // An unsaved change doesn't hold it up: there's nothing left to save it to.
     await user.selectOptions(screen.getByLabelText("Keep call history for"), "90 days");
@@ -257,6 +259,7 @@ describe("Danger zone: Remove organisation", () => {
     // The template lists are asked again: a removed organisation's templates are gone.
     expect(queryClient.getQueryState(templateKeys.list(7))?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(reportKeys.exports(8))?.isInvalidated).toBe(true); // and its downloads
+    expect(queryClient.getQueryState(scheduleKeys.list(5, 7))?.isInvalidated).toBe(true); // and its schedules
     // Nobody else's.
     expect(queryClient.getQueryData(setupKeys.testCall(7, 41))).toEqual({ cached: true });
     expect(queryClient.getQueryData(knowledgeKeys.pages({ tenant_id: 7 }, 3))).toEqual({ cached: true });
@@ -427,6 +430,7 @@ describe("Danger zone: Clear history", () => {
       ["knowledge", "overview", 7],
       [...templateKeys.list(7)],
       [...reportKeys.exports(7)],
+      [...scheduleKeys.list(5, 7)],
     ];
     for (const key of earlier) queryClient.setQueryData(key, { cached: true });
     await waitFor(() => expect(asked).toEqual(expect.arrayContaining(["board", "tenant 7"])));

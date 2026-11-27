@@ -30,6 +30,7 @@ const DEFAULT_EMAIL_SETTINGS: SystemEmailSettings = {
   smtp_from_email: "no-reply@example.com",
   smtp_use_tls: true,
   has_smtp_password: true,
+  encrypted: true,
 };
 
 function mockSystem(
@@ -144,6 +145,28 @@ describe("Email server", () => {
     expect(screen.getByRole("heading", { name: "Email server" })).toBeInTheDocument();
     // Recipients are chosen per organisation, in Reception settings.
     expect(screen.queryByLabelText(/recipient/i)).not.toBeInTheDocument();
+  });
+
+  it("warns, in plain words, when mail is sent without encryption", async () => {
+    mockSystem(undefined, { ...DEFAULT_EMAIL_SETTINGS, smtp_use_tls: false, encrypted: false });
+    renderPage(<EmailServerPage />, { path: "/settings/email", me: superMe });
+    const warning = await screen.findByRole("alert");
+    expect(warning).toHaveTextContent(
+      "Mail is sent without encryption. Call summaries still go out; scheduled reports won't be sent until TLS is on.",
+    );
+  });
+
+  it("says nothing about encryption when mail is encrypted, or no server is set", async () => {
+    mockSystem();
+    const first = renderPage(<EmailServerPage />, { path: "/settings/email", me: superMe });
+    await screen.findByLabelText("SMTP host / server");
+    expect(screen.queryByText(/without encryption/)).not.toBeInTheDocument();
+    first.unmount();
+
+    mockSystem(undefined, { ...DEFAULT_EMAIL_SETTINGS, smtp_host: null, encrypted: false });
+    renderPage(<EmailServerPage />, { path: "/settings/email", me: superMe });
+    await screen.findByLabelText("SMTP host / server");
+    expect(screen.queryByText(/without encryption/)).not.toBeInTheDocument();
   });
 
   it("saves the email server, keeping the saved password when the field is left blank", async () => {

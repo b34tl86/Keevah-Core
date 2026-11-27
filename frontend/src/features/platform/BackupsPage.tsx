@@ -4,7 +4,7 @@
 // field shows "Saved" with a Change button.
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { FolderPlusIcon, HardDriveIcon, PlugZapIcon, TriangleAlertIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -13,6 +13,7 @@ import { useConfirm } from "@/components/common/confirm";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
+import { Segmented } from "@/components/common/Segmented";
 import { ErrorState, FormError } from "@/components/common/states";
 import { TestResult } from "@/components/common/TestResult";
 import { Button } from "@/components/ui/button";
@@ -827,55 +828,6 @@ function SecretField({
         )}
       </div>
     </Field>
-  );
-}
-
-function Segmented<T extends string>({
-  name,
-  legend,
-  choices,
-  value,
-  onChange,
-  className,
-}: {
-  name: string;
-  legend: string;
-  choices: Array<{ value: T; label: ReactNode }>;
-  value: T;
-  onChange: (value: T) => void;
-  className?: string;
-}) {
-  const legendId = useId();
-  return (
-    <fieldset role="radiogroup" aria-labelledby={legendId} className={cn("min-w-0", className)}>
-      <legend id={legendId} className="mb-1.5 block text-xs font-medium text-muted-foreground">
-        {legend}
-      </legend>
-      <div className="flex w-full overflow-hidden rounded-lg border bg-card sm:w-fit">
-        {choices.map((choice) => (
-          <label
-            key={choice.value}
-            className={cn(
-              "flex min-h-11 flex-1 cursor-pointer items-center justify-center px-3 py-1.5 text-center text-sm whitespace-nowrap transition-colors sm:min-h-0 sm:flex-none sm:py-[5px]",
-              "has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-current",
-              choice.value === value
-                ? "bg-primary font-semibold text-primary-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <input
-              type="radio"
-              className="sr-only"
-              name={name}
-              value={choice.value}
-              checked={choice.value === value}
-              onChange={() => onChange(choice.value)}
-            />
-            {choice.label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
   );
 }
 

@@ -1,3 +1,4 @@
+import re
 import unicodedata
 from datetime import datetime
 from itertools import pairwise
@@ -133,6 +134,23 @@ SipSecret = Annotated[str, StringConstraints(pattern=r"^[!-:<-~]{1,128}$")]
 # The AI notice's wording. Its rules (one line, placeholders, what it must say, 240 characters as spoken) need the
 # organisation, so they are checked in the router with plain messages; this only caps what is read.
 NoticeTemplate = Annotated[str, StringConstraints(max_length=2000)]
+
+
+DOMAIN_RE = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+BAD_DOMAIN = "Enter domains like example.com, one per line."
+
+
+def tidy_domains(value: object) -> object:
+    """Allowed attachment domains: each trimmed, a leading @ dropped, lower-cased, no repeats (order kept). Anything
+    that isn't a plain domain (wildcards, addresses, spaces, control characters) is refused."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError(BAD_DOMAIN)
+    tidy = [v.strip().removeprefix("@").lower() for v in value]
+    if not all(DOMAIN_RE.fullmatch(d) for d in tidy):
+        raise ValueError(BAD_DOMAIN)
+    return list(dict.fromkeys(tidy))
 
 
 def valid_time_zone(value: str) -> str:
@@ -275,12 +293,19 @@ class TenantUpdate(BaseModel):
     notification_email: EmailStr | None = None
     email_trigger: EmailTrigger | None = None
     email_include_transcript: bool | None = None
+    # Domains that may receive a scheduled report as a file; empty: links only. Same permission as the fields above.
+    report_attachment_domains: list[str] | None = Field(None, max_length=20)
 
     # Phone wiring on Keevah's Asterisk (super admin only).
     asterisk_trunk: WiringName | None = None
     asterisk_context: WiringName | None = None
     sip_extension: Extension | None = None  # the AI receptionist's extension on the PBX; "" removes it
     sip_password: SipSecret | None = None  # its SIP password; leave out to keep the saved one
+
+    @field_validator("report_attachment_domains", mode="before")
+    @classmethod
+    def _tidy_domains(cls, v: object) -> object:
+        return tidy_domains(v)
 
     @field_validator("receptionist_name")
     @classmethod
@@ -358,6 +383,7 @@ class TenantOut(BaseModel):
     notification_email: str | None = None
     email_trigger: str = "all"
     email_include_transcript: bool = False
+    report_attachment_domains: list[str] = Field(default_factory=list)
 
     asterisk_trunk: str | None = None
     asterisk_context: str | None = None

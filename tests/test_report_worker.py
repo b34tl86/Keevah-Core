@@ -132,3 +132,31 @@ async def test_cancelling_the_caller_cancels_the_build_it_waits_for(tmp_path):
     await asyncio.sleep(0)  # the cancel reaches the concurrent future through a callback
     assert held.future.cancelled()
     pool._executor = None
+
+
+# --- shared by downloads and scheduled emails (T10): one call at a time, each timed from its own start
+async def test_a_queued_call_is_timed_from_its_own_start_not_from_when_it_queued(tmp_path):
+    pool = RenderPool(target=targets.dispatch, timeout=6)
+    pool.start()
+    try:
+        await asyncio.wait_for(pool.run(SPEC, tmp_path / "warm"), 60)  # the child's start-up is behind us
+        first, second = (dataclasses.replace(SPEC, report_key="sleep:4") for _ in range(2))
+        results = await asyncio.wait_for(asyncio.gather(pool.run(first, tmp_path / "a"),
+                                                        pool.run(second, tmp_path / "b")), 60)
+        assert results == [RenderOutcome(1, False)] * 2  # 4 s of waiting plus 4 s of building is not a timeout
+    finally:
+        pool.stop()
+
+
+async def test_one_calls_timeout_never_kills_another_calls_build(tmp_path):
+    pool = RenderPool(target=targets.dispatch, timeout=8)  # the child's start-up fits inside 8 s
+    pool.start()
+    try:
+        slow = asyncio.create_task(pool.run(dataclasses.replace(SPEC, report_key="slow"), tmp_path / "slow"))
+        await until(lambda: (tmp_path / "slow").exists())
+        queued = asyncio.create_task(pool.run(SPEC, tmp_path / "queued"))  # waits for the slow one
+        with pytest.raises(RenderTimeout):
+            await asyncio.wait_for(slow, 30)
+        assert await asyncio.wait_for(queued, 60) == RenderOutcome(1, False)  # built in the fresh child
+    finally:
+        pool.stop()

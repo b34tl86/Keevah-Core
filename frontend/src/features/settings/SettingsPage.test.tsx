@@ -303,7 +303,7 @@ describe("SettingsPage: which organisation", () => {
       Departments: ["departments", "fallback", "department-waiting"],
       "Staff directory": ["staff"],
       "Dialling out": ["dial-out"],
-      "Email summaries": ["notifications"],
+      "Email summaries": ["notifications", "report-attachments"],
       "Data retention": ["retention"],
       "Phone system": ["organisation", "pbx"],
     };
@@ -355,6 +355,7 @@ describe("SettingsPage: saving", () => {
       notification_email: null,
       email_trigger: "all",
       email_include_transcript: false,
+      report_attachment_domains: [],
       department_extensions: { billing: "1001", support: "1002" },
       department_options: {},
       staff_directory: [],
@@ -2000,7 +2001,8 @@ describe("SettingsPage: transcript in summary emails", () => {
     const { user } = renderSettings({ page: "email-summaries" });
 
     const section = await screen.findByRole("region", { name: "Email summaries" });
-    expect(within(section).getByText(/^When a call ends/)).not.toHaveTextContent(/transcript/i);
+    // The page shares its email page with Report attachments, so the card's words are in its "?".
+    expect(within(section).getByRole("button", { name: "More about Email summaries" })).toBeInTheDocument();
     const include = within(section).getByRole("checkbox", { name: "Include the transcript in summary emails" });
     expect(include).not.toBeChecked();
     await user.click(include);

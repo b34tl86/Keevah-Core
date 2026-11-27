@@ -1,13 +1,20 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { getActiveOrgId, setActiveOrgId } from "@/auth/active-org";
+import { server } from "@/test/msw";
+import { makeMe } from "@/test/render";
+import { withCaps } from "@/test/caps";
+import { makeSchedule, mockRecipients, mockSchedules } from "./schedules/test-utils";
 import type { ReportRequest } from "./types";
-import { makeReportResult, makeTemplate, mockCatalog, open, mockTemplate, mockTemplateDelete, mockTemplateExport,
+import { filtersWith, makeReportResult, makeTemplate, mockCatalog, open, mockTemplate, mockTemplateDelete, mockTemplateExport,
   mockTemplatePatch, mockTemplateRun, stubSaving } from "./test-utils";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60)); // lets a run that was going to be asked reach the server
 const UNREADABLE_COPY = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report.";
 const STALE_COPY = "Someone changed this template meanwhile. Reload it to see their changes.";
 
-beforeEach(() => { mockCatalog(); });
+beforeEach(() => { mockCatalog(); mockSchedules([]); }); // the page lists the template's scheduled emails; most tests have none
+afterEach(() => setActiveOrgId(null));
 
 it("runs the template and shows its name as the title", async () => {
   mockTemplate(makeTemplate({ id: 12, name: "Weekly sales", report_key: "call_detail" }));
@@ -150,4 +157,135 @@ it("downloads through the template, without sending filters", async () => {
   await user.click(screen.getByRole("menuitem", { name: "CSV" }));
   await waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0]).toEqual({ format: "csv", sort: "started_at", desc: false });
+});
+
+describe("scheduled emails", () => {
+  const withSchedules = (list = [makeSchedule()]) => {
+    mockSchedules(list);
+    mockRecipients();
+  };
+  it("lists the template's scheduled emails and offers Schedule an email", async () => {
+    mockTemplate(makeTemplate());
+    mockTemplateRun(makeReportResult());
+    withSchedules();
+    const { user } = open();
+    const section = await screen.findByRole("region", { name: "Scheduled emails" });
+    expect(await within(section).findByText("Weekly on Monday at 08:00")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Schedule an email" }));
+    expect(await screen.findByRole("dialog", { name: "Schedule an email" })).toBeInTheDocument();
+  });
+  it("offers no scheduling for fixed dates, or without Schedule reports", async () => {
+    mockTemplate(makeTemplate({ filters: filtersWith({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" }) }));
+    mockTemplateRun(makeReportResult());
+    withSchedules([]);
+    open();
+    await screen.findByRole("button", { name: "Clone…" });
+    expect(screen.queryByRole("button", { name: "Schedule an email" })).not.toBeInTheDocument();
+  });
+  it("hides the section from someone who can't schedule", async () => {
+    mockTemplate(makeTemplate());
+    mockTemplateRun(makeReportResult());
+    withSchedules();
+    open(withCaps(makeMe("manager"), { remove: ["reports.schedule"] }));
+    await screen.findByRole("button", { name: "Clone…" });
+    expect(screen.queryByRole("region", { name: "Scheduled emails" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Schedule an email" })).not.toBeInTheDocument();
+  });
+});
+
+describe("scheduled emails of a template that can no longer be scheduled", () => {
+  it("still lists a paused schedule of an unreadable template, and lets it be deleted", async () => {
+    mockTemplate(makeTemplate({ filters: null, problem: "This template's filters can't be used any more." }));
+    mockSchedules([makeSchedule({ status: "paused", paused_reason: "unreadable", next_run_at: null })]);
+    const deleted: string[] = [];
+    server.use(http.delete("/api/report-schedules/:id", ({ params }) => {
+      deleted.push(String(params.id));
+      return new HttpResponse(null, { status: 204 });
+    }));
+    const { user } = open();
+    const section = await screen.findByRole("region", { name: "Scheduled emails" });
+    expect(await within(section).findByText(/can no longer be read/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Schedule an email" })).not.toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Delete…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete schedule" }));
+    await waitFor(() => expect(deleted).toEqual(["3"]));
+  });
+  it("still lists the schedules of a template with fixed dates", async () => {
+    mockTemplate(makeTemplate({ filters: filtersWith({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" }) }));
+    mockTemplateRun(makeReportResult());
+    mockSchedules([makeSchedule({ status: "paused", paused_reason: "range", next_run_at: null })]);
+    open();
+    const section = await screen.findByRole("region", { name: "Scheduled emails" });
+    expect(await within(section).findByText(/dates can't be sent on this schedule/)).toBeInTheDocument();
+  });
+});
+
+describe("a link from an email", () => {
+  it("keeps the link's dates gone once a manager has saved them", async () => {
+    mockTemplate(makeTemplate({ version: 3 }));
+    mockTemplateRun(makeReportResult());
+    mockTemplatePatch(makeTemplate({ version: 4, filters: filtersWith({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" }) }));
+    mockSchedules([]);
+    const { user, router } = open(makeMe("manager"), "/reports/t/12?range=custom&date_from=2026-11-01&date_to=2026-11-07");
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument());
+    await settle();
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(router.state.location.search).toBe("");
+  });
+  it("shows the dates in the link as an unsaved view, and never saves them by itself", async () => {
+    mockTemplate(makeTemplate({ version: 3 }));
+    const runs = mockTemplateRun(makeReportResult());
+    const patches = mockTemplatePatch(makeTemplate({ version: 4 }));
+    mockSchedules([]);
+    open(makeMe("manager"), "/reports/t/12?range=custom&date_from=2026-11-01&date_to=2026-11-07");
+    await screen.findByRole("button", { name: "Save changes" });
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect((runs[0] as ReportRequest).filters).toMatchObject({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" });
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument(); // a download is the saved template
+    await settle();
+    expect(patches).toHaveLength(0);
+  });
+  it("ignores a range it doesn't know", async () => {
+    mockTemplate(makeTemplate());
+    const runs = mockTemplateRun(makeReportResult());
+    mockSchedules([]);
+    open(makeMe("manager"), "/reports/t/12?range=forever");
+    await screen.findByRole("table", { name: "By department" });
+    expect(runs[0]).toEqual({ page: 1, page_size: 50, sort: null, desc: true });
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+  });
+  it("sends a recipient the link's dates as a date-only override, never as filters", async () => {
+    mockTemplate(makeTemplate({ is_owner: false, can_manage: false }));
+    const runs = mockTemplateRun(makeReportResult());
+    mockSchedules([]);
+    open(makeMe("manager"), "/reports/t/12?range=custom&date_from=2026-11-01&date_to=2026-11-07");
+    await screen.findByRole("table", { name: "By department" });
+    expect(runs[0]).toEqual({ page: 1, page_size: 50, sort: null, desc: true,
+      dates: { range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" } });
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument(); // a download is the saved template
+  });
+  it("says the template isn't here when the link names an organisation the member isn't in", async () => {
+    const asked = mockTemplate(makeTemplate());
+    open(makeMe("manager"), "/reports/t/12?tenant_id=99");
+    expect(await screen.findByText("This template isn't here any more")).toBeInTheDocument();
+    expect(asked).toHaveLength(0);
+  });
+  it("switches a member to the organisation in the link when they belong to it", async () => {
+    const two = makeMe("manager", {
+      memberships: [
+        { tenant_id: 7, tenant_name: "Acme Corp", role: "manager", role_name: "Manager", time_zone: "UTC", extension: null },
+        { tenant_id: 8, tenant_name: "Beta Ltd", role: "manager", role_name: "Manager", time_zone: "UTC", extension: null },
+      ],
+    });
+    const there = makeMe("manager", { tenant_id: 8, tenant_name: "Beta Ltd" });
+    server.use(http.get("/auth/me", () => HttpResponse.json({ ...there, memberships: two.memberships })));
+    mockTemplate(makeTemplate({ name: "Beta weekly" }));
+    mockTemplateRun(makeReportResult());
+    mockSchedules([]);
+    open(two, "/reports/t/12?tenant_id=8");
+    expect(await screen.findByRole("heading", { level: 1, name: "Beta weekly" })).toBeInTheDocument();
+    expect(getActiveOrgId()).toBe(8);
+  });
 });

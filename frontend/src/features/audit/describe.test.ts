@@ -475,3 +475,68 @@ describe("report template events", () => {
     expect(eventSummary(event("caller_data.erased", { erased: { calls: 1, report_downloads: 1 } }))).toBe("erased 1 call, 1 report download");
   });
 });
+
+describe("scheduled report email events", () => {
+  const ACTIONS = ["created", "changed", "paused", "resumed", "deleted", "sent", "skipped", "failed", "unsubscribed", "send_requested"];
+
+  it("label every action the backend writes", () => {
+    for (const name of ACTIONS) {
+      const action = `reports.schedule_${name}`;
+      expect(eventLabel(action), action).not.toBe(humanize(action.replace(".", " ")));
+    }
+    expect(eventLabel("reports.schedule_created")).toBe("Scheduled a report email");
+    expect(eventLabel("reports.schedule_sent")).toBe("Emailed a scheduled report");
+    expect(eventLabel("reports.schedule_unsubscribed")).toBe("Stopped getting a report email");
+    expect(eventLabel("tenant.report_attachment_domains_changed")).toBe("Changed the allowed email domains for report attachments");
+  });
+
+  it("read a downgraded send by ids only, never an address", () => {
+    const sent = event("reports.schedule_sent", {
+      recipient: 5, delivery: "link", rows: 12, downgraded: "domain", filters: { callers: "all" }, report: "call_detail",
+    });
+    expect(eventSummary(sent)).toBe("To a member (#5) as a link, 12 rows, a link instead (address not at an allowed domain)");
+    expect(eventSummary(event("reports.schedule_sent", { recipient: 5, delivery: "attachment", format: "xlsx", rows: 1, downgraded: null })))
+      .toBe("To a member (#5) as Excel, 1 row");
+    expect(eventSummary(event("reports.schedule_sent", { recipient: 5, delivery: "link", rows: 3, downgraded: "no_export" })))
+      .toContain("(no Download reports)");
+    expect(eventSummary(event("reports.schedule_sent", { recipient: 5, delivery: "link", rows: 3, downgraded: "too_large" })))
+      .toContain("(file over 10 MB)");
+  });
+
+  it("read every skip and failure reason in words", () => {
+    const reasons: Record<string, string> = {
+      inactive: "The person is no longer an active member",
+      no_access: "The person can't use this organisation any more",
+      no_reports_view: "The person can't see reports",
+      template_not_shared: "The person can't open the template",
+      erased_during_build: "Caller data was erased while the report was being made",
+      send_failed: "The email couldn't be sent",
+      organisation_off: "The organisation is switched off",
+      no_server: "No email server is set up",
+      no_tls: "The email server doesn't use TLS",
+      interrupted: "Keevah restarted while it was sending",
+    };
+    for (const [reason, words] of Object.entries(reasons)) {
+      expect(eventSummary(event("reports.schedule_failed", { reason }))).toBe(words);
+      expect(eventSummary(event("reports.schedule_skipped", { reason }))).toBe(words);
+    }
+  });
+
+  it("read a pause about the owner, never as you", () => {
+    expect(eventSummary(event("reports.schedule_paused", { reason: "owner_access" })))
+      .toBe("Paused: the owner can't schedule this report any more");
+    expect(eventSummary(event("reports.schedule_skipped", { reason: "template_hidden" })))
+      .toBe("Paused: the owner can no longer open the template");
+    expect(eventSummary(event("reports.schedule_paused", { reason: "template_changed" })))
+      .toBe("Paused: someone other than the owner changed the template");
+    expect(eventSummary(event("reports.schedule_paused", { reason: "failures" }))).toBe("Paused after 3 failed sends in a row");
+    // a run ended by a pause keeps the pause code as its reason
+    expect(eventSummary(event("reports.schedule_skipped", { reason: "unreadable" }))).toContain("can no longer be read");
+  });
+
+  it("read the allowed domains from and to", () => {
+    const changed = (before: string[], after: string[]) => eventSummary(event("tenant.report_attachment_domains_changed", { before, after }));
+    expect(changed([], ["acme.test"])).toBe("From none to acme.test");
+    expect(changed(["a.test", "b.test"], [])).toBe("From a.test, b.test to none");
+  });
+});

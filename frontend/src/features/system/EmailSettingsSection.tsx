@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MailCheckIcon } from "lucide-react";
+import { MailCheckIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { TestResult } from "@/components/common/TestResult";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -136,6 +137,16 @@ function EmailSettingsForm({ saved }: { saved: SystemEmailSettings }) {
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
       <FormError message={formError} />
+
+      {/* From the saved server, not the box being ticked: it says what mail does today. */}
+      {saved.smtp_host && !saved.encrypted && (
+        <Alert>
+          <TriangleAlertIcon aria-hidden="true" />
+          <AlertDescription>
+            Mail is sent without encryption. Call summaries still go out; scheduled reports won't be sent until TLS is on.
+          </AlertDescription>
+        </Alert>
+      )}
 
       <FieldGroup>
         <div className="rounded-xl border bg-muted/20 p-4 sm:p-5">

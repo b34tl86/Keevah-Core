@@ -28,6 +28,8 @@ class SystemEmailSettings(BaseModel):
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
     has_smtp_password: bool = False
+    # Read only: whether mail goes out encrypted (is_encrypted). Scheduled reports are not sent without it.
+    encrypted: bool = True
 
 
 class SystemEmailSettingsUpdate(BaseModel):
@@ -63,8 +65,12 @@ def get_raw_email_settings(db: Session) -> dict:
 
 def get_email_settings(db: Session) -> SystemEmailSettings:
     raw = get_raw_email_settings(db)
+    from backend.services.email_service import SmtpConfig, is_encrypted  # email_service imports this module
+
     has_pwd = bool(raw.get("smtp_password_enc"))
+    port, use_tls = raw.get("smtp_port", 587), bool(raw.get("smtp_use_tls", True))
     return SystemEmailSettings(
+        encrypted=is_encrypted(SmtpConfig("", port, None, None, "", use_tls)),
         smtp_host=raw.get("smtp_host"),
         smtp_port=raw.get("smtp_port", 587),
         smtp_username=raw.get("smtp_username"),

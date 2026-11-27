@@ -204,3 +204,28 @@ it("clones a template named with 80 emoji under a default name the form accepts"
   await user.click(within(dialog).getByRole("button", { name: "Clone" }));
   await waitFor(() => expect(cloned).toHaveLength(1));
 });
+it("notes shares the person can't change, and sends back only what they can choose", async () => {
+  mockCatalog();
+  mockTemplate(makeTemplate({ id: 12, name: "Weekly sales", can_manage: true, has_other_shares: true,
+    shares: { roles: [], departments: ["sales"] } }));
+  mockTemplateList({ mine: [], shared: [], can_build: true, share_options: { roles: [], departments: [{ key: "sales", label: "Sales" }] } });
+  mockTemplateRun(makeReportResult());
+  const shared = mockTemplateShare(makeTemplate({ id: 12 }));
+  const { user } = renderRoutes(templateRoutes, { path: "/reports/t/12", me: makeMe("owner") });
+  await user.click(await screen.findByRole("button", { name: "Share…" }));
+  const dialog = screen.getByRole("dialog", { name: "Share Weekly sales" });
+  expect(within(dialog).getByText("Also shared with others you can't change.")).toBeInTheDocument();
+  expect(within(dialog).getByRole("checkbox", { name: "Sales" })).toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Save sharing" }));
+  await waitFor(() => expect(shared).toHaveLength(1));
+  expect(shared[0]).toEqual({ roles: [], departments: ["sales"] }); // the server keeps the rest
+});
+it("has no such note when every share is one the person can choose", async () => {
+  mockCatalog();
+  mockTemplate(makeTemplate({ id: 12, name: "Weekly sales", can_manage: true, shares: { roles: [3], departments: [] } }));
+  mockTemplateList({ mine: [], shared: [], can_build: true, share_options: SALES });
+  mockTemplateRun(makeReportResult());
+  const { user } = renderRoutes(templateRoutes, { path: "/reports/t/12", me: makeMe("owner") });
+  await user.click(await screen.findByRole("button", { name: "Share…" }));
+  expect(screen.queryByText("Also shared with others you can't change.")).not.toBeInTheDocument();
+});

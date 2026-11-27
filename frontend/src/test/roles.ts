@@ -95,6 +95,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     permissions: [
       P("reports.view", "View reports"),
       P("reports.export", "Download reports"),
+      P("reports.schedule", "Schedule reports"),
       P("reports.build", "Build and save reports"),
       P("reports.share", "Share report templates"),
       P("usage.view", "View usage"),

@@ -93,3 +93,22 @@ def test_platform_routes_refuse_members(owner_client):
 def test_platform_routes_answer_404_for_an_unknown_organisation(super_admin_client):
     resp = super_admin_client.delete("/api/tenants/9999", headers=H)
     assert (resp.status_code, resp.json()["detail"]) == (404, "Organisation not found")
+
+
+def test_attachment_domains_need_full_access_as_well_as_the_email_summaries_permission(app, db, tenant):
+    """T19 as amended: only Owners and Admins (and operators) set the allowed domains, whatever a custom role holds."""
+    from backend.permissions import Cap
+    from backend.services import roles
+    from tests.test_roles import custom_role
+    assert TENANT_FIELD_CAPS["report_attachment_domains"] == TENANT_FIELD_CAPS["notification_email"]  # the first gate
+    with_cap = make_member(db, tenant, "lead@test.com", MemberRole.staff)
+    roles.assign(with_cap.memberships[0], custom_role(db, tenant, "Desk lead", Cap.SETTINGS_VIEW, Cap.SETTINGS_RECEPTION))
+    without = make_member(db, tenant, "view@test.com", MemberRole.staff)
+    roles.assign(without.memberships[0], custom_role(db, tenant, "Viewer", Cap.SETTINGS_VIEW))
+    db.commit()
+    ok = authenticate(TestClient(app), with_cap)
+    r = ok.put(url(tenant), json={"report_attachment_domains": ["gmail.com"]}, headers=H)
+    assert (r.status_code, r.json()["detail"]) == (403, "Only an Owner or Admin can change the allowed email domains.")
+    assert ok.put(url(tenant), json={"notification_email": "desk@test.com"}, headers=H).status_code == 200
+    no = authenticate(TestClient(app), without)
+    assert no.put(url(tenant), json={"report_attachment_domains": ["gmail.com"]}, headers=H).status_code == 403

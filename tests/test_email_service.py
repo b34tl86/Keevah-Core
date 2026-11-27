@@ -435,3 +435,13 @@ def test_a_call_summary_for_a_caller_named_with_a_line_break_is_sent(db, tenant,
     assert deliver_call_summary(db, tenant, call) == (True, "")
     (msg,) = smtp
     assert "\n" not in msg["Subject"] and "Ann Bcc: evil@x.test" in msg["Subject"] and msg["Bcc"] is None
+
+
+@pytest.mark.parametrize("port,tls,encrypted", [(587, True, True), (587, False, False), (465, False, True), (25, False, False)])
+def test_the_server_settings_say_whether_mail_is_encrypted(super_admin_client, port, tls, encrypted):
+    body = {**SERVER, "smtp_port": port, "smtp_use_tls": tls}
+    put = super_admin_client.put("/api/system/email-settings", json=body, headers=H)
+    assert put.json()["encrypted"] is encrypted
+    assert super_admin_client.get("/api/system/email-settings").json()["encrypted"] is encrypted
+    # read-only: it can't be set
+    assert super_admin_client.put("/api/system/email-settings", json={**body, "encrypted": True}, headers=H).status_code == 422

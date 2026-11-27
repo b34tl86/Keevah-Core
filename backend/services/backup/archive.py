@@ -337,12 +337,15 @@ ORG_ROWS: dict[str, str] = {
     "caller_opt_outs": "tenant_id = :t",  # #37: hashes of numbers not to transcribe, never the numbers
     "report_templates": "tenant_id = :t",  # saved reports; an operator's all-organisations ones (no organisation) stay out
     "report_template_shares": "template_id IN (SELECT id FROM report_templates)",
+    "report_schedules": "tenant_id = :t",  # scheduled report emails: configuration, like the templates they run
+    "report_schedule_recipients": "schedule_id IN (SELECT id FROM report_schedules)",
 }
 # Emptied on purpose: platform settings and their secrets, sign-in secrets and sessions, calendar sign-ins still in
 # progress, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",
                           "user_factors", "recovery_codes", "backup_records", "calendar_oauth_states",
                           "api_tokens",  # #40: credentials, like sessions; make new ones after a move
+                          "report_schedule_runs",  # Project 3: delivery history (counts only); starts empty after a move
                           "report_exports"})  # #49: short-lived downloads and their files; never restored
 ORG_SCOPE = "organisation"
 ORG_MANIFEST_VERSION = 3  # older restores refuse it outright (they'd take it for a whole server's backup)

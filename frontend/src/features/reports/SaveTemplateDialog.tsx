@@ -154,7 +154,10 @@ function TemplateForm(props: SaveTemplateDialogProps & { onPending: (pending: bo
         {props.mode === "save" && !options && props.acrossOrganisations && (
           <p className="text-sm text-muted-foreground">Templates saved across all organisations are private.</p>
         )}
-        {props.mode === "share" && <ShareFields options={props.options} value={shares} onChange={setShares} disabled={busy} />}
+        {props.mode === "share" && (
+          <ShareFields options={props.options} value={shares} onChange={setShares} disabled={busy}
+            hasOthers={props.template.has_other_shares === true} />
+        )}
       </FieldGroup>
 
       <DialogFooter>

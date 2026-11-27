@@ -58,6 +58,7 @@ function mockAccount({
     http.get("/auth/sessions", () => HttpResponse.json(sessions)),
     http.get("/auth/two-step", () => HttpResponse.json(twoStep)),
     http.get("/auth/activity", () => HttpResponse.json(entries)),
+    http.get("/auth/report-emails", () => HttpResponse.json([])),
   );
 }
 
@@ -93,6 +94,7 @@ describe("AccountPage", () => {
       "Password",
       "Two-step sign-in",
       "Signed-in devices",
+      "Reports emailed to me",
       "Recent activity",
     ]);
     const profile = screen.getByRole("region", { name: "Profile" });
