@@ -18,6 +18,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OrgGate } from "@/features/integrations/parts";
+import { reportKeys } from "@/features/reports/api";
 import { templateKeys } from "@/features/reports/templates";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { formatDateTime, pluralize } from "@/lib/format";
@@ -334,6 +335,7 @@ function EraseCaller({
       const calls = done.erased.calls ?? 0;
       toast.success(`Erased ${pluralize(calls, "call")} and everything with them`);
       void queryClient.invalidateQueries({ queryKey: templateKeys.all }); // templates that saved this number went too
+      void queryClient.invalidateQueries({ queryKey: reportKeys.exportsAll }); // and downloads (every ready one expired)
       setConfirm("");
       setProblem(null);
       onErased();

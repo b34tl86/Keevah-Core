@@ -43,6 +43,7 @@ from backend.models import (
 )
 from backend.services import ai_models, ai_notice, audit_service, system_status, waiting_audio
 from backend.services.crypto import decrypt_value
+from backend.services.reports import epoch, exports
 from backend.services.reports.templates import remove_with_caller_numbers
 
 log = logging.getLogger(__name__)
@@ -56,8 +57,8 @@ class StillActive(Exception):
 
 def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request | None = None) -> dict[str, int]:
     """Erase the organisation's calls (with their transcripts), messages to return (voicemail calls), "Couldn't
-    answer" questions, usage figures, test calls and unsaved call records. Its settings, people, knowledge and
-    incidents stay. Returns what was erased, by kind."""
+    answer" questions, usage figures, test calls, unsaved call records and report downloads.
+    Its settings, people, knowledge and incidents stay. Returns what was erased, by kind."""
     _require_cascades(db)
     tenant_id = tenant.id
     dead_letters = _dead_letters(tenant_id)
@@ -72,6 +73,8 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
         _delete(db, CallTallyBreakdown, tenant_id)  # usage too: the counts by intent and department
         _delete(db, WebhookDelivery, tenant_id)  # webhook deliveries carry the calls' details (#40)
         erased["report_templates"] = remove_with_caller_numbers(db, tenant_id)  # templates that save a caller number
+        erased["report_downloads"] = exports.clear_tenant(db, tenant_id)  # their files go after the commit
+        epoch.bump(db, tenant_id)  # a download being built now is never marked ready
         audit_service.record(db, "tenant.history_cleared", actor=actor, actor_role="super_admin", request=request,
                              tenant_id=tenant_id,
                              target_type="tenant", target_id=tenant_id, details={"erased": erased})
@@ -80,6 +83,7 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
         db.rollback()
         raise
     _unlink(dead_letters, "unsaved call record")
+    exports.remove_tenant_exports(tenant_id)
     return erased
 
 
@@ -131,6 +135,7 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
     waiting_audio.remove_organisation(tenant_id)
     _unlink([notice_audio] if notice_audio else [], "AI notice recording")
     _unlink(dead_letters, "unsaved call record")
+    exports.remove_tenant_exports(tenant_id)  # its rows went with the tenant row
     return erased
 
 

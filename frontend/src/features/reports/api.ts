@@ -1,7 +1,7 @@
 // The reports API: the catalogue, a report run and a download (backend/routers/reports.py).
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { api, request, type Query } from "@/lib/api";
-import type { ExportRequest, ReportCatalog, ReportFilters, ReportKey, ReportRequest, ReportResult } from "./types";
+import { api, request, type FileResult, type Query } from "@/lib/api";
+import type { ExportJob, ExportRequest, ReportCatalog, ReportFilters, ReportKey, ReportRequest, ReportResult } from "./types";
 
 /** A report over a year of calls takes longer than an ordinary request. */
 export const REPORT_TIMEOUT_MS = 30_000;
@@ -12,6 +12,9 @@ export const reportKeys = {
   all: ["reports"] as const,
   catalog: (tenantId: number | null) => ["reports", "catalog", tenantId] as const,
   run: (key: ReportKey, req: ReportRequest) => ["reports", "run", key, req] as const,
+  // Background downloads (GET /api/reports/exports): every organisation's list, and one organisation's
+  exportsAll: ["reports", "exports"] as const,
+  exports: (tenantId: number | null) => ["reports", "exports", tenantId] as const,
 };
 
 /** The server takes the organisation from the query. Unnamed, the request names the tab's own (withOrganisation). */
@@ -41,7 +44,7 @@ export const reportQuery = (key: ReportKey, req: ReportRequest) =>
     placeholderData: keepPreviousData,
   });
 
-function saveBlob(blob: Blob, fileName: string) {
+export function saveBlob(blob: Blob, fileName: string) {
   const href = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = href;
@@ -50,13 +53,57 @@ function saveBlob(blob: Blob, fileName: string) {
   URL.revokeObjectURL(href);
 }
 
-/** Downloads the report and saves it under the server's name (or the report's key). Returns the saved name. */
-export async function downloadReport(key: ReportKey, req: ExportRequest): Promise<string> {
-  const { blob, fileName } = await api.postForFile(`/api/reports/${key}/export`, req, {
+/** What a download came to: a file saved now, or a job the server will prepare (a large download, answered 202). */
+export type DownloadOutcome = { kind: "saved"; name: string } | { kind: "preparing"; job: ExportJob };
+
+/** Saves a file answer under the server's name (or `fallback`); a 202 is a job, and nothing is saved. */
+export async function saveOrJob(result: FileResult, fallback: string): Promise<DownloadOutcome> {
+  if (result.status === 202) return { kind: "preparing", job: JSON.parse(await result.blob.text()) as ExportJob };
+  const name = result.fileName ?? fallback;
+  saveBlob(result.blob, name);
+  return { kind: "saved", name };
+}
+
+/** Downloads the report: saved under the server's name (or the report's key), or handed to the background. */
+export async function downloadReport(key: ReportKey, req: ExportRequest): Promise<DownloadOutcome> {
+  const result = await api.postForFile(`/api/reports/${key}/export`, req, {
     query: tenantQuery(req.filters),
     timeoutMs: EXPORT_TIMEOUT_MS,
   });
-  const name = fileName ?? `${key.replaceAll("_", "-")}.${req.format}`;
+  return saveOrJob(result, `${key.replaceAll("_", "-")}.${req.format}`);
+}
+
+/** Saves a prepared download under the server's name. Returns the saved name. */
+export async function downloadExport(job: ExportJob): Promise<string> {
+  const { blob, fileName } = await api.getFile(`/api/reports/exports/${job.id}/download`, { timeoutMs: EXPORT_TIMEOUT_MS });
+  const name = fileName ?? `${job.report.replaceAll("_", "-")}.${job.format}`;
   saveBlob(blob, name);
   return name;
 }
+
+/** The wait before asking again about a download in progress: 2 seconds, doubling, never more than 30. */
+export const nextPollMs = (polls: number) => Math.min(30_000, 2_000 * 2 ** polls);
+
+/**
+ * The person's own downloads (newest 20). While one is preparing it asks again after nextPollMs, backing off; with
+ * none preparing it stops, and a hidden tab never polls (it catches up when the tab is shown again). `since` holds
+ * the update count at which the list was first seen preparing, so the back-off starts over for the next download;
+ * the caller keeps it (a ref), so it isn't shared between pages or kept anywhere.
+ */
+export const downloadsQuery = (tenantId: number | null, since: { current: number | null } = { current: null }) =>
+  queryOptions({
+    queryKey: reportKeys.exports(tenantId),
+    queryFn: ({ signal }) => api.get<ExportJob[]>("/api/reports/exports", undefined, signal),
+    refetchInterval: (query) => {
+      if (!query.state.data?.some((job) => job.status === "preparing")) {
+        since.current = null;
+        return false;
+      }
+      // A failed ask counts too, so an outage or a 429 backs off further instead of hammering the server.
+      const asks = query.state.dataUpdateCount + query.state.errorUpdateCount;
+      since.current ??= asks;
+      return nextPollMs(Math.max(0, asks - since.current));
+    },
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });

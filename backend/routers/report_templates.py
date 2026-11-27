@@ -12,7 +12,7 @@ from backend.dependencies import get_db, org_scope
 from backend.models import ReportTemplate, Role
 from backend.permissions import Cap
 from backend.middleware.rate_limit import limit_per_user
-from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response, report_context
+from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response
 from backend.schemas.report_templates import (
     ShareOption,
     ShareOptions,
@@ -33,6 +33,7 @@ from backend.services.reports import templates
 from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_keys, department_label
 from backend.services.reports.registry import REPORTS, ReportContext
+from backend.services.reports.render import report_context
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/reports/templates", tags=["reports"])
@@ -185,7 +186,7 @@ def export_template(template_id: int, body: TemplateExport, request: Request, db
     except templates.TemplateRefused as refusal:
         raise _refused(refusal) from None
     return export_response(db, scope, request, template.report_key, report_request, body.format,
-                           audit_extra={"template": template.id})
+                           template_id=template.id)
 
 
 @router.post("", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
@@ -315,6 +316,6 @@ def delete_template(template_id: int, request: Request, db: Session = Depends(ge
     audit_service.record_in(db, scope, "reports.template_deleted", request=request, target_type="report_template",
                             target_id=template.id, details={"report": template.report_key,
                                                             "shares": len(template.shares)})
-    db.delete(template)
+    templates.delete_template(db, template)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

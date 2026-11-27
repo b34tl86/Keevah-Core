@@ -2,13 +2,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRightIcon } from "lucide-react";
 import { Link } from "react-router";
+import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { catalogQuery } from "./api";
+import { DownloadsList } from "./DownloadsList";
 import { TemplateSections } from "./TemplateSections";
 
 export function ReportsPage() {
+  // The "Open Downloads" toast links here (/reports#downloads).
+  useScrollToHash();
   const catalog = useQuery(catalogQuery(null));
 
   return (
@@ -67,6 +71,7 @@ export function ReportsPage() {
         )}
       </section>
       <TemplateSections />
+      <DownloadsList />
     </div>
   );
 }

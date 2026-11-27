@@ -510,7 +510,7 @@ def test_back_up_now_without_a_body_still_backs_up_everything(configured, super_
 
 def test_server_identity_is_never_in_an_organisation_backup(two_orgs, tmp_path, recipient, age_identity, factory):
     sources, ids, alpha = two_orgs
-    planted = sources.knowledge / str(ids["alpha"]) / archive.NEVER_BACKED_UP / "server-id"
+    planted = sources.knowledge / str(ids["alpha"]) / archive.NEVER_BACKED_UP[0] / "server-id"
     planted.parent.mkdir(parents=True, exist_ok=True)
     planted.write_bytes(b"server-identity")
     (tmp_path / "out").mkdir()

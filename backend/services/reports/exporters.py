@@ -1,11 +1,13 @@
 """Report downloads: the ReportResult the screen shows, as a CSV, an Excel workbook or a PDF."""
+import csv
 import io
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from functools import cache, cached_property, partial
-from itertools import groupby
+from itertools import chain, groupby
+from typing import BinaryIO, TextIO
 from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
@@ -36,12 +38,18 @@ from backend.config import PROJECT_DIR
 from backend.schemas.reports import Column, Heatmap, ReportResult, StackedBars
 from backend.schemas.reports import Table as ReportTable
 from backend.services import local_time
-from backend.services.csv_export import csv_lines, csv_safe
+from backend.services.csv_export import csv_safe
 from backend.services.reports.filters import duration_text, round_half_up
 
-EXPORT_ROW_LIMIT = 50_000  # a download stops at this many rows of its long table, and says so
+EXPORT_ROW_LIMIT = 100_000  # a download stops at this many rows of its long table, and says so
 PDF_ROW_LIMIT = 5_000  # a PDF's long table stops here and points to Excel or CSV for the rest
-TRUNCATED = f"This download stops at {EXPORT_ROW_LIMIT:,} rows. Narrow the filters to get the rest."
+
+
+def truncated_note(cap: int) -> str:
+    return f"This download stops at {cap:,} rows. Narrow the filters to get the rest."
+
+
+TRUNCATED = truncated_note(EXPORT_ROW_LIMIT)  # for the immediate path; the writers below read the limit when used
 
 
 def _local(value: datetime | str, zone: ZoneInfo) -> datetime:
@@ -81,11 +89,10 @@ def cell_text(column: Column, value, zone: ZoneInfo) -> str:
 
 
 # --- CSV
-def to_csv(result: ReportResult) -> Iterator[str]:
-    """The report's main table as shown, formula-safe, with a byte-order mark so Excel reads Arabic names."""
-    yield "\N{BYTE ORDER MARK}"
+def _csv_rows(result: ReportResult, chunks: Iterable[list[dict]], row_cap: int) -> Iterator[list[str]]:
+    """The header, then the main table's rows from `chunks`, its total row and, when truncated, the note: as cells."""
     if not result.tables:
-        yield from csv_lines([neutralise(result.title)], [])
+        yield [neutralise(result.title)]
         return
     table = result.tables[0]
     zone = local_time.zone(result.time_zone)
@@ -94,14 +101,35 @@ def to_csv(result: ReportResult) -> Iterator[str]:
         text = cell_text(column, value, zone)
         return neutralise(text) if isinstance(value, str) else text  # a number like -12 stays a number
 
-    def rows() -> Iterator[list[str]]:
-        lines = [*table.rows, table.total] if table.total is not None else table.rows
-        for row in lines:
+    yield [neutralise(c.label) for c in table.columns]
+    for chunk in chunks:
+        for row in chunk:
             yield [cell(c, row.get(c.key)) for c in table.columns]
-        if result.truncated:
-            yield [neutralise(TRUNCATED)]
+    if table.total is not None:
+        yield [cell(c, table.total.get(c.key)) for c in table.columns]
+    if result.truncated:
+        yield [neutralise(truncated_note(row_cap))]
 
-    yield from csv_lines([neutralise(c.label) for c in table.columns], rows())
+
+def to_csv(result: ReportResult) -> Iterator[str]:
+    """The report's main table as shown, formula-safe, with a byte-order mark so Excel reads Arabic names."""
+    yield "\N{BYTE ORDER MARK}"
+    rows = [result.tables[0].rows] if result.tables else []
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    for cells in _csv_rows(result, rows, EXPORT_ROW_LIMIT):
+        writer.writerow(cells)
+        yield buffer.getvalue()
+        buffer.seek(0)
+        buffer.truncate(0)
+
+
+def write_csv(result: ReportResult, out: TextIO, chunks: Iterable[list[dict]], row_cap: int) -> None:
+    """The same file as to_csv, written to `out` as the rows arrive; the main table's rows come from `chunks`."""
+    out.write("\N{BYTE ORDER MARK}")
+    writer = csv.writer(out)
+    for cells in _csv_rows(result, chunks, row_cap):
+        writer.writerow(cells)
 
 
 # --- Excel
@@ -170,26 +198,32 @@ def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> 
     return cell
 
 
-def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool) -> None:
+def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool, chunks: Iterable[list[dict]],
+                 row_cap: int) -> None:
+    """The table, its rows taken from `chunks`. Widths come from the first chunk and the total row."""
     bold = Font(bold=True)
-    lines = [*table.rows, table.total] if table.total is not None else table.rows
+    rest = iter(chunks)
+    first = next(rest, [])
+    lines = [*first, table.total] if table.total is not None else first
     # Widths go in before the rows: a write-only sheet writes its columns' settings first.
     for i, c in enumerate(table.columns, start=1):
         longest = max((len(cell_text(c, row.get(c.key), zone)) for row in lines), default=0)
         ws.column_dimensions[get_column_letter(i)].width = min(max(longest, len(c.label)) + 2, _COLUMN_WIDTH_MAX)
     ws.freeze_panes = "A2"
     ws.append([_xlsx_text(ws, c.label, bold) for c in table.columns])
-    for row in table.rows:
-        ws.append([_xlsx_cell(ws, c, row.get(c.key), zone, None) for c in table.columns])
+    for chunk in chain([first], rest):
+        for row in chunk:
+            ws.append([_xlsx_cell(ws, c, row.get(c.key), zone, None) for c in table.columns])
     if table.total is not None:
         ws.append([_xlsx_cell(ws, c, table.total.get(c.key), zone, bold) for c in table.columns])
     if truncated:
         ws.append([])
-        ws.append([_xlsx_text(ws, TRUNCATED)])
+        ws.append([_xlsx_text(ws, truncated_note(row_cap))])
 
 
-def to_xlsx(result: ReportResult) -> bytes:
-    """One sheet per table, numbers as numbers and text as text. Write-only keeps a 50,000-row file light."""
+def write_xlsx(result: ReportResult, out: BinaryIO, chunks: Iterable[list[dict]], row_cap: int) -> None:
+    """One sheet per table, numbers as numbers and text as text, saved to the open file `out`. Write-only keeps a big
+    file light; the first table's rows come from `chunks`, every other table's from itself."""
     wb = Workbook(write_only=True)
     zone = local_time.zone(result.time_zone)
     taken = {"history"}  # Excel reserves this name
@@ -197,9 +231,14 @@ def to_xlsx(result: ReportResult) -> bytes:
         ws = wb.create_sheet(_sheet_title("Report", taken))
         ws.append([_xlsx_text(ws, result.title)])
     for i, table in enumerate(result.tables):
-        _write_sheet(wb.create_sheet(_sheet_title(table.title, taken)), table, zone, result.truncated and i == 0)
-    out = io.BytesIO()
+        _write_sheet(wb.create_sheet(_sheet_title(table.title, taken)), table, zone, result.truncated and i == 0,
+                     chunks if i == 0 else [table.rows], row_cap)
     wb.save(out)
+
+
+def to_xlsx(result: ReportResult) -> bytes:
+    out = io.BytesIO()
+    write_xlsx(result, out, [result.tables[0].rows] if result.tables else [], EXPORT_ROW_LIMIT)
     return out.getvalue()
 
 
@@ -564,16 +603,16 @@ class _NumberedCanvas(canvas.Canvas):
         super().save()
 
 
-def to_pdf(result: ReportResult) -> bytes:
+def to_pdf(result: ReportResult, row_cap: int | None = None) -> bytes:
     """The report as the screen shows it: header, filters, cards, charts and tables, on landscape A4."""
     _register()
     try:
-        return _pdf(result, split_rows=False)
+        return _pdf(result, split_rows=False, row_cap=row_cap)
     except LayoutError:  # a row taller than a page (a very long summary): again, letting rows split across pages
-        return _pdf(result, split_rows=True)  # which is slower, so only when it's needed
+        return _pdf(result, split_rows=True, row_cap=row_cap)  # which is slower, so only when it's needed
 
 
-def _pdf(result: ReportResult, *, split_rows: bool) -> bytes:
+def _pdf(result: ReportResult, *, split_rows: bool, row_cap: int | None) -> bytes:
     s = _styles()
     zone = local_time.zone(result.time_zone)
     out = io.BytesIO()
@@ -594,6 +633,6 @@ def _pdf(result: ReportResult, *, split_rows: bool) -> bytes:
     for table in result.tables:
         story += _table(table, zone, s, doc.width, split_rows)
     if result.truncated:
-        story += [Spacer(1, 6), _para(TRUNCATED, s["body"])]
+        story += [Spacer(1, 6), _para(truncated_note(row_cap or EXPORT_ROW_LIMIT), s["body"])]
     doc.build(story, canvasmaker=partial(_NumberedCanvas, footer=f"{result.organisation} · {result.title}"))
     return out.getvalue()

@@ -5,8 +5,14 @@ departments only when they are the organisation's own, the rest only counted; a 
 other field, one nobody has listed yet, only as used. Later report filters are recorded as used until they are added
 to KEPT or COUNTED on purpose.
 """
+from typing import TYPE_CHECKING
+
 from backend.schemas.reports import ReportFilters
-from backend.services.reports.filters import mask_number
+from backend.services.reports.filters import NO_DEPARTMENT, mask_number, scoped_filters
+
+if TYPE_CHECKING:
+    from backend.services.reports.registry import ReportContext
+    from backend.services.scope import OrgScope
 
 KEPT = frozenset({
     "range", "date_from", "date_to", "hours", "outcomes", "caller_match", "callers", "include_test", "returned",
@@ -41,3 +47,11 @@ def audit_filters(filters: ReportFilters, *, known_people: frozenset[str] = froz
         else:
             out[field] = True
     return out
+
+
+def scoped_audit_filters(filters: ReportFilters, scope: "OrgScope", ctx: "ReportContext") -> dict:
+    """audit_filters for a download as the viewer's access narrows it. The one place a download's audit line gets its
+    filters, for the file made at once and the background job alike."""
+    return audit_filters(scoped_filters(filters, scope, ctx.people_departments),
+                         known_people=frozenset(ctx.people_departments),
+                         known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})

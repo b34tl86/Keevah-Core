@@ -9,6 +9,7 @@ import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
 import { knowledgeKeys } from "@/features/knowledge/api";
 import { setupKeys } from "@/features/setup/api";
+import { reportKeys } from "@/features/reports/api";
 import { templateKeys } from "@/features/reports/templates";
 import { systemKeys } from "@/features/system/api";
 import type { AiNotice, BackupStatus, Me, Tenant } from "@/types/api";
@@ -123,7 +124,7 @@ describe("Danger zone: who sees it", () => {
     expect(within(zone).getByRole("heading", { name: "Danger zone" })).toBeInTheDocument();
     expect(
       within(zone).getByText(
-        "Erase this organisation's calls, transcripts, messages, Couldn't answer questions, usage figures, test calls and report templates that save a caller number. Its settings, users and knowledge stay. This can't be undone.",
+        "Erase this organisation's calls, transcripts, messages, Couldn't answer questions, usage figures, test calls, report downloads and report templates that save a caller number. Its settings, users and knowledge stay. This can't be undone.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -205,6 +206,7 @@ describe("Danger zone: Remove organisation", () => {
       queryClient.setQueryData(key, { cached: true });
     }
     queryClient.setQueryData(templateKeys.list(7), { mine: [], shared: [] });
+    queryClient.setQueryData(reportKeys.exports(8), []);
     const zone = await dangerZone();
     // An unsaved change doesn't hold it up: there's nothing left to save it to.
     await user.selectOptions(screen.getByLabelText("Keep call history for"), "90 days");
@@ -254,6 +256,7 @@ describe("Danger zone: Remove organisation", () => {
     expect(queryClient.getQueryData(knowledgeKeys.pages({ tenant_id: 8 }, 3))).toBeUndefined();
     // The template lists are asked again: a removed organisation's templates are gone.
     expect(queryClient.getQueryState(templateKeys.list(7))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(reportKeys.exports(8))?.isInvalidated).toBe(true); // and its downloads
     // Nobody else's.
     expect(queryClient.getQueryData(setupKeys.testCall(7, 41))).toEqual({ cached: true });
     expect(queryClient.getQueryData(knowledgeKeys.pages({ tenant_id: 7 }, 3))).toEqual({ cached: true });
@@ -341,7 +344,7 @@ describe("Danger zone: Remove organisation", () => {
   });
 });
 
-const CLEARED = { erased: { calls: 1204, questions: 3, usage_hours: 48, test_calls: 1, dead_letters: 0, report_templates: 0 } };
+const CLEARED = { erased: { calls: 1204, questions: 3, usage_hours: 48, test_calls: 1, dead_letters: 0, report_templates: 0, report_downloads: 0 } };
 
 describe("Danger zone: the confirm dialog", () => {
   it("a name ending in s takes only an apostrophe", async () => {
@@ -361,7 +364,7 @@ describe("Danger zone: the confirm dialog", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Clear Acme Corp's history?" });
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     expect(dialog).toHaveTextContent(
-      "Its calls, transcripts, messages, Couldn't answer questions, usage figures, test calls and report templates that save a caller number are erased for good; its settings, users and knowledge stay.",
+      "Its calls, transcripts, messages, Couldn't answer questions, usage figures, test calls, report downloads and report templates that save a caller number are erased for good; its settings, users and knowledge stay.",
     );
     expect(dialog).toHaveTextContent("On its setup checklist, “Test call completed” goes back to “To do”.");
     expect(await within(dialog).findByText("Earlier nightly backups keep a copy until the last 14 backups have been replaced.")).toBeInTheDocument();
@@ -370,7 +373,7 @@ describe("Danger zone: the confirm dialog", () => {
     const clear = within(dialog).getByRole("button", { name: "Clear history" });
     // Said again as the button is reached: what goes.
     expect(clear).toHaveAccessibleDescription(
-      "Its calls, transcripts, messages, Couldn't answer questions, usage figures, test calls and report templates that save a caller number are erased for good; its settings, users and knowledge stay.",
+      "Its calls, transcripts, messages, Couldn't answer questions, usage figures, test calls, report downloads and report templates that save a caller number are erased for good; its settings, users and knowledge stay.",
     );
     expect(clear).toBeDisabled();
     await user.type(field, "acme corp");
@@ -423,6 +426,7 @@ describe("Danger zone: Clear history", () => {
       ["setup", "test-calls", 7],
       ["knowledge", "overview", 7],
       [...templateKeys.list(7)],
+      [...reportKeys.exports(7)],
     ];
     for (const key of earlier) queryClient.setQueryData(key, { cached: true });
     await waitFor(() => expect(asked).toEqual(expect.arrayContaining(["board", "tenant 7"])));
@@ -448,7 +452,7 @@ describe("Danger zone: Clear history", () => {
     mockOrganisations([makeTenant()]);
     server.use(
       http.post("/api/tenants/:id/clear-history", () =>
-        HttpResponse.json({ erased: { calls: 1, questions: 0, usage_hours: 1, test_calls: 0, dead_letters: 2, report_templates: 0 } }),
+        HttpResponse.json({ erased: { calls: 1, questions: 0, usage_hours: 1, test_calls: 0, dead_letters: 2, report_templates: 0, report_downloads: 0 } }),
       ),
     );
     const { user } = renderEditView();
@@ -572,7 +576,7 @@ describe("Danger zone: report templates", () => {
     mockOrganisations([makeTenant()]);
     server.use(
       http.post("/api/tenants/:id/clear-history", () =>
-        HttpResponse.json({ erased: { calls: 1, questions: 0, usage_hours: 1, test_calls: 0, dead_letters: 0, report_templates: 2 } }),
+        HttpResponse.json({ erased: { calls: 1, questions: 0, usage_hours: 1, test_calls: 0, dead_letters: 0, report_templates: 2, report_downloads: 0 } }),
       ),
     );
     const { user } = renderEditView();
@@ -584,6 +588,27 @@ describe("Danger zone: report templates", () => {
 
     expect(await within(zone).findByText(
       "Cleared: 1 call, 0 questions, 1 hour of usage, 0 test calls and 2 report templates.",
+    )).toBeInTheDocument();
+  });
+});
+
+describe("Danger zone: report downloads", () => {
+  it("names the report downloads that went, when there were any", async () => {
+    mockOrganisations([makeTenant()]);
+    server.use(
+      http.post("/api/tenants/:id/clear-history", () =>
+        HttpResponse.json({ erased: { calls: 1, questions: 0, usage_hours: 1, test_calls: 0, dead_letters: 0, report_templates: 0, report_downloads: 3 } }),
+      ),
+    );
+    const { user } = renderEditView();
+    const zone = await dangerZone();
+
+    await user.click(within(zone).getByRole("button", { name: "Clear history…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText("Type the organisation's name to confirm"), "Acme Corp{Enter}");
+
+    expect(await within(zone).findByText(
+      "Cleared: 1 call, 0 questions, 1 hour of usage, 0 test calls and 3 report downloads.",
     )).toBeInTheDocument();
   });
 });

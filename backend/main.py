@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 
 from fastapi import FastAPI
@@ -51,6 +53,8 @@ from backend.services.alerts import AlertEngine, monitors
 from backend.services.backup import restore as backup_restore
 from backend.services.backup import runner as backups
 from backend.services.knowledge import jobs as knowledge_jobs
+from backend.services.reports import export_jobs
+from backend.services.reports.worker import render_pool
 from backend.services.retention import purge_once
 from backend.services.scheduler import Job, scheduler
 from backend.services.test_calls import jobs as test_call_jobs
@@ -59,6 +63,7 @@ from backend.spa import register_spa
 
 # Before the app starts: keys and passwords are taken out of every log line, and the level is LOG_LEVEL's (INFO).
 log_safety.configure(settings)
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -87,13 +92,32 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     for job in webhooks.jobs(SessionLocal):  # sending webhook events: only where the timed jobs run
         scheduler.add(job)
-    if await scheduler.start():
+    for job in export_jobs.jobs(SessionLocal):  # background downloads: expired files and old rows go hourly
+        scheduler.add(job)
+    exports_task = None
+    holds_lock = await scheduler.start()
+    if holds_lock:
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
         knowledge_jobs.resume_interrupted(engine)  # likewise once: reads the last run left unfinished
     try:
+        if holds_lock:  # background downloads: likewise one process only, so builds run one at a time
+            render_pool.start()  # inside the try, so the finally always stops it
+            try:
+                export_jobs.recover_interrupted(SessionLocal)
+            except Exception:  # never stops the start; the worker fails anything still running before it claims
+                log.exception("Couldn't recover the downloads a restart interrupted")
+            exports_task = asyncio.create_task(export_jobs.work(SessionLocal, render_pool))
         yield
     finally:
         alert_service.install(None)
+        # The downloads end before the lock is let go: another process may take it, and start its own worker, at once
+        try:
+            if exports_task is not None:
+                exports_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await exports_task
+        finally:
+            render_pool.stop()
         await scheduler.stop()
 
 

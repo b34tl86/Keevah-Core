@@ -41,6 +41,11 @@ const LABELS: Record<string, string> = {
   "user.invite_failed": "Couldn't email an invite",
   "call_logs.exported": "Exported call logs",
   "reports.exported": "Downloaded a report",
+  "reports.export_requested": "Asked for a report download",
+  "reports.export_ready": "Report download ready",
+  "reports.export_downloaded": "Downloaded a prepared report",
+  "reports.export_failed": "Couldn't prepare a report download",
+  "reports.export_expired": "A report download expired",
   "reports.template_saved": "Saved a report template",
   "reports.template_changed": "Changed a report template",
   "reports.template_shared": "Shared a report template",
@@ -161,6 +166,22 @@ const LABELS: Record<string, string> = {
 
 const CALENDAR_PROVIDERS: Record<string, string> = { google: "Google", microsoft: "Microsoft 365" };
 const FORMAT_NAMES: Record<string, string> = { pdf: "PDF", xlsx: "Excel", csv: "CSV" };
+// Why a background download failed or expired, in plain words. Never a caller number or a template name.
+const EXPORT_REASONS: Record<string, string> = {
+  error: "Something went wrong while building it.",
+  storage: "The file could not be stored.",
+  access_changed: "Your access changed before it was built.",
+  interrupted: "It was interrupted by a restart.",
+  template_deleted: "The template was deleted.",
+  template_refused: "The template no longer allowed it.",
+  timeout: "It took too long to build.",
+  crashed: "The build stopped unexpectedly.",
+  retention: "The calls it covered passed the retention period.",
+  time: "Kept for a day.",
+  erased: "A caller's data was erased.", // only a caller erase expires with this reason; Clear history deletes them
+  missing: "The file was gone.",
+};
+const BACKGROUND_EXPORTS = new Set(["requested", "ready", "downloaded", "failed", "expired"].map((s) => `reports.export_${s}`));
 
 // Field names as the settings pages label them; anything else is humanised.
 const FIELD_LABELS: Record<string, string> = {
@@ -276,11 +297,14 @@ export function eventSummary(event: AuditEvent): string {
     const filters = Object.keys((d.filters as Record<string, unknown>) ?? {});
     return `${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}${filters.length ? `, filtered by ${filters.map(humanize).join(", ").toLowerCase()}` : ""}`;
   }
-  if (event.action === "reports.exported" && typeof d.report === "string" && typeof d.format === "string" && typeof d.rows === "number") {
+  if ((event.action === "reports.exported" || BACKGROUND_EXPORTS.has(event.action)) && typeof d.report === "string" && typeof d.format === "string") {
     // A report added later falls back to its key.
     const title = isReportKey(d.report) ? REPORT_TITLES[d.report] : humanize(d.report);
     const format = FORMAT_NAMES[d.format] ?? d.format.toUpperCase();
-    return `${title} as ${format}, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}`;
+    // Only the report, format, row count and a plain reason: the filters and the template are left out.
+    const rows = typeof d.rows === "number" ? `, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}` : "";
+    const why = typeof d.reason === "string" ? EXPORT_REASONS[d.reason] : undefined;
+    return `${title} as ${format}${rows}${why ? `. ${why}` : ""}`;
   }
   if (event.action === "reports.template_shared") {
     const roles = Array.isArray(d.roles) ? d.roles.length : 0;
@@ -474,6 +498,7 @@ const CALLER_DATA_WORDS: Record<string, [string, string]> = {
   unsaved_calls: ["unsaved call", "unsaved calls"],
   audit_lines: ["audit line blanked", "audit lines blanked"],
   report_templates: ["report template", "report templates"],
+  report_downloads: ["report download", "report downloads"],
 };
 
 /** Caller data requests (#37): which caller (a reference, never the number), and how much was found or erased. */

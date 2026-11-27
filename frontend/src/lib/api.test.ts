@@ -266,7 +266,7 @@ describe("file downloads", () => {
     expect(fileNameFrom(null)).toBeNull();
     expect(fileNameFrom("inline")).toBeNull();
   });
-  it("postForFile sends the CSRF header and returns the bytes and the name, or the API's error", async () => {
+  it("postForFile sends the CSRF header and returns the bytes, the name and the status, or the API's error", async () => {
     const seen: { csrf?: string | null; body?: unknown } = {};
     let refuse = false;
     server.use(http.post("/api/r", async ({ request }) => {
