@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { parseUtc } from "@/lib/format";
-import { REPORT_TITLES, type ReportKey, type ReportResult } from "./types";
+import { reportTitle, type ReportKey, type ReportResult } from "./types";
 
 function generatedAt(result: ReportResult): string {
   const at = parseUtc(result.generated_at);
@@ -14,7 +14,7 @@ function generatedAt(result: ReportResult): string {
  * chips follow as one line (R8), in place of the editable chips.
  */
 export function ReportHeader({ reportKey, result, title, subtitle, actions }: {
-  reportKey: ReportKey;
+  reportKey: ReportKey | "custom";
   /** Undefined while the first run loads: the title alone. */
   result: ReportResult | undefined;
   /** A saved template's name, in place of the report's title. */
@@ -26,7 +26,7 @@ export function ReportHeader({ reportKey, result, title, subtitle, actions }: {
   return (
     <div className="space-y-2">
       <PageHeader
-        title={title ?? result?.title ?? REPORT_TITLES[reportKey]}
+        title={title ?? result?.title ?? reportTitle(reportKey)}
         back={{ to: "/reports", label: "Reports", className: "print:hidden" }}
         description={
           result && (

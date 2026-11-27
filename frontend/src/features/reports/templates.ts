@@ -22,7 +22,7 @@ export interface Shares {
 export interface TemplateSummary {
   id: number;
   name: string;
-  report_key: ReportKey;
+  report_key: ReportKey | "custom";
   report_title: string;
   /** "A colleague" when the owner has no full name; the server decides. */
   owner_name: string;
@@ -64,7 +64,7 @@ export interface TemplateRunRequest {
 
 export interface TemplateCreate {
   name: string;
-  report_key: ReportKey;
+  report_key: ReportKey | "custom";
   filters: ReportFilters;
   sort: string | null;
   desc: boolean;

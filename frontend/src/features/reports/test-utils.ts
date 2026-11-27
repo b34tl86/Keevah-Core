@@ -7,7 +7,7 @@ import type { Me } from "@/types/api";
 import { TemplatePage } from "./TemplatePage";
 import { DEFAULT_FILTERS } from "./useReportFilters";
 import type { ReportTemplate, TemplateList, TemplateSummary } from "./templates";
-import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportJob, type ExportRequest, type ReportCatalog,
+import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportJob, type ExportRequest, type FieldInfo, type ReportCatalog,
   type ReportOutcome, type ReportRequest, type ReportResult, type Table } from "./types";
 
 const DESCRIPTIONS = {
@@ -24,12 +24,48 @@ const DESCRIPTIONS = {
 };
 export const col = (key: string, label: string, kind: ColumnKind, sortable = false): Column => ({ key, label, kind, sortable });
 
+const field = (key: string, label: string, kind: ColumnKind, more: Partial<FieldInfo> = {}): FieldInfo =>
+  ({ key, label, kind, sortable: true, aggregate: null, encrypted: false, ...more });
+const SUM = { aggregate: "sum" } as const;
+const COUNT = { aggregate: "count_true" } as const;
+const SUMMARY = { sortable: false, encrypted: true } as const;
+
+/** The custom report's 22 fields, as the server's FIELDS lists them (backend/services/reports/fields.py). */
+export const makeFields = (): FieldInfo[] => [
+  field("started_at", "Date and time", "datetime"),
+  field("caller_id", "Caller number", "text"),
+  field("caller_name", "Caller name", "text"),
+  field("caller_company", "Company", "text"),
+  field("reference_number", "Reference", "text"),
+  field("intent_detected", "Reason for calling", "text"),
+  field("disposition", "Outcome", "text"),
+  field("duration_seconds", "Length", "duration", SUM),
+  field("department", "Department", "text"),
+  field("put_through_to", "Put through to", "text"),
+  field("transferred_to_extension", "Extension", "text"),
+  field("transfer_warm", "Warm", "bool", COUNT),
+  field("transfer_wait_seconds", "Wait", "duration", SUM),
+  field("after_hours", "After hours", "bool", COUNT),
+  field("callback_number", "Callback number", "text"),
+  field("returned_at", "Returned", "datetime"),
+  field("is_test", "Test call", "bool", COUNT),
+  field("flagged", "Asked for instructions", "bool", COUNT),
+  field("needs_attention", "Needs attention", "bool", COUNT),
+  field("spam", "Likely spam", "bool", COUNT),
+  field("ai_summary", "Summary", "text", SUMMARY),
+  field("action_items", "Action items", "text", SUMMARY),
+];
+
+/** The fields offered to someone without calls.view: no summaries or action items (20). */
+export const FIELDS_WITHOUT_SUMMARIES: FieldInfo[] = makeFields().filter((f) => !f.encrypted);
+
 export function makeCatalog(overrides: Partial<ReportCatalog> = {}): ReportCatalog {
   return {
     reports: REPORT_KEYS.map((key) => ({ key, title: REPORT_TITLES[key], description: DESCRIPTIONS[key] })),
     departments: [{ key: "sales", label: "Sales" }, { key: "support", label: "Support" }, { key: "none", label: "No department" }],
     people: ["Ana Kaya", "Bo Lee"],
     can_export: true,
+    fields: makeFields(),
     ...overrides,
   };
 }
@@ -49,7 +85,7 @@ export const DEPARTMENT_TABLE: Table = {
   rows: [dept("Sales", 54, 20, 25, 0.463, 5, 2, 4, 192, 21, 4), dept("Support", 60, 30, 15, 0.25, 8, 3, 7, 65, 14, 5),
     dept("No department", 6, 4, 0, 0, 1, 0, 1, null, null, 0)],
   total: dept("Total", 120, 54, 40, 0.333, 14, 5, 12, 130, 18, 9),
-  total_rows: 3, page: 1, page_size: 3,
+  total_rows: 3, page: 1, page_size: 3, groups: [],
 };
 
 const SERIES: ReportOutcome[] = ["completed", "transferred", "voicemail", "abandoned", "blocked"];
@@ -75,6 +111,10 @@ export function makeReportResult(overrides: Partial<ReportResult> = {}): ReportR
     tables: [DEPARTMENT_TABLE],
     truncated: false,
     preparing: false,
+    line: null,
+    page: { orientation: "landscape", paper: "a4" },
+    formats: null,
+    download_limit: null,
     ...overrides,
   };
 }

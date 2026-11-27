@@ -11,7 +11,7 @@ export const EXPORT_TIMEOUT_MS = 120_000;
 export const reportKeys = {
   all: ["reports"] as const,
   catalog: (tenantId: number | null) => ["reports", "catalog", tenantId] as const,
-  run: (key: ReportKey, req: ReportRequest) => ["reports", "run", key, req] as const,
+  run: (key: ReportKey | "custom", req: ReportRequest) => ["reports", "run", key, req] as const,
   // Background downloads (GET /api/reports/exports): every organisation's list, and one organisation's
   exportsAll: ["reports", "exports"] as const,
   exports: (tenantId: number | null) => ["reports", "exports", tenantId] as const,
@@ -28,7 +28,7 @@ export const catalogQuery = (tenantId: number | null) =>
     staleTime: 5 * 60_000, // the reports, departments and people change rarely
   });
 
-export const runReport = (key: ReportKey, req: ReportRequest, signal?: AbortSignal) =>
+export const runReport = (key: ReportKey | "custom", req: ReportRequest, signal?: AbortSignal) =>
   request<ReportResult>(`/api/reports/${key}`, {
     method: "POST",
     body: req,
@@ -42,7 +42,7 @@ export const PREPARING_REFETCH_MS = 15_000;
 export const refetchWhilePreparing = (query: { state: { data?: ReportResult } }): number | false =>
   query.state.data?.preparing ? PREPARING_REFETCH_MS : false;
 
-export const reportQuery = (key: ReportKey, req: ReportRequest) =>
+export const reportQuery = (key: ReportKey | "custom", req: ReportRequest) =>
   queryOptions({
     queryKey: reportKeys.run(key, req),
     queryFn: ({ signal }) => runReport(key, req, signal),
@@ -71,7 +71,7 @@ export async function saveOrJob(result: FileResult, fallback: string): Promise<D
 }
 
 /** Downloads the report: saved under the server's name (or the report's key), or handed to the background. */
-export async function downloadReport(key: ReportKey, req: ExportRequest): Promise<DownloadOutcome> {
+export async function downloadReport(key: ReportKey | "custom", req: ExportRequest): Promise<DownloadOutcome> {
   const result = await api.postForFile(`/api/reports/${key}/export`, req, {
     query: tenantQuery(req.filters),
     timeoutMs: EXPORT_TIMEOUT_MS,

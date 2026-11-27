@@ -428,6 +428,10 @@ describe("report downloads", () => {
     expect(eventSummary(event("reports.exported", { report: "call_detail", format: "pdf", rows: 1, filters: {} })))
       .toBe("Call detail as PDF, 1 row");
   });
+  it("names a custom report's download, and its template", () => {
+    expect(eventSummary(event("reports.exported", { report: "custom", format: "pdf", rows: 12 }))).toBe("Custom report as PDF, 12 rows");
+    expect(eventSummary(event("reports.template_saved", { report: "custom" }))).toBe("Custom report");
+  });
   it("name the background download's steps", () => {
     expect(["requested", "ready", "downloaded", "failed", "expired"].map((s) => eventLabel(`reports.export_${s}`))).toEqual([
       "Asked for a report download", "Report download ready", "Downloaded a prepared report",

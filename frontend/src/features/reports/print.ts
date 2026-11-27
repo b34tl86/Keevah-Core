@@ -1,8 +1,18 @@
 // Printing a report: the page prints as the PDF reads, in the light theme whatever the screen shows.
 import { useEffect } from "react";
+import type { PageSetup } from "./types";
 
-/** The report's printed page, A4 landscape as its PDF is. Rendered by the report, so only a report prints on it. */
-export const PRINT_PAGE = "@media print { @page { size: A4 landscape; margin: 12mm } }";
+const PAPER: Record<PageSetup["paper"], string> = { a4: "A4", letter: "Letter" };
+
+/**
+ * The report's printed page, on the paper its PDF uses: A4 landscape unless a custom report chose otherwise.
+ * Rendered by the report (ReportBody), so only a report prints on it.
+ */
+export const printPage = ({ orientation, paper }: PageSetup = { orientation: "landscape", paper: "a4" }): string =>
+  `@media print { @page { size: ${PAPER[paper]} ${orientation}; margin: 12mm } }`;
+
+/** Every ready-made report's page. */
+export const PRINT_PAGE = printPage();
 
 /** Prints in the light theme: takes `dark` off <html> just before printing and puts it back after, if it was there. */
 export function usePrintLightTheme(): void {
