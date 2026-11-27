@@ -33,6 +33,7 @@ from backend.schemas.account import (
     TwoStepSetupOut,
     TwoStepStatusOut,
 )
+from backend.schemas.report_schedules import ReportEmailOut
 from backend.schemas.auth import ChangePasswordRequest, MeResponse, SessionOut
 from backend.services import (
     account_service,
@@ -47,6 +48,7 @@ from backend.services import (
 )
 from backend.services.auth_service import hash_password
 from backend.services.errors import field_error
+from backend.services.reports import schedules
 from backend.services.scope import ORG_NOT_FOUND, me_scope, usable_memberships
 from backend.services.security_policy import (
     get_policy,
@@ -226,6 +228,20 @@ def new_recovery_codes(request: Request, body: ConfirmedChange, response: Respon
     security_mail.notify(db, background, user.email, security_mail.NEW_RECOVERY_CODES)
     response.headers.update(sign_in.NO_STORE)
     return RecoveryCodesOut(recovery_codes=codes)
+
+
+# ------------------------------------------------------------------ report emails
+
+@router.get("/auth/report-emails", response_model=list[ReportEmailOut])
+def report_emails(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The scheduled reports emailed to you, in every organisation you belong to."""
+    return schedules.my_report_emails(db, user)
+
+
+@router.delete("/auth/report-emails/{recipient_id}", status_code=status.HTTP_204_NO_CONTENT)
+def stop_report_email(recipient_id: int, request: Request, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    schedules.unsubscribe(db, user, recipient_id, request)
 
 
 # ------------------------------------------------------------------ devices

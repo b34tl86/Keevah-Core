@@ -4,8 +4,8 @@ from datetime import date
 from sqlalchemy import select
 
 from backend.database import utcnow
-from backend.models import AuditEvent, ReportScheduleRun
-from tests.schedule_helpers import make_schedule, make_template, mid
+from backend.models import AuditEvent, ReportScheduleRecipient, ReportScheduleRun
+from tests.schedule_helpers import last_audit, make_schedule, make_template, mid
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 
@@ -76,3 +76,49 @@ def test_list_shows_only_own_schedules(admin_client, super_admin_client, db, ten
 def test_recipients_for_colleagues_private_template_is_404(admin_client, db, tenant, owner):
     private = make_template(db, tenant, owner)  # Admins hold reports.share
     assert admin_client.get(f"/api/report-schedules/recipients?template_id={private.id}").status_code == 404
+
+
+def test_unsubscribe_deletes_row_and_audits(manager_client, db, tenant, owner, manager):
+    s = make_schedule(db, make_template(db, tenant, owner, share_departments=["billing"]), owner, [owner, manager])
+    [row] = manager_client.get("/auth/report-emails").json()
+    assert row["template_name"] == "Weekly calls" and row["owner_name"] == "Owner"
+    assert set(row) == {"id", "organisation", "template_name", "every", "at", "weekday", "monthday", "owner_name"}
+    assert manager_client.delete(f"/auth/report-emails/{row['id']}", headers=H).status_code == 204
+    assert manager_client.get("/auth/report-emails").json() == []
+    event = last_audit(db, "reports.schedule_unsubscribed")
+    assert event.details == {"schedule_id": s.id, "template_id": s.template_id}
+    assert event.tenant_id == tenant.id and event.actor_id == manager.id and event.actor_role == "manager"
+    assert db.scalar(select(ReportScheduleRecipient.id).where(ReportScheduleRecipient.membership_id == mid(manager))) is None
+    assert db.scalar(select(ReportScheduleRecipient.id).where(ReportScheduleRecipient.membership_id == mid(owner)))
+
+
+def test_cannot_unsubscribe_someone_else(staff_client, db, tenant, owner, manager):
+    s = make_schedule(db, make_template(db, tenant, owner, share_departments=["billing"]), owner, [manager])
+    rid = db.scalar(select(ReportScheduleRecipient.id).where(ReportScheduleRecipient.schedule_id == s.id))
+    r = staff_client.delete(f"/auth/report-emails/{rid}", headers=H)
+    assert r.status_code == 404 and r.json()["detail"] == "Not found"
+    assert staff_client.get("/auth/report-emails").json() == []
+    assert db.scalar(select(ReportScheduleRecipient.id).where(ReportScheduleRecipient.id == rid)) == rid
+    assert staff_client.delete("/auth/report-emails/999999", headers=H).status_code == 404
+
+
+def test_report_emails_need_sign_in(client):
+    assert client.get("/auth/report-emails").status_code == 401
+    assert client.delete("/auth/report-emails/1", headers=H).status_code in (401, 403)
+
+
+def test_report_emails_span_organisations_ordered_and_show_only_own_rows(manager_client, db, tenant, owner, manager):
+    from backend.models import MemberRole
+    from tests.conftest import add_membership, make_member, make_tenant
+
+    other = make_tenant(db, "Acme", "acme")
+    their_owner = make_member(db, other, "owner@acme.test", MemberRole.owner)
+    add_membership(db, manager, other, MemberRole.manager)
+    t1 = make_template(db, tenant, owner, share_departments=["billing"], name="Zeta")
+    t2 = make_template(db, other, their_owner, share_departments=["billing"], name="Alpha")
+    make_schedule(db, t1, owner, [owner, manager])
+    make_schedule(db, t2, their_owner, [their_owner, manager])
+    rows = manager_client.get("/auth/report-emails").json()
+    assert [(r["organisation"], r["template_name"]) for r in rows] == sorted(
+        [(tenant.name, "Zeta"), ("Acme", "Alpha")])
+    assert len(rows) == 2
