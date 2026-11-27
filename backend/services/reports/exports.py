@@ -21,9 +21,9 @@ from backend.schemas.reports import ExportOut, ReportRequest
 from backend.services import audit_service, identity
 from backend.services.crypto import keyed_digest
 from backend.services.reports import epoch, registry, render, templates
-from backend.services.reports.audit import scoped_audit_filters
+from backend.services.reports.audit import audit_definition, scoped_audit_filters
 from backend.services.reports.filters import resolve_period
-from backend.services.reports.registry import REPORTS, ReportContext
+from backend.services.reports.registry import ReportContext, report_def
 from backend.services.scope import OrgScope
 
 log = logging.getLogger(__name__)
@@ -338,9 +338,11 @@ def request_export(db: Session, scope: OrgScope, report_key: str, req: ReportReq
     # The caller's ref from the filters as asked, not as stored: someone else's template stores the number masked
     details: dict = {"report": report_key, "format": fmt, "rows": rows,
                      "filters": scoped_audit_filters(saved.filters, scope, ctx),
-                     **registry.view_details(REPORTS[report_key], req.filters, scope)}
+                     **registry.view_details(report_def(report_key), req.filters, scope)}
     if template_id is not None:
         details["template"] = template_id
+    if req.definition is not None:  # never a label
+        details["definition"] = audit_definition(req.definition)
     audit_service.record_in(db, scope, "reports.export_requested", request=request, target_type="report_export",
                             target_id=job.public_id, details=details)
     db.commit()
@@ -352,7 +354,7 @@ def export_out(export: ReportExport, now: datetime) -> ExportOut:
                                            and export.expires_at <= now)
     status = "preparing" if export.status in ACTIVE else "expired" if expired else export.status
     rows = export.rows if export.rows is not None else min(export.counted_rows, render.row_cap_for(export.fmt))
-    return ExportOut(id=export.public_id, report=export.report_key, title=REPORTS[export.report_key].title,
+    return ExportOut(id=export.public_id, report=export.report_key, title=report_def(export.report_key).title,
                      format=export.fmt, status=status, rows=rows, truncated=export.truncated,
                      created_at=export.created_at, expires_at=export.expires_at, error=export.error)
 

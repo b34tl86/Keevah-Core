@@ -26,6 +26,8 @@ class ReportTemplate(Base):
     filters: Mapped[dict] = mapped_column(JSON, default=dict)  # ReportFilters JSON, defaults and tenant_id left out
     sort: Mapped[str | None] = mapped_column(String(40))
     desc: Mapped[bool] = mapped_column(default=True)
+    # A custom report's CustomDefinition JSON (Project 5); None for a ready-made report
+    definition: Mapped[dict | None] = mapped_column(JSON)
     version: Mapped[int] = mapped_column(default=1)  # +1 on every change; Project 3 pauses schedules on it
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)

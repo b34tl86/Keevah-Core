@@ -20,6 +20,7 @@ from pydantic import (
 from backend.models import Disposition
 from backend.schemas.report_builder import CustomDefinition, Formats, PageSetup, check_request
 from backend.services.dashboard_stats import MAX_DAYS
+from backend.services.reports.fields import Kind
 
 MAX_SECONDS = 86400  # a day; the screen caps the call length filter at the same
 FIRST_DAY, LAST_DAY = date(2000, 1, 1), date(2099, 12, 31)  # custom dates; the screen's URL parser keeps the same
@@ -179,7 +180,7 @@ class Heatmap(BaseModel):
 class Column(BaseModel):
     key: str
     label: str
-    kind: Literal["text", "int", "percent", "duration", "datetime", "bool"]
+    kind: Kind
     sortable: bool = False
 
 
@@ -294,8 +295,20 @@ class DepartmentOption(BaseModel):
     label: str
 
 
+class FieldInfo(BaseModel):
+    """A column the custom report builder offers (services/reports/fields.py)."""
+
+    key: str
+    label: str
+    kind: Kind
+    sortable: bool
+    aggregate: Literal["sum", "count_true"] | None
+    encrypted: bool  # a summary or action items: a table with it downloads at most fields.ENCRYPTED_ROW_LIMIT rows
+
+
 class ReportCatalog(BaseModel):
     reports: list[ReportInfo]
     departments: list[DepartmentOption]
     people: list[str]
     can_export: bool
+    fields: list[FieldInfo] = []  # the custom report's columns this person may choose, in the catalogue's order

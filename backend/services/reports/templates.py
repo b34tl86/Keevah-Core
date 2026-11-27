@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import Membership, ReportTemplate, ReportTemplateShare, User
 from backend.permissions import Cap
+from backend.schemas.report_builder import CustomDefinition
 from backend.schemas.reports import ReportFilters, ReportRequest
 from backend.services import audit_service, roles
 from backend.services.memberships import UNKNOWN_DEPARTMENT
@@ -23,7 +24,9 @@ from backend.services.reports.filters import (
     scoped_filters,
     tenants_in_view,
 )
-from backend.services.reports.registry import REPORTS, runnable
+from backend.services.reports import custom
+from backend.services.reports.refusals import CustomRefused
+from backend.services.reports.registry import CUSTOM, report_def, runnable
 from backend.services.scope import OrgScope
 
 TEMPLATE_NOT_FOUND = "Template not found"
@@ -31,6 +34,7 @@ MISSING_DEPARTMENT = "This template names a department that no longer exists"
 OUTSIDE_DEPARTMENTS = "This template covers only departments you can't see"
 UNREADABLE = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report."
 NEEDS_CALL_LOGS = "You need View call logs to run this report."  # the owner's own template of a report they can't run
+STALE_DEFINITION = "This report uses a column that's no longer offered. Edit it to choose another."
 NO_NAME = "A colleague"  # shown for a person who has no full name, never their address
 MAX_TEMPLATES = 500  # the most an organisation can have
 
@@ -54,6 +58,13 @@ class OutsideDepartments(TemplateRefused):
 
 class Unreadable(TemplateRefused):
     detail = UNREADABLE
+
+
+class StaleDefinition(Unreadable):
+    """A custom template whose saved definition no longer reads (a column that's gone, say). Never dropped to what
+    still reads: it is refused until someone edits it."""
+
+    detail = STALE_DEFINITION
 
 
 def is_owner(scope: OrgScope, template: ReportTemplate) -> bool:
@@ -82,9 +93,35 @@ def is_visible(scope: OrgScope, template: ReportTemplate) -> bool:
 
 def may_run(scope: OrgScope, template: ReportTemplate) -> bool:
     """Whether this person may run the template's report. A report that is gone counts as runnable, so the template
-    still shows as Unreadable."""
-    report = REPORTS.get(template.report_key)
-    return report is None or runnable(report, scope)
+    still shows as Unreadable. A custom template that refuses someone other than its owner (custom.refusal: grouped
+    by caller without View call logs, or no column open to them) is hidden from them, as the report would be; its
+    owner still sees it, with the refusal as its problem."""
+    report = report_def(template.report_key)
+    if report is None:
+        return True
+    if not runnable(report, scope):
+        return False
+    return report is not CUSTOM or is_owner(scope, template) or custom_refusal(scope, template) is None
+
+
+def saved_definition(template: ReportTemplate) -> CustomDefinition:
+    """A custom template's definition, or StaleDefinition when it no longer reads."""
+    try:
+        return CustomDefinition.model_validate(template.definition)
+    except ValidationError:
+        raise StaleDefinition from None
+
+
+def custom_refusal(scope: OrgScope, template: ReportTemplate) -> CustomRefused | None:
+    """Why this person can't run a custom template (custom.refusal); None for any other template, or one whose
+    definition no longer reads (that is StaleDefinition, shown as such)."""
+    if template.report_key != CUSTOM.key:
+        return None
+    try:
+        definition = saved_definition(template)
+    except StaleDefinition:
+        return None
+    return custom.refusal(scope, definition)
 
 
 def visible_template(db: Session, scope: OrgScope, template_id: int) -> ReportTemplate:
@@ -106,7 +143,7 @@ def can_manage(scope: OrgScope, template: ReportTemplate) -> bool:
 
 def load_filters(template: ReportTemplate) -> ReportFilters:
     """The saved filters, or Unreadable when they no longer validate or the report is gone (R9)."""
-    if template.report_key not in REPORTS:
+    if report_def(template.report_key) is None:
         raise Unreadable
     if not isinstance(template.filters, dict):
         raise Unreadable
@@ -169,8 +206,22 @@ def template_request(db: Session, scope: OrgScope, template: ReportTemplate, pag
     update: dict = {"tenant_id": scope.tenant_id}
     if filters.caller_number and not is_owner(scope, template):
         update["mask_numbers"] = True
-    return ReportRequest(filters=filters.model_copy(update=update), page=page, page_size=page_size, sort=sort,
-                         desc=desc)
+    filters = filters.model_copy(update=update)
+    if template.report_key != CUSTOM.key:
+        return ReportRequest(filters=filters, page=page, page_size=page_size, sort=sort, desc=desc)
+    definition = saved_definition(template)
+    try:
+        return ReportRequest(filters=filters, page=page, page_size=page_size, sort=sort, desc=desc,
+                             definition=definition)
+    except ValidationError as error:  # a period or a sort the definition doesn't fit: say which, never a 500
+        raise TemplateRefused(first_message(error)) from None
+
+
+def first_message(error: ValidationError) -> str:
+    """A validator's own words (check_request's), without pydantic's "Value error, " in front."""
+    found = error.errors()[0]
+    cause = found.get("ctx", {}).get("error")
+    return str(cause) if cause is not None else found["msg"]
 
 
 # --- saving (Task 4)

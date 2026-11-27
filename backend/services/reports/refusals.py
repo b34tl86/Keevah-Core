@@ -19,6 +19,7 @@ class Refused(Exception):
         self.detail = detail
 CALLER_GROUP_NEEDS = "Grouping by caller needs access to call logs."
 NO_VISIBLE_COLUMNS = "None of this report's columns are open to you."
+ONLY_CUSTOM = "Only a custom report takes columns."
 
 
 class CustomRefused(Refused):
