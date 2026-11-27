@@ -164,6 +164,17 @@ def test_caller_group_template_run_is_audited(owner_client, db, owner, tenant, c
     assert line.details["rows"] == 2 and line.details["definition"]["group_by"] == "caller"
 
 
+@pytest.mark.parametrize(("definition", "word"), [(DEF, "calls"), ({**DEF, "layout": "chart_and_table"}, "calls"),
+                                                  (TABLE, "rows")])
+def test_the_all_organisations_cap_on_a_custom_report_names_what_it_counts(super_admin_client, calls, monkeypatch,
+                                                                            definition, word):
+    """A summary counts the calls it reads, not rows (final review M5); a table of calls has a row per call."""
+    monkeypatch.setattr(exports, "ALL_ORGANISATIONS_MAX", 1)
+    r = super_admin_client.post("/api/reports/custom/export", headers=CSRF,
+                                json={"filters": DAY, "format": "csv", "definition": definition})
+    assert (r.status_code, r.json()["detail"]) == (422, f"Choose one organisation for downloads over 5,000 {word}")
+
+
 def test_caller_group_refusals_over_http(super_admin_client, owner_client, db, owner, tenant, calls, monkeypatch):
     monkeypatch.setattr(caller_numbers, "ready", lambda db: True)
     by_caller = {**DEF, "group_by": "caller"}

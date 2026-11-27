@@ -24,6 +24,14 @@ it("draws a custom report's line, named by its first column", () => {
   expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "Calls"]);
 });
 
+it("gives the line the charts' full width, as wide as the table below", () => {
+  body(custom({ line: { title: "Calls by day", points: [{ label: "18 Nov 2026", value: 3 }] } }));
+  // The charts' grid has two columns on a wide screen; the line is the only chart, so it spans both.
+  const chart = screen.getByRole("region", { name: "Calls by day" });
+  expect(chart.parentElement).toHaveClass("xl:grid-cols-2");
+  expect(chart).toHaveClass("xl:col-span-2");
+});
+
 it("prints on the report's own paper", () => {
   body(custom({ page: { orientation: "portrait", paper: "letter" } }));
   expect([...document.querySelectorAll("style")].map((s) => s.textContent))

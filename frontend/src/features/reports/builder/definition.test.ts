@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DEFINITION, type CustomDefinition } from "../types";
-import { makeFields } from "../test-utils";
+import { makeFields, makeReportResult } from "../test-utils";
 import {
   LABEL_CONTROL,
   addColumn,
+  computedPart,
   definitionProblems,
   hasControlCharacters,
   moveColumn,
+  presented,
   removeColumn,
   setGroupBy,
   setLabel,
@@ -73,5 +75,36 @@ describe("definition", () => {
       ...DEFAULT_DEFINITION,
       columns: [{ field: "caller_name", label: "a\nb" }, { field: "started_at", label: "c\td" }],
     })).toEqual([LABEL_CONTROL]); // said once
+  });
+
+  it("asks the preview only for what changes the figures", () => {
+    const d: CustomDefinition = {
+      ...DEFAULT_DEFINITION, columns: [{ field: "caller_name", label: "Who" }, { field: "started_at", label: null }],
+      orientation: "portrait", paper: "letter", date_format: "yyyy-mm-dd", duration_format: "seconds",
+    };
+    expect(computedPart(d)).toEqual({
+      ...DEFAULT_DEFINITION, columns: [{ field: "caller_name", label: null }, { field: "started_at", label: null }],
+    });
+    // Grouped by date, the server writes the date format into the group names.
+    expect(computedPart({ ...d, group_by: "week" }).date_format).toBe("yyyy-mm-dd");
+  });
+
+  it("lays the names, page and formats over the preview's answer", () => {
+    const result = makeReportResult({
+      tables: [{ key: "calls", title: "Calls", rows: [], total: null, total_rows: 0, page: 1, page_size: 50, groups: [],
+        columns: [
+          { key: "caller_name", label: "Old name", kind: "text", sortable: true },
+          { key: "started_at", label: "Old date", kind: "datetime", sortable: true },
+          { key: "calls", label: "Calls", kind: "int", sortable: false },
+        ] }],
+    });
+    const d: CustomDefinition = {
+      ...DEFAULT_DEFINITION, columns: [{ field: "caller_name", label: "  Who rang " }, { field: "started_at", label: null }],
+      orientation: "portrait", paper: "letter", date_format: "yyyy-mm-dd", duration_format: "seconds",
+    };
+    const shown = presented(result, d, makeFields());
+    expect(shown.tables[0]!.columns.map((c) => c.label)).toEqual(["Who rang", "Date and time", "Calls"]);
+    expect(shown.page).toEqual({ orientation: "portrait", paper: "letter" });
+    expect(shown.formats).toEqual({ date: "yyyy-mm-dd", duration: "seconds" });
   });
 });

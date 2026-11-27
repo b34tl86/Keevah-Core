@@ -1,4 +1,4 @@
-import { useId, useState, type PointerEvent } from "react";
+import { useId, useLayoutEffect, useState, type PointerEvent } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -7,7 +7,10 @@ import { chartScale } from "@/features/dashboard/scale";
 import { seriesColor } from "./format";
 import type { LineChart as LineChartData } from "./types";
 
-const W = 640;
+/** The drawing's width until its box is measured (and in print). On screen it is the box's own, so text is true size. */
+const DEFAULT_W = 640;
+/** Narrower than this the picture scales down rather than drawing a plot too short to read. */
+const MIN_W = 240;
 const H = 200;
 const RIGHT = 12;
 const TOP = 10;
@@ -23,19 +26,37 @@ const MAX_DOTS = 40;
 
 const count = (n: number) => n.toLocaleString("en-GB");
 
+/** The box's width in px, measured again whenever it changes; 0 until it is laid out. */
+function useWidth(box: HTMLElement | null): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!box) return;
+    const measure = () => setWidth(box.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [box]);
+  return width;
+}
+
 /**
  * A custom report's calls per group as one line, in the first series' colour, on a 1-2-5 axis from 0. Hand-drawn SVG,
  * as the dashboard's chart is. The pointer names the nearest point; the same numbers as a table are the way through
  * by keyboard and screen reader (as StackedBarsChart does). `groupName` heads the table's first column ("Day").
  */
-export function LineChart({ chart, groupName }: { chart: LineChartData; groupName: string }) {
+export function LineChart({ chart, groupName, className }: { chart: LineChartData; groupName: string; className?: string }) {
   const id = useId();
   const [showTable, setShowTable] = useState(false);
   const [active, setActive] = useState<number | null>(null);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  // One unit of the drawing is one px on screen, so the 11px labels read at 11px on a phone too (not 640 scaled down).
+  const measured = useWidth(box);
+  const W = measured > 0 ? Math.max(MIN_W, measured) : DEFAULT_W;
   const { points } = chart;
   if (!points.length) {
     return (
-      <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
+      <section aria-labelledby={`${id}-title`} className={cn("min-w-0 space-y-3 break-inside-avoid", className)}>
         <SectionHead id={`${id}-title`} title={chart.title} />
         <div className="rounded-md border bg-card p-4">
           <p className="py-10 text-center text-sm text-muted-foreground">No calls in these dates.</p>
@@ -47,7 +68,7 @@ export function LineChart({ chart, groupName }: { chart: LineChartData; groupNam
   const left = Math.max(30, 12 + 6.5 * count(top).length);
   // Labels are centred under their points, so the line starts and ends half the longest label in from the edges:
   // "19 Nov 2026" or "Week of 16 Nov 2026" stays inside the picture.
-  const labelW = Math.min(W / 3, CHAR_W * Math.max(...points.map((p) => p.label.length)));
+  const labelW = Math.min(W * 0.6, CHAR_W * Math.max(...points.map((p) => p.label.length)));
   const start = Math.max(left, labelW / 2);
   const plotW = W - start - Math.max(RIGHT, labelW / 2);
   const plotH = H - TOP - BOTTOM;
@@ -67,7 +88,7 @@ export function LineChart({ chart, groupName }: { chart: LineChartData; groupNam
   const point = active === null ? undefined : points[active];
 
   return (
-    <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
+    <section aria-labelledby={`${id}-title`} className={cn("min-w-0 space-y-3 break-inside-avoid", className)}>
       <SectionHead id={`${id}-title`} title={chart.title}>
         <Button type="button" variant="ghost" size="sm" className="ml-auto print:hidden" aria-expanded={showTable}
                 onClick={() => setShowTable((s) => !s)}>
@@ -75,8 +96,8 @@ export function LineChart({ chart, groupName }: { chart: LineChartData; groupNam
         </Button>
       </SectionHead>
       <div className="space-y-4 rounded-md border bg-card p-4">
-        <div className="relative">
-          <svg viewBox={`0 0 ${W} ${H}`} className="w-full touch-pan-y" role="img" aria-label={chart.title}
+        <div ref={setBox} className="relative">
+          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full touch-pan-y" role="img" aria-label={chart.title}
                onPointerMove={nearest} onPointerDown={nearest} onPointerLeave={() => setActive(null)}>
             {ticks.map((tick) => (
               <g key={tick}>

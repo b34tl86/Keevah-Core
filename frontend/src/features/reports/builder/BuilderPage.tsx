@@ -22,10 +22,10 @@ import { SaveTemplateDialog } from "../SaveTemplateDialog";
 import {
   changeTemplate, unsavedSearches, type TemplateChange, templateHref, templateKeys, templateQuery, templatesQuery, type ReportTemplate,
 } from "../templates";
-import { DEFAULT_DEFINITION, type CustomDefinition, type FieldInfo, type ReportFilters, type ReportRequest } from "../types";
+import { DEFAULT_DEFINITION, type CustomDefinition, type FieldInfo, type ReportFilters, type ReportRequest, type ReportResult } from "../types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, reportSearchParams, useReportFilters } from "../useReportFilters";
 import { BuilderForm } from "./BuilderForm";
-import { definitionProblems, setSort } from "./definition";
+import { computedPart, definitionProblems, presented, setSort } from "./definition";
 
 /** The preview asks once the person pauses, not on every keystroke. */
 const PREVIEW_DEBOUNCE_MS = 400;
@@ -198,17 +198,24 @@ function Builder({ template, tenantId = null, onReload }: {
     if (!sortFits(definition, fields)) setDefinition(setSort(definition, null));
   }
 
+  // Only what changes the figures is asked for (each preview counts against 30 runs a minute): names, the page and
+  // the formats are laid over the answer on screen. Kept by its text, so editing a name leaves the request as it was.
+  const computedText = JSON.stringify(computedPart(definition));
+  const computed = useMemo<CustomDefinition>(() => JSON.parse(computedText) as CustomDefinition, [computedText]);
   // The definition rules the order (F15): the request's own sort stays null, its direction the definition's.
   const request = useMemo<ReportRequest>(
-    () => ({ filters, definition, page, page_size: REPORT_PAGE_SIZE, sort: null, desc: definition.desc }),
-    [filters, definition, page],
+    () => ({ filters, definition: computed, page, page_size: REPORT_PAGE_SIZE, sort: null, desc: computed.desc }),
+    [filters, computed, page],
   );
   const asked = useDebouncedValue(request, PREVIEW_DEBOUNCE_MS);
   const problems = definitionProblems(definition);
   // Not before the fields are known, nor on a definition whose saved sort is about to be put right.
-  const runnable = problems.length === 0 && definitionProblems(asked.definition!).length === 0 &&
-    fields !== undefined && sortFits(asked.definition!, fields);
-  const preview = useQuery({ ...reportQuery("custom", asked), enabled: runnable });
+  const runnable = problems.length === 0 && fields !== undefined && sortFits(asked.definition!, fields);
+  const present = useCallback(
+    (result: ReportResult) => (fields ? presented(result, definition, fields) : result),
+    [definition, fields],
+  );
+  const preview = useQuery({ ...reportQuery("custom", asked), enabled: runnable, select: present });
   const waiting = request !== asked || preview.isFetching;
   usePrintLightTheme();
 

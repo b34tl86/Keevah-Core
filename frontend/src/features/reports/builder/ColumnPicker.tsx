@@ -83,8 +83,10 @@ export function ColumnPicker({ fields, value, onChange }: {
           const errorId = `${id}-error-${index}`;
           return (
             <li key={column.field} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
-              <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0">
-                <span className="min-w-0 text-sm font-medium break-words sm:w-44 sm:shrink-0">
+              {/* From lg the form is a 24rem column: the name and its field take the row (about 20 characters
+                  showing), and the buttons wrap below as on a phone. */}
+              <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0 lg:basis-full">
+                <span className="min-w-0 text-sm font-medium break-words sm:w-44 sm:shrink-0 lg:w-36">
                   {name}
                 </span>
                 <div className="min-w-0 flex-1">
