@@ -18,7 +18,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { reportEmailsQuery, scheduleKeys, stopReportEmail } from "@/features/reports/schedules/api";
 import type { ReportEmail } from "@/features/reports/schedules/types";
 import { cadenceText } from "@/features/reports/schedules/words";
-import { errorMessage } from "@/lib/errors";
+import { ApiError, errorMessage } from "@/lib/errors";
 
 /** The scheduled reports someone set up to email the signed-in person, in any organisation, and where they stop one. */
 export function ReportEmailsSection() {
@@ -27,9 +27,12 @@ export function ReportEmailsSection() {
   const [stopping, setStopping] = useState<ReportEmail | null>(null);
 
   const stop = useMutation({
-    mutationFn: (row: ReportEmail) => stopReportEmail(row.id),
+    // A 404 means it is already gone (someone changed the schedule): that is what was asked for.
+    mutationFn: (row: ReportEmail) =>
+      stopReportEmail(row.id).catch((error: unknown) => {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+      }),
     onSuccess: () => setStopping(null),
-    // A 404 means it is already gone (someone changed the schedule): the refreshed list shows it.
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: scheduleKeys.emails });
     },

@@ -41,7 +41,7 @@ router = APIRouter(prefix="/api/reports/templates", tags=["reports"])
 VIEW = org_scope(Cap.REPORTS_VIEW, allow_platform=True)
 BUILD = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_BUILD, allow_platform=True)
 SHARE = org_scope(Cap.REPORTS_VIEW, Cap.REPORTS_SHARE, allow_platform=True)
-NO_NAME = "A colleague"
+NO_NAME = templates.NO_NAME
 
 
 def _reach(scope: OrgScope, template: ReportTemplate) -> tuple[list[int], list[str], bool]:

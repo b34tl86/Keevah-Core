@@ -545,3 +545,20 @@ def test_adding_someone_who_never_stopped_lists_nobody_re_added(db, tenant, owne
     change(db, scope_of(db, owner, tenant), s, ScheduleChange(every="week", at="08:00",
                                                                recipients=[mid(owner), mid(manager)]))
     assert last_audit(db, "reports.schedule_changed").details["re_added"] == []
+
+
+def test_option_without_a_full_name_shows_the_address_only_to_members_view(db, tenant, owner, staff):
+    from backend.models import Role
+
+    sharer = Role(tenant_id=tenant.id, name="Sharers", caps=["reports.view", "reports.schedule", "reports.share"],
+                  is_builtin=False)
+    db.add(sharer)
+    db.commit()
+    sharing = make_member(db, tenant, "sharer@test.com", sharer)
+    t = make_template(db, tenant, owner, share_departments=["billing"])
+    staff.full_name = ""
+    db.commit()
+    named = lambda who: next(p.name for p in recipient_options(db, scope_of(db, who, tenant), t).people
+                             if p.membership_id == mid(staff))
+    assert named(owner) == staff.email          # an Owner holds members.view
+    assert named(sharing) == "A colleague"      # a sharer without members.view doesn't

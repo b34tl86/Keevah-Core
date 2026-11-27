@@ -30,6 +30,7 @@ TEMPLATE_NOT_FOUND = "Template not found"
 MISSING_DEPARTMENT = "This template names a department that no longer exists"
 OUTSIDE_DEPARTMENTS = "This template covers only departments you can't see"
 UNREADABLE = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report."
+NO_NAME = "A colleague"  # shown for a person who has no full name, never their address
 MAX_TEMPLATES = 500  # the most an organisation can have
 
 
