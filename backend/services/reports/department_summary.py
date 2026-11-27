@@ -164,7 +164,8 @@ def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, c
 
     calls = db.execute(report_query(scope, f, period.start, period.end, [
         CallLog.department, CallLog.disposition, CallLog.transfer_warm, CallLog.returned_at,
-        CallLog.duration_seconds, CallLog.transfer_wait_seconds, CallLog.started_at, CallLog.caller_id]))
+        CallLog.duration_seconds, CallLog.transfer_wait_seconds, CallLog.started_at, CallLog.caller_id],
+        zone=ctx.time_zone))
     all_calls = _Tally()
     groups: dict[str, _Tally] = {}
     labels: dict[str | None, str] = {}
@@ -180,7 +181,8 @@ def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, c
         slots[(day.weekday(), hour)] += 1
 
     before_total, before_abandoned = db.execute(report_query(scope, f, period.prev_start, period.prev_end, [
-        func.count(), func.sum(case((CallLog.disposition == Disposition.abandoned, 1), else_=0))])).one()
+        func.count(), func.sum(case((CallLog.disposition == Disposition.abandoned, 1), else_=0))],
+        zone=ctx.time_zone)).one()
 
     order = sorted(groups, key=lambda label: (label in _LAST, -groups[label].total, label))
     rows = [groups[label].row(label) for label in order]

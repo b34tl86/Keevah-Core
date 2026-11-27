@@ -68,7 +68,7 @@ def stream_messages(db: Session, scope: OrgScope, req: ReportRequest, ctx: Repor
     left, last = call_detail.row_cap(ctx), None
     while left > 0:
         size = min(call_detail.CHUNK, left)  # read at call time, so one patch changes both streams
-        query = report_query(scope, asked, period.start, period.end, [*_PAGE, CallLog.id])
+        query = report_query(scope, asked, period.start, period.end, [*_PAGE, CallLog.id], zone=ctx.time_zone)
         if last is not None:
             query = query.where(call_detail.keyset_after(CallLog.started_at, last[0], last[1], True))
         page = db.execute(query.order_by(CallLog.started_at.desc(), CallLog.id.desc()).limit(size)).all()
@@ -90,7 +90,7 @@ def count_messages(db: Session, scope: OrgScope, req: ReportRequest, ctx: Report
         return 0
     period = resolve_period(f, ctx.time_zone, ctx.today)
     asked = f.model_copy(update={"outcomes": outcomes})
-    return db.scalar(report_query(scope, asked, period.start, period.end, [func.count()])) or 0
+    return db.scalar(report_query(scope, asked, period.start, period.end, [func.count()], zone=ctx.time_zone)) or 0
 
 
 def build_messages_and_missed(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
@@ -106,8 +106,8 @@ def build_messages_and_missed(db: Session, scope: OrgScope, req: ReportRequest, 
         total, messages, not_returned, abandoned = db.execute(report_query(scope, asked, period.start, period.end, [
             func.count(), func.sum(case((message, 1), else_=0)),
             func.sum(case((and_(message, CallLog.returned_at.is_(None)), 1), else_=0)),
-            func.sum(case((CallLog.disposition == Disposition.abandoned, 1), else_=0))])).one()
-        page = db.execute(report_query(scope, asked, period.start, period.end, _PAGE)
+            func.sum(case((CallLog.disposition == Disposition.abandoned, 1), else_=0))], zone=ctx.time_zone)).one()
+        page = db.execute(report_query(scope, asked, period.start, period.end, _PAGE, zone=ctx.time_zone)
                           .order_by(CallLog.started_at.desc(), CallLog.id.desc()).offset((first - 1) * size).limit(size))
         rows = _rows(page, f, scope, ctx)
     return ReportResult(
