@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope
 from backend.permissions import Cap
-from backend.services import audit_service, contacts, staff_pins
+from backend.services import audit_service, caller_numbers, contacts, staff_pins
 from backend.services.errors import field_error
 from backend.services.scope import OrgScope
 
@@ -184,6 +184,8 @@ def set_caller_settings(body: CallerSettings, request: Request, db: Session = De
             setattr(tenant, field, value)
     if changes:
         _audit(db, scope, request, "contacts.caller_settings_changed", {"changes": changes})
+    if "country_code" in changes:  # local numbers now read differently: every call's number is filled again
+        caller_numbers.restart(db)
     db.commit()
     return tenant
 
