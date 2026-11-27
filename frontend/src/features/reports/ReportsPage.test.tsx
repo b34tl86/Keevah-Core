@@ -12,13 +12,16 @@ const noTemplates: TemplateList = { mine: [], shared: [], share_options: null, c
 // The Downloads section asks for the list on every Reports page, so each test answers it (empty unless it says otherwise).
 beforeEach(() => { mockDownloads([]); });
 
-it("lists the four reports, each a link with its description", async () => {
+it("lists the ready-made reports in the server's order, each a link with its description", async () => {
   const asked = mockCatalog(); mockTemplateList(noTemplates);
   open();
   expect(await screen.findByRole("link", { name: /Department summary.*Calls and outcomes by department/ })).toHaveAttribute("href", "/reports/department_summary");
+  expect(screen.getByRole("link", { name: /Top and repeat callers.*Callers who rang more than once/ })).toHaveAttribute("href", "/reports/top_callers");
   const ready = within(screen.getByRole("list", { name: "Ready-made" }));
   expect(ready.getAllByRole("link").map((a) => a.getAttribute("href")))
-    .toEqual(["/reports/department_summary", "/reports/messages_and_missed", "/reports/put_through", "/reports/call_detail"]);
+    .toEqual(["/reports/department_summary", "/reports/messages_and_missed", "/reports/put_through", "/reports/call_detail",
+      "/reports/period_summary", "/reports/peak_hours", "/reports/top_callers", "/reports/caller_history",
+      "/reports/spam_and_blocked", "/reports/staff_dial_out"]);
   expect(screen.getByRole("heading", { level: 1, name: "Reports" })).toBeInTheDocument();
   expect(asked[0]!.get("tenant_id")).toBe("7");
   expect(await screen.findByRole("heading", { level: 2, name: "Downloads" })).toBeInTheDocument();

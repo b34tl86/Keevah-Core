@@ -261,6 +261,7 @@ function Template({ id }: { id: number }) {
         (editable ? (
           <div className="space-y-2">
             <FilterChips
+              reportKey={template.report_key}
               filters={current ?? template.filters}
               catalog={options}
               onChange={(partial) => change({ ...(current ?? template.filters ?? DEFAULT_FILTERS), ...partial })}

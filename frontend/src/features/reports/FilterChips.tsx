@@ -24,12 +24,21 @@ import {
   type ChipContext,
   type ChipKind,
 } from "./chips";
-import { NO_DEPARTMENT, OUTCOME_LABELS, RANGE_LABELS, type ReportCatalog, type ReportFilters, type ReportOutcome, type ReportRange } from "./types";
+import {
+  NO_DEPARTMENT,
+  OUTCOME_LABELS,
+  RANGE_LABELS,
+  type ReportCatalog,
+  type ReportFilters,
+  type ReportKey,
+  type ReportOutcome,
+  type ReportRange,
+} from "./types";
 
 type Change = (partial: Partial<ReportFilters>) => void;
 
 /** Editors that are one radio group: on open, focus goes to the checked radio, as Tab into a native group does. */
-const RADIO_KINDS: ReadonlySet<ChipKind> = new Set(["date", "hours", "callers", "returned", "organisation"]);
+const RADIO_KINDS: ReadonlySet<ChipKind> = new Set(["date", "period_by", "hours", "callers", "returned", "organisation"]);
 const MAX_SECONDS = 86_400;
 
 function focusCheckedRadio(event: Event) {
@@ -39,7 +48,9 @@ function focusCheckedRadio(event: Event) {
   radio.focus();
 }
 
-export function FilterChips({ filters, catalog, onChange }: {
+export function FilterChips({ reportKey, filters, catalog, onChange }: {
+  /** The report the chips are for: Period summary alone has Totals by. */
+  reportKey: ReportKey;
   filters: ReportFilters;
   /** Undefined until the catalogue loads (or if it fails): departments and people then have nothing to list. */
   catalog: ReportCatalog | undefined;
@@ -47,7 +58,7 @@ export function FilterChips({ filters, catalog, onChange }: {
 }) {
   const user = useUser();
   const tenantNames = useTenantNames();
-  const ctx: ChipContext = { departments: catalog?.departments ?? [], tenantNames, operator: user.is_super_admin };
+  const ctx: ChipContext = { departments: catalog?.departments ?? [], tenantNames, operator: user.is_super_admin, reportKey };
 
   // The chip whose editor is open. A filter picked from the menu shows as a chip while its editor is open, and goes
   // if it closes with nothing set.

@@ -1,10 +1,23 @@
 // The reports API's shapes, mirroring backend/schemas/reports.py, and the words the screens use for them.
 // Plain constants only: the audit log imports REPORT_TITLES, so nothing here may pull in a page.
 
-export type ReportKey = "department_summary" | "messages_and_missed" | "put_through" | "call_detail";
+export type ReportKey =
+  | "department_summary"
+  | "messages_and_missed"
+  | "put_through"
+  | "call_detail"
+  | "period_summary"
+  | "peak_hours"
+  | "top_callers"
+  | "caller_history"
+  | "spam_and_blocked"
+  | "staff_dial_out";
 
 /** The catalogue's order (backend/services/reports/registry.py). */
-export const REPORT_KEYS: readonly ReportKey[] = ["department_summary", "messages_and_missed", "put_through", "call_detail"];
+export const REPORT_KEYS: readonly ReportKey[] = [
+  "department_summary", "messages_and_missed", "put_through", "call_detail", "period_summary", "peak_hours", "top_callers",
+  "caller_history", "spam_and_blocked", "staff_dial_out",
+];
 
 /** The catalogue's titles; the only copy on the screen side (the audit log reads it too). */
 export const REPORT_TITLES: Record<ReportKey, string> = {
@@ -12,6 +25,12 @@ export const REPORT_TITLES: Record<ReportKey, string> = {
   messages_and_missed: "Messages and missed calls",
   put_through: "Put through",
   call_detail: "Call detail",
+  period_summary: "Period summary",
+  peak_hours: "Peak hours",
+  top_callers: "Top and repeat callers",
+  caller_history: "Caller history",
+  spam_and_blocked: "Spam and blocked",
+  staff_dial_out: "Staff dial-out",
 };
 
 export const isReportKey = (value: string): value is ReportKey => Object.hasOwn(REPORT_TITLES, value);
@@ -64,6 +83,23 @@ export interface ReportFilters {
   /** Super admins only: the organisation the report is about. */
   tenant_id: number | null;
   mask_numbers: boolean;
+  /** 2–100 characters, matched anywhere in the caller's name, company or reference. Never saved in a template. */
+  caller_name: string | null;
+  caller_company: string | null;
+  caller_reference: string | null;
+  /** Wait during transfer, whole seconds, 0–86,400. */
+  min_wait_seconds: number | null;
+  max_wait_seconds: number | null;
+  /** "HH:MM" on the organisation's clock; both or neither, never equal. A window may cross midnight (22:00–06:00). */
+  time_from: string | null;
+  time_to: string | null;
+  /**
+   * Caller numbers for one run only: never saved, queued or in the URL. The server leaves it out of every dump, so a
+   * template's filters arrive without it.
+   */
+  number_list: string[];
+  /** Period summary's totals. */
+  period_by: "day" | "week" | "month";
 }
 
 export interface Card {
@@ -136,6 +172,8 @@ export interface ReportResult {
   heatmap: Heatmap | null;
   tables: Table[];
   truncated: boolean;
+  /** Caller numbers are still being prepared: the header and chips, no figures yet. */
+  preparing: boolean;
 }
 
 export interface ReportRequest {
