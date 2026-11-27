@@ -1,4 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { server } from "@/test/msw";
 import { withCaps } from "@/test/caps";
 import { makeMe, renderPage } from "@/test/render";
 import type { Me } from "@/types/api";
@@ -106,4 +108,37 @@ it("starts an edit from the schedule's own choices", async () => {
   expect(within(d).getByRole("radio", { name: "Monthly" })).toBeChecked();
   expect(within(d).getByLabelText("On day")).toHaveValue("15");
   expect(within(d).getByLabelText("At")).toHaveValue("09:30");
+});
+
+it("lets a recipient who can no longer open the template be unticked, and saves", async () => {
+  const rae = makePerson({ membership_id: 12, name: "Rae", email: null, is_you: false, can_open: false });
+  mockRecipients({ people: [makePerson(), rae] });
+  const changes: unknown[] = [];
+  server.use(http.put("/api/report-schedules/:id", async ({ request }) => {
+    changes.push(await request.json());
+    return HttpResponse.json(makeSchedule());
+  }));
+  const { user } = show(makeMe("owner"), makeTemplate(), makeSchedule({ recipients: [makePerson(), rae] }));
+  const d = await dialog();
+  const box = await within(d).findByRole("checkbox", { name: /Rae/ });
+  expect(box).toBeChecked();
+  expect(box).toBeEnabled();
+  await user.click(box);
+  await user.click(within(d).getByRole("button", { name: "Save schedule" }));
+  await waitFor(() => expect(changes).toHaveLength(1));
+  expect(changes[0]).toMatchObject({ recipients: [11] });
+});
+
+it("says when the people couldn't be loaded, and tries again", async () => {
+  let calls = 0;
+  server.use(http.get("/api/report-schedules/recipients", () => {
+    calls += 1;
+    return calls === 1 ? HttpResponse.json({ detail: "Nope" }, { status: 500 })
+      : HttpResponse.json({ people: [makePerson()], attachments_allowed: true });
+  }));
+  const { user } = show(makeMe("manager"));
+  const d = await dialog();
+  expect(await within(d).findByRole("alert")).toHaveTextContent("Couldn't load the people");
+  await user.click(within(d).getByRole("button", { name: "Try again" }));
+  expect(await within(d).findByRole("checkbox", { name: /Mo Manager/ })).toBeInTheDocument();
 });

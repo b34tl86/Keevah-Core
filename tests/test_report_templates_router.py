@@ -688,3 +688,10 @@ def test_a_date_override_to_someone_who_cannot_open_the_template_is_404(manager_
     tid = save(owner_client).json()["id"]  # private
     assert manager_client.post(f"/api/reports/templates/{tid}/run", json={"dates": _dates("2026-10-19")},
                                headers=CSRF).status_code == 404
+
+
+def test_filters_and_dates_together_are_refused(owner_client):
+    tid = save(owner_client).json()["id"]
+    both = owner_client.post(f"/api/reports/templates/{tid}/run", headers=CSRF,
+                             json={"filters": {"range": "today"}, "dates": _dates("2026-10-19")})
+    assert both.status_code == 422

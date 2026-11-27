@@ -94,7 +94,7 @@ function viewFromLink(params: URLSearchParams): Pick<ReportFilters, "range" | "d
 function Template({ id }: { id: number }) {
   const user = useUser();
   const queryClient = useQueryClient();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   // Only an operator names the organisation; everyone else's requests go to their own.
   const tenantId = parseReportFilters(params, { canFilterTenant: user.is_super_admin, departments: null }).tenant_id;
 
@@ -136,9 +136,10 @@ function Template({ id }: { id: number }) {
   const canManage = template?.can_manage === true;
   const canDownload = can(user, "reports.export") && options?.can_export === true;
   const canClone = can(user, "reports.build"); // a clone is a new saved template
-  // Not across all organisations (an operator must name one), and not a template with fixed dates.
-  const canSchedule =
-    can(user, "reports.schedule") && !(user.is_super_admin && tenantId === null) && saved !== null && saved.range !== "custom";
+  // Not across all organisations (an operator must name one). The list stays for a template that can't be scheduled
+  // any more (fixed dates, unreadable): those are the states that pause a schedule, and it must stay visible.
+  const seesSchedules = can(user, "reports.schedule") && !(user.is_super_admin && tenantId === null);
+  const canSchedule = seesSchedules && saved !== null && saved.range !== "custom";
   // The sharing choices come with the list; none (an operator across all organisations, or no Share) means no Share.
   const sharing = useQuery({ ...templatesQuery(tenantId), enabled: canManage }).data?.share_options ?? null;
   useDocumentTitle(template?.name ?? "Template");
@@ -153,6 +154,12 @@ function Template({ id }: { id: number }) {
       void queryClient.invalidateQueries({ queryKey: templateKeys.all });
       setEdited(null);
       setNotice("Saved");
+      // The link's dates are saved now: drop them from the address, so they aren't offered as unsaved again.
+      setParams((now) => {
+        const rest = new URLSearchParams(now);
+        for (const key of ["range", "date_from", "date_to"]) rest.delete(key);
+        return rest;
+      }, { replace: true });
     },
   });
 
@@ -312,7 +319,7 @@ function Template({ id }: { id: number }) {
           canDownload={canDownload && unsaved === null && dateOnly === null}
         />
       )}
-      {canSchedule && <SchedulesSection template={template} tenantId={tenantId} />}
+      {seesSchedules && <SchedulesSection template={template} tenantId={tenantId} />}
       {canManage && <DeleteTemplate template={template} tenantId={tenantId} />}
     </div>
   );

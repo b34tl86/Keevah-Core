@@ -130,6 +130,12 @@ class TemplateRun(BaseModel):
     sort: Annotated[str, StringConstraints(max_length=40)] | None = None
     desc: bool = True
 
+    @model_validator(mode="after")
+    def _one_kind_of_change(self) -> "TemplateRun":
+        if self.filters is not None and self.dates is not None:
+            raise ValueError("Send either filters or dates, not both.")
+        return self
+
 
 class TemplateExport(BaseModel):
     model_config = ConfigDict(extra="forbid")

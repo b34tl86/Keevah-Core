@@ -61,7 +61,8 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
   const id = useId();
   const user = useUser();
   const queryClient = useQueryClient();
-  const options = useQuery(recipientsQuery(template.id, tenantId)).data;
+  const recipients = useQuery(recipientsQuery(template.id, tenantId));
+  const options = recipients.data;
   const canShare = can(user, "reports.share");
   const canExport = can(user, "reports.export");
 
@@ -183,7 +184,15 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
 
       <FieldSet>
         <FieldLegend variant="label">To</FieldLegend>
-        {options === undefined && <Hint>Loading people…</Hint>}
+        {options === undefined && !recipients.isError && <Hint>Loading people…</Hint>}
+        {recipients.isError && (
+          <p role="alert" className="flex flex-wrap items-center gap-x-2 text-sm text-destructive">
+            Couldn't load the people.
+            <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void recipients.refetch()}>
+              Try again
+            </Button>
+          </p>
+        )}
         {people.map((person) => {
           const box = `${id}-person-${person.membership_id}`;
           const blocked = !person.can_open;
@@ -192,7 +201,7 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
               <Checkbox
                 id={box}
                 checked={chosen.includes(person.membership_id)}
-                disabled={blocked || busy}
+                disabled={(blocked && !chosen.includes(person.membership_id)) || busy}
                 aria-describedby={blocked ? `${box}-why` : undefined}
                 onCheckedChange={(on) =>
                   setPicked(on === true ? [...chosen.filter((x) => x !== person.membership_id), person.membership_id]
