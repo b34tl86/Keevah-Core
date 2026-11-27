@@ -54,7 +54,7 @@ read-only where useful).
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
-| Reports | Department summary, Messages and missed calls, Put through, Call detail; filters as chips; PDF, Excel and CSV downloads, audited, with background downloads of 5,000 rows or more, kept 24 hours; save a report as a template, private or shared with roles and departments | Per organisation (operators: one or all) | Added |
+| Reports | Department summary, Messages and missed calls, Put through, Call detail; filters as chips; PDF, Excel and CSV downloads, audited, with background downloads of 5,000 rows or more, kept 24 hours; save a report as a template, private or shared with roles and departments; scheduled report emails to members (daily, weekly or monthly), and the allowed email domains for report attachments | Per organisation (operators: one or all) | Added |
 | Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (members only, no typed addresses) and what to include (caller details, summary, transcript). The transcript only goes to members who may read transcripts. It is sent only when the email server uses encryption (TLS), one email per person, and is audited (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
@@ -419,6 +419,53 @@ adviser.*
   page shows, what the export holds and what Erase does (appointments are one). Call recordings (#32) will add one
   `Finder` there; the page shows whatever the API sends.
 
+### Scheduled report emails
+
+A saved report template can be emailed on a schedule (`reports.schedule`, **Schedule reports**: Owners, Admins and
+Managers; the "can export" switch takes it away, and a member's schedules then pause). It needs the template; sending
+to anyone but yourself also needs `reports.share`. An operator must choose one organisation first. The schedule is
+made from the template's page, and its owner sees, pauses, resumes, sends now and deletes it there.
+
+- **When:** every day, every week (a weekday) or every month (day 1 to 28), at a time in the organisation's time zone.
+  A report on "this month" or "last month" can only go monthly. A time-zone change moves the next send. A dispatcher
+  looks for due schedules every 30 seconds, and runs only in the process that holds the scheduler lock
+  (`SCHEDULER_LOCK_FILE`), like the background downloads.
+- **After downtime:** one catch-up email covers the days the missed send was meant for, not the days around now. Each
+  run stores its period (first and last day), and a period is sent once.
+- **Who gets it:** members of the organisation only, up to 20 a schedule. Each person's copy is built in their own
+  access (department limit, caller-number masking). Someone who has lost access to the template, or whose membership
+  is switched off, is skipped and the run records why.
+- **Links or files:** by default the email holds a sign-in link to the template, for the right organisation and dates
+  (anyone who can open the template sees those dates; it is a date-only override and doesn't widen access). A file
+  (PDF, Excel or CSV) is attached only when the schedule asks for it, the recipient has `reports.export`, and their
+  address is at an allowed domain. The file is always masked. A file over 10 MB goes as a link; a recipient who no
+  longer qualifies gets a link.
+- **Allowed email domains for report attachments:** Settings → Email summaries → Report attachments; none by default
+  (links only). Owners, Admins and operators can change it, but not a custom role that holds `settings.reception`.
+  Each change is audited (`tenant.report_attachment_domains_changed`) with both lists, domain names only.
+- **TLS:** scheduled emails are not sent without an encrypted mail server: the run fails as "no server" or "no TLS".
+  Existing call-summary emails still send without TLS, and System → Email shows a warning.
+- **Limits:** 20 schedules an organisation, 10 a person, 20 recipients a schedule. Send now: 3 an hour for each
+  schedule and 10 an hour for each person.
+- **Pauses (and says why):** `by_owner`; `owner_access` (the owner lost access or the right to schedule);
+  `template_hidden`; `template_changed` (someone other than the owner edited or reshared the template; the owner's own
+  edits update the recorded version and don't pause it); `missing_department`; `unreadable`; `range` (the template's dates
+  no longer suit how often it is sent); `no_recipients`; `failures` (3 runs in a row failed). A share dropped when a department
+  is removed doesn't pause at once: the next run's checks catch it. Resuming clears the failure count.
+- **What removes schedules:** their template (deleting it), their owner (removed from the organisation or account
+  deleted), a recipient (removed from the organisation: their line goes; with none left, it pauses) and the organisation
+  (removed). Schedule definitions and recipients are in organisation backups; run
+  history isn't.
+- **Recipients stop a report** under My account → Reports emailed to me, for any report sent to them. Owner names there
+  are full names or "A colleague", never an address.
+- **One builder:** scheduled and background downloads share one report-building process and take turns; a stuck build
+  times out without stopping the other.
+- **Audit actions:** `reports.schedule_created`, `_changed`, `_paused`, `_resumed`, `_deleted`, `_send_requested`,
+  `_sent`, `_skipped`, `_failed`, `_unsubscribed`, and `reports.template_shares_removed`. They hold ids only (a sent
+  line says "To a member (#5)"), never an address.
+- **Known limits:** a period older than the data retention builds from what is left. A limited owner (Project 1
+  follow-up) sees only their own departments' people and shares in the schedule and the template.
+
 ### Appointment booking
 
 Issue #39. The receptionist books, moves and cancels appointments in Google Calendar or Microsoft 365 during calls.
@@ -511,6 +558,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `reports.export`: report downloads (10 a minute per person) | ✓ | ✓ | switch (on) | | |
 | `reports.build`: save a report and its filters as a template, and clone a shared one (needs `reports.view`) | ✓ | ✓ | ✓ | | |
 | `reports.share`: share templates with roles and departments, and change or delete any shared template. Someone limited to some departments shares only to their own departments, and can change only their own templates | ✓ | ✓ | | | |
+| `reports.schedule`: email a saved report on a schedule (needs the template; sending to others needs `reports.share`; the "can export" switch takes it away) | ✓ | ✓ | switch (on) | – | – |
 | `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
