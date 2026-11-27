@@ -101,8 +101,15 @@ DURATION_FORMATS: dict[DurationFormat, tuple[Callable[[int], str], Callable[[int
 _PHASE_ONE = Formats(date="yyyy-mm-dd", duration="m:ss")  # a ready-made report's downloads, unchanged
 
 
-def cell_text(column: Column, value, zone: ZoneInfo, formats: Formats | None = None) -> str:
-    """A cell as the screen writes it; the one display rule for CSV and PDF. `formats`: a custom report's."""
+def _is_count(value) -> bool:
+    """A number, not a True/False: what a subtotal or total row holds in a Yes/No column (how many calls are Yes)."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def cell_text(column: Column, value, zone: ZoneInfo, formats: Formats | None = None, *,
+              summary: bool = False) -> str:
+    """A cell as the screen writes it; the one display rule for CSV and PDF. `formats`: a custom report's.
+    `summary`: a subtotal or total row, where a number in a Yes/No column is a count, written as the number."""
     formats = formats or _PHASE_ONE
     if isinstance(value, str) and not _is_iso_time(column, value):
         return value  # text is text, whatever the column's kind
@@ -113,7 +120,7 @@ def cell_text(column: Column, value, zone: ZoneInfo, formats: Formats | None = N
     if column.kind == "percent":
         return f"{round_half_up(value * 100)}%"
     if column.kind == "bool":
-        return "Yes" if value else "No"
+        return str(value) if summary and _is_count(value) else "Yes" if value else "No"
     if column.kind == "datetime":
         moment = _local(value, zone)
         return f"{DATE_FORMATS[formats.date][0](moment)} {moment:%H:%M}"
@@ -186,8 +193,8 @@ def _csv_rows(result: ReportResult, chunks: Iterable[list[dict | Line]] | None, 
     table = result.tables[0]
     zone = local_time.zone(result.time_zone)
 
-    def cell(column: Column, value) -> str:
-        text = cell_text(column, value, zone, result.formats)
+    def cell(column: Column, value, summary: bool) -> str:
+        text = cell_text(column, value, zone, result.formats, summary=summary)
         return neutralise(text) if isinstance(value, str) else text  # a number like -12 stays a number
 
     yield [neutralise(c.label) for c in table.columns]
@@ -195,7 +202,7 @@ def _csv_rows(result: ReportResult, chunks: Iterable[list[dict | Line]] | None, 
         if kind == "heading":
             yield [neutralise(value)]
         else:
-            yield [cell(c, value.get(c.key)) for c in table.columns]
+            yield [cell(c, value.get(c.key), kind != "row") for c in table.columns]
     if result.truncated:
         yield [neutralise(truncated_note(row_cap))]
 
@@ -264,8 +271,11 @@ def _xlsx_text(ws, value: str, bold: Font | None = None) -> WriteOnlyCell:
 
 
 def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None,
-               formats: Formats | None = None) -> WriteOnlyCell:
+               formats: Formats | None = None, summary: bool = False) -> WriteOnlyCell:
     formats = formats or _PHASE_ONE
+    if summary and column.kind == "bool" and _is_count(value):
+        value = int(value)  # a subtotal's or total's count of Yes calls: a number cell
+        column = column.model_copy(update={"kind": "int"})
     if isinstance(value, str) and not _is_iso_time(column, value):
         return _xlsx_text(ws, value, bold)
     if column.kind in ("int", "percent", "duration") and not (value is None or isinstance(value, int | float)):
@@ -302,10 +312,11 @@ def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool, chunks
     bold = Font(bold=True)
     rest = iter([_items(table)] if chunks is None else chunks)
     first = next(rest, [])
-    measured = [value for kind, value in table_lines(table, [first]) if kind != "heading"]  # the total included
+    measured = [line for line in table_lines(table, [first]) if line[0] != "heading"]  # the total included
     # Widths go in before the rows: a write-only sheet writes its columns' settings first.
     for i, c in enumerate(table.columns, start=1):
-        longest = max((len(cell_text(c, row.get(c.key), zone, formats)) for row in measured), default=0)
+        longest = max((len(cell_text(c, row.get(c.key), zone, formats, summary=kind != "row"))
+                       for kind, row in measured), default=0)
         ws.column_dimensions[get_column_letter(i)].width = min(max(longest, len(c.label)) + 2, _COLUMN_WIDTH_MAX)
     ws.freeze_panes = "A2"
     ws.append([_xlsx_text(ws, c.label, bold) for c in table.columns])
@@ -313,7 +324,8 @@ def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool, chunks
         if kind == "heading":
             ws.append([_xlsx_text(ws, value, bold)])
         else:
-            ws.append([_xlsx_cell(ws, c, value.get(c.key), zone, None if kind == "row" else bold, formats)
+            summary = kind != "row"
+            ws.append([_xlsx_cell(ws, c, value.get(c.key), zone, bold if summary else None, formats, summary)
                        for c in table.columns])
     if truncated:
         ws.append([])
@@ -722,7 +734,7 @@ def _pdf_lines(table: ReportTable, zone: ZoneInfo, formats: Formats | None,
         elif kind != "total" and (cut or (kind == "heading" and rows >= limit)):
             continue
         out.append((kind, value if kind == "heading" else
-                    [cell_text(c, value.get(c.key), zone, formats) for c in table.columns]))
+                    [cell_text(c, value.get(c.key), zone, formats, summary=kind != "row") for c in table.columns]))
     return out, cut
 
 
