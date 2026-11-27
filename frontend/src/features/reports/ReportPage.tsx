@@ -9,6 +9,7 @@ import { useUser } from "@/auth/auth";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -191,7 +192,7 @@ function CallerHistoryStart({ onShow }: { onShow: (number: string) => void }) {
             setError(null);
           }}
         />
-        {error && <p id={`${id}-error`} className="text-xs text-destructive">{error}</p>}
+        {error && <FieldError id={`${id}-error`} className="text-xs">{error}</FieldError>}
       </div>
       <Button type="submit" className="justify-self-start">Show calls</Button>
     </form>
