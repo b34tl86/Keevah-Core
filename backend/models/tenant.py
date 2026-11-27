@@ -106,4 +106,7 @@ class Tenant(Base):
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True)
 
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Every erase (clear history, a caller erase) increases it; a background download compares it before it is
+    # marked ready, so a file built from erased data is never handed out.
+    report_epoch: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

@@ -7,7 +7,7 @@ import type { Me } from "@/types/api";
 import { TemplatePage } from "./TemplatePage";
 import { DEFAULT_FILTERS } from "./useReportFilters";
 import type { ReportTemplate, TemplateList, TemplateSummary } from "./templates";
-import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportRequest, type ReportCatalog,
+import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportJob, type ExportRequest, type ReportCatalog,
   type ReportOutcome, type ReportRequest, type ReportResult, type Table } from "./types";
 
 const DESCRIPTIONS = {
@@ -95,17 +95,34 @@ export function mockReport(result: ReportResult | Failure = makeReportResult()) 
   return calls;
 }
 
-/** POST /api/reports/:key/export: "a,b\n", named when fileName is given. */
-export function mockExport({ fileName, status, detail }: { fileName?: string; status?: number; detail?: string } = {}) {
+/** A background download as the server lists it. */
+export const makeExportJob = (overrides: Partial<ExportJob> = {}): ExportJob => ({
+  id: "j".repeat(22), report: "call_detail", title: "Call detail", format: "xlsx", status: "preparing", rows: 6000,
+  truncated: false, created_at: "2026-11-26T10:05:00", expires_at: null, error: null, ...overrides,
+});
+
+/** POST /api/reports/:key/export: "a,b" as a file, named when fileName is given; `preparing` answers 202 with that job instead. */
+export function mockExport({ fileName, status, detail, preparing }: { fileName?: string; status?: number; detail?: string; preparing?: ExportJob } = {}) {
   const calls: { key: string; query: URLSearchParams; body: ExportRequest }[] = [];
   server.use(http.post("/api/reports/:key/export", async ({ request, params }) => {
     calls.push({ key: String(params.key), query: new URL(request.url).searchParams, body: (await request.json()) as ExportRequest });
     if (status) return fail({ status, detail });
+    if (preparing) return HttpResponse.json(preparing, { status: 202 });
     const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
     if (fileName) headers["Content-Disposition"] = `attachment; filename="${fileName}"`;
     return new HttpResponse("a,b\n", { headers });
   }));
   return calls;
+}
+
+/** GET /api/reports/exports: the person's background downloads. Returns each request's query, as mockCatalog does. */
+export function mockDownloads(jobs: ExportJob[] | Failure = []) {
+  const asked: URLSearchParams[] = [];
+  server.use(http.get("/api/reports/exports", ({ request }) => {
+    asked.push(new URL(request.url).searchParams);
+    return "status" in jobs ? fail(jobs) : HttpResponse.json(jobs);
+  }));
+  return asked;
 }
 
 /** jsdom can't save files: records each saved name instead. */

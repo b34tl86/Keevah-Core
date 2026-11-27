@@ -1,7 +1,7 @@
 // Saved report templates API and shapes, mirroring backend/schemas/report_templates.py (router: /api/reports/templates).
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, request, type Query } from "@/lib/api";
-import { EXPORT_TIMEOUT_MS, REPORT_TIMEOUT_MS } from "./api";
+import { EXPORT_TIMEOUT_MS, REPORT_TIMEOUT_MS, saveOrJob, type DownloadOutcome } from "./api";
 import type { ExportFormat, ReportFilters, ReportKey, ReportResult } from "./types";
 
 export interface ShareOption {
@@ -122,28 +122,17 @@ export const cloneTemplate = (id: number, name: string, tenantId: number | null)
 
 export const deleteTemplate = (id: number, tenantId: number | null) => api.delete(`${BASE}/${id}`, tenantQuery(tenantId));
 
-function saveBlob(blob: Blob, fileName: string) {
-  const href = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(href);
-}
-
-/** Downloads the template's report and saves it under the server's name. Returns the saved name. */
+/** Downloads the template's report: saved under the server's name, or handed to the background when it is large. */
 export async function downloadTemplate(
   id: number,
   req: { format: ExportFormat; sort: string | null; desc: boolean },
   tenantId: number | null,
-): Promise<string> {
-  const { blob, fileName } = await api.postForFile(`${BASE}/${id}/export`, req, {
+): Promise<DownloadOutcome> {
+  const result = await api.postForFile(`${BASE}/${id}/export`, req, {
     query: tenantQuery(tenantId),
     timeoutMs: EXPORT_TIMEOUT_MS,
   });
-  const name = fileName ?? `template-${id}.${req.format}`;
-  saveBlob(blob, name);
-  return name;
+  return saveOrJob(result, `template-${id}.${req.format}`);
 }
 
 export const templateRunQuery = (id: number, req: TemplateRunRequest, tenantId: number | null) =>

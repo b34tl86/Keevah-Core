@@ -1,12 +1,13 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DownloadIcon } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
-import { downloadReport } from "./api";
+import { downloadReport, reportKeys } from "./api";
 import { downloadTemplate } from "./templates";
 import type { ExportFormat, ReportFilters, ReportKey } from "./types";
 
@@ -29,13 +30,25 @@ export function DownloadMenu({ sort = null, desc = true, ...source }: Source & {
   sort?: string | null;
   desc?: boolean;
 }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const download = useMutation({
     mutationFn: (format: ExportFormat) =>
       source.templateId !== undefined
         ? downloadTemplate(source.templateId, { format, sort, desc }, source.tenantId)
         : downloadReport(source.reportKey, { filters: source.filters, format, sort, desc }),
     meta: { handlesErrors: true },
-    onSuccess: (name) => toast.success(`Downloaded ${name}`),
+    onSuccess: (outcome) => {
+      if (outcome.kind === "saved") {
+        toast.success(`Downloaded ${outcome.name}`);
+        return;
+      }
+      // A large download is built in the background: the list on the Reports page picks it up.
+      toast.success("Preparing your download. Find it under Downloads on the Reports page.", {
+        action: { label: "Open Downloads", onClick: () => void navigate("/reports#downloads") },
+      });
+      void queryClient.invalidateQueries({ queryKey: reportKeys.exportsAll });
+    },
     onError: (error) => toast.error(errorMessage(error)),
   });
   const busy = download.isPending;

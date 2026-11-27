@@ -231,7 +231,7 @@ def remove_owned(db: Session, scope: OrgScope, membership: Membership, request=N
                                 target_id=template.id, details={"report": template.report_key,
                                                                 "shares": len(template.shares),
                                                                 "why": "owner_removed"})
-        db.delete(template)
+        delete_template(db, template)
     db.flush()  # before the membership goes: its cascade would otherwise reach the rows first
     return len(owned)
 
@@ -246,7 +246,7 @@ def remove_owned_by_account(db: Session, user: User, actor: User, request=None) 
                              target_id=template.id, details={"report": template.report_key,
                                                              "shares": len(template.shares),
                                                              "why": "owner_deleted"})
-        db.delete(template)
+        delete_template(db, template)
     db.flush()  # before the account goes: its cascade would otherwise reach the rows first
     return len(owned)
 
@@ -269,29 +269,45 @@ def _written_as(numbers: tuple[str, ...], country_code: str) -> list[str]:
     return forms
 
 
-def name_caller(db: Session, tenant_id: int, numbers: tuple[str, ...],
-                is_theirs: Callable[[str | None], bool], country_code: str = "") -> list[ReportTemplate]:
-    """The organisation's templates whose saved caller number is one of `numbers`. An exact match is theirs when
-    `is_theirs` says so; a starts-with prefix of at least PREFIX_DIGITS digits is theirs when one of their numbers
-    starts with it, however it is written (see _written_as). A shorter prefix stays. Unreadable templates count
-    too: the stored dict is read as it is. Every template of the organisation is looked at, whatever the order."""
-    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
+def caller_matcher(numbers: tuple[str, ...], is_theirs: Callable[[str | None], bool],
+                   country_code: str = "") -> Callable[[object], bool]:
+    """The one rule for whether saved filters (a template's, or a download's request) name a caller with `numbers`.
+    An exact match is theirs when `is_theirs` says so; a starts-with prefix of at least PREFIX_DIGITS digits is theirs
+    when one of their numbers starts with it, however it is written (see _written_as). A shorter prefix isn't.
+    Anything that isn't a dict names no one."""
     theirs_digits = _written_as(numbers, country_code)
-    found = []
-    for template in mine:
-        saved = template.filters if isinstance(template.filters, dict) else {}
+
+    def names(saved: object) -> bool:
+        if not isinstance(saved, dict):
+            return False
         number = saved.get("caller_number")
         if not isinstance(number, str) or not number:
-            continue
+            return False
         if saved.get("caller_match", "exact") == "starts_with":
             prefix = _digits(number)
             significant = len(prefix) - 2 if prefix.startswith("00") else len(prefix)  # the 00 is no digit of the number
-            named = significant >= PREFIX_DIGITS and any(d.startswith(prefix) for d in theirs_digits)
-        else:
-            named = is_theirs(number)
-        if named:
-            found.append(template)
-    return found
+            return significant >= PREFIX_DIGITS and any(d.startswith(prefix) for d in theirs_digits)
+        return is_theirs(number)
+
+    return names
+
+
+def name_caller(db: Session, tenant_id: int, numbers: tuple[str, ...],
+                is_theirs: Callable[[str | None], bool], country_code: str = "") -> list[ReportTemplate]:
+    """The organisation's templates whose saved caller number names the caller (caller_matcher). Unreadable templates
+    count too: the stored dict is read as it is. Every template of the organisation is looked at, whatever the order."""
+    names = caller_matcher(numbers, is_theirs, country_code)
+    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
+    return [template for template in mine if names(template.filters)]
+
+
+def delete_template(db: Session, template: ReportTemplate) -> None:
+    """Every way a template is deleted comes here: its waiting downloads fail first, so a newer template given the
+    same id (SQLite can reuse it) is never built in their place."""
+    from backend.services.reports import exports  # here: exports builds on this module
+
+    exports.fail_template_jobs(db, [template.id])
+    db.delete(template)
 
 
 def remove_with_caller_numbers(db: Session, tenant_id: int) -> int:
@@ -299,5 +315,5 @@ def remove_with_caller_numbers(db: Session, tenant_id: int) -> int:
     mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
     named = [t for t in mine if isinstance(t.filters, dict) and t.filters.get("caller_number")]
     for template in named:
-        db.delete(template)
+        delete_template(db, template)
     return len(named)

@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 
 from cryptography.fernet import InvalidToken
@@ -441,9 +441,36 @@ def _find_templates(caller: Caller) -> Found:
 
 
 def _erase_templates(caller: Caller) -> int:
+    from backend.services.reports import templates
+
     named = _named_templates(caller)
     for template in named:
-        caller.db.delete(template)
+        templates.delete_template(caller.db, template)
+    return len(named)
+
+
+# --- background report downloads that name the number (deleted, with their files once the erase commits)
+
+
+def _named_downloads(caller: Caller) -> list:
+    """Downloads whose saved filters name the number (the templates' rule), or that rebuild through a template that
+    does: a job on someone else's template stores the number masked. Found before the templates go (FINDERS order)."""
+    from backend.services.reports import exports, templates
+
+    names = templates.caller_matcher(caller.numbers, caller.is_theirs, caller.tenant.country_code)
+    return exports.name_caller(caller.db, caller.tenant.id, names, {t.id for t in _named_templates(caller)})
+
+
+def _find_downloads(caller: Caller) -> Found:
+    count = len(_named_downloads(caller))
+    return Found(count=count, summary="Erase deletes these downloads." if count else None)
+
+
+def _erase_downloads(caller: Caller) -> int:
+    from backend.services.reports import exports
+
+    named = _named_downloads(caller)
+    caller.after_commit.append(partial(exports.unlink_files, exports.forget(caller.db, named)))
     return len(named)
 
 
@@ -520,6 +547,8 @@ FINDERS: tuple[Finder, ...] = (
     Finder("block_list", "Blocked and allowed numbers", _find_block_entries),
     Finder("webhook_deliveries", "Webhook deliveries", _find_deliveries, None, _erase_deliveries),
     Finder("unsaved_calls", "Calls not saved yet", _find_dead_letters, _export_dead_letters, _erase_dead_letters),
+    # Before the templates: a download on a template that names the number is found through that template
+    Finder("report_downloads", "Report downloads naming the number", _find_downloads, None, _erase_downloads),
     Finder("report_templates", "Report templates naming the number", _find_templates, None, _erase_templates),
     Finder("audit_lines", "Audit log lines naming the number", _find_audit_lines, None, _erase_audit_lines),
 )
@@ -554,11 +583,19 @@ def export(caller: Caller, request: str) -> dict:
 def erase(caller: Caller) -> dict[str, int]:
     """Delete everything about the caller (in the caller's transaction; run caller.after_commit once committed).
     Returns how many went, by kind."""
+    from backend.services.reports import epoch, exports  # here: reports import this module's neighbours
+
     if on_call_now(caller):
         raise CallInProgress
     caller.calls  # noqa: B018 - found before anything goes, so every finder sees the same calls
     erasers = sorted((f for f in FINDERS if f.erase is not None), key=lambda f: f.key == "calls")
-    return {finder.key: finder.erase(caller) for finder in erasers}
+    erased = {finder.key: finder.erase(caller) for finder in erasers}
+    # Any download built before now may hold what was erased: in this same transaction the epoch moves on (a build
+    # running now is never marked ready) and every ready file of the organisation expires
+    epoch.bump(caller.db, caller.tenant.id)
+    caller.after_commit.append(partial(exports.unlink_files,
+                                       exports.expire_ready(caller.db, caller.tenant.id, reason="erased")))
+    return erased
 
 
 def by_name(db: Session, tenant: Tenant, name: str) -> list[dict]:

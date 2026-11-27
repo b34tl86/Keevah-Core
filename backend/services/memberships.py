@@ -408,10 +408,11 @@ def remove_member(db: Session, scope: "OrgScope", membership: Membership, reques
     pending_caps = (Cap.MEMBERS_CHANGE_ROLE, Cap.MEMBERS_INVITE) if membership.accepted_at is None else ()
     _refuse_self_or_unmanageable(db, scope, membership, *pending_caps)
     user, tenant_id, pending = membership.user, membership.tenant_id, membership.accepted_at is None
-    from backend.services.reports import templates  # here: templates imports this module
+    from backend.services.reports import exports, templates  # here: templates imports this module
 
     with owner_guard(db, tenant_id):
         templates.remove_owned(db, scope, membership, request)
+        files = exports.files_of_membership(db, membership.id)  # its downloads cascade with it; their files go after
         db.delete(membership)
     verification_codes.discard_link(db, user, INVITE, str(tenant_id))
     audit_service.record_in(db, scope, "user.invite_cancelled" if pending else "user.removed", request=request,
@@ -419,6 +420,7 @@ def remove_member(db: Session, scope: "OrgScope", membership: Membership, reques
     if pending and user.needs_password and not user.is_super_admin and not _shared(db, user.id, tenant_id):
         db.delete(user)
     db.commit()
+    exports.unlink_files(files)
 
 
 def resend_invite(db: Session, scope: "OrgScope", membership: Membership, background: BackgroundTasks,

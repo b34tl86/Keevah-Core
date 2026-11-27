@@ -49,7 +49,9 @@ MEMBERS = {"database": "database.db", "env": ".env", "knowledge": "knowledge", "
 # server. Never a path of its own: it goes back into the .env.
 KEYS = "keys.age"
 # Never in a backup, whatever the settings say: this server's identity (and a future licence) stays on it.
-NEVER_BACKED_UP = "identity"
+# The private report downloads (#49) are short-lived; the name matches services.reports.exports.FOLDER.
+REPORT_EXPORTS_FOLDER = "report-exports"
+NEVER_BACKED_UP = ("identity", REPORT_EXPORTS_FOLDER)  # folder names, wherever they sit under a part
 EDITION = "self-hosted"
 # .env settings that are this server's secrets. Also any name ending in these, bar the backup's public key.
 SECRET_ENV = {"DB_ENCRYPT_KEY", "JWT_SECRET_KEY", "INTERNAL_API_SECRET", "ASTERISK_AMI_SECRET", "SMTP_PASSWORD",
@@ -218,7 +220,7 @@ def _write_bytes(dest: Path, data: bytes) -> str:
 
 def _kept_out(path: Path, folder: Path, identity_dir: Path | None) -> bool:
     """This server's identity never goes in a backup, even if a folder setting points over it."""
-    if NEVER_BACKED_UP in path.relative_to(folder).parts[:-1]:
+    if any(part in NEVER_BACKED_UP for part in path.relative_to(folder).parts[:-1]):
         return True
     if identity_dir is None:
         return False
@@ -340,7 +342,8 @@ ORG_ROWS: dict[str, str] = {
 # progress, and backups' own records.
 ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges", "verification_codes",
                           "user_factors", "recovery_codes", "backup_records", "calendar_oauth_states",
-                          "api_tokens"})  # #40: credentials, like sessions; make new ones after a move
+                          "api_tokens",  # #40: credentials, like sessions; make new ones after a move
+                          "report_exports"})  # #49: short-lived downloads and their files; never restored
 ORG_SCOPE = "organisation"
 ORG_MANIFEST_VERSION = 3  # older restores refuse it outright (they'd take it for a whole server's backup)
 ORG_RESTORE_REFUSED = "This is a backup of one organisation. Restoring a single organisation isn't available yet."
@@ -500,7 +503,7 @@ def _allowed(name: str) -> bool:
         return False
     if name in (MANIFEST, MEMBERS["database"], MEMBERS["env"], KEYS):
         return True
-    if NEVER_BACKED_UP in path.parts[1:-1]:
+    if any(part in NEVER_BACKED_UP for part in path.parts[1:-1]):
         return False  # a server's identity is never restored, whatever an archive holds
     return len(path.parts) > 1 and path.parts[0] in (MEMBERS[p] for p in FOLDERS)
 

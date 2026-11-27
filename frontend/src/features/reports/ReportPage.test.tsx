@@ -179,10 +179,10 @@ it("a department-limited viewer's department editor has no No department", async
   const dialog = screen.getByRole("dialog", { name: "Change departments" });
   expect(within(dialog).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label"))).toEqual(["Support"]);
 });
-it("says on screen when downloads would stop at 50,000 rows (R7)", async () => {
+it("says on screen when downloads would stop at the limit (R7)", async () => {
   mockReport(makeReportResult({ truncated: true }));
   open();
-  expect(await screen.findByText("Downloads stop at 50,000 rows. Narrow the dates or filters to get every row.")).toBeInTheDocument();
+  expect(await screen.findByText("Excel and CSV downloads stop at 100,000 rows and a PDF at 5,000. Narrow the dates or filters to get every row.")).toBeInTheDocument();
 });
 it("prints from a Print button, with the server's chips as one line, as the PDF has them", async () => {
   mockReport();

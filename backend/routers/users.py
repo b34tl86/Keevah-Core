@@ -14,7 +14,7 @@ from backend.schemas.user import AccountOut, AccountUpdate, OperatorCreate
 from backend.services import audit_service, roles, security_mail, two_step, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.memberships import LAST_OWNER, active_owner_count, withdraw_invites
-from backend.services.reports import templates
+from backend.services.reports import exports, templates
 from backend.services.security_policy import require_strong_password
 from backend.services.session_service import revoke_all_sessions
 
@@ -190,6 +190,8 @@ def delete_account(user_id: int, request: Request, db: Session = Depends(get_db)
     _audit(db, "user.deleted", operator, target, request,
            full_name=target.full_name, is_super_admin=target.is_super_admin)
     templates.remove_owned_by_account(db, target, operator, request)
+    files = exports.files_of_user(db, target.id)  # its downloads cascade with it; their files go at once (Q7)
     db.delete(target)
     db.commit()
+    exports.unlink_files(files)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
