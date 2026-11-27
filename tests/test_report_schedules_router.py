@@ -122,3 +122,11 @@ def test_report_emails_span_organisations_ordered_and_show_only_own_rows(manager
     assert [(r["organisation"], r["template_name"]) for r in rows] == sorted(
         [(tenant.name, "Zeta"), ("Acme", "Alpha")])
     assert len(rows) == 2
+
+
+def test_an_owner_without_a_full_name_is_a_colleague_never_an_address(manager_client, db, tenant, owner, manager):
+    owner.full_name = ""
+    db.commit()
+    make_schedule(db, make_template(db, tenant, owner, share_departments=["billing"]), owner, [owner, manager])
+    [row] = manager_client.get("/auth/report-emails").json()
+    assert row["owner_name"] == "A colleague"

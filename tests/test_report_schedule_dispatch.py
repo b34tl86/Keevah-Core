@@ -388,3 +388,10 @@ def test_fail_interrupted_survives_a_run_without_its_schedule(db, org):
         db.execute(text("PRAGMA foreign_keys=ON"))
     assert fail_interrupted(db, utcnow() + timedelta(hours=2)) == 1
     assert db.get(ReportScheduleRun, plan.run_id, populate_existing=True).reason == "interrupted"
+
+
+def test_an_owner_without_a_full_name_is_a_colleague_in_the_email_never_an_address(db, org):
+    org.owner.full_name = ""
+    db.commit()
+    plan = prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 24, 4), False))
+    assert plan.owner_name == "A colleague"

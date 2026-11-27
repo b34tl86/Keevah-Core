@@ -166,8 +166,9 @@ def _usable_members(db: Session, tenant_id: int | None, ids: list[int] | None = 
     return [(m, u) for m, u in db.execute(query).all()]
 
 
-def _name(user: User) -> str:
-    return user.full_name or user.email
+def _name(user: User, show_email: bool = False) -> str:
+    """Full name; else the address for someone who may see addresses (members.view), else "A colleague"."""
+    return user.full_name or (user.email if show_email else templates.NO_NAME)
 
 
 def can_open(db: Session, membership: Membership, template: ReportTemplate) -> bool:
@@ -228,7 +229,7 @@ def check_change(db: Session, scope: OrgScope, template: ReportTemplate, body: S
     _check_share(scope, [m for m, _ in people])
     for membership, user in people:
         if not can_open(db, membership, template):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, CANT_OPEN.format(name=_name(user)))
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, CANT_OPEN.format(name=_name(user, scope.can(Cap.MEMBERS_VIEW))))
     return [m for m, _ in people]
 
 
@@ -429,7 +430,7 @@ def request_send_now(db: Session, scope: OrgScope, schedule: ReportSchedule, now
 def _recipient_out(db: Session, membership: Membership, user: User, template: ReportTemplate, you: int | None,
                    show_email: bool) -> RecipientOut:
     is_you = you is not None and membership.id == you
-    return RecipientOut(membership_id=membership.id, name=_name(user),
+    return RecipientOut(membership_id=membership.id, name=_name(user, is_you or show_email),
                         email=user.email if is_you or show_email else None, is_you=is_you,
                         can_open=can_open(db, membership, template))
 

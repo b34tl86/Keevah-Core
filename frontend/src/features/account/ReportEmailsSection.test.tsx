@@ -57,15 +57,31 @@ describe("ReportEmailsSection", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("keeps the dialog open and shows a failure above the buttons", async () => {
+  it("treats a row that is already gone as stopped: the dialog closes and the list refreshes", async () => {
+    let gone = false;
     server.use(
-      http.get("/auth/report-emails", () => HttpResponse.json([ROW])),
-      http.delete("/auth/report-emails/:id", () => HttpResponse.json({ detail: "Not found" }, { status: 404 })),
+      http.get("/auth/report-emails", () => HttpResponse.json(gone ? [] : [ROW])),
+      http.delete("/auth/report-emails/:id", () => {
+        gone = true;
+        return HttpResponse.json({ detail: "Not found" }, { status: 404 });
+      }),
     );
     const { user } = render();
     await user.click(await screen.findByRole("button", { name: "Stop getting Weekly calls" }));
     await user.click(await screen.findByRole("button", { name: "Stop getting it" }));
-    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(await screen.findByText("No reports are emailed to you.")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the dialog open and shows any other failure above the buttons", async () => {
+    server.use(
+      http.get("/auth/report-emails", () => HttpResponse.json([ROW])),
+      http.delete("/auth/report-emails/:id", () => HttpResponse.json({ detail: "Something broke" }, { status: 500 })),
+    );
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Stop getting Weekly calls" }));
+    await user.click(await screen.findByRole("button", { name: "Stop getting it" }));
+    expect(await screen.findByText("Something broke")).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
