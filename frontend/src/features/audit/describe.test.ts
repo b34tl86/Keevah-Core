@@ -418,3 +418,30 @@ describe("report downloads", () => {
       .toBe("Call detail as PDF, 1 row");
   });
 });
+
+describe("report template events", () => {
+  it("have plain labels", () => {
+    expect(eventLabel("reports.template_saved")).toBe("Saved a report template");
+    expect(eventLabel("reports.template_changed")).toBe("Changed a report template");
+    expect(eventLabel("reports.template_shared")).toBe("Shared a report template");
+    expect(eventLabel("reports.template_cloned")).toBe("Cloned a report template");
+    expect(eventLabel("reports.template_deleted")).toBe("Deleted a report template");
+    expect(eventLabel("reports.template_shares_removed")).toBe("Took a removed department off report templates");
+    expect(eventLabel("user.deleted")).toBe("Deleted an account");
+  });
+  it("name the report, who the template is shared with, and why it went", () => {
+    expect(eventSummary(event("reports.template_saved", { report: "call_detail", filters: {}, shares: { roles: 0, departments: 0 } }))).toBe("Call detail");
+    expect(eventSummary(event("reports.template_changed", { report: "put_through", changed: ["name"] }))).toBe("Put through");
+    expect(eventSummary(event("reports.template_cloned", { report: "call_detail", from_template: 3 }))).toBe("Call detail");
+    expect(eventSummary(event("reports.template_shared", { roles: [3, 4], departments: ["billing"] }))).toBe("With 2 roles and 1 department");
+    expect(eventSummary(event("reports.template_shared", { roles: [3], departments: [] }))).toBe("With 1 role");
+    expect(eventSummary(event("reports.template_shared", { roles: [], departments: [] }))).toBe("Private");
+    expect(eventSummary(event("reports.template_deleted", { report: "put_through", shares: 0 }))).toBe("Put through");
+    expect(eventSummary(event("reports.template_deleted", { report: "put_through", shares: 0, why: "owner_removed" }))).toBe("Put through, with its owner");
+    expect(eventSummary(event("reports.template_deleted", { report: "put_through", shares: 0, why: "owner_deleted" }))).toBe("Put through, with its owner");
+    expect(eventSummary(event("reports.template_shares_removed", { departments: ["billing"], shares: 2 }))).toBe("Billing, 2 shares");
+  });
+  it("count templates in an erased caller data summary", () => {
+    expect(eventSummary(event("caller_data.erased", { erased: { calls: 1, report_templates: 2 } }))).toBe("erased 1 call, 2 report templates");
+  });
+});

@@ -5,6 +5,7 @@ import { boardKey, type Board } from "@/features/board/api";
 import { callLogKeys } from "@/features/call-logs/api";
 import { dashboardKeys, type DashboardData } from "@/features/dashboard/api";
 import { knowledgeKeys } from "@/features/knowledge/api";
+import { templateKeys } from "@/features/reports/templates";
 import { setupKeys } from "@/features/setup/api";
 import { usageKeys } from "@/features/usage/api";
 import { userKeys } from "@/features/users/api";
@@ -25,6 +26,7 @@ export function clearedMessage(erased: ErasedCounts): string {
     figure(erased.test_calls, "test call", "test calls"),
   ];
   if (erased.dead_letters > 0) parts.push(figure(erased.dead_letters, "unsaved call record", "unsaved call records"));
+  if (erased.report_templates > 0) parts.push(figure(erased.report_templates, "report template", "report templates"));
   return `Cleared: ${listed(parts)}.`;
 }
 
@@ -42,6 +44,7 @@ export function refreshAfterClear(queryClient: QueryClient, tenantId: number) {
     usageKeys.all,
     setupKeys.all,
     knowledgeKeys.all, // its Couldn't answer questions
+    templateKeys.all, // the templates that saved a caller number
     auditKeys.all,
   ]) {
     void queryClient.invalidateQueries({ queryKey });
@@ -99,6 +102,7 @@ export function forgetOrganisation(queryClient: QueryClient, tenantId: number) {
     callLogKeys.all,
     usageKeys.all,
     userKeys.all, // its people are gone too
+    templateKeys.all, // and its templates
     auditKeys.all,
   ]) {
     void queryClient.invalidateQueries({ queryKey });

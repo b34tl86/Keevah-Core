@@ -36,6 +36,8 @@ from backend.models import (
     MemberRole,
     Membership,
     RecoveryCode,
+    ReportTemplate,
+    ReportTemplateShare,
     Role,
     Speaker,
     StaffPin,
@@ -157,6 +159,11 @@ def populate(db, tenant, tag: str) -> dict:
     db.add(desk)
     db.flush()
     roles.assign(staff.memberships[0], desk)
+    db.add_all([ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
+                               name="Weekly", report_key="call_detail", filters={"caller_number": "+15550001111"},
+                               shares=[ReportTemplateShare(department="billing")]),
+                ReportTemplate(tenant_id=tenant.id, owner_user_id=staff.id, owner_membership_id=staff.memberships[0].id,
+                               name="Monthly", report_key="department_summary", filters={"range": "last_month"})])
     # Appointment booking (issue #39): a connected calendar, a sign-in in progress, the settings and a booking.
     from backend.models import Appointment, BookingSettings, CalendarConnection, CalendarOAuthState
 
@@ -242,7 +249,7 @@ def test_clear_history_erases_calls_questions_usage_tests_and_dead_letters_only(
 
     assert resp.status_code == 200
     assert resp.json() == {"erased": {"calls": 3, "questions": 2, "usage_hours": 2, "test_calls": 1,
-                                      "dead_letters": 1}}
+                                      "dead_letters": 1, "report_templates": 1}}
     db.expire_all()
     counts = _counts(db, org.id)
     for table in ("call_logs", "knowledge_questions", "call_tallies", "call_tally_breakdowns", "test_calls",
@@ -271,6 +278,20 @@ def test_clear_history_leaves_other_organisations_untouched(super_admin_client, 
     assert _counts(db, other.id) == before
     assert _transcripts(db, other_made["call_ids"]) == 2
     assert other_made["dead_letter"].is_file()
+
+
+def test_clear_history_deletes_templates_that_name_a_caller_number(super_admin_client, db, two_orgs):
+    org, _made, other, _ = two_orgs
+
+    def names(tenant_id):
+        return sorted(db.scalars(select(ReportTemplate.name).where(ReportTemplate.tenant_id == tenant_id)))
+
+    assert names(org.id) == ["Monthly", "Weekly"]
+    assert _clear(super_admin_client, org.id).status_code == 200
+    db.expire_all()
+    assert names(org.id) == ["Monthly"]  # the caller-number one went
+    assert names(other.id) == ["Monthly", "Weekly"]  # the other organisation's stay
+    assert db.scalar(select(func.count()).select_from(ReportTemplateShare)) == 1  # its share went with it
 
 
 def test_clear_history_works_while_the_organisation_is_switched_off(super_admin_client, db, two_orgs):
@@ -675,3 +696,17 @@ def test_a_new_user_given_a_removed_users_id_sees_none_of_their_activity(super_a
 
     assert newcomer.id == old_id  # SQLite hands out the highest id again once its row is gone
     assert activity.feed(db, newcomer) == []
+
+
+def test_clear_history_removes_a_starts_with_caller_template_and_audits_the_count(super_admin_client, db, tenant, owner):
+    from tests.report_helpers import make_template
+    prefix = make_template(db, owner, tenant, filters={"caller_number": "+971501", "caller_match": "starts_with"})
+    prefix_id = prefix.id
+    private = make_template(db, owner, tenant, name="No caller", filters={})
+    private_id = private.id
+    resp = _clear(super_admin_client, tenant.id)
+    assert resp.status_code == 200 and resp.json()["erased"]["report_templates"] == 1
+    db.expire_all()
+    assert db.get(ReportTemplate, prefix_id) is None and db.get(ReportTemplate, private_id) is not None
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.history_cleared")).one()
+    assert line.details["erased"]["report_templates"] == 1

@@ -47,6 +47,7 @@ from backend.services import (
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_secret, encrypt_value
+from backend.services.reports import templates
 from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
 from telephony.staff_calls import Rules, match
@@ -311,6 +312,11 @@ def update_tenant(
     if "staff_directory" in changes:
         for name in staff_pins.prune(db, tenant):
             _audit(db, "staff.pin_removed", scope, tenant, request, details={"person": name, "why": "left the staff list"})
+    if changes.get("department_extensions") is not None:
+        dropped = set(before.get("department_extensions") or {}) - set(changes["department_extensions"])
+        if n := templates.prune_department_shares(db, tenant.id, set(changes["department_extensions"])):
+            _audit(db, "reports.template_shares_removed", scope, tenant, request,
+                   details={"departments": sorted(dropped), "shares": n})
     changed = {f: old for f, old in before.items() if getattr(tenant, f) != old}
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below

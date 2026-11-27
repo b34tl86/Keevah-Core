@@ -37,6 +37,8 @@ class Cap(StrEnum):
     USAGE_VIEW = "usage.view"
     REPORTS_VIEW = "reports.view"  # the ready-made reports (#49)
     REPORTS_EXPORT = "reports.export"  # and downloading them; the "can export" switch takes it away
+    REPORTS_BUILD = "reports.build"  # save a report and its filters as a template
+    REPORTS_SHARE = "reports.share"  # share templates with roles and departments, and manage shared ones
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
@@ -101,6 +103,10 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.REPORTS_VIEW: CapInfo("Reports", "View reports",
                               "Open the ready-made reports on calls, messages and departments."),
     Cap.REPORTS_EXPORT: CapInfo("Reports", "Download reports", "Download reports as PDF, Excel or CSV."),
+    Cap.REPORTS_BUILD: CapInfo("Reports", "Build and save reports",
+                               "Save a report and its filters as a template, and copy templates shared with them."),
+    Cap.REPORTS_SHARE: CapInfo("Reports", "Share report templates",
+                               "Share templates with roles and departments, and change or delete any shared template."),
     Cap.USAGE_VIEW: CapInfo("Reports", "View usage", "Minutes and calls used each month."),
     Cap.AUDIT_VIEW: CapInfo("Reports", "View the audit log", "Who did what, and when."),
     Cap.INTEGRATIONS_MANAGE: CapInfo("Integrations", "Manage webhooks and API tokens",
@@ -156,7 +162,7 @@ _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TR
                                 Cap.CALLS_BLOCK})  # they see the spam first (#35)
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
                                Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK,
-                               Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT}
+                               Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, Cap.REPORTS_BUILD}
 
 # In the order roles are offered, highest first.
 BUILTIN_ROLES: dict[str, BuiltinRole] = {

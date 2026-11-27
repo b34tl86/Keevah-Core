@@ -1,0 +1,122 @@
+"""Saved report templates: what is sent to save, change, share and clone one, and what comes back."""
+import unicodedata
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+from backend.schemas.reports import MAX_PAGE, DepartmentFilter, DepartmentOption, ReportFilters
+
+
+def _clean_name(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("Give the template a name.")
+    if len(value) > 80:
+        raise ValueError("Use 80 characters or fewer.")
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value):
+        raise ValueError("Take the control characters out of the name.")
+    return value
+
+
+TemplateName = Annotated[str, AfterValidator(_clean_name)]
+
+
+class SharesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: list[int] = []
+    departments: list[DepartmentFilter] = []
+
+
+class TemplateCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: TemplateName
+    report_key: Annotated[str, Field(max_length=40)]
+    filters: ReportFilters = ReportFilters()
+    sort: Annotated[str, Field(max_length=40)] | None = None
+    desc: bool = True
+    shares: SharesIn = SharesIn()
+
+
+class TemplateChange(BaseModel):
+    """Only the fields sent change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Annotated[int, Field(ge=1)]
+    name: TemplateName | None = None
+    filters: ReportFilters | None = None
+    sort: Annotated[str, Field(max_length=40)] | None = None
+    desc: bool | None = None
+
+
+class TemplateClone(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: TemplateName
+
+
+class ShareOption(BaseModel):
+    id: int
+    name: str
+
+
+class ShareOptions(BaseModel):
+    roles: list[ShareOption]
+    departments: list[DepartmentOption]
+
+
+class SharesOut(BaseModel):
+    roles: list[int]
+    departments: list[str]
+
+
+class TemplateSummary(BaseModel):
+    id: int
+    name: str
+    report_key: str
+    report_title: str
+    owner_name: str
+    is_owner: bool
+    can_manage: bool
+    shared_with: list[str]  # role names and department labels, sorted; [] is private
+    tenant_id: int | None
+    updated_at: datetime
+
+
+class TemplateOut(TemplateSummary):
+    version: int
+    filters: ReportFilters | None
+    sort: str | None
+    desc: bool
+    problem: str | None
+    shares: SharesOut | None
+
+
+class TemplateList(BaseModel):
+    mine: list[TemplateSummary]
+    shared: list[TemplateSummary]
+    share_options: ShareOptions | None
+    can_build: bool
+
+
+class TemplateRun(BaseModel):
+    """Running a saved template. `filters` are an unsaved change, for people who may change the template."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filters: ReportFilters | None = None
+    page: Annotated[int, Field(ge=1, le=MAX_PAGE)] = 1
+    page_size: Annotated[int, Field(ge=1, le=200)] = 50
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None
+    desc: bool = True
+
+
+class TemplateExport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["pdf", "xlsx", "csv"]
+    sort: Annotated[str, StringConstraints(max_length=40)] | None = None
+    desc: bool = True
