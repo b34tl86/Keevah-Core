@@ -30,6 +30,7 @@ NO_DEPARTMENT = "none"
 OTHER_DEPARTMENTS = "other"
 OTHER_DEPARTMENTS_LABEL = "Other departments"
 NO_DEPARTMENT_LABEL = "No department"
+NO_ONE = "No one by name"
 # The person filter of a limited viewer who asked for people and has none left. No stored name equals it.
 NOBODY = "\x00"
 
@@ -93,6 +94,22 @@ def in_view(department: str | None, scope: OrgScope) -> bool:
     """Whether a department is one the viewer may see named. A department-limited member sees only their own; a call
     about none is out of view, as department_cell treats it."""
     return scope.departments is None or department in scope.departments
+
+
+def person_cell(name: str | None, department: str | None, scope: OrgScope) -> str:
+    """A person as a report names them: "Other departments" when their department is out of the viewer's view (as
+    in_view decides), else their name, or "No one by name" for none."""
+    if not in_view(department, scope):
+        return OTHER_DEPARTMENTS_LABEL
+    return name or NO_ONE
+
+
+def picked(filters: ReportFilters, person: str | None, department: str | None) -> bool:
+    """The people and departments filters on one call put through or one try, for the reports where they pick tries
+    rather than calls: "none" is no department, as on the call log."""
+    if filters.people and person not in filters.people:
+        return False
+    return not filters.departments or (department or NO_DEPARTMENT) in filters.departments
 
 
 def _own_departments(filters: ReportFilters, scope: OrgScope) -> ReportFilters:

@@ -2,10 +2,15 @@ from datetime import date, datetime
 
 import pytest
 
-from backend.models import Disposition
+from backend.models import CallBlockEntry, Disposition, MemberRole
+from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest
+from backend.services.reports import render
+from backend.services.reports.filters import person_cell
 from backend.services.reports.registry import REPORTS
+from tests.conftest import make_member
 from tests.report_helpers import context, freeze, report_call, scope_for
+from tests.test_roles import custom_role
 
 
 @pytest.fixture(autouse=True)
@@ -162,3 +167,173 @@ def test_a_period_summary_with_a_purged_period_downloads_in_every_format(db, own
     assert "Not kept" in cells and None in cells
     pdf = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(exporters.to_pdf(result))).pages)
     assert "Not kept" in pdf
+
+
+# --- Spam and blocked, and Staff dial-out
+
+SARA_OUT = {"department": None, "person": "Sara Ali", "style": "cold", "outcome": "put_through", "notes_due": False,
+            "dialled": "+971501234567", "contact": "Acme Supplies"}
+OMAR_OUT = {**SARA_OUT, "person": "Omar Haddad", "outcome": "no_answer", "dialled": "+971509999888", "contact": None}
+STAFF = context(people_departments={"Sara Ali": "billing", "Omar Haddad": "support"})  # what the router passes
+
+
+def test_spam_report_lists_blocked_and_spam_with_reasons(db, owner, tenant):
+    report_call(db, tenant, disposition=Disposition.blocked, end_reason="blocked_message", caller_id="+971505550101")
+    report_call(db, tenant, spam_reason="no_speech")
+    report_call(db, tenant)  # neither: not listed
+    result = run(db, scope_for(db, owner, tenant), "spam_and_blocked", mask_numbers=True)
+    assert result.tables[0].total_rows == 2 and {r["caller_id"] for r in result.tables[0].rows} >= {"•••101"}
+    # Only reasons with calls, in REASONS order (preflight F27)
+    assert [(r["reason"], r["calls"]) for r in result.tables[1].rows] == [
+        ("Blocked: played a message", 1), ("Likely spam: said nothing", 1)]
+    assert result.tables[1].total == {"reason": "Total", "calls": 2} and result.cards == []
+
+
+def test_spam_report_names_each_reason_and_lists_newest_first(db, owner, tenant):
+    report_call(db, tenant, started_at=datetime(2026, 11, 19, 10), disposition=Disposition.blocked,
+                end_reason="blocked_hang_up")
+    report_call(db, tenant, started_at=datetime(2026, 11, 20, 10), disposition=Disposition.blocked,
+                end_reason="hangup")  # any other end reason is plain "Blocked"
+    report_call(db, tenant, started_at=datetime(2026, 11, 21, 10), spam_reason="many_calls", caller_id_name="ROBO")
+    report_call(db, tenant, started_at=datetime(2026, 11, 22, 10), disposition=Disposition.blocked,
+                end_reason="blocked_fallback")
+    result = run(db, scope_for(db, owner, tenant), "spam_and_blocked")
+    calls = result.tables[0]
+    assert [r["reason"] for r in calls.rows] == ["Blocked: sent to the fallback", "Likely spam: many calls in a short time",
+                                                "Blocked", "Blocked: hung up"]
+    assert calls.rows[1]["caller_id_name"] == "ROBO" and calls.rows[0]["outcome"] == "Blocked"
+    assert [r["reason"] for r in result.tables[1].rows] == [
+        "Blocked: hung up", "Blocked: sent to the fallback", "Blocked", "Likely spam: many calls in a short time"]
+    paged = run(db, scope_for(db, owner, tenant), "spam_and_blocked", page=2).tables[0]
+    assert paged.rows == [] and paged.total_rows == 4  # one page holds them all
+
+
+def test_spam_report_hides_platform_and_list_without_calls_block(db, owner, tenant, bluebay):
+    db.add_all([CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="971505550101",
+                               label="+971 50 555 0101"),
+                CallBlockEntry(tenant_id=tenant.id, list="allow", kind="number", value="971505550202", label="allowed"),
+                CallBlockEntry(tenant_id=None, list="block", kind="prefix", value="1900", label="platform"),
+                CallBlockEntry(tenant_id=bluebay.id, list="block", kind="number", value="447700900123", label="theirs")])
+    db.commit()
+    report_call(db, tenant, disposition=Disposition.blocked, end_reason="blocked_hang_up")
+    listed = run(db, scope_for(db, owner, tenant), "spam_and_blocked").tables
+    assert [t.key for t in listed] == ["calls", "reasons", "block_list"]
+    assert [r["label"] for r in listed[2].rows] == ["+971 50 555 0101"]  # no allow entry, platform or other org
+    reader = make_member(db, tenant, "reader@test.com", custom_role(db, tenant, "Reader", Cap.REPORTS_VIEW))
+    assert [t.key for t in run(db, scope_for(db, reader, tenant), "spam_and_blocked").tables] == ["calls", "reasons"]
+
+
+def test_spam_report_block_list_words_and_masking(db, owner, tenant):
+    db.add_all([CallBlockEntry(tenant_id=tenant.id, list="block", kind="prefix", value="97150555", label="+971 50 555",
+                               source="auto", blocked_calls=2),
+                CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="971505550101",
+                               label="+971 50 555 0101", source="call", blocked_calls=7,
+                               last_blocked_at=datetime(2026, 11, 20, 9)),
+                CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="971505550999",
+                               label="+971 50 555 0999")])
+    db.commit()
+    table = run(db, scope_for(db, owner, tenant), "spam_and_blocked", mask_numbers=True).tables[2]
+    assert [(r["label"], r["kind"], r["source"], r["blocked_calls"]) for r in table.rows] == [
+        ("•••101", "This number", "From a call", 7),
+        ("•••555", "Numbers starting with", "Automatically, as likely spam", 2),
+        ("•••999", "This number", "By hand", 0)]
+    assert table.rows[0]["last_blocked_at"] == datetime(2026, 11, 20, 9)
+    assert [c.label for c in table.columns] == ["Number", "Matches", "Added", "Calls blocked, all time", "Last blocked"]
+
+
+def test_spam_report_has_no_block_list_for_all_organisations(db, super_admin, tenant):
+    assert [t.key for t in run(db, scope_for(db, super_admin), "spam_and_blocked").tables] == ["calls", "reasons"]
+
+
+def test_dial_out_counts_tries_by_person(db, owner, tenant):
+    report_call(db, tenant, transfer_attempts=[SARA_OUT])
+    report_call(db, tenant, transfer_attempts=[OMAR_OUT, {**OMAR_OUT, "outcome": "put_through"}])
+    report_call(db, tenant, transfer_attempts=[])  # no dial-out: not read
+    result = run(db, scope_for(db, owner, tenant), "staff_dial_out", ctx=STAFF)
+    assert [t.key for t in result.tables] == ["calls", "by_person"]  # the long table first (preflight F3)
+    assert {r["name"]: (r["put_through"], r["not_answered"], r["total"]) for r in result.tables[1].rows} == {
+        "Sara Ali": (1, 0, 1), "Omar Haddad": (1, 1, 2)}
+    assert len(result.tables[0].rows) == 3 and result.tables[0].total_rows == 3
+    assert run(db, scope_for(db, owner, tenant), "staff_dial_out", ctx=STAFF,
+               people=["Sara Ali"]).tables[1].total["total"] == 1
+
+
+def test_dial_out_calls_table_words_masking_and_order(db, owner, tenant):
+    report_call(db, tenant, started_at=datetime(2026, 11, 19, 10), transfer_attempts=[SARA_OUT])
+    report_call(db, tenant, started_at=datetime(2026, 11, 21, 10),
+                transfer_attempts=[{"department": "support", "style": "warm", "outcome": "declined", "notes_due": False},
+                                   OMAR_OUT])  # a try to a department isn't a dial-out
+    result = run(db, scope_for(db, owner, tenant), "staff_dial_out", ctx=STAFF, mask_numbers=True)
+    assert [(r["person"], r["dialled"], r["contact"], r["outcome"]) for r in result.tables[0].rows] == [
+        ("Omar Haddad", "•••888", None, "Not answered"), ("Sara Ali", "•••567", "Acme Supplies", "Put through")]
+    assert [r["name"] for r in result.tables[1].rows] == ["Omar Haddad", "Sara Ali"]
+    assert result.tables[1].total == {"name": "Total", "put_through": 1, "not_answered": 1, "total": 2}
+    assert "+971501234567" not in str(result.model_dump()) and result.cards == []
+
+
+def test_dial_out_departments_filter_picks_tries(db, owner, tenant):
+    report_call(db, tenant, transfer_attempts=[SARA_OUT, OMAR_OUT])
+    result = run(db, scope_for(db, owner, tenant), "staff_dial_out", ctx=STAFF, departments=["support"])
+    assert [r["person"] for r in result.tables[0].rows] == ["Omar Haddad"]
+
+
+def test_dial_out_pages_the_calls_table(db, owner, tenant):
+    report_call(db, tenant, transfer_attempts=[SARA_OUT] * 3)
+    scope = scope_for(db, owner, tenant)
+    req = ReportRequest(page=2, page_size=10)
+    assert REPORTS["staff_dial_out"].build(db, scope, req, STAFF).tables[0].rows == []
+    first = REPORTS["staff_dial_out"].build(db, scope, req.model_copy(update={"page": 1}), STAFF).tables[0]
+    assert (len(first.rows), first.total_rows, first.page, first.page_size) == (3, 3, 1, 10)
+
+
+def test_dial_out_hides_other_department_attempts(db, tenant):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["billing"])
+    report_call(db, tenant, department="billing", transfer_attempts=[SARA_OUT, OMAR_OUT])
+    result = run(db, scope_for(db, lead, tenant), "staff_dial_out", ctx=STAFF)
+    assert [r["name"] for r in result.tables[1].rows] == ["Sara Ali", "Other departments"]
+    assert [r["person"] for r in result.tables[0].rows] == ["Sara Ali"]  # Omar's try isn't listed
+    assert "+971509999888" not in str(result.model_dump()) and "Omar" not in str(result.model_dump())
+
+
+def test_spam_and_dial_out_count_the_rows_they_list(db, tenant):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["billing"])
+    report_call(db, tenant, department="billing", transfer_attempts=[SARA_OUT, OMAR_OUT, SARA_OUT])
+    report_call(db, tenant, department="billing", disposition=Disposition.blocked, end_reason="blocked_hang_up")
+    report_call(db, tenant, department="billing")
+    scope = scope_for(db, lead, tenant)
+    counts = {key: render.count_rows(db, scope, REPORTS[key], ReportRequest(), STAFF)
+              for key in ("spam_and_blocked", "staff_dial_out")}
+    assert counts == {"spam_and_blocked": 1, "staff_dial_out": 2}  # Omar's try is in another department
+
+
+def test_person_cell_follows_the_viewers_departments(db, owner, tenant):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["billing"])
+    full, limited = scope_for(db, owner, tenant), scope_for(db, lead, tenant)
+    assert [person_cell("Omar Haddad", "support", full), person_cell(None, None, full)] == [
+        "Omar Haddad", "No one by name"]
+    assert [person_cell("Sara Ali", "billing", limited), person_cell("Omar Haddad", "support", limited),
+            person_cell(None, None, limited)] == ["Sara Ali", "Other departments", "Other departments"]
+
+
+@pytest.mark.parametrize("key", ["spam_and_blocked", "staff_dial_out"])
+def test_spam_and_dial_out_download_their_calls_in_every_format(db, owner, tenant, key):
+    import io
+
+    from openpyxl import load_workbook
+    from pypdf import PdfReader
+
+    from backend.services.reports import exporters
+
+    db.add(CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="971505550101",
+                          label="+971 50 555 0101"))
+    db.commit()
+    report_call(db, tenant, disposition=Disposition.blocked, end_reason="blocked_hang_up", caller_id="+971505550101")
+    report_call(db, tenant, transfer_attempts=[SARA_OUT])
+    ctx = context(for_export=True, people_departments=STAFF.people_departments)
+    result = run(db, scope_for(db, owner, tenant), key, ctx=ctx)
+    word = "Blocked: hung up" if key == "spam_and_blocked" else "Acme Supplies"
+    assert word in "".join(exporters.to_csv(result))  # the CSV holds the Calls table, tables[0]
+    cells = [c.value for sheet in load_workbook(io.BytesIO(exporters.to_xlsx(result))).worksheets
+             for row in sheet.iter_rows() for c in row]
+    assert word in cells
+    assert word in "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(exporters.to_pdf(result))).pages)

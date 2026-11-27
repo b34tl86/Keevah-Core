@@ -10,6 +10,7 @@ from backend.schemas.reports import ReportFilters, ReportRequest, ReportResult
 from backend.services import caller_numbers
 from backend.services.reports.call_detail import build_call_detail, stream_call_detail
 from backend.services.reports.department_summary import build_department_summary
+from backend.services.reports.dial_out import build_staff_dial_out, count_dial_out
 from backend.services.reports.filters import report_header, resolve_period, scoped_filters
 from backend.services.reports.messages import build_messages_and_missed, count_messages, stream_messages
 from backend.services.reports.peak_hours import build_peak_hours
@@ -25,6 +26,7 @@ from backend.services.reports.refusals import (
     REPORT_NOT_FOUND,
     Refused,
 )
+from backend.services.reports.spam import build_spam_and_blocked, count_spam
 from backend.services.scope import OrgScope
 
 
@@ -124,4 +126,8 @@ REPORTS: dict[str, ReportDef] = {d.key: d for d in (
     ReportDef("period_summary", "Period summary", "Calls by day, week or month, with the change on the period before.",
               build_period_summary),
     ReportDef("peak_hours", "Peak hours", "Calls by weekday and hour, on the organisation's clock.", build_peak_hours),
+    ReportDef("spam_and_blocked", "Spam and blocked", "Blocked calls and likely spam, and why.", build_spam_and_blocked,
+              count=count_spam),
+    ReportDef("staff_dial_out", "Staff dial-out", "Outside calls staff made through Keeva, by person.",
+              build_staff_dial_out, count=count_dial_out),
 )}
