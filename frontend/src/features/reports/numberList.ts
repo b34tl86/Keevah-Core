@@ -36,31 +36,3 @@ export async function readNumberFile(file: File): Promise<string> {
   return file.text();
 }
 
-// The server's phone_numbers.e164, for the list's tokens (which hold no SIP address or channel name to strip).
-const DEFAULT_COUNTRY_CODE = "971";
-const COUNTRY_CODE = /^[1-9][0-9]{0,2}$/;
-const PLUS = /\+\s*\p{Nd}/u;
-
-/**
- * A typed number as E.164 with the organisation's country code ("0501234567" and "+971 50 123 4567" are both
- * "+971501234567"), or null when it isn't a phone number. Mirrors the server's e164, which the list goes through.
- */
-export function normaliseNumber(text: string, countryCode?: string | null): string | null {
-  const code = countryCode && COUNTRY_CODE.test(countryCode) ? countryCode : DEFAULT_COUNTRY_CODE;
-  let digits = digitsOf(text).join("");
-  const length = (s: string) => [...s].length; // code points, as Python's len
-  if (length(digits) < MIN_DIGITS) return null;
-  if (digits.startsWith("00")) digits = digits.slice(2);
-  else if (!PLUS.test(text)) { // a "+" means it is written with its country code
-    if (digits.startsWith("0")) digits = code + digits.slice(1);
-    else if (!(digits.startsWith(code) && length(digits) - code.length >= MIN_DIGITS) && length(digits) <= 10) digits = code + digits;
-  }
-  const n = length(digits);
-  return n >= 8 && n <= 15 && !digits.startsWith("0") ? `+${digits}` : null;
-}
-
-/** How many numbers the server will match the list on: each in standard form once (caller_numbers.normalise_list). */
-export function countNumbers(numbers: readonly string[], countryCode?: string | null): number {
-  const found = numbers.map((n) => normaliseNumber(n, countryCode)).filter((n) => n !== null);
-  return new Set(found).size;
-}

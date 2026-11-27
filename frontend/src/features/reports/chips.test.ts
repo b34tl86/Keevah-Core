@@ -89,12 +89,10 @@ it("shows Totals by only on Period summary", () => {
   expect(availableChips(DEFAULT_FILTERS, ctx)).not.toContain("period_by");
   expect(availableChips(DEFAULT_FILTERS, summary)).not.toContain("period_by");
 });
-it("counts a list's numbers as the server does, after putting each in standard form (F21)", () => {
-  expect(text("number_list", { number_list: ["0501234567", "+971 50 123 4567", "04 234 5678"] })).toBe("Caller numbers: list of 2");
+it("counts a list's distinct numbers as typed (F21: the server counts them normalised)", () => {
+  expect(text("number_list", { number_list: ["0501234567", "+971 50 123 4567", "0501234567"] })).toBe("Caller numbers: list of 2");
   const many = Array.from({ length: 1200 }, (_, i) => `05012${String(i).padStart(5, "0")}`);
   expect(text("number_list", { number_list: many })).toBe("Caller numbers: list of 1,200");
-  expect(chipText("number_list", filtersWith({ number_list: ["07700 900123", "+44 7700 900123"] }), { ...ctx, countryCode: "44" }))
-    .toBe("Caller numbers: list of 1");
 });
 it("takes a template's filters, which never carry a number list", () => {
   const saved: Partial<typeof DEFAULT_FILTERS> = { ...DEFAULT_FILTERS };
