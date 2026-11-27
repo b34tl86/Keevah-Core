@@ -1,0 +1,303 @@
+"""Who sees a saved report template, who may change it, and what it runs as.
+
+A template is private to its owner until shared with roles or departments. Everything is checked against the
+viewer's organisation first, so a template id from another organisation is simply "not found".
+"""
+import json
+from collections.abc import Callable
+
+from fastapi import HTTPException, status
+from pydantic import ValidationError
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from backend.models import Membership, ReportTemplate, ReportTemplateShare, User
+from backend.permissions import Cap
+from backend.schemas.reports import ReportFilters, ReportRequest
+from backend.services import audit_service, roles
+from backend.services.memberships import UNKNOWN_DEPARTMENT
+from backend.services.reports.filters import (
+    NO_DEPARTMENT,
+    department_keys,
+    mask_number,
+    scoped_filters,
+    tenants_in_view,
+)
+from backend.services.reports.registry import REPORTS
+from backend.services.scope import OrgScope
+
+TEMPLATE_NOT_FOUND = "Template not found"
+MISSING_DEPARTMENT = "This template names a department that no longer exists"
+OUTSIDE_DEPARTMENTS = "This template covers only departments you can't see"
+UNREADABLE = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report."
+MAX_TEMPLATES = 500  # the most an organisation can have
+
+
+class TemplateRefused(Exception):
+    detail = ""
+
+    def __init__(self, detail: str | None = None):
+        if detail is not None:
+            self.detail = detail
+        super().__init__(self.detail)
+
+
+class MissingDepartment(TemplateRefused):
+    detail = MISSING_DEPARTMENT  # never names the department: a limited recipient must not learn its key
+
+
+class OutsideDepartments(TemplateRefused):
+    detail = OUTSIDE_DEPARTMENTS
+
+
+class Unreadable(TemplateRefused):
+    detail = UNREADABLE
+
+
+def is_owner(scope: OrgScope, template: ReportTemplate) -> bool:
+    return template.owner_user_id == scope.user.id and template.owner_membership_id == scope.membership_id
+
+
+def is_visible(scope: OrgScope, template: ReportTemplate) -> bool:
+    if template.tenant_id != scope.tenant_id:
+        return False
+    if is_owner(scope, template):
+        return True
+    if template.tenant_id is None or not template.shares:
+        return False
+    if scope.departments is None and scope.can(Cap.REPORTS_SHARE):
+        return True
+    for share in template.shares:
+        if share.role_id is not None:
+            if scope.role is not None and share.role_id == scope.role.id:
+                return True
+        elif scope.departments is None or share.department in scope.departments:
+            return True
+    return False
+
+
+def visible_template(db: Session, scope: OrgScope, template_id: int) -> ReportTemplate:
+    template = db.get(ReportTemplate, template_id)
+    if template is None or not is_visible(scope, template):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, TEMPLATE_NOT_FOUND)
+    return template
+
+
+def visible_templates(db: Session, scope: OrgScope) -> list[ReportTemplate]:
+    rows = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == scope.tenant_id).limit(MAX_TEMPLATES))
+    return sorted((t for t in rows if is_visible(scope, t)), key=lambda t: (t.name.casefold(), t.id))
+
+
+def can_manage(scope: OrgScope, template: ReportTemplate) -> bool:
+    return is_owner(scope, template) or (
+        bool(template.shares) and scope.departments is None and scope.can(Cap.REPORTS_SHARE))
+
+
+def load_filters(template: ReportTemplate) -> ReportFilters:
+    """The saved filters, or Unreadable when they no longer validate or the report is gone (R9)."""
+    if template.report_key not in REPORTS:
+        raise Unreadable
+    if not isinstance(template.filters, dict):
+        raise Unreadable
+    try:
+        return ReportFilters.model_validate({k: v for k, v in template.filters.items() if k != "tenant_id"})
+    except ValidationError:
+        raise Unreadable from None
+
+
+def apply_edit(scope: OrgScope, template: ReportTemplate, saved: ReportFilters, edited: ReportFilters) -> ReportFilters:
+    """A manager's unsaved change. Only the owner may change the caller number: anyone else keeps the saved number
+    and match, whatever the edit holds (Ruling 8)."""
+    if is_owner(scope, template):
+        return edited
+    return edited.model_copy(update={"caller_number": saved.caller_number, "caller_match": saved.caller_match})
+
+
+def template_request(db: Session, scope: OrgScope, template: ReportTemplate, page: int, sort: str | None, desc: bool,
+                     *, edited: ReportFilters | None = None, page_size: int = 50) -> ReportRequest:
+    filters = load_filters(template)
+    if edited is not None:
+        filters = apply_edit(scope, template, filters, edited)
+    known = department_keys(tenants_in_view(db, scope))
+    for name in filters.departments:
+        if name != NO_DEPARTMENT and name not in known:
+            raise MissingDepartment
+    if scope.departments is not None and filters.departments and not set(filters.departments) & scope.departments:
+        raise OutsideDepartments
+    update: dict = {"tenant_id": scope.tenant_id}
+    if filters.caller_number and not is_owner(scope, template):
+        update["mask_numbers"] = True
+    return ReportRequest(filters=filters.model_copy(update=update), page=page, page_size=page_size, sort=sort,
+                         desc=desc)
+
+
+# --- saving (Task 4)
+PERSON_LIMIT = 100
+ORGANISATION_LIMIT = 500
+SHARE_LIMIT = 20
+FILTERS_LIMIT = 16 * 1024
+
+NOT_YOURS = "Clone this template to make a copy you can change."
+STALE = "Someone changed this template meanwhile. Reload it to see their changes."
+PERSON_FULL = "You have {limit} templates here. Delete one to save another."
+ORGANISATION_FULL = "This organisation has {limit} templates. Delete one to save another."
+TOO_MANY_SHARES = "Share with at most {limit} roles and departments."
+FILTERS_TOO_LONG = "These filters are too long to save."
+SHARE_ALL_ORGS = "Choose one organisation to share a template."
+OWN_DEPARTMENTS_ONLY = "You can share only with your own departments."
+CALLER_ALL_ORGS = "Choose one organisation to save a caller-number filter."
+NO_PEOPLE_LEFT = "This template names only people you can't see."
+
+
+def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: dict[str, str | None]) -> ReportFilters:
+    """The saved filters as this viewer may see them: the owner's as saved; anyone else's narrowed to their own
+    departments, with the caller number masked. Raises Unreadable."""
+    filters = load_filters(template)
+    if is_owner(scope, template):
+        return filters
+    filters = scoped_filters(filters, scope, people_departments)
+    return filters.model_copy(update={"caller_number": mask_number(filters.caller_number)})
+
+
+def saved_filters(filters: ReportFilters) -> dict:
+    saved = filters.model_dump(mode="json", exclude_defaults=True, exclude={"tenant_id"})
+    if len(json.dumps(saved)) > FILTERS_LIMIT:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, FILTERS_TOO_LONG)
+    return saved
+
+
+def check_departments(db: Session, scope: OrgScope, names: list[str]) -> None:
+    known = department_keys(tenants_in_view(db, scope)) | {NO_DEPARTMENT}
+    for name in names:
+        if name not in known:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
+
+
+def check_room(db: Session, scope: OrgScope) -> None:
+    here = ReportTemplate.tenant_id.is_(None) if scope.tenant_id is None else ReportTemplate.tenant_id == scope.tenant_id
+    mine = db.scalar(select(func.count(ReportTemplate.id)).where(here, ReportTemplate.owner_user_id == scope.user.id))
+    if mine >= PERSON_LIMIT:
+        raise HTTPException(status.HTTP_409_CONFLICT, PERSON_FULL.format(limit=PERSON_LIMIT))
+    everyone = db.scalar(select(func.count(ReportTemplate.id)).where(here))
+    if everyone >= ORGANISATION_LIMIT:
+        raise HTTPException(status.HTTP_409_CONFLICT, ORGANISATION_FULL.format(limit=ORGANISATION_LIMIT))
+
+
+def set_shares(db: Session, scope: OrgScope, template: ReportTemplate, role_ids: list[int],
+               departments: list[str]) -> None:
+    """Replace the template's shares with these roles and departments."""
+    role_ids = list(dict.fromkeys(role_ids))
+    departments = list(dict.fromkeys(departments))
+    if scope.tenant is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, SHARE_ALL_ORGS)
+    if len(role_ids) + len(departments) > SHARE_LIMIT:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, TOO_MANY_SHARES.format(limit=SHARE_LIMIT))
+    if scope.departments is not None and (role_ids or not set(departments) <= scope.departments):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWN_DEPARTMENTS_ONLY)
+    for role_id in role_ids:
+        roles.find(db, scope.tenant.id, role_id)
+    known = department_keys([scope.tenant])
+    for name in departments:
+        if name not in known:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_DEPARTMENT.format(name=name))
+    # Change only what differs: a replaced row would be inserted before its twin is deleted, against the unique keys.
+    for share in list(template.shares):
+        if (share.role_id not in role_ids) if share.role_id is not None else (share.department not in departments):
+            template.shares.remove(share)
+    have_roles = {s.role_id for s in template.shares}
+    have_departments = {s.department for s in template.shares}
+    template.shares.extend([ReportTemplateShare(role_id=r) for r in role_ids if r not in have_roles])
+    template.shares.extend([ReportTemplateShare(department=d) for d in departments if d not in have_departments])
+
+
+# --- what a template does not outlive (Task 6): a department, its owner, a caller, the call history
+PREFIX_DIGITS = 6  # a shorter starts-with prefix names a country or an area, not a caller
+
+
+def prune_department_shares(db: Session, tenant_id: int, kept: set[str]) -> int:
+    """Delete the department shares of this organisation's templates whose department is not in `kept`. Returns how
+    many went. A department created again later starts with no shares."""
+    mine = select(ReportTemplate.id).where(ReportTemplate.tenant_id == tenant_id)
+    return db.execute(delete(ReportTemplateShare).where(
+        ReportTemplateShare.template_id.in_(mine), ReportTemplateShare.department.is_not(None),
+        ReportTemplateShare.department.not_in(kept))).rowcount
+
+
+def remove_owned(db: Session, scope: OrgScope, membership: Membership, request=None) -> int:
+    """Delete the templates this membership owns, one audit line each (ids and counts only). Returns the count."""
+    owned = list(db.scalars(select(ReportTemplate).where(ReportTemplate.owner_membership_id == membership.id)))
+    for template in owned:
+        audit_service.record_in(db, scope, "reports.template_deleted", request=request, target_type="report_template",
+                                target_id=template.id, details={"report": template.report_key,
+                                                                "shares": len(template.shares),
+                                                                "why": "owner_removed"})
+        db.delete(template)
+    db.flush()  # before the membership goes: its cascade would otherwise reach the rows first
+    return len(owned)
+
+
+def remove_owned_by_account(db: Session, user: User, actor: User, request=None) -> int:
+    """An account is deleted for good: delete every template it owns, in any organisation or across all of them, one
+    audit line each in the template's organisation (ids and counts only). Returns the count."""
+    owned = list(db.scalars(select(ReportTemplate).where(ReportTemplate.owner_user_id == user.id)))
+    for template in owned:
+        audit_service.record(db, "reports.template_deleted", tenant_id=template.tenant_id, actor=actor,
+                             actor_role="super_admin", request=request, target_type="report_template",
+                             target_id=template.id, details={"report": template.report_key,
+                                                             "shares": len(template.shares),
+                                                             "why": "owner_deleted"})
+        db.delete(template)
+    db.flush()  # before the account goes: its cascade would otherwise reach the rows first
+    return len(owned)
+
+
+def _digits(text: str) -> str:
+    return "".join(c for c in text if c.isdigit())
+
+
+def _written_as(numbers: tuple[str, ...], country_code: str) -> list[str]:
+    """The digits a person could start typing one of these numbers with: with its country code, without it (the
+    national number), with a trunk 0, and with the 00 international prefix. The national forms need the
+    organisation's country code, so they apply to its own country's numbers only."""
+    forms = []
+    for number in numbers:
+        digits = _digits(number)
+        forms += [digits, "00" + digits]
+        if country_code and digits.startswith(country_code):
+            national = digits[len(country_code):]
+            forms += [national, "0" + national]
+    return forms
+
+
+def name_caller(db: Session, tenant_id: int, numbers: tuple[str, ...],
+                is_theirs: Callable[[str | None], bool], country_code: str = "") -> list[ReportTemplate]:
+    """The organisation's templates whose saved caller number is one of `numbers`. An exact match is theirs when
+    `is_theirs` says so; a starts-with prefix of at least PREFIX_DIGITS digits is theirs when one of their numbers
+    starts with it, however it is written (see _written_as). A shorter prefix stays. Unreadable templates count
+    too: the stored dict is read as it is. Every template of the organisation is looked at, whatever the order."""
+    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
+    theirs_digits = _written_as(numbers, country_code)
+    found = []
+    for template in mine:
+        saved = template.filters if isinstance(template.filters, dict) else {}
+        number = saved.get("caller_number")
+        if not isinstance(number, str) or not number:
+            continue
+        if saved.get("caller_match", "exact") == "starts_with":
+            prefix = _digits(number)
+            significant = len(prefix) - 2 if prefix.startswith("00") else len(prefix)  # the 00 is no digit of the number
+            named = significant >= PREFIX_DIGITS and any(d.startswith(prefix) for d in theirs_digits)
+        else:
+            named = is_theirs(number)
+        if named:
+            found.append(template)
+    return found
+
+
+def remove_with_caller_numbers(db: Session, tenant_id: int) -> int:
+    """Clear history: delete every template of the organisation that saves a caller number. Returns the count."""
+    mine = db.scalars(select(ReportTemplate).where(ReportTemplate.tenant_id == tenant_id))
+    named = [t for t in mine if isinstance(t.filters, dict) and t.filters.get("caller_number")]
+    for template in named:
+        db.delete(template)
+    return len(named)

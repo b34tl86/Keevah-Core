@@ -408,7 +408,10 @@ def remove_member(db: Session, scope: "OrgScope", membership: Membership, reques
     pending_caps = (Cap.MEMBERS_CHANGE_ROLE, Cap.MEMBERS_INVITE) if membership.accepted_at is None else ()
     _refuse_self_or_unmanageable(db, scope, membership, *pending_caps)
     user, tenant_id, pending = membership.user, membership.tenant_id, membership.accepted_at is None
+    from backend.services.reports import templates  # here: templates imports this module
+
     with owner_guard(db, tenant_id):
+        templates.remove_owned(db, scope, membership, request)
         db.delete(membership)
     verification_codes.discard_link(db, user, INVITE, str(tenant_id))
     audit_service.record_in(db, scope, "user.invite_cancelled" if pending else "user.removed", request=request,

@@ -425,6 +425,28 @@ def _erase_dead_letters(caller: Caller) -> int:
     return len(paths)
 
 
+# --- saved report templates that name the number (deleted; they are the organisation's own filters)
+
+
+def _named_templates(caller: Caller) -> list:
+    from backend.services.reports import templates  # here: reports import this module's neighbours
+
+    return templates.name_caller(caller.db, caller.tenant.id, caller.numbers, caller.is_theirs,
+                               caller.tenant.country_code)
+
+
+def _find_templates(caller: Caller) -> Found:
+    count = len(_named_templates(caller))
+    return Found(count=count, summary="Erase deletes these templates." if count else None)
+
+
+def _erase_templates(caller: Caller) -> int:
+    named = _named_templates(caller)
+    for template in named:
+        caller.db.delete(template)
+    return len(named)
+
+
 # --- earlier audit lines that named the number (kept, with the number blanked)
 
 # The audit lines that can name a caller's number: contacts, the block lists and dialling out.
@@ -498,6 +520,7 @@ FINDERS: tuple[Finder, ...] = (
     Finder("block_list", "Blocked and allowed numbers", _find_block_entries),
     Finder("webhook_deliveries", "Webhook deliveries", _find_deliveries, None, _erase_deliveries),
     Finder("unsaved_calls", "Calls not saved yet", _find_dead_letters, _export_dead_letters, _erase_dead_letters),
+    Finder("report_templates", "Report templates naming the number", _find_templates, None, _erase_templates),
     Finder("audit_lines", "Audit log lines naming the number", _find_audit_lines, None, _erase_audit_lines),
 )
 

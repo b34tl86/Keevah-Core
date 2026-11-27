@@ -364,6 +364,22 @@ def manager(db, tenant):
 
 
 @pytest.fixture
+def lead(db, tenant):
+    """A Manager who sees only support."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+
+
+@pytest.fixture
+def billing_lead(db, tenant):
+    """A Manager who sees only billing."""
+    from backend.models import MemberRole
+
+    return make_member(db, tenant, "billing@test.com", MemberRole.manager, departments=["billing"])
+
+
+@pytest.fixture
 def staff(db, tenant):
     from backend.models import MemberRole
 
@@ -652,6 +668,8 @@ def world(db, harbourline, bluebay) -> World:
         "receptionist": make_member(db, a, "reception@harbourline.test", "receptionist"),
         "staff": make_member(db, a, "staff@harbourline.test", MemberRole.staff),
         "staff_limited": make_member(db, a, "limited@harbourline.test", MemberRole.staff, departments=["support"]),
+        "manager_no_export": make_member(db, a, "quiet@harbourline.test", MemberRole.manager, can_export=False),
+        "manager_limited": make_member(db, a, "lead@harbourline.test", MemberRole.manager, departments=["billing"]),
         "outsider": make_user(db, "admin@bluebay.test", UserRole.admin, b),
     }
     member = make_member(db, a, "member@harbourline.test", MemberRole.staff)

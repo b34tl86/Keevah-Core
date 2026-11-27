@@ -173,3 +173,6 @@ export interface ReportCatalog {
   people: string[];
   can_export: boolean;
 }
+
+/** Whether any of the result's tables has a row. */
+export const hasRows = (result: ReportResult | undefined) => result?.tables.some((table) => table.total_rows > 0) ?? false;

@@ -1,7 +1,12 @@
+import { createElement } from "react";
 import { http, HttpResponse } from "msw";
 import { vi } from "vitest";
 import { server } from "@/test/msw";
+import { makeMe, renderRoutes } from "@/test/render";
+import type { Me } from "@/types/api";
+import { TemplatePage } from "./TemplatePage";
 import { DEFAULT_FILTERS } from "./useReportFilters";
+import type { ReportTemplate, TemplateList, TemplateSummary } from "./templates";
 import { OUTCOME_LABELS, REPORT_KEYS, REPORT_TITLES, type Column, type ColumnKind, type ExportRequest, type ReportCatalog,
   type ReportOutcome, type ReportRequest, type ReportResult, type Table } from "./types";
 
@@ -67,7 +72,7 @@ export function makeReportResult(overrides: Partial<ReportResult> = {}): ReportR
   };
 }
 
-type Failure = { status: number; detail?: string };
+type Failure = { status: number; detail?: unknown };
 const fail = (f: Failure) => HttpResponse.json({ detail: f.detail ?? "Something went wrong." }, { status: f.status });
 
 /** GET /api/reports. Returns each request's query. */
@@ -115,4 +120,110 @@ export function stubSaving(): string[] {
 /** The app shell's own request (as KnowledgePage.test.tsx:744 does). */
 export const mockShell = () => server.use(http.get("/api/live-calls", () => HttpResponse.json([])));
 
+export const makeTemplateSummary = (overrides: Partial<TemplateSummary> = {}): TemplateSummary => ({
+  id: 12, name: "Weekly sales", report_key: "call_detail", report_title: "Call detail", owner_name: "Mo Manager",
+  is_owner: true, can_manage: true, shared_with: [], tenant_id: 7, updated_at: "2026-11-24T10:05:00", ...overrides,
+});
+
+export const makeTemplate = (overrides: Partial<ReportTemplate> = {}): ReportTemplate => ({
+  ...makeTemplateSummary(), version: 1, filters: DEFAULT_FILTERS, sort: null, desc: true, problem: null,
+  shares: { roles: [], departments: [] }, ...overrides,
+});
+
+/** GET /api/reports/templates. Returns each request's query. */
+export function mockTemplateList(list: TemplateList | Failure) {
+  const asked: URLSearchParams[] = [];
+  server.use(http.get("/api/reports/templates", ({ request }) => {
+    asked.push(new URL(request.url).searchParams);
+    return "status" in list ? fail(list) : HttpResponse.json(list);
+  }));
+  return asked;
+}
+
+/** GET /api/reports/templates/:id. Returns each request's query. */
+export function mockTemplate(template: ReportTemplate | Failure = makeTemplate()) {
+  const asked: URLSearchParams[] = [];
+  server.use(http.get("/api/reports/templates/:id", ({ request }) => {
+    asked.push(new URL(request.url).searchParams);
+    return "status" in template ? fail(template) : HttpResponse.json(template);
+  }));
+  return asked;
+}
+
+/** POST /api/reports/templates/:id/run. Returns the parsed bodies. */
+export function mockTemplateRun(result: ReportResult | Failure = makeReportResult()) {
+  const runs: unknown[] = [];
+  server.use(http.post("/api/reports/templates/:id/run", async ({ request }) => {
+    runs.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result);
+  }));
+  return runs;
+}
+
 export const filtersWith = (partial: Partial<typeof DEFAULT_FILTERS>) => ({ ...DEFAULT_FILTERS, ...partial });
+
+/** PATCH /api/reports/templates/:id. Returns the parsed bodies; a Failure answers with its status and detail. */
+export function mockTemplatePatch(result: ReportTemplate | Failure = makeTemplate()) {
+  const patches: unknown[] = [];
+  server.use(http.patch("/api/reports/templates/:id", async ({ request }) => {
+    patches.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result);
+  }));
+  return patches;
+}
+
+/** POST /api/reports/templates/:id/export: "a,b\n". Returns the parsed bodies. */
+export function mockTemplateExport() {
+  const asked: unknown[] = [];
+  server.use(http.post("/api/reports/templates/:id/export", async ({ request }) => {
+    asked.push(await request.json());
+    return new HttpResponse("a,b\n", { headers: { "Content-Type": "application/octet-stream" } });
+  }));
+  return asked;
+}
+
+/** DELETE /api/reports/templates/:id. Returns the deleted ids. */
+export function mockTemplateDelete() {
+  const deleted: string[] = [];
+  server.use(http.delete("/api/reports/templates/:id", ({ params }) => {
+    deleted.push(String(params.id));
+    return new HttpResponse(null, { status: 204 });
+  }));
+  return deleted;
+}
+
+/** POST /api/reports/templates. Returns the parsed bodies; delayMs holds the answer back. */
+export function mockTemplateSave(result: ReportTemplate | Failure = makeTemplate(), { delayMs = 0 }: { delayMs?: number } = {}) {
+  const saved: unknown[] = [];
+  server.use(http.post("/api/reports/templates", async ({ request }) => {
+    saved.push(await request.json());
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return "status" in result ? fail(result) : HttpResponse.json(result, { status: 201 });
+  }));
+  return saved;
+}
+
+/** POST /api/reports/templates/:id/clone. Returns the parsed bodies. */
+export function mockTemplateClone(result: ReportTemplate | Failure = makeTemplate()) {
+  const cloned: unknown[] = [];
+  server.use(http.post("/api/reports/templates/:id/clone", async ({ request }) => {
+    cloned.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result, { status: 201 });
+  }));
+  return cloned;
+}
+
+/** PUT /api/reports/templates/:id/shares. Returns the parsed bodies. */
+export function mockTemplateShare(result: ReportTemplate | Failure = makeTemplate()) {
+  const shared: unknown[] = [];
+  server.use(http.put("/api/reports/templates/:id/shares", async ({ request }) => {
+    shared.push(await request.json());
+    return "status" in result ? fail(result) : HttpResponse.json(result);
+  }));
+  return shared;
+}
+
+/** Renders the template page at /reports/t/:id, with /reports to land on. */
+export const open = (who: Me = makeMe("manager"), path = "/reports/t/12") =>
+  renderRoutes([{ path: "/reports/t/:id", element: createElement(TemplatePage) }, { path: "/reports", element: createElement("p", null, "Reports list") }],
+    { path, me: who });

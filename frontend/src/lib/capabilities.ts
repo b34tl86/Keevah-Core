@@ -27,6 +27,8 @@ export type Capability =
   | "usage.view"
   | "reports.view"
   | "reports.export"
+  | "reports.build"
+  | "reports.share"
   | "setup.run"
   | "audit.view"
   | "dial_out.manage"

@@ -31,3 +31,7 @@ __all__ += ["CallBlockEntry"]
 from backend.models.caller_privacy import CallerOptOut  # noqa: E402 - caller data requests (issue #37)
 
 __all__ += ["CallerOptOut"]
+
+from backend.models.report_template import ReportTemplate, ReportTemplateShare  # noqa: E402 - saved reports
+
+__all__ += ["ReportTemplate", "ReportTemplateShare"]

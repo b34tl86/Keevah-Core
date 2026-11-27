@@ -31,6 +31,7 @@ from backend.routers import (
     members,
     password_reset,
     public_api,
+    report_templates,
     reports,
     roles,
     system,
@@ -141,6 +142,7 @@ def create_app() -> FastAPI:
     app.include_router(integrations.router)
     app.include_router(public_api.router)
     app.include_router(caller_data_router.router)
+    app.include_router(report_templates.router)  # before reports: POST /api/reports/templates is not a report key
     app.include_router(reports.router)
 
     # Last: the React dashboard answers every path the API routers didn't.

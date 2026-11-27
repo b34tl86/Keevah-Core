@@ -1,0 +1,158 @@
+// Saved report templates API and shapes, mirroring backend/schemas/report_templates.py (router: /api/reports/templates).
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { api, request, type Query } from "@/lib/api";
+import { EXPORT_TIMEOUT_MS, REPORT_TIMEOUT_MS } from "./api";
+import type { ExportFormat, ReportFilters, ReportKey, ReportResult } from "./types";
+
+export interface ShareOption {
+  id: number;
+  name: string;
+}
+
+export interface ShareOptions {
+  roles: ShareOption[];
+  departments: { key: string; label: string }[];
+}
+
+export interface Shares {
+  roles: number[];
+  departments: string[];
+}
+
+export interface TemplateSummary {
+  id: number;
+  name: string;
+  report_key: ReportKey;
+  report_title: string;
+  /** "A colleague" when the owner has no full name; the server decides. */
+  owner_name: string;
+  is_owner: boolean;
+  can_manage: boolean;
+  /** Role names and department labels; [] is private. */
+  shared_with: string[];
+  tenant_id: number | null;
+  updated_at: string;
+}
+
+export interface ReportTemplate extends TemplateSummary {
+  version: number;
+  filters: ReportFilters | null;
+  sort: string | null;
+  desc: boolean;
+  problem: string | null;
+  shares: Shares | null;
+}
+
+export interface TemplateList {
+  mine: TemplateSummary[];
+  shared: TemplateSummary[];
+  share_options: ShareOptions | null;
+  can_build: boolean;
+}
+
+export interface TemplateRunRequest {
+  filters?: ReportFilters | null;
+  page: number;
+  page_size: number;
+  sort: string | null;
+  desc: boolean;
+}
+
+export interface TemplateCreate {
+  name: string;
+  report_key: ReportKey;
+  filters: ReportFilters;
+  sort: string | null;
+  desc: boolean;
+  shares: Shares;
+}
+
+export interface TemplateChange {
+  version: number;
+  name?: string;
+  filters?: ReportFilters;
+  sort?: string | null;
+  desc?: boolean;
+}
+
+const BASE = "/api/reports/templates";
+
+export const templateKeys = {
+  all: ["reports", "templates"] as const,
+  list: (tenantId: number | null) => ["reports", "templates", "list", tenantId] as const,
+  one: (id: number, tenantId: number | null) => ["reports", "templates", "one", id, tenantId] as const,
+  run: (id: number, req: TemplateRunRequest) => ["reports", "templates", "run", id, req] as const,
+};
+
+/** Unnamed, the request names the tab's own organisation (withOrganisation). */
+const tenantQuery = (tenantId: number | null): Query | undefined => (tenantId === null ? undefined : { tenant_id: tenantId });
+
+export const templatesQuery = (tenantId: number | null) =>
+  queryOptions({
+    queryKey: templateKeys.list(tenantId),
+    queryFn: ({ signal }) => api.get<TemplateList>(BASE, tenantQuery(tenantId), signal),
+  });
+
+export const templateQuery = (id: number, tenantId: number | null) =>
+  queryOptions({
+    queryKey: templateKeys.one(id, tenantId),
+    queryFn: ({ signal }) => api.get<ReportTemplate>(`${BASE}/${id}`, tenantQuery(tenantId), signal),
+  });
+
+export const runTemplate = (id: number, req: TemplateRunRequest, tenantId: number | null, signal?: AbortSignal) =>
+  request<ReportResult>(`${BASE}/${id}/run`, {
+    method: "POST",
+    body: req,
+    query: tenantQuery(tenantId),
+    signal,
+    timeoutMs: REPORT_TIMEOUT_MS,
+  });
+
+export const saveTemplate = (body: TemplateCreate, tenantId: number | null) =>
+  api.post<ReportTemplate>(BASE, body, tenantQuery(tenantId));
+
+export const changeTemplate = (id: number, body: TemplateChange, tenantId: number | null) =>
+  api.patch<ReportTemplate>(`${BASE}/${id}`, body, tenantQuery(tenantId));
+
+export const shareTemplate = (id: number, shares: Shares, tenantId: number | null) =>
+  api.put<ReportTemplate>(`${BASE}/${id}/shares`, shares, tenantQuery(tenantId));
+
+export const cloneTemplate = (id: number, name: string, tenantId: number | null) =>
+  api.post<ReportTemplate>(`${BASE}/${id}/clone`, { name }, tenantQuery(tenantId));
+
+export const deleteTemplate = (id: number, tenantId: number | null) => api.delete(`${BASE}/${id}`, tenantQuery(tenantId));
+
+function saveBlob(blob: Blob, fileName: string) {
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(href);
+}
+
+/** Downloads the template's report and saves it under the server's name. Returns the saved name. */
+export async function downloadTemplate(
+  id: number,
+  req: { format: ExportFormat; sort: string | null; desc: boolean },
+  tenantId: number | null,
+): Promise<string> {
+  const { blob, fileName } = await api.postForFile(`${BASE}/${id}/export`, req, {
+    query: tenantQuery(tenantId),
+    timeoutMs: EXPORT_TIMEOUT_MS,
+  });
+  const name = fileName ?? `template-${id}.${req.format}`;
+  saveBlob(blob, name);
+  return name;
+}
+
+export const templateRunQuery = (id: number, req: TemplateRunRequest, tenantId: number | null) =>
+  queryOptions({
+    queryKey: templateKeys.run(id, req),
+    queryFn: ({ signal }) => runTemplate(id, req, tenantId, signal),
+    placeholderData: keepPreviousData,
+  });
+
+/** An operator's link carries the template's organisation, so it opens in the right one. */
+export const templateHref = (t: TemplateSummary, operator: boolean) =>
+  `/reports/t/${t.id}${operator && t.tenant_id !== null ? `?tenant_id=${t.tenant_id}` : ""}`;
