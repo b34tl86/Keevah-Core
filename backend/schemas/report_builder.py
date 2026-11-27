@@ -28,7 +28,7 @@ ONCE = "Each column can be added once."
 NEEDS_GROUP = "Choose what to group by for a summary or a chart."
 LINE_NEEDS_DATES = "A line chart needs grouping by hour, day, week or month."
 SORT_BY_A_COLUMN = "Sort by one of the report's columns."
-HOURS_TOO_LONG = f"Group by hour works for up to {HOUR_GROUP_DAYS} days."
+HOURS_TOO_LONG = f"Group by hour works for up to {HOUR_GROUP_DAYS} days. Choose fewer days or group by day."
 LABEL_TOO_LONG = f"Use {MAX_LABEL} characters or fewer."
 LABEL_CONTROL = "Take the control characters out of the column name."
 
