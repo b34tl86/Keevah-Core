@@ -423,3 +423,55 @@ def test_every_lookup_by_key_knows_the_custom_report():
     assert registry.report_def("custom") is registry.CUSTOM and registry.report_def("nope") is None
     assert registry.report_def("call_detail") is registry.REPORTS["call_detail"]
     assert "custom" not in registry.REPORTS
+
+
+# --- fix round 1 (I2): saving, changing and copying refuse a custom report the person couldn't run
+def builder_without_call_logs(app, db, tenant):
+    """A member who may build reports but not View call logs, and their client."""
+    member = make_member(db, tenant, "builder@test.com",
+                         custom_role(db, tenant, "Builders", Cap.REPORTS_VIEW, Cap.REPORTS_BUILD))
+    return member, authenticate(TestClient(app), member)
+
+
+BY_CALLER = {**DEF, "group_by": "caller"}
+
+
+def test_saving_a_caller_grouped_report_without_call_logs_is_refused(app, db, tenant):
+    _, c = builder_without_call_logs(app, db, tenant)
+    r = save(c, BY_CALLER)
+    assert (r.status_code, r.json()["detail"]) == (422, CALLER_GROUP_NEEDS)
+    assert db.scalars(select(ReportTemplate)).all() == []
+    assert save(c, DEF).status_code == 201  # the same report by department is theirs to save
+
+
+def test_changing_a_report_into_caller_grouping_without_call_logs_is_refused(app, db, tenant):
+    member, c = builder_without_call_logs(app, db, tenant)
+    t = make_template(db, member, tenant, report_key="custom", filters=DAY, definition=DEF)
+    r = c.patch(f"/api/reports/templates/{t.id}", json={"version": t.version, "definition": BY_CALLER}, headers=CSRF)
+    assert (r.status_code, r.json()["detail"]) == (422, CALLER_GROUP_NEEDS)
+    db.expire_all()
+    stored = db.get(ReportTemplate, t.id)
+    assert (stored.definition["group_by"], stored.version) == ("department", t.version)  # nothing kept
+
+
+def test_copying_a_caller_grouped_report_without_call_logs_is_refused(app, db, tenant):
+    member, c = builder_without_call_logs(app, db, tenant)  # saved while they still had call logs, say
+    t = make_template(db, member, tenant, report_key="custom", filters=DAY, definition=BY_CALLER)
+    r = c.post(f"/api/reports/templates/{t.id}/clone", json={"name": "Copy"}, headers=CSRF)
+    assert (r.status_code, r.json()["detail"]) == (422, CALLER_GROUP_NEEDS)
+    assert len(db.scalars(select(ReportTemplate)).all()) == 1
+
+
+def test_validator_refusals_are_about_the_whole_request(owner_client, monkeypatch):
+    """I1: the screen shows a loc ["body"] item's words as the error (lib/errors.ts bodyMessage)."""
+    saved = save(owner_client).json()
+    monkeypatch.setattr(fields, "DEFINITION_BYTES", 200)
+    big = {**DEF, "columns": [{"field": k, "label": "ب" * 60} for k in ("started_at", "caller_name")]}
+    r = owner_client.patch(f"/api/reports/templates/{saved['id']}", json={"version": saved["version"],
+                                                                          "definition": big}, headers=CSRF)
+    [item] = r.json()["detail"]
+    assert (r.status_code, item["loc"], item["msg"]) == (422, ["body"], "Value error, This report is too large to save.")
+    r = run(owner_client, {"filters": {"range": "custom", "date_from": "2026-09-01", "date_to": "2026-10-20"},
+                           "definition": {**DEF, "group_by": "hour"}})
+    [item] = r.json()["detail"]
+    assert (r.status_code, item["loc"], item["msg"]) == (422, ["body"], f"Value error, {HOURS_TOO_LONG}")

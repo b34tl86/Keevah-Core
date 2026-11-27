@@ -28,14 +28,11 @@ def _clean_name(value: str) -> str:
 TemplateName = Annotated[str, AfterValidator(_clean_name)]
 
 
-def _fits(definition: CustomDefinition) -> CustomDefinition:
-    # A byte budget on the JSON as stored, non-ASCII escaped (an Arabic letter counts 6); read at call time
-    if len(json.dumps(definition.model_dump(mode="json"))) > fields.DEFINITION_BYTES:
+def _fits(definition: CustomDefinition | None) -> None:
+    """A byte budget on the JSON as stored, non-ASCII escaped (an Arabic letter counts 6); read at call time. Checked
+    by the model, so the refusal is about the request as a whole (loc ["body"]) and the screen shows it as such."""
+    if definition is not None and len(json.dumps(definition.model_dump(mode="json"))) > fields.DEFINITION_BYTES:
         raise ValueError(TOO_LARGE)
-    return definition
-
-
-SavedDefinition = Annotated[CustomDefinition, AfterValidator(_fits)]
 
 
 class SharesIn(BaseModel):
@@ -54,10 +51,11 @@ class TemplateCreate(BaseModel):
     sort: Annotated[str, Field(max_length=40)] | None = None
     desc: bool = True
     shares: SharesIn = SharesIn()
-    definition: SavedDefinition | None = None  # a custom report's, and only a custom report's
+    definition: CustomDefinition | None = None  # a custom report's, and only a custom report's
 
     @model_validator(mode="after")
     def _definition_fits(self) -> "TemplateCreate":
+        _fits(self.definition)
         if self.report_key == "custom":
             if self.definition is None:
                 raise ValueError(CHOOSE_COLUMNS)
@@ -78,7 +76,12 @@ class TemplateChange(BaseModel):
     filters: ReportFilters | None = None
     sort: Annotated[str, Field(max_length=40)] | None = None
     desc: bool | None = None
-    definition: SavedDefinition | None = None
+    definition: CustomDefinition | None = None
+
+    @model_validator(mode="after")
+    def _definition_fits(self) -> "TemplateChange":
+        _fits(self.definition)
+        return self
 
 
 class TemplateClone(BaseModel):
