@@ -337,3 +337,40 @@ def test_spam_and_dial_out_download_their_calls_in_every_format(db, owner, tenan
              for row in sheet.iter_rows() for c in row]
     assert word in cells
     assert word in "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(exporters.to_pdf(result))).pages)
+
+
+def _every_format(result) -> str:
+    """The result as the screen gets it, and as each download writes it, in one string."""
+    import io
+
+    from openpyxl import load_workbook
+    from pypdf import PdfReader
+
+    from backend.services.reports import exporters
+
+    cells = [str(c.value) for sheet in load_workbook(io.BytesIO(exporters.to_xlsx(result))).worksheets
+             for row in sheet.iter_rows() for c in row if c.value is not None]
+    pdf = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(exporters.to_pdf(result))).pages)
+    return "\n".join([result.model_dump_json(), "".join(exporters.to_csv(result)), *cells, pdf])
+
+
+def test_masked_spam_report_never_shows_a_carrier_name_that_is_the_number(db, owner, tenant):
+    report_call(db, tenant, spam_reason="no_speech", caller_id="+971505550101", caller_id_name="+971505550101")
+    report_call(db, tenant, spam_reason="no_speech", caller_id="+971505550202", caller_id_name="ROBO CALLER")
+    scope = scope_for(db, owner, tenant)
+    masked = run(db, scope, "spam_and_blocked", ctx=context(for_export=True), mask_numbers=True)
+    assert [r["caller_id_name"] for r in masked.tables[0].rows] == ["ROBO CALLER", None]
+    shown = _every_format(masked)
+    assert not any(run_ in shown for run_ in ("971505550101", "0101", "5550", "97150"))
+    plain = run(db, scope, "spam_and_blocked")
+    assert [r["caller_id_name"] for r in plain.tables[0].rows] == ["ROBO CALLER", "+971505550101"]
+
+
+def test_masked_dial_out_never_shows_a_contact_saved_as_its_number(db, owner, tenant):
+    report_call(db, tenant, transfer_attempts=[{**SARA_OUT, "contact": "+971501234567"}])
+    scope = scope_for(db, owner, tenant)
+    masked = run(db, scope, "staff_dial_out", ctx=context(for_export=True, people_departments=STAFF.people_departments),
+                 mask_numbers=True)
+    assert masked.tables[0].rows[0]["contact"] is None
+    assert not any(run_ in _every_format(masked) for run_ in ("971501234567", "1234", "50123"))
+    assert run(db, scope, "staff_dial_out", ctx=STAFF).tables[0].rows[0]["contact"] == "+971501234567"
