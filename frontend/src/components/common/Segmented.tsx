@@ -9,6 +9,7 @@ export function Segmented<T extends string>({
   value,
   onChange,
   className,
+  description,
 }: {
   name: string;
   legend: string;
@@ -16,10 +17,15 @@ export function Segmented<T extends string>({
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  /** A line under the choices, read with the group: say here why a choice is off. */
+  description?: ReactNode;
 }) {
   const legendId = useId();
+  const descriptionId = useId();
   return (
-    <fieldset role="radiogroup" aria-labelledby={legendId} className={cn("min-w-0", className)}>
+    <fieldset role="radiogroup" aria-labelledby={legendId}
+      aria-describedby={description ? descriptionId : undefined}
+      className={cn("min-w-0", className)}>
       <legend id={legendId} className="mb-1.5 block text-xs font-medium text-muted-foreground">
         {legend}
       </legend>
@@ -28,7 +34,7 @@ export function Segmented<T extends string>({
           <label
             key={choice.value}
             className={cn(
-              "flex min-h-11 flex-1 items-center justify-center px-3 py-1.5 text-center text-sm whitespace-nowrap transition-colors sm:min-h-0 sm:flex-none sm:py-[5px]",
+              "flex min-h-11 flex-1 items-center justify-center px-3 py-1.5 min-w-0 text-center text-sm whitespace-normal transition-colors sm:whitespace-nowrap sm:min-h-0 sm:flex-none sm:py-[5px]",
               "has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-current",
               choice.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
               choice.value === value
@@ -50,6 +56,11 @@ export function Segmented<T extends string>({
           </label>
         ))}
       </div>
+      {description && (
+        <p id={descriptionId} className="mt-1.5 text-sm text-muted-foreground">
+          {description}
+        </p>
+      )}
     </fieldset>
   );
 }

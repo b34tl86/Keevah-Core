@@ -60,4 +60,23 @@ describe("Segmented", () => {
     await userEvent.click(screen.getByText("Gamma"));
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("says why inside the group, as its description", () => {
+    render(<Segmented name="n" legend="Letters" choices={choices} value="a" onChange={() => {}} description="Gamma needs more." />);
+    const group = screen.getByRole("radiogroup", { name: "Letters" });
+    expect(group).toHaveAccessibleDescription("Gamma needs more.");
+    expect(group).toContainElement(screen.getByText("Gamma needs more."));
+  });
+
+  it("has no description unless given one", () => {
+    render(<Harness />);
+    expect(screen.getByRole("radiogroup", { name: "Letters" })).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("lets long labels wrap on a phone instead of being cut off", () => {
+    render(<Harness />);
+    const label = screen.getByText("Beta").closest("label")!;
+    expect(label).toHaveClass("whitespace-normal", "sm:whitespace-nowrap", "min-w-0");
+    expect(label).not.toHaveClass("whitespace-nowrap");
+  });
 });

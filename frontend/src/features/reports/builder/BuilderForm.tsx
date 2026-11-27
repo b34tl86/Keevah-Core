@@ -42,10 +42,6 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-function Why({ children }: { children: ReactNode }) {
-  return <p className="mt-1.5 text-sm text-muted-foreground">{children}</p>;
-}
-
 export function BuilderForm({ fields, value, onChange }: {
   fields: FieldInfo[];
   value: CustomDefinition;
@@ -123,29 +119,25 @@ export function BuilderForm({ fields, value, onChange }: {
             // Newest first has one direction.
             { value: "asc", label: "Smallest or earliest first", disabled: value.sort === null },
           ]}
+          description={value.sort === null ? "Choose a column to sort by first." : undefined}
         />
       </Section>
 
       <Section id={`${id}-layout`} title="Layout">
-        <div>
-          <Segmented name={`${id}-layout-choice`} legend="Layout" value={value.layout} onChange={(layout) => set({ layout })}
-            choices={layouts} />
-          {!grouped && <Why>Choose what to group by first.</Why>}
-        </div>
+        <Segmented name={`${id}-layout-choice`} legend="Layout" value={value.layout} onChange={(layout) => set({ layout })}
+          choices={layouts} description={grouped ? undefined : "Choose what to group by first."} />
         {value.layout === "chart_and_table" && (
-          <div>
-            <Segmented
-              name={`${id}-chart`}
-              legend="Chart"
-              value={value.chart}
-              onChange={(chart) => set({ chart })}
-              choices={[
-                { value: "bars", label: "Bars" },
-                { value: "line", label: "Line", disabled: !byDate },
-              ]}
-            />
-            {!byDate && <Why>A line chart needs grouping by date.</Why>}
-          </div>
+          <Segmented
+            name={`${id}-chart`}
+            legend="Chart"
+            value={value.chart}
+            onChange={(chart) => set({ chart })}
+            choices={[
+              { value: "bars", label: "Bars" },
+              { value: "line", label: "Line", disabled: !byDate },
+            ]}
+            description={byDate ? undefined : "A line chart needs grouping by date."}
+          />
         )}
       </Section>
 

@@ -107,6 +107,28 @@ describe("ColumnPicker", () => {
     expect(screen.getByRole("button", { name: "Remove f0" })).toBeEnabled();
   });
 
+  it("keeps focus when the last field is added, and says why there's nothing more", async () => {
+    const user = userEvent.setup();
+    const fields = makeFields().slice(0, 2);
+    function Live() {
+      const [value, setValue] = React.useState<CustomDefinition>({ ...DEFAULT_DEFINITION, columns: [{ field: "started_at", label: null }] });
+      return <ColumnPicker fields={fields} value={value} onChange={setValue} />;
+    }
+    render(<Live />);
+    const add = screen.getByRole("combobox", { name: "Add a column" });
+    expect(screen.queryByText("Every column is already in the report.")).toBeNull();
+    await user.selectOptions(add, "caller_id");
+    expect(add).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Name for Caller number" })).toHaveFocus();
+    expect(add).toHaveAccessibleDescription("Every column is already in the report.");
+  });
+
+  it("gives each field name a flexible width", () => {
+    renderPicker(DEFAULT_DEFINITION);
+    const name = within(rows()[1]!).getByText("Caller name");
+    expect(name.className).not.toMatch(/(^|s)w-d|truncate/);
+  });
+
   it("won't remove the last column", () => {
     renderPicker({ ...DEFAULT_DEFINITION, columns: [{ field: "started_at", label: null }] });
     expect(screen.getByRole("button", { name: "Remove Date and time" })).toBeDisabled();
