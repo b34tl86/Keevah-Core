@@ -3,6 +3,7 @@
 import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
 import { isReportKey, REPORT_TITLES } from "@/features/reports/types";
+import { FORMAT_TEXT, PAUSE_TEXT } from "@/features/reports/schedules/words";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 
@@ -52,6 +53,17 @@ const LABELS: Record<string, string> = {
   "reports.template_cloned": "Cloned a report template",
   "reports.template_deleted": "Deleted a report template",
   "reports.template_shares_removed": "Took a removed department off report templates",
+  "reports.schedule_created": "Scheduled a report email",
+  "reports.schedule_changed": "Changed a report email schedule",
+  "reports.schedule_paused": "Paused a report email",
+  "reports.schedule_resumed": "Resumed a report email",
+  "reports.schedule_deleted": "Deleted a report email schedule",
+  "reports.schedule_sent": "Emailed a scheduled report",
+  "reports.schedule_skipped": "Skipped a scheduled report email",
+  "reports.schedule_failed": "A scheduled report email failed",
+  "reports.schedule_unsubscribed": "Stopped getting a report email",
+  "reports.schedule_send_requested": "Asked to send a report email now",
+  "tenant.report_attachment_domains_changed": "Changed the allowed email domains for report attachments",
   "call_logs.purged": "Deleted old calls (data retention)",
   "call_logs.email_failed": "Couldn't email a call summary",
   "call_logs.email_resent": "Sent a call summary again",
@@ -289,9 +301,50 @@ function show(value: unknown): string {
   return String(value);
 }
 
+// Why a scheduled report email skipped someone or failed, about the person it was for.
+const SCHEDULE_REASONS: Record<string, string> = {
+  inactive: "The person is no longer an active member",
+  no_access: "The person can't use this organisation any more",
+  no_reports_view: "The person can't see reports",
+  template_not_shared: "The person can't open the template",
+  erased_during_build: "Caller data was erased while it was being built",
+  send_failed: "The email couldn't be sent",
+  organisation_off: "The organisation is switched off",
+  no_server: "No email server is set up",
+  no_tls: "The email server doesn't use TLS",
+  interrupted: "Keevah restarted while it was sending",
+};
+const DOWNGRADES: Record<string, string> = {
+  no_export: "no Download reports",
+  domain: "address not at an allowed domain",
+  too_large: "file over 10 MB",
+};
+const listOrNone = (value: unknown) => (Array.isArray(value) && value.length ? value.join(", ") : "none");
+
+/** Scheduled report emails. Ids and counts only: a recipient is a membership number, never an address or a template name. */
+function scheduleSummary(event: AuditEvent): string | null {
+  const d = event.details;
+  if (event.action === "tenant.report_attachment_domains_changed") return `From ${listOrNone(d.before)} to ${listOrNone(d.after)}`;
+  if (event.action === "reports.schedule_sent") {
+    const how = d.delivery === "attachment" ? (typeof d.format === "string" ? (FORMAT_TEXT[d.format as keyof typeof FORMAT_TEXT] ?? d.format.toUpperCase()) : "an attachment") : "a link";
+    const to = typeof d.recipient === "number" ? `member ${d.recipient}` : "a member";
+    const rows = typeof d.rows === "number" ? `, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}` : "";
+    const why = typeof d.downgraded === "string" ? `, a link instead (${DOWNGRADES[d.downgraded] ?? humanize(d.downgraded).toLowerCase()})` : "";
+    return `To ${to} as ${how}${rows}${why}`;
+  }
+  if (event.action === "reports.schedule_paused" || event.action === "reports.schedule_skipped" || event.action === "reports.schedule_failed") {
+    if (typeof d.reason !== "string") return null;
+    const words = event.action === "reports.schedule_paused" ? PAUSE_TEXT : { ...PAUSE_TEXT, ...SCHEDULE_REASONS };
+    return (words as Record<string, string>)[d.reason] ?? humanize(d.reason);
+  }
+  return null;
+}
+
 /** One line of context: what changed, why it failed, how much was exported. */
 export function eventSummary(event: AuditEvent): string {
   const d = event.details;
+  const scheduled = scheduleSummary(event);
+  if (scheduled !== null) return scheduled;
   if (event.action === "auth.login_failed" && typeof d.reason === "string") return FAILURE_REASONS[d.reason] ?? humanize(d.reason);
   if (event.action === "call_logs.exported" && typeof d.rows === "number") {
     const filters = Object.keys((d.filters as Record<string, unknown>) ?? {});
