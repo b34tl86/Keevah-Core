@@ -1,7 +1,7 @@
 """The caller reports: Top and repeat callers, and Caller history (every call from one number). Both group or match on
 the caller's number in standard form (caller_e164), need View call logs and one organisation, and never show the name,
 company, reference or summary of a caller who has opted out. Only Caller history decrypts anything: the page's
-summaries and action items, through call_detail._summaries."""
+summaries and action items, through call_detail.summaries."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -13,7 +13,7 @@ from backend.models import CallLog, Disposition
 from backend.permissions import Cap
 from backend.schemas.reports import Column, ReportFilters, ReportRequest, ReportResult, Table
 from backend.services import caller_data, caller_numbers
-from backend.services.reports.call_detail import _summaries, over_limit, page_window
+from backend.services.reports.call_detail import over_limit, page_window, summaries
 from backend.services.reports.filters import (
     OTHER_DEPARTMENTS_LABEL,
     OUTCOME_LABELS,
@@ -171,7 +171,7 @@ def build_caller_history(db: Session, scope: OrgScope, req: ReportRequest, ctx: 
             CallLog.put_through_to]).order_by(CallLog.started_at.desc(), CallLog.id.desc())
             .offset((first - 1) * size).limit(size)).mappings().all()
         hidden = caller_data.is_opted_out(db, scope.tenant.id, number)
-        summaries = {} if hidden else _summaries(db, scope, [call["id"] for call in page])
+        found = {} if hidden else summaries(db, scope, [call["id"] for call in page])
         for call in page:
             row = {
                 "started_at": call["started_at"], "outcome": OUTCOME_LABELS[call["disposition"].value],
@@ -180,7 +180,7 @@ def build_caller_history(db: Session, scope: OrgScope, req: ReportRequest, ctx: 
                 "caller_company": shown_name(call["caller_company"], f), "reference_number": call["reference_number"],
                 "intent_detected": call["intent_detected"], "put_through_to": call["put_through_to"],
             }
-            row["ai_summary"], row["action_items"] = summaries.get(call["id"], (None, None))
+            row["ai_summary"], row["action_items"] = found.get(call["id"], (None, None))
             if not in_view(call["department"], scope) and call["put_through_to"]:
                 row["put_through_to"] = OTHER_DEPARTMENTS_LABEL
             if hidden:
