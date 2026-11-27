@@ -235,7 +235,8 @@ def group_plan(db: Session, scope: OrgScope, filters: ReportFilters, period: Per
 
 # --- totals
 def aggregates(fields: list[Field]) -> list[tuple[str, ColumnElement]]:
-    """Each totalled field's SQL: SUM of a number (NULL when every value is empty), or the count of Yes."""
+    """Each totalled field's SQL: SUM of a number (NULL when every value is empty), or the count of Yes (0 over no
+    calls)."""
     out: list[tuple[str, ColumnElement]] = []
     for f in fields:
         if f.aggregate == "sum":
@@ -243,7 +244,7 @@ def aggregates(fields: list[Field]) -> list[tuple[str, ColumnElement]]:
         elif f.aggregate == "count_true":
             expr = f.expression()
             yes = expr if f.key == "spam" else expr.is_(True)  # spam's expression is already a yes/no
-            out.append((f.key, func.sum(case((yes, 1), else_=0))))
+            out.append((f.key, func.coalesce(func.sum(case((yes, 1), else_=0)), 0)))  # 0 over no calls
     return out
 
 
@@ -252,7 +253,7 @@ def group_totals(db: Session, scope: OrgScope, filters: ReportFilters, period: P
     """{group index: {"calls": n, field: total...}} for the groups with calls, in one grouped query. The key is
     labelled once and GROUP BY names the label (column(), an identifier, not SQL text): grouping by the label
     object would render the CASE again with its own bind parameters, which SQLite counts as another expression."""
-    g = plan.key.label("g")
+    g = plan.key.label("custom_group_key")  # distinctive: never the name of a call_logs column
     q = report_query(scope, filters, period.start, period.end, [g, func.count(), *(e for _, e in aggregates)],
                      zone=zone).group_by(column(g.name))
     keys = [k for k, _ in aggregates]

@@ -72,6 +72,8 @@ def test_empty_numbers_stay_empty_in_subtotals(db, owner, tenant):
     rows, total = summary(db, scope_for(db, owner, tenant), "department")
     assert rows["Billing"]["transfer_wait_seconds"] is None and total["transfer_wait_seconds"] is None
     assert rows["Billing"]["flagged"] == 0  # a count of Yes is a real 0
+    _, none = summary(db, scope_for(db, owner, tenant), "department", outcomes=["blocked"])
+    assert none == {"calls": 0, "duration_seconds": None, "transfer_wait_seconds": None, "flagged": 0}  # M2
 
 
 def test_spam_counts_as_a_yes(db, owner, tenant):
@@ -110,6 +112,21 @@ def test_builder_group_by_person_limited_shows_other(db, tenant):
     assert [r["calls"] for r in rows.values()] == [1, 1, 1, 2] and total["calls"] == 5
 
 
+
+def test_a_name_only_on_calls_out_of_view_is_never_a_group(db, tenant):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+    report_call(db, tenant, department="support", put_through_to="Omar Haddad")
+    report_call(db, tenant, department="billing", put_through_to="Lina Park", transfer_attempts=[
+        {"department": "support", "style": "warm", "outcome": "declined", "notes_due": False}])  # in scope, not in view
+    ctx = context(departments=("support",), people_departments={"Omar Haddad": "support", "Lina Park": "billing"})
+    scope = scope_for(db, lead, tenant)
+    f = scoped_filters(ReportFilters(), scope, ctx.people_departments)
+    period = resolve_period(f, ctx.time_zone, ctx.today)
+    d = CustomDefinition(columns=[{"field": "duration_seconds"}], group_by="person", layout="summary")
+    labels = [g.label for g in custom.group_plan(db, scope, f, period, ctx, d).groups]
+    assert "Omar Haddad" in labels and "Lina Park" not in labels  # the values query reads only calls in view
+
+
 def test_masked_group_by_caller_keeps_same_suffix_callers_apart(db, owner, tenant):
     for number, n in (("+971505550101", 2), ("+971509990101", 1)):
         for _ in range(n):
@@ -119,22 +136,24 @@ def test_masked_group_by_caller_keeps_same_suffix_callers_apart(db, owner, tenan
 
 
 def test_caller_groups_order_by_calls_not_number(db, owner, tenant):
-    for number, hour in (("+15550000009", 9), ("+15550000001", 10), ("+15550000001", 11)):
+    # Neither ascending nor descending number order gives the expected order (PDI-5b: never by number).
+    for number, hour in (("+15550000005", 10), ("+15550000005", 11), ("+15550000009", 8), ("+15550000001", 9),
+                         ("+15550000003", 12), ("+15550000002", 12)):
         report_call(db, tenant, caller_e164=number, started_at=datetime(2026, 11, 20, hour))
-    report_call(db, tenant, caller_e164="+15550000005", started_at=datetime(2026, 11, 20, 8))
     rows, _ = summary(db, scope_for(db, owner, tenant), "caller")
-    assert list(rows) == ["+15550000001", "+15550000005", "+15550000009"]  # 2 calls; then first call 08:00 before 09:00
+    # 2 calls; then first call 08:00, 09:00; then, both first at 12:00, the earlier call's id
+    assert list(rows) == ["+15550000005", "+15550000009", "+15550000001", "+15550000003", "+15550000002"]
 
 
 def test_caller_groups_keep_the_top_and_other(db, owner, tenant, monkeypatch):
     monkeypatch.setattr(custom, "TOP_CALLERS", 2)
-    for number, n in (("+15550000001", 3), ("+15550000002", 2), ("+15550000003", 1), ("+15550000004", 1)):
+    for number, n in (("+15550000004", 3), ("+15550000001", 2), ("+15550000003", 1), ("+15550000002", 1)):
         for _ in range(n):
             report_call(db, tenant, caller_e164=number)
     report_call(db, tenant, caller_e164=None, caller_id="anonymous")
     rows, total = summary(db, scope_for(db, owner, tenant), "caller")
     assert [(k, r["calls"]) for k, r in rows.items()] == [
-        ("+15550000001", 3), ("+15550000002", 2), ("Unknown", 1), ("Other callers", 2)]
+        ("+15550000004", 3), ("+15550000001", 2), ("Unknown", 1), ("Other callers", 2)]  # by calls, not +1, +2
     assert total["calls"] == 8
 
 
@@ -223,5 +242,5 @@ def test_grouping_is_one_grouped_query(db, owner, tenant):
         event.remove(db.get_bind(), "before_cursor_execute", listen)
     grouped = [s for s in seen if "GROUP BY" in s]
     assert len(grouped) == 1 and "CASE" in grouped[0]  # subtotals in SQL, keyed by the group index
-    assert grouped[0].rstrip().endswith("GROUP BY g")  # the CASE rendered once, GROUP BY names its label
+    assert grouped[0].rstrip().endswith("GROUP BY custom_group_key")  # the CASE rendered once, GROUP BY names its label
     assert len(seen) <= 3  # the values, the subtotals, the independent total
