@@ -430,8 +430,8 @@ made from the template's page, and its owner sees, pauses, resumes, sends now an
   A report on "this month" or "last month" can only go monthly. A time-zone change moves the next send. A dispatcher
   looks for due schedules every 30 seconds, and runs only in the process that holds the scheduler lock
   (`SCHEDULER_LOCK_FILE`), like the background downloads.
-- **After downtime:** one catch-up email covers the days the missed send was meant for, not the days around now. Each
-  run stores its period (first and last day), and a period is sent once.
+- **After downtime:** one catch-up email covers the days the latest missed send was meant for, not the days around now;
+  earlier missed periods aren't sent. Each run stores its period (first and last day), and a period is sent once.
 - **Who gets it:** members of the organisation only, up to 20 a schedule. Each person's copy is built in their own
   access (department limit, caller-number masking). Someone who has lost access to the template, or whose membership
   is switched off, is skipped and the run records why.
@@ -461,10 +461,12 @@ made from the template's page, and its owner sees, pauses, resumes, sends now an
 - **One builder:** scheduled and background downloads share one report-building process and take turns; a stuck build
   times out without stopping the other.
 - **Audit actions:** `reports.schedule_created`, `_changed`, `_paused`, `_resumed`, `_deleted`, `_send_requested`,
-  `_sent`, `_skipped`, `_failed`, `_unsubscribed`, and `reports.template_shares_removed`. They hold ids only (a sent
-  line says "To a member (#5)"), never an address.
+  `_sent`, `_skipped`, `_failed` and `_unsubscribed`. Their details hold ids only (a sent line says "To a member
+  (#5)"), never an address; a line the sender writes carries the schedule owner's address in the usual actor column.
 - **Known limits:** a period older than the data retention builds from what is left. A limited owner (Project 1
-  follow-up) sees only their own departments' people and shares in the schedule and the template.
+  follow-up) sees only their own departments' people and shares in the template. Restoring an organisation backup
+  brings its schedules back without their run history, so the first send after a restore may send the latest period
+  again.
 
 ### Appointment booking
 
@@ -558,7 +560,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `reports.export`: report downloads (10 a minute per person) | ✓ | ✓ | switch (on) | | |
 | `reports.build`: save a report and its filters as a template, and clone a shared one (needs `reports.view`) | ✓ | ✓ | ✓ | | |
 | `reports.share`: share templates with roles and departments, and change or delete any shared template. Someone limited to some departments shares only to their own departments, and can change only their own templates | ✓ | ✓ | | | |
-| `reports.schedule`: email a saved report on a schedule (needs the template; sending to others needs `reports.share`; the "can export" switch takes it away) | ✓ | ✓ | switch (on) | – | – |
+| `reports.schedule`: email a saved report on a schedule (needs the template; sending to others needs `reports.share`; the "can export" switch takes it away) | ✓ | ✓ | switch (on) | | |
 | `calls.mark_returned`: mark a message returned, or undo it | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
