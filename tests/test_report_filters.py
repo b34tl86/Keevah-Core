@@ -400,6 +400,14 @@ def test_offset_segments_find_a_change_between_the_hours():
                         (datetime(2026, 10, 3, 15, 30), datetime(2026, 10, 6), 660)]
 
 
+def test_offset_segments_finish_when_the_end_is_just_past_a_change():
+    # Chatham's clocks go back at 14:00 UTC on Sat 4 Apr 2026; local midnight is 10:15 UTC, so the hourly steps
+    # fall at :15 and the last one stops at an end with seconds: the narrowing must still close
+    start, end = datetime(2026, 4, 4, 10, 15), datetime(2026, 4, 4, 14, 0, 30)
+    assert offset_segments(start, end, ZoneInfo("Pacific/Chatham")) == [
+        (start, datetime(2026, 4, 4, 14), 825), (datetime(2026, 4, 4, 14), end, 765)]
+
+
 def test_time_of_day_window_across_dst(db, owner, tenant):
     at = lambda *t: report_call(db, tenant, started_at=datetime(*t)).id
     inside = {at(2026, 10, 24, 8, 30), at(2026, 10, 26, 9, 30)}  # 09:30 BST, 09:30 GMT
