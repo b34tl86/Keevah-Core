@@ -523,3 +523,19 @@ def test_a_prepared_caller_history_download_audits_its_caller_ref(owner_client, 
         select(AuditEvent).where(AuditEvent.action == "reports.export_downloaded"))}
     assert lines[job.public_id]["caller_ref"] == caller_data.caller_ref(tenant.id, "+15550001111")
     assert "caller_ref" not in lines[other.public_id] and "5550001111" not in str(lines)
+
+
+def test_a_queued_caller_history_download_audits_its_caller_ref(owner_client, db, tenant, calls, monkeypatch):
+    from backend.services.reports import exports
+
+    numbers_ready(db)
+    monkeypatch.setattr(exports, "BACKGROUND_FROM", 1)
+    resp = owner_client.post("/api/reports/caller_history/export", headers=CSRF, json={
+        "filters": {**DAY, "caller_number": "+1 555 000 1111"}, "format": "csv"})
+    assert resp.status_code == 202
+    other = owner_client.post("/api/reports/call_detail/export", headers=CSRF, json={"filters": DAY, "format": "csv"})
+    assert other.status_code == 202
+    lines = {e.details["report"]: e.details for e in db.scalars(
+        select(AuditEvent).where(AuditEvent.action == "reports.export_requested"))}
+    assert lines["caller_history"]["caller_ref"] == caller_data.caller_ref(tenant.id, "+15550001111")
+    assert "caller_ref" not in lines["call_detail"] and "5550001111" not in str(lines)

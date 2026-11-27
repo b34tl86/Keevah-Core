@@ -695,3 +695,105 @@ def test_filters_and_dates_together_are_refused(owner_client):
     both = owner_client.post(f"/api/reports/templates/{tid}/run", headers=CSRF,
                              json={"filters": {"range": "today"}, "dates": _dates("2026-10-19")})
     assert both.status_code == 422
+
+
+# --- Project 4, Task 7: who may run a report holds on the template path too
+def _reader(app, db, tenant, *caps):
+    from backend.permissions import Cap
+    from tests.test_roles import custom_role
+
+    role = custom_role(db, tenant, "Report reader", Cap.REPORTS_VIEW, *caps)
+    return role, authenticate(TestClient(app), make_member(db, tenant, "reader@test.com", role))
+
+
+def test_shared_template_of_a_caller_report_is_404_without_calls_view(app, db, tenant, owner, calls):
+    from backend.permissions import Cap
+
+    role, reader = _reader(app, db, tenant, Cap.REPORTS_EXPORT, Cap.REPORTS_BUILD)
+    t = make_template(db, owner, tenant, report_key="top_callers", role_ids=[role.id])
+    url = f"/api/reports/templates/{t.id}"
+    assert reader.post(f"{url}/run", json={}, headers=CSRF).status_code == 404
+    assert reader.post(f"{url}/export", json={"format": "csv"}, headers=CSRF).status_code == 404
+    # F8: hidden everywhere, not only refused on run and download
+    assert reader.get(url).status_code == 404
+    assert reader.post(f"{url}/clone", json={"name": "Mine"}, headers=CSRF).status_code == 404
+    assert t.id not in [s["id"] for s in reader.get("/api/reports/templates").json()["shared"]]
+    # a template of a report they can run, shared the same way, still shows
+    plain = make_template(db, owner, tenant, report_key="call_detail", role_ids=[role.id], name="Plain")
+    assert [s["id"] for s in reader.get("/api/reports/templates").json()["shared"]] == [plain.id]
+
+
+def test_an_owner_who_lost_calls_view_sees_their_template_with_a_problem(app, db, tenant, calls):
+    from backend.permissions import Cap
+    from tests.test_roles import custom_role
+
+    role = custom_role(db, tenant, "Builder", Cap.REPORTS_VIEW, Cap.REPORTS_BUILD, Cap.REPORTS_EXPORT)
+    builder = make_member(db, tenant, "builder@test.com", role)
+    client = authenticate(TestClient(app), builder)
+    t = make_template(db, builder, tenant, report_key="top_callers", filters=DAY)
+    url = f"/api/reports/templates/{t.id}"
+    opened = client.get(url)
+    assert opened.status_code == 200 and opened.json()["problem"] == templates.NEEDS_CALL_LOGS
+    assert templates.NEEDS_CALL_LOGS == "You need View call logs to run this report."
+    assert [s["id"] for s in client.get("/api/reports/templates").json()["mine"]] == [t.id]
+    assert client.post(f"{url}/run", json={}, headers=CSRF).status_code == 404
+    assert client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF).status_code == 404
+    assert client.post(f"{url}/clone", json={"name": "Copy"}, headers=CSRF).status_code == 404
+
+
+def test_all_organisations_template_of_a_caller_report_is_refused(super_admin_client):
+    resp = super_admin_client.post("/api/reports/templates", headers=CSRF, json={
+        "name": "T", "report_key": "top_callers", "filters": DAY})
+    assert (resp.status_code, resp.json()["detail"]) == (422, "Choose one organisation for this report.")
+
+
+def test_template_run_number_list_is_checked(owner_client, db, tenant, owner, calls):
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    url = f"/api/reports/templates/{make_template(db, owner, tenant, filters=DAY).id}/run"
+    listed = owner_client.post(url, headers=CSRF,
+                               json={"filters": {**DAY, "number_list": ["Phone", "+1 555 000 1111"]}})
+    assert listed.status_code == 200 and listed.json()["tables"][0]["total_rows"] == 1  # normalised
+    resp = owner_client.post(url, headers=CSRF, json={"filters": {**DAY, "number_list": ["Phone", "anonymous"]}})
+    assert (resp.status_code, resp.json()["detail"]) == (422, "None of these are phone numbers.")
+
+
+def test_template_run_of_caller_history_audits_caller_ref(owner_client, db, tenant, owner, calls):
+    from backend.services import caller_data
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    t = make_template(db, owner, tenant, report_key="caller_history", filters={**DAY, "caller_number": "+15550001111"})
+    assert owner_client.post(f"/api/reports/templates/{t.id}/run", json={}, headers=CSRF).status_code == 200
+    (event,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.caller_history_viewed")).all()
+    assert event.details == {"caller_ref": caller_data.caller_ref(tenant.id, "+15550001111")}
+    exported = owner_client.post(f"/api/reports/templates/{t.id}/export", json={"format": "csv"}, headers=CSRF)
+    assert exported.status_code == 200
+    exported = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.exported")).all()[-1]
+    assert exported.details["caller_ref"] == event.details["caller_ref"] and "5550001111" not in str(exported.details)
+
+
+def test_template_run_of_top_callers_audits_its_view(owner_client, db, tenant, owner, calls):
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    t = make_template(db, owner, tenant, report_key="top_callers", filters=DAY)
+    assert owner_client.post(f"/api/reports/templates/{t.id}/run", json={}, headers=CSRF).status_code == 200
+    (event,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.top_callers_viewed")).all()
+    assert event.details["rows"] == 0  # two callers, once each: no repeat caller
+
+
+def test_a_caller_template_waits_while_numbers_are_prepared(owner_client, db, tenant, owner, calls):
+    from backend.services.reports.registry import PREPARING
+
+    t = make_template(db, owner, tenant, report_key="top_callers", filters=DAY)  # numbers not filled in yet
+    url = f"/api/reports/templates/{t.id}"
+    shown = owner_client.post(f"{url}/run", json={}, headers=CSRF)
+    assert shown.status_code == 200 and shown.json()["preparing"] is True and shown.json()["tables"] == []
+    assert not db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.top_callers_viewed")).all()
+    resp = owner_client.post(f"{url}/export", json={"format": "csv"}, headers=CSRF)
+    assert (resp.status_code, resp.json()["detail"]) == (409, PREPARING)
+    # the date-only override still reaches the same rules
+    dated = owner_client.post(f"{url}/run", headers=CSRF, json={"dates": _dates("2026-10-19")})
+    assert dated.status_code == 200 and dated.json()["preparing"] is True

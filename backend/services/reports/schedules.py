@@ -50,7 +50,7 @@ from backend.schemas.report_schedules import (
 )
 from backend.schemas.reports import Period, ReportFilters
 from backend.services import audit_service, email_service, local_time, roles
-from backend.services.reports import epoch, exports, render, templates, worker
+from backend.services.reports import epoch, exports, registry, render, templates, worker
 from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
 from backend.services.reports.render import RenderSpec
@@ -633,6 +633,8 @@ def _template_problem(db: Session, schedule: ReportSchedule, scope: OrgScope) ->
         template = templates.visible_template(db, scope, schedule.template_id)
     except HTTPException:
         return "template_hidden"
+    if not templates.may_run(scope, template):  # the owner still sees it, but can't run it any more
+        return "owner_access"
     if _fresh_version(db, template) != schedule.template_version:
         return "template_changed"
     try:
@@ -808,7 +810,7 @@ def fail_interrupted(db: Session, now: datetime) -> int:
 DISPATCH_EVERY = timedelta(seconds=30)
 ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 SKIP_REASONS: tuple[str, ...] = ("inactive", "no_access", "no_reports_view", "template_not_shared",
-                                 "erased_during_build", "send_failed")
+                                 "erased_during_build", "send_failed", "no_calls_view", "preparing")
 # Every database call and every send of the dispatcher: its own two threads, never the default pool, so a slow mail
 # server holds no thread of the web server and never delays the downloads' ready email (T9)
 _MAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="report-mail")
@@ -825,6 +827,7 @@ class Recipient:
     spec: RenderSpec
     # The filters as the sent line keeps them (scoped_audit_filters, T11): never typed caller data
     filters: dict = field(default_factory=dict, compare=False)
+    seen: dict = field(default_factory=dict, compare=False)  # registry.view_details: a Caller history's caller_ref
 
 
 def _domain(email: str) -> str | None:
@@ -850,6 +853,9 @@ def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient |
         return "no_access"
     if not rscope.can(Cap.REPORTS_VIEW):
         return "no_reports_view"
+    report = registry.REPORTS.get(plan.report_key)
+    if report is not None and not registry.runnable(report, rscope):  # first: the template is hidden from them too
+        return "no_calls_view"
     try:
         template = templates.visible_template(db, rscope, plan.template_id)
     except HTTPException:
@@ -858,6 +864,13 @@ def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient |
         request = templates.template_request(db, rscope, template, 1, template.sort, template.desc)
     except templates.TemplateRefused:  # OutsideDepartments and the rest: never a wider copy
         return "no_access"
+    if report is not None:  # an unknown report is Unreadable, refused above
+        try:
+            request = request.model_copy(update={"filters": registry.check(report, request.filters, rscope)})
+        except registry.Refused:
+            return "no_calls_view"
+        if registry.waits(db, report, request.filters):  # never a copy that undercounts while numbers are filled in
+            return "preparing"
     # The days the run was meant for, pinned: a catch-up run never covers the days around now
     request = request.model_copy(update={"filters": request.filters.model_copy(update={
         "range": "custom", "date_from": plan.period_first, "date_to": plan.period_last})})
@@ -874,7 +887,8 @@ def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient |
     ctx = render.report_context(db, rscope, for_export=True)
     return Recipient(membership_id=membership_id, user_id=user.id, email=user.email,
                      mode="attachment" if attachment else "link", fmt=fmt, downgraded=downgraded, spec=spec,
-                     filters=scoped_audit_filters(request.filters, rscope, ctx))
+                     filters=scoped_audit_filters(request.filters, rscope, ctx),
+                     seen=registry.view_details(report, request.filters, rscope) if report is not None else {})
 
 
 def _period_out(plan: RunPlan) -> dict:
@@ -951,7 +965,7 @@ def _deliver(db: Session, plan: RunPlan, rec: Recipient, config, message: tuple[
     # Ids only: the recipient is their membership, never their address
     details = {"report": plan.report_key, "period": _period_out(plan), "recipient": rec.membership_id,
                "delivery": mode, "rows": rows, "downgraded": downgraded, "manual": plan.manual,
-               "filters": rec.filters}
+               "filters": rec.filters, **rec.seen}
     if mode == "attachment":
         details["format"] = rec.spec.fmt
     _record_sent(db, plan, rec, details)
