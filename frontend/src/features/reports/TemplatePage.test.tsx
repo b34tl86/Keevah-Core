@@ -5,7 +5,7 @@ import { server } from "@/test/msw";
 import { makeMe } from "@/test/render";
 import { withCaps } from "@/test/caps";
 import { makeSchedule, mockRecipients, mockSchedules } from "./schedules/test-utils";
-import type { ReportRequest } from "./types";
+import { DEFAULT_DEFINITION, type ReportRequest } from "./types";
 import { filtersWith, makeReportResult, makeTemplate, mockCatalog, open, mockTemplate, mockTemplateDelete, mockTemplateExport,
   mockTemplatePatch, mockTemplateRun, stubSaving } from "./test-utils";
 
@@ -179,6 +179,43 @@ it("downloads through the template, without sending filters", async () => {
   await user.click(screen.getByRole("menuitem", { name: "CSV" }));
   await waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0]).toEqual({ format: "csv", sort: "started_at", desc: false });
+});
+
+describe("Edit, for a custom report", () => {
+  const STALE_DEFINITION = "This report uses a column that's no longer offered. Edit it to choose another.";
+  const customTemplate = (overrides: Parameters<typeof makeTemplate>[0] = {}) =>
+    makeTemplate({ report_key: "custom", report_title: "Custom report", definition: DEFAULT_DEFINITION, ...overrides });
+
+  it("is offered to the owner who can build reports", async () => {
+    mockTemplate(customTemplate());
+    mockTemplateRun(makeReportResult({ key: "custom" }));
+    open();
+    expect(await screen.findByRole("link", { name: "Edit" })).toHaveAttribute("href", "/reports/t/12/edit");
+  });
+  it("is not offered for a ready-made template, to someone who can't manage it, or without Build", async () => {
+    mockTemplateRun(makeReportResult());
+    for (const [template, who] of [
+      [makeTemplate({ report_key: "call_detail" }), makeMe("manager")],
+      [customTemplate({ can_manage: false, is_owner: false }), makeMe("manager")],
+      [customTemplate(), withCaps(makeMe("manager"), { remove: ["reports.build"] })],
+    ] as const) {
+      mockTemplate(template);
+      const view = open(who);
+      expect(await screen.findByRole("heading", { level: 1, name: "Weekly sales" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Edit" })).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+  it("stays when a column is no longer offered, with the problem said", async () => {
+    mockTemplate(customTemplate({ problem: STALE_DEFINITION }));
+    const runs = mockTemplateRun(makeReportResult({ key: "custom" }));
+    open();
+    expect(await screen.findByText(STALE_DEFINITION)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/reports/t/12/edit");
+    expect(screen.queryByText("Change its departments and save it.")).not.toBeInTheDocument();
+    await settle();
+    expect(runs).toEqual([]);
+  });
 });
 
 describe("scheduled emails", () => {

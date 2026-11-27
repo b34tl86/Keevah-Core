@@ -18,7 +18,7 @@ import { ApiError, errorMessage } from "@/lib/errors";
 import { ShareFields } from "./ShareFields";
 import {
   cloneTemplate, saveTemplate, shareTemplate, templateHref, templateKeys, type ReportTemplate, type ShareOptions, type Shares,
-  type TemplateCreate, type TemplateSummary,
+  type TemplateCreate, type TemplateSummary, unsavedSearches,
 } from "./templates";
 
 const NAME_MAX = 80;
@@ -51,9 +51,6 @@ export type SaveTemplateDialogProps = Mode & {
 
 const TITLES = { save: "Save as template", clone: "Clone template" } as const;
 
-/** Ruling 1: the server never saves these (templates.NOT_SAVED), so a template would run without them. */
-const unsavedSearches = (f: TemplateCreate["filters"]) =>
-  ((f.number_list as string[] | undefined) ?? []).length > 0 || !!f.caller_name || !!f.caller_company || !!f.caller_reference;
 const PRIMARY = { save: "Save template", clone: "Clone", share: "Save sharing" } as const;
 
 export function SaveTemplateDialog(props: SaveTemplateDialogProps) {
