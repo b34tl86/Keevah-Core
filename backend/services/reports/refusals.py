@@ -17,3 +17,22 @@ class Refused(Exception):
         super().__init__(detail)
         self.status = status
         self.detail = detail
+CALLER_GROUP_NEEDS = "Grouping by caller needs access to call logs."
+NO_VISIBLE_COLUMNS = "None of this report's columns are open to you."
+
+
+class CustomRefused(Refused):
+    """A custom report this person can't run as defined: a 422 with `detail`. One argument, so it pickles across the
+    worker's process boundary (an exception unpickles as cls(*args), and args is (detail,))."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(422, detail)
+
+
+class NoVisibleColumns(CustomRefused):
+    """A table whose every column needs a capability this person lacks."""
+
+
+class CallerGroupRefused(CustomRefused):
+    """Grouping by caller without View call logs (CALLER_GROUP_NEEDS) or across every organisation
+    (ONE_ORGANISATION), as Top and repeat callers."""
