@@ -7,12 +7,21 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from pydantic_core import PydanticSerializationError
 from sqlalchemy import select
 
 from backend.middleware.rate_limit import LIMIT_EXCEEDED
-from backend.models import AuditEvent, Disposition, MemberRole
+from backend.models import AuditEvent, Disposition, MemberRole, ReportTemplate
+from backend.permissions import Cap
+from backend.schemas.reports import ReportFilters, ReportRequest
 from backend.services import local_time
+from backend.services.scope import resolve_scope
+from backend.services.reports import exports, registry
+from backend.services.reports.audit import audit_filters
+from backend.services.reports.registry import REPORTS, ReportDef
 from tests.conftest import authenticate, make_call_log, make_member, make_tenant
+from tests.report_helpers import numbers_ready
+from tests.test_roles import custom_role
 
 CSRF = {"X-CSRF-Token": "test-csrf-token"}  # what authenticate() sets
 DAY = {"range": "custom", "date_from": "2026-10-20", "date_to": "2026-10-20"}  # make_call_log's default day
@@ -285,3 +294,171 @@ def test_no_reports_audit_line_contains_number_or_name_filter(app, owner_client,
     for line in lines:
         details = json.dumps(line.details, ensure_ascii=False)
         assert not any(typed in details for typed in ("5550001111", "+1555000", "Ahmed", "Sara Ali"))
+
+
+# --- Project 4, Task 3: who may run a report, the number list, "Preparing" and the audit
+@pytest.fixture
+def caller_report(monkeypatch):
+    """A report that needs calls.view and caller numbers, until Task 6 adds the real ones."""
+    def build(db, scope, req, ctx):
+        return REPORTS["call_detail"].build(db, scope, req, ctx).model_copy(update={"key": "callers_test"})
+    monkeypatch.setitem(REPORTS, "callers_test", ReportDef("callers_test", "T", "T", build,
+                                                           needs=Cap.CALLS_VIEW, callers=True))
+    return "callers_test"
+
+
+def test_number_list_is_never_serialised():
+    f = ReportFilters(number_list=["0501234567"])
+    assert f.number_list == ["0501234567"]
+    for dump in (f.model_dump, f.model_dump_json, lambda: ReportRequest(filters=f).model_dump_json(),
+                 lambda: f.model_copy(update={"range": "today"}).model_dump(mode="json")):
+        with pytest.raises(PydanticSerializationError):  # fails closed: never written, never silently dropped
+            dump()
+    assert "number_list" not in ReportFilters().model_dump() and "number_list" not in ReportFilters().model_dump_json()
+
+
+def test_reports_needing_caller_numbers_wait_for_the_backfill(owner_client, db, calls, caller_report):
+    body = run(owner_client, caller_report).json()
+    assert body["preparing"] is True and body["tables"] == [] and body["chips"][0] == "Date: 20 Oct 2026"
+    assert run(owner_client, "call_detail", filters={**DAY, "number_list": ["+15550001111"]}).json()["preparing"] is True
+    resp = owner_client.post(f"/api/reports/{caller_report}/export", json={"filters": DAY, "format": "csv"}, headers=CSRF)
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409, "Caller numbers are still being prepared. Try again in a few minutes.")
+    numbers_ready(db)
+    assert run(owner_client, caller_report).json()["preparing"] is False
+
+
+def test_the_number_list_matches_exactly_after_normalising(owner_client, db, tenant, calls):
+    numbers_ready(db)
+    filters = {**DAY, "number_list": ["Phone", "+1 555 000 1111", "+15550001111", ""]}
+    assert run(owner_client, filters=filters).json()["tables"][0]["total_rows"] == 1
+
+
+def test_a_list_of_nothing_readable_is_refused_not_widened(owner_client, db, calls):
+    numbers_ready(db)
+    resp = run(owner_client, filters={**DAY, "number_list": ["Phone", "anonymous", "201"]})
+    assert (resp.status_code, resp.json()["detail"]) == (422, "None of these are phone numbers.")
+
+
+def test_number_list_over_cap_rejected(owner_client):
+    assert run(owner_client, filters={**DAY, "number_list": ["+971501234567"] * 5_001}).status_code == 422
+    big = '{"filters": {"number_list": ["' + "1" * 1_048_600 + '"]}}'
+    resp = owner_client.post("/api/reports/call_detail", content=big,
+                             headers={**CSRF, "Content-Type": "application/json"})
+    assert (resp.status_code, resp.json()["detail"]) == (413, "A list of caller numbers can be up to 1 MB.")
+    assert resp.headers.get("x-content-type-options") == "nosniff"  # inside the security headers (F19)
+
+
+def test_chunked_body_without_length_is_refused(owner_client):
+    for url in ("/api/reports/call_detail", "/api/reports/call_detail/export", "/api/reports/templates"):
+        chunks = iter([b'{"filters": {"number_list": ["', b"1" * 1_048_600, b'"]}}'])  # no Content-Length: chunked
+        resp = owner_client.post(url, content=chunks, headers={**CSRF, "Content-Type": "application/json"})
+        assert (resp.status_code, resp.json()["detail"]) == (411, "Send the request with its length."), url
+
+
+def test_the_body_limit_leaves_reads_and_other_paths_alone(owner_client):
+    assert owner_client.get("/api/reports").status_code == 200
+    resp = owner_client.post("/api/auth/logout", content=iter([b"{}"]),
+                             headers={**CSRF, "Content-Type": "application/json"})
+    assert resp.status_code != 411
+
+
+def test_caller_reports_and_lists_need_one_organisation(super_admin_client, db, calls, caller_report):
+    numbers_ready(db)
+    resp = run(super_admin_client, caller_report)
+    assert (resp.status_code, resp.json()["detail"]) == (422, "Choose one organisation for this report.")
+    resp = run(super_admin_client, filters={**DAY, "number_list": ["+15550001111"]})
+    assert (resp.status_code, resp.json()["detail"]) == (422, "Choose one organisation to use a list of caller numbers.")
+
+
+def test_caller_reports_need_calls_view(app, db, tenant, calls, caller_report):
+    viewer = make_member(db, tenant, "reader@test.com", custom_role(db, tenant, "Report reader", Cap.REPORTS_VIEW))
+    reader = authenticate(TestClient(app), viewer)
+    assert caller_report not in [r["key"] for r in reader.get("/api/reports").json()["reports"]]
+    assert run(reader, caller_report).status_code == 404
+    assert run(reader, "call_detail").status_code == 200
+    reader_role = custom_role(db, tenant, "Report downloader", Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT)
+    downloader = authenticate(TestClient(app), make_member(db, tenant, "dl@test.com", reader_role))
+    resp = downloader.post(f"/api/reports/{caller_report}/export", json={"filters": DAY, "format": "csv"}, headers=CSRF)
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Report not found")
+
+
+def test_a_download_with_a_list_is_never_queued(owner_client, db, calls, monkeypatch):
+    """Task 2's deferred gap: a queued job would drop the list and cover everything in scope."""
+    numbers_ready(db)
+    monkeypatch.setattr(exports, "BACKGROUND_FROM", 1)
+    resp = export(owner_client, "csv", number_list=["+15550001111"])
+    assert (resp.status_code, resp.json()["detail"]) == (
+        422, "A download with a list of caller numbers can be up to 5,000 rows. Choose fewer dates or numbers.")
+    assert export(owner_client, "csv").status_code == 202  # without the list it still queues
+
+
+def test_check_refuses_a_queued_list_and_normalises_one_run(db, tenant, owner):
+    scope = resolve_scope(db, owner, tenant.id)
+    with pytest.raises(registry.Refused) as refused:
+        registry.check(REPORTS["call_detail"], ReportFilters(number_list=["+15550001111"]), scope, queued=True)
+    assert (refused.value.status, refused.value.detail) == (422, registry.LIST_TOO_BIG_TO_QUEUE)
+    checked = registry.check(REPORTS["call_detail"], ReportFilters(number_list=["+1 555 000 1111", "+15550001111"]),
+                             scope)
+    assert checked.number_list == ["+15550001111"] and checked.tenant_id == tenant.id
+
+
+def test_audit_filters_keeps_flags_and_counts_only():
+    f = ReportFilters(caller_name="Sam Smith", caller_company="Globex", caller_reference="INV-10",
+                      number_list=["+971501234567", "+971501234568"], min_wait_seconds=10, time_from="09:00",
+                      time_to="12:00", caller_number="+971501234567")
+    kept = audit_filters(f)
+    assert {k: kept[k] for k in ("caller_name", "caller_company", "caller_reference", "number_list")} == {
+        "caller_name": True, "caller_company": True, "caller_reference": True, "number_list": 2}
+    assert (kept["min_wait_seconds"], kept["time_from"], kept["time_to"]) == (10, "09:00", "12:00")
+    assert "Sam" not in str(kept) and "1234567" not in str(kept)
+    assert audit_filters(ReportFilters(period_by="week", max_wait_seconds=30)) == {
+        "period_by": "week", "max_wait_seconds": 30}
+    assert "number_list" not in audit_filters(ReportFilters())
+
+
+def test_no_reports_audit_line_contains_a_list_or_text_filter(owner_client, db, calls):
+    numbers_ready(db)
+    assert export(owner_client, "csv", caller_name="John Smith", caller_number="+15550001111",
+                  number_list=["+15550001111"]).status_code == 200
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action.like("reports.%"))).all()
+    assert lines and not any(s in str(e.details) for e in lines for s in ("John", "Smith", "5550001111"))
+
+
+def test_template_never_saves_number_list(owner_client, db):
+    """Project 1's save route: whatever the body's filters hold, the stored template has no list."""
+    resp = owner_client.post("/api/reports/templates", headers=CSRF, json={
+        "name": "T", "report_key": "call_detail", "filters": {"range": "today", "number_list": ["+971501234567"]}})
+    assert resp.status_code == 201
+    (template,) = db.scalars(select(ReportTemplate)).all()
+    assert "number_list" not in template.filters and template.filters.get("range") == "today"
+
+
+TEXT = {"caller_name": "Sam Lee", "caller_company": "Globex", "caller_reference": "INV-10"}
+
+
+def test_template_never_saves_text_filters(owner_client, db):
+    """Ruling 1: not on create or change, so nothing shares, clones or outlives them."""
+    resp = owner_client.post("/api/reports/templates", headers=CSRF, json={
+        "name": "T", "report_key": "call_detail", "filters": {"range": "today", **TEXT}})
+    assert resp.status_code == 201
+    tid = resp.json()["id"]
+    assert owner_client.patch(f"/api/reports/templates/{tid}", headers=CSRF, json={
+        "version": resp.json()["version"], "filters": {"range": "today", **TEXT}}).status_code == 200
+    (template,) = db.scalars(select(ReportTemplate)).all()
+    db.refresh(template)
+    assert not set(TEXT) & set(template.filters) and "Sam" not in str(template.filters)
+
+
+def test_an_all_organisations_save_drops_the_list_rather_than_refusing(super_admin_client, db):
+    resp = super_admin_client.post("/api/reports/templates", headers=CSRF, json={
+        "name": "T", "report_key": "call_detail", "filters": {"range": "today", "number_list": ["+971501234567"]}})
+    assert resp.status_code == 201
+
+
+def test_a_template_of_a_report_the_saver_cannot_run_is_refused(app, db, tenant, caller_report):
+    builder = custom_role(db, tenant, "Report builder", Cap.REPORTS_VIEW, Cap.REPORTS_BUILD)
+    client = authenticate(TestClient(app), make_member(db, tenant, "builder@test.com", builder))
+    resp = client.post("/api/reports/templates", headers=CSRF, json={
+        "name": "T", "report_key": caller_report, "filters": {"range": "today"}})
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Report not found")

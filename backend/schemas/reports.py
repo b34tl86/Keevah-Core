@@ -6,7 +6,16 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from backend.models import Disposition
 from backend.services.dashboard_stats import MAX_DAYS
@@ -22,6 +31,7 @@ TextFilter = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 TimeOfDay = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]  # "09:00", local to the zone
 MAX_NUMBERS = 5_000
 LIST_TOO_LONG = f"A list can have up to {MAX_NUMBERS:,} numbers."
+NEVER_DUMPED = "A list of caller numbers is never saved, queued or logged."
 
 
 class ReportFilters(BaseModel):
@@ -106,6 +116,14 @@ class ReportFilters(BaseModel):
         if self.time_from is not None and self.time_from == self.time_to:
             raise ValueError("Choose a different end time.")
         return self
+
+    @model_serializer(mode="wrap")
+    def _never_dump_a_list(self, handler: SerializerFunctionWrapHandler):
+        """Fails closed: a dump of a set list (a template, a job, a schedule, a log line) raises rather than drop it
+        and widen the report. Code that must dump these filters clears the list first."""
+        if self.number_list:
+            raise ValueError(NEVER_DUMPED)
+        return handler(self)
 
 
 @dataclass(frozen=True)

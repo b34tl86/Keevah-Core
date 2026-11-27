@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from backend import log_safety, models  # noqa: F401  (models registers the tables)
 from backend.config import settings
 from backend.database import Base, SessionLocal, engine, run_migrations
+from backend.middleware.body_limit import BodyLimit
 from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
@@ -153,6 +154,7 @@ def create_app() -> FastAPI:
     # add_middleware prepends: the last one added runs first (outermost).
     attach_to_app(app)
     app.add_middleware(CSRFMiddleware, secure=settings.cookies_secure)
+    app.add_middleware(BodyLimit)  # report bodies (a list of caller numbers): before CSRF, inside the headers
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)
