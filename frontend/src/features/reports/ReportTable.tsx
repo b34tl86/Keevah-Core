@@ -4,7 +4,6 @@ import { Pagination } from "@/components/common/Pagination";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SectionHead } from "@/features/dashboard/SectionHead";
 import { SortableHead } from "@/features/users/table-parts";
-import { parseUtc } from "@/lib/format";
 import { formatCell, isNumeric } from "./cells";
 import type { Column, Formats, GroupBlock, Table as ReportTableData } from "./types";
 
@@ -38,23 +37,25 @@ export function ReportTable({ table, zone, formats = null, sort = null, desc = t
   const count = (n: number) => n.toLocaleString("en-GB");
   const loose = ungrouped(table.rows.length, table.groups);
   const align = (column: Column) => (isNumeric(column.kind) ? "text-right" : undefined);
-  const cell = (column: Column, row: Record<string, unknown>) => {
+  /** A subtotal or total row (`summary`) holds figures and words, not calls: its words ("Subtotal: 3 calls") print as
+   *  given whatever the column's kind, and a Yes/No column holds a count, as the downloads write it. */
+  const cell = (column: Column, row: Record<string, unknown>, summary: boolean) => {
     const value = row[column.key];
-    // A subtotal or total puts its words ("Subtotal: 3 calls") in the first column without a figure, whatever its kind.
-    if (typeof value === "string" && column.kind !== "text" && (column.kind !== "datetime" || !parseUtc(value))) return value;
+    if (summary && typeof value === "string") return value;
+    if (summary && column.kind === "bool" && typeof value === "number") return formatCell({ ...column, kind: "int" }, value, zone);
     return formatCell(column, value, zone, formats);
   };
   // In print, long text (a summary, a pasted link) may break anywhere rather than push columns off the page. Short
   // text, numbers and dates keep their words whole: the browser would otherwise squeeze them to fit.
   const wrap = (column: Column, text: string) =>
     column.kind === "text" && text.length > PRINT_BREAK_FROM && "print:[overflow-wrap:anywhere]";
-  const rowCells = (row: Record<string, unknown>) => {
-    const head = cell(first, row);
+  const rowCells = (row: Record<string, unknown>, summary = false) => {
+    const head = cell(first, row, summary);
     return (
       <>
         <th scope="row" className={cn("px-3 py-3 text-left font-medium whitespace-nowrap", wrap(first, head))}>{head}</th>
         {rest.map((column) => {
-          const text = cell(column, row);
+          const text = cell(column, row, summary);
           return <TableCell key={column.key} className={cn("tabular-nums", align(column), wrap(column, text))}>{text}</TableCell>;
         })}
       </>
@@ -97,7 +98,7 @@ export function ReportTable({ table, zone, formats = null, sort = null, desc = t
                   <TableRow key={i}>{rowCells(row)}</TableRow>
                 ))}
                 {group.subtotal && (
-                  <TableRow className="border-t font-semibold hover:bg-transparent">{rowCells(group.subtotal)}</TableRow>
+                  <TableRow className="border-t font-semibold hover:bg-transparent">{rowCells(group.subtotal, true)}</TableRow>
                 )}
               </TableBody>
             ))
@@ -116,7 +117,7 @@ export function ReportTable({ table, zone, formats = null, sort = null, desc = t
           )}
           {table.total && (
             <TableFooter>
-              <TableRow className="hover:bg-transparent">{rowCells(table.total)}</TableRow>
+              <TableRow className="hover:bg-transparent">{rowCells(table.total, true)}</TableRow>
             </TableFooter>
           )}
         </Table>
