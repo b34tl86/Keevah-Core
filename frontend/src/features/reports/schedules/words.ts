@@ -40,6 +40,13 @@ export const REASON_TEXT: Record<string, string> = {
   no_reports_view: "They can't view reports any more",
   template_not_shared: "The template isn't shared with them any more",
   inactive: "They're no longer an active member",
+  erased_during_build: "Their access changed while the report was being made",
+  no_server: "No mail server is set up",
+  no_tls: "The mail server isn't encrypted",
+  // Delivery downgrades: the copy went, as a link instead of an attachment
+  no_export: "Sent as a link: they can't download reports",
+  domain: "Sent as a link: their address isn't on the list of allowed attachment domains",
+  too_large: "Sent as a link: the file was too large to attach",
 };
 
 /** "Next: Mon 30 Nov, 08:00": the server's UTC time, in the organisation's zone. */

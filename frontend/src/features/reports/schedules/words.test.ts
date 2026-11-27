@@ -26,9 +26,13 @@ describe("PAUSE_TEXT", () => {
   });
   it("labels every pause code as a run reason too, and the skip and run codes", () => {
     for (const reason of reasons) expect(REASON_TEXT[reason]).toBeTruthy();
-    for (const code of ["organisation_off", "interrupted", "send_failed", "no_access", "inactive", "no_reports_view", "template_not_shared"]) {
-      expect(REASON_TEXT[code]).toBeTruthy();
-    }
+    // Every code backend/services/reports/schedules.py writes: run reasons, SKIP_REASONS, and the downgrades
+    const others = [
+      "organisation_off", "interrupted", "no_server", "no_tls",
+      "inactive", "no_access", "no_reports_view", "template_not_shared", "erased_during_build", "send_failed",
+      "no_export", "domain", "too_large",
+    ];
+    for (const code of others) expect(REASON_TEXT[code], code).toBeTruthy();
   });
 });
 
