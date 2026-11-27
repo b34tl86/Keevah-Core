@@ -104,7 +104,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
         </div>
       ) : (
         <div className="space-y-2">
-          <FilterChips filters={filters} catalog={options} onChange={setFilters} />
+          <FilterChips reportKey={reportKey} filters={filters} catalog={options} onChange={setFilters} />
           {catalog.isError && (
             <p role="alert" className="flex flex-wrap items-center gap-x-1 text-sm text-destructive print:hidden">
               Couldn't load the filter options.

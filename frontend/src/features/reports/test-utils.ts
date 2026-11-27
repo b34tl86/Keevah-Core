@@ -15,6 +15,12 @@ const DESCRIPTIONS = {
   messages_and_missed: "Messages taken and calls that hung up, and whether each was returned.",
   put_through: "Calls put through, by person and by department, and the tries nobody answered.",
   call_detail: "Every call, one row each.",
+  period_summary: "Calls by day, week or month, with the change on the period before.",
+  peak_hours: "Calls by weekday and hour, on the organisation's clock.",
+  top_callers: "Callers who rang more than once, most calls first.",
+  caller_history: "Every call from one number.",
+  spam_and_blocked: "Blocked calls and likely spam, and why.",
+  staff_dial_out: "Outside calls staff made through Keeva, by person.",
 };
 export const col = (key: string, label: string, kind: ColumnKind, sortable = false): Column => ({ key, label, kind, sortable });
 
@@ -68,6 +74,7 @@ export function makeReportResult(overrides: Partial<ReportResult> = {}): ReportR
       values: [[4, 10, 2], [1, 0, 3], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] },
     tables: [DEPARTMENT_TABLE],
     truncated: false,
+    preparing: false,
     ...overrides,
   };
 }

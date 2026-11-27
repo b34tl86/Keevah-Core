@@ -7,7 +7,7 @@ import { filtersWith, makeCatalog, makeReportResult } from "./test-utils";
 
 function setup(filters = DEFAULT_FILTERS, me = makeMe("manager")) {
   const onChange = vi.fn();
-  const utils = renderPage(<FilterChips filters={filters} catalog={makeCatalog()} onChange={onChange} />, { me });
+  const utils = renderPage(<FilterChips reportKey="call_detail" filters={filters} catalog={makeCatalog()} onChange={onChange} />, { me });
   return { onChange, ...utils };
 }
 const chips = () => within(screen.getByRole("list", { name: "Filters" })).getAllByRole("button").map((b) => b.textContent);
@@ -74,7 +74,7 @@ it("a filter picked from the menu waits as a chip, and goes if closed unchanged"
 it("leaves focus where the person clicked when they leave a waiting chip", async () => {
   const { user } = renderPage(
     <>
-      <FilterChips filters={DEFAULT_FILTERS} catalog={makeCatalog()} onChange={vi.fn()} />
+      <FilterChips reportKey="call_detail" filters={DEFAULT_FILTERS} catalog={makeCatalog()} onChange={vi.fn()} />
       <input aria-label="Elsewhere" />
     </>,
     { me: makeMe("manager") },

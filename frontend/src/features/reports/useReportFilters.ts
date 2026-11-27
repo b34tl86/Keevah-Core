@@ -30,30 +30,47 @@ export const DEFAULT_FILTERS: ReportFilters = {
   spam: false,
   tenant_id: null,
   mask_numbers: false,
+  caller_name: null,
+  caller_company: null,
+  caller_reference: null,
+  min_wait_seconds: null,
+  max_wait_seconds: null,
+  time_from: null,
+  time_to: null,
+  number_list: [],
+  period_by: "day",
 };
 
-/** The URL's order; every filter is a key here. */
+/** The URL's order; every filter is a key here but the number list, which never goes in the URL. */
 const FILTER_ORDER = [
   "range",
   "date_from",
   "date_to",
   "hours",
+  "time_from",
+  "time_to",
   "departments",
   "people",
   "outcomes",
   "caller_number",
   "caller_match",
+  "caller_name",
+  "caller_company",
+  "caller_reference",
   "callers",
   "include_test",
   "returned",
   "min_seconds",
   "max_seconds",
+  "min_wait_seconds",
+  "max_wait_seconds",
   "needs_attention",
   "flagged",
   "spam",
   "tenant_id",
   "mask_numbers",
-] as const satisfies ReadonlyArray<keyof ReportFilters>;
+  "period_by",
+] as const satisfies ReadonlyArray<Exclude<keyof ReportFilters, "number_list">>;
 
 // The API's limits (backend/schemas/reports.py), so a long URL can't 422.
 const MAX_ITEMS = 50;
@@ -61,6 +78,9 @@ const MAX_DEPARTMENT = 64;
 const MAX_PERSON = 120;
 const MAX_CALLER_NUMBER = 64;
 const MAX_SECONDS = 86_400;
+const MIN_TEXT = 2;
+const MAX_TEXT = 100;
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/; // TimeOfDay in backend/schemas/reports.py
 // Call detail's sortable columns (SORTABLE in backend/services/reports/call_detail.py); no other report sorts.
 // Every column here whose value is a caller number must also be in MASKED_UNSORTABLE below.
 const SORTABLE = new Set([
@@ -97,6 +117,21 @@ function seconds(value: string | null): number | null {
   const v = value?.trim();
   return v && /^\d{1,5}$/.test(v) && Number(v) <= MAX_SECONDS ? Number(v) : null;
 }
+
+/** A text filter (caller name, company, reference), trimmed, kept at 2–100 characters as the server takes. */
+function text(value: string | null): string | null {
+  const v = value?.trim() ?? "";
+  return v.length >= MIN_TEXT && v.length <= MAX_TEXT ? v : null;
+}
+
+/** "HH:MM", or null. */
+function timeOfDay(value: string | null): string | null {
+  const v = value?.trim() ?? "";
+  return TIME_OF_DAY.test(v) ? v : null;
+}
+
+/** A longest under the shortest can only come from a hand-edited URL: keep the shortest. */
+const longest = (min: number | null, max: number | null) => (max !== null && min !== null && max < min ? null : max);
 
 const daysBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / DAY_MS + 1;
 
@@ -144,9 +179,21 @@ export function parseReportFilters(
   filters.returned = oneOf(params.get("returned"), ["all", "returned", "not_returned"], DEFAULT_FILTERS.returned);
 
   filters.min_seconds = seconds(params.get("min_seconds"));
-  const max = seconds(params.get("max_seconds"));
-  // A longest under the shortest can only come from a hand-edited URL: keep the shortest.
-  filters.max_seconds = max !== null && filters.min_seconds !== null && max < filters.min_seconds ? null : max;
+  filters.max_seconds = longest(filters.min_seconds, seconds(params.get("max_seconds")));
+  filters.min_wait_seconds = seconds(params.get("min_wait_seconds"));
+  filters.max_wait_seconds = longest(filters.min_wait_seconds, seconds(params.get("max_wait_seconds")));
+
+  filters.caller_name = text(params.get("caller_name"));
+  filters.caller_company = text(params.get("caller_company"));
+  filters.caller_reference = text(params.get("caller_reference"));
+
+  // Both times or neither, and never the same (the server refuses each).
+  const from = timeOfDay(params.get("time_from"));
+  const to = timeOfDay(params.get("time_to"));
+  if (from !== null && to !== null && from !== to) Object.assign(filters, { time_from: from, time_to: to });
+
+  filters.period_by = oneOf(params.get("period_by"), ["day", "week", "month"], DEFAULT_FILTERS.period_by);
+  // number_list stays [] (DEFAULT_FILTERS): a list is never read from the URL.
 
   for (const key of ["include_test", "needs_attention", "flagged", "spam", "mask_numbers"] as const) {
     filters[key] = params.get(key)?.trim() === "true";
