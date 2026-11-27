@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from pydantic import ValidationError
 
@@ -7,6 +9,9 @@ from backend.permissions import Cap
 from backend.schemas.report_builder import CustomDefinition, has_control_characters
 from backend.schemas.reports import ExportRequest, ReportFilters, ReportRequest, ReportResult
 from backend.services.reports.fields import FIELDS, MAX_COLUMNS
+
+# the whole message from the plan's copy table, not a prefix
+HOURS_TOO_LONG_TEXT = re.escape("Group by hour works for up to 31 days. Choose fewer days or group by day.")
 
 
 def cols(*keys):
@@ -119,9 +124,9 @@ def test_hour_groups_are_limited_to_31_days():
     d = defn(group_by="hour")
     month = {"range": "custom", "date_from": "2026-10-01", "date_to": "2026-10-31"}
     ReportRequest(filters=ReportFilters(**month), definition=d)  # 31 days: fine
-    with pytest.raises(ValidationError, match="Group by hour works for up to 31 days."):
+    with pytest.raises(ValidationError, match=HOURS_TOO_LONG_TEXT):
         ReportRequest(filters=ReportFilters(**{**month, "date_to": "2026-11-01"}), definition=d)
-    with pytest.raises(ValidationError, match="Group by hour works for up to 31 days."):
+    with pytest.raises(ValidationError, match=HOURS_TOO_LONG_TEXT):
         ExportRequest(filters=ReportFilters(**{**month, "date_to": "2026-11-01"}), format="pdf", definition=d)
     ReportRequest(filters=ReportFilters(**{**month, "date_to": "2026-11-01"}), definition=defn(group_by="day"))
 
