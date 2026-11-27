@@ -5,6 +5,7 @@ import { DevicesSection } from "./DevicesSection";
 import { ExtensionSection } from "./ExtensionSection";
 import { PasswordSection } from "./PasswordSection";
 import { ProfileSection } from "./ProfileSection";
+import { ReportEmailsSection } from "./ReportEmailsSection";
 import { TwoStepSection } from "./TwoStepSection";
 
 export function AccountPage() {
@@ -18,6 +19,7 @@ export function AccountPage() {
       <PasswordSection />
       <TwoStepSection />
       <DevicesSection />
+      <ReportEmailsSection />
       <ActivitySection />
     </div>
   );

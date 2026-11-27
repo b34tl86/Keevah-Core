@@ -34,11 +34,12 @@ from backend.services.reports.schedules import (
     request_send_now,
     resume,
     schedule_out,
+    unsubscribe,
 )
 from backend.services.scope import resolve_scope
 from tests.conftest import make_member
 from tests.report_helpers import audit_lines, scope_for
-from tests.schedule_helpers import make_schedule, make_template, mid, scope_of
+from tests.schedule_helpers import last_audit, make_schedule, make_template, mid, scope_of
 from tests.test_reports_router import CSRF
 
 
@@ -313,7 +314,7 @@ def test_create_records_the_version_the_next_run_and_ids_only(db, tenant, owner,
     assert (line.tenant_id, line.actor_id, line.target_type, line.target_id) == (
         tenant.id, owner.id, "report_schedule", str(s.id))
     assert line.details == {"template_id": t.id, "every": "week", "at": "08:00", "weekday": 2, "monthday": 1,
-                            "delivery": "link", "format": "pdf", "recipients": [mid(manager), mid(owner)]}
+                            "delivery": "link", "format": "pdf", "recipients": [mid(manager), mid(owner)], "re_added": []}
 
 
 def test_a_department_limited_scheduler_sends_only_to_themselves(db, tenant, owner, lead, manager):
@@ -528,3 +529,19 @@ def test_time_zone_change_moves_next_runs(owner_client, db, tenant, owner):
     local = s.next_run_at.replace(tzinfo=UTC).astimezone(ZoneInfo("Europe/London"))
     assert local.strftime("%H:%M") == "08:00" and s.next_run_at > utcnow()
     assert paused.next_run_at is None and paused.status == "paused"
+
+
+def test_re_adding_someone_who_stopped_is_audited(db, tenant, owner, manager):
+    s = make_schedule(db, make_template(db, tenant, owner, share_departments=["billing"]), owner, [owner, manager])
+    rid = db.scalar(select(ReportScheduleRecipient.id).where(ReportScheduleRecipient.membership_id == mid(manager)))
+    unsubscribe(db, manager, rid, request=None)
+    change(db, scope_of(db, owner, tenant), s, ScheduleChange(every="week", at="08:00",
+                                                               recipients=[mid(owner), mid(manager)]))
+    assert last_audit(db, "reports.schedule_changed").details["re_added"] == [mid(manager)]
+
+
+def test_adding_someone_who_never_stopped_lists_nobody_re_added(db, tenant, owner, manager):
+    s = make_schedule(db, make_template(db, tenant, owner, share_departments=["billing"]), owner, [owner])
+    change(db, scope_of(db, owner, tenant), s, ScheduleChange(every="week", at="08:00",
+                                                               recipients=[mid(owner), mid(manager)]))
+    assert last_audit(db, "reports.schedule_changed").details["re_added"] == []

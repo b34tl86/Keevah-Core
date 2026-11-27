@@ -21,11 +21,11 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from backend.database import SessionLocal, utcnow
 from backend.models import (
@@ -41,6 +41,7 @@ from backend.models import (
 from backend.permissions import Cap
 from backend.schemas.report_schedules import (
     RecipientOptions,
+    ReportEmailOut,
     RecipientOut,
     RunOut,
     ScheduleChange,
@@ -48,7 +49,7 @@ from backend.schemas.report_schedules import (
     ScheduleOut,
 )
 from backend.schemas.reports import Period, ReportFilters
-from backend.services import audit_service, email_service, local_time
+from backend.services import audit_service, email_service, local_time, roles
 from backend.services.reports import epoch, exports, render, templates, worker
 from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
@@ -245,6 +246,9 @@ def _write(db: Session, scope: OrgScope, schedule: ReportSchedule, template: Rep
            people: list[Membership], action: str) -> ReportSchedule:
     for name in ("every", "at", "weekday", "monthday", "delivery", "format"):
         setattr(schedule, name, getattr(body, name))
+    already = set(db.scalars(select(ReportScheduleRecipient.membership_id)
+                             .where(ReportScheduleRecipient.schedule_id == schedule.id))) if schedule.id else set()
+    re_added = _re_added(db, schedule.tenant_id, template.id, [m for m in people if m.id not in already])
     schedule.template_version = _fresh_version(db, template)
     if schedule.status == "active":
         schedule.next_run_at = next_run(schedule, scope.tenant, utcnow())
@@ -258,10 +262,21 @@ def _write(db: Session, scope: OrgScope, schedule: ReportSchedule, template: Rep
     _audit(db, scope, action, schedule, {
         "template_id": template.id, "every": body.every, "at": body.at, "weekday": body.weekday,
         "monthday": body.monthday, "delivery": body.delivery, "format": body.format,
-        "recipients": [m.id for m in people]})
+        "recipients": [m.id for m in people], "re_added": re_added})
     db.commit()
     db.refresh(schedule)
     return schedule
+
+
+def _re_added(db: Session, tenant_id: int, template_id: int, adding: list[Membership]) -> list[int]:
+    """Of the memberships being added, those whose person once stopped this template's emails here. They are still
+    added: the audit line is the record that they had asked to stop."""
+    if not adding:
+        return []
+    stopped = {e.actor_id for e in db.scalars(select(AuditEvent).where(
+        AuditEvent.tenant_id == tenant_id, AuditEvent.action == "reports.schedule_unsubscribed",
+        AuditEvent.actor_id.in_([m.user_id for m in adding]))) if (e.details or {}).get("template_id") == template_id}
+    return [m.id for m in adding if m.user_id in stopped]
 
 
 def _count(db: Session, query: Select) -> int:
@@ -350,6 +365,42 @@ def resume(db: Session, scope: OrgScope, schedule: ReportSchedule, now: datetime
 def delete(db: Session, scope: OrgScope, schedule: ReportSchedule) -> None:
     _audit(db, scope, "reports.schedule_deleted", schedule, {"template_id": schedule.template_id})
     db.delete(schedule)  # its recipient and run rows go with it (ON DELETE CASCADE)
+    db.commit()
+
+
+def my_report_emails(db: Session, user: User) -> list[ReportEmailOut]:
+    """The schedules, in any organisation, that email this person: only their own recipient rows, and of each schedule
+    only the template's name, the owner's name, the organisation and when it goes. Never the other recipients."""
+    owner = aliased(User)
+    rows = db.execute(
+        select(ReportScheduleRecipient.id, Tenant.name, ReportTemplate.name, ReportSchedule, owner)
+        .join(Membership, Membership.id == ReportScheduleRecipient.membership_id)
+        .join(ReportSchedule, ReportSchedule.id == ReportScheduleRecipient.schedule_id)
+        .join(ReportTemplate, ReportTemplate.id == ReportSchedule.template_id)
+        .join(Tenant, Tenant.id == ReportSchedule.tenant_id)
+        .join(owner, owner.id == ReportSchedule.owner_user_id)
+        .where(Membership.user_id == user.id)
+        .order_by(Tenant.name, ReportTemplate.name, ReportScheduleRecipient.id)).all()
+    return [ReportEmailOut(id=rid, organisation=org, template_name=template, every=s.every, at=s.at, weekday=s.weekday,
+                           monthday=s.monthday, owner_name=_name(o)) for rid, org, template, s, o in rows]
+
+
+def unsubscribe(db: Session, user: User, recipient_id: int, request: Request | None) -> None:
+    """Stop one scheduled report emailing this person. The row is found by its id and the signed-in user together,
+    so anyone else's row is a 404 (S3). The audit line holds ids only."""
+    found = db.execute(
+        select(ReportScheduleRecipient, ReportSchedule, Membership)
+        .join(Membership, Membership.id == ReportScheduleRecipient.membership_id)
+        .join(ReportSchedule, ReportSchedule.id == ReportScheduleRecipient.schedule_id)
+        .where(ReportScheduleRecipient.id == recipient_id, Membership.user_id == user.id)).first()
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    recipient, schedule, membership = found
+    audit_service.record(db, "reports.schedule_unsubscribed", tenant_id=schedule.tenant_id, actor=user,
+                         actor_role=roles.spec_of(db, membership).label, request=request,
+                         target_type="report_schedule", target_id=schedule.id,
+                         details={"schedule_id": schedule.id, "template_id": schedule.template_id})
+    db.delete(recipient)
     db.commit()
 
 
