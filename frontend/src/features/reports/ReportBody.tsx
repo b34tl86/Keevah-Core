@@ -8,9 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HeatmapGrid } from "./HeatmapGrid";
+import { LineChart } from "./LineChart";
+import { printPage } from "./print";
 import { ReportCards } from "./ReportCards";
 import { ReportTable } from "./ReportTable";
 import { StackedBarsChart } from "./StackedBarsChart";
+import { TruncatedNotice } from "./TruncatedNotice";
 import { hasRows, type ReportKey, type ReportResult } from "./types";
 import type { ReportView } from "./useReportFilters";
 
@@ -43,8 +46,21 @@ function Preparing() {
   );
 }
 
-export function ReportBody({ reportKey, query, view, onSort, onPageChange, onClear, canDownload }: {
-  reportKey: ReportKey;
+/**
+ * The report's body, and its printed page (A4 landscape, or a custom report's own paper). A download limit is said
+ * above the figures: a custom report's own (download_limit) where a table has more rows than it, else the general one.
+ */
+export function ReportBody(props: ReportBodyProps) {
+  return (
+    <>
+      <style>{printPage(props.query.data?.page)}</style>
+      <Body {...props} />
+    </>
+  );
+}
+
+interface ReportBodyProps {
+  reportKey: ReportKey | "custom";
   query: UseQueryResult<ReportResult>;
   view: ReportView;
   onSort: (key: string) => void;
@@ -52,7 +68,9 @@ export function ReportBody({ reportKey, query, view, onSort, onPageChange, onCle
   /** Clear filters, shown with no rows. Left out where the filters can't be changed here. */
   onClear?: () => void;
   canDownload: boolean;
-}) {
+}
+
+function Body({ reportKey, query, view, onSort, onPageChange, onClear, canDownload }: ReportBodyProps) {
   if (query.isPending) {
     return (
       <div aria-hidden="true" className="space-y-6">
@@ -72,7 +90,7 @@ export function ReportBody({ reportKey, query, view, onSort, onPageChange, onCle
     return (
       <EmptyState
         icon={SearchXIcon}
-        title={EMPTY_TITLES[reportKey] ?? "No calls match these filters"}
+        title={(reportKey !== "custom" && EMPTY_TITLES[reportKey]) || "No calls match these filters"}
         description={onClear ? "Try other dates, or clear the filters to start again." : "Nothing matches this template's filters in these dates."}
         action={onClear && <Button variant="outline" className="print:hidden" onClick={onClear}>Clear filters</Button>}
       />
@@ -80,15 +98,20 @@ export function ReportBody({ reportKey, query, view, onSort, onPageChange, onCle
   }
   const data = query.data;
   const busy = query.isPlaceholderData;
+  const limit = data.download_limit;
+  const limited = limit !== null && data.tables.some((table) => table.total_rows > limit);
   return (
     <div aria-busy={busy} className={cn("space-y-6 transition-opacity", busy && "opacity-60")}>
+      {limited ? <TruncatedNotice downloadLimit={limit} /> : data.truncated && <TruncatedNotice />}
       <div className="break-inside-avoid">
         <ReportCards cards={data.cards} />
       </div>
-      {(data.bars || data.heatmap) && (
+      {(data.bars || data.heatmap || data.line) && (
         <div className="grid gap-6 xl:grid-cols-2">
-          {data.bars && <StackedBarsChart bars={data.bars} empty={BARS_EMPTY[reportKey]} />}
+          {data.bars && <StackedBarsChart bars={data.bars} empty={reportKey === "custom" ? undefined : BARS_EMPTY[reportKey]} />}
           {data.heatmap && <HeatmapGrid heatmap={data.heatmap} />}
+          {/* Its table's first head is the group's name, as the summary table's first column has it ("Day"). */}
+          {data.line && <LineChart chart={data.line} groupName={data.tables[0]?.columns[0]?.label ?? "Group"} />}
         </div>
       )}
       {data.tables.map((table, i) =>
@@ -97,6 +120,7 @@ export function ReportBody({ reportKey, query, view, onSort, onPageChange, onCle
             key={table.key}
             table={table}
             zone={data.time_zone}
+            formats={data.formats}
             sort={view.sort}
             desc={view.desc}
             onSort={onSort}
@@ -105,7 +129,7 @@ export function ReportBody({ reportKey, query, view, onSort, onPageChange, onCle
             canDownload={canDownload}
           />
         ) : (
-          <ReportTable key={table.key} table={table} zone={data.time_zone} canDownload={canDownload} />
+          <ReportTable key={table.key} table={table} zone={data.time_zone} formats={data.formats} canDownload={canDownload} />
         ),
       )}
     </div>

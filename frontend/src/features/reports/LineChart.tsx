@@ -1,0 +1,135 @@
+import { useId, useState, type PointerEvent } from "react";
+import { cn } from "cn";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SectionHead } from "@/features/dashboard/SectionHead";
+import { chartScale } from "@/features/dashboard/scale";
+import { seriesColor } from "./format";
+import type { LineChart as LineChartData } from "./types";
+
+const W = 640;
+const H = 200;
+const RIGHT = 12;
+const TOP = 10;
+const BOTTOM = 22;
+/** At most this many labels along the bottom, evenly picked, as the PDF's chart has them. */
+const MAX_LABELS = 8;
+/** With more points than this the dots crowd the line: only the one under the pointer is drawn. */
+const MAX_DOTS = 40;
+
+const count = (n: number) => n.toLocaleString("en-GB");
+
+/**
+ * A custom report's calls per group as one line, in the first series' colour, on a 1-2-5 axis from 0. Hand-drawn SVG,
+ * as the dashboard's chart is. The pointer names the nearest point; the same numbers as a table are the way through
+ * by keyboard and screen reader (as StackedBarsChart does). `groupName` heads the table's first column ("Day").
+ */
+export function LineChart({ chart, groupName }: { chart: LineChartData; groupName: string }) {
+  const id = useId();
+  const [showTable, setShowTable] = useState(false);
+  const [active, setActive] = useState<number | null>(null);
+  const { points } = chart;
+  if (!points.length) {
+    return (
+      <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
+        <SectionHead id={`${id}-title`} title={chart.title} />
+        <div className="rounded-md border bg-card p-4">
+          <p className="py-10 text-center text-sm text-muted-foreground">No calls in these dates.</p>
+        </div>
+      </section>
+    );
+  }
+  const { top, ticks } = chartScale(Math.max(0, ...points.map((p) => p.value)));
+  const left = Math.max(30, 12 + 6.5 * count(top).length);
+  const plotW = W - left - RIGHT;
+  const plotH = H - TOP - BOTTOM;
+  const x = (i: number) => left + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+  const y = (v: number) => TOP + plotH - (v / top) * plotH;
+  const stride = Math.max(1, Math.ceil(points.length / MAX_LABELS));
+  const nearest = (event: PointerEvent<SVGSVGElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (!box.width) return;
+    const at = ((event.clientX - box.left) / box.width) * W;
+    const i = points.length === 1 ? 0 : Math.round(((at - left) / plotW) * (points.length - 1));
+    setActive(Math.min(points.length - 1, Math.max(0, i)));
+  };
+  const point = active === null ? undefined : points[active];
+
+  return (
+    <section aria-labelledby={`${id}-title`} className="min-w-0 space-y-3 break-inside-avoid">
+      <SectionHead id={`${id}-title`} title={chart.title}>
+        <Button type="button" variant="ghost" size="sm" className="ml-auto print:hidden" aria-expanded={showTable}
+                onClick={() => setShowTable((s) => !s)}>
+          {showTable ? "Hide the table" : "Show as a table"}
+        </Button>
+      </SectionHead>
+      <div className="space-y-4 rounded-md border bg-card p-4">
+        <div className="relative">
+          <svg viewBox={`0 0 ${W} ${H}`} className="w-full touch-pan-y" role="img" aria-label={chart.title}
+               onPointerMove={nearest} onPointerDown={nearest} onPointerLeave={() => setActive(null)}>
+            {ticks.map((tick) => (
+              <g key={tick}>
+                <line x1={left} x2={W - RIGHT} y1={y(tick)} y2={y(tick)} className="stroke-border" strokeWidth={1} />
+                <text x={left - 6} y={y(tick) + 4} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+                  {count(tick)}
+                </text>
+              </g>
+            ))}
+            {points.map((p, i) =>
+              i % stride === 0 ? (
+                <text key={i} x={x(i)} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[11px] tabular-nums">
+                  {p.label}
+                </text>
+              ) : null,
+            )}
+            <polyline
+              points={points.map((p, i) => `${x(i)},${y(p.value)}`).join(" ")}
+              fill="none"
+              stroke={seriesColor(0)}
+              strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+            {points.length <= MAX_DOTS && points.map((p, i) => (
+              <circle key={i} cx={x(i)} cy={y(p.value)} r={3} fill={seriesColor(0)} />
+            ))}
+            {point && active !== null && (
+              <g aria-hidden="true">
+                <line x1={x(active)} x2={x(active)} y1={TOP} y2={TOP + plotH} className="stroke-border" strokeWidth={1} />
+                <circle cx={x(active)} cy={y(point.value)} r={5} fill={seriesColor(0)} className="stroke-card" strokeWidth={2} />
+              </g>
+            )}
+          </svg>
+          {point && active !== null && (
+            <div
+              role="tooltip"
+              className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1.5 text-xs text-background shadow-md"
+              style={{ left: `${(x(active) / W) * 100}%` }}
+            >
+              <p className="tabular-nums">{`${point.label}: ${count(point.value)} ${point.value === 1 ? "call" : "calls"}`}</p>
+            </div>
+          )}
+        </div>
+        {/* A table can't shrink to sr-only's 1px, so a box of its own clips it (as CallsChart's is). */}
+        <div className={showTable ? "overflow-x-auto" : "sr-only"}>
+          <Table aria-label={chart.title} className={cn("text-sm", showTable && "w-full")}>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col" className="px-2">{groupName}</TableHead>
+                <TableHead scope="col" className="px-2 text-right">Calls</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="tabular-nums">
+              {points.map((p, i) => (
+                <TableRow key={i}>
+                  <th scope="row" className="px-2 py-1 text-left font-normal">{p.label}</th>
+                  <TableCell className="px-2 py-1 text-right">{count(p.value)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </section>
+  );
+}

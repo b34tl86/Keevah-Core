@@ -17,7 +17,7 @@ import { catalogQuery } from "./api";
 import { DeleteTemplate } from "./DeleteTemplate";
 import { DownloadMenu } from "./DownloadMenu";
 import { FilterChips } from "./FilterChips";
-import { PRINT_PAGE, usePrintLightTheme } from "./print";
+import { usePrintLightTheme } from "./print";
 import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
@@ -26,7 +26,6 @@ import { SchedulesSection } from "./schedules/SchedulesSection";
 import {
   changeTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
 } from "./templates";
-import { TruncatedNotice } from "./TruncatedNotice";
 import { hasRows, type ReportFilters } from "./types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, type ReportView } from "./useReportFilters";
 
@@ -190,7 +189,6 @@ function Template({ id }: { id: number }) {
 
   return (
     <div className="report-print space-y-6">
-      <style>{PRINT_PAGE}</style>
       <ReportHeader
         reportKey={template.report_key}
         result={result}
@@ -309,7 +307,6 @@ function Template({ id }: { id: number }) {
             </div>
           )
         ))}
-      {result?.truncated && <TruncatedNotice />}
       {runnable && (
         <ReportBody
           reportKey={template.report_key}

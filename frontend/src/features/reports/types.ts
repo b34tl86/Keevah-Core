@@ -35,6 +35,17 @@ export const REPORT_TITLES: Record<ReportKey, string> = {
 
 export const isReportKey = (value: string): value is ReportKey => Object.hasOwn(REPORT_TITLES, value);
 
+/** A report built from the person's own columns (POST /api/reports/custom); not in the catalogue. */
+export const CUSTOM_TITLE = "Custom report";
+
+/** A report's title by its key, the custom report's included; undefined for a key the screen doesn't know. */
+export function reportTitle(key: ReportKey | "custom"): string;
+export function reportTitle(key: string): string | undefined;
+export function reportTitle(key: string): string | undefined {
+  if (key === "custom") return CUSTOM_TITLE;
+  return isReportKey(key) ? REPORT_TITLES[key] : undefined;
+}
+
 export type ReportRange = "today" | "yesterday" | "last_7_days" | "last_30_days" | "this_month" | "last_month" | "custom";
 
 export const RANGE_LABELS: Record<ReportRange, string> = {
@@ -154,6 +165,8 @@ export interface Table {
   total_rows: number;
   page: number;
   page_size: number;
+  /** A grouped custom table's blocks on this page, in order; [] otherwise. */
+  groups: GroupBlock[];
 }
 
 export interface ReportResult {
@@ -174,6 +187,14 @@ export interface ReportResult {
   truncated: boolean;
   /** Caller numbers are still being prepared: the header and chips, no figures yet. */
   preparing: boolean;
+  /** A custom report's line chart, in place of the bars. */
+  line: LineChart | null;
+  /** The printed page; A4 landscape for every ready-made report. */
+  page: PageSetup;
+  /** A custom report's date and length formats; null keeps the screen's own. */
+  formats: Formats | null;
+  /** Downloads stop at this many rows (a custom report with summaries); null: the general limits. */
+  download_limit: number | null;
 }
 
 export interface ReportRequest {
@@ -182,6 +203,8 @@ export interface ReportRequest {
   page_size: number;
   sort: string | null;
   desc: boolean;
+  /** A custom report's columns and layout; only with the "custom" key. */
+  definition?: CustomDefinition;
 }
 
 export type ExportFormat = "pdf" | "xlsx" | "csv";
@@ -192,6 +215,7 @@ export interface ExportRequest {
   /** The order on screen, so a download comes in it too. */
   sort: string | null;
   desc: boolean;
+  definition?: CustomDefinition;
 }
 
 export type ExportStatus = "preparing" | "ready" | "failed" | "expired";
@@ -226,7 +250,98 @@ export interface ReportCatalog {
   departments: DepartmentOption[];
   people: string[];
   can_export: boolean;
+  /** The custom report's fields this person may choose, in the catalogue's order. */
+  fields: FieldInfo[];
 }
 
 /** Whether any of the result's tables has a row. */
 export const hasRows = (result: ReportResult | undefined) => result?.tables.some((table) => table.total_rows > 0) ?? false;
+
+// The custom report builder (backend/schemas/report_builder.py and services/reports/fields.py).
+
+export type GroupBy = "none" | "hour" | "day" | "week" | "month" | "department" | "person" | "caller" | "outcome";
+export type Layout = "table" | "summary" | "chart_and_table";
+export type DateFormat = "d mmm yyyy" | "dd/mm/yyyy" | "yyyy-mm-dd";
+export type DurationFormat = "m:ss" | "h:mm:ss" | "seconds";
+
+export interface ColumnChoice {
+  field: string;
+  /** The person's own heading; null uses the field's label. */
+  label: string | null;
+}
+
+export interface CustomDefinition {
+  version: 1;
+  columns: ColumnChoice[];
+  group_by: GroupBy;
+  /** One of the chosen fields; null is newest first. */
+  sort: string | null;
+  desc: boolean;
+  layout: Layout;
+  chart: "bars" | "line";
+  orientation: "portrait" | "landscape";
+  paper: "a4" | "letter";
+  date_format: DateFormat;
+  duration_format: DurationFormat;
+}
+
+/** A field the builder offers (the catalogue's fields). */
+export interface FieldInfo {
+  key: string;
+  label: string;
+  kind: ColumnKind;
+  sortable: boolean;
+  aggregate: "sum" | "count_true" | null;
+  /** Summaries and action items: a report with them stops downloads at 5,000 rows. */
+  encrypted: boolean;
+}
+
+/** One group's rows on a page of a grouped table: rows[start, start + count). */
+export interface GroupBlock {
+  label: string;
+  start: number;
+  count: number;
+  /** The group began on an earlier page. */
+  continued: boolean;
+  /** Set where the group ends on this page. */
+  subtotal: Record<string, unknown> | null;
+}
+
+export interface LineChart {
+  title: string;
+  points: { label: string; value: number }[];
+}
+
+export interface PageSetup {
+  orientation: "portrait" | "landscape";
+  paper: "a4" | "letter";
+}
+
+export interface Formats {
+  date: DateFormat;
+  duration: DurationFormat;
+}
+
+/** The server's limits (fields.MAX_COLUMNS, MAX_LABEL). */
+export const MAX_COLUMNS = 30;
+export const MAX_LABEL = 60;
+
+/** A new custom report: when, who, what came of it and how long; the rest as the server defaults it. */
+export const DEFAULT_DEFINITION: CustomDefinition = {
+  version: 1,
+  columns: [
+    { field: "started_at", label: null },
+    { field: "caller_name", label: null },
+    { field: "disposition", label: null },
+    { field: "duration_seconds", label: null },
+  ],
+  group_by: "none",
+  sort: null,
+  desc: true,
+  layout: "table",
+  chart: "bars",
+  orientation: "landscape",
+  paper: "a4",
+  date_format: "d mmm yyyy",
+  duration_format: "m:ss",
+};

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderHook } from "@testing-library/react";
-import { PRINT_PAGE, usePrintLightTheme } from "./print";
+import { PRINT_PAGE, printPage, usePrintLightTheme } from "./print";
 
 const html = document.documentElement;
 it("prints in the light theme and puts the dark one back after", () => {
@@ -38,4 +38,10 @@ it("the print stylesheet hides the shell and keeps colours, on a report only", (
 });
 it("the report's page is A4 landscape, as its PDF is", () => {
   expect(PRINT_PAGE).toMatch(/@page\s*\{[^}]*size:\s*A4 landscape/);
+});
+it("prints on the report's paper", () => {
+  expect(printPage({ orientation: "portrait", paper: "letter" })).toBe("@media print { @page { size: Letter portrait; margin: 12mm } }");
+  expect(printPage({ orientation: "landscape", paper: "a4" })).toBe(PRINT_PAGE);
+  expect(printPage()).toBe(PRINT_PAGE);
+  expect(PRINT_PAGE).toBe("@media print { @page { size: A4 landscape; margin: 12mm } }");
 });
