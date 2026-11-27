@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { ConfirmByName, DangerRow, DangerZoneCard } from "@/components/common/danger-zone";
 import { Button } from "@/components/ui/button";
+import { scheduleKeys } from "./schedules/api";
 import { deleteTemplate, templateKeys, type ReportTemplate } from "./templates";
 
 export function DeleteTemplate({ template, tenantId }: { template: ReportTemplate; tenantId: number | null }) {
@@ -18,6 +19,7 @@ export function DeleteTemplate({ template, tenantId }: { template: ReportTemplat
     meta: { handlesErrors: true },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: templateKeys.all });
+      void queryClient.invalidateQueries({ queryKey: scheduleKeys.all }); // its scheduled emails are deleted with it
       void navigate("/reports");
       toast.success(`Deleted ${template.name}`);
     },
