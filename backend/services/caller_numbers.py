@@ -5,6 +5,7 @@ an organisation changes its country code, get it from a timed job in batches: ea
 a restart carries on where it stopped, and the index is built only once every row is filled.
 """
 import time
+from collections.abc import Sequence
 from datetime import timedelta
 
 from sqlalchemy import bindparam, func, select, update
@@ -28,6 +29,13 @@ def normalise(caller_id: str | None, country_code: str | None) -> str | None:
     """The caller's number as E.164 with the organisation's country code: the one form every report groups and
     matches on. None for a withheld number, an extension or anything else that isn't a phone number."""
     return e164(caller_id, country_code)
+
+
+def normalise_list(numbers: Sequence[str], country_code: str | None) -> list[str]:
+    """A typed or pasted list as the numbers it holds: each normalised, those that aren't numbers dropped, and each
+    number once, in the order first given."""
+    found = (normalise(n, country_code) for n in numbers)
+    return list(dict.fromkeys(n for n in found if n is not None))
 
 
 def _state(db: Session) -> dict | None:

@@ -12,7 +12,7 @@ from backend.dependencies import get_db, org_scope
 from backend.models import ReportTemplate, Role
 from backend.permissions import Cap
 from backend.middleware.rate_limit import limit_per_user
-from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response
+from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, _checked, export_response
 from backend.schemas.report_templates import (
     ShareOption,
     ShareOptions,
@@ -208,13 +208,16 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
                   scope: OrgScope = Depends(BUILD)) -> TemplateOut:
     if body.report_key not in REPORTS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REPORT_NOT_FOUND)
+    # What isn't saved goes first, so a list that would be dropped anyway never refuses the save
+    filters = templates.without_unsaved(body.filters)
+    _checked(REPORTS[body.report_key], filters, scope)  # a template of a report the saver may run, as it would run
     sharing = bool(body.shares.roles or body.shares.departments)
     if sharing:
         scope.require(Cap.REPORTS_SHARE)
-    _no_caller_number_in_all(scope, body.filters)
+    _no_caller_number_in_all(scope, filters)
     templates.check_room(db, scope)
-    templates.check_departments(db, scope, body.filters.departments)
-    saved = templates.saved_filters(body.filters)
+    templates.check_departments(db, scope, filters.departments)
+    saved = templates.saved_filters(filters)
     template = ReportTemplate(
         tenant_id=scope.tenant_id, owner_user_id=scope.user.id, owner_membership_id=scope.membership_id,
         name=body.name, report_key=body.report_key, filters=saved, sort=body.sort, desc=body.desc)
@@ -225,7 +228,7 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
     ctx = report_context(db, scope, for_export=False)
     audit_service.record_in(db, scope, "reports.template_saved", request=request, target_type="report_template",
                             target_id=template.id, details={
-                                "report": body.report_key, "filters": _audit_filters(body.filters, scope, ctx),
+                                "report": body.report_key, "filters": _audit_filters(filters, scope, ctx),
                                 "shares": {"roles": len(set(body.shares.roles)),
                                            "departments": len(set(body.shares.departments))}})
     db.commit()
@@ -248,7 +251,9 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     shown: ReportFilters | None = None
     if "filters" in sent and body.filters is not None:
         _no_caller_number_in_all(scope, body.filters)
-        shown = templates.apply_edit(scope, template, body.filters, ctx.people_departments)
+        shown = templates.without_unsaved(templates.apply_edit(scope, template, body.filters, ctx.people_departments))
+        if template.report_key in REPORTS:  # as it would run; an unknown report stays Unreadable, as before
+            _checked(REPORTS[template.report_key], shown, scope)
         templates.check_departments(db, scope, shown.departments)
         template.filters = templates.saved_filters(shown)
         changed.append("filters")

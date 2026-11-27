@@ -190,8 +190,18 @@ def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: d
     return filters.model_copy(update={"caller_number": mask_number(filters.caller_number)})
 
 
+# For one run only, never kept in a template (Ruling 1): so nothing shares, clones or outlives them.
+NOT_SAVED = ("number_list", "caller_name", "caller_company", "caller_reference")
+
+
+def without_unsaved(filters: ReportFilters) -> ReportFilters:
+    """The filters as a template keeps them: NOT_SAVED cleared."""
+    return filters.model_copy(update={name: ReportFilters.model_fields[name].default for name in NOT_SAVED})
+
+
 def saved_filters(filters: ReportFilters) -> dict:
-    saved = filters.model_dump(mode="json", exclude_defaults=True, exclude={"tenant_id"})
+    """The one dump every template write stores (create, change and clone), with NOT_SAVED left out."""
+    saved = without_unsaved(filters).model_dump(mode="json", exclude_defaults=True, exclude={"tenant_id"})
     if len(json.dumps(saved)) > FILTERS_LIMIT:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, FILTERS_TOO_LONG)
     return saved

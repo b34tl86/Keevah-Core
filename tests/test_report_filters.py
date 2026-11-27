@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 
 from backend.models import CallLog, Disposition
 from backend.schemas.reports import ReportFilters
@@ -357,8 +358,12 @@ def test_text_search_length_bounds():
 
 
 def test_the_number_list_is_never_in_a_dump():
+    """An empty list never shows; a set one makes the dump fail (Task 3's guard), never silently drops it."""
+    assert "number_list" not in ReportFilters().model_dump()
     f = ReportFilters(number_list=["+971501234567"])
-    assert f.number_list == ["+971501234567"] and "number_list" not in f.model_dump()
+    assert f.number_list == ["+971501234567"]
+    with pytest.raises(PydanticSerializationError):
+        f.model_dump()
 
 
 def test_text_filters_match_the_call_log_and_escape_wildcards(db, owner, tenant):
