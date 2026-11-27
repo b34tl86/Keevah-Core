@@ -421,3 +421,20 @@ def test_shutdown_ends_the_downloads_before_the_scheduler_lets_go_of_its_lock(en
         with TestClient(main.create_app()):
             assert began.wait(10)
     assert seen == {"pool_stopped": True} and pool.stopped
+
+
+async def test_the_ready_line_of_a_caller_history_holds_its_caller_ref(factory, db, tenant, owner):
+    job = make_export(db, owner, tenant, report_key="caller_history")
+    other = make_export(db, owner, tenant, request_hash="2", created_at=datetime(2026, 11, 2))
+
+    class RefPool(FakePool):
+        async def run(self, spec, out_path):
+            await super().run(spec, out_path)
+            return RenderOutcome(rows=3, truncated=False, caller_ref="ref-1" if spec.report_key == "caller_history"
+                                 else None)
+
+    pool = RefPool()
+    assert await export_jobs.run_next(factory, pool) is True
+    assert await export_jobs.run_next(factory, pool) is True
+    ready = {l.target_id: l.details for l in lines(db, "reports.export_ready")}
+    assert ready[job.public_id]["caller_ref"] == "ref-1" and "caller_ref" not in ready[other.public_id]

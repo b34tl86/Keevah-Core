@@ -134,7 +134,8 @@ function Template({ id }: { id: number }) {
   const result = run.data;
 
   const canManage = template?.can_manage === true;
-  const canDownload = can(user, "reports.export") && options?.can_export === true;
+  // Nothing to download while the server is still preparing caller numbers (it would refuse with 409).
+  const canDownload = can(user, "reports.export") && options?.can_export === true && result?.preparing !== true;
   const canClone = can(user, "reports.build"); // a clone is a new saved template
   // Not across all organisations (an operator must name one). The list stays for a template that can't be scheduled
   // any more (fixed dates, unreadable): those are the states that pause a schedule, and it must stay visible.
@@ -261,6 +262,7 @@ function Template({ id }: { id: number }) {
         (editable ? (
           <div className="space-y-2">
             <FilterChips
+              reportKey={template.report_key}
               filters={current ?? template.filters}
               catalog={options}
               onChange={(partial) => change({ ...(current ?? template.filters ?? DEFAULT_FILTERS), ...partial })}

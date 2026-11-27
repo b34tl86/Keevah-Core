@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 KEPT = frozenset({
     "range", "date_from", "date_to", "hours", "outcomes", "caller_match", "callers", "include_test", "returned",
     "min_seconds", "max_seconds", "needs_attention", "flagged", "spam", "mask_numbers", "tenant_id",
+    "min_wait_seconds", "max_wait_seconds", "time_from", "time_to", "period_by",
 })
 COUNTED = frozenset({"number_list"})
 
@@ -31,7 +32,9 @@ def _known(used: dict, field: str, known: frozenset[str], out: dict) -> None:
 def audit_filters(filters: ReportFilters, *, known_people: frozenset[str] = frozenset(),
                   known_departments: frozenset[str] = frozenset()) -> dict:
     """The filters a download used, as the audit log keeps them."""
-    used = filters.model_dump(mode="json", exclude_defaults=True)
+    used = filters.model_copy(update={"number_list": []}).model_dump(mode="json", exclude_defaults=True)
+    if filters.number_list:  # never in a dump (the schema refuses), so read from the attribute
+        used["number_list"] = filters.number_list
     out: dict = {}
     for field, value in used.items():
         if field in KEPT:

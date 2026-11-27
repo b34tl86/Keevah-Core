@@ -18,13 +18,13 @@ from backend.schemas.reports import (
     Table,
 )
 from backend.services.reports.filters import (
-    NO_DEPARTMENT,
     NO_DEPARTMENT_LABEL,
     OTHER_DEPARTMENTS_LABEL,
     card,
     department_cell,
-    in_view,
     percent_text,
+    person_cell,
+    picked,
     report_header,
     report_query,
     resolve_period,
@@ -35,7 +35,6 @@ if TYPE_CHECKING:
     from backend.services.reports.registry import ReportContext
     from backend.services.scope import OrgScope
 
-NO_ONE = "No one by name"
 COUNT_LABELS = {
     "put_through": "Put through", "warm": "Warm", "cold": "Cold", "not_answered": "Not answered",
     "declined": "Declined",
@@ -75,7 +74,7 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     every = f.model_copy(update={"people": [], "departments": []})
     calls = db.execute(report_query(scope, every, period.start, period.end, [
         CallLog.disposition, CallLog.transfer_warm, CallLog.put_through_to, CallLog.department,
-        CallLog.transfer_attempts]))
+        CallLog.transfer_attempts], zone=ctx.time_zone))
     people: dict[str, Counter[str]] = {}
     departments: dict[str, Counter[str]] = {}
 
@@ -84,17 +83,11 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
         for count in counts:
             tally[count] += 1
 
-    def chosen(person: str | None, department: str | None) -> bool:
-        """The filters, on one call put through or one try: "none" is no department, as on the call log."""
-        if f.people and person not in f.people:
-            return False
-        return not f.departments or (department or NO_DEPARTMENT) in f.departments
-
     def add_both(person: str | None, department: str | None, *counts: str) -> None:
         """A call or try with nobody named counts under "No one by name"; one outside the viewer's departments, under
         "Other departments"."""
-        if chosen(person, department):
-            add(people, (person or NO_ONE) if in_view(department, scope) else OTHER_DEPARTMENTS_LABEL, *counts)
+        if picked(f, person, department):
+            add(people, person_cell(person, department, scope), *counts)
             add(departments, department_cell(department, scope, ctx), *counts)
 
     for disposition, warm, person, department, attempts in calls:

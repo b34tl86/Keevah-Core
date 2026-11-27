@@ -78,6 +78,26 @@ it("writes dates only for a custom range", () => {
   expect(reportSearchParams(leftOver).toString()).toBe("range=today");
 });
 
+it("keeps the new filters in the URL, but never a number list", () => {
+  const f = { ...DEFAULT_FILTERS, caller_name: "Sam", time_from: "09:00", time_to: "12:00", min_wait_seconds: 10,
+    period_by: "month" as const, number_list: ["+971501234567"] };
+  const params = reportSearchParams(f);
+  expect(params.toString()).toBe("time_from=09%3A00&time_to=12%3A00&caller_name=Sam&min_wait_seconds=10&period_by=month");
+  expect(params.has("number_list")).toBe(false);
+  const back = parseReportFilters(params, { canFilterTenant: false, departments: null });
+  expect(back).toEqual({ ...f, number_list: [] });
+});
+it("drops new filters a hand-edited URL gets wrong", () => {
+  const parse = (q: string) => parseReportFilters(new URLSearchParams(q), { canFilterTenant: false, departments: null });
+  expect(parse("caller_name=a&time_from=09:00&period_by=year&min_wait_seconds=60&max_wait_seconds=10"))
+    .toMatchObject({ caller_name: null, time_from: null, time_to: null, period_by: "day", min_wait_seconds: 60, max_wait_seconds: null });
+  expect(parse("time_from=09:00&time_to=09:00")).toMatchObject({ time_from: null, time_to: null });
+  expect(parse("number_list=0501234567").number_list).toEqual([]);
+  expect(parse("caller_company=%20Globex%20&caller_reference=" + "x".repeat(101) + "&time_from=24:00&time_to=06:00"))
+    .toMatchObject({ caller_company: "Globex", caller_reference: null, time_from: null, time_to: null });
+  expect(parse("time_from=22:00&time_to=06:00&max_wait_seconds=86401")).toMatchObject({ time_from: "22:00", time_to: "06:00", max_wait_seconds: null });
+});
+
 function Probe() {
   const { setSort, setFilters, setPage, clearAll } = useReportFilters();
   return (

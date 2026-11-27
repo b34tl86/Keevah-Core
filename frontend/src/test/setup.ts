@@ -32,11 +32,24 @@ Element.prototype.releasePointerCapture ??= () => {};
 // the text "[object File]" (or Node's fetch fails with a content-length mismatch), so an upload would never reach
 // MSW as a file. Node's own FormData behaves as a browser's does with its fetch. Tests make files with testFile()
 // from ./msw, a Node File, and read the name back with uploadedFileName().
-// Limits: this FormData is not jsdom's, so `new FormData(formElement)` doesn't work in tests (Node's takes no
-// form); build it with append() instead, as api.upload does.
-globalThis.FormData = (
+// Limits: this FormData is not jsdom's, and Node's takes no form, so `new FormData(formElement)` reads only the
+// form's named text fields (no files); build an upload with append() instead, as api.upload does. React 19 itself
+// calls `new FormData(form, submitter)` when an onSubmit starts a transition (a router navigation from a filter's
+// Apply), which threw here before.
+const NodeFormData = (
   await new Response("", { headers: { "Content-Type": "application/x-www-form-urlencoded" } }).formData()
 ).constructor as typeof FormData;
+class TestFormData extends NodeFormData {
+  constructor(form?: HTMLFormElement) {
+    super();
+    for (const field of Array.from(form?.elements ?? []) as HTMLInputElement[]) {
+      if (!field.name || field.disabled || field.type === "file" || field.type === "submit" || field.type === "button") continue;
+      if ((field.type === "checkbox" || field.type === "radio") && !field.checked) continue;
+      this.append(field.name, field.value);
+    }
+  }
+}
+globalThis.FormData = TestFormData as typeof FormData;
 
 // jsdom lacks HTMLMediaElement play/pause implementation
 if (typeof window !== "undefined") {

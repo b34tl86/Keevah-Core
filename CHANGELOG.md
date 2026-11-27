@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Six more ready-made reports.** Period summary (calls by day, week or month, with the change on the period before), Peak hours (calls by weekday and hour), Top and repeat callers, Caller history (every call from one number), Spam and blocked (with the block list for people who can block callers) and Staff dial-out. Top and repeat callers and Caller history need **View call logs** and one organisation, on screen, in downloads, templates and scheduled emails; every view and download of Caller history is audited by a reference to the caller, never the number, except a non-owner's download of a shared Caller history template, where the number is masked for them. After upgrading, reports that group callers show "Preparing caller numbers…" while older calls are read in the background.
+- **Five more report filters.** Caller name, company and reference (contains, 2 to 100 characters); wait during transfer; time of day in the organisation's zone; a list of caller numbers, pasted or from a file of up to 1 MB and 5,000 numbers, used for that one view only; and, for Period summary, totals by day, week or month. A Caller history template can't be cloned, because its caller number isn't copied. The text filters and the list are never saved in a template, and a download with a list that would go to the background (5,000 rows or more) is refused. The audit log keeps only a flag for each text filter and the number of numbers in a list.
+
+### Changed
+- **Repeat callers in the Department summary now count every form of a number as one caller** (+971…, 0…), for each organisation.
+- **In the new reports, a masked report blanks a Caller ID name, or a "Saved as" name, that holds digits,** because carriers and phones often put the number there. Call detail and Messages don't do this yet.
+
 ## [1.19.0] - 2026-11-27
 
 Report templates you can save and share, background downloads for large reports, and scheduled report emails.

@@ -95,3 +95,11 @@ def audit_lines(db, action):
     from backend.models import AuditEvent
 
     return list(db.scalars(select(AuditEvent).where(AuditEvent.action == action).order_by(AuditEvent.id)))
+
+
+def numbers_ready(db) -> None:
+    """Every call's caller number filled, as the timed job leaves it, so caller reports can run."""
+    from backend.services import caller_numbers
+
+    while not caller_numbers.backfill_batch(db):
+        pass

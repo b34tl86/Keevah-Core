@@ -22,7 +22,7 @@ from backend.schemas.reports import (
     ReportResult,
 )
 from backend.services import local_time
-from backend.services.reports import exporters
+from backend.services.reports import exporters, registry
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
     department_keys,
@@ -128,7 +128,7 @@ def count_rows(db: Session, scope: OrgScope, report: ReportDef, req: ReportReque
         return report.count(db, scope, req, ctx)
     f = scoped_filters(scoped(req.filters, scope), scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
-    return db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
+    return db.scalar(report_query(scope, f, period.start, period.end, [func.count()], zone=ctx.time_zone)) or 0
 
 
 # --- building a file with no request (background downloads)
@@ -153,6 +153,7 @@ class RenderSpec:
 class RenderOutcome:
     rows: int
     truncated: bool
+    caller_ref: str | None = None  # a Caller history's caller, for the lines about the file (never the number)
 
 
 class AccessChanged(Exception):
@@ -222,7 +223,13 @@ def render_in(db: Session, spec: RenderSpec, out_path: Path) -> RenderOutcome:
                        needs_export=spec.needs_export)
     if scope_fingerprint(scope) != spec.fingerprint:
         raise AccessChanged("The access changed after the download was asked for")
+    if not registry.runnable(REPORTS[spec.report_key], scope):  # S2: the same rules as the screen, every time
+        raise AccessChanged("The account can no longer run this report")
     report, req = _request_for(db, scope, spec)
+    try:
+        req = req.model_copy(update={"filters": registry.check(report, req.filters, scope)})
+    except registry.Refused:
+        raise AccessChanged("The report can no longer run as it was asked for") from None
     streamed = report.stream is not None
     ctx = dataclasses.replace(report_context(db, scope, for_export=True), row_cap=spec.row_cap, streamed=streamed)
     result = report.build(db, scope, req, ctx)
@@ -258,7 +265,8 @@ def render_in(db: Session, spec: RenderSpec, out_path: Path) -> RenderOutcome:
     except BaseException:
         part.unlink(missing_ok=True)
         raise
-    return RenderOutcome(rows=rows, truncated=result.truncated)
+    return RenderOutcome(rows=rows, truncated=result.truncated,
+                         caller_ref=registry.view_details(report, req.filters, scope).get("caller_ref"))
 
 
 def render_to_file(spec: RenderSpec, out_path: Path) -> RenderOutcome:

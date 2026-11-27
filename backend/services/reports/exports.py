@@ -20,7 +20,7 @@ from backend.permissions import Cap
 from backend.schemas.reports import ExportOut, ReportRequest
 from backend.services import audit_service, identity
 from backend.services.crypto import keyed_digest
-from backend.services.reports import epoch, render, templates
+from backend.services.reports import epoch, registry, render, templates
 from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
 from backend.services.reports.registry import REPORTS, ReportContext
@@ -335,8 +335,10 @@ def request_export(db: Session, scope: OrgScope, report_key: str, req: ReportReq
         if winner is None:
             raise
         return winner
+    # The caller's ref from the filters as asked, not as stored: someone else's template stores the number masked
     details: dict = {"report": report_key, "format": fmt, "rows": rows,
-                     "filters": scoped_audit_filters(saved.filters, scope, ctx)}
+                     "filters": scoped_audit_filters(saved.filters, scope, ctx),
+                     **registry.view_details(REPORTS[report_key], req.filters, scope)}
     if template_id is not None:
         details["template"] = template_id
     audit_service.record_in(db, scope, "reports.export_requested", request=request, target_type="report_export",

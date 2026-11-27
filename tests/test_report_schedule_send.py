@@ -556,3 +556,92 @@ def test_a_task_that_raises_on_its_way_out_never_skips_the_other_or_the_pool(eng
     with TestClient(main.create_app()):
         assert began.wait(10)
     assert ended == [False] and pool.stopped
+
+
+# --- Project 4, Task 7: caller reports follow the same rules for each recipient
+def _caller_schedule(org, report_key, recipients, **filters):
+    template = make_template(org.db, org.tenant, org.owner, share_departments=["billing"],
+                             role_ids=[org.no_calls.memberships[0].role_id], report_key=report_key,
+                             filters={"range": "yesterday", **filters}, name="Callers")
+    org.schedule.status = "paused"  # only the new one runs
+    org.db.commit()
+    return make_schedule(org.db, template, org.owner, recipients, at="08:00", delivery="link",
+                         next_run_at=datetime(2026, 11, 24, 4))
+
+
+async def test_recipient_without_calls_view_is_skipped(org, mail, fake_pool, db):
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    _caller_schedule(org, "top_callers", [org.full, org.no_calls])
+    await run(org, fake_pool)
+    assert skipped_line(org, mid(org.no_calls)).details["reason"] == "no_calls_view"
+    assert not [m for m in mail if m["to"] == "nocalls@allowed.test"]
+    assert one(mail, "full@allowed.test")
+    assert "no_calls_view" in schedules.SKIP_REASONS
+
+
+async def test_recipients_of_a_caller_report_wait_while_numbers_are_prepared(org, mail, fake_pool, db):
+    _caller_schedule(org, "top_callers", [org.full])  # the calls' numbers aren't filled in yet
+    await run(org, fake_pool)
+    assert skipped_line(org, mid(org.full)).details["reason"] == "preparing"
+    assert mail == [] and fake_pool.calls == []
+    assert "preparing" in schedules.SKIP_REASONS
+
+
+async def test_a_caller_history_sent_line_holds_its_caller_ref_and_no_number(org, mail, fake_pool, db):
+    from backend.services import caller_data
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    _caller_schedule(org, "caller_history", [org.full], caller_number="+971501234567")
+    await run(org, fake_pool)
+    line = sent_line(org, "full@allowed.test").details
+    assert line["report"] == "caller_history"
+    assert line["caller_ref"] == caller_data.caller_ref(org.tenant.id, "+971501234567")
+    assert "+971501234567" not in json.dumps(line) and "501234567" not in json.dumps(line)
+
+
+async def test_an_owner_who_lost_calls_view_pauses_a_caller_schedule(org, mail, fake_pool, db):
+    from backend.permissions import Cap
+    from tests.report_helpers import numbers_ready
+    from tests.test_roles import custom_role
+
+    numbers_ready(db)
+    schedule = _caller_schedule(org, "top_callers", [org.full])
+    roles.assign(org.owner.memberships[0], custom_role(db, org.tenant, "No calls", Cap.REPORTS_VIEW, Cap.REPORTS_BUILD,
+                                                       Cap.REPORTS_SCHEDULE, Cap.REPORTS_SHARE, Cap.REPORTS_EXPORT))
+    db.commit()
+    await run(org, fake_pool)
+    db.refresh(schedule)
+    assert (schedule.status, schedule.paused_reason) == ("paused", "owner_access") and mail == []
+
+
+# --- final review I1: a Caller history template with no readable caller number
+def _no_skip_lines(org) -> list:
+    return [l for l in org.db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.schedule_skipped"))
+            if l.details.get("recipient") is not None]
+
+
+async def test_a_caller_history_schedule_with_no_number_pauses_once(org, mail, fake_pool, db):
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    schedule = _caller_schedule(org, "caller_history", [org.full, org.billing_only])  # no caller_number saved
+    await run(org, fake_pool)
+    db.refresh(schedule)
+    assert (schedule.status, schedule.paused_reason) == ("paused", "unreadable")
+    assert _no_skip_lines(org) == [] and mail == [] and fake_pool.calls == []
+
+
+async def test_a_recipients_refusal_other_than_404_is_not_no_calls_view(org, mail, fake_pool, db, monkeypatch):
+    """Only "they can't run this report" is no_calls_view. Any other refusal is the template's, and pauses."""
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    schedule = _caller_schedule(org, "caller_history", [org.full, org.billing_only])
+    monkeypatch.setattr(schedules, "_template_problem", lambda db, schedule, scope: None)  # as if it changed mid-run
+    await run(org, fake_pool)
+    db.refresh(schedule)
+    assert (schedule.status, schedule.paused_reason) == ("paused", "unreadable")
+    assert [l.details["reason"] for l in _no_skip_lines(org)] == [] and mail == []

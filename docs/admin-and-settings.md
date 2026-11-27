@@ -54,7 +54,7 @@ read-only where useful).
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
-| Reports | Department summary, Messages and missed calls, Put through, Call detail; filters as chips; PDF, Excel and CSV downloads, audited, with background downloads of 5,000 rows or more, kept 24 hours; save a report as a template, private or shared with roles and departments; scheduled report emails to members (daily, weekly or monthly), and the allowed email domains for report attachments | Per organisation (operators: one or all) | Added |
+| Reports | Ten ready-made reports (Department summary, Messages and missed calls, Put through, Call detail, Period summary, Peak hours, Top and repeat callers, Caller history, Spam and blocked, Staff dial-out); filters as chips; PDF, Excel and CSV downloads, audited, with background downloads of 5,000 rows or more, kept 24 hours; save a report as a template, private or shared with roles and departments; scheduled report emails to members (daily, weekly or monthly), and the allowed email domains for report attachments | Per organisation (operators: one or all) | Added |
 | Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (members only, no typed addresses) and what to include (caller details, summary, transcript). The transcript only goes to members who may read transcripts. It is sent only when the email server uses encryption (TLS), one email per person, and is audited (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
@@ -419,6 +419,12 @@ adviser.*
   page shows, what the export holds and what Erase does (appointments are one). Call recordings (#32) will add one
   `Finder` there; the page shows whatever the API sends.
 
+### Caller numbers in reports
+
+The call table has a `caller_e164` column: the caller ID in standard form, using the organisation's country code ("+971…" and "0…" are one caller). Calls get it when they are saved. A caller ID that isn't a number ("anonymous", an extension) is left empty and never grouped as one caller. `services/caller_numbers.py` holds the one function that makes it (`normalise`). Older calls are filled by the `caller_numbers` job, which runs every minute and reads 500 calls at a time; its progress is the `caller_numbers_backfill` state, so a restart carries on. The index on the column is built when the job finishes, never at upgrade or start-up. Until then, reports that group callers, and any run with a list of caller numbers, answer "Preparing caller numbers…" (a download answers 409). Changing an organisation's country code restarts the job, and it re-reads every organisation's calls.
+
+Known limits: Caller history matches one number exactly and doesn't add numbers merged into the same contact (Settings → Privacy "Find a caller" does), and its templates can't be cloned, because the caller number isn't copied. Report requests under `/api/reports` that carry a body must send a `Content-Length`: a chunked body is refused with 411, even with a length, and a body over 1 MB with 413 (`middleware/body_limit.py`). Building the index holds SQLite's write lock for a few seconds. A background download of a caller report built while the job re-reads numbers after a country-code change may count a caller under both forms.
+
 ### Scheduled report emails
 
 A saved report template can be emailed on a schedule (`reports.schedule`, **Schedule reports**: Owners, Admins and
@@ -553,7 +559,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | Capability (what it covers) | Owner | Admin | Manager | Receptionist | Staff |
 |---|:-:|:-:|:-:|:-:|:-:|
 | `dashboard.view`: overview, metrics, board, live calls and the live stream, server status (when shown, not for department-limited people) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `calls.view`: call list, call detail, messages | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `calls.view`: call list, call detail, messages (also needed, with `reports.view`, for the Top and repeat callers and Caller history reports) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `calls.transcripts`: transcripts in the call detail | ✓ | ✓ | switch (on) | switch (on) | switch (on) |
 | `calls.export`: CSV export (follows the department limit) | ✓ | ✓ | switch (on) | | switch (off) |
 | `reports.view`: the Reports page and running a report (follows the department limit; 30 runs a minute per person) | ✓ | ✓ | ✓ | | |
@@ -565,7 +571,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `calls.resend_email`: email a call's summary again, or share a call with members | ✓ | ✓ | | | |
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
 | `calls.take_over`: send a live call to the fallback extension | ✓ | ✓ | ✓ | ✓ | |
-| `calls.block`: block and unblock callers (Blocked numbers, Block this number), the allow list | ✓ | ✓ | ✓ | ✓ | |
+| `calls.block`: block and unblock callers (Blocked numbers, Block this number), the allow list, and the block list in the Spam and blocked report | ✓ | ✓ | ✓ | ✓ | |
 | `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | | |
 | `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | | |
 | `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | | |

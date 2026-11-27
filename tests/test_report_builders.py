@@ -303,8 +303,10 @@ def test_messages_never_name_another_department_to_a_limited_member(db, staff_li
     assert "illing" not in r.model_dump_json()
 
 
-def test_registry_lists_the_four_reports_in_order_and_each_builds(db, owner, tenant):
-    assert list(REPORTS) == ["department_summary", "messages_and_missed", "put_through", "call_detail"]
+def test_registry_lists_the_reports_in_order_and_each_builds(db, owner, tenant):
+    assert list(REPORTS) == ["department_summary", "messages_and_missed", "put_through", "call_detail",
+                             "period_summary", "peak_hours", "top_callers", "caller_history", "spam_and_blocked",
+                             "staff_dial_out"]
     for key, d in REPORTS.items():
         assert d.key == key and d.title and d.description
         assert d.build(db, scope_for(db, owner, tenant), req(), context()).key == key

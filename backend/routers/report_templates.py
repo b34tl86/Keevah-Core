@@ -12,7 +12,7 @@ from backend.dependencies import get_db, org_scope
 from backend.models import ReportTemplate, Role
 from backend.permissions import Cap
 from backend.middleware.rate_limit import limit_per_user
-from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, export_response
+from backend.routers.reports import _EXPORT, _RUN, REPORT_NOT_FOUND, EXPORT, _checked, export_response
 from backend.schemas.report_templates import (
     ShareOption,
     ShareOptions,
@@ -29,7 +29,7 @@ from backend.schemas.report_templates import (
 )
 from backend.schemas.reports import DepartmentOption, ReportFilters, ReportResult
 from backend.services import audit_service, roles
-from backend.services.reports import schedules, templates
+from backend.services.reports import registry, schedules, templates
 from backend.services.reports.audit import audit_filters
 from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_keys, department_label
 from backend.services.reports.registry import REPORTS, ReportContext
@@ -74,7 +74,7 @@ def _out(db: Session, scope: OrgScope, template: ReportTemplate, ctx: ReportCont
         filters = None
     try:
         templates.template_request(db, scope, template, 1, None, True)
-        problem = None
+        problem = None if templates.may_run(scope, template) else templates.NEEDS_CALL_LOGS
     except templates.TemplateRefused as refused:
         problem = refused.detail
     summary = _summary(db, scope, template)
@@ -108,6 +108,15 @@ def _no_caller_number_in_all(scope: OrgScope, filters: ReportFilters) -> None:
     """No organisation's erase could reach a number saved in the all-organisations view (Ruling 11)."""
     if scope.tenant is None and filters.caller_number:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, templates.CALLER_ALL_ORGS)
+
+
+def _runnable(db: Session, scope: OrgScope, template_id: int) -> ReportTemplate:
+    """The template, if this person sees it and may run its report; otherwise 404, as for the report itself. Only its
+    owner still sees one they can't run (templates.is_visible), and running, downloading or copying it is refused."""
+    template = templates.visible_template(db, scope, template_id)
+    if not templates.may_run(scope, template):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, REPORT_NOT_FOUND)
+    return template
 
 
 def _manageable(db: Session, scope: OrgScope, template_id: int) -> ReportTemplate:
@@ -167,11 +176,11 @@ def open_template(template_id: int, db: Session = Depends(get_db), scope: OrgSco
 
 
 @router.post("/{template_id}/run", response_model=ReportResult)
-def run_template(template_id: int, body: TemplateRun, db: Session = Depends(get_db),
+def run_template(template_id: int, body: TemplateRun, request: Request, db: Session = Depends(get_db),
                  scope: OrgScope = Depends(VIEW)) -> ReportResult:
     """The template as the viewer's own access sees it. Unsaved filters are for those who may change the template:
-    anyone else is refused (not ignored), whatever else they hold."""
-    template = templates.visible_template(db, scope, template_id)
+    anyone else is refused (not ignored), whatever else they hold. Then the same rules as run_report."""
+    template = _runnable(db, scope, template_id)
     if body.filters is not None:
         if not templates.can_manage(scope, template):
             raise HTTPException(status.HTTP_403_FORBIDDEN, templates.NOT_YOURS)
@@ -182,23 +191,35 @@ def run_template(template_id: int, body: TemplateRun, db: Session = Depends(get_
                  "date_to": body.dates.date_to if body.dates.range == "custom" else None}
     limit_per_user(_RUN, "report-run", scope.user.id)
     try:
-        request = templates.template_request(db, scope, template, body.page, body.sort, body.desc,
-                                             edited=body.filters, page_size=body.page_size, dates=dates)
+        asked = templates.template_request(db, scope, template, body.page, body.sort, body.desc,
+                                           edited=body.filters, page_size=body.page_size, dates=dates)
     except templates.TemplateRefused as refusal:
         raise _refused(refusal) from None
+    report = REPORTS[template.report_key]
+    asked = asked.model_copy(update={"filters": _checked(report, asked.filters, scope)})
+    ctx = report_context(db, scope, for_export=False)
+    if registry.waits(db, report, asked.filters):
+        return registry.preparing(report, asked.filters, scope, ctx)
     # The builder narrows the filters to the viewer's departments and people (scoped_filters), as run_report relies on
-    return REPORTS[template.report_key].build(db, scope, request, report_context(db, scope, for_export=False))
+    result = report.build(db, scope, asked, ctx)
+    registry.audit_view(db, scope, report, asked.filters, result, request, ctx)
+    return result
 
 
 @router.post("/{template_id}/export")
 def export_template(template_id: int, body: TemplateExport, request: Request, db: Session = Depends(get_db),
                     scope: OrgScope = Depends(EXPORT)) -> Response:
-    template = templates.visible_template(db, scope, template_id)
+    template = _runnable(db, scope, template_id)
     limit_per_user(_EXPORT, "report-export", scope.user.id)
     try:
         report_request = templates.template_request(db, scope, template, 1, body.sort, body.desc)
     except templates.TemplateRefused as refusal:
         raise _refused(refusal) from None
+    report = REPORTS[template.report_key]
+    filters = _checked(report, report_request.filters, scope)
+    if registry.waits(db, report, filters):
+        raise HTTPException(status.HTTP_409_CONFLICT, registry.PREPARING)
+    report_request = report_request.model_copy(update={"filters": filters})
     return export_response(db, scope, request, template.report_key, report_request, body.format,
                            template_id=template.id)
 
@@ -208,13 +229,16 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
                   scope: OrgScope = Depends(BUILD)) -> TemplateOut:
     if body.report_key not in REPORTS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REPORT_NOT_FOUND)
+    # What isn't saved goes first, so a list that would be dropped anyway never refuses the save
+    filters = templates.without_unsaved(body.filters)
+    _checked(REPORTS[body.report_key], filters, scope)  # a template of a report the saver may run, as it would run
     sharing = bool(body.shares.roles or body.shares.departments)
     if sharing:
         scope.require(Cap.REPORTS_SHARE)
-    _no_caller_number_in_all(scope, body.filters)
+    _no_caller_number_in_all(scope, filters)
     templates.check_room(db, scope)
-    templates.check_departments(db, scope, body.filters.departments)
-    saved = templates.saved_filters(body.filters)
+    templates.check_departments(db, scope, filters.departments)
+    saved = templates.saved_filters(filters)
     template = ReportTemplate(
         tenant_id=scope.tenant_id, owner_user_id=scope.user.id, owner_membership_id=scope.membership_id,
         name=body.name, report_key=body.report_key, filters=saved, sort=body.sort, desc=body.desc)
@@ -225,7 +249,7 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
     ctx = report_context(db, scope, for_export=False)
     audit_service.record_in(db, scope, "reports.template_saved", request=request, target_type="report_template",
                             target_id=template.id, details={
-                                "report": body.report_key, "filters": _audit_filters(body.filters, scope, ctx),
+                                "report": body.report_key, "filters": _audit_filters(filters, scope, ctx),
                                 "shares": {"roles": len(set(body.shares.roles)),
                                            "departments": len(set(body.shares.departments))}})
     db.commit()
@@ -248,7 +272,9 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     shown: ReportFilters | None = None
     if "filters" in sent and body.filters is not None:
         _no_caller_number_in_all(scope, body.filters)
-        shown = templates.apply_edit(scope, template, body.filters, ctx.people_departments)
+        shown = templates.without_unsaved(templates.apply_edit(scope, template, body.filters, ctx.people_departments))
+        if template.report_key in REPORTS:  # as it would run; an unknown report stays Unreadable, as before
+            _checked(REPORTS[template.report_key], shown, scope)
         templates.check_departments(db, scope, shown.departments)
         template.filters = templates.saved_filters(shown)
         changed.append("filters")
@@ -297,7 +323,9 @@ def share_template(template_id: int, body: SharesIn, request: Request, db: Sessi
 @router.post("/{template_id}/clone", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
 def clone_template(template_id: int, body: TemplateClone, request: Request, db: Session = Depends(get_db),
                    scope: OrgScope = Depends(BUILD)) -> TemplateOut:
-    source = templates.visible_template(db, scope, template_id)
+    source = _runnable(db, scope, template_id)  # never a copy of a report they can't run
+    if REPORTS[source.report_key].needs_number:  # its number isn't copied, so the copy could never run
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, templates.CALLER_HISTORY_NOT_COPIED)
     templates.check_room(db, scope)
     ctx = report_context(db, scope, for_export=False)
     try:

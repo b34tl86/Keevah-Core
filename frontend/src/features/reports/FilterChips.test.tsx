@@ -1,13 +1,14 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { mockTenants } from "@/features/call-logs/test-utils";
 import { makeMe, renderPage } from "@/test/render";
 import { DEFAULT_FILTERS } from "./useReportFilters";
 import { FilterChips } from "./FilterChips";
+import type { ReportKey } from "./types";
 import { filtersWith, makeCatalog, makeReportResult } from "./test-utils";
 
-function setup(filters = DEFAULT_FILTERS, me = makeMe("manager")) {
+function setup(filters = DEFAULT_FILTERS, me = makeMe("manager"), reportKey: ReportKey = "call_detail") {
   const onChange = vi.fn();
-  const utils = renderPage(<FilterChips filters={filters} catalog={makeCatalog()} onChange={onChange} />, { me });
+  const utils = renderPage(<FilterChips reportKey={reportKey} filters={filters} catalog={makeCatalog()} onChange={onChange} />, { me });
   return { onChange, ...utils };
 }
 const chips = () => within(screen.getByRole("list", { name: "Filters" })).getAllByRole("button").map((b) => b.textContent);
@@ -74,7 +75,7 @@ it("a filter picked from the menu waits as a chip, and goes if closed unchanged"
 it("leaves focus where the person clicked when they leave a waiting chip", async () => {
   const { user } = renderPage(
     <>
-      <FilterChips filters={DEFAULT_FILTERS} catalog={makeCatalog()} onChange={vi.fn()} />
+      <FilterChips reportKey="call_detail" filters={DEFAULT_FILTERS} catalog={makeCatalog()} onChange={vi.fn()} />
       <input aria-label="Elsewhere" />
     </>,
     { me: makeMe("manager") },
@@ -147,4 +148,137 @@ it("removing a filter by keyboard leaves focus on Add filter", async () => {
   await user.keyboard("{Enter}");
   expect(onChange).toHaveBeenLastCalledWith({ hours: "all" });
   expect(screen.getByRole("button", { name: "Add filter" })).toHaveFocus();
+});
+it("takes a pasted list, says what it read, and applies only the numbers", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller numbers" }));
+  const dialog = screen.getByRole("dialog", { name: "Change caller numbers" });
+  await user.type(within(dialog).getByLabelText("Paste numbers, one per line"), "Phone\n0501234567\n0501234568");
+  expect(within(dialog).getByRole("status")).toHaveTextContent("2 numbers. 1 line couldn't be read.");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenLastCalledWith({ number_list: ["0501234567", "0501234568"] });
+});
+it("checks the time of day and the wait before applying", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Time of day" }));
+  const dialog = screen.getByRole("dialog", { name: "Change time of day" });
+  await user.type(within(dialog).getByLabelText("From"), "09:00");
+  await user.type(within(dialog).getByLabelText("To"), "09:00");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(within(dialog).getByText("Choose a different end time.")).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Choose a different end time.");
+  await user.clear(within(dialog).getByLabelText("To"));
+  await user.type(within(dialog).getByLabelText("To"), "06:00");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenLastCalledWith({ time_from: "09:00", time_to: "06:00" });
+});
+it("searches a caller name of 2 to 100 characters", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller name" }));
+  const dialog = screen.getByRole("dialog", { name: "Change caller name" });
+  await user.type(within(dialog).getByLabelText("Contains"), "S");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(within(dialog).getByText("Enter 2 to 100 characters.")).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter 2 to 100 characters.");
+  expect(within(dialog).getByLabelText("Contains")).toHaveAttribute("aria-invalid", "true");
+  expect(within(dialog).getByLabelText("Contains")).toHaveAccessibleDescription("Enter 2 to 100 characters.");
+  await user.type(within(dialog).getByLabelText("Contains"), "am");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenLastCalledWith({ caller_name: "Sam" });
+});
+it("searches a company or a reference, trimmed, and refuses one over 100 characters", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Reference" }));
+  const dialog = screen.getByRole("dialog", { name: "Change reference" });
+  const field = within(dialog).getByLabelText("Contains");
+  await user.click(field);
+  await user.paste("x".repeat(101));
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(field).toHaveAccessibleDescription("Enter 2 to 100 characters.");
+  expect(onChange).not.toHaveBeenCalled();
+  await user.clear(field);
+  await user.type(field, "  R-1 ");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenLastCalledWith({ caller_reference: "R-1" });
+});
+it("words the wait's own messages, and applies a shortest and longest wait", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Wait during transfer" }));
+  const dialog = screen.getByRole("dialog", { name: "Change wait during transfer" });
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(within(dialog).getByText("Enter a shortest or a longest wait.")).toBeInTheDocument();
+  await user.type(within(dialog).getByLabelText("Shortest wait (seconds)"), "30");
+  await user.type(within(dialog).getByLabelText("Longest wait (seconds)"), "10");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(within(dialog).getByText("The longest wait can't be shorter than the shortest.")).toBeInTheDocument();
+  await user.clear(within(dialog).getByLabelText("Longest wait (seconds)"));
+  await user.type(within(dialog).getByLabelText("Longest wait (seconds)"), "90");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenLastCalledWith({ min_wait_seconds: 30, max_wait_seconds: 90 });
+});
+it("asks for both times of day", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Time of day" }));
+  const dialog = screen.getByRole("dialog", { name: "Change time of day" });
+  expect(within(dialog).getByText("In the organisation's time zone. An end before the start runs past midnight.")).toBeInTheDocument();
+  await user.type(within(dialog).getByLabelText("From"), "09:00");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(within(dialog).getByText("Choose a start and an end time.")).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});
+it("refuses an empty list and one over 5,000 numbers", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller numbers" }));
+  const dialog = screen.getByRole("dialog", { name: "Change caller numbers" });
+  const box = within(dialog).getByLabelText("Paste numbers, one per line");
+  await user.type(box, "anonymous");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(box).toHaveAccessibleDescription("0 numbers. 1 line couldn't be read. Paste or choose at least one number.");
+  await user.clear(box);
+  await user.click(box);
+  await user.paste(Array.from({ length: 5001 }, (_, i) => `05012${String(i).padStart(5, "0")}`).join("\n"));
+  expect(within(dialog).getByRole("status")).toHaveTextContent("5,001 numbers");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(within(dialog).getByText("A list can have up to 5,000 numbers.")).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});
+it("reads a chosen file into the box, where it can be changed, and refuses one over 1 MB", async () => {
+  const { onChange, user } = setup();
+  await user.click(screen.getByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller numbers" }));
+  const dialog = screen.getByRole("dialog", { name: "Change caller numbers" });
+  const file = within(dialog).getByLabelText("Or choose a file (CSV or text, up to 1 MB)");
+  expect(file).toHaveAttribute("accept", ".csv,.txt,text/csv,text/plain");
+  await user.upload(file, new File(["x".repeat(1_048_577)], "big.csv", { type: "text/csv" }));
+  expect(await within(dialog).findByText("Choose a file of up to 1 MB.")).toBeInTheDocument();
+  await user.upload(file, new File(["Phone\n0501234567\n"], "n.csv", { type: "text/csv" }));
+  const box = within(dialog).getByLabelText("Paste numbers, one per line");
+  await waitFor(() => expect(box).toHaveValue("Phone\n0501234567\n"));
+  expect(within(dialog).queryByText("Choose a file of up to 1 MB.")).not.toBeInTheDocument();
+  await user.type(box, "0501234568");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenLastCalledWith({ number_list: ["0501234567", "0501234568"] });
+});
+it("opens a list chip with its numbers in the box", async () => {
+  const { user } = setup(filtersWith({ number_list: ["0501234567", "0501234568"] }));
+  await user.click(screen.getByRole("button", { name: "Caller numbers: list of 2" }));
+  const dialog = screen.getByRole("dialog", { name: "Change caller numbers" });
+  expect(within(dialog).getByLabelText("Paste numbers, one per line")).toHaveValue("0501234567\n0501234568");
+  expect(within(dialog).getByRole("status")).toHaveTextContent("2 numbers");
+});
+it("chooses Totals by straight away on Period summary", async () => {
+  const { onChange, user } = setup(DEFAULT_FILTERS, makeMe("manager"), "period_summary");
+  await user.click(screen.getByRole("button", { name: "Totals by day" }));
+  const dialog = screen.getByRole("dialog", { name: "Change totals by" });
+  expect(within(dialog).getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Day", "Week", "Month"]);
+  expect(within(dialog).getByRole("radio", { name: "Day" })).toHaveFocus();
+  await user.click(within(dialog).getByRole("radio", { name: "Week" }));
+  expect(onChange).toHaveBeenLastCalledWith({ period_by: "week" });
 });
