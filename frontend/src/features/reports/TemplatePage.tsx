@@ -112,19 +112,19 @@ function Template({ id }: { id: number }) {
 
   const problem = template?.problem ?? null;
   const runnable = template !== undefined && problem === null && template.filters !== null;
-  // The dates in a link are an unsaved view, like an edit: only for those who may change the template (the server
-  // refuses unsaved filters from anyone else), and only ever saved by Save changes.
+  // The dates in a link are an unsaved view. Whoever may change the template sees them as an edit, saved only by Save
+  // changes; anyone else runs the same dates as a date-only override (the server takes nothing else from them).
   const saved = template?.filters ?? null;
   const linked = viewFromLink(params);
-  const fromLink =
-    saved !== null && linked !== null && template?.can_manage === true &&
-    (linked.range !== saved.range || linked.date_from !== saved.date_from || linked.date_to !== saved.date_to)
-      ? { ...saved, ...linked }
-      : null;
+  const differs = saved !== null && linked !== null &&
+    (linked.range !== saved.range || linked.date_from !== saved.date_from || linked.date_to !== saved.date_to);
+  const fromLink = differs && template?.can_manage === true ? { ...saved, ...linked } : null;
+  const dateOnly = differs && template?.can_manage !== true ? linked : null;
   const unsaved = edited ?? fromLink; // what differs from the saved template, if anything
   const current = unsaved ?? saved;
   const req: TemplateRunRequest = {
     ...(unsaved ? { filters: unsaved } : {}),
+    ...(dateOnly ? { dates: dateOnly } : {}),
     page: view.page,
     page_size: REPORT_PAGE_SIZE,
     sort: view.sort,
@@ -198,7 +198,7 @@ function Template({ id }: { id: number }) {
                 </Button>
               )}
               {/* A download is the saved template, so it waits while there are unsaved changes. */}
-              {canDownload && runnable && unsaved === null && (
+              {canDownload && runnable && unsaved === null && dateOnly === null && (
                 <DownloadMenu templateId={id} tenantId={tenantId} sort={view.sort} desc={view.desc} />
               )}
               {canManage && sharing !== null && (
@@ -309,7 +309,7 @@ function Template({ id }: { id: number }) {
           onSort={(key) => setChosen({ page: 1, sort: key, desc: key === view.sort ? !view.desc : true })}
           onPageChange={(page) => setChosen({ ...view, page: Math.max(1, Math.floor(page)) })}
           onClear={editable ? () => change({ ...DEFAULT_FILTERS }) : undefined}
-          canDownload={canDownload && unsaved === null}
+          canDownload={canDownload && unsaved === null && dateOnly === null}
         />
       )}
       {canSchedule && <SchedulesSection template={template} tenantId={tenantId} />}

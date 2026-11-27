@@ -494,9 +494,9 @@ describe("scheduled report email events", () => {
     const sent = event("reports.schedule_sent", {
       recipient: 5, delivery: "link", rows: 12, downgraded: "domain", filters: { callers: "all" }, report: "call_detail",
     });
-    expect(eventSummary(sent)).toBe("To member 5 as a link, 12 rows, a link instead (address not at an allowed domain)");
+    expect(eventSummary(sent)).toBe("To a member (#5) as a link, 12 rows, a link instead (address not at an allowed domain)");
     expect(eventSummary(event("reports.schedule_sent", { recipient: 5, delivery: "attachment", format: "xlsx", rows: 1, downgraded: null })))
-      .toBe("To member 5 as Excel, 1 row");
+      .toBe("To a member (#5) as Excel, 1 row");
     expect(eventSummary(event("reports.schedule_sent", { recipient: 5, delivery: "link", rows: 3, downgraded: "no_export" })))
       .toContain("(no Download reports)");
     expect(eventSummary(event("reports.schedule_sent", { recipient: 5, delivery: "link", rows: 3, downgraded: "too_large" })))

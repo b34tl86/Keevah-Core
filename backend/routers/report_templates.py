@@ -176,10 +176,14 @@ def run_template(template_id: int, body: TemplateRun, db: Session = Depends(get_
         if not templates.can_manage(scope, template):
             raise HTTPException(status.HTTP_403_FORBIDDEN, templates.NOT_YOURS)
         _changing(scope, template)
+    dates = None
+    if body.dates is not None:  # the period alone is open to anyone who can open the template
+        dates = {"range": body.dates.range, "date_from": body.dates.date_from if body.dates.range == "custom" else None,
+                 "date_to": body.dates.date_to if body.dates.range == "custom" else None}
     limit_per_user(_RUN, "report-run", scope.user.id)
     try:
         request = templates.template_request(db, scope, template, body.page, body.sort, body.desc,
-                                             edited=body.filters, page_size=body.page_size)
+                                             edited=body.filters, page_size=body.page_size, dates=dates)
     except templates.TemplateRefused as refusal:
         raise _refused(refusal) from None
     # The builder narrows the filters to the viewer's departments and people (scoped_filters), as run_report relies on

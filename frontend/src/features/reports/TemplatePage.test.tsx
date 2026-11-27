@@ -216,13 +216,16 @@ describe("a link from an email", () => {
     expect(runs[0]).toEqual({ page: 1, page_size: 50, sort: null, desc: true });
     expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
   });
-  it("shows the saved view to someone who can't change the template, who may not run unsaved dates", async () => {
+  it("sends a recipient the link's dates as a date-only override, never as filters", async () => {
     mockTemplate(makeTemplate({ is_owner: false, can_manage: false }));
     const runs = mockTemplateRun(makeReportResult());
     mockSchedules([]);
     open(makeMe("manager"), "/reports/t/12?range=custom&date_from=2026-11-01&date_to=2026-11-07");
     await screen.findByRole("table", { name: "By department" });
-    expect(runs[0]).toEqual({ page: 1, page_size: 50, sort: null, desc: true });
+    expect(runs[0]).toEqual({ page: 1, page_size: 50, sort: null, desc: true,
+      dates: { range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" } });
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument(); // a download is the saved template
   });
   it("says the template isn't here when the link names an organisation the member isn't in", async () => {
     const asked = mockTemplate(makeTemplate());
