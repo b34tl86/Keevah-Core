@@ -29,6 +29,7 @@ export function ColumnPicker({ fields, value, onChange }: {
   const chosen = new Set(value.columns.map((c) => c.field));
   const addable = fields.filter((f) => !chosen.has(f.key));
   const full = value.columns.length >= MAX_COLUMNS;
+  const none = !full && addable.length === 0;
   const count = value.columns.length;
 
   useLayoutEffect(() => {
@@ -68,6 +69,8 @@ export function ColumnPicker({ fields, value, onChange }: {
     const field = byKey.get(key);
     if (!field) return;
     setSaid(`${field.label} added`);
+    // The select turns off when this was the last field it could add: focus the new row instead of losing it.
+    if (addable.length === 1 || value.columns.length + 1 >= MAX_COLUMNS) pending.current = { field: key, action: "label" };
     onChange(addColumn(value, field));
   }
 
@@ -81,7 +84,7 @@ export function ColumnPicker({ fields, value, onChange }: {
           return (
             <li key={column.field} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
               <div className="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0">
-                <span className="w-32 shrink-0 truncate text-sm font-medium" title={name}>
+                <span className="min-w-0 text-sm font-medium break-words sm:w-44 sm:shrink-0">
                   {name}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -152,8 +155,8 @@ export function ColumnPicker({ fields, value, onChange }: {
           id={`${id}-add`}
           className="sm:w-72"
           value=""
-          disabled={full || addable.length === 0}
-          aria-describedby={full ? `${id}-full` : undefined}
+          disabled={full || none}
+          aria-describedby={full ? `${id}-full` : none ? `${id}-none` : undefined}
           onChange={(e) => add(e.target.value)}
         >
           <option value="">Choose a column</option>
@@ -166,6 +169,11 @@ export function ColumnPicker({ fields, value, onChange }: {
         {full && (
           <p id={`${id}-full`} className="text-sm text-muted-foreground">
             You've chosen {MAX_COLUMNS} columns, the most a report can have.
+          </p>
+        )}
+        {none && (
+          <p id={`${id}-none`} className="text-sm text-muted-foreground">
+            Every column is already in the report.
           </p>
         )}
       </div>

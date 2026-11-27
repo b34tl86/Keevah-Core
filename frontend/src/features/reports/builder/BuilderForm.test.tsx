@@ -25,7 +25,8 @@ describe("BuilderForm", () => {
     }
     expect(screen.getByRole("radio", { name: "Grouped summary" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Chart and table" })).toBeDisabled();
-    expect(screen.getByText("Choose what to group by first.")).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Layout" })).toHaveAccessibleDescription("Choose what to group by first.");
+    expect(screen.getByRole("radiogroup", { name: "Order" })).toHaveAccessibleDescription("Choose a column to sort by first.");
     expect(screen.getByRole("combobox", { name: "Group by" })).toHaveValue("none");
     expect(screen.queryByRole("radiogroup", { name: "Chart" })).toBeNull();
     for (const name of ["Columns", "Group and sort", "Layout", "Page", "Formats"]) {
@@ -42,6 +43,7 @@ describe("BuilderForm", () => {
     const { user, onChange } = renderForm(DEFAULT_DEFINITION);
     await user.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "day");
     expect(screen.queryByText("Choose what to group by first.")).toBeNull();
+    expect(screen.getByRole("radiogroup", { name: "Layout" })).not.toHaveAttribute("aria-describedby");
     await user.click(screen.getByRole("radio", { name: "Chart and table" }));
     const chart = screen.getByRole("radiogroup", { name: "Chart" });
     await user.click(within(chart).getByRole("radio", { name: "Line" }));
@@ -50,7 +52,7 @@ describe("BuilderForm", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "outcome");
     expect(onChange.mock.lastCall![0]).toMatchObject({ group_by: "outcome", layout: "chart_and_table", chart: "bars" });
     expect(screen.getByRole("radio", { name: "Line" })).toBeDisabled();
-    expect(screen.getByText("A line chart needs grouping by date.")).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Chart" })).toHaveAccessibleDescription("A line chart needs grouping by date.");
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "none");
     expect(onChange.mock.lastCall![0]).toMatchObject({ group_by: "none", layout: "table" });
@@ -84,6 +86,7 @@ describe("BuilderForm", () => {
     expect(screen.getByRole("radio", { name: "Smallest or earliest first" })).toBeDisabled();
 
     await user.selectOptions(sort, "duration_seconds");
+    expect(screen.queryByText("Choose a column to sort by first.")).toBeNull();
     await user.click(screen.getByRole("radio", { name: "Smallest or earliest first" }));
     expect(onChange.mock.lastCall![0]).toMatchObject({ sort: "duration_seconds", desc: false });
 
