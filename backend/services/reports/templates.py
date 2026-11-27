@@ -23,13 +23,14 @@ from backend.services.reports.filters import (
     scoped_filters,
     tenants_in_view,
 )
-from backend.services.reports.registry import REPORTS
+from backend.services.reports.registry import REPORTS, runnable
 from backend.services.scope import OrgScope
 
 TEMPLATE_NOT_FOUND = "Template not found"
 MISSING_DEPARTMENT = "This template names a department that no longer exists"
 OUTSIDE_DEPARTMENTS = "This template covers only departments you can't see"
 UNREADABLE = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report."
+NEEDS_CALL_LOGS = "You need View call logs to run this report."  # the owner's own template of a report they can't run
 NO_NAME = "A colleague"  # shown for a person who has no full name, never their address
 MAX_TEMPLATES = 500  # the most an organisation can have
 
@@ -63,7 +64,9 @@ def is_visible(scope: OrgScope, template: ReportTemplate) -> bool:
     if template.tenant_id != scope.tenant_id:
         return False
     if is_owner(scope, template):
-        return True
+        return True  # even one they can't run: they see it, with NEEDS_CALL_LOGS, and may delete it
+    if not may_run(scope, template):
+        return False  # hidden, as the report itself is (F8)
     if template.tenant_id is None or not template.shares:
         return False
     if scope.departments is None and scope.can(Cap.REPORTS_SHARE):
@@ -75,6 +78,13 @@ def is_visible(scope: OrgScope, template: ReportTemplate) -> bool:
         elif scope.departments is None or share.department in scope.departments:
             return True
     return False
+
+
+def may_run(scope: OrgScope, template: ReportTemplate) -> bool:
+    """Whether this person may run the template's report. A report that is gone counts as runnable, so the template
+    still shows as Unreadable."""
+    report = REPORTS.get(template.report_key)
+    return report is None or runnable(report, scope)
 
 
 def visible_template(db: Session, scope: OrgScope, template_id: int) -> ReportTemplate:

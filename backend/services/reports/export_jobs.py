@@ -141,7 +141,8 @@ def finish(db: Session, claimed: Claimed, outcome: RenderOutcome) -> bool:
         .execution_options(synchronize_session=False))
     if marked.rowcount == 1:
         row = db.get(ReportExport, claimed.export_id, populate_existing=True)
-        exports.audit_job(db, row, "reports.export_ready", rows=outcome.rows, truncated=outcome.truncated)
+        exports.audit_job(db, row, "reports.export_ready", rows=outcome.rows, truncated=outcome.truncated,
+                          **({"caller_ref": outcome.caller_ref} if outcome.caller_ref else {}))
         db.commit()
         return True
     db.rollback()
