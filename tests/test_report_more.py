@@ -9,7 +9,7 @@ from backend.services.reports import render
 from backend.services.reports.filters import person_cell
 from backend.services.reports.registry import REPORTS
 from tests.conftest import make_member
-from tests.report_helpers import context, freeze, report_call, scope_for
+from tests.report_helpers import context, freeze, numbers_ready, report_call, scope_for
 from tests.test_roles import custom_role
 
 
@@ -374,3 +374,193 @@ def test_masked_dial_out_never_shows_a_contact_saved_as_its_number(db, owner, te
     assert masked.tables[0].rows[0]["contact"] is None
     assert not any(run_ in _every_format(masked) for run_ in ("971501234567", "1234", "50123"))
     assert run(db, scope, "staff_dial_out", ctx=STAFF).tables[0].rows[0]["contact"] == "+971501234567"
+
+
+# --- Top and repeat callers, Caller history, and the cross-report checks
+
+A, A_LOCAL, B, C = "+971501234567", "0501234567", "+971509876543", "+447700900123"
+
+
+def test_top_callers_groups_forms_of_one_number_and_lists_repeat_callers_only(db, owner, tenant):
+    for n in (A, A_LOCAL, A, B, B, C):
+        report_call(db, tenant, caller_id=n, caller_name="Sam" if n == A_LOCAL else None)
+    numbers_ready(db)
+    result = run(db, scope_for(db, owner, tenant), "top_callers")
+    assert [(r["number"], r["calls"], r["caller_name"]) for r in result.tables[0].rows] == [(A, 3, "Sam"), (B, 2, None)]
+    assert result.tables[0].total_rows == 2
+
+
+def test_top_callers_columns_counts_and_order(db, owner, tenant):
+    report_call(db, tenant, caller_id=B, started_at=datetime(2026, 11, 19, 9), disposition=Disposition.transferred)
+    report_call(db, tenant, caller_id=B, started_at=datetime(2026, 11, 21, 9), disposition=Disposition.voicemail)
+    report_call(db, tenant, caller_id=A, started_at=datetime(2026, 11, 20, 9), caller_name="Old name")
+    report_call(db, tenant, caller_id=A, started_at=datetime(2026, 11, 22, 9), caller_name="New name",
+                caller_company=None)
+    numbers_ready(db)
+    result = run(db, scope_for(db, owner, tenant), "top_callers")
+    table = result.tables[0]
+    assert (result.subtitle, table.key, table.title) == ("Callers who rang more than once", "callers", "Callers")
+    assert [c.label for c in table.columns] == ["Caller number", "Caller name", "Company", "Calls", "Put through",
+                                                "Messages", "First call", "Last call"]
+    assert not any(c.sortable for c in table.columns)
+    assert [r["number"] for r in table.rows] == [A, B]  # two calls each: the latest call first
+    a, b = table.rows
+    assert (a["caller_name"], a["caller_company"]) == ("New name", "Globex")  # the newest non-empty of each
+    assert (b["put_through"], b["messages"], b["first_call"].day, b["last_call"].day) == (1, 1, 19, 21)
+    page = run(db, scope_for(db, owner, tenant), "top_callers", page=2).tables[0]
+    assert page.total_rows == 2 and page.page == 2 and page.rows == []
+
+
+def test_top_callers_never_groups_unknown_numbers(db, owner, tenant):
+    for n in ("anonymous", "anonymous", "201", "201", "0"):
+        report_call(db, tenant, caller_id=n)
+    numbers_ready(db)
+    assert run(db, scope_for(db, owner, tenant), "top_callers").tables[0].total_rows == 0
+
+
+def test_repeat_callers_equal_across_reports(db, owner, tenant):
+    from backend.services.reports.department_summary import build_department_summary
+
+    for n in (A, A_LOCAL, B, "+971 50 987 6543", C, "anonymous", "anonymous"):
+        report_call(db, tenant, caller_id=n)
+    scope = scope_for(db, owner, tenant)
+    before = build_department_summary(db, scope, ReportRequest(), context()).tables[0].total["repeat_callers"]
+    numbers_ready(db)
+    after = build_department_summary(db, scope, ReportRequest(), context()).tables[0].total["repeat_callers"]
+    assert before == after == run(db, scope, "top_callers").tables[0].total_rows == 2
+
+
+def test_one_number_ringing_two_organisations_is_not_a_repeat_caller(db, super_admin, tenant, bluebay):
+    from backend.services.reports.department_summary import build_department_summary
+
+    report_call(db, tenant, caller_id=A)
+    report_call(db, bluebay, caller_id=A)
+    scope = scope_for(db, super_admin)  # every organisation
+    for _ in ("before the numbers are filled", "after"):
+        assert build_department_summary(db, scope, ReportRequest(), context()).tables[0].total["repeat_callers"] == 0
+        numbers_ready(db)
+
+
+def test_top_callers_counts_only_scoped_calls(db, tenant, bluebay):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+    report_call(db, tenant, caller_id=A, department="support")
+    report_call(db, tenant, caller_id=A, department="billing")  # not theirs
+    report_call(db, bluebay, caller_id=A)
+    report_call(db, bluebay, caller_id=A)  # another organisation's
+    numbers_ready(db)
+    assert run(db, scope_for(db, lead, tenant), "top_callers").tables[0].total_rows == 0
+
+
+def test_history_hides_opted_out_caller_names_totals_match(db, owner, tenant):
+    from backend.services import caller_data
+
+    for when in (10, 11):
+        report_call(db, tenant, caller_id=A_LOCAL, started_at=datetime(2026, 11, 20, when), caller_name="Sam Lee")
+    numbers_ready(db)
+    scope = scope_for(db, owner, tenant)
+    shown = run(db, scope, "caller_history", caller_number=A)
+    assert shown.tables[0].total_rows == 2 and shown.tables[0].rows[0]["caller_name"] == "Sam Lee"
+    assert shown.tables[0].rows[0]["ai_summary"] == "Asked about an invoice."
+    caller_data.set_opt_out(caller_data.find_caller(db, tenant, A), True, "owner@test.com")
+    db.commit()
+    hidden = run(db, scope, "caller_history", caller_number=A)
+    assert hidden.tables[0].total_rows == 2
+    assert all(r[k] is None for r in hidden.tables[0].rows
+               for k in ("caller_name", "caller_company", "reference_number", "ai_summary", "action_items"))
+    assert all(r["caller_name"] is None for r in run(db, scope, "top_callers").tables[0].rows)
+
+
+def test_opted_out_numbers_finds_only_the_opted_out(db, tenant, bluebay):
+    from backend.services import caller_data
+
+    report_call(db, tenant, caller_id=A)
+    caller_data.set_opt_out(caller_data.find_caller(db, tenant, A), True, "owner@test.com")
+    caller_data.set_opt_out(caller_data.find_caller(db, bluebay, B), True, "owner@test.com")
+    db.commit()
+    assert caller_data.opted_out_numbers(db, tenant.id, [A, B, C, A]) == {A}  # B is Bluebay's, not this organisation's
+    assert caller_data.opted_out_numbers(db, tenant.id, []) == set()
+
+
+def test_caller_history_lists_every_call_newest_first_with_its_columns(db, owner, tenant):
+    report_call(db, tenant, caller_id=A_LOCAL, started_at=datetime(2026, 11, 19, 9), action_items=["Ring back"])
+    report_call(db, tenant, caller_id=A, started_at=datetime(2026, 11, 21, 9), department="billing",
+                disposition=Disposition.transferred, put_through_to="Sara Ali")
+    report_call(db, tenant, caller_id=B, started_at=datetime(2026, 11, 22, 9))  # another caller
+    numbers_ready(db)
+    result = run(db, scope_for(db, owner, tenant), "caller_history", caller_number="050 123 4567")
+    table = result.tables[0]
+    assert (result.key, result.subtitle, table.key, table.title) == (
+        "caller_history", "Every call from one number", "calls", "Calls")
+    assert [c.label for c in table.columns] == [
+        "Date and time", "Outcome", "Department", "Length", "Caller name", "Company", "Reference",
+        "Reason for calling", "Put through to", "Summary", "Action items"]
+    assert [r["started_at"].day for r in table.rows] == [21, 19]
+    assert (table.rows[0]["outcome"], table.rows[0]["department"], table.rows[0]["put_through_to"]) == (
+        "Put through", "Billing", "Sara Ali")
+    assert table.rows[1]["action_items"] == "Ring back"
+    assert "Caller number: 050 123 4567" in result.chips  # the chips say what was asked
+
+
+def test_caller_builders_refuse_without_calls_view_or_one_organisation(db, tenant, super_admin):
+    from backend.services.reports.registry import Refused
+
+    reader = make_member(db, tenant, "reader@test.com", custom_role(db, tenant, "Reader", Cap.REPORTS_VIEW))
+    for key in ("top_callers", "caller_history"):
+        for scope in (scope_for(db, reader, tenant), scope_for(db, super_admin)):  # no calls.view; all organisations
+            with pytest.raises(Refused):
+                run(db, scope, key, caller_number=A)
+            with pytest.raises(Refused):
+                REPORTS[key].count(db, scope, ReportRequest(filters=ReportFilters(caller_number=A)), context())
+
+
+def test_caller_history_without_a_number_lists_nothing(db, owner, tenant):
+    report_call(db, tenant, caller_id="anonymous")  # a NULL caller_e164: must not match "no number"
+    numbers_ready(db)
+    assert run(db, scope_for(db, owner, tenant), "caller_history").tables[0].total_rows == 0
+
+
+def test_caller_reports_count_the_rows_they_list(db, owner, tenant):
+    for n in (A, A_LOCAL, A, B, B, C):
+        report_call(db, tenant, caller_id=n)
+    numbers_ready(db)
+    scope, ctx = scope_for(db, owner, tenant), context(for_export=True)
+    asked = ReportRequest(filters=ReportFilters(caller_number=A))
+    count = {key: render.count_rows(db, scope, REPORTS[key], asked, ctx) for key in ("top_callers", "caller_history")}
+    # Top callers: the callers it lists. Caller history: every form of A (the raw caller_id clause would count 2).
+    assert count == {"top_callers": 1, "caller_history": 3}
+    assert render.count_rows(db, scope, REPORTS["top_callers"], ReportRequest(), ctx) == 2
+    assert render.count_rows(db, scope, REPORTS["caller_history"], ReportRequest(), ctx) == 0
+
+
+def test_every_new_report_stays_in_the_viewers_scope(db, tenant, bluebay):
+    lead = make_member(db, tenant, "lead@test.com", MemberRole.manager, departments=["support"])
+    for t, dept in ((tenant, "support"), (tenant, "billing"), (bluebay, "support")):
+        for _ in range(2):
+            report_call(db, t, caller_id=A, department=dept, disposition=Disposition.blocked,
+                        end_reason="blocked_hang_up", transfer_attempts=[{**SARA_OUT, "department": dept}])
+    numbers_ready(db)
+    scope = scope_for(db, lead, tenant)
+    ctx = context(people_departments={"Sara Ali": "support"}, departments=("support",))  # as the router gives the lead
+    counted = {"period_summary": lambda r: r.tables[0].total["total"],
+               "peak_hours": lambda r: r.tables[0].total["total"],
+               "top_callers": lambda r: r.tables[0].rows[0]["calls"],
+               "caller_history": lambda r: r.tables[0].total_rows,
+               "spam_and_blocked": lambda r: r.tables[0].total_rows,
+               "staff_dial_out": lambda r: r.tables[1].total["total"]}  # dial-out's By person is tables[1] (F3)
+    for key, count in counted.items():
+        result = run(db, scope, key, ctx=ctx, caller_number=A)
+        assert count(result) == 2, key  # their own two calls, never billing's or Bluebay's
+        assert "Billing" not in str(result.model_dump()), key
+
+
+def test_masked_new_reports_never_show_a_full_number(db, owner, tenant):
+    report_call(db, tenant, caller_id=A, disposition=Disposition.blocked, end_reason="blocked_hang_up",
+                transfer_attempts=[SARA_OUT])
+    report_call(db, tenant, caller_id=A, spam_reason="no_speech", caller_name=A, caller_id_name=A)
+    db.add(CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="971501234567", label=A))
+    db.commit()
+    numbers_ready(db)
+    ctx = context(for_export=True, people_departments=STAFF.people_departments)
+    for key in ("top_callers", "caller_history", "spam_and_blocked", "staff_dial_out"):
+        shown = _every_format(run(db, scope_for(db, owner, tenant), key, ctx=ctx, caller_number=A, mask_numbers=True))
+        assert "1234567" not in shown, key

@@ -10,15 +10,15 @@ from openpyxl import load_workbook
 from pydantic_core import PydanticSerializationError
 from sqlalchemy import select
 
-from backend.middleware.rate_limit import LIMIT_EXCEEDED
+from backend.middleware.rate_limit import LIMIT_EXCEEDED, limiter
 from backend.models import AuditEvent, Disposition, MemberRole, ReportTemplate
 from backend.permissions import Cap
 from backend.schemas.reports import ReportFilters, ReportRequest
-from backend.services import local_time
+from backend.services import caller_data, local_time
 from backend.services.scope import resolve_scope
 from backend.services.reports import exports, registry
 from backend.services.reports.audit import audit_filters
-from backend.services.reports.registry import REPORTS, ReportDef
+from backend.services.reports.registry import REPORTS
 from tests.conftest import authenticate, make_call_log, make_member, make_tenant
 from tests.report_helpers import numbers_ready
 from tests.test_roles import custom_role
@@ -69,7 +69,8 @@ def test_the_catalogue_lists_the_reports_departments_and_people(owner_client, di
     assert [(r["key"], r["title"]) for r in body["reports"]] == [
         ("department_summary", "Department summary"), ("messages_and_missed", "Messages and missed calls"),
         ("put_through", "Put through"), ("call_detail", "Call detail"), ("period_summary", "Period summary"),
-        ("peak_hours", "Peak hours"), ("spam_and_blocked", "Spam and blocked"),
+        ("peak_hours", "Peak hours"), ("top_callers", "Top and repeat callers"),
+        ("caller_history", "Caller history"), ("spam_and_blocked", "Spam and blocked"),
         ("staff_dial_out", "Staff dial-out")]
     assert body["departments"] == [{"key": "billing", "label": "Billing"}, {"key": "front_desk", "label": "Front desk"},
                                    {"key": "support", "label": "Support"}, {"key": "none", "label": "No department"}]
@@ -299,16 +300,6 @@ def test_no_reports_audit_line_contains_number_or_name_filter(app, owner_client,
 
 
 # --- Project 4, Task 3: who may run a report, the number list, "Preparing" and the audit
-@pytest.fixture
-def caller_report(monkeypatch):
-    """A report that needs calls.view and caller numbers, until Task 6 adds the real ones."""
-    def build(db, scope, req, ctx):
-        return REPORTS["call_detail"].build(db, scope, req, ctx).model_copy(update={"key": "callers_test"})
-    monkeypatch.setitem(REPORTS, "callers_test", ReportDef("callers_test", "T", "T", build,
-                                                           needs=Cap.CALLS_VIEW, callers=True))
-    return "callers_test"
-
-
 def test_number_list_is_never_serialised():
     f = ReportFilters(number_list=["0501234567"])
     assert f.number_list == ["0501234567"]
@@ -319,15 +310,15 @@ def test_number_list_is_never_serialised():
     assert "number_list" not in ReportFilters().model_dump() and "number_list" not in ReportFilters().model_dump_json()
 
 
-def test_reports_needing_caller_numbers_wait_for_the_backfill(owner_client, db, calls, caller_report):
-    body = run(owner_client, caller_report).json()
+def test_reports_needing_caller_numbers_wait_for_the_backfill(owner_client, db, calls):
+    body = run(owner_client, "top_callers").json()
     assert body["preparing"] is True and body["tables"] == [] and body["chips"][0] == "Date: 20 Oct 2026"
     assert run(owner_client, "call_detail", filters={**DAY, "number_list": ["+15550001111"]}).json()["preparing"] is True
-    resp = owner_client.post(f"/api/reports/{caller_report}/export", json={"filters": DAY, "format": "csv"}, headers=CSRF)
+    resp = owner_client.post("/api/reports/top_callers/export", json={"filters": DAY, "format": "csv"}, headers=CSRF)
     assert (resp.status_code, resp.json()["detail"]) == (
         409, "Caller numbers are still being prepared. Try again in a few minutes.")
     numbers_ready(db)
-    assert run(owner_client, caller_report).json()["preparing"] is False
+    assert run(owner_client, "top_callers").json()["preparing"] is False
 
 
 def test_the_number_list_matches_exactly_after_normalising(owner_client, db, tenant, calls):
@@ -365,23 +356,23 @@ def test_the_body_limit_leaves_reads_and_other_paths_alone(owner_client):
     assert resp.status_code != 411
 
 
-def test_caller_reports_and_lists_need_one_organisation(super_admin_client, db, calls, caller_report):
+def test_caller_reports_and_lists_need_one_organisation(super_admin_client, db, calls):
     numbers_ready(db)
-    resp = run(super_admin_client, caller_report)
+    resp = run(super_admin_client, "top_callers")
     assert (resp.status_code, resp.json()["detail"]) == (422, "Choose one organisation for this report.")
     resp = run(super_admin_client, filters={**DAY, "number_list": ["+15550001111"]})
     assert (resp.status_code, resp.json()["detail"]) == (422, "Choose one organisation to use a list of caller numbers.")
 
 
-def test_caller_reports_need_calls_view(app, db, tenant, calls, caller_report):
+def test_caller_reports_need_calls_view(app, db, tenant, calls):
     viewer = make_member(db, tenant, "reader@test.com", custom_role(db, tenant, "Report reader", Cap.REPORTS_VIEW))
     reader = authenticate(TestClient(app), viewer)
-    assert caller_report not in [r["key"] for r in reader.get("/api/reports").json()["reports"]]
-    assert run(reader, caller_report).status_code == 404
+    assert "top_callers" not in [r["key"] for r in reader.get("/api/reports").json()["reports"]]
+    assert run(reader, "top_callers").status_code == 404
     assert run(reader, "call_detail").status_code == 200
     reader_role = custom_role(db, tenant, "Report downloader", Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT)
     downloader = authenticate(TestClient(app), make_member(db, tenant, "dl@test.com", reader_role))
-    resp = downloader.post(f"/api/reports/{caller_report}/export", json={"filters": DAY, "format": "csv"}, headers=CSRF)
+    resp = downloader.post("/api/reports/top_callers/export", json={"filters": DAY, "format": "csv"}, headers=CSRF)
     assert (resp.status_code, resp.json()["detail"]) == (404, "Report not found")
 
 
@@ -458,9 +449,77 @@ def test_an_all_organisations_save_drops_the_list_rather_than_refusing(super_adm
     assert resp.status_code == 201
 
 
-def test_a_template_of_a_report_the_saver_cannot_run_is_refused(app, db, tenant, caller_report):
+def test_a_template_of_a_report_the_saver_cannot_run_is_refused(app, db, tenant):
     builder = custom_role(db, tenant, "Report builder", Cap.REPORTS_VIEW, Cap.REPORTS_BUILD)
     client = authenticate(TestClient(app), make_member(db, tenant, "builder@test.com", builder))
     resp = client.post("/api/reports/templates", headers=CSRF, json={
-        "name": "T", "report_key": caller_report, "filters": {"range": "today"}})
+        "name": "T", "report_key": "top_callers", "filters": {"range": "today"}})
     assert (resp.status_code, resp.json()["detail"]) == (404, "Report not found")
+
+
+# --- Project 4, Task 6: the caller reports, audited, and every new report downloads
+NEW_REPORTS = ("period_summary", "peak_hours", "top_callers", "caller_history", "spam_and_blocked", "staff_dial_out")
+
+
+def test_every_new_report_downloads_in_every_format(owner_client, db, tenant):
+    make_call_log(db, tenant, caller_id="+971501234567", caller_name="=1+1", disposition=Disposition.blocked,
+                  end_reason="blocked_hang_up", transfer_attempts=[{"department": None, "person": "=cmd", "style": "cold",
+                  "outcome": "put_through", "notes_due": False, "dialled": "+971501234567", "contact": "<b>x</b>"}])
+    make_call_log(db, tenant, caller_id="0501234567")
+    numbers_ready(db)
+    for key in NEW_REPORTS:
+        limiter.reset()  # 4 downloads per report; Project 0 allows 10 a minute per person
+        for fmt in ("csv", "xlsx", "pdf"):
+            resp = owner_client.post(f"/api/reports/{key}/export", headers=CSRF, json={
+                "filters": {**DAY, "caller_number": "+971501234567"}, "format": fmt})
+            assert resp.status_code == 200, (key, fmt)
+        xlsx = load_workbook(io.BytesIO(owner_client.post(f"/api/reports/{key}/export", headers=CSRF, json={
+            "filters": {**DAY, "caller_number": "+971501234567"}, "format": "xlsx"}).content))
+        assert not [c for ws in xlsx for row in ws.iter_rows() for c in row if c.data_type == "f"], key
+
+
+def test_caller_history_view_audited_with_caller_ref_only(owner_client, db, tenant, calls):
+    numbers_ready(db)
+    assert run(owner_client, "caller_history", filters={**DAY, "caller_number": "+1 555 000 1111"}).status_code == 200
+    (event,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.caller_history_viewed")).all()
+    assert event.details == {"caller_ref": caller_data.caller_ref(tenant.id, "+15550001111")}
+    resp = run(owner_client, "caller_history", filters=DAY)
+    assert (resp.status_code, resp.json()["detail"]) == (422, "Enter the caller's phone number.")
+    run(owner_client, "top_callers")
+    (top,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.top_callers_viewed")).all()
+    assert set(top.details) == {"rows", "filters"} and "5550001111" not in str(top.details)  # Ruling 2
+    assert top.details["rows"] == 0  # two callers, one call each: no repeat callers
+
+
+def test_other_reports_and_preparing_views_write_no_view_line(owner_client, db, calls):
+    run(owner_client, "top_callers")  # still preparing: nothing was shown
+    numbers_ready(db)
+    run(owner_client, "call_detail")
+    assert not db.scalars(select(AuditEvent).where(AuditEvent.action.like("reports.%viewed"))).all()
+
+
+def test_caller_history_export_and_template_run_audit_caller_ref(owner_client, db, tenant, calls):
+    numbers_ready(db)
+    ref = caller_data.caller_ref(tenant.id, "+15550001111")
+    assert export(owner_client, "csv", caller_number="+1 555 000 1111").status_code == 200  # call_detail
+    resp = owner_client.post("/api/reports/caller_history/export", headers=CSRF, json={
+        "filters": {**DAY, "caller_number": "+1 555 000 1111"}, "format": "csv"})
+    assert resp.status_code == 200
+    lines = db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.exported")).all()
+    history = [e for e in lines if e.details["report"] == "caller_history"]
+    assert history[0].details["caller_ref"] == ref and "5550001111" not in str(history[0].details)
+    assert all("caller_ref" not in e.details for e in lines if e.details["report"] != "caller_history")
+
+
+def test_a_prepared_caller_history_download_audits_its_caller_ref(owner_client, db, tenant, owner):
+    from tests.report_helpers import make_ready_export
+
+    asked = ReportRequest(filters=ReportFilters(caller_number="+1 555 000 1111"))
+    job = make_ready_export(db, owner, tenant, report_key="caller_history", request_json=asked.model_dump_json())
+    other = make_ready_export(db, owner, tenant)
+    for j in (job, other):
+        assert owner_client.get(f"/api/reports/exports/{j.public_id}/download").status_code == 200
+    lines = {e.target_id: e.details for e in db.scalars(
+        select(AuditEvent).where(AuditEvent.action == "reports.export_downloaded"))}
+    assert lines[job.public_id]["caller_ref"] == caller_data.caller_ref(tenant.id, "+15550001111")
+    assert "caller_ref" not in lines[other.public_id] and "5550001111" not in str(lines)

@@ -86,23 +86,27 @@ def download_export(export_id: str, request: Request, db: Session = Depends(get_
     path = exports.ready_file(db, scope, export, request=request)
     media_type = render.FORMATS[export.fmt][0]
     name = render.file_name(export.report_key, export.created_at, export.fmt)
+    seen = {} if export.report_key != "caller_history" else registry.view_details(  # the caller's ref (F29)
+        REPORTS["caller_history"], ReportRequest.model_validate_json(export.request_json).filters, scope)
     audit_service.record_in(db, scope, "reports.export_downloaded", request=request, target_type="report_export",
                             target_id=export.public_id,
-                            details={"report": export.report_key, "format": export.fmt, "rows": export.rows})
+                            details={"report": export.report_key, "format": export.fmt, "rows": export.rows, **seen})
     db.commit()
     return FileResponse(path, media_type=media_type, filename=name,
                         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 @router.post("/{key}", response_model=ReportResult)
-def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
+def run_report(key: str, body: ReportRequest, request: Request, db: Session = Depends(get_db),
                scope: OrgScope = Depends(VIEW)) -> ReportResult:
     report = _report(key, scope)
     limit_per_user(_RUN, "report-run", scope.user.id)
-    request = body.model_copy(update={"filters": _checked(report, body.filters, scope)})
+    asked = body.model_copy(update={"filters": _checked(report, body.filters, scope)})
     ctx = report_context(db, scope, for_export=False)
-    if registry.waits(db, report, request.filters):
-        return registry.preparing(report, request.filters, scope, ctx)
-    return report.build(db, scope, request, ctx)
+    if registry.waits(db, report, asked.filters):
+        return registry.preparing(report, asked.filters, scope, ctx)
+    result = report.build(db, scope, asked, ctx)
+    registry.audit_view(db, scope, report, asked.filters, result, request, ctx)
+    return result
 
 
 @router.post("/{key}/export")
@@ -144,6 +148,7 @@ def export_response(db: Session, scope: OrgScope, request: Request, key: str, re
         rows = min(rows, exporters.PDF_ROW_LIMIT)
     audit_service.record_in(db, scope, "reports.exported", request=request, details={
         "report": key, "format": fmt, "rows": rows, "filters": scoped_audit_filters(filters, scope, ctx),
+        **registry.view_details(REPORTS[key], filters, scope),
         **({"template": template_id} if template_id is not None else {})})
     db.commit()
     headers = {"Content-Disposition":
