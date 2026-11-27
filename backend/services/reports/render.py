@@ -22,7 +22,7 @@ from backend.schemas.reports import (
     ReportResult,
 )
 from backend.services import local_time
-from backend.services.reports import exporters, registry
+from backend.services.reports import custom, exporters, registry
 from backend.services.reports.filters import (
     NO_DEPARTMENT,
     department_keys,
@@ -32,7 +32,8 @@ from backend.services.reports.filters import (
     scoped_filters,
     tenants_in_view,
 )
-from backend.services.reports.registry import REPORTS, ReportContext, ReportDef
+from backend.services.reports.refusals import CustomRefused
+from backend.services.reports.registry import ReportContext, ReportDef, report_def
 from backend.services.scope import OrgScope, resolve_scope
 
 __all__ = ["ALL_ORGANISATIONS", "FORMATS", "AccessChanged", "RenderOutcome", "RenderSpec", "count_rows",
@@ -186,7 +187,7 @@ def load_scope(db: Session, *, tenant_id: int, user_id: int, membership_id: int 
 
 def _request_for(db: Session, scope: OrgScope, spec: RenderSpec) -> tuple[ReportDef, ReportRequest]:
     saved = ReportRequest.model_validate_json(spec.request_json)
-    report = REPORTS[spec.report_key]
+    report = report_def(spec.report_key)
     if spec.template_id is None:
         req = saved
     else:
@@ -223,44 +224,49 @@ def render_in(db: Session, spec: RenderSpec, out_path: Path) -> RenderOutcome:
                        needs_export=spec.needs_export)
     if scope_fingerprint(scope) != spec.fingerprint:
         raise AccessChanged("The access changed after the download was asked for")
-    if not registry.runnable(REPORTS[spec.report_key], scope):  # S2: the same rules as the screen, every time
+    report = report_def(spec.report_key)
+    if report is None or not registry.runnable(report, scope):  # S2: the same rules as the screen, every time
         raise AccessChanged("The account can no longer run this report")
     report, req = _request_for(db, scope, spec)
     try:
-        req = req.model_copy(update={"filters": registry.check(report, req.filters, scope)})
+        filters = registry.check(report, req.filters, scope, definition=req.definition)
+        req = req.model_copy(update={"filters": filters})
+    except CustomRefused:
+        raise  # its own words (the worker fails the job with them); picklable, so it crosses the pool
     except registry.Refused:
         raise AccessChanged("The report can no longer run as it was asked for") from None
+    row_cap = spec.row_cap
+    if req.definition is not None:  # a table that decrypts each row stops sooner, and its note names that cap
+        row_cap = min(row_cap, custom.custom_row_cap(req.definition, scope) or row_cap)
     streamed = report.stream is not None
-    ctx = dataclasses.replace(report_context(db, scope, for_export=True), row_cap=spec.row_cap, streamed=streamed)
+    ctx = dataclasses.replace(report_context(db, scope, for_export=True), row_cap=row_cap, streamed=streamed)
     result = report.build(db, scope, req, ctx)
-    if streamed:
-        source: Iterable[list[dict]] = report.stream(db, scope, req, ctx)
-    else:
-        source = [result.tables[0].rows] if result.tables else []
-    rows = 0
+    source: Iterable[list[dict | exporters.Line]] | None = report.stream(db, scope, req, ctx) if streamed else None
+    rows = 0 if streamed or not result.tables else len(result.tables[0].rows)
 
-    def counted() -> Iterator[list[dict]]:
+    def counted() -> Iterator[list[dict | exporters.Line]]:
         nonlocal rows
-        for chunk in source:
-            rows += len(chunk)
+        for chunk in source:  # only rows count: never a group's heading or subtotal
+            rows += sum(1 for item in chunk if isinstance(item, dict) or item[0] == "row")
             yield chunk
+
+    chunks = counted() if streamed else None  # None: the table's own lines, its groups included
 
     part = out_path.with_name(out_path.name + ".part")
     try:
         with _open_part(part) as raw:
             if spec.fmt == "csv":
                 text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
-                exporters.write_csv(result, text, counted(), spec.row_cap)
+                exporters.write_csv(result, text, chunks, row_cap)
                 text.flush()
                 text.detach()  # raw is closed by its own with
             elif spec.fmt == "xlsx":
-                exporters.write_xlsx(result, raw, counted(), spec.row_cap)
+                exporters.write_xlsx(result, raw, chunks, row_cap)
             else:
-                if result.tables:  # at most the PDF cap, because of row_cap
-                    rows_in = [row for chunk in counted() for row in chunk]
+                if chunks is not None and result.tables:  # at most the PDF cap, because of row_cap
                     result = result.model_copy(update={"tables": [
-                        result.tables[0].model_copy(update={"rows": rows_in}), *result.tables[1:]]})
-                raw.write(exporters.to_pdf(result, spec.row_cap))
+                        exporters.lines_to_table(result.tables[0], chunks), *result.tables[1:]]})
+                raw.write(exporters.to_pdf(result, row_cap))
         os.replace(part, out_path)
     except BaseException:
         part.unlink(missing_ok=True)

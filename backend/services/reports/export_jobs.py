@@ -24,7 +24,8 @@ from backend.database import utcnow
 from backend.models import ReportExport, Tenant
 from backend.services import email_service, identity, public_links
 from backend.services.reports import epoch, exports
-from backend.services.reports.registry import REPORTS
+from backend.services.reports.refusals import CustomRefused
+from backend.services.reports.registry import report_def
 from backend.services.reports.render import AccessChanged, RenderOutcome, RenderSpec, load_scope, row_cap_for
 from backend.services.reports.templates import TemplateRefused
 from backend.services.reports.worker import PoolStopped, RenderCrashed, RenderPool, RenderTimeout
@@ -185,7 +186,7 @@ def notify_ready(db: Session, export_id: int) -> bool:
     config = email_service.resolve_smtp_config(db, tenant)
     if config is None or not email_service.is_encrypted(config):
         return False
-    title, fmt_name, rows = REPORTS[row.report_key].title, FORMAT_NAMES[row.fmt], row.rows or 0
+    title, fmt_name, rows = report_def(row.report_key).title, FORMAT_NAMES[row.fmt], row.rows or 0
     link = public_links.public_url("/reports#downloads")
     subject = email_service.clean_subject(f"[{tenant.name}] Your {title} download is ready")
     text = (f"Your {title} download for {tenant.name} ({fmt_name}, {rows:,} rows) is ready.\n\n"
@@ -222,6 +223,8 @@ async def run_next(session_factory: sessionmaker, pool: RenderPool) -> bool:
     except AccessChanged:
         await asyncio.to_thread(_with_session, session_factory, fail, claimed, ACCESS_CHANGED_WAITING,
                                 "access_changed")
+    except CustomRefused as refusal:  # a custom report they can no longer run as defined: its own words, no retry
+        await asyncio.to_thread(_with_session, session_factory, fail, claimed, refusal.detail, "refused")
     except TemplateRefused as refusal:  # Q9: the template's own words, never a wider build
         await asyncio.to_thread(_with_session, session_factory, fail, claimed, refusal.detail or FAILED_ERROR,
                                 "template_refused")

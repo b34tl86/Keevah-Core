@@ -7,9 +7,11 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from backend.permissions import Cap
+from backend.schemas.report_builder import CustomDefinition
 from backend.schemas.reports import ReportFilters, ReportRequest, ReportResult
 from backend.services import audit_service, caller_data, caller_numbers
-from backend.services.reports.audit import scoped_audit_filters
+from backend.services.reports import custom
+from backend.services.reports.audit import audit_definition, scoped_audit_filters
 from backend.services.reports.call_detail import build_call_detail, stream_call_detail
 from backend.services.reports.callers import (
     build_caller_history,
@@ -31,8 +33,10 @@ from backend.services.reports.refusals import (
     NOTHING_READABLE,
     ONE_ORGANISATION,
     ONE_ORGANISATION_LIST,
+    ONLY_CUSTOM,
     PREPARING,
     REPORT_NOT_FOUND,
+    CustomRefused,
     Refused,
 )
 from backend.services.reports.spam import build_spam_and_blocked, count_spam
@@ -75,9 +79,10 @@ class ReportDef:
     needs_number: bool = False  # about one caller: needs a caller number that reads as a phone number
 
 
-__all__ = ["LIST_TOO_BIG_TO_QUEUE", "NEED_NUMBER", "NOTHING_READABLE", "ONE_ORGANISATION", "ONE_ORGANISATION_LIST",
-           "PREPARING", "REPORTS", "REPORT_NOT_FOUND", "Refused", "ReportContext", "ReportDef", "audit_view", "check",
-           "preparing", "runnable", "view_details", "waits"]
+__all__ = ["CUSTOM", "LIST_TOO_BIG_TO_QUEUE", "NEED_NUMBER", "NOTHING_READABLE", "ONE_ORGANISATION",
+           "ONE_ORGANISATION_LIST", "ONLY_CUSTOM", "PREPARING", "REPORTS", "REPORT_NOT_FOUND", "CustomRefused",
+           "Refused", "ReportContext", "ReportDef", "audit_view", "check", "preparing", "report_def", "runnable",
+           "view_details", "waits"]
 
 
 def runnable(report: ReportDef, scope: OrgScope) -> bool:
@@ -85,11 +90,22 @@ def runnable(report: ReportDef, scope: OrgScope) -> bool:
     return report.needs is None or scope.can(report.needs)
 
 
-def check(report: ReportDef, filters: ReportFilters, scope: OrgScope, *, queued: bool = False) -> ReportFilters:
+def check(report: ReportDef, filters: ReportFilters, scope: OrgScope, *, queued: bool = False,
+          definition: CustomDefinition | None = None) -> ReportFilters:
     """The one place that decides whether a report runs as asked: the filters with the scope's organisation and the
-    number list normalised, or Refused. `queued`: the download will be a background job, which never takes a list."""
+    number list normalised, or Refused. `queued`: the download will be a background job, which never takes a list.
+    `definition`: a custom report's, which it needs and which no other report takes; custom.refusal decides whether
+    this person may run it (CustomRefused, a 422)."""
     if not runnable(report, scope):
         raise Refused(404, REPORT_NOT_FOUND)
+    if report.key == CUSTOM.key:
+        if definition is None:
+            raise CustomRefused(custom.CHOOSE_COLUMNS)
+        refused = custom.refusal(scope, definition)  # looked up at call time, so a test can stand in for it
+        if refused is not None:
+            raise refused
+    elif definition is not None:
+        raise Refused(422, ONLY_CUSTOM)
     filters = filters.model_copy(update={"tenant_id": scope.tenant_id})
     if filters.number_list:
         if scope.tenant is None:
@@ -108,9 +124,16 @@ def check(report: ReportDef, filters: ReportFilters, scope: OrgScope, *, queued:
     return filters
 
 
-def waits(db: Session, report: ReportDef, filters: ReportFilters) -> bool:
-    """The report needs caller numbers that are still being filled in."""
-    return (report.callers or bool(filters.number_list)) and not caller_numbers.ready(db)
+def _by_caller(definition: CustomDefinition | None) -> bool:
+    return definition is not None and definition.group_by == "caller"
+
+
+def waits(db: Session, report: ReportDef, filters: ReportFilters,
+          definition: CustomDefinition | None = None) -> bool:
+    """The report needs caller numbers that are still being filled in: a caller report, a number list, or a custom
+    report grouped by caller."""
+    return ((report.callers or bool(filters.number_list) or _by_caller(definition))
+            and not caller_numbers.ready(db))
 
 
 def preparing(report: ReportDef, filters: ReportFilters, scope: OrgScope, ctx: ReportContext) -> ReportResult:
@@ -131,16 +154,20 @@ def view_details(report: ReportDef, filters: ReportFilters, scope: OrgScope) -> 
 
 
 def audit_view(db: Session, scope: OrgScope, report: ReportDef, filters: ReportFilters, result: ReportResult,
-               request: Request | None, ctx: ReportContext) -> None:
+               request: Request | None, ctx: ReportContext, definition: CustomDefinition | None = None) -> None:
     """The line for a caller report shown on screen; other reports' views aren't recorded. Commits when it writes.
     Top and repeat callers lists many callers the viewer didn't name: its row count and filters, no ref per caller
-    (Ruling 2)."""
+    (Ruling 2). A custom report grouped by caller is recorded the same way, with its definition (never a label); its
+    rows are the summary's groups or the table's calls."""
     if report.key == "caller_history":
         audit_service.record_in(db, scope, "reports.caller_history_viewed", request=request,
                                 details=view_details(report, filters, scope))
-    elif report.key == "top_callers":
-        audit_service.record_in(db, scope, "reports.top_callers_viewed", request=request, details={
-            "rows": result.tables[0].total_rows, "filters": scoped_audit_filters(filters, scope, ctx)})
+    elif report.key == "top_callers" or (report.key == CUSTOM.key and _by_caller(definition)):
+        details = {"rows": result.tables[0].total_rows if result.tables else 0,
+                   "filters": scoped_audit_filters(filters, scope, ctx)}
+        if definition is not None:
+            details["definition"] = audit_definition(definition)
+        audit_service.record_in(db, scope, "reports.top_callers_viewed", request=request, details=details)
     else:
         return
     db.commit()
@@ -169,3 +196,14 @@ REPORTS: dict[str, ReportDef] = {d.key: d for d in (
     ReportDef("staff_dial_out", "Staff dial-out", "Outside calls staff made through Keeva, by person.",
               build_staff_dial_out, count=count_dial_out),
 )}
+
+# A report a person defines (Project 5): not listed with the ready-made ones, run by its key with a definition.
+# No count (a download counts the calls the filters match) and no needs: custom.refusal decides per definition.
+CUSTOM = ReportDef("custom", custom.TITLE, "Your own columns, grouping and layout.", custom.build_custom,
+                   stream=custom.stream_custom)
+
+
+def report_def(key: str) -> ReportDef | None:
+    """The report with this key, the custom one included; None for a key that names none. Every lookup by key outside
+    this module goes through here, so "custom" is never a KeyError."""
+    return CUSTOM if key == CUSTOM.key else REPORTS.get(key)
