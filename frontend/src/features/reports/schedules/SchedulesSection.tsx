@@ -10,15 +10,18 @@ import type { ReportTemplate } from "../templates";
 import { deleteSchedule, pauseSchedule, resumeSchedule, scheduleKeys, schedulesQuery, sendScheduleNow } from "./api";
 import { ScheduleDialog } from "./ScheduleDialog";
 import type { Schedule } from "./types";
-import { cadenceText, FORMAT_TEXT, nextRunText, PAUSE_TEXT } from "./words";
+import { cadenceText, FORMAT_TEXT, nextRunText, PAUSE_TEXT, REASON_TEXT } from "./words";
 
 const SENDING = "Sending within a minute.";
 
-function lastSent(run: NonNullable<Schedule["last_run"]>, zone: string): string {
+/** "Last sent" when anything went; otherwise "Last run", with why nothing went when the server says. */
+function lastRun(run: NonNullable<Schedule["last_run"]>, zone: string): string {
   const stamp = /(?:Z|[+-]\d\d:?\d\d)$/.test(run.at) ? run.at : `${run.at}Z`; // the server's stamps are UTC, unmarked
   const date = new Intl.DateTimeFormat("en-GB", { timeZone: zone, day: "numeric", month: "short" }).format(new Date(stamp));
   const failed = run.failed > 0 ? `, ${run.failed} failed` : "";
-  return `Last sent ${date}: ${run.sent} sent, ${run.skipped} skipped${failed}`;
+  if (run.sent > 0) return `Last sent ${date}: ${run.sent} sent, ${run.skipped} skipped${failed}`;
+  const why = (run.status === "failed" || run.status === "skipped") && run.reason ? REASON_TEXT[run.reason] : undefined;
+  return `Last run ${date}: ${why ?? `nothing sent, ${run.skipped} skipped${failed}`}`;
 }
 
 export function SchedulesSection({ template, tenantId = null }: { template: ReportTemplate; tenantId?: number | null }) {
@@ -112,7 +115,7 @@ function ScheduleRow({ schedule, template, tenantId, onEdit }: {
             <span>{schedule.paused_reason ? PAUSE_TEXT[schedule.paused_reason] : "Paused"}</span>
           )}
         </p>
-        {schedule.last_run && <p className="text-sm text-muted-foreground">{lastSent(schedule.last_run, schedule.time_zone)}</p>}
+        {schedule.last_run && <p className="text-sm text-muted-foreground">{lastRun(schedule.last_run, schedule.time_zone)}</p>}
         <p role={status?.failed ? "alert" : "status"} className={cn("text-sm", status?.failed ? "text-destructive" : "text-muted-foreground")}>
           {status?.text}
         </p>

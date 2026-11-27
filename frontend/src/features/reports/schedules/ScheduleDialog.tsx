@@ -15,6 +15,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { can } from "@/lib/capabilities";
 import { errorMessage } from "@/lib/errors";
+import { pluralize } from "@/lib/format";
 import type { ReportTemplate } from "../templates";
 import { changeSchedule, createSchedule, recipientsQuery, scheduleKeys } from "./api";
 import type { Delivery, Every, Schedule, ScheduleChange, ScheduleFormat } from "./types";
@@ -82,7 +83,10 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
   // Without Share, the only person is yourself; the server decides who is listed, and this keeps to it.
   const people = (options?.people ?? []).filter((p) => canShare || p.is_you);
   const you = people.find((p) => p.is_you);
-  const chosen = picked ?? (you ? [you.membership_id] : []);
+  // A stored recipient the server no longer lists (switched off, or gone) can't be shown or saved: they're taken off.
+  const listed = options ? new Set(options.people.map((p) => p.membership_id)) : null;
+  const chosen = picked ? picked.filter((p) => listed === null || listed.has(p)) : you ? [you.membership_id] : [];
+  const takenOff = listed && schedule ? schedule.recipients.filter((r) => !listed.has(r.membership_id)).length : 0;
 
   const attachmentBlocked = !canExport
     ? "Attachments need Download reports."
@@ -123,7 +127,8 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
 
   const place = error ? placeOf(error) : null;
   const under = (where: Place) => (place === where && error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null);
-  const zone = user.active?.time_zone ?? user.time_zone;
+  // The schedule's organisation, which for an operator isn't their own
+  const zone = schedule?.time_zone ?? options?.time_zone;
   const title = schedule ? "Change the scheduled email" : "Schedule an email";
 
   return (
@@ -178,7 +183,7 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
         <Field>
           <FieldLabel htmlFor={`${id}-at`}>At</FieldLabel>
           <Input id={`${id}-at`} type="time" required value={at} onChange={(e) => setAt(e.target.value)} aria-describedby={`${id}-zone`} />
-          <Hint id={`${id}-zone`}>{`In ${zone}, ${user.active?.tenant_name ?? "the organisation"}'s time zone.`}</Hint>
+          <Hint id={`${id}-zone`}>{zone ? `In ${zone}, ${options?.organisation ?? "the organisation"}'s time zone.` : "In the organisation's time zone."}</Hint>
         </Field>
       </div>
 
@@ -218,6 +223,7 @@ function ScheduleForm({ template, schedule, onOpenChange, tenantId = null, onPen
             </div>
           );
         })}
+        {takenOff > 0 && <Hint>{`${pluralize(takenOff, "person", "people")} who can no longer receive this will be taken off.`}</Hint>}
         {!canShare && <Hint>Sending it to others needs Share report templates.</Hint>}
         {under("to")}
       </FieldSet>

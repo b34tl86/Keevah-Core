@@ -37,6 +37,10 @@ describe("PAUSE_TEXT", () => {
 });
 
 describe("other words", () => {
+  it("says caller data was erased the way the activity log does", () => {
+    expect(REASON_TEXT.erased_during_build).toBe("Caller data was erased while the report was being made");
+  });
+
   it("names deliveries and formats", () => {
     expect(DELIVERY_TEXT.link).toBeTruthy();
     expect(DELIVERY_TEXT.attachment).toBeTruthy();

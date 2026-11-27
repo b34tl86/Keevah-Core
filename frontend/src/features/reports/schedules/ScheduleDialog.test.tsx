@@ -62,11 +62,34 @@ it("only sends a this-month or last-month template monthly", async () => {
   expect(within(d).getByLabelText("On day")).toBeInTheDocument();
 });
 
-it("names the organisation's time zone under the time", async () => {
-  mockRecipients();
-  show(makeMe("manager", { time_zone: "Asia/Dubai" }));
+it("names the schedule's organisation and its time zone under the time, not the person's own", async () => {
+  mockRecipients({ organisation: "Harbourline", time_zone: "Asia/Dubai" });
+  show(makeMe("manager", { time_zone: "Europe/London" }));
   const d = await dialog();
-  expect(within(d).getByText("In Asia/Dubai, Acme Corp's time zone.")).toBeInTheDocument();
+  expect(await within(d).findByText("In Asia/Dubai, Harbourline's time zone.")).toBeInTheDocument();
+});
+
+it("names an existing schedule's own time zone", async () => {
+  mockRecipients({ organisation: "Harbourline", time_zone: "Asia/Dubai" });
+  show(makeMe("manager"), makeTemplate(), makeSchedule({ time_zone: "Asia/Tokyo" }));
+  const d = await dialog();
+  expect(within(d).getByText(/^In Asia\/Tokyo/)).toBeInTheDocument();
+});
+
+it("takes off, and says so, recipients who can no longer receive it", async () => {
+  const gone = makePerson({ membership_id: 13, name: "Gone", email: null, is_you: false });
+  mockRecipients({ people: [makePerson()] });
+  const changes: unknown[] = [];
+  server.use(http.put("/api/report-schedules/:id", async ({ request }) => {
+    changes.push(await request.json());
+    return HttpResponse.json(makeSchedule());
+  }));
+  const { user } = show(makeMe("owner"), makeTemplate(), makeSchedule({ recipients: [makePerson(), gone] }));
+  const d = await dialog();
+  expect(await within(d).findByText("1 person who can no longer receive this will be taken off.")).toBeInTheDocument();
+  await user.click(within(d).getByRole("button", { name: "Save schedule" }));
+  await waitFor(() => expect(changes).toHaveLength(1));
+  expect(changes[0]).toMatchObject({ recipients: [11] });
 });
 
 it("saves a weekly schedule to yourself", async () => {
