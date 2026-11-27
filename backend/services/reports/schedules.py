@@ -641,7 +641,12 @@ def _template_problem(db: Session, schedule: ReportSchedule, scope: OrgScope) ->
         filters = templates.load_filters(template)  # before any range check (T5)
         if range_problem(filters, schedule.every):
             return "range"
-        templates.template_request(db, scope, template, 1, template.sort, template.desc)
+        request = templates.template_request(db, scope, template, 1, template.sort, template.desc)
+        report = registry.REPORTS.get(template.report_key)
+        if report is not None:  # as a run would check it, in the owner's access: one that can't run pauses once
+            registry.check(report, request.filters, scope)
+    except registry.Refused as refused:
+        return "owner_access" if refused.status == 404 else "unreadable"
     except templates.MissingDepartment:
         return "missing_department"
     except templates.OutsideDepartments:
@@ -834,9 +839,13 @@ def _domain(email: str) -> str | None:
     return email.rsplit("@", 1)[1].lower() if "@" in email else None
 
 
+UNRUNNABLE = "paused:unreadable"  # recipient_for: the template can't run for anyone, so the schedule pauses
+
+
 def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient | str:
-    """The recipient's copy, as their own access allows it now (S1), or why they get nothing. The address is the user
-    record's; the epoch is read here, for each recipient (T15)."""
+    """The recipient's copy, as their own access allows it now (S1), or why they get nothing; UNRUNNABLE when the
+    template itself can't run, so the schedule pauses. The address is the user record's; the epoch is read here, for
+    each recipient (T15)."""
     tenant = _fresh(db, Tenant, plan.tenant_id)
     membership = _fresh(db, Membership, membership_id)
     if (tenant is None or not tenant.is_active or membership is None or not membership.is_active
@@ -867,8 +876,8 @@ def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient |
     if report is not None:  # an unknown report is Unreadable, refused above
         try:
             request = request.model_copy(update={"filters": registry.check(report, request.filters, rscope)})
-        except registry.Refused:
-            return "no_calls_view"
+        except registry.Refused as refused:  # only "they can't run this report" is no_calls_view
+            return "no_calls_view" if refused.status == 404 else UNRUNNABLE
         if registry.waits(db, report, request.filters):  # never a copy that undercounts while numbers are filled in
             return "preparing"
     # The days the run was meant for, pinned: a catch-up run never covers the days around now
@@ -921,7 +930,9 @@ def _next_recipient(db: Session, plan: RunPlan, membership_id: int) -> Recipient
     if not _run_live(db, plan):
         return None
     found = recipient_for(db, plan, membership_id)
-    if isinstance(found, str):
+    if found == UNRUNNABLE:
+        _pause_now(db, plan, "unreadable")
+    elif isinstance(found, str):
         _skip(db, plan, membership_id, found)
     return found
 
@@ -1094,7 +1105,7 @@ async def _recipient_round(plan: RunPlan, membership_id: int, config, off, pool:
         if found is None:
             return "stop"
         if isinstance(found, str):
-            return "skipped"
+            return found if found == UNRUNNABLE else "skipped"
         return await _send_one(plan, found, config, off, pool)
     except PoolStopped:
         raise

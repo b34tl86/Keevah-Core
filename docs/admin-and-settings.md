@@ -423,6 +423,8 @@ adviser.*
 
 The call table has a `caller_e164` column: the caller ID in standard form, using the organisation's country code ("+971…" and "0…" are one caller). Calls get it when they are saved. A caller ID that isn't a number ("anonymous", an extension) is left empty and never grouped as one caller. `services/caller_numbers.py` holds the one function that makes it (`normalise`). Older calls are filled by the `caller_numbers` job, which runs every minute and reads 500 calls at a time; its progress is the `caller_numbers_backfill` state, so a restart carries on. The index on the column is built when the job finishes, never at upgrade or start-up. Until then, reports that group callers, and any run with a list of caller numbers, answer "Preparing caller numbers…" (a download answers 409). Changing an organisation's country code restarts the job, and it re-reads every organisation's calls.
 
+Known limits: Caller history matches one number exactly and doesn't add numbers merged into the same contact (Settings → Privacy "Find a caller" does), and its templates can't be cloned, because the caller number isn't copied. Report requests under `/api/reports` that carry a body must send a `Content-Length`: a chunked body is refused with 411, even with a length, and a body over 1 MB with 413 (`middleware/body_limit.py`). Building the index holds SQLite's write lock for a few seconds. A background download of a caller report built while the job re-reads numbers after a country-code change may count a caller under both forms.
+
 ### Scheduled report emails
 
 A saved report template can be emailed on a schedule (`reports.schedule`, **Schedule reports**: Owners, Admins and

@@ -539,3 +539,46 @@ def test_a_queued_caller_history_download_audits_its_caller_ref(owner_client, db
         select(AuditEvent).where(AuditEvent.action == "reports.export_requested"))}
     assert lines["caller_history"]["caller_ref"] == caller_data.caller_ref(tenant.id, "+15550001111")
     assert "caller_ref" not in lines["call_detail"] and "5550001111" not in str(lines)
+
+
+def test_a_stored_request_that_no_longer_reads_is_refused_cleanly(owner_client, db, tenant, owner):
+    """Final review M1: a Caller history download whose stored request stopped validating is refused, not a 500."""
+    from backend.services.reports import exports
+    from tests.report_helpers import make_ready_export
+
+    job = make_ready_export(db, owner, tenant, report_key="caller_history",
+                            request_json='{"filters": {"range": "no such range"}}')
+    resp = owner_client.get(f"/api/reports/exports/{job.public_id}/download")
+    assert (resp.status_code, resp.json()["detail"]) == (410, exports.EXPIRED_MESSAGE)
+    assert not db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.export_downloaded")).all()
+
+
+async def _through_body_limit(method: str, headers: list[tuple[bytes, bytes]]) -> tuple[int, bool]:
+    from backend.middleware.body_limit import BodyLimit
+
+    reached, sent = [], []
+
+    async def app(scope, receive, send):
+        reached.append(True)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+    scope = {"type": "http", "method": method, "path": "/api/reports/call_detail", "headers": headers}
+    await BodyLimit(app)(scope, receive, send)
+    return sent[0]["status"], bool(reached)
+
+
+async def test_a_length_with_chunked_encoding_is_refused():
+    """Final review I2: under h11 the chunked body wins over Content-Length, so any transfer-encoding is 411."""
+    both = [(b"content-length", b"10"), (b"transfer-encoding", b"chunked")]
+    assert await _through_body_limit("POST", both) == (411, False)
+    assert await _through_body_limit("POST", [(b"Transfer-Encoding", b"chunked"), (b"Content-Length", b"10")]) == (
+        411, False)
+    assert await _through_body_limit("POST", []) == (200, True)  # no body at all: not 411
+    assert await _through_body_limit("PATCH", [(b"content-length", b"2000000")]) == (413, False)
+    assert await _through_body_limit("PUT", [(b"content-length", b"10")]) == (200, True)
