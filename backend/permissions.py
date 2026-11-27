@@ -200,6 +200,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "silence_prompt_seconds": Cap.SETTINGS_RECEPTION, "silence_hangup_seconds": Cap.SETTINGS_RECEPTION,
     "notification_email": Cap.SETTINGS_RECEPTION, "email_trigger": Cap.SETTINGS_RECEPTION,
     "email_include_transcript": Cap.SETTINGS_RECEPTION,
+    "report_attachment_domains": Cap.SETTINGS_RECEPTION,  # T19: same permission as the email summaries
     "ai_notice_template": Cap.SETTINGS_AI_NOTICE, "ai_notice_enabled": Cap.SETTINGS_AI_NOTICE,
     "opening_hours": Cap.SETTINGS_HOURS,
     "ai_fallback_extension": Cap.SETTINGS_DEPARTMENTS, "department_extensions": Cap.SETTINGS_DEPARTMENTS,

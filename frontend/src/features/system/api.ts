@@ -46,6 +46,8 @@ export interface SystemEmailSettings {
   smtp_from_email: string | null;
   smtp_use_tls: boolean;
   has_smtp_password: boolean;
+  /** Read only: whether mail goes out encrypted (TLS, or port 465). */
+  encrypted: boolean;
 }
 
 export interface SystemEmailSettingsUpdate {

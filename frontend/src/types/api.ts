@@ -474,6 +474,8 @@ export interface Tenant {
   email_trigger?: "all" | "action_required";
   /** Off unless chosen: summary emails leave the transcript out. */
   email_include_transcript?: boolean;
+  /** Domains whose members get a scheduled report as a file; empty: links only. */
+  report_attachment_domains?: string[];
   /** Phone wiring on Keevah's Asterisk (super admins set it): the trunk (PJSIP endpoint) and route (context). */
   asterisk_trunk?: string | null;
   asterisk_context?: string | null;
@@ -534,6 +536,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   ai_notice_template?: string | null;
   ai_notice_enabled?: boolean;
   email_include_transcript?: boolean;
+  /** Domains whose members get a scheduled report as a file; empty: links only. */
+  report_attachment_domains?: string[];
   /** Replaces the saved options. Options for a department not in department_extensions are refused (422). */
   department_options?: Record<string, DepartmentOptions>;
   /** Replaces the saved list. Anyone no longer on it loses their dial-out PIN. */

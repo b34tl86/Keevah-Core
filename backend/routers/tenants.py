@@ -323,6 +323,8 @@ def update_tenant(
         schedules.replan_tenant(db, tenant, utcnow())
     transcript_changed = "email_include_transcript" in changed
     changed.pop("email_include_transcript", None)  # audited on its own below
+    domains_changed = "report_attachment_domains" in changed
+    domains_before = changed.pop("report_attachment_domains", None)  # audited on its own below, as domain names only
     notice_changed = "ai_notice_template" in changed
     notice_before = changed.pop("ai_notice_template", None)  # and this
     waiting_changed = "waiting_audio" in changed
@@ -338,6 +340,9 @@ def update_tenant(
     if transcript_changed:
         _audit(db, "tenant.email_transcript_changed", scope, tenant, request,
                details={"include": tenant.email_include_transcript})
+    if domains_changed:
+        _audit(db, "tenant.report_attachment_domains_changed", scope, tenant, request,
+               details={"before": list(domains_before or []), "after": list(tenant.report_attachment_domains)})
     if wiring:
         _audit(db, "tenant.wiring_changed", scope, tenant, request, details={"changes": wiring})
     if notice_changed:

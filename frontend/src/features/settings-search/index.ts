@@ -251,6 +251,7 @@ export const SETTINGS: readonly Setting[] = [
   },
 
   { ...EMAIL_SUMMARIES, label: "Email summaries", id: "notifications", words: ["alerts", "summaries", "emails"] },
+  { ...EMAIL_SUMMARIES, label: "Report attachments", id: "report-attachments", words: ["attachments", "domains", "scheduled reports"] },
   {
     ...EMAIL_SUMMARIES,
     label: "Send call summaries to",
