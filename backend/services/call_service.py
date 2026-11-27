@@ -12,7 +12,6 @@ from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
 from backend.services import call_blocking, call_facts, call_tally, caller_data, local_time, returning_callers, test_calls
 from backend.services.knowledge import questions as knowledge_questions
-from backend.services.phone_numbers import e164
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +191,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
                                   summary_department=data.summary_department, wait_seconds=data.transfer_wait_seconds)
     # A number that asked not to be recorded or transcribed (issue #37): the call keeps its time and outcome only,
     # its questions aren't kept, and the caller is never saved as a contact.
-    private = caller_data.is_opted_out(db, tenant_id, e164(data.caller_id, tenant.country_code))
+    private = caller_data.is_opted_out(db, tenant_id, log.caller_e164)
     if private:
         caller_data.keep_private(log)
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is

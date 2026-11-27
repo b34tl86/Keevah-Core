@@ -87,12 +87,16 @@ class CallLog(Base):
     transfer_wait_seconds: Mapped[int | None]
     # The call came outside opening hours; null: the organisation has no opening hours.
     after_hours: Mapped[bool | None]
+    # The caller's number in E.164 with the organisation's country code; null: not a phone number (or not read yet).
+    caller_e164: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     __table_args__ = (
         Index("ix_call_logs_tenant_started", "tenant_id", "started_at"),
         Index("ix_call_logs_tenant_department", "tenant_id", "department"),
         Index("ix_call_logs_tenant_disposition", "tenant_id", "disposition"),
+        # Built by the caller-number job once every call is filled (caller_numbers), not at upgrade.
+        Index("ix_call_logs_tenant_caller_e164", "tenant_id", "caller_e164"),
     )
 
     transcripts: Mapped[list[Transcript]] = relationship(
