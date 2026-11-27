@@ -3,11 +3,11 @@ import csv
 import io
 import math
 import re
-from collections.abc import Iterable, Iterator
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable, Iterator
+from datetime import UTC, date, datetime
 from functools import cache, cached_property, partial
 from itertools import chain, groupby
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, Literal, TextIO
 from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
@@ -16,9 +16,10 @@ from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
-from reportlab.graphics.shapes import Drawing, Rect, String
+from reportlab.graphics.shapes import Drawing, PolyLine, Rect, String
+from reportlab.graphics.shapes import Line as RuleLine
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.pagesizes import A4, LETTER, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
@@ -35,7 +36,15 @@ from reportlab.platypus import (
 )
 
 from backend.config import PROJECT_DIR
-from backend.schemas.reports import Column, Heatmap, ReportResult, StackedBars
+from backend.schemas.report_builder import DateFormat, DurationFormat, Formats
+from backend.schemas.reports import (
+    Column,
+    GroupBlock,
+    Heatmap,
+    LineChart,
+    ReportResult,
+    StackedBars,
+)
 from backend.schemas.reports import Table as ReportTable
 from backend.services import local_time
 from backend.services.csv_export import csv_safe
@@ -71,12 +80,34 @@ def _is_iso_time(column: Column, value: str) -> bool:
     return True
 
 
-def cell_text(column: Column, value, zone: ZoneInfo) -> str:
-    """A cell as the screen writes it; the one display rule for CSV and PDF."""
+def _hms(seconds: int) -> str:
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02}:{rest % 60:02}"
+
+
+# A custom report's value formats: each a fixed pair, (the text rule, the Excel number format), so the screen
+# (cells.ts formatCell), CSV, PDF and Excel agree. A datetime adds " HH:MM" to the text and " hh:mm" to the format.
+DATE_FORMATS: dict[DateFormat, tuple[Callable[[date], str], str]] = {
+    "d mmm yyyy": (lambda d: f"{d.day} {d:%b %Y}", "d mmm yyyy"),
+    "dd/mm/yyyy": (lambda d: f"{d:%d/%m/%Y}", "dd/mm/yyyy"),
+    "yyyy-mm-dd": (lambda d: f"{d:%Y-%m-%d}", "yyyy-mm-dd"),
+}
+# (the text rule, the Excel format for a value). "seconds" keeps the value whole seconds in Excel too.
+DURATION_FORMATS: dict[DurationFormat, tuple[Callable[[int], str], Callable[[int], str]]] = {
+    "m:ss": (duration_text, lambda s: "m:ss" if s < 3600 else "[h]:mm:ss"),  # today's behaviour
+    "h:mm:ss": (_hms, lambda s: "[h]:mm:ss"),
+    "seconds": (lambda s: str(int(s)), lambda s: "0"),
+}
+_PHASE_ONE = Formats(date="yyyy-mm-dd", duration="m:ss")  # a ready-made report's downloads, unchanged
+
+
+def cell_text(column: Column, value, zone: ZoneInfo, formats: Formats | None = None) -> str:
+    """A cell as the screen writes it; the one display rule for CSV and PDF. `formats`: a custom report's."""
+    formats = formats or _PHASE_ONE
     if isinstance(value, str) and not _is_iso_time(column, value):
         return value  # text is text, whatever the column's kind
     if column.kind == "duration":
-        return duration_text(value)  # "—" for none, as on screen
+        return "—" if value is None else DURATION_FORMATS[formats.duration][0](value)  # "—" for none, as on screen
     if value is None:
         return ""
     if column.kind == "percent":
@@ -84,13 +115,71 @@ def cell_text(column: Column, value, zone: ZoneInfo) -> str:
     if column.kind == "bool":
         return "Yes" if value else "No"
     if column.kind == "datetime":
-        return f"{_local(value, zone):%Y-%m-%d %H:%M}"
+        moment = _local(value, zone)
+        return f"{DATE_FORMATS[formats.date][0](moment)} {moment:%H:%M}"
     return str(value)  # int (no separators, so a spreadsheet reads a number) and text
 
 
+# --- A table as lines: its rows with a custom report's group headings, subtotals and the total in place
+LineKind = Literal["heading", "row", "subtotal", "total"]
+Line = tuple[LineKind, dict | str]  # a heading's value is its label; every other line's is a row dict
+
+
+def _items(table: ReportTable) -> list[dict | Line]:
+    """The table's own rows, each block of `groups` with its heading before and its subtotal after."""
+    out: list[dict | Line] = []
+    at = 0
+    for block in table.groups:
+        out += table.rows[at:block.start]  # rows outside any block (none in practice)
+        out.append(("heading", block.label))
+        out += table.rows[max(at, block.start):block.start + block.count]
+        if block.subtotal is not None:
+            out.append(("subtotal", block.subtotal))
+        at = max(at, block.start + block.count)
+    out += table.rows[at:]
+    return out
+
+
+def table_lines(table: ReportTable, chunks: Iterable[list[dict | Line]] | None = None) -> Iterator[Line]:
+    """Every line a download writes after the header, then the total. Without `chunks`, from the table itself. With
+    them (a streamed file, where table.rows is []), each item as it comes, a plain dict being a row, so the Call
+    detail and Messages streams pass through unchanged."""
+    for chunk in [_items(table)] if chunks is None else chunks:
+        for item in chunk:
+            yield ("row", item) if isinstance(item, dict) else item
+    if table.total is not None:
+        yield "total", table.total
+
+
+def lines_to_table(table: ReportTable, chunks: Iterable[list[dict | Line]]) -> ReportTable:
+    """The streamed head `table` with its rows and groups rebuilt from the stream's chunks, for the PDF, which draws
+    a whole table. A heading opens a block, a subtotal closes it; the head's total is kept, and a "total" line, if
+    any, replaces it. Reads every chunk, so a caller counting rows as they pass counts them all."""
+    rows: list[dict] = []
+    groups: list[GroupBlock] = []
+    total = table.total
+    open_block: GroupBlock | None = None
+    for kind, value in table_lines(table.model_copy(update={"total": None}), chunks):
+        if kind == "heading":
+            open_block = GroupBlock(label=value, start=len(rows), count=0)
+            groups.append(open_block)
+        elif kind == "row":
+            rows.append(value)
+            if open_block is not None:
+                open_block.count += 1
+        elif kind == "subtotal":
+            if open_block is not None:
+                open_block.subtotal = value
+            open_block = None
+        else:
+            total = value
+    return table.model_copy(update={"rows": rows, "groups": groups, "total": total})
+
+
 # --- CSV
-def _csv_rows(result: ReportResult, chunks: Iterable[list[dict]], row_cap: int) -> Iterator[list[str]]:
-    """The header, then the main table's rows from `chunks`, its total row and, when truncated, the note: as cells."""
+def _csv_rows(result: ReportResult, chunks: Iterable[list[dict | Line]] | None, row_cap: int) -> Iterator[list[str]]:
+    """The header, then the main table's lines (rows from `chunks`, or the table's own when None), its total row
+    and, when truncated, the note: as cells. A group heading is one cell."""
     if not result.tables:
         yield [neutralise(result.title)]
         return
@@ -98,34 +187,39 @@ def _csv_rows(result: ReportResult, chunks: Iterable[list[dict]], row_cap: int) 
     zone = local_time.zone(result.time_zone)
 
     def cell(column: Column, value) -> str:
-        text = cell_text(column, value, zone)
+        text = cell_text(column, value, zone, result.formats)
         return neutralise(text) if isinstance(value, str) else text  # a number like -12 stays a number
 
     yield [neutralise(c.label) for c in table.columns]
-    for chunk in chunks:
-        for row in chunk:
-            yield [cell(c, row.get(c.key)) for c in table.columns]
-    if table.total is not None:
-        yield [cell(c, table.total.get(c.key)) for c in table.columns]
+    for kind, value in table_lines(table, chunks):
+        if kind == "heading":
+            yield [neutralise(value)]
+        else:
+            yield [cell(c, value.get(c.key)) for c in table.columns]
     if result.truncated:
         yield [neutralise(truncated_note(row_cap))]
+
+
+def _immediate_cap(result: ReportResult) -> int:
+    """The row cap an immediate download names: the report's own when it has one (a custom report with summaries)."""
+    return result.download_limit or EXPORT_ROW_LIMIT
 
 
 def to_csv(result: ReportResult) -> Iterator[str]:
     """The report's main table as shown, formula-safe, with a byte-order mark so Excel reads Arabic names."""
     yield "\N{BYTE ORDER MARK}"
-    rows = [result.tables[0].rows] if result.tables else []
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    for cells in _csv_rows(result, rows, EXPORT_ROW_LIMIT):
+    for cells in _csv_rows(result, None, _immediate_cap(result)):
         writer.writerow(cells)
         yield buffer.getvalue()
         buffer.seek(0)
         buffer.truncate(0)
 
 
-def write_csv(result: ReportResult, out: TextIO, chunks: Iterable[list[dict]], row_cap: int) -> None:
-    """The same file as to_csv, written to `out` as the rows arrive; the main table's rows come from `chunks`."""
+def write_csv(result: ReportResult, out: TextIO, chunks: Iterable[list[dict | Line]] | None, row_cap: int) -> None:
+    """The same file as to_csv, written to `out` as the rows arrive; the main table's lines come from `chunks`
+    (plain row dicts, or a custom stream's Lines), or from the table itself when None."""
     out.write("\N{BYTE ORDER MARK}")
     writer = csv.writer(out)
     for cells in _csv_rows(result, chunks, row_cap):
@@ -169,7 +263,9 @@ def _xlsx_text(ws, value: str, bold: Font | None = None) -> WriteOnlyCell:
     return cell
 
 
-def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> WriteOnlyCell:
+def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None,
+               formats: Formats | None = None) -> WriteOnlyCell:
+    formats = formats or _PHASE_ONE
     if isinstance(value, str) and not _is_iso_time(column, value):
         return _xlsx_text(ws, value, bold)
     if column.kind in ("int", "percent", "duration") and not (value is None or isinstance(value, int | float)):
@@ -182,10 +278,11 @@ def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> 
     elif column.kind == "percent":
         fmt = "0%"
     elif column.kind == "duration":
-        fmt = "m:ss" if value < 3600 else "[h]:mm:ss"
-        value = value / 86400  # Excel keeps a length as a fraction of a day
+        fmt = DURATION_FORMATS[formats.duration][1](value)
+        if formats.duration != "seconds":
+            value = value / 86400  # Excel keeps a length as a fraction of a day
     elif column.kind == "datetime":
-        value, fmt = _local(value, zone), "yyyy-mm-dd hh:mm"
+        value, fmt = _local(value, zone), f"{DATE_FORMATS[formats.date][1]} hh:mm"
     elif column.kind == "bool":
         value = "Yes" if value else "No"
     elif column.kind != "int":
@@ -198,32 +295,35 @@ def _xlsx_cell(ws, column: Column, value, zone: ZoneInfo, bold: Font | None) -> 
     return cell
 
 
-def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool, chunks: Iterable[list[dict]],
-                 row_cap: int) -> None:
-    """The table, its rows taken from `chunks`. Widths come from the first chunk and the total row."""
+def _write_sheet(ws, table: ReportTable, zone: ZoneInfo, truncated: bool, chunks: Iterable[list[dict | Line]] | None,
+                 row_cap: int, formats: Formats | None = None) -> None:
+    """The table, its lines taken from `chunks` (or the table's own when None). Widths come from the first chunk's
+    rows and subtotals and the total row; a group heading is left out, so a long one doesn't widen column A."""
     bold = Font(bold=True)
-    rest = iter(chunks)
+    rest = iter([_items(table)] if chunks is None else chunks)
     first = next(rest, [])
-    lines = [*first, table.total] if table.total is not None else first
+    measured = [value for kind, value in table_lines(table, [first]) if kind != "heading"]  # the total included
     # Widths go in before the rows: a write-only sheet writes its columns' settings first.
     for i, c in enumerate(table.columns, start=1):
-        longest = max((len(cell_text(c, row.get(c.key), zone)) for row in lines), default=0)
+        longest = max((len(cell_text(c, row.get(c.key), zone, formats)) for row in measured), default=0)
         ws.column_dimensions[get_column_letter(i)].width = min(max(longest, len(c.label)) + 2, _COLUMN_WIDTH_MAX)
     ws.freeze_panes = "A2"
     ws.append([_xlsx_text(ws, c.label, bold) for c in table.columns])
-    for chunk in chain([first], rest):
-        for row in chunk:
-            ws.append([_xlsx_cell(ws, c, row.get(c.key), zone, None) for c in table.columns])
-    if table.total is not None:
-        ws.append([_xlsx_cell(ws, c, table.total.get(c.key), zone, bold) for c in table.columns])
+    for kind, value in table_lines(table, chain([first], rest)):
+        if kind == "heading":
+            ws.append([_xlsx_text(ws, value, bold)])
+        else:
+            ws.append([_xlsx_cell(ws, c, value.get(c.key), zone, None if kind == "row" else bold, formats)
+                       for c in table.columns])
     if truncated:
         ws.append([])
         ws.append([_xlsx_text(ws, truncated_note(row_cap))])
 
 
-def write_xlsx(result: ReportResult, out: BinaryIO, chunks: Iterable[list[dict]], row_cap: int) -> None:
+def write_xlsx(result: ReportResult, out: BinaryIO, chunks: Iterable[list[dict | Line]] | None, row_cap: int) -> None:
     """One sheet per table, numbers as numbers and text as text, saved to the open file `out`. Write-only keeps a big
-    file light; the first table's rows come from `chunks`, every other table's from itself."""
+    file light; the first table's lines come from `chunks` (or itself when None), every other table's from itself.
+    Sheet titles are the fixed table titles, never a label someone typed."""
     wb = Workbook(write_only=True)
     zone = local_time.zone(result.time_zone)
     taken = {"history"}  # Excel reserves this name
@@ -232,13 +332,13 @@ def write_xlsx(result: ReportResult, out: BinaryIO, chunks: Iterable[list[dict]]
         ws.append([_xlsx_text(ws, result.title)])
     for i, table in enumerate(result.tables):
         _write_sheet(wb.create_sheet(_sheet_title(table.title, taken)), table, zone, result.truncated and i == 0,
-                     chunks if i == 0 else [table.rows], row_cap)
+                     chunks if i == 0 else None, row_cap, result.formats)
     wb.save(out)
 
 
 def to_xlsx(result: ReportResult) -> bytes:
     out = io.BytesIO()
-    write_xlsx(result, out, [result.tables[0].rows] if result.tables else [], EXPORT_ROW_LIMIT)
+    write_xlsx(result, out, None, _immediate_cap(result))
     return out.getvalue()
 
 
@@ -462,6 +562,66 @@ def _bars(bars: StackedBars, width: float) -> list[Drawing]:
     return drawings
 
 
+_LINE_HEIGHT = 170  # the line chart's drawing
+_LINE_AXIS = 36  # room left of the plot for the tick labels
+_LINE_BELOW = 16  # room under the plot for the x labels
+_LINE_MAX_STEPS = 5
+_LINE_MAX_LABELS = 12
+
+
+def chart_scale(most: float) -> tuple[int, list[int]]:
+    """The y axis from 0 that reaches `most`: (top, ticks), whole numbers on a 1, 2 or 5 × 10ⁿ step, 3 to 6 ticks.
+    The dashboard's chartScale (scale.ts)."""
+    most = max(0, math.ceil(most)) if math.isfinite(most) else 0
+    power = 1
+    while True:
+        for m in (1, 2, 5):
+            step = m * power
+            steps = max(2, math.ceil(most / step))
+            if steps <= _LINE_MAX_STEPS:
+                return steps * step, [i * step for i in range(steps + 1)]
+        power *= 10
+
+
+def x_label_points(count: int, most: int = _LINE_MAX_LABELS) -> list[int]:
+    """Which of `count` points get an x label: all of them up to `most`, else `most` evenly picked, first and last
+    included."""
+    if count <= most:
+        return list(range(count))
+    return [int(i * (count - 1) / (most - 1) + 0.5) for i in range(most)]
+
+
+def _line(chart: LineChart, width: float) -> Drawing:
+    """The line chart: a PolyLine in the first series colour over the gridlines of a 1-2-5 axis."""
+    d = Drawing(width, _LINE_HEIGHT)
+    top, ticks = chart_scale(max(p.value for p in chart.points))
+    left, bottom = float(_LINE_AXIS), float(_LINE_BELOW)
+    plot_w, plot_h = width - left - 4, _LINE_HEIGHT - bottom - 6
+    for tick in ticks:
+        y = bottom + tick / top * plot_h
+        d.add(RuleLine(left, y, left + plot_w, y, strokeColor=_INK if tick == 0 else _BORDER, strokeWidth=0.5))
+        label = f"{tick:,}"
+        d.add(String(left - 4 - pdfmetrics.stringWidth(label, FONTS[0], _BAR_SIZE), y - 3, label,
+                     fontName=FONTS[0], fontSize=_BAR_SIZE, fillColor=_MUTED))
+    n = len(chart.points)
+    xs = [left + plot_w / 2] if n == 1 else [left + i * plot_w / (n - 1) for i in range(n)]
+    ys = [bottom + p.value / top * plot_h for p in chart.points]
+    colour = colors.HexColor(SERIES[0])
+    if n > 1:
+        d.add(PolyLine([v for xy in zip(xs, ys) for v in xy], strokeColor=colour, strokeWidth=1.5))
+    else:
+        d.add(Rect(xs[0] - 2, ys[0] - 2, 4, 4, fillColor=colour, strokeColor=None))
+    picked = x_label_points(n)
+    room = plot_w / max(len(picked) - 1, 1) - 4 if len(picked) > 1 else plot_w
+    for i in picked:
+        text = _clip(chart.points[i].label, room, _BAR_SIZE)
+        x = min(max(xs[i] - _width(text, _BAR_SIZE) / 2, 0.0), width - _width(text, _BAR_SIZE))
+        for shape in _text_shapes(text, x, 2, _BAR_SIZE):
+            shape.fillColor = _MUTED
+            d.add(shape)
+    return d
+
+
 def _heatmap(h: Heatmap, width: float) -> Table:
     busiest = max((v for row in h.values for v in row), default=0)
     commands = [("FONT", (0, 0), (-1, -1), FONTS[0], _CELL_SIZE, _CELL_SIZE + 2),
@@ -547,31 +707,62 @@ def _layout(columns: list[Column], lines: list[tuple[list[str], str]], frame: fl
     return size, widths
 
 
-def _table(table: ReportTable, zone: ZoneInfo, s: dict[str, ParagraphStyle], width: float, split_rows: bool) -> list:
+def _pdf_lines(table: ReportTable, zone: ZoneInfo, formats: Formats | None,
+               limit: int) -> tuple[list[tuple[LineKind, str | list[str]]], bool]:
+    """The table's lines as text, at most `limit` rows, and whether rows were cut. A group the cut crosses loses its
+    subtotal, and the groups after it go; the total stays."""
+    out: list[tuple[LineKind, str | list[str]]] = []
+    rows, cut = 0, False
+    for kind, value in table_lines(table):
+        if kind == "row":
+            if rows >= limit:
+                cut = True
+                continue
+            rows += 1
+        elif kind != "total" and (cut or (kind == "heading" and rows >= limit)):
+            continue
+        out.append((kind, value if kind == "heading" else
+                    [cell_text(c, value.get(c.key), zone, formats) for c in table.columns]))
+    return out, cut
+
+
+def _table(table: ReportTable, zone: ZoneInfo, s: dict[str, ParagraphStyle], width: float, split_rows: bool,
+           formats: Formats | None = None) -> list:
     limit = PDF_ROW_LIMIT  # read at call time
-    texts = [[cell_text(c, row.get(c.key), zone) for c in table.columns] for row in table.rows[:limit]]
-    total = [cell_text(c, table.total.get(c.key), zone) for c in table.columns] if table.total is not None else None
-    lines = [(line, FONTS[0]) for line in texts] + ([(total, "NotoSans-Bold")] if total is not None else [])
-    size, widths = _layout(table.columns, lines, width)
+    lines, cut = _pdf_lines(table, zone, formats, limit)
+    # A heading spans the row, so it is left out of the column widths; subtotals and the total are measured in bold.
+    measured = [(texts, FONTS[0] if kind == "row" else "NotoSans-Bold") for kind, texts in lines if kind != "heading"]
+    size, widths = _layout(table.columns, measured, width)
     cell, bold, head = _cell_styles(size)
 
     def line(cells: list[str], style: ParagraphStyle) -> list:
         return [_pdf_cell(text, w, style) for text, w in zip(cells, widths)]
 
-    data = [[_para(c.label, head) for c in table.columns], *(line(cells, cell) for cells in texts)]
+    data = [[_para(c.label, head) for c in table.columns]]
     commands = [("FONT", (0, 0), (-1, -1), FONTS[0], size, size + 2),
                 ("TEXTCOLOR", (0, 0), (-1, -1), _INK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), _PAD), ("RIGHTPADDING", (0, 0), (-1, -1), _PAD),
                 ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
                 ("LINEBELOW", (0, 0), (-1, 0), 0.75, _INK),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, _STRIPE])]
-    if table.total is not None:
-        data.append(line(total, bold))
-        commands += [("FONT", (0, -1), (-1, -1), "NotoSans-Bold", size, size + 2),
-                     ("LINEABOVE", (0, -1), (-1, -1), 0.75, _INK), ("BACKGROUND", (0, -1), (-1, -1), colors.white)]
+    for kind, value in lines:
+        r = len(data)
+        if kind == "heading":
+            data.append([_para(value, bold), *[""] * (len(table.columns) - 1)])
+            commands.append(("SPAN", (0, r), (-1, r)))
+        elif kind == "row":
+            data.append(line(value, cell))
+        else:
+            data.append(line(value, bold))
+            commands.append(("FONT", (0, r), (-1, r), "NotoSans-Bold", size, size + 2))
+            if kind == "subtotal":
+                commands.append(("LINEABOVE", (0, r), (-1, r), 0.5, _INK))
+            else:
+                commands += [("LINEABOVE", (0, r), (-1, r), 0.75, _INK),
+                             ("BACKGROUND", (0, r), (-1, r), colors.white)]
     out = [_para(table.title, s["heading"]),
            LongTable(data, colWidths=widths, repeatRows=1, splitInRow=int(split_rows), style=TableStyle(commands))]
-    if len(table.rows) > limit:
+    if cut:
         out += [Spacer(1, 4),
                 _para(f"This PDF shows the first {limit:,} rows. Download Excel or CSV for all of them.", s["body"])]
     return out
@@ -603,8 +794,13 @@ class _NumberedCanvas(canvas.Canvas):
         super().save()
 
 
+PAPER = {"a4": A4, "letter": LETTER}
+
+
 def to_pdf(result: ReportResult, row_cap: int | None = None) -> bytes:
-    """The report as the screen shows it: header, filters, cards, charts and tables, on landscape A4."""
+    """The report as the screen shows it: header, filters, cards, charts and tables, on the report's page (landscape
+    A4 unless a custom report says otherwise). `row_cap`: the streamed writer's cap, which the truncation line names;
+    else the report's own download limit or the usual one. A streamed table comes in through lines_to_table."""
     _register()
     try:
         return _pdf(result, split_rows=False, row_cap=row_cap)
@@ -616,7 +812,9 @@ def _pdf(result: ReportResult, *, split_rows: bool, row_cap: int | None) -> byte
     s = _styles()
     zone = local_time.zone(result.time_zone)
     out = io.BytesIO()
-    doc = SimpleDocTemplate(out, pagesize=landscape(A4), leftMargin=_MARGIN, rightMargin=_MARGIN,
+    paper = PAPER[result.page.paper]
+    doc = SimpleDocTemplate(out, pagesize=landscape(paper) if result.page.orientation == "landscape" else paper,
+                            leftMargin=_MARGIN, rightMargin=_MARGIN,
                             topMargin=_MARGIN, bottomMargin=_MARGIN, title=result.title, initialFontName=FONTS[0])
     at = _local(result.generated_at, zone)
     story = [_para(result.title, s["title"]), _para(result.subtitle, s["subtitle"]),
@@ -628,11 +826,13 @@ def _pdf(result: ReportResult, *, split_rows: bool, row_cap: int | None) -> byte
         story.append(_cards(result, s, doc.width))
     if result.bars is not None and result.bars.rows:
         story += [_para(result.bars.title, s["heading"]), *_bars(result.bars, doc.width)]
+    if result.line is not None and result.line.points:
+        story += [_para(result.line.title, s["heading"]), _line(result.line, doc.width)]
     if result.heatmap is not None:
         story += [_para(result.heatmap.title, s["heading"]), _heatmap(result.heatmap, doc.width)]
     for table in result.tables:
-        story += _table(table, zone, s, doc.width, split_rows)
+        story += _table(table, zone, s, doc.width, split_rows, result.formats)
     if result.truncated:
-        story += [Spacer(1, 6), _para(truncated_note(row_cap or EXPORT_ROW_LIMIT), s["body"])]
+        story += [Spacer(1, 6), _para(truncated_note(row_cap or _immediate_cap(result)), s["body"])]
     doc.build(story, canvasmaker=partial(_NumberedCanvas, footer=f"{result.organisation} · {result.title}"))
     return out.getvalue()
