@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { routes as appRoutes } from "@/router";
+import { withCaps } from "@/test/caps";
 import { makeMe, renderRoutes } from "@/test/render";
 import { ReportsPage } from "./ReportsPage";
 import { makeTemplateSummary, mockCatalog, mockDownloads, mockShell, mockTemplateList } from "./test-utils";
@@ -113,4 +114,14 @@ it("shows the Downloads the server lists, and leaves the section out for someone
   open(makeMe("manager", { active: { ...makeMe("manager").active!, capabilities: ["reports.view"] } }));
   expect(await screen.findByRole("link", { name: /Call detail/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Downloads" })).not.toBeInTheDocument();
+});
+
+it("offers New report to someone who can build reports, and not to anyone else", async () => {
+  mockCatalog(); mockTemplateList(noTemplates);
+  const first = open(withCaps(makeMe("manager"), { add: ["reports.build"] }));
+  expect(await screen.findByRole("link", { name: "New report" })).toHaveAttribute("href", "/reports/new");
+  first.unmount();
+  open(withCaps(makeMe("manager"), { remove: ["reports.build"] }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Reports" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "New report" })).not.toBeInTheDocument();
 });

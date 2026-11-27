@@ -2,7 +2,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, request, type Query } from "@/lib/api";
 import { EXPORT_TIMEOUT_MS, refetchWhilePreparing, REPORT_TIMEOUT_MS, saveOrJob, type DownloadOutcome } from "./api";
-import type { ExportFormat, ReportFilters, ReportKey, ReportResult } from "./types";
+import type { CustomDefinition, ExportFormat, ReportFilters, ReportKey, ReportResult } from "./types";
 
 export interface ShareOption {
   id: number;
@@ -43,6 +43,8 @@ export interface ReportTemplate extends TemplateSummary {
   shares: Shares | null;
   /** Shared with roles or departments this person can't choose; the server keeps those whatever is sent. */
   has_other_shares?: boolean;
+  /** A custom report's columns and layout; null (or absent) for a ready-made report. */
+  definition?: CustomDefinition | null;
 }
 
 export interface TemplateList {
@@ -69,6 +71,8 @@ export interface TemplateCreate {
   sort: string | null;
   desc: boolean;
   shares: Shares;
+  /** Exactly when report_key is "custom". */
+  definition?: CustomDefinition;
 }
 
 export interface TemplateChange {
@@ -77,9 +81,22 @@ export interface TemplateChange {
   filters?: ReportFilters;
   sort?: string | null;
   desc?: boolean;
+  /** Only for a custom template. */
+  definition?: CustomDefinition;
 }
 
 const BASE = "/api/reports/templates";
+
+/** Ruling 1: the server never saves these (templates.NOT_SAVED), so a template would run without them. */
+export const unsavedSearches = (f: ReportFilters) =>
+  ((f.number_list as string[] | undefined) ?? []).length > 0 || !!f.caller_name || !!f.caller_company || !!f.caller_reference;
+
+/** The server's problem for a custom template naming a field it no longer offers (templates.STALE_DEFINITION). */
+export const STALE_DEFINITION = "This report uses a column that's no longer offered. Edit it to choose another.";
+
+/** Where the builder edits a custom template; an operator's link names the organisation, as templateHref does. */
+export const templateEditHref = (id: number, tenantId: number | null) =>
+  `/reports/t/${id}/edit${tenantId !== null ? `?tenant_id=${tenantId}` : ""}`;
 
 export const templateKeys = {
   all: ["reports", "templates"] as const,

@@ -1,0 +1,189 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { useParams } from "react-router";
+import { beforeEach, expect, it } from "vitest";
+import { routes as appRoutes } from "@/router";
+import { withCaps } from "@/test/caps";
+import { makeMe, renderRoutes } from "@/test/render";
+import type { Me } from "@/types/api";
+import { makeReportResult, makeTemplate, mockCatalog, mockReport, mockShell, mockTemplate, mockTemplatePatch, mockTemplateSave } from "../test-utils";
+import { DEFAULT_DEFINITION, type ReportResult } from "../types";
+import { DEFAULT_FILTERS } from "../useReportFilters";
+import { BuilderPage } from "./BuilderPage";
+
+function TemplateStub() {
+  return <p>Template {useParams().id}</p>;
+}
+
+const manager = makeMe("manager");
+/** The builder at `path`, for a manager (who holds reports.build), with the template page as a stub to land on. */
+const open = (path: string, me: Me = manager) =>
+  renderRoutes(
+    [
+      { path: "/reports/new", element: <BuilderPage /> },
+      { path: "/reports/t/:id/edit", element: <BuilderPage /> },
+      { path: "/reports/t/:id", element: <TemplateStub /> },
+      { path: "/reports", element: <p>Reports list</p> },
+    ],
+    { path, me },
+  );
+const custom = (overrides: Partial<ReportResult> = {}) => makeReportResult({ key: "custom", title: "Custom report", ...overrides });
+const HOUR_REFUSAL = "Group by hour works for up to 31 days. Choose fewer days or group by day.";
+
+beforeEach(() => { mockCatalog(); });
+
+it("previews the definition as it changes, waiting for a pause", async () => {
+  const runs = mockReport(custom());
+  const { user } = open("/reports/new");
+  expect(await screen.findByRole("heading", { level: 1, name: "New report" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: "Preview" })).toBeInTheDocument();
+  await waitFor(() => expect(runs).toHaveLength(1));
+  expect(runs[0]!.key).toBe("custom");
+  expect(runs[0]!.body).toEqual({ filters: DEFAULT_FILTERS, definition: DEFAULT_DEFINITION, page: 1, page_size: 50, sort: null, desc: true });
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "department");
+  await user.click(screen.getByRole("radio", { name: "Portrait" }));
+  await waitFor(() => expect(runs.at(-1)!.body.definition!.group_by).toBe("department"));
+  // The two changes came within the pause, so they were asked for once.
+  expect(runs).toHaveLength(2);
+  expect(runs[1]!.body.definition).toMatchObject({ group_by: "department", orientation: "portrait" });
+  expect(runs[1]!.body.filters).toEqual(DEFAULT_FILTERS);
+  expect(await screen.findByRole("table", { name: "By department" })).toBeInTheDocument();
+});
+
+it("sends the filters chosen on the chips", async () => {
+  const runs = mockReport(custom());
+  open("/reports/new?range=last_30_days");
+  await waitFor(() => expect(runs).toHaveLength(1));
+  expect(runs[0]!.body.filters).toEqual({ ...DEFAULT_FILTERS, range: "last_30_days" });
+  expect(screen.getByRole("button", { name: "Date: last 30 days" })).toBeInTheDocument();
+});
+
+it("shows the server's refusal in the preview, announced", async () => {
+  mockReport({ status: 422, detail: HOUR_REFUSAL });
+  open("/reports/new");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(HOUR_REFUSAL);
+  expect(within(screen.getByRole("region", { name: "Preview" })).getByRole("alert")).toBe(alert);
+});
+
+it("lists the definition's problems instead of previewing it", async () => {
+  const runs = mockReport(custom());
+  const { user } = open("/reports/new");
+  await waitFor(() => expect(runs).toHaveLength(1));
+  await user.type(screen.getByRole("textbox", { name: "Name for Caller name" }), "Who​");
+  const preview = screen.getByRole("region", { name: "Preview" });
+  expect(await within(preview).findByText("Take the control characters out of the column name.")).toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(runs).toHaveLength(1);
+});
+
+it("says caller numbers are being prepared", async () => {
+  mockReport(custom({ preparing: true }));
+  open("/reports/new");
+  expect(await screen.findByText("Preparing caller numbers…")).toBeInTheDocument();
+});
+
+it("saves a new report as a custom template, newest first, and opens it", async () => {
+  mockReport(custom());
+  const saved = mockTemplateSave(makeTemplate({ id: 41, report_key: "custom", tenant_id: 7 }));
+  const { user } = open("/reports/new");
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Group by" }), "department");
+  await user.click(screen.getByRole("button", { name: "Save report" }));
+  const dialog = await screen.findByRole("dialog", { name: "Save as template" });
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Weekly by department");
+  await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+  expect(await screen.findByText("Template 41")).toBeInTheDocument();
+  expect(saved[0]).toEqual({
+    name: "Weekly by department", report_key: "custom", filters: DEFAULT_FILTERS, sort: null, desc: true,
+    definition: { ...DEFAULT_DEFINITION, group_by: "department" }, shares: { roles: [], departments: [] },
+  });
+});
+
+it("shows the server's refusal inline, never as a toast", async () => {
+  mockReport(custom());
+  mockTemplateSave({ status: 422, detail: "This report is too large to save." });
+  const { user } = open("/reports/new");
+  await user.click(await screen.findByRole("button", { name: "Save report" }));
+  const dialog = await screen.findByRole("dialog", { name: "Save as template" });
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "x");
+  await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("This report is too large to save.");
+  expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+});
+
+it("says a text search isn't saved with the template", async () => {
+  mockReport(custom());
+  const { user } = open("/reports/new?caller_name=Ana");
+  await user.click(await screen.findByRole("button", { name: "Save report" }));
+  expect(await screen.findByText("Caller number lists and caller name, company and reference searches aren't saved with a template."))
+    .toBeInTheDocument();
+});
+
+it("edits a saved custom report, keeps its definition and filters, and saves it newest first", async () => {
+  mockTemplate(makeTemplate({
+    id: 7, name: "Daily calls", report_key: "custom", sort: "duration_seconds", desc: false,
+    filters: { ...DEFAULT_FILTERS, range: "last_30_days" },
+    definition: { ...DEFAULT_DEFINITION, layout: "table", group_by: "day" },
+  }));
+  const runs = mockReport(custom());
+  const patches = mockTemplatePatch(makeTemplate({ id: 7, version: 2, report_key: "custom" }));
+  const { user } = open("/reports/t/7/edit");
+  expect(await screen.findByRole("heading", { level: 1, name: "Daily calls" })).toBeInTheDocument();
+  expect(await screen.findByRole("combobox", { name: "Group by" })).toHaveValue("day");
+  await waitFor(() => expect(runs).toHaveLength(1));
+  expect(runs[0]!.body.filters).toEqual({ ...DEFAULT_FILTERS, range: "last_30_days" });
+  await user.click(screen.getByRole("radio", { name: "Portrait" }));
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  expect(await screen.findByText("Template 7")).toBeInTheDocument();
+  expect(patches[0]).toEqual({
+    version: 1, filters: { ...DEFAULT_FILTERS, range: "last_30_days" }, sort: null, desc: true,
+    definition: { ...DEFAULT_DEFINITION, group_by: "day", orientation: "portrait" },
+  });
+});
+
+it("shows a refused change above Save changes, and stays", async () => {
+  mockTemplate(makeTemplate({ id: 7, report_key: "custom", definition: DEFAULT_DEFINITION }));
+  mockReport(custom());
+  mockTemplatePatch({ status: 422, detail: "None of this report's columns are open to you." });
+  const { user } = open("/reports/t/7/edit");
+  await user.click(await screen.findByRole("button", { name: "Save changes" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("None of this report's columns are open to you.");
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+});
+
+it("doesn't edit a template the person can't change, or a ready-made one", async () => {
+  mockReport(custom());
+  mockTemplate(makeTemplate({ id: 7, report_key: "custom", can_manage: false, definition: DEFAULT_DEFINITION }));
+  const first = open("/reports/t/7/edit");
+  expect(await screen.findByText("You can't change this template")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  first.unmount();
+
+  mockTemplate(makeTemplate({ id: 8, report_key: "call_detail" }));
+  open("/reports/t/8/edit");
+  expect(await screen.findByText("Only a custom report can be edited here")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Back to the template" })).toHaveAttribute("href", "/reports/t/8");
+});
+
+it("cancels back to where it came from", async () => {
+  mockReport(custom());
+  mockTemplate(makeTemplate({ id: 7, report_key: "custom", definition: DEFAULT_DEFINITION }));
+  open("/reports/t/7/edit");
+  expect(await screen.findByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/reports/t/7");
+});
+
+it("is closed to someone without reports.build", async () => {
+  mockShell();
+  const runs = mockReport(custom());
+  renderRoutes(appRoutes, { me: withCaps(manager, { remove: ["reports.build"] }), path: "/reports/new" });
+  expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  expect(runs).toEqual([]);
+});
+
+it("is reached through the app's lazy routes for a manager", async () => {
+  mockShell();
+  mockReport(custom());
+  renderRoutes(appRoutes, { me: manager, path: "/reports/new" });
+  expect(await screen.findByRole("heading", { level: 1, name: "New report" })).toBeInTheDocument();
+});
