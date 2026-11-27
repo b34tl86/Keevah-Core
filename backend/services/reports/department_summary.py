@@ -3,6 +3,7 @@ department table with a total row. One query of plain columns, counted in one pa
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from sqlalchemy import case, func
@@ -13,14 +14,13 @@ from backend.schemas.reports import (
     BarRow,
     Card,
     Column,
-    Heatmap,
     ReportRequest,
     ReportResult,
     Series,
     StackedBars,
     Table,
 )
-from backend.services import local_time
+from backend.services import caller_numbers, local_time
 from backend.services.call_tally import local_slot
 from backend.services.reports.filters import (
     NO_DEPARTMENT_LABEL,
@@ -38,6 +38,8 @@ from backend.services.reports.filters import (
     resolve_period,
     round_half_up,
     scoped_filters,
+    tenants_in_view,
+    weekday_hour_heatmap,
 )
 
 if TYPE_CHECKING:
@@ -45,8 +47,6 @@ if TYPE_CHECKING:
     from backend.services.scope import OrgScope
 
 OUTCOMES = ("completed", "transferred", "voicemail", "abandoned", "blocked")  # the bars' series order
-WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-REPEAT_DIGITS = 6  # a number with fewer digits (withheld, "anonymous", an extension) is never a repeat caller
 _LAST = (NO_DEPARTMENT_LABEL, OTHER_DEPARTMENTS_LABEL)
 
 COLUMNS = [
@@ -75,9 +75,10 @@ class _Tally:
         self.not_returned = 0
         self.seconds = self.timed = 0
         self.waits = self.waited = self.longest_wait = 0
-        self.numbers: Counter[str] = Counter()
+        self.numbers: Counter[tuple[int, str]] = Counter()
 
-    def add(self, outcome: str, warm: bool, returned: bool, seconds: int, wait: int | None, number: str | None) -> None:
+    def add(self, outcome: str, warm: bool, returned: bool, seconds: int, wait: int | None,
+            number: tuple[int, str] | None) -> None:
         self.total += 1
         self.outcomes[outcome] += 1
         if outcome == "transferred" and warm:
@@ -114,8 +115,21 @@ class _Tally:
         }
 
 
-def _real_number(number: str | None) -> str | None:
-    return number if number and sum(c.isdigit() for c in number) >= REPEAT_DIGITS else None
+def _repeat_key(db: Session, scope: OrgScope) -> Callable[[int, str | None, str | None], tuple[int, str] | None]:
+    """Who a call is from, as Top and repeat callers groups it: the organisation and the number in standard form, or
+    None for a number that isn't one ("anonymous", an extension). While the numbers are still being filled in, the
+    caller ID is put in standard form here, with the organisation's country code."""
+    if caller_numbers.ready(db):
+        return lambda tenant_id, e164, _caller_id: None if e164 is None else (tenant_id, e164)
+    codes = {t.id: t.country_code for t in tenants_in_view(db, scope)}
+    seen: dict[tuple[int, str | None], str | None] = {}
+
+    def number_of(tenant_id: int, _e164: str | None, caller_id: str | None) -> tuple[int, str] | None:
+        if (tenant_id, caller_id) not in seen:
+            seen[(tenant_id, caller_id)] = caller_numbers.normalise(caller_id, codes.get(tenant_id))
+        number = seen[(tenant_id, caller_id)]
+        return None if number is None else (tenant_id, number)
+    return number_of
 
 
 def _share(part: int, whole: int) -> str | None:
@@ -147,40 +161,34 @@ def _cards(all_calls: _Tally, before_total: int, before_abandoned: int, against:
     ]
 
 
-def _heatmap(slots: Counter[tuple[int, int]]) -> Heatmap | None:
-    if not slots:
-        return None
-    hours = [hour for _, hour in slots]
-    first, last = min(hours), max(hours)
-    return Heatmap(
-        title="Peak hours", rows=list(WEEKDAYS), columns=[f"{h:02}:00" for h in range(first, last + 1)],
-        values=[[slots[(day, h)] for h in range(first, last + 1)] for day in range(7)])
-
-
 def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
     f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
     tz = local_time.zone(ctx.time_zone)
+    number_of = _repeat_key(db, scope)
 
     calls = db.execute(report_query(scope, f, period.start, period.end, [
         CallLog.department, CallLog.disposition, CallLog.transfer_warm, CallLog.returned_at,
-        CallLog.duration_seconds, CallLog.transfer_wait_seconds, CallLog.started_at, CallLog.caller_id]))
+        CallLog.duration_seconds, CallLog.transfer_wait_seconds, CallLog.started_at, CallLog.tenant_id,
+        CallLog.caller_e164, CallLog.caller_id],
+        zone=ctx.time_zone))
     all_calls = _Tally()
     groups: dict[str, _Tally] = {}
     labels: dict[str | None, str] = {}
     slots: Counter[tuple[int, int]] = Counter()
-    for department, disposition, warm, returned_at, seconds, wait, started_at, caller_id in calls:
+    for department, disposition, warm, returned_at, seconds, wait, started_at, tenant_id, e164, caller_id in calls:
         if department not in labels:
             labels[department] = department_cell(department, scope, ctx)
         label = labels[department]
-        call = (disposition.value, warm, returned_at is not None, seconds, wait, _real_number(caller_id))
+        call = (disposition.value, warm, returned_at is not None, seconds, wait, number_of(tenant_id, e164, caller_id))
         groups.setdefault(label, _Tally()).add(*call)
         all_calls.add(*call)
         day, hour = local_slot(started_at, tz)
         slots[(day.weekday(), hour)] += 1
 
     before_total, before_abandoned = db.execute(report_query(scope, f, period.prev_start, period.prev_end, [
-        func.count(), func.sum(case((CallLog.disposition == Disposition.abandoned, 1), else_=0))])).one()
+        func.count(), func.sum(case((CallLog.disposition == Disposition.abandoned, 1), else_=0))],
+        zone=ctx.time_zone)).one()
 
     order = sorted(groups, key=lambda label: (label in _LAST, -groups[label].total, label))
     rows = [groups[label].row(label) for label in order]
@@ -192,7 +200,7 @@ def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, c
             title="Outcomes by department", series=[Series(key=o, label=OUTCOME_LABELS[o]) for o in OUTCOMES],
             rows=[BarRow(label=row["department"], values=[row[o] for o in OUTCOMES], total=row["total"])
                   for row in rows]),
-        heatmap=_heatmap(slots),
+        heatmap=weekday_hour_heatmap(slots),
         tables=[Table(key="departments", title="By department", columns=COLUMNS, rows=rows,
                       total=all_calls.row("Total"), total_rows=len(rows), page=1, page_size=max(len(rows), 1))],
         truncated=False,

@@ -8,16 +8,19 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, Select, false, or_, select
+from sqlalchemy import ColumnElement, Integer, Select, and_, cast, false, func, or_, select
 
 from backend.database import utcnow
 from backend.models import CallLog, Disposition, Tenant
-from backend.schemas.reports import Card, Period, ReportFilters
+from backend.schemas.reports import Card, Heatmap, Period, ReportFilters
 from backend.services import local_time
-from backend.services.call_service import _NUMBER_LIKE, _NUMBER_SEPARATORS, in_scope
+from backend.services.call_service import _NUMBER_LIKE, _NUMBER_SEPARATORS, _contains, in_scope
 from backend.services.returning_callers import STAFF_MATCHES
 
 if TYPE_CHECKING:
+    from collections import Counter
+    from zoneinfo import ZoneInfo
+
     from sqlalchemy.orm import Session
 
     from backend.services.reports.registry import ReportContext
@@ -27,6 +30,7 @@ NO_DEPARTMENT = "none"
 OTHER_DEPARTMENTS = "other"
 OTHER_DEPARTMENTS_LABEL = "Other departments"
 NO_DEPARTMENT_LABEL = "No department"
+NO_ONE = "No one by name"
 # The person filter of a limited viewer who asked for people and has none left. No stored name equals it.
 NOBODY = "\x00"
 
@@ -45,6 +49,7 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 _EXTENSION_KEY = re.compile(r"ext \S+")
 MASK = "•••"
 PLAIN_BELOW = 10  # under this many earlier calls (or minutes, seconds), change_note gives the plain difference
+NUMBER_CHUNK = 500  # numbers in one IN of a number list, well inside SQLite's bound-parameter limit
 
 
 # --- labels
@@ -89,6 +94,22 @@ def in_view(department: str | None, scope: OrgScope) -> bool:
     """Whether a department is one the viewer may see named. A department-limited member sees only their own; a call
     about none is out of view, as department_cell treats it."""
     return scope.departments is None or department in scope.departments
+
+
+def person_cell(name: str | None, department: str | None, scope: OrgScope) -> str:
+    """A person as a report names them: "Other departments" when their department is out of the viewer's view (as
+    in_view decides), else their name, or "No one by name" for none."""
+    if not in_view(department, scope):
+        return OTHER_DEPARTMENTS_LABEL
+    return name or NO_ONE
+
+
+def picked(filters: ReportFilters, person: str | None, department: str | None) -> bool:
+    """The people and departments filters on one call put through or one try, for the reports where they pick tries
+    rather than calls: "none" is no department, as on the call log."""
+    if filters.people and person not in filters.people:
+        return False
+    return not filters.departments or (department or NO_DEPARTMENT) in filters.departments
 
 
 def _own_departments(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
@@ -222,15 +243,80 @@ def _clauses(filters: ReportFilters) -> list[ColumnElement[bool]]:
         where.append(CallLog.flagged.is_(True))
     if filters.spam:
         where.append(CallLog.spam_reason.is_not(None))
+    # Caller name, company and reference: "contains", as the call log's own search (call_service._contains).
+    for column, value in ((CallLog.caller_name, filters.caller_name), (CallLog.caller_company, filters.caller_company),
+                          (CallLog.reference_number, filters.caller_reference)):
+        if value:
+            where.append(column.ilike(_contains(value), escape="\\"))
+    if filters.min_wait_seconds is not None:
+        where.append(CallLog.transfer_wait_seconds >= filters.min_wait_seconds)
+    if filters.max_wait_seconds is not None:
+        where.append(CallLog.transfer_wait_seconds <= filters.max_wait_seconds)
+    if filters.number_list:  # already in standard form (the router normalises it): exact, on the indexed column
+        numbers = filters.number_list
+        where.append(or_(*(CallLog.caller_e164.in_(numbers[i:i + NUMBER_CHUNK])
+                           for i in range(0, len(numbers), NUMBER_CHUNK))))
     return where
 
 
-def report_query(scope: OrgScope, filters: ReportFilters, start: datetime, end: datetime, columns: Sequence) -> Select:
+def _offset(at: datetime, tz: ZoneInfo) -> int:
+    """The zone's UTC offset in minutes at the naive UTC `at`."""
+    return int(at.replace(tzinfo=UTC).astimezone(tz).utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
+
+
+def offset_segments(start: datetime, end: datetime, tz: ZoneInfo) -> list[tuple[datetime, datetime, int]]:
+    """[start, end) in naive UTC, cut wherever the zone's UTC offset changes, each piece with its offset in minutes.
+    Steps an hour at a time and finds each change to the minute."""
+    segments: list[tuple[datetime, datetime, int]] = []
+    seg_start, offset = start, _offset(start, tz)
+    at = start
+    while at < end:
+        step = min(at + timedelta(hours=1), end)
+        if _offset(step, tz) == offset:
+            at = step
+            continue
+        lo, hi = at, step  # the offset is `offset` at lo and differs at hi
+        while hi - lo > timedelta(minutes=1):
+            # at least a minute on, or a gap of 1–2 minutes (an `end` with seconds) would never close
+            mid = lo + timedelta(minutes=max(1, (hi - lo) // timedelta(minutes=1) // 2))
+            lo, hi = (mid, hi) if _offset(mid, tz) == offset else (lo, mid)
+        if hi < end:  # a change at `end` itself is outside the period
+            segments.append((seg_start, hi, offset))
+            seg_start, offset = hi, _offset(hi, tz)
+        at = hi
+    segments.append((seg_start, end, offset))
+    return segments
+
+
+def _minutes(hhmm: str) -> int:
+    hours, minutes = hhmm.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def _time_clause(filters: ReportFilters, start: datetime, end: datetime, tz: ZoneInfo) -> ColumnElement[bool]:
+    """Calls whose local clock time is in [time_from, time_to), in the organisation's zone on the day of the call, so
+    09:00 stays 09:00 across a clock change. A window past midnight (22:00–06:00) wraps."""
+    minute = (cast(func.strftime("%H", CallLog.started_at), Integer) * 60
+              + cast(func.strftime("%M", CallLog.started_at), Integer))
+    lo, hi = _minutes(filters.time_from), _minutes(filters.time_to)  # type: ignore[arg-type]  # both or neither
+    parts = []
+    for seg_start, seg_end, offset in offset_segments(start, end, tz):
+        local = (minute + offset + 1440) % 1440
+        inside = and_(local >= lo, local < hi) if lo < hi else or_(local >= lo, local < hi)  # past midnight
+        parts.append(and_(CallLog.started_at >= seg_start, CallLog.started_at < seg_end, inside))
+    return or_(*parts)
+
+
+def report_query(scope: OrgScope, filters: ReportFilters, start: datetime, end: datetime, columns: Sequence, *,
+                 zone: str, where: Sequence[ColumnElement[bool]] = ()) -> Select:
     """Only `columns`, of the calls the scope may see in [start, end) that match the filters. The scope alone picks
-    organisations: filters.tenant_id is how the request chose its scope, and never widens it."""
+    organisations: filters.tenant_id is how the request chose its scope, and never widens it. `zone` is the
+    organisation's (ctx.time_zone), for the time of day. `where` is the only way a report adds its own clauses."""
+    clauses = _clauses(_own_departments(filters, scope))
+    if filters.time_from is not None and filters.time_to is not None:
+        clauses.append(_time_clause(filters, start, end, local_time.zone(zone)))
     return select(*columns).where(
-        *in_scope(scope), CallLog.started_at >= start, CallLog.started_at < end,
-        *_clauses(_own_departments(filters, scope)))
+        *in_scope(scope), CallLog.started_at >= start, CallLog.started_at < end, *clauses, *where)
 
 
 # --- chips
@@ -245,6 +331,25 @@ def _call_length(filters: ReportFilters) -> str | None:
     return None
 
 
+def wait_text(filters: ReportFilters) -> str | None:
+    """The wait-during-transfer chip, as _call_length words the call length."""
+    shortest, longest = filters.min_wait_seconds, filters.max_wait_seconds
+    if shortest is not None and longest is not None:
+        return f"Wait: {duration_text(shortest)}–{duration_text(longest)}"
+    if shortest is not None:
+        return f"Wait: at least {duration_text(shortest)}"
+    if longest is not None:
+        return f"Wait: at most {duration_text(longest)}"
+    return None
+
+
+def time_text(filters: ReportFilters) -> str | None:
+    """The time-of-day chip: "Time of day: 22:00–06:00"."""
+    if filters.time_from is None or filters.time_to is None:
+        return None
+    return f"Time of day: {filters.time_from}–{filters.time_to}"
+
+
 def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> list[str]:
     """What the report was asked for, in words, in a fixed order. Date, departments, person and test calls always
     show; the rest only when set. Lists keep the order they were asked in.
@@ -256,6 +361,8 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
         chips.append("Business hours only")
     elif filters.hours == "after":
         chips.append("After hours only")
+    if (window := time_text(filters)) is not None:
+        chips.append(window)
     if filters.departments:
         chips.append("Departments: " + ", ".join(_department_name(d, ctx) for d in filters.departments))
     else:
@@ -272,6 +379,12 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
         shown = shown_number(filters.caller_number, filters)
         chips.append(f"Caller number starts with {shown}" if filters.caller_match == "starts_with"
                      else f"Caller number: {shown}")
+    if filters.number_list:
+        chips.append(f"Caller numbers: list of {number_text(len(filters.number_list))}")
+    for value, words in ((filters.caller_name, "Caller name contains"), (filters.caller_company, "Company contains"),
+                         (filters.caller_reference, "Reference contains")):
+        if value:
+            chips.append(f"{words} {value}")
     if filters.callers == "staff":
         chips.append("Staff only")
     elif filters.callers == "outside":
@@ -281,6 +394,8 @@ def filter_chips(filters: ReportFilters, period: Period, ctx: ReportContext) -> 
         chips.append(f"Messages: {'returned' if filters.returned == 'returned' else 'not returned'}")
     if (length := _call_length(filters)) is not None:
         chips.append(length)
+    if (wait := wait_text(filters)) is not None:
+        chips.append(wait)
     for on, chip in ((filters.needs_attention, "Needs attention"), (filters.flagged, "Asked for instructions"),
                      (filters.spam, "Likely spam"), (filters.mask_numbers, "Caller numbers masked")):
         if on:
@@ -304,6 +419,14 @@ def mask_number(number: str | None) -> str | None:
 def shown_number(number: str | None, filters: ReportFilters) -> str | None:
     """A number as the report shows it: masked when the report hides caller numbers."""
     return mask_number(number) if filters.mask_numbers else number
+
+
+def shown_name(name: str | None, filters: ReportFilters) -> str | None:
+    """A name that may hold a number (a carrier's caller ID name, a contact saved as its number): blank while numbers
+    are masked if it has any digit, as mask_number counts them; else as given."""
+    if name is not None and filters.mask_numbers and any(c.isdecimal() for c in name):
+        return None
+    return name
 
 
 def number_text(n: int) -> str:
@@ -344,6 +467,20 @@ def change_note(now: int, before: int, unit: str, against: str) -> tuple[str, in
 
 
 # --- the parts every report shares
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def weekday_hour_heatmap(slots: Counter[tuple[int, int]], title: str = "Peak hours") -> Heatmap | None:
+    """Calls by weekday (0 = Monday) and local hour, from the first hour with calls to the last. None with no calls."""
+    if not slots:
+        return None
+    hours = [hour for _, hour in slots]
+    first, last = min(hours), max(hours)
+    return Heatmap(
+        title=title, rows=list(WEEKDAYS), columns=[f"{h:02}:00" for h in range(first, last + 1)],
+        values=[[slots[(day, h)] for h in range(first, last + 1)] for day in range(7)])
+
+
 def card(key: str, label: str, value: int, note: str | None = None, tone: str = "neutral") -> Card:
     """A headline count, shown with thousands separators."""
     return Card(key=key, label=label, value=value, display=number_text(value), note=note, tone=tone)

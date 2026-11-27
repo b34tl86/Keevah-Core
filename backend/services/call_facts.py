@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.models import CallLog, SystemSetting, Tenant
-from backend.services import call_tally
+from backend.services import call_tally, caller_numbers
 from backend.services.call_tally import reached
 
 BACKFILL_KEY = "call_report_fields_backfilled"
@@ -34,15 +34,16 @@ def call_person(attempts: list[dict]) -> str | None:
 
 def fill_report_fields(call: CallLog, tenant: Tenant, *, noted_department: str | None = None,
                        summary_department: str | None = None, wait_seconds: int | None = None) -> None:
-    """Set the four report facts on a call being saved. noted_department is Keeva's own note of the department the
-    call was about, summary_department the call summary's pick, and wait_seconds how long the caller waited to be put
-    through (None when not measured)."""
+    """Set the five report facts on a call being saved: department, person, wait, after-hours and the caller's number
+    in E.164. noted_department is Keeva's own note of the department the call was about, summary_department the call
+    summary's pick, and wait_seconds how long the caller waited to be put through (None when not measured)."""
     attempts = call.transfer_attempts or []
     call.department = call_department(attempts, noted_department, set(tenant.department_extensions or {}),
                                       summary_department)
     call.put_through_to = call_person(attempts)
     call.transfer_wait_seconds = wait_seconds
     call.after_hours = call_tally.is_after_hours(tenant, call.started_at)
+    call.caller_e164 = caller_numbers.normalise(call.caller_id, tenant.country_code)
 
 
 def backfill(db: Session) -> int:

@@ -3,13 +3,39 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 
+from fastapi import Request
 from sqlalchemy.orm import Session
 
-from backend.schemas.reports import ReportRequest, ReportResult
+from backend.permissions import Cap
+from backend.schemas.reports import ReportFilters, ReportRequest, ReportResult
+from backend.services import audit_service, caller_data, caller_numbers
+from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.call_detail import build_call_detail, stream_call_detail
+from backend.services.reports.callers import (
+    build_caller_history,
+    build_top_callers,
+    count_caller_history,
+    count_top_callers,
+    history_number,
+)
 from backend.services.reports.department_summary import build_department_summary
+from backend.services.reports.dial_out import build_staff_dial_out, count_dial_out
+from backend.services.reports.filters import report_header, resolve_period, scoped_filters
 from backend.services.reports.messages import build_messages_and_missed, count_messages, stream_messages
+from backend.services.reports.peak_hours import build_peak_hours
+from backend.services.reports.period_summary import build_period_summary
 from backend.services.reports.put_through import build_put_through
+from backend.services.reports.refusals import (
+    LIST_TOO_BIG_TO_QUEUE,
+    NEED_NUMBER,
+    NOTHING_READABLE,
+    ONE_ORGANISATION,
+    ONE_ORGANISATION_LIST,
+    PREPARING,
+    REPORT_NOT_FOUND,
+    Refused,
+)
+from backend.services.reports.spam import build_spam_and_blocked, count_spam
 from backend.services.scope import OrgScope
 
 
@@ -44,6 +70,80 @@ class ReportDef:
     # The rows the long table would hold, for the cap; None counts every call the filters match (render.count_rows).
     count: Callable[[Session, OrgScope, ReportRequest, ReportContext], int] | None = None
     stream: Callable[[Session, OrgScope, ReportRequest, ReportContext], Iterator[list[dict]]] | None = None
+    needs: Cap | None = None  # a capability beyond reports.view; without it the report is hidden and answers 404
+    callers: bool = False  # groups or matches callers: needs one organisation and every caller number filled
+    needs_number: bool = False  # about one caller: needs a caller number that reads as a phone number
+
+
+__all__ = ["LIST_TOO_BIG_TO_QUEUE", "NEED_NUMBER", "NOTHING_READABLE", "ONE_ORGANISATION", "ONE_ORGANISATION_LIST",
+           "PREPARING", "REPORTS", "REPORT_NOT_FOUND", "Refused", "ReportContext", "ReportDef", "audit_view", "check",
+           "preparing", "runnable", "view_details", "waits"]
+
+
+def runnable(report: ReportDef, scope: OrgScope) -> bool:
+    """Whether this person may run the report at all. Those who can't are never shown it."""
+    return report.needs is None or scope.can(report.needs)
+
+
+def check(report: ReportDef, filters: ReportFilters, scope: OrgScope, *, queued: bool = False) -> ReportFilters:
+    """The one place that decides whether a report runs as asked: the filters with the scope's organisation and the
+    number list normalised, or Refused. `queued`: the download will be a background job, which never takes a list."""
+    if not runnable(report, scope):
+        raise Refused(404, REPORT_NOT_FOUND)
+    filters = filters.model_copy(update={"tenant_id": scope.tenant_id})
+    if filters.number_list:
+        if scope.tenant is None:
+            raise Refused(422, ONE_ORGANISATION_LIST)
+        if queued:
+            raise Refused(422, LIST_TOO_BIG_TO_QUEUE)
+        numbers = caller_numbers.normalise_list(filters.number_list, scope.tenant.country_code)
+        if not numbers:  # never widened to every caller
+            raise Refused(422, NOTHING_READABLE)
+        filters = filters.model_copy(update={"number_list": numbers})
+    if report.callers and scope.tenant is None:
+        raise Refused(422, ONE_ORGANISATION)
+    if report.needs_number and caller_numbers.normalise(
+            filters.caller_number, scope.tenant.country_code if scope.tenant is not None else None) is None:
+        raise Refused(422, NEED_NUMBER)
+    return filters
+
+
+def waits(db: Session, report: ReportDef, filters: ReportFilters) -> bool:
+    """The report needs caller numbers that are still being filled in."""
+    return (report.callers or bool(filters.number_list)) and not caller_numbers.ready(db)
+
+
+def preparing(report: ReportDef, filters: ReportFilters, scope: OrgScope, ctx: ReportContext) -> ReportResult:
+    """The report's header and chips with no figures yet: caller numbers are still being prepared."""
+    f = scoped_filters(filters, scope, ctx.people_departments)
+    return ReportResult(key=report.key, title=report.title, subtitle=report.description,
+                        **report_header(f, resolve_period(f, ctx.time_zone, ctx.today), ctx), tables=[],
+                        preparing=True)
+
+
+def view_details(report: ReportDef, filters: ReportFilters, scope: OrgScope) -> dict:
+    """What every line recording a view or download of this report adds: for Caller history the caller's ref (never
+    the number), so each caller's trail can be found; nothing for any other report."""
+    if report.key != "caller_history" or scope.tenant is None:
+        return {}
+    number = history_number(filters, scope)
+    return {} if number is None else {"caller_ref": caller_data.caller_ref(scope.tenant.id, number)}
+
+
+def audit_view(db: Session, scope: OrgScope, report: ReportDef, filters: ReportFilters, result: ReportResult,
+               request: Request | None, ctx: ReportContext) -> None:
+    """The line for a caller report shown on screen; other reports' views aren't recorded. Commits when it writes.
+    Top and repeat callers lists many callers the viewer didn't name: its row count and filters, no ref per caller
+    (Ruling 2)."""
+    if report.key == "caller_history":
+        audit_service.record_in(db, scope, "reports.caller_history_viewed", request=request,
+                                details=view_details(report, filters, scope))
+    elif report.key == "top_callers":
+        audit_service.record_in(db, scope, "reports.top_callers_viewed", request=request, details={
+            "rows": result.tables[0].total_rows, "filters": scoped_audit_filters(filters, scope, ctx)})
+    else:
+        return
+    db.commit()
 
 
 # The ready-made reports, in the order the reports page lists them.
@@ -57,4 +157,15 @@ REPORTS: dict[str, ReportDef] = {d.key: d for d in (
               "Calls put through, by person and by department, and the tries nobody answered.", build_put_through),
     ReportDef("call_detail", "Call detail", "Every call, one row each.", build_call_detail,
               stream=stream_call_detail),
+    ReportDef("period_summary", "Period summary", "Calls by day, week or month, with the change on the period before.",
+              build_period_summary),
+    ReportDef("peak_hours", "Peak hours", "Calls by weekday and hour, on the organisation's clock.", build_peak_hours),
+    ReportDef("top_callers", "Top and repeat callers", "Callers who rang more than once, most calls first.",
+              build_top_callers, count=count_top_callers, needs=Cap.CALLS_VIEW, callers=True),
+    ReportDef("caller_history", "Caller history", "Every call from one number.", build_caller_history,
+              count=count_caller_history, needs=Cap.CALLS_VIEW, callers=True, needs_number=True),
+    ReportDef("spam_and_blocked", "Spam and blocked", "Blocked calls and likely spam, and why.", build_spam_and_blocked,
+              count=count_spam),
+    ReportDef("staff_dial_out", "Staff dial-out", "Outside calls staff made through Keeva, by person.",
+              build_staff_dial_out, count=count_dial_out),
 )}

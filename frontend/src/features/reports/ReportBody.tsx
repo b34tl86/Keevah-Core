@@ -1,10 +1,11 @@
 // What a report shows below its header: the loading skeleton, the error, the empty state, or the cards, charts and
 // tables the server sends. Shared by a ready-made report and a saved template.
 import type { UseQueryResult } from "@tanstack/react-query";
-import { SearchXIcon } from "lucide-react";
+import { LoaderIcon, SearchXIcon } from "lucide-react";
 import { cn } from "cn";
 import { ErrorState, EmptyState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HeatmapGrid } from "./HeatmapGrid";
 import { ReportCards } from "./ReportCards";
@@ -15,6 +16,32 @@ import type { ReportView } from "./useReportFilters";
 
 /** What a report's bar chart says with no bars, where tries can make rows without a bar (Put through's). */
 const BARS_EMPTY: Partial<Record<ReportKey, string>> = { put_through: "Nobody was put through in these dates." };
+
+/** What an empty report says, where "No calls match these filters" would mislead. */
+const EMPTY_TITLES: Partial<Record<ReportKey, string>> = {
+  top_callers: "No caller rang more than once in these dates",
+  spam_and_blocked: "No blocked calls or likely spam in these dates",
+  staff_dial_out: "Nobody dialled out in these dates",
+  caller_history: "No calls from this number in these dates",
+};
+
+/** The server is still reading the caller numbers on older calls (result.preparing): no figures yet. The query asks
+ *  again every 15 seconds (refetchWhilePreparing). */
+function Preparing() {
+  return (
+    <Empty className="py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <LoaderIcon aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle role="heading" aria-level={2}>Preparing caller numbers…</EmptyTitle>
+        <EmptyDescription>
+          Keevah is reading the caller numbers on older calls. This report appears once that's done.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
 
 export function ReportBody({ reportKey, query, view, onSort, onPageChange, onClear, canDownload }: {
   reportKey: ReportKey;
@@ -40,11 +67,12 @@ export function ReportBody({ reportKey, query, view, onSort, onPageChange, onCle
   if (query.isError) {
     return <ErrorState error={query.error} title="Couldn't load this report" onRetry={() => void query.refetch()} />;
   }
+  if (query.data.preparing) return <Preparing />;
   if (!hasRows(query.data)) {
     return (
       <EmptyState
         icon={SearchXIcon}
-        title="No calls match these filters"
+        title={EMPTY_TITLES[reportKey] ?? "No calls match these filters"}
         description={onClear ? "Try other dates, or clear the filters to start again." : "Nothing matches this template's filters in these dates."}
         action={onClear && <Button variant="outline" className="print:hidden" onClick={onClear}>Clear filters</Button>}
       />

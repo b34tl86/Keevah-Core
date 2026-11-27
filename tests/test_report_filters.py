@@ -1,14 +1,19 @@
+import ast
 import re
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 
 from backend.models import CallLog, Disposition
 from backend.schemas.reports import ReportFilters
+from backend.services.call_service import CallLogFilters, list_call_logs
 from backend.services.reports.filters import (
-    change_note, compared_with, department_label, duration_text, filter_chips, mask_number, number_text,
-    percent_text, report_query, resolve_period, scoped_filters, NOBODY)
+    NUMBER_CHUNK, change_note, compared_with, department_label, duration_text, filter_chips, mask_number,
+    number_text, offset_segments, percent_text, report_query, resolve_period, scoped_filters, NOBODY)
 from tests.report_helpers import (
     END, NOW, START, SUPPORT_ACCEPTED, TODAY, context, freeze, report_call, scope_for)
 
@@ -42,7 +47,7 @@ def calls(db, tenant, bluebay):
 
 
 def ids(db, scope, filters):
-    return set(db.scalars(report_query(scope, filters, START, END, [CallLog.id])))
+    return set(db.scalars(report_query(scope, filters, START, END, [CallLog.id], zone="UTC")))
 
 
 def chips(ctx=None, **kw):
@@ -178,7 +183,7 @@ def test_super_admin_all_organisations_and_one(db, super_admin, tenant, bluebay,
 
 def test_only_the_columns_asked_for_are_selected(owner, db, tenant):
     sql = str(report_query(scope_for(db, owner, tenant), ReportFilters(), START, END,
-                           [CallLog.id, CallLog.disposition]).compile())
+                           [CallLog.id, CallLog.disposition], zone="UTC").compile())
     assert not {"ai_summary", "action_items", "voicemail_message", "attention_reason"} & set(re.findall(r"\w+", sql))
 
 
@@ -317,3 +322,181 @@ def test_scoped_filters_keeps_only_people_in_the_viewers_departments(db, owner, 
     assert scoped_filters(asked, limited, {}).people == [NOBODY]  # no directory: nobody, never everybody
     assert scoped_filters(ReportFilters(people=["Sara Ali"]), limited, PEOPLE).people == [NOBODY]
     assert scoped_filters(ReportFilters(), limited, PEOPLE).people == []  # nobody asked for: any of theirs
+
+
+# --- the new filters (Project 4)
+def ids_in(db, scope, filters, start, end, zone):
+    return set(db.scalars(report_query(scope, filters, start, end, [CallLog.id], zone=zone)))
+
+
+def test_new_filters_refuse_bad_values():
+    for bad in ({"caller_name": "a"}, {"caller_company": "x" * 101}, {"time_from": "24:00", "time_to": "01:00"},
+                {"time_from": "9:00", "time_to": "10:00"}, {"time_from": "09:00"}, {"time_to": "09:00"},
+                {"time_from": "09:00", "time_to": "09:00"}, {"period_by": "year"},
+                {"min_wait_seconds": 60, "max_wait_seconds": 10}, {"number_list": ["1"] * 5001}):
+        with pytest.raises(ValidationError):
+            ReportFilters(**bad)
+    assert ReportFilters(caller_name="  ").caller_name is None
+
+
+@pytest.mark.parametrize(("kwargs", "message"), [
+    ({"min_wait_seconds": 60, "max_wait_seconds": 10}, "The longest wait can't be shorter than the shortest."),
+    ({"time_from": "09:00"}, "Choose the end time too."),
+    ({"time_to": "09:00"}, "Choose the start time too."),
+    ({"time_from": "09:00", "time_to": "09:00"}, "Choose a different end time."),
+    ({"number_list": ["1"] * 5001}, "A list can have up to 5,000 numbers."),
+])
+def test_new_filters_say_why(kwargs, message):
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        ReportFilters(**kwargs)
+
+
+def test_text_search_length_bounds():
+    assert ReportFilters(caller_name="Sa").caller_name == "Sa"
+    assert ReportFilters(caller_reference="x" * 100).caller_reference == "x" * 100
+    assert ReportFilters(caller_company="  Globex ").caller_company == "Globex"
+
+
+def test_the_number_list_is_never_in_a_dump():
+    """An empty list never shows; a set one makes the dump fail (Task 3's guard), never silently drops it."""
+    assert "number_list" not in ReportFilters().model_dump()
+    f = ReportFilters(number_list=["+971501234567"])
+    assert f.number_list == ["+971501234567"]
+    with pytest.raises(PydanticSerializationError):
+        f.model_dump()
+
+
+def test_text_filters_match_the_call_log_and_escape_wildcards(db, owner, tenant):
+    for name, company, ref in (("Sam 50% Ltd", "A_B", "INV-10"), ("Samuel", "AxB", "inv-1099"), ("Ann", None, None)):
+        report_call(db, tenant, caller_name=name, caller_company=company, reference_number=ref)
+    scope = scope_for(db, owner, tenant)
+    for report, log in (({"caller_name": "50%"}, {"caller_name": "50%"}),
+                        ({"caller_company": "A_B"}, {"caller_company": "A_B"}),
+                        ({"caller_reference": "INV-10"}, {"reference_number": "INV-10"}),
+                        ({"caller_name": "sam"}, {"caller_name": "sam"})):
+        _, listed = list_call_logs(db, scope, CallLogFilters(date_from=date(2026, 11, 18), date_to=date(2026, 11, 24),
+                                                             **log), 1, 1)
+        assert len(ids_in(db, scope, ReportFilters(**report), START, END, "UTC")) == listed
+    assert len(ids_in(db, scope, ReportFilters(caller_name="50%"), START, END, "UTC")) == 1  # % is a character
+    assert len(ids_in(db, scope, ReportFilters(caller_company="A_B"), START, END, "UTC")) == 1  # _ is a character
+    assert len(ids_in(db, scope, ReportFilters(caller_reference="INV-10"), START, END, "UTC")) == 2  # contains
+
+
+def test_wait_range(db, owner, tenant):
+    waits = {w: report_call(db, tenant, transfer_wait_seconds=w).id for w in (5, 30, 90)}
+    report_call(db, tenant)  # never waited: no wait filter matches it
+    scope = scope_for(db, owner, tenant)
+    assert ids_in(db, scope, ReportFilters(min_wait_seconds=10, max_wait_seconds=60), START, END, "UTC") == {waits[30]}
+    assert ids_in(db, scope, ReportFilters(min_wait_seconds=30), START, END, "UTC") == {waits[30], waits[90]}
+
+
+def test_offset_segments_split_at_the_clock_change():
+    london = ZoneInfo("Europe/London")  # BST ends 01:00 UTC on Sun 25 Oct 2026
+    assert offset_segments(datetime(2026, 10, 23, 23), datetime(2026, 10, 27), london) == [
+        (datetime(2026, 10, 23, 23), datetime(2026, 10, 25, 1), 60), (datetime(2026, 10, 25, 1), datetime(2026, 10, 27), 0)]
+    assert offset_segments(datetime(2026, 11, 1), datetime(2026, 11, 8), ZoneInfo("Asia/Dubai")) == [
+        (datetime(2026, 11, 1), datetime(2026, 11, 8), 240)]
+
+
+def test_offset_segments_find_a_change_between_the_hours():
+    # Lord Howe moves by 30 minutes at 02:00 local on Sun 4 Oct 2026, which is 15:30 UTC on the 3rd
+    segments = offset_segments(datetime(2026, 10, 1), datetime(2026, 10, 6), ZoneInfo("Australia/Lord_Howe"))
+    assert segments == [(datetime(2026, 10, 1), datetime(2026, 10, 3, 15, 30), 630),
+                        (datetime(2026, 10, 3, 15, 30), datetime(2026, 10, 6), 660)]
+
+
+def test_offset_segments_finish_when_the_end_is_just_past_a_change():
+    # Chatham's clocks go back at 14:00 UTC on Sat 4 Apr 2026; local midnight is 10:15 UTC, so the hourly steps
+    # fall at :15 and the last one stops at an end with seconds: the narrowing must still close
+    start, end = datetime(2026, 4, 4, 10, 15), datetime(2026, 4, 4, 14, 0, 30)
+    assert offset_segments(start, end, ZoneInfo("Pacific/Chatham")) == [
+        (start, datetime(2026, 4, 4, 14), 825), (datetime(2026, 4, 4, 14), end, 765)]
+
+
+def test_time_of_day_window_across_dst(db, owner, tenant):
+    at = lambda *t: report_call(db, tenant, started_at=datetime(*t)).id
+    inside = {at(2026, 10, 24, 8, 30), at(2026, 10, 26, 9, 30)}  # 09:30 BST, 09:30 GMT
+    at(2026, 10, 24, 9, 30), at(2026, 10, 26, 8, 30)  # 10:30 BST, 08:30 GMT: outside
+    f = ReportFilters(range="custom", date_from=date(2026, 10, 24), date_to=date(2026, 10, 26), time_from="09:00",
+                      time_to="10:00")
+    p = resolve_period(f, "Europe/London", date(2026, 10, 27))
+    assert ids_in(db, scope_for(db, owner, tenant), f, p.start, p.end, "Europe/London") == inside
+
+
+def test_overnight_window(db, owner, tenant):
+    at = lambda h, m=0: report_call(db, tenant, started_at=datetime(2026, 11, 20, h, m)).id
+    inside = {at(23, 30), at(1, 30)}
+    at(12), at(6)  # 06:00 is the end: not included
+    f = ReportFilters(time_from="22:00", time_to="06:00")
+    assert ids_in(db, scope_for(db, owner, tenant), f, START, END, "UTC") == inside
+
+
+def test_number_list_uses_exact_chunked_in(db, owner, tenant):
+    numbers = [f"+97150{i:07}" for i in range(1_200)]
+    query = report_query(scope_for(db, owner, tenant), ReportFilters(number_list=numbers), START, END, [CallLog.id],
+                         zone="UTC")
+    sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+    assert NUMBER_CHUNK == 500 and sql.count("caller_e164 IN") == 3  # 500 + 500 + 200: no IN holds more than 500
+    assert "LIKE" not in sql.split("WHERE", 1)[1]  # exact matches on the indexed column, never a pattern
+
+
+def test_number_list_matches_the_standard_number(db, owner, tenant):
+    listed = report_call(db, tenant, caller_e164="+971501234567").id
+    report_call(db, tenant, caller_e164="+971509999999")
+    f = ReportFilters(number_list=["+971501234567"])
+    assert ids_in(db, scope_for(db, owner, tenant), f, START, END, "UTC") == {listed}
+
+
+def test_where_adds_clauses(db, owner, tenant):
+    kept = report_call(db, tenant, duration_seconds=10).id
+    report_call(db, tenant, duration_seconds=20)
+    query = report_query(scope_for(db, owner, tenant), ReportFilters(), START, END, [CallLog.id], zone="UTC",
+                         where=[CallLog.duration_seconds < 15])
+    assert set(db.scalars(query)) == {kept}
+
+
+def test_every_new_chip_in_order():
+    assert chips(caller_name="Sam", caller_company="Globex", caller_reference="INV-10", min_wait_seconds=10,
+                 max_wait_seconds=60, time_from="22:00", time_to="06:00", number_list=["+971501234567"]) == [
+        "Date: last 7 days", "Time of day: 22:00–06:00", "Departments: all (2)", "Person: any",
+        "Caller numbers: list of 1", "Caller name contains Sam", "Company contains Globex",
+        "Reference contains INV-10", "Excludes test calls", "Wait: 0:10–1:00"]
+    assert "Wait: at least 0:10" in chips(min_wait_seconds=10) and "Wait: at most 1:00" in chips(max_wait_seconds=60)
+    assert not [c for c in chips(period_by="week") if c.startswith("Totals by")]  # Period summary adds its own
+
+
+def test_new_chips_sit_between_the_old_ones():
+    assert chips(hours="business", time_from="09:00", time_to="12:00", caller_number="+9715", caller_reference="IN",
+                 callers="staff", min_seconds=5, min_wait_seconds=10, needs_attention=True) == [
+        "Date: last 7 days", "Business hours only", "Time of day: 09:00–12:00", "Departments: all (2)",
+        "Person: any", "Caller number: +9715", "Reference contains IN", "Staff only", "Excludes test calls",
+        "Call length: at least 0:05", "Wait: at least 0:10", "Needs attention"]
+
+
+RAW = {"text", "literal_column", "exec_driver_sql"}
+# Project 2's write lock is the one exception: a constant statement, never query text built from input (INJ-4).
+LOCK = ("exports.py", "exec_driver_sql", "BEGIN IMMEDIATE")
+
+
+def _the_lock(path, node):
+    return (path.name == LOCK[0] and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == LOCK[1] and not node.keywords and len(node.args) == 1
+            and isinstance(node.args[0], ast.Constant) and node.args[0].value == LOCK[2])
+
+
+def test_reports_package_never_imports_raw_sql():
+    locks = 0
+    for path in Path("backend/services/reports").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        allowed = {id(node.func) for node in ast.walk(tree) if _the_lock(path, node)}
+        locks += len(allowed)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("sqlalchemy"):
+                assert not RAW & {a.name for a in node.names}, path
+            if isinstance(node, ast.Import):  # `import sqlalchemy as sa` and then sa.text(...)
+                assert not [a for a in node.names if a.name.startswith("sqlalchemy")], path
+            assert not (isinstance(node, ast.Attribute) and node.attr in RAW and id(node) not in allowed), \
+                (path, node.attr)
+            # `text` is a common local name (exporters.py); the other two never are
+            assert not (isinstance(node, ast.Name) and node.id in RAW - {"text"}), (path, node.id)
+    assert locks == 1  # exactly the one lock, in exports.py

@@ -2,7 +2,8 @@ import { DEFAULT_FILTERS } from "./useReportFilters";
 import { filtersWith, makeCatalog, makeReportResult } from "./test-utils";
 import { activeChips, availableChips, chipText, clearChip, maskNumber, periodFilters } from "./chips";
 
-const ctx = { departments: makeCatalog().departments, tenantNames: new Map([[7, "Acme Corp"], [8, "Globex"]]), operator: false };
+const ctx = { departments: makeCatalog().departments, tenantNames: new Map([[7, "Acme Corp"], [8, "Globex"]]), operator: false,
+  reportKey: "call_detail" as const };
 const text = (kind: Parameters<typeof chipText>[0], f: Partial<typeof DEFAULT_FILTERS>) => chipText(kind, filtersWith(f), ctx);
 
 it("shows the always-on chips for the defaults, exactly as the server sends them", () => {
@@ -56,7 +57,8 @@ it("masks a starts-with number too, as the server's mask_number does", () => {
 });
 it("offers only what isn't set yet", () => {
   expect(availableChips(DEFAULT_FILTERS, ctx))
-    .toEqual(["hours", "outcomes", "caller_number", "callers", "returned", "length", "needs_attention", "flagged", "spam", "mask"]);
+    .toEqual(["hours", "time_of_day", "outcomes", "caller_number", "number_list", "caller_name", "caller_company", "caller_reference",
+      "callers", "returned", "length", "wait", "needs_attention", "flagged", "spam", "mask"]);
   expect(availableChips(DEFAULT_FILTERS, { ...ctx, operator: true })).not.toContain("organisation");
   expect(availableChips(filtersWith({ hours: "after" }), ctx)).not.toContain("hours");
   expect(clearChip("caller_number")).toEqual({ caller_number: null, caller_match: "exact" });
@@ -67,4 +69,33 @@ it("takes the calendar's dates or a dashboard preset (R23)", () => {
   expect(periodFilters({ from: "2026-11-01", to: "2026-11-10" })).toEqual({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-10" });
   expect(periodFilters({ range: "7d" })).toEqual({ range: "last_7_days", date_from: null, date_to: null });
   expect(periodFilters({ range: "30d" })).toEqual({ range: "last_30_days", date_from: null, date_to: null });
+});
+it("words the new filters as the server does, in its order", () => {
+  const f = filtersWith({ caller_name: "Sam", caller_company: "Globex", caller_reference: "INV-10", min_wait_seconds: 10,
+    max_wait_seconds: 60, time_from: "22:00", time_to: "06:00", number_list: ["+971501234567"] });
+  expect(activeChips(f, ctx).map((c) => c.text)).toEqual(["Date: last 7 days", "Time of day: 22:00–06:00",
+    "Departments: all (2)", "Person: any", "Caller numbers: list of 1", "Caller name contains Sam", "Company contains Globex",
+    "Reference contains INV-10", "Excludes test calls", "Wait: 0:10–1:00"]);
+  expect(text("wait", { min_wait_seconds: 10 })).toBe("Wait: at least 0:10");
+  expect(text("wait", { max_wait_seconds: 60 })).toBe("Wait: at most 1:00");
+  expect(clearChip("time_of_day")).toEqual({ time_from: null, time_to: null });
+  expect(clearChip("number_list")).toEqual({ number_list: [] });
+});
+it("shows Totals by only on Period summary", () => {
+  const summary = { ...ctx, reportKey: "period_summary" as const };
+  expect(activeChips(filtersWith({ period_by: "week" }), summary)[1]).toEqual({ kind: "period_by", text: "Totals by week" });
+  expect(activeChips(DEFAULT_FILTERS, summary)[1]).toEqual({ kind: "period_by", text: "Totals by day" });
+  expect(activeChips(filtersWith({ period_by: "week" }), ctx).map((c) => c.kind)).not.toContain("period_by");
+  expect(availableChips(DEFAULT_FILTERS, ctx)).not.toContain("period_by");
+  expect(availableChips(DEFAULT_FILTERS, summary)).not.toContain("period_by");
+});
+it("counts a list's distinct numbers as typed (F21: the server counts them normalised)", () => {
+  expect(text("number_list", { number_list: ["0501234567", "+971 50 123 4567", "0501234567"] })).toBe("Caller numbers: list of 2");
+  const many = Array.from({ length: 1200 }, (_, i) => `05012${String(i).padStart(5, "0")}`);
+  expect(text("number_list", { number_list: many })).toBe("Caller numbers: list of 1,200");
+});
+it("takes a template's filters, which never carry a number list", () => {
+  const saved: Partial<typeof DEFAULT_FILTERS> = { ...DEFAULT_FILTERS };
+  delete saved.number_list; // excluded from every server dump
+  expect(activeChips(saved as typeof DEFAULT_FILTERS, ctx).map((c) => c.kind)).not.toContain("number_list");
 });

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from backend import log_safety, models  # noqa: F401  (models registers the tables)
 from backend.config import settings
 from backend.database import Base, SessionLocal, engine, run_migrations
+from backend.middleware.body_limit import BodyLimit
 from backend.middleware.csrf import CSRFMiddleware
 from backend.middleware.rate_limit import attach_to_app
 from backend.middleware.security_headers import SecurityHeadersMiddleware
@@ -46,7 +47,15 @@ from backend.routers import (
     voices,
     waiting_audio,
 )
-from backend.services import ai_notice, asterisk_config, call_facts, call_tally, identity, membership_backfill
+from backend.services import (
+    ai_notice,
+    asterisk_config,
+    call_facts,
+    call_tally,
+    caller_numbers,
+    identity,
+    membership_backfill,
+)
 from backend.services import roles as role_service
 from backend.services import alerts as alert_service
 from backend.services import updates as update_service
@@ -95,6 +104,8 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     for job in export_jobs.jobs(SessionLocal):  # background downloads: expired files and old rows go hourly
         scheduler.add(job)
+    # every call's number in E.164, in batches (old calls, and all again after a country-code change); index last
+    scheduler.add(Job("caller_numbers", lambda: caller_numbers.run(SessionLocal), every=caller_numbers.JOB_EVERY))
     exports_task = schedules_task = None
     holds_lock = await scheduler.start()
     if holds_lock:
@@ -143,6 +154,7 @@ def create_app() -> FastAPI:
     # add_middleware prepends: the last one added runs first (outermost).
     attach_to_app(app)
     app.add_middleware(CSRFMiddleware, secure=settings.cookies_secure)
+    app.add_middleware(BodyLimit)  # report bodies (a list of caller numbers): before CSRF, inside the headers
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)

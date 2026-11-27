@@ -580,3 +580,15 @@ def test_recipient_options_name_the_organisation_and_its_zone(db, tenant, owner,
     for who in (owner, super_admin):
         options = recipient_options(db, scope_of(db, who, tenant), t)
         assert (options.organisation, options.time_zone) == (tenant.name, "Asia/Dubai")
+
+
+def test_a_caller_report_template_cannot_be_opened_by_a_recipient_without_calls_view(db, tenant, owner, manager):
+    from backend.permissions import Cap
+    from tests.test_roles import custom_role
+
+    role = custom_role(db, tenant, "Report reader", Cap.REPORTS_VIEW)
+    reader = make_member(db, tenant, "reader@test.com", role)
+    reader.full_name = "Reader"; db.commit()
+    t = make_template(db, tenant, owner, share_departments=["billing"], role_ids=[role.id], report_key="top_callers")
+    can_open = {p.name: p.can_open for p in recipient_options(db, scope_of(db, owner, tenant), t).people}
+    assert (can_open["Reader"], can_open["Manager"]) == (False, True)  # F8: hidden from them, as the report is

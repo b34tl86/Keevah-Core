@@ -6,6 +6,7 @@ org_scope, never from the body, and a department-limited person is offered, and 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from limits import parse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
@@ -16,14 +17,15 @@ from backend.schemas.reports import (
     ExportOut,
     ExportRequest,
     ReportCatalog,
+    ReportFilters,
     ReportInfo,
     ReportRequest,
     ReportResult,
 )
 from backend.services import audit_service
-from backend.services.reports import exporters, exports, render
+from backend.services.reports import exporters, exports, registry, render
 from backend.services.reports.audit import scoped_audit_filters
-from backend.services.reports.registry import REPORTS, ReportDef
+from backend.services.reports.registry import REPORT_NOT_FOUND, REPORTS, ReportDef
 from backend.services.reports.render import report_context, tenants_in_view
 from backend.services.scope import OrgScope
 
@@ -39,21 +41,29 @@ _RUN = parse(RUN_LIMIT)
 POLL_LIMIT = "60/minute"  # the Downloads list, per person; the address has its own bucket (rate_limit)
 _EXPORT = parse(EXPORT_LIMIT)
 _POLL = parse(POLL_LIMIT)
-REPORT_NOT_FOUND = "Report not found"
 
 
-def _report(key: str) -> ReportDef:
+def _report(key: str, scope: OrgScope) -> ReportDef:
+    """The report, if it exists and this person may run it; otherwise 404, as if it didn't exist."""
     report = REPORTS.get(key)
-    if report is None:
+    if report is None or not registry.runnable(report, scope):
         raise HTTPException(status.HTTP_404_NOT_FOUND, REPORT_NOT_FOUND)
     return report
+
+
+def _checked(report: ReportDef, filters: ReportFilters, scope: OrgScope, *, queued: bool = False) -> ReportFilters:
+    try:
+        return registry.check(report, filters, scope, queued=queued)
+    except registry.Refused as refused:
+        raise HTTPException(refused.status, refused.detail) from None
 
 
 @router.get("", response_model=ReportCatalog)
 def catalog(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)) -> ReportCatalog:
     tenants = tenants_in_view(db, scope)
     return ReportCatalog(
-        reports=[ReportInfo(key=r.key, title=r.title, description=r.description) for r in REPORTS.values()],
+        reports=[ReportInfo(key=r.key, title=r.title, description=r.description) for r in REPORTS.values()
+                 if registry.runnable(r, scope)],
         departments=render.department_options(tenants, scope),
         people=render.people(tenants, scope),
         can_export=scope.can(Cap.REPORTS_EXPORT),
@@ -77,29 +87,44 @@ def download_export(export_id: str, request: Request, db: Session = Depends(get_
     path = exports.ready_file(db, scope, export, request=request)
     media_type = render.FORMATS[export.fmt][0]
     name = render.file_name(export.report_key, export.created_at, export.fmt)
+    seen = {}
+    if export.report_key == "caller_history":  # the caller's ref (F29); never served without it
+        try:
+            asked = ReportRequest.model_validate_json(export.request_json)
+        except ValidationError:  # stored by an older version that no longer reads
+            raise HTTPException(status.HTTP_410_GONE, exports.EXPIRED_MESSAGE) from None
+        seen = registry.view_details(REPORTS["caller_history"], asked.filters, scope)
     audit_service.record_in(db, scope, "reports.export_downloaded", request=request, target_type="report_export",
                             target_id=export.public_id,
-                            details={"report": export.report_key, "format": export.fmt, "rows": export.rows})
+                            details={"report": export.report_key, "format": export.fmt, "rows": export.rows, **seen})
     db.commit()
     return FileResponse(path, media_type=media_type, filename=name,
                         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 @router.post("/{key}", response_model=ReportResult)
-def run_report(key: str, body: ReportRequest, db: Session = Depends(get_db),
+def run_report(key: str, body: ReportRequest, request: Request, db: Session = Depends(get_db),
                scope: OrgScope = Depends(VIEW)) -> ReportResult:
-    report = _report(key)
+    report = _report(key, scope)
     limit_per_user(_RUN, "report-run", scope.user.id)
-    request = body.model_copy(update={"filters": render.scoped(body.filters, scope)})
-    return report.build(db, scope, request, report_context(db, scope, for_export=False))
+    asked = body.model_copy(update={"filters": _checked(report, body.filters, scope)})
+    ctx = report_context(db, scope, for_export=False)
+    if registry.waits(db, report, asked.filters):
+        return registry.preparing(report, asked.filters, scope, ctx)
+    result = report.build(db, scope, asked, ctx)
+    registry.audit_view(db, scope, report, asked.filters, result, request, ctx)
+    return result
 
 
 @router.post("/{key}/export")
 def export_report(key: str, body: ExportRequest, request: Request, db: Session = Depends(get_db),
                   scope: OrgScope = Depends(EXPORT)) -> Response:
     """The report as a file. Downloads take customer data out of the system, so each is audited."""
-    _report(key)
+    report = _report(key, scope)
     limit_per_user(_EXPORT, "report-export", scope.user.id)
-    report_request = ReportRequest(filters=render.scoped(body.filters, scope), sort=body.sort, desc=body.desc)
+    filters = _checked(report, body.filters, scope)
+    if registry.waits(db, report, filters):
+        raise HTTPException(status.HTTP_409_CONFLICT, registry.PREPARING)
+    report_request = ReportRequest(filters=filters, sort=body.sort, desc=body.desc)
     return export_response(db, scope, request, key, report_request, body.format)
 
 
@@ -116,6 +141,7 @@ def export_response(db: Session, scope: OrgScope, request: Request, key: str, re
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exports.CHOOSE_ONE_ORGANISATION
                                 if REPORTS[key].stream is not None else exports.CHOOSE_ONE_ORGANISATION_CALLS)
     elif count >= exports.BACKGROUND_FROM:
+        _checked(REPORTS[key], filters, scope, queued=True)  # a job never takes a number list
         job = exports.request_export(db, scope, key, report_request, ctx, fmt, count, request=request,
                                      template_id=template_id)
         return JSONResponse(exports.export_out(job, utcnow()).model_dump(mode="json"),
@@ -128,6 +154,7 @@ def export_response(db: Session, scope: OrgScope, request: Request, key: str, re
         rows = min(rows, exporters.PDF_ROW_LIMIT)
     audit_service.record_in(db, scope, "reports.exported", request=request, details={
         "report": key, "format": fmt, "rows": rows, "filters": scoped_audit_filters(filters, scope, ctx),
+        **registry.view_details(REPORTS[key], filters, scope),
         **({"template": template_id} if template_id is not None else {})})
     db.commit()
     headers = {"Content-Disposition":

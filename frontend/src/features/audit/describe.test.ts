@@ -10,6 +10,17 @@ function event(action: string, details: Record<string, unknown>): AuditEvent {
   };
 }
 
+describe("caller reports", () => {
+  it("describes the caller report views without a number", () => {
+    expect(eventLabel("reports.caller_history_viewed")).toBe("Viewed a caller's history");
+    expect(eventLabel("reports.top_callers_viewed")).toBe("Viewed top and repeat callers");
+    expect(eventSummary(event("reports.caller_history_viewed", { caller_ref: "abcdef1234567890" }))).toBe("Caller abcdef12");
+    expect(eventSummary(event("reports.top_callers_viewed", { rows: 12, filters: {} }))).toBe("12 callers");
+    expect(eventSummary(event("reports.top_callers_viewed", { rows: 1, filters: {} }))).toBe("1 caller");
+    expect(eventSummary(event("reports.top_callers_viewed", { rows: 1200, filters: {} }))).toBe("1,200 callers");
+  });
+});
+
 describe("organisation events", () => {
   it("label the owner backfill and a missing owner plainly", () => {
     expect(eventLabel("membership.backfilled")).toBe("People moved to memberships");
@@ -515,6 +526,8 @@ describe("scheduled report email events", () => {
       no_server: "No email server is set up",
       no_tls: "The email server doesn't use TLS",
       interrupted: "Keevah restarted while it was sending",
+      no_calls_view: "Can't view call logs",
+      preparing: "Caller numbers were still being prepared",
     };
     for (const [reason, words] of Object.entries(reasons)) {
       expect(eventSummary(event("reports.schedule_failed", { reason }))).toBe(words);

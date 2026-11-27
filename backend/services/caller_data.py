@@ -637,6 +637,20 @@ def is_opted_out(db: Session, tenant_id: int, number: str | None) -> bool:
     return found is not None
 
 
+OPT_OUT_CHUNK = 500  # numbers per query, well inside SQLite's bound-parameter limit
+
+
+def opted_out_numbers(db: Session, tenant_id: int, numbers: Iterable[str]) -> set[str]:
+    """Which of these numbers (standard form) have opted out in this organisation: one query per 500 numbers."""
+    by_hash = {opt_out_hash(tenant_id, n): n for n in dict.fromkeys(numbers) if n}
+    hashes = list(by_hash)
+    found: set[str] = set()
+    for i in range(0, len(hashes), OPT_OUT_CHUNK):
+        found.update(db.scalars(select(CallerOptOut.number_hash).where(
+            CallerOptOut.tenant_id == tenant_id, CallerOptOut.number_hash.in_(hashes[i:i + OPT_OUT_CHUNK]))))
+    return {by_hash[h] for h in found}
+
+
 def set_opt_out(caller: Caller, on: bool, who: str | None) -> bool:
     """Turn it on or off for each of the caller's numbers. Returns whether anything changed."""
     db, tenant_id = caller.db, caller.tenant.id

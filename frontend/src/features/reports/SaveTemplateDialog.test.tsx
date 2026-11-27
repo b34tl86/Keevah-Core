@@ -35,6 +35,27 @@ it("saves the report as shown, private by default, and opens it", async () => {
     filters: { range: "today" }, shares: { roles: [], departments: [] } });
   await waitFor(() => expect(router.state.location.pathname).toBe("/reports/t/21"));
 });
+const NOT_SAVED_NOTE = "Caller number lists and caller name, company and reference searches aren't saved with a template.";
+it("says a company search isn't saved with a template", async () => {
+  const { dialog } = await openSaveDialog(makeMe("manager"), null, "/reports/call_detail?caller_company=Acme");
+  expect(within(dialog).getByText(NOT_SAVED_NOTE)).toBeInTheDocument();
+});
+it("says nothing of what isn't saved when nothing of it is set", async () => {
+  const { dialog } = await openSaveDialog();
+  expect(within(dialog).queryByText(NOT_SAVED_NOTE)).not.toBeInTheDocument();
+});
+it("says a caller number list isn't saved with a template (F24)", async () => {
+  mockCatalog(); mockReport(makeReportResult());
+  mockTemplateList({ mine: [], shared: [], share_options: null, can_build: true });
+  const { user } = renderReport("/reports/call_detail", makeMe("manager"));
+  await user.click(await screen.findByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller numbers" }));
+  await user.type(screen.getByLabelText("Paste numbers, one per line"), "0501234567");
+  await user.click(screen.getByRole("button", { name: "Apply" }));
+  await user.click(await screen.findByRole("button", { name: "Save as template" }));
+  const dialog = screen.getByRole("dialog", { name: "Save as template" });
+  expect(within(dialog).getByText(NOT_SAVED_NOTE)).toBeInTheDocument();
+});
 it("offers no sharing to someone who can't share", async () => {
   const { dialog } = await openSaveDialog();
   expect(within(dialog).queryByRole("group", { name: "Roles" })).not.toBeInTheDocument();

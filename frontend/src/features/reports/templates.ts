@@ -1,7 +1,7 @@
 // Saved report templates API and shapes, mirroring backend/schemas/report_templates.py (router: /api/reports/templates).
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, request, type Query } from "@/lib/api";
-import { EXPORT_TIMEOUT_MS, REPORT_TIMEOUT_MS, saveOrJob, type DownloadOutcome } from "./api";
+import { EXPORT_TIMEOUT_MS, refetchWhilePreparing, REPORT_TIMEOUT_MS, saveOrJob, type DownloadOutcome } from "./api";
 import type { ExportFormat, ReportFilters, ReportKey, ReportResult } from "./types";
 
 export interface ShareOption {
@@ -144,6 +144,7 @@ export const templateRunQuery = (id: number, req: TemplateRunRequest, tenantId: 
     queryKey: templateKeys.run(id, req),
     queryFn: ({ signal }) => runTemplate(id, req, tenantId, signal),
     placeholderData: keepPreviousData,
+    refetchInterval: refetchWhilePreparing,
   });
 
 /** An operator's link carries the template's organisation, so it opens in the right one. */

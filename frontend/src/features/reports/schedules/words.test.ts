@@ -29,7 +29,7 @@ describe("PAUSE_TEXT", () => {
     // Every code backend/services/reports/schedules.py writes: run reasons, SKIP_REASONS, and the downgrades
     const others = [
       "organisation_off", "interrupted", "no_server", "no_tls",
-      "inactive", "no_access", "no_reports_view", "template_not_shared", "erased_during_build", "send_failed",
+      "inactive", "no_access", "no_reports_view", "template_not_shared", "erased_during_build", "send_failed", "no_calls_view", "preparing",
       "no_export", "domain", "too_large",
     ];
     for (const code of others) expect(REASON_TEXT[code], code).toBeTruthy();
@@ -39,6 +39,11 @@ describe("PAUSE_TEXT", () => {
 describe("other words", () => {
   it("says caller data was erased the way the activity log does", () => {
     expect(REASON_TEXT.erased_during_build).toBe("Caller data was erased while the report was being made");
+  });
+
+  it("words the caller-report skip reasons", () => {
+    expect(REASON_TEXT.no_calls_view).toBe("They can't view call logs any more");
+    expect(REASON_TEXT.preparing).toBe("Caller numbers were still being prepared");
   });
 
   it("names deliveries and formats", () => {

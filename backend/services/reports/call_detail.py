@@ -157,10 +157,10 @@ def keyset_after(by: InstrumentedAttribute, value, last_id: int, desc: bool) -> 
 def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
     f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
-    total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
+    total = db.scalar(report_query(scope, f, period.start, period.end, [func.count()], zone=ctx.time_zone)) or 0
     first, size = page_window(req, ctx)
     by, desc = resolve_sort(req, f, scope)
-    page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN)
+    page = db.execute(report_query(scope, f, period.start, period.end, _PLAIN, zone=ctx.time_zone)
                       .order_by(by.desc() if desc else by.asc(), CallLog.id.desc())
                       .offset((first - 1) * size).limit(size)).mappings().all()
     rows = _rows(db, page, f, scope, ctx)
@@ -186,7 +186,7 @@ def stream_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Re
     left, last = row_cap(ctx), None
     while left > 0:
         size = min(CHUNK, left)
-        query = report_query(scope, f, period.start, period.end, [*_PLAIN, by.label("_sort")])
+        query = report_query(scope, f, period.start, period.end, [*_PLAIN, by.label("_sort")], zone=ctx.time_zone)
         if last is not None:
             query = query.where(keyset_after(by, last[0], last[1], desc))
         page = db.execute(query.order_by(by.desc() if desc else by.asc(), CallLog.id.desc()).limit(size)).mappings().all()

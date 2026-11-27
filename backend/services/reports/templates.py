@@ -23,13 +23,14 @@ from backend.services.reports.filters import (
     scoped_filters,
     tenants_in_view,
 )
-from backend.services.reports.registry import REPORTS
+from backend.services.reports.registry import REPORTS, runnable
 from backend.services.scope import OrgScope
 
 TEMPLATE_NOT_FOUND = "Template not found"
 MISSING_DEPARTMENT = "This template names a department that no longer exists"
 OUTSIDE_DEPARTMENTS = "This template covers only departments you can't see"
 UNREADABLE = "This template's filters can't be used any more. Delete it, or save a new one from a ready-made report."
+NEEDS_CALL_LOGS = "You need View call logs to run this report."  # the owner's own template of a report they can't run
 NO_NAME = "A colleague"  # shown for a person who has no full name, never their address
 MAX_TEMPLATES = 500  # the most an organisation can have
 
@@ -63,7 +64,9 @@ def is_visible(scope: OrgScope, template: ReportTemplate) -> bool:
     if template.tenant_id != scope.tenant_id:
         return False
     if is_owner(scope, template):
-        return True
+        return True  # even one they can't run: they see it, with NEEDS_CALL_LOGS, and may delete it
+    if not may_run(scope, template):
+        return False  # hidden, as the report itself is (F8)
     if template.tenant_id is None or not template.shares:
         return False
     if scope.departments is None and scope.can(Cap.REPORTS_SHARE):
@@ -75,6 +78,13 @@ def is_visible(scope: OrgScope, template: ReportTemplate) -> bool:
         elif scope.departments is None or share.department in scope.departments:
             return True
     return False
+
+
+def may_run(scope: OrgScope, template: ReportTemplate) -> bool:
+    """Whether this person may run the template's report. A report that is gone counts as runnable, so the template
+    still shows as Unreadable."""
+    report = REPORTS.get(template.report_key)
+    return report is None or runnable(report, scope)
 
 
 def visible_template(db: Session, scope: OrgScope, template_id: int) -> ReportTemplate:
@@ -179,6 +189,7 @@ SHARE_ALL_ORGS = "Choose one organisation to share a template."
 OWN_DEPARTMENTS_ONLY = "You can share only with your own departments."
 CALLER_ALL_ORGS = "Choose one organisation to save a caller-number filter."
 NO_PEOPLE_LEFT = "This template names only people you can't see."
+CALLER_HISTORY_NOT_COPIED = "A Caller history template can't be copied, because its caller number isn't copied."
 
 
 def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: dict[str, str | None]) -> ReportFilters:
@@ -190,8 +201,18 @@ def filters_for(scope: OrgScope, template: ReportTemplate, people_departments: d
     return filters.model_copy(update={"caller_number": mask_number(filters.caller_number)})
 
 
+# For one run only, never kept in a template (Ruling 1): so nothing shares, clones or outlives them.
+NOT_SAVED = ("number_list", "caller_name", "caller_company", "caller_reference")
+
+
+def without_unsaved(filters: ReportFilters) -> ReportFilters:
+    """The filters as a template keeps them: NOT_SAVED cleared."""
+    return filters.model_copy(update={name: ReportFilters.model_fields[name].default for name in NOT_SAVED})
+
+
 def saved_filters(filters: ReportFilters) -> dict:
-    saved = filters.model_dump(mode="json", exclude_defaults=True, exclude={"tenant_id"})
+    """The one dump every template write stores (create, change and clone), with NOT_SAVED left out."""
+    saved = without_unsaved(filters).model_dump(mode="json", exclude_defaults=True, exclude={"tenant_id"})
     if len(json.dumps(saved)) > FILTERS_LIMIT:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, FILTERS_TOO_LONG)
     return saved

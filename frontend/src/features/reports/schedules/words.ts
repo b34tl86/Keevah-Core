@@ -56,6 +56,8 @@ export const REASON_TEXT: Record<string, string> = {
   erased_during_build: "Caller data was erased while the report was being made",
   no_server: "No mail server is set up",
   no_tls: "The mail server isn't encrypted",
+  no_calls_view: "They can't view call logs any more",
+  preparing: "Caller numbers were still being prepared",
   // Delivery downgrades: the copy went, as a link instead of an attachment
   no_export: "Sent as a link: they can't download reports",
   domain: "Sent as a link: their address isn't on the list of allowed attachment domains",

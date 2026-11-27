@@ -14,7 +14,7 @@ from backend.services import roles
 from backend.services.reports import exporters, exports, render, templates
 from backend.services.reports.registry import REPORTS
 from tests.conftest import make_member, make_tenant
-from tests.report_helpers import context, freeze, make_template, report_call, scope_for
+from tests.report_helpers import context, freeze, make_template, numbers_ready, report_call, scope_for
 
 
 def test_the_report_context_is_built_outside_the_router(db, owner, tenant):
@@ -28,11 +28,15 @@ def test_the_report_context_is_built_outside_the_router(db, owner, tenant):
 
 def test_count_rows_counts_what_each_download_would_read(db, owner, tenant, monkeypatch):
     freeze(monkeypatch)
-    for outcome in (Disposition.voicemail, Disposition.abandoned, Disposition.completed, Disposition.transferred):
+    for outcome in (Disposition.voicemail, Disposition.abandoned, Disposition.transferred):
         report_call(db, tenant, disposition=outcome)
+    report_call(db, tenant, spam_reason="no_speech", transfer_attempts=[  # one likely spam call and one dial-out
+        {"person": "Sara Ali", "style": "cold", "outcome": "put_through", "dialled": "+971501234567"}])
+    numbers_ready(db)  # all four from +15550001111: one repeat caller; Caller history with no number lists none
     scope, ctx = scope_for(db, owner, tenant), context(for_export=True)
     assert {key: render.count_rows(db, scope, r, ReportRequest(), ctx) for key, r in REPORTS.items()} == {
-        "department_summary": 4, "messages_and_missed": 2, "put_through": 4, "call_detail": 4}
+        "department_summary": 4, "messages_and_missed": 2, "put_through": 4, "call_detail": 4, "period_summary": 4,
+        "peak_hours": 4, "top_callers": 1, "caller_history": 0, "spam_and_blocked": 1, "staff_dial_out": 1}
 
 
 def test_count_rows_stays_inside_the_viewers_departments(db, tenant, monkeypatch):
@@ -229,3 +233,62 @@ def test_a_template_job_whose_id_now_names_another_report_fails(db, tenant, owne
     with pytest.raises(render.AccessChanged):
         render.render_in(db, template_spec(owner, tenant, template), tmp_path / "f.csv")
     assert list(tmp_path.iterdir()) == []
+
+
+# --- Project 4, Task 7: the same rules for a background download (F7: the spec is made after the change, so its
+# fingerprint matches and only the runnable rule can refuse)
+def _without_calls_view(db, tenant, user):
+    from backend.permissions import Cap
+    from tests.test_roles import custom_role
+
+    roles.assign(user.memberships[0], custom_role(db, tenant, "Reader", Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT))
+    db.commit()
+
+
+def test_render_refused_when_requester_lost_calls_view(db, tenant, owner, tmp_path):
+    _without_calls_view(db, tenant, owner)
+    spec = dataclasses.replace(spec_of(owner, tenant), report_key="top_callers")
+    with pytest.raises(render.AccessChanged):
+        render.render_in(db, spec, tmp_path / "f.csv")
+    assert not (tmp_path / "f.csv").exists()
+
+
+def test_render_of_a_report_they_still_may_run_builds_after_losing_calls_view(db, tenant, owner, tmp_path):
+    _without_calls_view(db, tenant, owner)
+    assert render.render_in(db, spec_of(owner, tenant), tmp_path / "f.csv").rows == 0  # Call detail: no needs
+
+
+def test_render_refuses_a_caller_history_with_no_readable_number(db, tenant, owner, tmp_path):
+    spec = dataclasses.replace(spec_of(owner, tenant, filters=ReportFilters(caller_number="anonymous")),
+                               report_key="caller_history")
+    with pytest.raises(render.AccessChanged):
+        render.render_in(db, spec, tmp_path / "f.csv")
+
+
+def test_render_of_a_caller_history_returns_its_caller_ref(db, tenant, owner, tmp_path, monkeypatch):
+    from backend.services import caller_data
+
+    freeze(monkeypatch)
+    report_call(db, tenant, caller_id="+15550001111")
+    numbers_ready(db)
+    spec = dataclasses.replace(spec_of(owner, tenant, filters=ReportFilters(caller_number="+1 555 000 1111")),
+                               report_key="caller_history")
+    outcome = render.render_in(db, spec, tmp_path / "f.csv")
+    assert (outcome.rows, outcome.caller_ref) == (1, caller_data.caller_ref(tenant.id, "+15550001111"))
+    assert render.render_in(db, spec_of(owner, tenant), tmp_path / "g.csv").caller_ref is None
+
+
+def test_number_list_download_never_becomes_a_background_job(owner_client, db, tenant, monkeypatch):
+    from sqlalchemy import func, select
+
+    from backend.models import ReportExport
+    from backend.services.reports.registry import LIST_TOO_BIG_TO_QUEUE
+    from tests.test_reports_router import CSRF, DAY
+
+    report_call(db, tenant, caller_id="+15550001111", started_at=datetime(2026, 10, 20, 10))
+    numbers_ready(db)
+    monkeypatch.setattr(exports, "BACKGROUND_FROM", 1)
+    resp = owner_client.post("/api/reports/call_detail/export", headers=CSRF, json={
+        "filters": {**DAY, "number_list": ["+15550001111"]}, "format": "csv"})
+    assert (resp.status_code, resp.json()["detail"]) == (422, LIST_TOO_BIG_TO_QUEUE)
+    assert db.scalar(select(func.count()).select_from(ReportExport)) == 0
