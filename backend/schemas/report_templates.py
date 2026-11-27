@@ -1,10 +1,10 @@
 """Saved report templates: what is sent to save, change, share and clone one, and what comes back."""
-import unicodedata
 from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from backend.schemas.report_builder import has_control_characters
 from backend.schemas.reports import MAX_PAGE, DepartmentFilter, DepartmentOption, ReportFilters
 
 
@@ -14,7 +14,7 @@ def _clean_name(value: str) -> str:
         raise ValueError("Give the template a name.")
     if len(value) > 80:
         raise ValueError("Use 80 characters or fewer.")
-    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value):
+    if has_control_characters(value):
         raise ValueError("Take the control characters out of the name.")
     return value
 

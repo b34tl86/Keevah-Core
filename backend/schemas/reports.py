@@ -18,6 +18,7 @@ from pydantic import (
 )
 
 from backend.models import Disposition
+from backend.schemas.report_builder import CustomDefinition, Formats, PageSetup, check_request
 from backend.services.dashboard_stats import MAX_DAYS
 
 MAX_SECONDS = 86400  # a day; the screen caps the call length filter at the same
@@ -182,6 +183,15 @@ class Column(BaseModel):
     sortable: bool = False
 
 
+class GroupBlock(BaseModel):
+    """A custom table's group: its heading and rows[start:start + count]. `continued`: it began on an earlier page."""
+    label: str
+    start: int
+    count: int
+    continued: bool = False
+    subtotal: dict[str, Any] | None = None
+
+
 class Table(BaseModel):
     key: str
     title: str
@@ -191,6 +201,17 @@ class Table(BaseModel):
     total_rows: int
     page: int
     page_size: int
+    groups: list[GroupBlock] = []
+
+
+class LinePoint(BaseModel):
+    label: str
+    value: int
+
+
+class LineChart(BaseModel):
+    title: str
+    points: list[LinePoint]
 
 
 class ReportResult(BaseModel):
@@ -209,6 +230,10 @@ class ReportResult(BaseModel):
     tables: list[Table] = []
     truncated: bool = False
     preparing: bool = False  # caller numbers are still being prepared: no figures yet
+    line: LineChart | None = None
+    page: PageSetup = PageSetup()
+    formats: Formats | None = None  # None: phase 1's formats, unchanged
+    download_limit: int | None = None  # a download's row cap below the usual, when it isn't the usual
 
 
 class ReportRequest(BaseModel):
@@ -219,6 +244,13 @@ class ReportRequest(BaseModel):
     page_size: Annotated[int, Field(ge=1, le=200)] = 50
     sort: Annotated[str, StringConstraints(max_length=40)] | None = None
     desc: bool = True
+    definition: CustomDefinition | None = None  # the custom report's; None for every ready-made report
+
+    @model_validator(mode="after")
+    def _definition_fits(self) -> "ReportRequest":
+        if self.definition is not None:
+            check_request(self.filters, self.definition, self.sort)
+        return self
 
 
 class ExportRequest(BaseModel):
@@ -228,6 +260,13 @@ class ExportRequest(BaseModel):
     format: Literal["pdf", "xlsx", "csv"]
     sort: Annotated[str, StringConstraints(max_length=40)] | None = None  # the order on screen, as ReportRequest
     desc: bool = True
+    definition: CustomDefinition | None = None  # as ReportRequest
+
+    @model_validator(mode="after")
+    def _definition_fits(self) -> "ExportRequest":
+        if self.definition is not None:
+            check_request(self.filters, self.definition, self.sort)
+        return self
 
 
 class ExportOut(BaseModel):
