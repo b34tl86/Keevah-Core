@@ -193,7 +193,46 @@ describe("scheduled emails", () => {
   });
 });
 
+describe("scheduled emails of a template that can no longer be scheduled", () => {
+  it("still lists a paused schedule of an unreadable template, and lets it be deleted", async () => {
+    mockTemplate(makeTemplate({ filters: null, problem: "This template's filters can't be used any more." }));
+    mockSchedules([makeSchedule({ status: "paused", paused_reason: "unreadable", next_run_at: null })]);
+    const deleted: string[] = [];
+    server.use(http.delete("/api/report-schedules/:id", ({ params }) => {
+      deleted.push(String(params.id));
+      return new HttpResponse(null, { status: 204 });
+    }));
+    const { user } = open();
+    const section = await screen.findByRole("region", { name: "Scheduled emails" });
+    expect(await within(section).findByText(/can no longer be read/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Schedule an email" })).not.toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Delete…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete schedule" }));
+    await waitFor(() => expect(deleted).toEqual(["3"]));
+  });
+  it("still lists the schedules of a template with fixed dates", async () => {
+    mockTemplate(makeTemplate({ filters: filtersWith({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" }) }));
+    mockTemplateRun(makeReportResult());
+    mockSchedules([makeSchedule({ status: "paused", paused_reason: "range", next_run_at: null })]);
+    open();
+    const section = await screen.findByRole("region", { name: "Scheduled emails" });
+    expect(await within(section).findByText(/dates can't be sent on this schedule/)).toBeInTheDocument();
+  });
+});
+
 describe("a link from an email", () => {
+  it("keeps the link's dates gone once a manager has saved them", async () => {
+    mockTemplate(makeTemplate({ version: 3 }));
+    mockTemplateRun(makeReportResult());
+    mockTemplatePatch(makeTemplate({ version: 4, filters: filtersWith({ range: "custom", date_from: "2026-11-01", date_to: "2026-11-07" }) }));
+    mockSchedules([]);
+    const { user, router } = open(makeMe("manager"), "/reports/t/12?range=custom&date_from=2026-11-01&date_to=2026-11-07");
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument());
+    await settle();
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(router.state.location.search).toBe("");
+  });
   it("shows the dates in the link as an unsaved view, and never saves them by itself", async () => {
     mockTemplate(makeTemplate({ version: 3 }));
     const runs = mockTemplateRun(makeReportResult());
