@@ -147,6 +147,28 @@ it("hides Download while there are unsaved edits, and brings it back once they'r
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   expect(await screen.findByRole("button", { name: "Download" })).toBeInTheDocument();
 });
+it("says caller numbers are being prepared, hides Print and Download, and asks again every 15 seconds", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    mockTemplate(makeTemplate({ report_key: "top_callers", report_title: "Top and repeat callers" }));
+    const runs = mockTemplateRun(makeReportResult({ key: "top_callers", title: "Top and repeat callers", cards: [], tables: [], preparing: true }));
+    open();
+    expect(await screen.findByRole("heading", { name: "Preparing caller numbers…" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Print" })).not.toBeInTheDocument();
+    expect(runs).toHaveLength(1);
+    mockTemplateRun(makeReportResult({ key: "top_callers", title: "Top and repeat callers" }));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await screen.findByRole("table", { name: "By department" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});
+it("says what an empty Top and repeat callers template means", async () => {
+  mockTemplate(makeTemplate({ report_key: "top_callers" }));
+  mockTemplateRun(makeReportResult({ key: "top_callers", heatmap: null, bars: null, tables: [] }));
+  open();
+  expect(await screen.findByText("No caller rang more than once in these dates")).toBeInTheDocument();
+});
 it("downloads through the template, without sending filters", async () => {
   mockTemplate(makeTemplate({ id: 12, sort: "started_at", desc: false }));
   mockTemplateRun(makeReportResult());

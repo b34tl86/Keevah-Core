@@ -50,6 +50,10 @@ export type SaveTemplateDialogProps = Mode & {
 };
 
 const TITLES = { save: "Save as template", clone: "Clone template" } as const;
+
+/** Ruling 1: the server never saves these (templates.NOT_SAVED), so a template would run without them. */
+const unsavedSearches = (f: TemplateCreate["filters"]) =>
+  ((f.number_list as string[] | undefined) ?? []).length > 0 || !!f.caller_name || !!f.caller_company || !!f.caller_reference;
 const PRIMARY = { save: "Save template", clone: "Clone", share: "Save sharing" } as const;
 
 export function SaveTemplateDialog(props: SaveTemplateDialogProps) {
@@ -150,6 +154,11 @@ function TemplateForm(props: SaveTemplateDialogProps & { onPending: (pending: bo
             <p className="text-sm font-medium">Share with (optional)</p>
             <ShareFields options={options} value={shares} onChange={setShares} disabled={busy} />
           </div>
+        )}
+        {props.mode === "save" && unsavedSearches(props.draft.filters) && (
+          <p className="text-sm text-muted-foreground">
+            Caller number lists and caller name, company and reference searches aren't saved with a template.
+          </p>
         )}
         {props.mode === "save" && !options && props.acrossOrganisations && (
           <p className="text-sm text-muted-foreground">Templates saved across all organisations are private.</p>

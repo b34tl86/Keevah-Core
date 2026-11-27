@@ -244,3 +244,76 @@ it("Put through with tries missed and nobody put through says so where its bars 
   expect(await screen.findByText("Nobody was put through in these dates.")).toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "Put through by department" })).not.toBeInTheDocument();
 });
+it("sends a pasted number list with the report, never in the address", async () => {
+  const calls = mockReport();
+  const { user, router } = open("/reports/call_detail");
+  await user.click(await screen.findByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller numbers" }));
+  await user.type(screen.getByLabelText("Paste numbers, one per line"), "0501234567");
+  await user.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(calls.at(-1)!.body.filters.number_list).toEqual(["0501234567"]));
+  expect(router.state.location.search).not.toContain("0501234567");
+  expect(screen.getByRole("button", { name: "Caller numbers: list of 1" })).toBeInTheDocument();
+});
+it("keeps the list through a change of another filter, and Clear filters clears it too", async () => {
+  const calls = mockReport();
+  const { user, router } = open("/reports/call_detail?hours=after");
+  await user.click(await screen.findByRole("button", { name: "Add filter" }));
+  await user.click(screen.getByRole("menuitem", { name: "Caller numbers" }));
+  await user.type(screen.getByLabelText("Paste numbers, one per line"), "0501234567");
+  await user.click(screen.getByRole("button", { name: "Apply" }));
+  await screen.findByRole("button", { name: "Caller numbers: list of 1" });
+  mockReport(makeReportResult({ heatmap: null, tables: [{ ...DEPARTMENT_TABLE, rows: [], total: null, total_rows: 0 }] }));
+  const empty = mockReport(makeReportResult({ heatmap: null, tables: [{ ...DEPARTMENT_TABLE, rows: [], total: null, total_rows: 0 }] }));
+  await user.click(screen.getByRole("button", { name: "After hours only" }));
+  await user.click(screen.getByRole("radio", { name: "Business hours only" }));
+  await waitFor(() => expect(empty.at(-1)!.body.filters).toMatchObject({ hours: "business", number_list: ["0501234567"] }));
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "Clear filters" }));
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  await waitFor(() => expect(empty.at(-1)!.body.filters.number_list).toEqual([]));
+  expect(screen.queryByRole("button", { name: /^Caller numbers/ })).not.toBeInTheDocument();
+  expect(calls.length).toBeGreaterThan(0);
+});
+it("says caller numbers are being prepared, and hides the downloads", async () => {
+  mockReport(makeReportResult({ key: "top_callers", title: "Top and repeat callers", cards: [], tables: [], preparing: true }));
+  open("/reports/top_callers");
+  expect(await screen.findByRole("heading", { name: "Preparing caller numbers…" })).toBeInTheDocument();
+  expect(screen.getByText("Keevah is reading the caller numbers on older calls. This report appears once that's done.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Print" })).not.toBeInTheDocument();
+});
+it("asks again every 15 seconds while caller numbers are prepared, and shows the report once they are", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const first = mockReport(makeReportResult({ key: "top_callers", title: "Top and repeat callers", cards: [], tables: [], preparing: true }));
+    open("/reports/top_callers");
+    await screen.findByRole("heading", { name: "Preparing caller numbers…" });
+    expect(first).toHaveLength(1);
+    mockReport(makeReportResult({ key: "top_callers", title: "Top and repeat callers" }));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await screen.findByRole("table", { name: "By department" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Preparing caller numbers…" })).not.toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});
+it.each([
+  ["top_callers", "No caller rang more than once in these dates"],
+  ["spam_and_blocked", "No blocked calls or likely spam in these dates"],
+  ["staff_dial_out", "Nobody dialled out in these dates"],
+  ["caller_history", "No calls from this number in these dates"],
+  ["call_detail", "No calls match these filters"],
+])("says what an empty %s means", async (key, title) => {
+  mockReport(makeReportResult({ key, heatmap: null, bars: null, tables: [{ ...DEPARTMENT_TABLE, rows: [], total: null, total_rows: 0 }] }));
+  open(`/reports/${key}?caller_number=0501234567`);
+  expect(await screen.findByText(title)).toBeInTheDocument();
+});
+it("asks whose calls before running Caller history", async () => {
+  const calls = mockReport();
+  const { user } = open("/reports/caller_history");
+  await user.click(await screen.findByRole("button", { name: "Show calls" }));
+  expect(screen.getByText("Enter the caller's phone number.")).toBeInTheDocument();
+  expect(calls).toHaveLength(0);
+  await user.type(screen.getByLabelText("Caller number"), "0501234567");
+  await user.click(screen.getByRole("button", { name: "Show calls" }));
+  await waitFor(() => expect(calls.at(-1)!.body.filters).toMatchObject({ caller_number: "0501234567", caller_match: "exact" }));
+});
