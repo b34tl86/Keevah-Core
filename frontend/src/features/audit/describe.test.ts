@@ -509,7 +509,7 @@ describe("scheduled report email events", () => {
       no_access: "The person can't use this organisation any more",
       no_reports_view: "The person can't see reports",
       template_not_shared: "The person can't open the template",
-      erased_during_build: "Caller data was erased while it was being built",
+      erased_during_build: "Caller data was erased while the report was being made",
       send_failed: "The email couldn't be sent",
       organisation_off: "The organisation is switched off",
       no_server: "No email server is set up",
@@ -522,9 +522,13 @@ describe("scheduled report email events", () => {
     }
   });
 
-  it("read a pause by the same words as the schedule list", () => {
+  it("read a pause about the owner, never as you", () => {
+    expect(eventSummary(event("reports.schedule_paused", { reason: "owner_access" })))
+      .toBe("Paused: the owner can't schedule this report any more");
+    expect(eventSummary(event("reports.schedule_skipped", { reason: "template_hidden" })))
+      .toBe("Paused: the owner can no longer open the template");
     expect(eventSummary(event("reports.schedule_paused", { reason: "template_changed" })))
-      .toBe("Paused: someone else changed the template. Check it, then resume.");
+      .toBe("Paused: someone other than the owner changed the template");
     expect(eventSummary(event("reports.schedule_paused", { reason: "failures" }))).toBe("Paused after 3 failed sends in a row");
     // a run ended by a pause keeps the pause code as its reason
     expect(eventSummary(event("reports.schedule_skipped", { reason: "unreadable" }))).toContain("can no longer be read");

@@ -3,7 +3,7 @@
 import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
 import { isReportKey, REPORT_TITLES } from "@/features/reports/types";
-import { FORMAT_TEXT, PAUSE_TEXT } from "@/features/reports/schedules/words";
+import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/words";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 
@@ -307,7 +307,7 @@ const SCHEDULE_REASONS: Record<string, string> = {
   no_access: "The person can't use this organisation any more",
   no_reports_view: "The person can't see reports",
   template_not_shared: "The person can't open the template",
-  erased_during_build: "Caller data was erased while it was being built",
+  erased_during_build: "Caller data was erased while the report was being made",
   send_failed: "The email couldn't be sent",
   organisation_off: "The organisation is switched off",
   no_server: "No email server is set up",
@@ -334,7 +334,7 @@ function scheduleSummary(event: AuditEvent): string | null {
   }
   if (event.action === "reports.schedule_paused" || event.action === "reports.schedule_skipped" || event.action === "reports.schedule_failed") {
     if (typeof d.reason !== "string") return null;
-    const words = event.action === "reports.schedule_paused" ? PAUSE_TEXT : { ...PAUSE_TEXT, ...SCHEDULE_REASONS };
+    const words = event.action === "reports.schedule_paused" ? PAUSE_AUDIT_TEXT : { ...PAUSE_AUDIT_TEXT, ...SCHEDULE_REASONS };
     return (words as Record<string, string>)[d.reason] ?? humanize(d.reason);
   }
   return null;

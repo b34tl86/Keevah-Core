@@ -15,7 +15,7 @@ export const makeSchedule = (overrides: Partial<Schedule> = {}): Schedule => ({
 /** GET /api/report-schedules/recipients. */
 export function mockRecipients(options: Partial<RecipientOptions> = {}) {
   server.use(http.get("/api/report-schedules/recipients", () =>
-    HttpResponse.json({ people: [makePerson()], attachments_allowed: true, ...options })));
+    HttpResponse.json({ people: [makePerson()], attachments_allowed: true, organisation: "Acme Corp", time_zone: "UTC", ...options })));
 }
 
 /** GET /api/report-schedules. */

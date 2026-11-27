@@ -25,9 +25,11 @@ export type ScheduleRecipient = {
   can_open: boolean;
 };
 
-export type RecipientOptions = { people: ScheduleRecipient[]; attachments_allowed: boolean };
+/** Who can be chosen, and the organisation the schedule's times are in. */
+export type RecipientOptions = { people: ScheduleRecipient[]; attachments_allowed: boolean; organisation: string; time_zone: string };
 
-export type ScheduleRun = { at: string; status: string; sent: number; skipped: number; failed: number };
+/** The latest run. Its reason is a code, set when a skipped or failed run sent nothing (or stopped). */
+export type ScheduleRun = { at: string; status: string; reason: string | null; sent: number; skipped: number; failed: number };
 
 export type Schedule = {
   id: number;

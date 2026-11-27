@@ -12,7 +12,7 @@ it("describes each schedule and when it next goes", async () => {
   mockSchedules([makeSchedule({
     delivery: "attachment", format: "xlsx",
     recipients: [makePerson(), makePerson({ membership_id: 12, name: "Rae", is_you: false })],
-    last_run: { at: "2026-11-23T08:00:00", status: "done", sent: 2, skipped: 1, failed: 0 },
+    last_run: { at: "2026-11-23T08:00:00", status: "sent", reason: null, sent: 2, skipped: 1, failed: 0 },
   })]);
   show();
   const section = await screen.findByRole("region", { name: "Scheduled emails" });
@@ -78,4 +78,17 @@ it("opens the dialog to edit a schedule", async () => {
   const { user } = show();
   await user.click(await screen.findByRole("button", { name: "Edit" }));
   expect(await screen.findByRole("dialog", { name: "Change the scheduled email" })).toBeInTheDocument();
+});
+
+it("says why a run that sent nothing didn't, as Last run", async () => {
+  mockSchedules([makeSchedule({ last_run: { at: "2026-11-23T08:00:00", status: "skipped", reason: "no_tls", sent: 0, skipped: 1, failed: 0 } })]);
+  show();
+  expect(await screen.findByText("Last run 23 Nov: The mail server isn't encrypted")).toBeInTheDocument();
+  expect(screen.queryByText(/Last sent/)).not.toBeInTheDocument();
+});
+
+it("still reads Last sent for a run that partly went", async () => {
+  mockSchedules([makeSchedule({ last_run: { at: "2026-11-23T08:00:00", status: "sent", reason: null, sent: 1, skipped: 0, failed: 1 } })]);
+  show();
+  expect(await screen.findByText("Last sent 23 Nov: 1 sent, 0 skipped, 1 failed")).toBeInTheDocument();
 });
