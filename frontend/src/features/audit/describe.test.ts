@@ -526,6 +526,8 @@ describe("scheduled report email events", () => {
       no_server: "No email server is set up",
       no_tls: "The email server doesn't use TLS",
       interrupted: "Keevah restarted while it was sending",
+      no_calls_view: "Can't view call logs",
+      preparing: "Caller numbers were still being prepared",
     };
     for (const [reason, words] of Object.entries(reasons)) {
       expect(eventSummary(event("reports.schedule_failed", { reason }))).toBe(words);

@@ -315,6 +315,8 @@ const SCHEDULE_REASONS: Record<string, string> = {
   no_server: "No email server is set up",
   no_tls: "The email server doesn't use TLS",
   interrupted: "Keevah restarted while it was sending",
+  no_calls_view: "Can't view call logs",
+  preparing: "Caller numbers were still being prepared",
 };
 const DOWNGRADES: Record<string, string> = {
   no_export: "no Download reports",
