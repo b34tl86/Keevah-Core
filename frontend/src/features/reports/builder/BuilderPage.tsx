@@ -20,15 +20,20 @@ import { usePrintLightTheme } from "../print";
 import { ReportBody } from "../ReportBody";
 import { SaveTemplateDialog } from "../SaveTemplateDialog";
 import {
-  changeTemplate, unsavedSearches, templateHref, templateKeys, templateQuery, templatesQuery, type ReportTemplate,
+  changeTemplate, unsavedSearches, type TemplateChange, templateHref, templateKeys, templateQuery, templatesQuery, type ReportTemplate,
 } from "../templates";
-import { DEFAULT_DEFINITION, type CustomDefinition, type ReportFilters, type ReportRequest } from "../types";
+import { DEFAULT_DEFINITION, type CustomDefinition, type FieldInfo, type ReportFilters, type ReportRequest } from "../types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, reportSearchParams, useReportFilters } from "../useReportFilters";
 import { BuilderForm } from "./BuilderForm";
 import { definitionProblems, setSort } from "./definition";
 
 /** The preview asks once the person pauses, not on every keystroke. */
 const PREVIEW_DEBOUNCE_MS = 400;
+
+/** Whether the sort is newest first, or a chosen column this viewer may sort by. */
+function sortFits(d: CustomDefinition, fields: FieldInfo[]): boolean {
+  return d.sort === null || (d.columns.some((c) => c.field === d.sort) && fields.some((f) => f.key === d.sort && f.sortable));
+}
 
 function HeaderSkeleton() {
   return (
@@ -78,6 +83,16 @@ function EditTemplate({ id }: { id: number }) {
   if (!arrived && wanted !== null && params.toString() === wanted) setArrived(true);
   const seeded = wanted === null || arrived;
 
+  // Reload after a conflict: the template as it is now, its filters in the address, and a fresh builder from it.
+  const [generation, setGeneration] = useState(0);
+  const reload = () => {
+    void found.refetch().then(({ data }) => {
+      if (!data) return;
+      setParams(reportSearchParams({ ...(data.filters ?? DEFAULT_FILTERS), tenant_id: tenantId }), { replace: true });
+      setGeneration((g) => g + 1);
+    });
+  };
+
   useEffect(() => {
     if (wanted !== null && !arrived) setParams(new URLSearchParams(wanted), { replace: true });
   }, [wanted, arrived, setParams]);
@@ -113,10 +128,15 @@ function EditTemplate({ id }: { id: number }) {
     );
   }
   if (!seeded) return <HeaderSkeleton />;
-  return <Builder template={template} tenantId={tenantId} />;
+  return <Builder key={generation} template={template} tenantId={tenantId} onReload={reload} />;
 }
 
-function Builder({ template, tenantId = null }: { template?: ReportTemplate; tenantId?: number | null }) {
+function Builder({ template, tenantId = null, onReload }: {
+  template?: ReportTemplate;
+  tenantId?: number | null;
+  /** After a 409: load the template as it is now and start the edit again from it. */
+  onReload?: () => void;
+}) {
   const user = useUser();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -126,21 +146,40 @@ function Builder({ template, tenantId = null }: { template?: ReportTemplate; ten
   const filters = useMemo<ReportFilters>(() => ({ ...fromAddress, number_list: numberList }), [fromAddress, numberList]);
   const [definition, setDefinition] = useState<CustomDefinition>(template?.definition ?? DEFAULT_DEFINITION);
   const [page, setPage] = useState(1);
+  // The version this edit started from. A refetch (window focus) may bring a newer one, but the definition on screen
+  // is still the one loaded, so the save must say which it changed: someone else's save in between answers 409.
+  const [loadedVersion] = useState(template?.version ?? 0);
+
+  const change = useMutation({
+    mutationFn: ({ id, body }: { id: number; body: TemplateChange }) => changeTemplate(id, body, tenantId),
+    meta: { handlesErrors: true },
+    onSuccess: (next) => {
+      // The template page's cached runs are of the old columns and layout, and their key doesn't carry the version.
+      queryClient.removeQueries({ queryKey: [...templateKeys.all, "run", next.id] });
+      queryClient.setQueryData(templateKeys.one(next.id, tenantId), next);
+      void queryClient.invalidateQueries({ queryKey: templateKeys.all });
+      void navigate(templateHref(next, user.is_super_admin));
+    },
+  });
+  const resetSave = change.reset;
 
   const changeFilters = useCallback((partial: Partial<ReportFilters>) => {
     const { number_list: list, ...rest } = partial;
     if (list !== undefined) setNumberList(list);
     setFilters(rest);
     setPage(1);
-  }, [setFilters]);
+    resetSave();
+  }, [setFilters, resetSave]);
   const clearFilters = useCallback(() => {
     setNumberList([]);
     clearAll();
     setPage(1);
-  }, [clearAll]);
+    resetSave();
+  }, [clearAll, resetSave]);
   const changeDefinition = (next: CustomDefinition) => {
     setDefinition(next);
     setPage(1);
+    resetSave();
   };
   // A column head in the preview sorts the definition itself: the same column again flips it, a new one starts descending.
   const sortBy = (key: string) => {
@@ -151,6 +190,13 @@ function Builder({ template, tenantId = null }: { template?: ReportTemplate; ten
   const catalog = useQuery({ ...catalogQuery(filters.tenant_id), placeholderData: keepPreviousData });
   const options = catalog.isPlaceholderData ? undefined : catalog.data;
   const fields = catalog.data?.fields;
+  // A saved sort by a column that isn't chosen, or isn't sortable for this viewer, goes back to newest first, once
+  // the fields are known, so the Sort select and the definition agree.
+  const [checkedSort, setCheckedSort] = useState(false);
+  if (!checkedSort && fields) {
+    setCheckedSort(true);
+    if (!sortFits(definition, fields)) setDefinition(setSort(definition, null));
+  }
 
   // The definition rules the order (F15): the request's own sort stays null, its direction the definition's.
   const request = useMemo<ReportRequest>(
@@ -159,7 +205,9 @@ function Builder({ template, tenantId = null }: { template?: ReportTemplate; ten
   );
   const asked = useDebouncedValue(request, PREVIEW_DEBOUNCE_MS);
   const problems = definitionProblems(definition);
-  const runnable = problems.length === 0 && definitionProblems(asked.definition!).length === 0;
+  // Not before the fields are known, nor on a definition whose saved sort is about to be put right.
+  const runnable = problems.length === 0 && definitionProblems(asked.definition!).length === 0 &&
+    fields !== undefined && sortFits(asked.definition!, fields);
   const preview = useQuery({ ...reportQuery("custom", asked), enabled: runnable });
   const waiting = request !== asked || preview.isFetching;
   usePrintLightTheme();
@@ -171,19 +219,9 @@ function Builder({ template, tenantId = null }: { template?: ReportTemplate; ten
   // What's saved: the filters without the organisation, and newest first, so the definition's sort rules (F15).
   const savedFilters: ReportFilters = { ...filters, tenant_id: null };
 
-  const change = useMutation({
-    mutationFn: (stored: ReportTemplate) =>
-      changeTemplate(stored.id, { version: stored.version, filters: savedFilters, sort: null, desc: true, definition }, tenantId),
-    meta: { handlesErrors: true },
-    onSuccess: (next) => {
-      queryClient.setQueryData(templateKeys.one(next.id, tenantId), next);
-      void queryClient.invalidateQueries({ queryKey: templateKeys.all });
-      void navigate(templateHref(next, user.is_super_admin));
-    },
-  });
-
   const cancelTo = template ? templateHref(template, user.is_super_admin) : "/reports";
   const saveError = change.isError ? errorMessage(change.error) : null;
+  const conflict = isStatus(change.error, 409);
 
   return (
     // .report-print: the print rules in index.css apply only inside a report; the preview prints, the form doesn't.
@@ -196,6 +234,11 @@ function Builder({ template, tenantId = null }: { template?: ReportTemplate; ten
             {saveError && (
               <p role="alert" className="max-w-sm text-sm text-destructive sm:text-right">
                 {saveError}
+                {conflict && onReload && (
+                  <Button type="button" variant="link" size="sm" className="ml-1 h-auto p-0" onClick={onReload}>
+                    Reload
+                  </Button>
+                )}
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -203,7 +246,10 @@ function Builder({ template, tenantId = null }: { template?: ReportTemplate; ten
                 <Link to={cancelTo}>Cancel</Link>
               </Button>
               {template ? (
-                <Button disabled={change.isPending} onClick={() => change.mutate(template)}>
+                <Button disabled={change.isPending} onClick={() => change.mutate({
+                  id: template.id,
+                  body: { version: loadedVersion, filters: savedFilters, sort: null, desc: true, definition },
+                })}>
                   {change.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
                   {change.isPending ? "Saving…" : "Save changes"}
                 </Button>
