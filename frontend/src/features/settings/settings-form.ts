@@ -57,10 +57,14 @@ export const SECTIONS = [
   { id: "pbx", label: "PBX connection", page: "phone-system", cap: "settings.reception" },
 ] as const satisfies readonly { id: string; label: string; page: string; cap: Capability }[];
 
+/** An Owner or Admin of the organisation (the server's full_access); operators are checked before this. */
+const fullAccess = (me: Me) => me.active?.role === "owner" || me.active?.role === "admin";
+
 /** Is the card this person's to use? Operators use every one. */
 export function canUseSection(me: Me, id: SectionId): boolean {
   if (me.is_super_admin) return true;
   const cap = SECTIONS.find((s) => s.id === id)?.cap;
+  if (id === "report-attachments" && !fullAccess(me)) return false; // as the server: Owner or Admin only
   return !!cap && can(me, "settings.view") && can(me, cap);
 }
 
@@ -890,6 +894,7 @@ const FIELD_CAPS: Record<string, Capability> = {
 export function canEditField(me: Me, field: string): boolean {
   if (me.is_super_admin) return true;
   const cap = FIELD_CAPS[field];
+  if (field === "report_attachment_domains" && !fullAccess(me)) return false;
   return cap !== undefined && can(me, "settings.view") && can(me, cap);
 }
 

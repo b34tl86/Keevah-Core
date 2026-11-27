@@ -2,6 +2,7 @@ import { withCaps } from "@/test/caps";
 import { makeMe, makeTenant } from "@/test/render";
 import {
   buildPayload,
+  canUseSection,
   clearDepartment,
   departmentChoices,
   followDepartmentRename,
@@ -316,6 +317,17 @@ describe("report attachment domains", () => {
     const typed = values({ report_attachment_domains: "Example.com\nharbour.ae\n\n" });
     expect(buildPayload(typed, makeMe("owner"), makeTenant()).report_attachment_domains).toEqual(["Example.com", "harbour.ae"]);
     expect("report_attachment_domains" in buildPayload(typed, makeMe("manager"), makeTenant())).toBe(false);
+  });
+
+  it("is for Owners and Admins only, even for a role that holds settings.reception", () => {
+    const typed = values({ report_attachment_domains: "harbour.ae" });
+    const custom = withCaps(makeMe("manager"), { add: ["settings.reception"] });
+    expect(canUseSection(custom, "notifications")).toBe(true);
+    expect(canUseSection(custom, "report-attachments")).toBe(false);
+    expect(canUseSection(makeMe("admin"), "report-attachments")).toBe(true);
+    expect(canUseSection(makeMe("super_admin"), "report-attachments")).toBe(true);
+    expect("report_attachment_domains" in buildPayload(typed, custom, makeTenant())).toBe(false);
+    expect(buildPayload(typed, makeMe("admin"), makeTenant()).report_attachment_domains).toEqual(["harbour.ae"]);
   });
 
   it("refuses what isn't a domain, in the server's words", () => {

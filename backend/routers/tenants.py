@@ -138,6 +138,9 @@ def changed_fields(tenant: Tenant, changes: dict) -> set[str]:
     return changed
 
 
+ONLY_FULL_ACCESS_DOMAINS = "Only an Owner or Admin can change the allowed email domains."
+
+
 def _check_fields(scope: OrgScope, tenant: Tenant, changes: dict) -> None:
     """Each changed field needs its capability (TENANT_FIELD_CAPS). Operators-only fields say so; a field missing
     from the map is refused (fail closed)."""
@@ -150,6 +153,8 @@ def _check_fields(scope: OrgScope, tenant: Tenant, changes: dict) -> None:
                 raise HTTPException(status.HTTP_403_FORBIDDEN, OPERATOR_ONLY_FIELDS)
         else:
             scope.require(cap)
+        if field == "report_attachment_domains" and not (scope.is_operator or scope.role.full_access):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, ONLY_FULL_ACCESS_DOMAINS)
 
 
 def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> TenantOut:
