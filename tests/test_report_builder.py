@@ -342,3 +342,83 @@ def test_cells_follow_the_reports_rules(db, owner, tenant):
                                                  "action_items"]).tables[0].rows[0]
     assert row == {"disposition": "Message taken", "department": "No department", "put_through_to": "No one by name",
                    "spam": True, "action_items": "One; Two"}
+
+
+def well_formed(lines):
+    """Every row inside a group: heading, its rows, then exactly one subtotal, before the next heading or the end."""
+    state = "out"
+    for kind, _ in lines:
+        if kind == "heading":
+            assert state == "out", lines
+            state = "open"
+        elif kind == "row":
+            assert state in ("open", "rows"), lines
+            state = "rows"
+        else:
+            assert state == "rows", lines
+            state = "out"
+    assert state == "out", lines
+
+
+def stream_while_changing(db, owner, tenant, monkeypatch, change):
+    """Billing calls at 12, 11, 10 and support at 14, 13; CHUNK=2; `change` runs between the first and second read."""
+    monkeypatch.setattr(call_detail, "CHUNK", 2)
+    calls = {}
+    for dep, hours in (("billing", (10, 11, 12)), ("support", (13, 14))):
+        for h in hours:
+            calls[h] = report_call(db, tenant, department=dep, started_at=datetime(2026, 11, 20, h))
+    req = ReportRequest(definition=definition(["started_at"], group_by="department"))
+    stream = stream_custom(db, scope_for(db, owner, tenant), req, context(for_export=True, streamed=True))
+    lines = list(next(stream))
+    change(calls)
+    lines += [x for chunk in stream for x in chunk]
+    return lines
+
+
+def test_a_call_added_mid_stream_repeats_no_row(db, owner, tenant, monkeypatch):
+    def add(calls):
+        report_call(db, tenant, department="billing", started_at=datetime(2026, 11, 20, 15))  # sorts first
+    lines = stream_while_changing(db, owner, tenant, monkeypatch, add)
+    hours = [row["started_at"].hour for kind, row in lines if kind == "row"]
+    assert hours == [12, 11, 10, 14, 13]  # no repeat, the new call is behind the cursor
+    well_formed(lines)
+    assert [kind for kind, _ in lines].count("subtotal") == 2
+
+
+def test_a_call_deleted_mid_stream_skips_no_row(db, owner, tenant, monkeypatch):
+    def delete(calls):
+        db.delete(calls[12])  # already read
+        db.commit()
+    lines = stream_while_changing(db, owner, tenant, monkeypatch, delete)
+    hours = [row["started_at"].hour for kind, row in lines if kind == "row"]
+    assert hours == [12, 11, 10, 14, 13]  # 10:00 not skipped
+    well_formed(lines)
+    assert [v for k, v in lines if k == "heading"] == ["Billing", "Support"]
+
+
+def test_a_cap_at_a_group_end_still_closes_it(db, owner, tenant):
+    for dep, n in (("billing", 3), ("support", 2)):
+        for _ in range(n):
+            report_call(db, tenant, department=dep)
+    req = ReportRequest(definition=definition(["started_at"], group_by="department"))
+    for cap, kinds in ((3, ["heading", "row", "row", "row", "subtotal"]),
+                       (5, ["heading", "row", "row", "row", "subtotal", "heading", "row", "row", "subtotal"])):
+        ctx = context(for_export=True, streamed=True, row_cap=cap)
+        assert [k for chunk in stream_custom(db, scope_for(db, owner, tenant), req, ctx) for k, _ in chunk] == kinds
+
+
+def test_stream_reads_render_the_group_case_once(db, owner, tenant, monkeypatch):
+    monkeypatch.setattr(call_detail, "CHUNK", 2)
+    for dep in ("billing", "billing", "support"):
+        report_call(db, tenant, department=dep)
+    req = ReportRequest(definition=definition(["started_at"], group_by="department"))
+    scope = scope_for(db, owner, tenant)
+    reads = []
+    listen = lambda conn, cur, s, *a: "_sort" in s and reads.append(s)
+    event.listen(db.get_bind(), "before_cursor_execute", listen)
+    try:
+        list(stream_custom(db, scope, req, context(for_export=True, streamed=True)))
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", listen)
+    assert len(reads) == 2 and all(s.count("CASE") == 1 for s in reads)  # the keyset names the subquery's column
+    assert "custom_group_key >" in reads[1]  # the second read starts after the first one's last call

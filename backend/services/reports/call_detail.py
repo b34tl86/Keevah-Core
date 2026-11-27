@@ -143,14 +143,15 @@ def _rows(db: Session, page: Sequence, f: ReportFilters, scope: OrgScope, ctx: R
     return rows
 
 
-def keyset_after(by: InstrumentedAttribute, value, last_id: int, desc: bool) -> ColumnElement[bool]:
+def keyset_after(by: ColumnElement, value, last_id: int, desc: bool, *,
+                 id_column: ColumnElement = CallLog.id) -> ColumnElement[bool]:
     """The calls after one with this sort value and id, in the order resolve_sort picks (then id descending). SQLite puts
-    NULLs first going up and last going down."""
+    NULLs first going up and last going down. `id_column` is the id as the query names it (a subquery's column)."""
     if value is None:
-        same = and_(by.is_(None), CallLog.id < last_id)
+        same = and_(by.is_(None), id_column < last_id)
         beyond = false() if desc else by.is_not(None)
     else:
-        same = and_(by == value, CallLog.id < last_id)
+        same = and_(by == value, id_column < last_id)
         beyond = or_(by < value, by.is_(None)) if desc else by > value
     return or_(same, beyond)
 

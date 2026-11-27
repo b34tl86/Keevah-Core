@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, and_, case, column, func, not_, true
+from sqlalchemy import ColumnElement, and_, case, column, func, not_, or_, select, true
 
 from backend.models import CallLog, Disposition
 from backend.permissions import Cap
@@ -31,7 +31,7 @@ from backend.schemas.reports import (
 from backend.services import caller_data, caller_numbers, local_time
 from backend.services.reports import call_detail
 from backend.services.reports import fields as catalogue
-from backend.services.reports.callers import _HIDDEN as OPTED_OUT_HIDDEN
+from backend.services.reports.callers import OPTED_OUT_HIDDEN
 from backend.services.reports.fields import FIELDS, allowed
 from backend.services.reports.filters import (
     _MONTHS,
@@ -62,7 +62,7 @@ from backend.services.reports.refusals import (
 )
 
 if TYPE_CHECKING:
-    from sqlalchemy import Select
+    from sqlalchemy import Select, Subquery
     from sqlalchemy.orm import Session
 
     from backend.schemas.report_builder import ColumnChoice, CustomDefinition, DateFormat
@@ -374,23 +374,44 @@ def _table_columns(b: _Build, scope: OrgScope) -> list[Column]:
                    sortable=field.sortable and field.key not in blocked) for choice, field in b.chosen]
 
 
-def _rows_query(b: _Build, scope: OrgScope, req: ReportRequest, ctx: ReportContext, columns: list[Column]) -> Select:
+@dataclass(frozen=True)
+class _RowsQuery:
     """The table's calls in report order: by group, then the sort (the request's, else the definition's; one this
-    viewer can't sort by falls back to newest first), then id."""
+    viewer can't sort by falls back to newest first), then id. The scoped query is a subquery whose group key,
+    sort value and id are plain columns, so a stream pages on them (keyset) without rendering the group CASE again."""
+    sub: Subquery
+    desc: bool
+    grouped: bool
+
+    def read(self, after: tuple | None = None) -> Select:
+        """The calls after `after` (a cursor from `cursor`), in report order; every call with None."""
+        c = self.sub.c
+        q = select(self.sub)
+        if after is not None:
+            key, value, last_id = after
+            later = call_detail.keyset_after(c._sort, value, last_id, self.desc, id_column=c._id)
+            q = q.where(or_(c[GROUP_KEY] > key, and_(c[GROUP_KEY] == key, later)) if self.grouped else later)
+        order = [c[GROUP_KEY]] if self.grouped else []
+        return q.order_by(*order, c._sort.desc() if self.desc else c._sort.asc(), c._id.desc())
+
+    def cursor(self, call: Any) -> tuple:
+        return (call[GROUP_KEY] if self.grouped else None, call["_sort"], call["_id"])
+
+
+def _rows_query(b: _Build, scope: OrgScope, req: ReportRequest, ctx: ReportContext,
+                columns: list[Column]) -> _RowsQuery:
     sort, desc = (req.sort, req.desc) if req.sort else (b.definition.sort, b.definition.desc)
     by = _value(FIELDS[sort], scope) if sort in {c.key for c in columns if c.sortable} else None
     if by is None:
         by, desc = CallLog.started_at, True
     selected: list[ColumnElement] = [CallLog.id.label("_id"), CallLog.tenant_id.label("_tenant"),
-                                     CallLog.caller_e164.label("_e164"), CallLog.department.label("_department")]
-    order: list[ColumnElement] = []
+                                     CallLog.caller_e164.label("_e164"), CallLog.department.label("_department"),
+                                     by.label("_sort")]
     if b.plan is not None:
-        key = b.plan.key.label(GROUP_KEY)
-        selected.append(key)
-        order.append(key)  # ORDER BY names the label: the CASE is rendered once
+        selected.append(b.plan.key.label(GROUP_KEY))
     selected += [_value(field, scope).label(field.key) for _, field in b.chosen if not field.encrypted]
-    return (report_query(scope, b.filters, b.period.start, b.period.end, selected, zone=ctx.time_zone)
-            .order_by(*order, by.desc() if desc else by.asc(), CallLog.id.desc()))
+    sub = report_query(scope, b.filters, b.period.start, b.period.end, selected, zone=ctx.time_zone).subquery()
+    return _RowsQuery(sub, desc, b.plan is not None)
 
 
 def _cell(field: Field, value: Any, call: Any, b: _Build, scope: OrgScope, ctx: ReportContext) -> Any:
@@ -474,7 +495,8 @@ def _calls_table(db: Session, b: _Build, scope: OrgScope, req: ReportRequest, ct
     rows: list[dict] = []
     blocks: list[GroupBlock] = []
     if size:
-        read = db.execute(_rows_query(b, scope, req, ctx, columns).offset(first).limit(size)).mappings().all()
+        query = _rows_query(b, scope, req, ctx, columns).read()  # one page on screen: OFFSET is fine
+        read = db.execute(query.offset(first).limit(size)).mappings().all()
         rows = _rows(db, b, scope, ctx, read)
         if b.plan is not None:
             totals = group_totals(db, scope, b.filters, b.period, b.plan, b.aggregates, zone=ctx.time_zone)
@@ -540,8 +562,9 @@ def build_custom(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportCo
 def stream_custom(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> Iterator[list[Line]]:
     """A download's table as (kind, value) lines (exporters.Line), call_detail.CHUNK rows per read, each read
     followed by a commit. The table of calls: each group's ("heading", label) where it starts and ("subtotal", row)
-    where it ends, up to the download's cap (a group the cap cuts has no subtotal). A summary: its rows, as one
-    chunk. The total is the head's (build_custom)."""
+    where it ends (the next group starts, or the calls do), up to the download's cap (a group the cap cuts has no
+    subtotal). Reads page on (group, sort value, id), so calls added or removed meanwhile never repeat or skip a
+    row. A summary: its rows, as one chunk. The total is the head's (build_custom)."""
     b = _setup(db, scope, req, ctx)
     if b.definition.layout != "table":
         rows = _summary_rows(db, b, scope, ctx)
@@ -556,29 +579,36 @@ def stream_custom(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportC
     labels = {} if b.plan is None else {g.index: g.label for g in b.plan.groups}
     query = _rows_query(b, scope, req, ctx, columns)
     db.commit()
-    left, first, current, seen = _cap(b.definition, scope, ctx), 0, None, 0
+
+    def subtotal(g: int, seen: int) -> Line:
+        # a group that only appeared after the totals were counted: its rows read, nothing summed
+        t = totals.get(g) or {"calls": seen, **{k: None for k, _ in b.aggregates}}
+        return ("subtotal", _with_words(t, words, "Subtotal"))
+
+    left, after, current, seen = _cap(b.definition, scope, ctx), None, None, 0
     while left > 0:
         size = min(call_detail.CHUNK, left)
-        page = db.execute(query.offset(first).limit(size)).mappings().all()
+        last_read = size == left  # the cap's last read: one row more tells whether its group goes on
+        page = db.execute(query.read(after).limit(size + 1 if last_read else size)).mappings().all()
+        following = page[size] if len(page) > size else None
+        page = page[:size]
         rows = _rows(db, b, scope, ctx, page)
         db.commit()
         lines: list[Line] = []
         for call, row in zip(page, rows, strict=True):
-            if b.plan is None:
-                lines.append(("row", row))
-                continue
-            g = call[GROUP_KEY]
-            if g != current:
-                lines.append(("heading", labels[g]))
-                current, seen = g, 0
+            if b.plan is not None and call[GROUP_KEY] != current:
+                if current is not None:
+                    lines.append(subtotal(current, seen))
+                current, seen = call[GROUP_KEY], 0
+                lines.append(("heading", labels[current]))
             lines.append(("row", row))
             seen += 1
-            t = totals.get(g)
-            if t is not None and seen == t["calls"]:
-                lines.append(("subtotal", _with_words(t, words, "Subtotal")))
+        ended = len(page) < size or (last_read and following is None)
+        if current is not None and (ended or (last_read and following[GROUP_KEY] != current)):
+            lines.append(subtotal(current, seen))  # a group the cap cuts has none
         if lines:
             yield lines
-        if len(page) < size:
+        if ended or last_read:
             return
         left -= size
-        first += size
+        after = query.cursor(page[-1])

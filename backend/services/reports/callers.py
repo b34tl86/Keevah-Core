@@ -58,7 +58,8 @@ HISTORY_COLUMNS = [
     Column(key="ai_summary", label="Summary", kind="text"),
     Column(key="action_items", label="Action items", kind="text"),
 ]
-_HIDDEN = ("caller_name", "caller_company", "reference_number", "ai_summary", "action_items")  # for an opted-out caller
+# What an opted-out caller never shows (the custom report uses it too).
+OPTED_OUT_HIDDEN = ("caller_name", "caller_company", "reference_number", "ai_summary", "action_items")
 
 _CALLS = func.count().label("calls")
 _LAST = func.max(CallLog.started_at).label("last_call")
@@ -184,7 +185,7 @@ def build_caller_history(db: Session, scope: OrgScope, req: ReportRequest, ctx: 
             if not in_view(call["department"], scope) and call["put_through_to"]:
                 row["put_through_to"] = OTHER_DEPARTMENTS_LABEL
             if hidden:
-                row.update(dict.fromkeys(_HIDDEN))
+                row.update(dict.fromkeys(OPTED_OUT_HIDDEN))
             rows.append(row)
     return ReportResult(
         key="caller_history", title="Caller history", subtitle="Every call from one number",
