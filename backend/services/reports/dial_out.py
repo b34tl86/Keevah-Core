@@ -21,6 +21,7 @@ from backend.services.reports.filters import (
     report_query,
     resolve_period,
     scoped_filters,
+    shown_name,
     shown_number,
 )
 
@@ -97,7 +98,7 @@ def build_staff_dial_out(db: Session, scope: OrgScope, req: ReportRequest, ctx: 
     listed = _listed(tries)
     first, size = page_window(req, ctx)
     rows = [{"started_at": started_at, "person": name, "dialled": shown_number(attempt.get("dialled"), f),
-             "contact": attempt.get("contact"), "outcome": COUNT_LABELS[_outcome(attempt)]}
+             "contact": shown_name(attempt.get("contact"), f), "outcome": COUNT_LABELS[_outcome(attempt)]}
             for started_at, name, attempt in listed[(first - 1) * size:first * size]]
     return ReportResult(
         key="staff_dial_out", title="Staff dial-out", subtitle="Outside calls staff made through Keeva",

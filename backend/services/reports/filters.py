@@ -421,6 +421,14 @@ def shown_number(number: str | None, filters: ReportFilters) -> str | None:
     return mask_number(number) if filters.mask_numbers else number
 
 
+def shown_name(name: str | None, filters: ReportFilters) -> str | None:
+    """A name that may hold a number (a carrier's caller ID name, a contact saved as its number): blank while numbers
+    are masked if it has any digit, as mask_number counts them; else as given."""
+    if name is not None and filters.mask_numbers and any(c.isdecimal() for c in name):
+        return None
+    return name
+
+
 def number_text(n: int) -> str:
     return f"{n:,}"
 

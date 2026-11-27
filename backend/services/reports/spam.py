@@ -18,6 +18,7 @@ from backend.services.reports.filters import (
     report_query,
     resolve_period,
     scoped_filters,
+    shown_name,
     shown_number,
 )
 
@@ -105,7 +106,7 @@ def build_spam_and_blocked(db: Session, scope: OrgScope, req: ReportRequest, ctx
     total = sum(reasons.values())
     page = db.execute(query([CallLog.started_at, CallLog.caller_id, CallLog.caller_id_name, *_REASON_OF])
                       .order_by(CallLog.started_at.desc(), CallLog.id.desc()).offset((first - 1) * size).limit(size))
-    rows = [{"started_at": started_at, "caller_id": shown_number(caller_id, f), "caller_id_name": caller_id_name,
+    rows = [{"started_at": started_at, "caller_id": shown_number(caller_id, f), "caller_id_name": shown_name(caller_id_name, f),
              "outcome": OUTCOME_LABELS[disposition.value],
              "reason": _reason_text(reason_key(disposition, end_reason, spam_reason))}
             for started_at, caller_id, caller_id_name, disposition, end_reason, spam_reason in page]
