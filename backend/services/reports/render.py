@@ -128,7 +128,7 @@ def count_rows(db: Session, scope: OrgScope, report: ReportDef, req: ReportReque
         return report.count(db, scope, req, ctx)
     f = scoped_filters(scoped(req.filters, scope), scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
-    return db.scalar(report_query(scope, f, period.start, period.end, [func.count()])) or 0
+    return db.scalar(report_query(scope, f, period.start, period.end, [func.count()], zone=ctx.time_zone)) or 0
 
 
 # --- building a file with no request (background downloads)

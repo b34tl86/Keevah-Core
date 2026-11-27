@@ -18,6 +18,10 @@ MAX_PAGE = 1_000_000  # far past any report, and well inside SQLite's OFFSET
 DepartmentFilter = Annotated[str, StringConstraints(min_length=1, max_length=64)]  # call_logs.department's length
 PersonFilter = Annotated[str, StringConstraints(min_length=1, max_length=120)]  # call_logs.put_through_to's length
 Seconds = Annotated[int, Field(ge=0, le=MAX_SECONDS)]
+TextFilter = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
+TimeOfDay = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]  # "09:00", local to the zone
+MAX_NUMBERS = 5_000
+LIST_TOO_LONG = f"A list can have up to {MAX_NUMBERS:,} numbers."
 
 
 class ReportFilters(BaseModel):
@@ -46,11 +50,36 @@ class ReportFilters(BaseModel):
     spam: bool = False
     mask_numbers: bool = False
     tenant_id: Annotated[int, Field(ge=1)] | None = None
+    caller_name: TextFilter | None = None
+    caller_company: TextFilter | None = None
+    caller_reference: TextFilter | None = None
+    min_wait_seconds: Seconds | None = None
+    max_wait_seconds: Seconds | None = None
+    time_from: TimeOfDay | None = None
+    time_to: TimeOfDay | None = None
+    # For one run only: excluded from every dump, so it is never saved, queued or logged (design S6, EX-18).
+    number_list: Annotated[list[Annotated[str, StringConstraints(max_length=64)]],
+                           Field(max_length=MAX_NUMBERS, exclude=True)] = []
+    period_by: Literal["day", "week", "month"] = "day"
 
     @field_validator("caller_number")
     @classmethod
     def _blank_number_is_none(cls, value: str | None) -> str | None:
         return value or None
+
+    @field_validator("caller_name", "caller_company", "caller_reference", mode="before")
+    @classmethod
+    def _blank_text_is_none(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("number_list", mode="before")
+    @classmethod
+    def _list_not_too_long(cls, value: Any) -> Any:
+        if isinstance(value, list | tuple) and len(value) > MAX_NUMBERS:
+            raise ValueError(LIST_TOO_LONG)
+        return value
 
     @model_validator(mode="after")
     def _can_be_shown(self) -> "ReportFilters":
@@ -67,6 +96,15 @@ class ReportFilters(BaseModel):
                 raise ValueError(f"Choose at most {MAX_DAYS} days.")
         if self.min_seconds is not None and self.max_seconds is not None and self.max_seconds < self.min_seconds:
             raise ValueError("The longest can't be shorter than the shortest.")
+        if (self.min_wait_seconds is not None and self.max_wait_seconds is not None
+                and self.max_wait_seconds < self.min_wait_seconds):
+            raise ValueError("The longest wait can't be shorter than the shortest.")
+        if self.time_from is not None and self.time_to is None:
+            raise ValueError("Choose the end time too.")
+        if self.time_to is not None and self.time_from is None:
+            raise ValueError("Choose the start time too.")
+        if self.time_from is not None and self.time_from == self.time_to:
+            raise ValueError("Choose a different end time.")
         return self
 
 
@@ -152,6 +190,7 @@ class ReportResult(BaseModel):
     heatmap: Heatmap | None = None
     tables: list[Table] = []
     truncated: bool = False
+    preparing: bool = False  # caller numbers are still being prepared: no figures yet
 
 
 class ReportRequest(BaseModel):

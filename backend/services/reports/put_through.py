@@ -75,7 +75,7 @@ def build_put_through(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
     every = f.model_copy(update={"people": [], "departments": []})
     calls = db.execute(report_query(scope, every, period.start, period.end, [
         CallLog.disposition, CallLog.transfer_warm, CallLog.put_through_to, CallLog.department,
-        CallLog.transfer_attempts]))
+        CallLog.transfer_attempts], zone=ctx.time_zone))
     people: dict[str, Counter[str]] = {}
     departments: dict[str, Counter[str]] = {}
 
