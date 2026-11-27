@@ -68,7 +68,8 @@ def test_the_catalogue_lists_the_reports_departments_and_people(owner_client, di
     body = owner_client.get("/api/reports").json()
     assert [(r["key"], r["title"]) for r in body["reports"]] == [
         ("department_summary", "Department summary"), ("messages_and_missed", "Messages and missed calls"),
-        ("put_through", "Put through"), ("call_detail", "Call detail")]
+        ("put_through", "Put through"), ("call_detail", "Call detail"), ("period_summary", "Period summary"),
+        ("peak_hours", "Peak hours")]
     assert body["departments"] == [{"key": "billing", "label": "Billing"}, {"key": "front_desk", "label": "Front desk"},
                                    {"key": "support", "label": "Support"}, {"key": "none", "label": "No department"}]
     assert body["people"] == ["Lina Park", "Omar Haddad", "Sara Ali"]
