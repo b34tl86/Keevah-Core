@@ -1,10 +1,11 @@
 // A saved template, opened at /reports/t/:id. It runs in the viewer's own access, in the template's saved order until
 // the viewer sorts. Those who may change it edit its filters as chips and save; everyone else reads them as pills.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CopyIcon, FileQuestionIcon, InfoIcon, PrinterIcon, Share2Icon } from "lucide-react";
-import { useState } from "react";
+import { CopyIcon, FileQuestionIcon, InfoIcon, MailIcon, PrinterIcon, Share2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { useUser } from "@/auth/auth";
+import { setActiveOrgId } from "@/auth/active-org";
+import { ME_KEY, useUser } from "@/auth/auth";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -20,6 +21,8 @@ import { PRINT_PAGE, usePrintLightTheme } from "./print";
 import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
+import { ScheduleDialog } from "./schedules/ScheduleDialog";
+import { SchedulesSection } from "./schedules/SchedulesSection";
 import {
   changeTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
 } from "./templates";
@@ -45,7 +48,47 @@ function Gone() {
 export function TemplatePage() {
   const raw = useParams().id ?? "";
   if (!/^\d{1,9}$/.test(raw)) return <Gone />;
-  return <Template key={raw} id={Number(raw)} />; // another template starts afresh, never showing the last one's numbers
+  return <InOrganisation key={raw} id={Number(raw)} />; // another template starts afresh, never showing the last one's numbers
+}
+
+/**
+ * A link from a report email names the organisation (tenant_id). A member who belongs to it is switched to it, here,
+ * before anything loads; one who doesn't is told the template isn't here. An operator names it per page (below).
+ */
+function InOrganisation({ id }: { id: number }) {
+  const user = useUser();
+  const queryClient = useQueryClient();
+  const [params] = useSearchParams();
+  const named = params.get("tenant_id")?.trim() ?? "";
+  const wanted = !user.is_super_admin && /^\d{1,9}$/.test(named) && Number(named) > 0 ? Number(named) : null;
+  const here = user.active?.tenant_id ?? null;
+  const mine = wanted !== null && user.memberships.some((m) => m.tenant_id === wanted);
+  const [settled, setSettled] = useState<number | null>(null); // the organisation whose switch has been answered
+  const switching = wanted !== null && wanted !== here && mine && settled !== wanted;
+
+  useEffect(() => {
+    if (!switching || wanted === null) return;
+    setActiveOrgId(wanted);
+    // Forget what the last organisation loaded, and ask who the person is there.
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
+    void queryClient.refetchQueries({ queryKey: ME_KEY }).then(() => setSettled(wanted));
+  }, [switching, wanted, queryClient]);
+
+  if (wanted !== null && !mine) return <Gone />;
+  if (wanted !== null && wanted !== here) {
+    if (settled === wanted) return <Gone />; // asked, and the server put them elsewhere
+    return <Skeleton aria-hidden="true" className="h-9 w-72 max-w-full" />;
+  }
+  return <Template id={id} />;
+}
+
+/** The dates a link names, as an unsaved view of the template; nothing when it names none, or none that make sense. */
+function viewFromLink(params: URLSearchParams): Pick<ReportFilters, "range" | "date_from" | "date_to"> | null {
+  const asked = params.get("range")?.trim();
+  if (!asked) return null;
+  const parsed = parseReportFilters(params, { canFilterTenant: false, departments: null });
+  if (parsed.range !== asked) return null; // an unknown range, or custom dates that aren't a real range
+  return { range: parsed.range, date_from: parsed.date_from, date_to: parsed.date_to };
 }
 
 function Template({ id }: { id: number }) {
@@ -65,12 +108,23 @@ function Template({ id }: { id: number }) {
   const view: ReportView = chosen ?? { page: 1, sort: template?.sort ?? null, desc: template?.desc ?? true };
   const [edited, setEdited] = useState<ReportFilters | null>(null);
   const [notice, setNotice] = useState(""); // "Saved" or "Sharing saved", said in the page's status line
-  const [dialog, setDialog] = useState<"share" | "clone" | null>(null);
+  const [dialog, setDialog] = useState<"share" | "clone" | "schedule" | null>(null);
 
   const problem = template?.problem ?? null;
   const runnable = template !== undefined && problem === null && template.filters !== null;
+  // The dates in a link are an unsaved view, like an edit: only for those who may change the template (the server
+  // refuses unsaved filters from anyone else), and only ever saved by Save changes.
+  const saved = template?.filters ?? null;
+  const linked = viewFromLink(params);
+  const fromLink =
+    saved !== null && linked !== null && template?.can_manage === true &&
+    (linked.range !== saved.range || linked.date_from !== saved.date_from || linked.date_to !== saved.date_to)
+      ? { ...saved, ...linked }
+      : null;
+  const unsaved = edited ?? fromLink; // what differs from the saved template, if anything
+  const current = unsaved ?? saved;
   const req: TemplateRunRequest = {
-    ...(edited ? { filters: edited } : {}),
+    ...(unsaved ? { filters: unsaved } : {}),
     page: view.page,
     page_size: REPORT_PAGE_SIZE,
     sort: view.sort,
@@ -82,14 +136,17 @@ function Template({ id }: { id: number }) {
   const canManage = template?.can_manage === true;
   const canDownload = can(user, "reports.export") && options?.can_export === true;
   const canClone = can(user, "reports.build"); // a clone is a new saved template
+  // Not across all organisations (an operator must name one), and not a template with fixed dates.
+  const canSchedule =
+    can(user, "reports.schedule") && !(user.is_super_admin && tenantId === null) && saved !== null && saved.range !== "custom";
   // The sharing choices come with the list; none (an operator across all organisations, or no Share) means no Share.
   const sharing = useQuery({ ...templatesQuery(tenantId), enabled: canManage }).data?.share_options ?? null;
   useDocumentTitle(template?.name ?? "Template");
   usePrintLightTheme();
 
   const save = useMutation({
-    mutationFn: (current: ReportTemplate) =>
-      changeTemplate(id, { version: current.version, filters: edited ?? undefined, sort: view.sort, desc: view.desc }, tenantId),
+    mutationFn: (stored: ReportTemplate) =>
+      changeTemplate(id, { version: stored.version, filters: unsaved ?? undefined, sort: view.sort, desc: view.desc }, tenantId),
     meta: { handlesErrors: true },
     onSuccess: (next) => {
       queryClient.setQueryData(templateKeys.one(id, tenantId), next);
@@ -132,7 +189,7 @@ function Template({ id }: { id: number }) {
         title={template.name}
         subtitle={template.report_title}
         actions={
-          (rows || canDownload || canManage || canClone) && (
+          (rows || canDownload || canManage || canClone || canSchedule) && (
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               {rows && (
                 <Button variant="outline" onClick={() => window.print()}>
@@ -141,7 +198,7 @@ function Template({ id }: { id: number }) {
                 </Button>
               )}
               {/* A download is the saved template, so it waits while there are unsaved changes. */}
-              {canDownload && runnable && edited === null && (
+              {canDownload && runnable && unsaved === null && (
                 <DownloadMenu templateId={id} tenantId={tenantId} sort={view.sort} desc={view.desc} />
               )}
               {canManage && sharing !== null && (
@@ -154,6 +211,12 @@ function Template({ id }: { id: number }) {
                 <Button variant="outline" onClick={() => setDialog("clone")}>
                   <CopyIcon data-icon="inline-start" aria-hidden="true" />
                   Clone…
+                </Button>
+              )}
+              {canSchedule && (
+                <Button variant="outline" onClick={() => setDialog("schedule")}>
+                  <MailIcon data-icon="inline-start" aria-hidden="true" />
+                  Schedule an email
                 </Button>
               )}
             </div>
@@ -175,6 +238,9 @@ function Template({ id }: { id: number }) {
       {dialog === "clone" && (
         <SaveTemplateDialog mode="clone" open onOpenChange={(next) => setDialog(next ? "clone" : null)} tenantId={tenantId} template={template} />
       )}
+      {dialog === "schedule" && canSchedule && (
+        <ScheduleDialog template={template} tenantId={tenantId} open onOpenChange={(next) => setDialog(next ? "schedule" : null)} />
+      )}
       {problem !== null && (
         <Alert variant="destructive">
           <InfoIcon aria-hidden="true" />
@@ -188,13 +254,13 @@ function Template({ id }: { id: number }) {
         (editable ? (
           <div className="space-y-2">
             <FilterChips
-              filters={edited ?? template.filters}
+              filters={current ?? template.filters}
               catalog={options}
-              onChange={(partial) => change({ ...(edited ?? template.filters ?? DEFAULT_FILTERS), ...partial })}
+              onChange={(partial) => change({ ...(current ?? template.filters ?? DEFAULT_FILTERS), ...partial })}
             />
             {catalog.isError && <p role="alert" className="text-sm text-destructive print:hidden">Couldn't load the filter options.</p>}
             <div className="flex flex-wrap items-center gap-3 print:hidden">
-              {edited !== null && (
+              {unsaved !== null && (
                 <Button disabled={save.isPending} onClick={() => save.mutate(template)}>
                   Save changes
                 </Button>
@@ -243,9 +309,10 @@ function Template({ id }: { id: number }) {
           onSort={(key) => setChosen({ page: 1, sort: key, desc: key === view.sort ? !view.desc : true })}
           onPageChange={(page) => setChosen({ ...view, page: Math.max(1, Math.floor(page)) })}
           onClear={editable ? () => change({ ...DEFAULT_FILTERS }) : undefined}
-          canDownload={canDownload && edited === null}
+          canDownload={canDownload && unsaved === null}
         />
       )}
+      {canSchedule && <SchedulesSection template={template} tenantId={tenantId} />}
       {canManage && <DeleteTemplate template={template} tenantId={tenantId} />}
     </div>
   );
