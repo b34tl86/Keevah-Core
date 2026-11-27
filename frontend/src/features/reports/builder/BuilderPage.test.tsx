@@ -1,12 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { useParams } from "react-router";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { routes as appRoutes } from "@/router";
 import { withCaps } from "@/test/caps";
 import { makeMe, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { makeReportResult, makeTemplate, mockCatalog, mockReport, mockShell, mockTemplate, mockTemplatePatch, mockTemplateSave } from "../test-utils";
-import { DEFAULT_DEFINITION, type ReportResult } from "../types";
+import { templateKeys, type ReportTemplate } from "../templates";
+import { DEFAULT_DEFINITION, type CustomDefinition, type ReportResult } from "../types";
 import { DEFAULT_FILTERS } from "../useReportFilters";
 import { BuilderPage } from "./BuilderPage";
 
@@ -186,4 +187,68 @@ it("is reached through the app's lazy routes for a manager", async () => {
   mockReport(custom());
   renderRoutes(appRoutes, { me: manager, path: "/reports/new" });
   expect(await screen.findByRole("heading", { level: 1, name: "New report" })).toBeInTheDocument();
+});
+
+describe("saving an edit", () => {
+  const CONFLICT = "Someone changed this template meanwhile. Reload it to see their changes.";
+
+  it("sends the version the edit started from, and offers Reload after a conflict", async () => {
+    mockTemplate(makeTemplate({ id: 7, version: 1, report_key: "custom", definition: DEFAULT_DEFINITION }));
+    mockReport(custom());
+    const patches = mockTemplatePatch({ status: 409, detail: CONFLICT });
+    const { user, queryClient } = open("/reports/t/7/edit");
+    await screen.findByRole("combobox", { name: "Group by" });
+    // Someone else saves; the page refetches (as on window focus) and gets the newer version.
+    mockTemplate(makeTemplate({ id: 7, version: 2, report_key: "custom", definition: { ...DEFAULT_DEFINITION, group_by: "month" } }));
+    await queryClient.invalidateQueries({ queryKey: templateKeys.all });
+    await waitFor(() => expect(queryClient.getQueryData<ReportTemplate>(templateKeys.one(7, null))?.version).toBe(2));
+    expect(screen.getByRole("combobox", { name: "Group by" })).toHaveValue("none"); // still the edit in hand
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(CONFLICT);
+    expect((patches[0] as { version: number }).version).toBe(1);
+
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Group by" })).toHaveValue("month"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    const saved = mockTemplatePatch(makeTemplate({ id: 7, version: 3, report_key: "custom" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Template 7")).toBeInTheDocument();
+    expect((saved[0] as { version: number }).version).toBe(2);
+  });
+
+  it("forgets the template's cached runs, so its page never shows the old columns", async () => {
+    mockTemplate(makeTemplate({ id: 7, report_key: "custom", definition: DEFAULT_DEFINITION }));
+    mockReport(custom());
+    mockTemplatePatch(makeTemplate({ id: 7, version: 2, report_key: "custom" }));
+    const { user, queryClient } = open("/reports/t/7/edit");
+    queryClient.setQueryData(templateKeys.run(7, { page: 1, page_size: 50, sort: null, desc: true }), custom());
+    queryClient.setQueryData(templateKeys.run(8, { page: 1, page_size: 50, sort: null, desc: true }), custom());
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Template 7")).toBeInTheDocument();
+    expect(queryClient.getQueryCache().findAll({ queryKey: [...templateKeys.all, "run", 7] })).toEqual([]);
+    expect(queryClient.getQueryCache().findAll({ queryKey: [...templateKeys.all, "run", 8] })).toHaveLength(1);
+  });
+
+  it("clears a refusal once the report changes", async () => {
+    mockTemplate(makeTemplate({ id: 7, report_key: "custom", definition: DEFAULT_DEFINITION }));
+    mockReport(custom());
+    mockTemplatePatch({ status: 422, detail: "None of this report's columns are open to you." });
+    const { user } = open("/reports/t/7/edit");
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("None of this report's columns are open to you.");
+    await user.click(screen.getByRole("radio", { name: "Portrait" }));
+    expect(screen.queryByText("None of this report's columns are open to you.")).toBeNull();
+  });
+
+  it("puts a saved sort by a column that isn't chosen back to newest first", async () => {
+    mockTemplate(makeTemplate({ id: 7, report_key: "custom", definition: { ...DEFAULT_DEFINITION, sort: "caller_id", desc: false } }));
+    const runs = mockReport(custom());
+    const patches = mockTemplatePatch(makeTemplate({ id: 7, version: 2, report_key: "custom" }));
+    const { user } = open("/reports/t/7/edit");
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect(runs[0]!.body.definition).toMatchObject({ sort: null, desc: true });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect((patches[0] as { definition: CustomDefinition }).definition).toMatchObject({ sort: null, desc: true });
+  });
 });
