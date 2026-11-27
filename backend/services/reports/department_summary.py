@@ -13,7 +13,6 @@ from backend.schemas.reports import (
     BarRow,
     Card,
     Column,
-    Heatmap,
     ReportRequest,
     ReportResult,
     Series,
@@ -38,6 +37,7 @@ from backend.services.reports.filters import (
     resolve_period,
     round_half_up,
     scoped_filters,
+    weekday_hour_heatmap,
 )
 
 if TYPE_CHECKING:
@@ -45,7 +45,6 @@ if TYPE_CHECKING:
     from backend.services.scope import OrgScope
 
 OUTCOMES = ("completed", "transferred", "voicemail", "abandoned", "blocked")  # the bars' series order
-WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 REPEAT_DIGITS = 6  # a number with fewer digits (withheld, "anonymous", an extension) is never a repeat caller
 _LAST = (NO_DEPARTMENT_LABEL, OTHER_DEPARTMENTS_LABEL)
 
@@ -147,16 +146,6 @@ def _cards(all_calls: _Tally, before_total: int, before_abandoned: int, against:
     ]
 
 
-def _heatmap(slots: Counter[tuple[int, int]]) -> Heatmap | None:
-    if not slots:
-        return None
-    hours = [hour for _, hour in slots]
-    first, last = min(hours), max(hours)
-    return Heatmap(
-        title="Peak hours", rows=list(WEEKDAYS), columns=[f"{h:02}:00" for h in range(first, last + 1)],
-        values=[[slots[(day, h)] for h in range(first, last + 1)] for day in range(7)])
-
-
 def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, ctx: ReportContext) -> ReportResult:
     f = scoped_filters(req.filters, scope, ctx.people_departments)
     period = resolve_period(f, ctx.time_zone, ctx.today)
@@ -194,7 +183,7 @@ def build_department_summary(db: Session, scope: OrgScope, req: ReportRequest, c
             title="Outcomes by department", series=[Series(key=o, label=OUTCOME_LABELS[o]) for o in OUTCOMES],
             rows=[BarRow(label=row["department"], values=[row[o] for o in OUTCOMES], total=row["total"])
                   for row in rows]),
-        heatmap=_heatmap(slots),
+        heatmap=weekday_hour_heatmap(slots),
         tables=[Table(key="departments", title="By department", columns=COLUMNS, rows=rows,
                       total=all_calls.row("Total"), total_rows=len(rows), page=1, page_size=max(len(rows), 1))],
         truncated=False,

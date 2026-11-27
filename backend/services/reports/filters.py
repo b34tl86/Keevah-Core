@@ -12,12 +12,13 @@ from sqlalchemy import ColumnElement, Integer, Select, and_, cast, false, func, 
 
 from backend.database import utcnow
 from backend.models import CallLog, Disposition, Tenant
-from backend.schemas.reports import Card, Period, ReportFilters
+from backend.schemas.reports import Card, Heatmap, Period, ReportFilters
 from backend.services import local_time
 from backend.services.call_service import _NUMBER_LIKE, _NUMBER_SEPARATORS, _contains, in_scope
 from backend.services.returning_callers import STAFF_MATCHES
 
 if TYPE_CHECKING:
+    from collections import Counter
     from zoneinfo import ZoneInfo
 
     from sqlalchemy.orm import Session
@@ -441,6 +442,20 @@ def change_note(now: int, before: int, unit: str, against: str) -> tuple[str, in
 
 
 # --- the parts every report shares
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def weekday_hour_heatmap(slots: Counter[tuple[int, int]], title: str = "Peak hours") -> Heatmap | None:
+    """Calls by weekday (0 = Monday) and local hour, from the first hour with calls to the last. None with no calls."""
+    if not slots:
+        return None
+    hours = [hour for _, hour in slots]
+    first, last = min(hours), max(hours)
+    return Heatmap(
+        title=title, rows=list(WEEKDAYS), columns=[f"{h:02}:00" for h in range(first, last + 1)],
+        values=[[slots[(day, h)] for h in range(first, last + 1)] for day in range(7)])
+
+
 def card(key: str, label: str, value: int, note: str | None = None, tone: str = "neutral") -> Card:
     """A headline count, shown with thousands separators."""
     return Card(key=key, label=label, value=value, display=number_text(value), note=note, tone=tone)

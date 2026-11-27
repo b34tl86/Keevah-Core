@@ -12,6 +12,8 @@ from backend.services.reports.call_detail import build_call_detail, stream_call_
 from backend.services.reports.department_summary import build_department_summary
 from backend.services.reports.filters import report_header, resolve_period, scoped_filters
 from backend.services.reports.messages import build_messages_and_missed, count_messages, stream_messages
+from backend.services.reports.peak_hours import build_peak_hours
+from backend.services.reports.period_summary import build_period_summary
 from backend.services.reports.put_through import build_put_through
 from backend.services.reports.refusals import (
     LIST_TOO_BIG_TO_QUEUE,
@@ -119,4 +121,7 @@ REPORTS: dict[str, ReportDef] = {d.key: d for d in (
               "Calls put through, by person and by department, and the tries nobody answered.", build_put_through),
     ReportDef("call_detail", "Call detail", "Every call, one row each.", build_call_detail,
               stream=stream_call_detail),
+    ReportDef("period_summary", "Period summary", "Calls by day, week or month, with the change on the period before.",
+              build_period_summary),
+    ReportDef("peak_hours", "Peak hours", "Calls by weekday and hour, on the organisation's clock.", build_peak_hours),
 )}
