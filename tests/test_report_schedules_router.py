@@ -130,3 +130,11 @@ def test_an_owner_without_a_full_name_is_a_colleague_never_an_address(manager_cl
     make_schedule(db, make_template(db, tenant, owner, share_departments=["billing"]), owner, [owner, manager])
     [row] = manager_client.get("/auth/report-emails").json()
     assert row["owner_name"] == "A colleague"
+
+
+def test_pausing_a_schedule_that_is_not_active_leaves_it_as_it_is(owner_client, db, tenant, owner):
+    s = make_schedule(db, make_template(db, tenant, owner), owner, [owner], status="paused",
+                      paused_reason="failures", next_run_at=None)
+    r = owner_client.post(f"/api/report-schedules/{s.id}/pause", headers=H)
+    assert r.status_code == 200 and (r.json()["status"], r.json()["paused_reason"]) == ("paused", "failures")
+    assert db.scalars(select(AuditEvent).where(AuditEvent.action == "reports.schedule_paused")).all() == []
