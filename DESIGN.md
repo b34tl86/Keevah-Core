@@ -370,6 +370,7 @@ The change line is text, never a green or red badge. Average call leaves it out 
 - a recessive grid and axis in Hairline Grey and Quiet Ink; the axis counts in whole numbers at an even 1, 2 or 5 step (0, 10, 20 … 50), three to six ticks, never 0, 13, 25;
 - a tooltip on hover and focus, and "Show as a table" for the same numbers;
 - for two or more series, a legend whose entries are buttons (28px hairline pills) that hide and show an organisation. A hidden one keeps its place with a hollow swatch and its name struck through. The others keep their colours, and the table still lists everyone.
+- a custom report's line chart follows the same axis rule and "Show as a table"; its grouped tables use one row group for each group, with a subtotal row.
 
 The series colours are validated for colour-blind separation in both themes; they never stand for a state.
 
