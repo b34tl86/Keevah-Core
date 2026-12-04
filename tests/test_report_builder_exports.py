@@ -62,8 +62,8 @@ def test_yes_no_columns_count_in_subtotals_and_totals():
     ws = load_workbook(io.BytesIO(to_xlsx(grouped()))).worksheets[0]
     assert [ws[f"C{r}"].value for r in range(3, 7)] == ["Yes", "No", 3, 0]
     assert all(type(ws[f"C{r}"].value) is int for r in (5, 6))
-    text = pdf_text(to_pdf(grouped()))
-    assert "Subtotal: 2 calls\n2:02\n3\n" in text and "Total: 2 calls\n2:02\n0\n" in text
+    text = " ".join(pdf_text(to_pdf(grouped())).split())  # PDF readers differ on spaces vs line breaks
+    assert "Subtotal: 2 calls 2:02 3 " in text and "Total: 2 calls 2:02 0 " in text
     assert "Yes" in text and "No" in text
     zone = ZoneInfo("UTC")
     assert cell_text(COLS[2], True, zone, summary=True) == "Yes"  # a real True/False stays Yes/No
