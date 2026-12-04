@@ -110,3 +110,60 @@ async def test_without_departments_the_prompt_doesnt_ask_for_one():
 
     assert (await summarize_call(generate, TRANSCRIPT, {})).department is None
     assert '"department"' not in prompts[0]
+
+
+ENGLISH_INSTRUCTION = (
+    'Write "summary" and "action_items" in English, whatever language the call was in. Copy names, phone numbers, '
+    'extensions, reference numbers, dates, times, addresses and booking details exactly as said; do not translate or '
+    'correct them. After a name said in a non-Latin script, add its original spelling in brackets, for example '
+    '"Ahmed (أحمد)".')
+
+
+async def _prompt_for(**kwargs):
+    prompts = []
+
+    async def generate(prompt):
+        prompts.append(prompt)
+        return GOOD
+
+    await summarize_call(generate, TRANSCRIPT, {}, **kwargs)
+    return prompts[0]
+
+
+async def test_prompt_has_english_instruction_when_on():
+    assert ENGLISH_INSTRUCTION in await _prompt_for()
+    assert ENGLISH_INSTRUCTION in await _prompt_for(english=True)
+
+
+async def test_prompt_has_no_english_instruction_when_off():
+    prompt = await _prompt_for(english=False)
+    assert "in English" not in prompt and ENGLISH_INSTRUCTION not in prompt
+    assert '"languages"' in prompt  # languages are still reported
+
+
+async def test_languages_parsed():
+    async def generate(prompt):
+        return json.dumps({"summary": "x", "action_items": [],
+                           "languages": ["AR", "ar", "en", "Arabic", "fr", "de", "es", "it"]})
+
+    notes = await summarize_call(generate, TRANSCRIPT, {})
+    assert notes.languages == ["ar", "en", "fr", "de", "es"]
+    summary, items = notes
+    assert (summary, items) == ("x", [])
+
+
+@pytest.mark.parametrize("languages", [None, "ar", ["Arabic", "ara", 5], {"a": "en"}])
+async def test_languages_missing_or_bad(languages):
+    async def generate(prompt):
+        data = {"summary": "Double charge.", "action_items": []}
+        if languages is not None:
+            data["languages"] = languages
+        return json.dumps(data)
+
+    notes = await summarize_call(generate, TRANSCRIPT, {})
+    assert notes.languages is None and notes[0] == "Double charge."
+
+
+async def test_no_transcript_no_languages():
+    notes = await summarize_call(lambda p: None, [], {})
+    assert notes == (None, []) and notes.languages is None
