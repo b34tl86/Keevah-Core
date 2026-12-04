@@ -13,6 +13,7 @@ import { PasswordInput } from "@/components/common/PasswordInput";
 import { Section } from "@/components/common/Section";
 import { ErrorState, FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,6 +22,7 @@ import {
   appointmentApi,
   appointmentKeys,
   calendarAppsQuery,
+  platformDefaultsQuery,
   type CalendarApps,
   type CalendarAppsUpdate,
   type CalendarProvider,
@@ -49,12 +51,57 @@ export function CalendarAppsPage() {
         <Skeleton className="h-96" aria-hidden="true" />
       ) : (
         <>
+          <NewOrganisations />
           <RedirectUri uri={apps.data.redirect_uri} />
           <ProviderForm provider="google" apps={apps.data} onDirty={onDirty} />
           <ProviderForm provider="microsoft" apps={apps.data} onDirty={onDirty} />
         </>
       )}
     </div>
+  );
+}
+
+/** What a new organisation starts with. Saves as soon as it's ticked; organisations that exist keep their own. */
+function NewOrganisations() {
+  const queryClient = useQueryClient();
+  const defaults = useQuery(platformDefaultsQuery());
+  const save = useMutation({
+    mutationFn: (appointments_enabled: boolean) => appointmentApi.savePlatformDefaults({ appointments_enabled }),
+    meta: { handlesErrors: true },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(appointmentKeys.platformDefaults, updated);
+      toast.success(updated.appointments_enabled ? "New organisations will get Appointments" : "New organisations won't get Appointments");
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  return (
+    <Section
+      id="new-organisations"
+      title="New organisations"
+      description="What an organisation gets when it's created. Ones that exist keep their own setting, under Settings → Organisation."
+    >
+      {defaults.isError ? (
+        <ErrorState error={defaults.error} title="Couldn't load this setting" onRetry={() => void defaults.refetch()} />
+      ) : defaults.isPending ? (
+        <Skeleton className="h-10" aria-hidden="true" />
+      ) : (
+        <Field orientation="horizontal">
+          <Checkbox
+            id="new-orgs-appointments"
+            checked={defaults.data.appointments_enabled}
+            disabled={save.isPending}
+            aria-describedby="new-orgs-appointments-description"
+            onCheckedChange={(checked) => save.mutate(checked === true)}
+          />
+          <div className="grid gap-0.5">
+            <FieldLabel htmlFor="new-orgs-appointments">New organisations get Appointments</FieldLabel>
+            <FieldDescription id="new-orgs-appointments-description">
+              Off, an operator turns it on for each organisation that should have it.
+            </FieldDescription>
+          </div>
+        </Field>
+      )}
+    </Section>
   );
 }
 

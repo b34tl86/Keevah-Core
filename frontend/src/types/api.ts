@@ -39,6 +39,8 @@ export interface ActiveOrganisation extends Omit<MembershipSummary, "role" | "ro
   capabilities: Capability[];
   /** Sorted; null: every department. */
   departments: string[] | null;
+  /** Appointments is switched on for this organisation (an operator can switch it off, for everyone). */
+  appointments_enabled: boolean;
 }
 
 /** GET /auth/me?tenant_id= */
@@ -494,6 +496,8 @@ export interface Tenant {
   is_active: boolean;
   /** Its admins and viewers see server status on their dashboard; only super admins change it. */
   show_server_status: boolean;
+  /** Appointments is on for this organisation; only operators change it. */
+  appointments_enabled: boolean;
   created_at: string;
   /** No active Owner: an operator needs to invite or promote one (operators' list). */
   needs_owner?: boolean;
@@ -541,6 +545,7 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   sip_password?: string;
   is_active?: boolean;
   show_server_status?: boolean;
+  appointments_enabled?: boolean;
   /** null or "": the standard wording. */
   ai_notice_template?: string | null;
   ai_notice_enabled?: boolean;
@@ -924,6 +929,8 @@ export interface Member {
   can_export: boolean;
   /** null: every department. A name the organisation no longer has stays until someone changes it. */
   departments: string[] | null;
+  /** Access added to their role for them alone: contacts.view, contacts.edit, contacts.delete, appointments.view. Sorted. */
+  extra_caps: Capability[];
   /** Their own phone here, for Take call. */
   extension: string | null;
   /** Switched on in this organisation. */
@@ -953,6 +960,7 @@ export interface MemberInvite {
   can_read_transcripts?: boolean;
   can_export?: boolean;
   departments?: string[] | null;
+  extra_caps?: Capability[];
   phone?: string | null;
   /** Email them a link; false adds them now with `password` (or, for an operator, an existing account as it is). */
   invite: boolean;
@@ -965,6 +973,7 @@ export interface MemberUpdate {
   can_read_transcripts?: boolean;
   can_export?: boolean;
   departments?: string[] | null;
+  extra_caps?: Capability[];
   /** null clears it. */
   extension?: string | null;
   is_active?: boolean;

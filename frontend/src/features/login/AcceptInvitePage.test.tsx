@@ -61,7 +61,7 @@ function anaMe(withHarbourline: boolean): Me {
   return {
     ...me,
     memberships: withHarbourline ? [bluebay, harbourline] : [bluebay],
-    active: { ...bluebay, capabilities: me.active!.capabilities, departments: null },
+    active: { ...bluebay, capabilities: me.active!.capabilities, departments: null, appointments_enabled: true },
   };
 }
 

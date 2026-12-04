@@ -3,14 +3,17 @@ import { useId } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FieldDescription, FieldError, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
+import { useCan, type Capability } from "@/lib/capabilities";
 import { humanize } from "@/lib/format";
-import { NO_DEPARTMENTS } from "./api";
+import { EXTRA_ACCESS, NO_DEPARTMENTS, withImpliedView } from "./api";
 
 export interface Access {
   can_read_transcripts: boolean;
   can_export: boolean;
   /** null: every department. */
   departments: string[] | null;
+  /** Given to this person on top of their role. Sorted; contacts edit or delete always bring view. */
+  extra_caps: Capability[];
 }
 
 function Switch({ id, label, hint, checked, onChange }: { id: string; label: string; hint: string; checked: boolean; onChange: (on: boolean) => void }) {
@@ -52,10 +55,21 @@ export function AccessFields({
   showEmptyError: boolean;
 }) {
   const id = useId();
+  const can = useCan();
+  // Only what the person making the change holds themselves: nobody can hand out access they lack.
+  const grantable = EXTRA_ACCESS.filter((e) => can(e.cap));
   const chosen = value.departments;
   const stale = (chosen ?? []).filter((d) => !organisationDepartments.includes(d));
   const listed = [...organisationDepartments, ...stale];
   const empty = chosen !== null && chosen.length === 0;
+
+  const extras = value.extra_caps;
+  const toggleExtra = (cap: Capability, on: boolean) => {
+    const next = on ? withImpliedView([...extras, cap]) : extras.filter((c) => c !== cap);
+    onChange({ ...value, extra_caps: next });
+  };
+  // View can't be taken away while adding, editing or deleting still needs it.
+  const needsView = extras.includes("contacts.edit") || extras.includes("contacts.delete");
 
   const toggle = (name: string, on: boolean) => {
     const current = chosen ?? [];
@@ -111,6 +125,40 @@ export function AccessFields({
         )}
         {showEmptyError && empty && <FieldError>{NO_DEPARTMENTS}</FieldError>}
       </FieldSet>
+      {grantable.length > 0 && (
+        <FieldSet className="gap-2">
+          <FieldLegend variant="label">Extra access</FieldLegend>
+          <FieldDescription id={`${id}-extra-hint`}>
+            On top of their role, for this person only. Contacts and Appointments aren&apos;t part of this role.
+          </FieldDescription>
+          <div className="grid gap-3">
+            {grantable.map((e) => {
+              const boxId = `${id}-extra-${e.cap}`;
+              const locked = e.cap === "contacts.view" && needsView;
+              return (
+                <div key={e.cap} className="flex items-start gap-3">
+                  <Checkbox
+                    id={boxId}
+                    className="mt-0.5"
+                    checked={extras.includes(e.cap)}
+                    disabled={locked}
+                    onCheckedChange={(on) => toggleExtra(e.cap, on === true)}
+                    aria-describedby={`${boxId}-hint`}
+                  />
+                  <div className="grid gap-0.5">
+                    <Label htmlFor={boxId} className="font-medium">
+                      {e.label}
+                    </Label>
+                    <p id={`${boxId}-hint`} className="text-xs text-muted-foreground">
+                      {locked ? "Needed for adding, editing, merging and deleting." : e.hint}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </FieldSet>
+      )}
     </div>
   );
 }

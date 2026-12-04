@@ -128,4 +128,24 @@ describe("CalendarAppsPage", () => {
     await user.click(within(google).getByRole("button", { name: "Save" }));
     expect(await within(google).findByText("That isn't a Google client ID.")).toBeInTheDocument();
   });
+
+  it("saves whether new organisations get Appointments", async () => {
+    mockAppointmentApi();
+    const sent: unknown[] = [];
+    server.use(
+      http.put("/api/system/platform-defaults", async ({ request }) => {
+        const body = (await request.json()) as { appointments_enabled: boolean };
+        sent.push(body);
+        return HttpResponse.json(body);
+      }),
+    );
+    const { user } = await renderCalendarApps();
+
+    const box = await screen.findByRole("checkbox", { name: "New organisations get Appointments" });
+    expect(box).toBeChecked();
+    await user.click(box);
+    expect(await screen.findByText("New organisations won't get Appointments")).toBeInTheDocument();
+    expect(sent).toEqual([{ appointments_enabled: false }]);
+    expect(box).not.toBeChecked();
+  });
 });
