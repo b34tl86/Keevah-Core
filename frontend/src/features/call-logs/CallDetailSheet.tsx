@@ -5,7 +5,7 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
 import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
 import { SPAM_REASONS } from "@/lib/status";
 import { PhoneNumber } from "@/components/common/PhoneNumber";
@@ -26,6 +26,7 @@ import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
+import { spokenBadge } from "./language";
 import { ShareCallDialog } from "./ShareCallDialog";
 import { callerIdReceived, staffMatchDetail } from "./staff-match";
 import { transferLine } from "./transfers";
@@ -222,6 +223,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       : []),
   ];
 
+  const spoken = spokenBadge(call.languages);
   return (
     <>
       <SheetHeader className="gap-1 border-b pr-12">
@@ -232,6 +234,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           {call.flagged && <FlaggedBadge />}
           {call.spam_reason && <SpamBadge />}
           {call.needs_attention && <NeedsAttentionBadge />}
+          {spoken && <SpokenBadge text={spoken} />}
         </div>
         <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
@@ -351,7 +354,7 @@ function TranscriptTurn({ turn, receptionist }: { turn: TranscriptEntry; recepti
         <p className="mb-0.5 text-xs font-medium text-muted-foreground">
           {ai ? receptionist?.trim() || "Receptionist" : "Caller"} · {formatClock(turn.timestamp_ms / 1000)}
         </p>
-        <p className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
+        <p dir="auto" className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
       </div>
     </li>
   );

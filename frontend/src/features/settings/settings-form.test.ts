@@ -141,6 +141,7 @@ describe("buildPayload", () => {
       receptionist_name: "",
       ai_notice_enabled: true,
       noise_reduction: true,
+      english_summaries: true,
       frustration_detection: true,
       frustration_action: "offer",
       time_zone: "UTC",

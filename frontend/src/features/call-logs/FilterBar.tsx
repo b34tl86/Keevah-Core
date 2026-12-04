@@ -12,6 +12,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { tenantsQuery } from "@/features/tenants/api";
 import { DISPOSITION_ORDER, DISPOSITIONS } from "@/lib/status";
 import type { CallLogFilters, Disposition } from "@/types/api";
+import { LANGUAGES, languageName } from "./language";
 import { FILTER_LABELS, TEXT_FILTER_MAX, isIsoDate, type TextFilterKey, type UpdateOptions } from "./useCallLogFilters";
 
 export const FILTER_DEBOUNCE_MS = 300;
@@ -35,7 +36,7 @@ export function FilterBar({
   canFilterTenant: boolean;
   onChange: (partial: Partial<CallLogFilters>, options?: UpdateOptions) => void;
 }) {
-  const moreActive = MORE_TEXT_FIELDS.some(({ key }) => filters[key]) || filters.tenant_id !== undefined;
+  const moreActive = MORE_TEXT_FIELDS.some(({ key }) => filters[key]) || filters.tenant_id !== undefined || filters.language !== undefined;
   const [moreOpen, setMoreOpen] = useState(moreActive);
 
   return (
@@ -122,7 +123,7 @@ export function FilterBar({
             )}
           >
           <div className={cn("-mx-1 overflow-hidden px-1 transition-opacity duration-200", !moreOpen && "opacity-0")}>
-          <div className={cn("grid gap-4 pt-1 pb-1 sm:grid-cols-2", canFilterTenant ? "lg:grid-cols-5" : "lg:grid-cols-4")}>
+          <div className={cn("grid gap-4 pt-1 pb-1 sm:grid-cols-2", canFilterTenant ? "lg:grid-cols-6" : "lg:grid-cols-5")}>
             {MORE_TEXT_FIELDS.map(({ key, placeholder, inputMode }) => (
               <Field key={key}>
                 <FieldLabel htmlFor={`call-filter-${key}`}>{FILTER_LABELS[key]}</FieldLabel>
@@ -137,6 +138,28 @@ export function FilterBar({
                 />
               </Field>
             ))}
+            <Field>
+              <FieldLabel htmlFor="call-filter-language">{FILTER_LABELS.language}</FieldLabel>
+              <Select
+                value={filters.language ?? ANY}
+                onValueChange={(value) => onChange({ language: value === ANY ? undefined : value })}
+              >
+                <SelectTrigger id="call-filter-language" className="w-full">
+                  <SelectValue placeholder="Any language" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ANY}>Any language</SelectItem>
+                  {LANGUAGES.map((l) => (
+                    <SelectItem key={l.code} value={l.code}>
+                      {l.name}
+                    </SelectItem>
+                  ))}
+                  {filters.language && !LANGUAGES.some((l) => l.code === filters.language) && (
+                    <SelectItem value={filters.language}>{languageName(filters.language)}</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </Field>
             {canFilterTenant && (
               <OrganisationSelect value={filters.tenant_id} onChange={(tenant_id) => onChange({ tenant_id })} />
             )}

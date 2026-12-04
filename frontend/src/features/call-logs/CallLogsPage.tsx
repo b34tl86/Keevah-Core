@@ -7,7 +7,7 @@ import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
 import { boardQuery, type BoardRow } from "@/features/board/api";
 import { OrgPlate } from "@/features/board/parts";
-import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
 import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -27,6 +27,7 @@ import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
 import { departmentsLine } from "./copy";
 import { FilterBar } from "./FilterBar";
 import { FilterChips } from "./FilterChips";
+import { spokenBadge } from "./language";
 import { lastTransferOutcome } from "./transfers";
 import { useCallLogFilters } from "./useCallLogFilters";
 
@@ -313,6 +314,7 @@ function CallLogRow({
   linkSearch: string;
 }) {
   // One truncated line, so the number is never broken inside itself.
+  const spoken = spokenBadge(log.languages);
   const sub = [log.caller_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
   const transfer = lastTransferOutcome(log);
   return (
@@ -351,6 +353,7 @@ function CallLogRow({
           {/* Likely spam: block it from the row, above the row's stretched link. */}
           {log.spam_reason && <BlockCallerButton call={log} compact />}
           {log.needs_attention && <NeedsAttentionBadge />}
+          {spoken && <SpokenBadge text={spoken} />}
         </span>
         {/* How the last try at putting the caller through went; the call's sheet has every try. */}
         {transfer && (

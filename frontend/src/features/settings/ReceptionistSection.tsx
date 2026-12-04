@@ -82,6 +82,8 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
 
         <NoiseReductionField form={form} />
 
+        <EnglishSummariesField form={form} />
+
         <FrustratedCallersField form={form} />
       </FieldGroup>
     </SettingsSection>
@@ -213,6 +215,29 @@ function FrustratedCallersField({ form }: { form: UseFormReturn<SettingsValues> 
         </Field>
       )}
     </div>
+  );
+}
+
+function EnglishSummariesField({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "english_summaries" }) ?? true;
+  return (
+    <Field orientation="horizontal" className="items-start gap-3">
+      <Checkbox
+        id="english-summaries"
+        className="mt-0.5"
+        checked={on}
+        aria-describedby="english-summaries-description"
+        onCheckedChange={(checked) => form.setValue("english_summaries", checked === true, { shouldDirty: true })}
+      />
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor="english-summaries" className="cursor-pointer">
+          Write call summaries in English
+        </FieldLabel>
+        <InfoTip label="Write call summaries in English" id="english-summaries-description">
+          The transcript stays in the language the caller spoke.
+        </InfoTip>
+      </div>
+    </Field>
   );
 }
 

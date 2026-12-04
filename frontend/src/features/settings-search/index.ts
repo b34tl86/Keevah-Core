@@ -155,6 +155,13 @@ export const SETTINGS: readonly Setting[] = [
   },
   {
     ...VOICE,
+    label: "Write call summaries in English",
+    section: "Voice and greeting",
+    id: "english-summaries",
+    words: ["english", "summary", "summaries", "translate", "language", "arabic"],
+  },
+  {
+    ...VOICE,
     label: "Notice frustrated callers",
     section: "Voice and greeting",
     id: "frustration-detection",
