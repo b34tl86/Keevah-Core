@@ -79,3 +79,29 @@ def test_csv_has_languages_column(admin_client, db, tenant):
     make_call_log(db, tenant, languages=["en", "ar"])
     rows = list(csv.DictReader(io.StringIO(admin_client.get("/api/call-logs/export").text)))
     assert "languages" in rows[0] and rows[0]["languages"] == "en ar"
+
+
+def test_opted_out_caller_keeps_no_language(client, admin_client, db, tenant):
+    from backend.models import CallerOptOut
+    from backend.services import caller_data
+
+    number = caller_data.e164("+15550001111", tenant.country_code)
+    db.add(CallerOptOut(tenant_id=tenant.id, number_hash=caller_data.opt_out_hash(tenant.id, number)))
+    db.commit()
+    assert _ingest(client, tenant, 1, languages=["ar"]).status_code == 201
+    assert admin_client.get("/api/call-logs?language=ar").json()["total"] == 0
+    assert admin_client.get("/api/call-logs").json()["items"][0]["languages"] is None
+
+
+def test_upgrading_adds_the_switch_and_languages(engine, tenant):
+    from sqlalchemy import text
+
+    from backend.database import run_migrations
+
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE tenants DROP COLUMN english_summaries"))
+        conn.execute(text("ALTER TABLE call_logs DROP COLUMN languages"))
+    run_migrations(engine)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT english_summaries FROM tenants WHERE id = :id"), {"id": tenant.id}).scalar() == 1
+        assert "languages" in {r[1] for r in conn.execute(text("PRAGMA table_info(call_logs)"))}
