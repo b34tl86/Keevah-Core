@@ -117,7 +117,7 @@ function dayIn(zone: string, at: Date): string {
 
 /**
  * The last call in the organisation's own time: a time when it was today, with its zone as the local time column
- * has it ("18:11 GST"), so a super admin's UTC elsewhere can't be mistaken for it; a date otherwise.
+ * has it ("18:11 GST"), so a super admin's own zone elsewhere can't be mistaken for it; a date otherwise.
  */
 export function LastCall({ row }: { row: BoardRow }) {
   const at = parseUtc(row.last_call_at);

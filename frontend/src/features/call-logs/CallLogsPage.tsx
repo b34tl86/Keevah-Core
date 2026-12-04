@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
+import { useCallLogZone } from "./useCallLogZone";
 import { callReasonLabel } from "@/lib/callReasons";
 import { formatDateTime, pluralize, zoneLabel } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
@@ -52,6 +53,7 @@ export function CallLogsPage() {
   const { callId } = useParams();
   const { filters, page, search, setFilters, setPage, clearAll, activeCount, canFilterTenant } = useCallLogFilters();
   const tenantNames = useTenantNames();
+  const zone = useCallLogZone(filters.tenant_id);
   const list = useQuery(callLogsQuery(filters, page));
   const resultsRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -124,6 +126,7 @@ export function CallLogsPage() {
         rows={list.data.items}
         showOrg={showOrg}
         tenantNames={tenantNames}
+        zone={zone}
         activeId={callId}
         linkSearch={search}
         busy={list.isPlaceholderData}
@@ -135,7 +138,7 @@ export function CallLogsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Call logs"
-        description={`Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in ${zoneLabel()}.`}
+        description={`Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in ${zoneLabel(new Date(), zone)}.`}
         actions={
           can(user, "calls.export") ? (
             <Button variant="outline" asChild>
@@ -199,6 +202,7 @@ function CallLogTable({
   rows,
   showOrg,
   tenantNames,
+  zone,
   activeId,
   linkSearch = "",
   busy = false,
@@ -207,6 +211,8 @@ function CallLogTable({
   rows?: CallLog[];
   showOrg: boolean;
   tenantNames?: Map<number, string>;
+  /** The zone to show times in; omitted: the signed-in user's own. */
+  zone?: string;
   activeId?: string;
   linkSearch?: string;
   busy?: boolean;
@@ -287,6 +293,7 @@ function CallLogTable({
               showOrg={showOrg}
               org={organisations.get(log.tenant_id)}
               orgName={tenantNames?.get(log.tenant_id)}
+              zone={zone}
               active={activeId === String(log.id)}
               linkSearch={linkSearch}
             />
@@ -302,6 +309,7 @@ function CallLogRow({
   showOrg,
   org,
   orgName,
+  zone,
   active,
   linkSearch,
 }: {
@@ -310,6 +318,7 @@ function CallLogRow({
   /** The organisation's board row, for its identity plate. */
   org?: BoardRow;
   orgName?: string;
+  zone?: string;
   active: boolean;
   linkSearch: string;
 }) {
@@ -324,7 +333,7 @@ function CallLogRow({
       className="relative focus-within:bg-muted/50"
     >
       <TableCell className={cn(COL.first, "text-muted-foreground tabular-nums")}>
-        {formatDateTime(log.started_at)}
+        {formatDateTime(log.started_at, zone)}
       </TableCell>
       <TableCell className="max-w-64">
         {/* Stretched link: the whole row opens the call; the ring is drawn on the row-sized ::after. */}

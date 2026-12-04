@@ -18,6 +18,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { CallAppointments } from "@/features/appointments/CallAppointments";
 import { dashboardKeys } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
+import { useCallLogFilters } from "./useCallLogFilters";
+import { useCallLogZone } from "./useCallLogZone";
 import { callReasonLabel } from "@/lib/callReasons";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
@@ -168,6 +170,8 @@ function CallDetailSkeleton() {
 function CallDetailView({ call }: { call: CallLogDetail }) {
   const user = useUser();
   const tenantNames = useTenantNames();
+  // Read in the zone the list behind it is read in: a super admin filtered to one organisation gets its zone.
+  const zone = useCallLogZone(useCallLogFilters().filters.tenant_id);
   // The caller's number stays whole on its own line, however the company before it wraps.
   const subtitle = (
     <>
@@ -180,7 +184,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   const transfers = transferLine(call);
 
   const meta: Array<{ label: string; value: ReactNode; mono?: boolean; wide?: boolean }> = [
-    { label: "Started", value: formatDateTimeWithZone(call.started_at), mono: true },
+    { label: "Started", value: formatDateTimeWithZone(call.started_at, zone), mono: true },
     { label: "Duration", value: formatDuration(call.duration_seconds), mono: true },
     ...(user.is_super_admin ? [{ label: "Organisation", value: tenantNames.get(call.tenant_id) ?? "—" }] : []),
     { label: "Reference", value: call.reference_number || "—", mono: Boolean(call.reference_number) },

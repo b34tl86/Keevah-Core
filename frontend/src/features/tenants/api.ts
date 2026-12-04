@@ -83,6 +83,13 @@ export const tenantApi = {
     }),
 };
 
+/** id -> time zone, for the same people as useTenantNames (super admins; empty for everyone else). */
+export function useTenantZones(): Map<number, string> {
+  const { user } = useAuth();
+  const { data } = useQuery({ ...tenantsQuery(), enabled: Boolean(user?.is_super_admin), staleTime: 5 * 60_000 });
+  return new Map((data ?? []).map((t) => [t.id, t.time_zone || "UTC"]));
+}
+
 /**
  * id -> name for showing an "Organisation" column. Only super admins see more than one
  * organisation (and only they may list them); for everyone else this returns an empty map.

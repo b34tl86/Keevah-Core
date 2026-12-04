@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { server } from "@/test/msw";
-import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
+import { makeCallLog, makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { CallDetailRoute } from "./CallDetailSheet";
 import { CallLogsPage } from "./CallLogsPage";
@@ -398,6 +398,20 @@ describe("CallLogsPage", () => {
     await user.click(screen.getByRole("combobox", { name: "Organisation" }));
     await user.click(await screen.findByRole("option", { name: "Acme Corp" }));
     await waitFor(() => expect(router.state.location.search).toBe("?tenant_id=7"));
+  });
+
+  it("reads a super admin's times in the filtered organisation's zone, else in their own", async () => {
+    mockCallLogList([makeCallLog({ tenant_id: 8 })]);
+    mockTenants([makeTenant(), makeTenant({ id: 8, name: "Globex", subdomain: "globex", time_zone: "Asia/Dubai" })]);
+    const operator = makeMe("super_admin", { time_zone: "UTC" });
+    const filtered = renderCallLogs("/call-logs?tenant_id=8", operator);
+    expect(await screen.findByText("23 Oct 2026, 14:02")).toBeInTheDocument(); // 10:02 UTC is 14:02 in Dubai
+    expect(screen.getByText(/Times are in GST./)).toBeInTheDocument();
+    filtered.unmount();
+
+    renderCallLogs("/call-logs", operator);
+    expect(await screen.findByText("23 Oct 2026, 10:02")).toBeInTheDocument();
+    expect(screen.getByText(/Times are in UTC./)).toBeInTheDocument();
   });
 
   it("opens a call in the sheet, keeping the filters, and highlights its row", async () => {

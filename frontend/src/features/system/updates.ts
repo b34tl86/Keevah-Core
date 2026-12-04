@@ -15,7 +15,7 @@ export function isRollback(view: UpdatesView): boolean {
   return (view.run && !view.run.outcome ? view.run.action : view.preparing?.action) === "rollback";
 }
 
-// Scheduled times are picked and shown in this browser's time zone (super admins otherwise see UTC).
+// Scheduled times are picked and shown in this browser's time zone.
 const localFormat = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
