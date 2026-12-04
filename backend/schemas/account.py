@@ -2,7 +2,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, Field, field_validator
 
 from backend.schemas.common import STRICT_INPUT, Extension, LowerEmail, Name, Phone
 
@@ -17,6 +19,19 @@ class ProfileUpdate(BaseModel):
 
     full_name: Name | None = None
     phone: Phone = None
+    time_zone: str | None = Field(default=None, max_length=64)  # operators only; null or blank goes back to UTC
+
+    @field_validator("time_zone")
+    @classmethod
+    def _known_zone(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            ZoneInfo(value)
+        except Exception:  # unknown, or not a zone name at all
+            raise ValueError("That isn't a time zone we know.") from None
+        return value
 
 
 class ExtensionUpdate(BaseModel):

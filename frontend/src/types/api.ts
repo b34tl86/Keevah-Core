@@ -54,8 +54,10 @@ export interface Me {
   memberships: MembershipSummary[];
   /** The requested organisation if usable, else the first; null for operators who named none. */
   active: ActiveOrganisation | null;
-  /** Show dates and times in this zone: the active organisation's, or UTC. */
+  /** Show dates and times in this zone: the active organisation's, else the operator's own, else UTC. */
   time_zone: string;
+  /** An operator's own zone as saved in My account; null when unset or for members. */
+  own_time_zone?: string | null;
   /** @deprecated until Task 8a: "super_admin", or "admin"/"viewer" for the active role. Use is_super_admin and active. */
   role: Role;
   /** @deprecated: use active.tenant_id. */

@@ -6,6 +6,7 @@ import { ExtensionSection } from "./ExtensionSection";
 import { PasswordSection } from "./PasswordSection";
 import { ProfileSection } from "./ProfileSection";
 import { ReportEmailsSection } from "./ReportEmailsSection";
+import { TimeZoneSection } from "./TimeZoneSection";
 import { TwoStepSection } from "./TwoStepSection";
 
 export function AccountPage() {
@@ -16,6 +17,7 @@ export function AccountPage() {
       <PageHeader title="My account" description="Your details, how you sign in, and where you're signed in." />
       <ProfileSection />
       <ExtensionSection />
+      <TimeZoneSection />
       <PasswordSection />
       <TwoStepSection />
       <DevicesSection />
