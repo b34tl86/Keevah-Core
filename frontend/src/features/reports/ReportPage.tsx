@@ -17,12 +17,11 @@ import { can } from "@/lib/capabilities";
 import { catalogQuery, reportQuery } from "./api";
 import { DownloadMenu } from "./DownloadMenu";
 import { FilterChips } from "./FilterChips";
-import { PRINT_PAGE, usePrintLightTheme } from "./print";
+import { usePrintLightTheme } from "./print";
 import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import { templatesQuery } from "./templates";
-import { TruncatedNotice } from "./TruncatedNotice";
 import { hasRows, isReportKey, REPORT_TITLES, type ReportFilters, type ReportKey } from "./types";
 import { useReportFilters } from "./useReportFilters";
 
@@ -85,7 +84,6 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   return (
     // .report-print: the print rules in index.css apply only inside a report.
     <div className="report-print space-y-6">
-      <style>{PRINT_PAGE}</style>
       {report.isPending && !needsNumber ? (
         <div aria-hidden="true" className="space-y-2">
           <Skeleton className="h-4 w-16" />
@@ -135,7 +133,6 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
           )}
         </div>
       )}
-      {result?.truncated && <TruncatedNotice />}
       {saving && (
         <SaveTemplateDialog
           mode="save"

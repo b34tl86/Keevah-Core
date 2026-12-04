@@ -153,6 +153,28 @@ describe("request", () => {
       pbx_port: "Input should be less than or equal to 65535",
       "department_extensions.billing": "String should match pattern '^[0-9]{1,15}$'",
     });
+    expect((err as ApiError).message).toBe("Please fix the highlighted fields.");
+  });
+
+  const refuse = (detail: unknown) =>
+    server.use(http.post("/api/check", () => HttpResponse.json({ detail }, { status: 422 })));
+
+  it("shows a 422 about the whole request in the server's words", async () => {
+    refuse([{ type: "value_error", loc: ["body"], msg: "Value error, Group by hour works for up to 31 days." }]);
+    const err = (await api.post("/api/check", {}).catch((e: unknown) => e)) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect([err.status, err.message, err.fieldErrors]).toEqual([422, "Group by hour works for up to 31 days.", {}]);
+  });
+
+  it("keeps the field errors beside a 422 about the whole request", async () => {
+    refuse([
+      { loc: ["body", "name"], msg: "Value error, Give the template a name." },
+      { loc: ["body"], msg: "Value error, This report is too large to save." },
+      { loc: ["body"], msg: "Value error, a second one" },
+    ]);
+    const err = (await api.post("/api/check", {}).catch((e: unknown) => e)) as ApiError;
+    expect(err.message).toBe("This report is too large to save.");
+    expect(err.fieldErrors).toEqual({ name: "Give the template a name." });
   });
 
   it("turns a dropped connection into a NetworkError", async () => {

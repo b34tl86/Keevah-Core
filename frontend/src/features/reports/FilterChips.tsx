@@ -54,7 +54,7 @@ function focusCheckedRadio(event: Event) {
 
 export function FilterChips({ reportKey, filters, catalog, onChange }: {
   /** The report the chips are for: Period summary alone has Totals by. */
-  reportKey: ReportKey;
+  reportKey: ReportKey | "custom";
   filters: ReportFilters;
   /** Undefined until the catalogue loads (or if it fails): departments and people then have nothing to list. */
   catalog: ReportCatalog | undefined;

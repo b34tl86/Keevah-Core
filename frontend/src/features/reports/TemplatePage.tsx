@@ -1,7 +1,7 @@
 // A saved template, opened at /reports/t/:id. It runs in the viewer's own access, in the template's saved order until
 // the viewer sorts. Those who may change it edit its filters as chips and save; everyone else reads them as pills.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CopyIcon, FileQuestionIcon, InfoIcon, MailIcon, PrinterIcon, Share2Icon } from "lucide-react";
+import { CopyIcon, FileQuestionIcon, InfoIcon, MailIcon, PencilIcon, PrinterIcon, Share2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { setActiveOrgId } from "@/auth/active-org";
@@ -17,16 +17,16 @@ import { catalogQuery } from "./api";
 import { DeleteTemplate } from "./DeleteTemplate";
 import { DownloadMenu } from "./DownloadMenu";
 import { FilterChips } from "./FilterChips";
-import { PRINT_PAGE, usePrintLightTheme } from "./print";
+import { usePrintLightTheme } from "./print";
 import { ReportBody } from "./ReportBody";
 import { ReportHeader } from "./ReportHeader";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import { ScheduleDialog } from "./schedules/ScheduleDialog";
 import { SchedulesSection } from "./schedules/SchedulesSection";
 import {
-  changeTemplate, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate, type TemplateRunRequest,
+  changeTemplate, STALE_DEFINITION, templateEditHref, templateKeys, templateQuery, templateRunQuery, templatesQuery, type ReportTemplate,
+  type TemplateRunRequest,
 } from "./templates";
-import { TruncatedNotice } from "./TruncatedNotice";
 import { hasRows, type ReportFilters } from "./types";
 import { DEFAULT_FILTERS, parseReportFilters, REPORT_PAGE_SIZE, type ReportView } from "./useReportFilters";
 
@@ -137,6 +137,9 @@ function Template({ id }: { id: number }) {
   // Nothing to download while the server is still preparing caller numbers (it would refuse with 409).
   const canDownload = can(user, "reports.export") && options?.can_export === true && result?.preparing !== true;
   const canClone = can(user, "reports.build"); // a clone is a new saved template
+  // F36: a Share holder may manage a template without Build, and the builder needs Build. A stale definition keeps
+  // Edit, since the builder is where its owner chooses another column.
+  const canEdit = template?.report_key === "custom" && canManage && canClone;
   // Not across all organisations (an operator must name one). The list stays for a template that can't be scheduled
   // any more (fixed dates, unreadable): those are the states that pause a schedule, and it must stay visible.
   const seesSchedules = can(user, "reports.schedule") && !(user.is_super_admin && tenantId === null);
@@ -190,14 +193,13 @@ function Template({ id }: { id: number }) {
 
   return (
     <div className="report-print space-y-6">
-      <style>{PRINT_PAGE}</style>
       <ReportHeader
         reportKey={template.report_key}
         result={result}
         title={template.name}
         subtitle={template.report_title}
         actions={
-          (rows || canDownload || canManage || canClone || canSchedule) && (
+          (rows || canDownload || canManage || canClone || canSchedule || canEdit) && (
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               {rows && (
                 <Button variant="outline" onClick={() => window.print()}>
@@ -208,6 +210,14 @@ function Template({ id }: { id: number }) {
               {/* A download is the saved template, so it waits while there are unsaved changes. */}
               {canDownload && runnable && unsaved === null && dateOnly === null && (
                 <DownloadMenu templateId={id} tenantId={tenantId} sort={view.sort} desc={view.desc} />
+              )}
+              {canEdit && (
+                <Button asChild variant="outline">
+                  <Link to={templateEditHref(id, tenantId)}>
+                    <PencilIcon data-icon="inline-start" aria-hidden="true" />
+                    Edit
+                  </Link>
+                </Button>
               )}
               {canManage && sharing !== null && (
                 <Button variant="outline" onClick={() => setDialog("share")}>
@@ -254,7 +264,7 @@ function Template({ id }: { id: number }) {
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
             {problem}
-            {editable && <span className="mt-1 block">Change its departments and save it.</span>}
+            {editable && problem !== STALE_DEFINITION && <span className="mt-1 block">Change its departments and save it.</span>}
           </AlertDescription>
         </Alert>
       )}
@@ -309,7 +319,6 @@ function Template({ id }: { id: number }) {
             </div>
           )
         ))}
-      {result?.truncated && <TruncatedNotice />}
       {runnable && (
         <ReportBody
           reportKey={template.report_key}

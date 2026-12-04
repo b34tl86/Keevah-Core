@@ -1,6 +1,8 @@
 """Scheduled report emails (Project 3, Task 8): each recipient gets their own copy, built in their own access now,
 through the render pool, by TLS mail only. Sessions use the app's settings (autoflush and expire_on_commit off)."""
 import asyncio
+import csv
+import io
 import json
 import threading
 from datetime import date, datetime
@@ -645,3 +647,54 @@ async def test_a_recipients_refusal_other_than_404_is_not_no_calls_view(org, mai
     db.refresh(schedule)
     assert (schedule.status, schedule.paused_reason) == ("paused", "unreadable")
     assert [l.details["reason"] for l in _no_skip_lines(org)] == [] and mail == []
+
+
+# --- Project 5, Task 4: custom templates follow the same rules for each recipient
+BY_CALLER = {"columns": [{"field": "started_at"}], "group_by": "caller", "layout": "summary"}
+SUMMARIES_ONLY = {"columns": [{"field": "ai_summary"}], "layout": "table"}
+
+
+def _custom_schedule(org, recipients, definition, **schedule):
+    template = make_template(org.db, org.tenant, org.owner, share_departments=["billing"],
+                             role_ids=[org.no_calls.memberships[0].role_id], report_key="custom",
+                             filters={"range": "yesterday"}, definition=definition, name="Custom")
+    org.schedule.status = "paused"  # only the new one runs
+    org.db.commit()
+    return make_schedule(org.db, template, org.owner, recipients, at="08:00",
+                         next_run_at=datetime(2026, 11, 24, 4), **{"delivery": "link", **schedule})
+
+
+@pytest.mark.parametrize(("definition", "reason"), [(BY_CALLER, "no_calls_view"), (SUMMARIES_ONLY, "no_access")])
+async def test_custom_refusal_skips_the_recipient(org, mail, fake_pool, db, definition, reason):
+    from tests.report_helpers import numbers_ready
+
+    numbers_ready(db)
+    _custom_schedule(org, [org.full, org.no_calls], definition)
+    await run(org, fake_pool)
+    assert skipped_line(org, mid(org.no_calls)).details["reason"] == reason  # skipped; the run goes on
+    assert not [m for m in mail if m["to"] == "nocalls@allowed.test"]
+    assert one(mail, "full@allowed.test") and latest_run(db).status == "sent"
+
+
+async def test_a_caller_grouped_custom_schedule_waits_while_numbers_are_prepared(org, mail, fake_pool, db):
+    _custom_schedule(org, [org.full], BY_CALLER)  # the calls' numbers aren't filled in yet
+    await run(org, fake_pool)
+    assert skipped_line(org, mid(org.full)).details["reason"] == "preparing"
+    assert mail == [] and fake_pool.calls == []
+
+
+async def test_masked_sort_template_dispatches(org, mail, inline_pool, db):
+    """A template sorted by caller number, sent as an attachment (masked): sent, never paused, newest first."""
+    make_call_log(db, org.tenant, department="billing", caller_id="+971500000009", started_at=datetime(2026, 11, 23, 7))
+    make_call_log(db, org.tenant, department="billing", caller_id="+971500000001", started_at=datetime(2026, 11, 23, 5))
+    schedule = _custom_schedule(org, [org.full], {
+        "columns": [{"field": "started_at"}, {"field": "caller_id"}], "sort": "caller_id", "desc": False},
+        delivery="attachment", format="csv")
+    await run(org, inline_pool)
+    db.refresh(schedule)
+    assert schedule.status == "active" and latest_run(db).status == "sent"
+    [(_name, data)] = one(mail, "full@allowed.test")["files"]
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))[1:]
+    times = [r[0] for r in rows if r and r[0][:1].isdigit()]
+    assert len(times) == 4 and times == sorted(times, reverse=True)  # newest first, not by number
+    assert "+971500000009" not in data.decode("utf-8-sig")

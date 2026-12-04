@@ -437,3 +437,25 @@ def test_organisation_off_closes_the_claims_row_even_when_the_template_turned_un
     [row] = runs(db)
     assert (row.id, row.status, row.reason) == (c.run_id, "skipped", "organisation_off")
     assert row.finished_at is not None
+
+
+# --- Project 5, Task 4: custom templates
+def test_stale_custom_template_pauses_its_schedule(db, org):
+    """A definition that no longer reads is StaleDefinition, an Unreadable: the schedule pauses as for any other."""
+    org.template.report_key = "custom"
+    org.template.definition = {"columns": [{"field": "removed_in_an_upgrade"}]}
+    db.commit()
+    assert prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 24, 4), False)) is None
+    assert db.get(ReportSchedule, org.schedule.id).paused_reason == "unreadable"
+
+
+def test_a_custom_template_its_owner_cant_run_pauses_for_owner_access(db, org, monkeypatch):
+    from backend.services.reports import custom
+    from backend.services.reports.refusals import CALLER_GROUP_NEEDS, CallerGroupRefused
+
+    org.template.report_key = "custom"
+    org.template.definition = {"columns": [{"field": "started_at"}], "group_by": "caller", "layout": "summary"}
+    db.commit()
+    monkeypatch.setattr(custom, "refusal", lambda scope, d: CallerGroupRefused(CALLER_GROUP_NEEDS))
+    assert prepare_run(db, Claim(org.schedule.id, datetime(2026, 11, 24, 4), False)) is None
+    assert db.get(ReportSchedule, org.schedule.id).paused_reason == "owner_access"

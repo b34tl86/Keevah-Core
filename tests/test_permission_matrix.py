@@ -75,6 +75,7 @@ def classify(status: int) -> str:
 
 NOTE = {"source_id": "note_id"}
 REPORT = {"key": "report_key"}
+CUSTOM_REPORT = {"key": "custom_key"}
 CONFIRM = {"confirm_name": "not the name"}  # wrong on purpose: past the guard it answers 400 and erases nothing
 
 # Every row names the outsider, an Admin of Bluebay who names Harbourline (tenant_id in the path, or in the query on
@@ -290,6 +291,10 @@ ROWS: list[Row] = [
     Row("POST", "/api/reports/{key}", outsider(MANAGERS, HIDDEN), params=REPORT),
     # reports.export; 422, no body. manager_no_export has the "can export" switch off.
     Row("POST", "/api/reports/{key}/export", outsider({**MANAGERS, "manager_no_export": DENY}, HIDDEN), params=REPORT),
+    # The custom report by its key (report_def): the same rules, and a 422 with no body (no definition)
+    Row("POST", "/api/reports/{key}", outsider(MANAGERS, HIDDEN), params=CUSTOM_REPORT),
+    Row("POST", "/api/reports/{key}/export", outsider({**MANAGERS, "manager_no_export": DENY}, HIDDEN),
+        params=CUSTOM_REPORT),
     Row("GET", "/api/reports/exports", outsider(MANAGERS, HIDDEN)),  # reports.view: one's own downloads
     Row("GET", "/api/reports/exports/{export_id}/download", outsider(THE_REQUESTER, HIDDEN)),
     # --- report templates (#49 project 1): reports.build saves; changing needs the owner, or reports.share with every

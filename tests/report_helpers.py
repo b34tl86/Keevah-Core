@@ -33,13 +33,13 @@ def context(**overrides) -> ReportContext:
 
 
 def make_template(db, user, tenant, *, report_key="call_detail", filters=None, role_ids=(), departments=(),
-                  name="Weekly calls") -> ReportTemplate:
+                  name="Weekly calls", definition=None) -> ReportTemplate:
     """A saved template owned by `user` in `tenant`; tenant None makes an operator's all-organisations one."""
     membership = next((m for m in user.memberships if tenant is not None and m.tenant_id == tenant.id), None)
     row = ReportTemplate(
         tenant_id=tenant.id if tenant else None, owner_user_id=user.id,
         owner_membership_id=membership.id if membership else None, name=name, report_key=report_key,
-        filters=filters or {},
+        filters=filters or {}, definition=definition,
         shares=[*(ReportTemplateShare(role_id=r) for r in role_ids),
                 *(ReportTemplateShare(department=d) for d in departments)])
     db.add(row)

@@ -79,8 +79,8 @@ def test_a_streamed_pdf_reads_and_decrypts_at_most_its_cap(db, owner, tenant, mo
     monkeypatch.setattr(call_detail, "CHUNK", 2)
     for minute in range(7):
         report_call(db, tenant, started_at=datetime(2026, 11, 20, 9, minute))
-    decrypted, real = [], call_detail._summaries
-    monkeypatch.setattr(call_detail, "_summaries", lambda db, scope, ids: decrypted.extend(ids) or real(db, scope, ids))
+    decrypted, real = [], call_detail.summaries
+    monkeypatch.setattr(call_detail, "summaries", lambda db, scope, ids: decrypted.extend(ids) or real(db, scope, ids))
     rows = flat(call_detail.stream_call_detail(db, scope_for(db, owner, tenant), ReportRequest(),
                                                context(**STREAMED, row_cap=3)))
     assert len(rows) == 3 and len(decrypted) == 3

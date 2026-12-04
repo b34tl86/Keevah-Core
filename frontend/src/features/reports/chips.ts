@@ -98,7 +98,7 @@ export interface ChipContext {
   /** A super admin, who chooses the organisation. */
   operator: boolean;
   /** The report the chips are for: Period summary alone has Totals by. */
-  reportKey: ReportKey;
+  reportKey: ReportKey | "custom";
 }
 
 /** The filters that switch on with nothing more to choose: added from the menu at once. */

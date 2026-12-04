@@ -53,6 +53,7 @@ from backend.services import audit_service, email_service, local_time, roles
 from backend.services.reports import epoch, exports, registry, render, templates, worker
 from backend.services.reports.audit import scoped_audit_filters
 from backend.services.reports.filters import resolve_period
+from backend.services.reports.refusals import CallerGroupRefused, CustomRefused
 from backend.services.reports.render import RenderSpec
 from backend.services.reports.schedule_email import format_report_email, report_attachment
 from backend.services.reports.worker import PoolStopped, RenderPool
@@ -642,9 +643,11 @@ def _template_problem(db: Session, schedule: ReportSchedule, scope: OrgScope) ->
         if range_problem(filters, schedule.every):
             return "range"
         request = templates.template_request(db, scope, template, 1, template.sort, template.desc)
-        report = registry.REPORTS.get(template.report_key)
+        report = registry.report_def(template.report_key)
         if report is not None:  # as a run would check it, in the owner's access: one that can't run pauses once
-            registry.check(report, request.filters, scope)
+            registry.check(report, request.filters, scope, definition=request.definition)
+    except CustomRefused:  # the owner can't run their own custom report as defined (calls.view, say)
+        return "owner_access"
     except registry.Refused as refused:
         return "owner_access" if refused.status == 404 else "unreadable"
     except templates.MissingDepartment:
@@ -842,6 +845,12 @@ def _domain(email: str) -> str | None:
 UNRUNNABLE = "paused:unreadable"  # recipient_for: the template can't run for anyone, so the schedule pauses
 
 
+def _custom_skip(refused: CustomRefused) -> str:
+    """A recipient a custom report refuses: grouping by caller needs View call logs (no_calls_view, as Top callers);
+    no column open to them is no_access."""
+    return "no_calls_view" if isinstance(refused, CallerGroupRefused) else "no_access"
+
+
 def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient | str:
     """The recipient's copy, as their own access allows it now (S1), or why they get nothing; UNRUNNABLE when the
     template itself can't run, so the schedule pauses. The address is the user record's; the epoch is read here, for
@@ -862,9 +871,13 @@ def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient |
         return "no_access"
     if not rscope.can(Cap.REPORTS_VIEW):
         return "no_reports_view"
-    report = registry.REPORTS.get(plan.report_key)
+    report = registry.report_def(plan.report_key)
     if report is not None and not registry.runnable(report, rscope):  # first: the template is hidden from them too
         return "no_calls_view"
+    template = _fresh(db, ReportTemplate, plan.template_id)
+    refused = templates.custom_refusal(rscope, template) if template is not None else None  # hidden from them too
+    if refused is not None:
+        return _custom_skip(refused)
     try:
         template = templates.visible_template(db, rscope, plan.template_id)
     except HTTPException:
@@ -875,10 +888,14 @@ def recipient_for(db: Session, plan: RunPlan, membership_id: int) -> Recipient |
         return "no_access"
     if report is not None:  # an unknown report is Unreadable, refused above
         try:
-            request = request.model_copy(update={"filters": registry.check(report, request.filters, rscope)})
+            request = request.model_copy(update={"filters": registry.check(report, request.filters, rscope,
+                                                                           definition=request.definition)})
+        except CustomRefused as refused:  # this recipient can't run the custom report: skipped, the run goes on
+            return _custom_skip(refused)
         except registry.Refused as refused:  # only "they can't run this report" is no_calls_view
             return "no_calls_view" if refused.status == 404 else UNRUNNABLE
-        if registry.waits(db, report, request.filters):  # never a copy that undercounts while numbers are filled in
+        # never a copy that undercounts while numbers are filled in
+        if registry.waits(db, report, request.filters, request.definition):
             return "preparing"
     # The days the run was meant for, pinned: a catch-up run never covers the days around now
     request = request.model_copy(update={"filters": request.filters.model_copy(update={
