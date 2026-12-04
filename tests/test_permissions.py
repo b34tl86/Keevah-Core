@@ -6,6 +6,7 @@ from backend.permissions import (
     CAP_GROUPS,
     CAP_INFO,
     NO_DEPARTMENTS,
+    PERSON_GRANTABLE,
     ROLE_CAPS,
     TENANT_FIELD_CAPS,
     Access,
@@ -17,6 +18,7 @@ from backend.permissions import (
     effective_caps,
     legacy_role,
     normalise_access,
+    with_implied,
 )
 from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantUpdate
 
@@ -159,3 +161,36 @@ def test_can_export_off_removes_schedule():
     assert Cap.REPORTS_SCHEDULE in effective_caps(manager, Access(True, True, None))
     assert Cap.REPORTS_SCHEDULE in effective_caps(builtin("admin"), Access(True, False, None))  # full access
     assert Cap.REPORTS_SCHEDULE not in ROLE_CAPS["staff"] | ROLE_CAPS["receptionist"]
+
+
+def test_contacts_and_appointments_view_are_explained():
+    assert [(CAP_INFO[c].group, CAP_INFO[c].label) for c in (
+        Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW)] == [
+        ("Contacts", "View contacts"), ("Contacts", "Add and edit contacts"), ("Contacts", "Merge and delete contacts"),
+        (CAP_INFO[Cap.APPOINTMENTS_MANAGE].group, "View appointments")]
+    assert (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW) == (
+        "contacts.view", "contacts.edit", "contacts.delete", "appointments.view")
+
+
+def test_person_grantable_is_the_four_and_no_limited_built_in_has_them():
+    assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW)
+    for key in ("manager", "receptionist", "staff"):
+        assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE)
+
+
+def test_with_implied_adds_contacts_view_to_edit_or_delete():
+    assert with_implied({Cap.CONTACTS_EDIT}) == {Cap.CONTACTS_EDIT, Cap.CONTACTS_VIEW}
+    assert with_implied({Cap.CONTACTS_DELETE}) == {Cap.CONTACTS_DELETE, Cap.CONTACTS_VIEW}
+    assert with_implied({Cap.APPOINTMENTS_VIEW}) == {Cap.APPOINTMENTS_VIEW}
+    assert with_implied(()) == frozenset()
+
+
+def test_extras_join_effective_caps_and_switches_never_take_them():
+    extras = frozenset({Cap.CONTACTS_EDIT, Cap.CONTACTS_VIEW, Cap.APPOINTMENTS_VIEW})
+    caps = effective_caps(builtin("staff"), Access(False, False, frozenset({"support"}), extras))
+    assert caps == (STAFF - {Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT}) | extras
+    assert Access(True, True, None).extra_caps == frozenset()
+    # Full access: normalised with no extras, and already holds everything.
+    assert normalise_access(builtin("admin"), Access(True, True, None, extras)) == Access(True, True, None)
+    assert normalise_access(builtin("staff"), Access(True, False, None, frozenset({Cap.CONTACTS_DELETE}))) == Access(
+        True, False, None, frozenset({Cap.CONTACTS_DELETE, Cap.CONTACTS_VIEW}))

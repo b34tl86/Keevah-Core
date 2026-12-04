@@ -1,14 +1,15 @@
 """What each role may do, as data. No database access here.
 
 A role is a row in the roles table (models/role.py): the five built-ins, the same for every organisation, and each
-organisation's own. What a person may do is their role's capabilities, less whatever their switches take away
-(effective_caps). Owners and Admins are "full access": every capability, and their switches never apply. The
-Owner is special in two more ways: only Owners (and operators) make Owners, and an organisation always keeps one
-(services/memberships.py owner_guard).
+organisation's own. What a person may do is their role's capabilities and any extras given to them alone
+(PERSON_GRANTABLE), less whatever their switches take away (effective_caps). Owners and Admins are "full access":
+every capability, and their switches never apply. The Owner is special in two more ways: only Owners (and operators)
+make Owners, and an organisation always keeps one (services/memberships.py owner_guard).
 
 Who may give which role is a subset rule (can_grant): nobody gives a role with a capability they don't hold.
 """
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from backend.models.membership import MemberRole
@@ -44,9 +45,13 @@ class Cap(StrEnum):
     AUDIT_VIEW = "audit.view"
     DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
     APPOINTMENTS_MANAGE = "appointments.manage"  # booking on calls: connected calendars, appointment types and hours
+    APPOINTMENTS_VIEW = "appointments.view"  # the bookings list, and the appointments shown on a call (#60)
     CALLS_BLOCK = "calls.block"  # block and unblock callers, and keep the allow list (#35)
     INTEGRATIONS_MANAGE = "integrations.manage"  # webhooks and API tokens for other systems (#40)
     CALLER_DATA = "callers.data_requests"  # find, export and erase one caller's data (#37), in every department
+    CONTACTS_VIEW = "contacts.view"  # the contact list (#61)
+    CONTACTS_EDIT = "contacts.edit"  # add and edit contacts, and accept or dismiss name suggestions
+    CONTACTS_DELETE = "contacts.delete"  # delete and merge contacts: a merge deletes one
 
 
 @dataclass(frozen=True)
@@ -59,8 +64,8 @@ class CapInfo:
 # The Roles page's list, in its order: every capability, its group and a line saying what it allows. Platform work
 # (organisations, AI models, the email server, backups, AI cost, system health) is for operators and isn't a
 # capability, so it never appears here.
-CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Reception", "People", "Reports",
-              "Integrations", "Privacy")
+CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Contacts", "Reception", "People",
+              "Reports", "Integrations", "Privacy")
 CAP_INFO: dict[Cap, CapInfo] = {
     Cap.DASHBOARD_VIEW: CapInfo("Dashboard", "View the dashboard",
                                 "See today's numbers and the calls in progress."),
@@ -80,6 +85,11 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                      "Tick off a message once the caller has been called back."),
     Cap.KNOWLEDGE_VIEW: CapInfo("Knowledge", "View knowledge", "See what the receptionist knows and ask it questions."),
     Cap.KNOWLEDGE_EDIT: CapInfo("Knowledge", "Add and edit knowledge", "Upload documents, add links and write notes."),
+    Cap.CONTACTS_VIEW: CapInfo("Contacts", "View contacts", "See the organisation's contacts and their numbers."),
+    Cap.CONTACTS_EDIT: CapInfo("Contacts", "Add and edit contacts",
+                               "Add contacts, change them, and accept or dismiss suggested names."),
+    Cap.CONTACTS_DELETE: CapInfo("Contacts", "Merge and delete contacts",
+                                 "Delete contacts, and merge two contacts into one."),
     Cap.SETTINGS_VIEW: CapInfo("Reception", "Open settings",
                                "See the organisation's settings. Changing them needs the permissions below."),
     Cap.SETTINGS_RECEPTION: CapInfo("Reception", "Edit reception settings",
@@ -94,6 +104,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                  "Whether staff can have Keeva ring outside numbers, their PINs and the contacts."),
     Cap.APPOINTMENTS_MANAGE: CapInfo("Reception", "Manage appointments",
                                      "Connect calendars and choose what callers can book, and when."),
+    Cap.APPOINTMENTS_VIEW: CapInfo("Reception", "View appointments",
+                                   "See the bookings list, and the appointments booked on a call."),
     Cap.SETUP_RUN: CapInfo("Reception", "Run setup", "The setup checklist and test calls."),
     Cap.MEMBERS_VIEW: CapInfo("People", "View people", "See who uses Keevah here and their roles."),
     Cap.MEMBERS_INVITE: CapInfo("People", "Invite people", "Invite someone, with a role they could give."),
@@ -120,10 +132,24 @@ CAP_INFO: dict[Cap, CapInfo] = {
 
 @dataclass(frozen=True)
 class Access:
-    """A membership's switches. departments None means every department."""
+    """A membership's switches. departments None means every department. extra_caps: what this one person
+    holds beyond their role (PERSON_GRANTABLE only)."""
     can_read_transcripts: bool
     can_export: bool
     departments: frozenset[str] | None
+    extra_caps: frozenset[Cap] = frozenset()
+
+
+# What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
+PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW)
+
+
+def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
+    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them."""
+    caps = frozenset(caps)
+    if caps & {Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE}:
+        caps |= {Cap.CONTACTS_VIEW}
+    return caps
 
 
 @dataclass(frozen=True)
@@ -229,18 +255,21 @@ def default_access(role: RoleSpec) -> Access:
 
 
 def normalise_access(role: RoleSpec, access: Access) -> Access:
-    """The access a membership may be saved with: full for Owners and Admins; for the rest, no empty department list."""
+    """The access a membership may be saved with: full for Owners and Admins; for the rest, no empty department list,
+    and extras with what they imply. Owners and Admins hold everything already, so they keep no extras."""
     if role.full_access:
         return Access(True, True, None)
     if access.departments is not None and not access.departments:
         raise ValueError(NO_DEPARTMENTS)
-    return access
+    return replace(access, extra_caps=with_implied(access.extra_caps))
 
 
 def effective_caps(role: RoleSpec, access: Access) -> frozenset[Cap]:
-    caps = role.caps
+    """The role's capabilities and the person's extras, less what their switches take away. The switches never touch
+    the extras: none of PERSON_GRANTABLE is one they narrow. Only PERSON_GRANTABLE ever joins, whatever is stored."""
     if role.full_access:
-        return caps
+        return role.caps
+    caps = role.caps | (access.extra_caps & frozenset(PERSON_GRANTABLE))
     if not access.can_read_transcripts:
         caps = caps - {Cap.CALLS_TRANSCRIPTS}
     if not access.can_export:

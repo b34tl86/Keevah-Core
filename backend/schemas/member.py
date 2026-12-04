@@ -8,6 +8,8 @@ from backend.schemas.common import STRICT_INPUT, LowerEmail, Name, Phone
 from backend.schemas.user import Password
 
 DepartmentNames = list[str] | None  # None: every department
+# Extra permissions for one person (permissions.PERSON_GRANTABLE); the service refuses any other name with a 422.
+ExtraCaps = list[Annotated[str, StringConstraints(max_length=40)]] | None
 # A built-in role by its key (owner, admin, manager, receptionist, staff). role_id names any role, custom ones too.
 RoleKey = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,20}$")]
 # Someone's own phone in one organisation, for Take call: digits only, as the phone system dials it.
@@ -35,6 +37,7 @@ class MemberInvite(BaseModel):
     can_read_transcripts: bool | None = None
     can_export: bool | None = None
     departments: DepartmentNames = Field(default=None, max_length=50)
+    extra_caps: ExtraCaps = Field(default=None, max_length=10)  # left out: none
     phone: Phone = None
     invite: bool = True  # before password, so the password check can see it
     password: Password | None = Field(default=None, validate_default=True)
@@ -62,6 +65,7 @@ class MemberUpdate(BaseModel):
     can_read_transcripts: bool | None = None
     can_export: bool | None = None
     departments: DepartmentNames = Field(default=None, max_length=50)
+    extra_caps: ExtraCaps = Field(default=None, max_length=10)  # the whole list; left out or null: unchanged
     extension: Extension | None = None  # null clears it
     is_active: bool | None = None
 
@@ -88,10 +92,11 @@ class MemberOut(BaseModel):
     role_id: int
     role_name: str
     full_access: bool  # Owners and Admins: every capability, and the switches don't apply
-    capabilities: list[str]  # what they can do here now: their role's, less what their switches take away
+    capabilities: list[str]  # what they can do here now: their role's and extras, less what switches take away
     can_read_transcripts: bool
     can_export: bool
     departments: list[str] | None
+    extra_caps: list[str]  # sorted: what they hold beyond their role (none for Owners and Admins)
     extension: str | None
     is_active: bool  # switched on in this organisation
     account_active: bool  # the login itself (an operator's switch)
