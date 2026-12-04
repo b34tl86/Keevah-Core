@@ -2189,3 +2189,40 @@ async def test_the_summarys_department_is_sent_only_when_keeva_noted_none(noted,
     payload = await asyncio.wait_for(task, 3)
     assert {k: payload[k] for k in ("department_noted", "summary_department") if k in payload} == sent
     assert_valid_ingest(payload)
+
+
+async def test_session_sends_languages_and_switch():
+    seen = []
+
+    async def detecting(transcripts, info, config=None):
+        seen.append(config)
+        return Notes("Asked about an invoice.", [], languages=["ar", "en"])
+
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "مرحبا", "timestamp_ms": 10}]
+    session, reader, _ = build(bridge, summarize=detecting)
+    session.ctx.config["english_summaries"] = False
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["languages"] == ["ar", "en"]
+    assert seen[0]["english_summaries"] is False
+    assert_valid_ingest(payload)
+
+
+async def test_languages_are_null_without_a_summary():
+    async def failing(transcripts, info, config=None):
+        raise RuntimeError("model down")
+
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "Hello", "timestamp_ms": 10}]
+    session, reader, _ = build(bridge, summarize=failing)
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["languages"] is None
+    # a plain (summary, items) pair from an older summarizer also gives null
+    session, reader, _ = build(FakeBridge())
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    assert (await asyncio.wait_for(task, 3))["languages"] is None

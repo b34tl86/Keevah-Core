@@ -215,6 +215,8 @@ export interface CallLog {
   returned_at: string | null;
   /** A test call placed from Setup: never counted in usage or the dashboard. */
   is_test: boolean;
+  /** Language codes spoken on the call (#54); null when unknown (older calls). */
+  languages: string[] | null;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
   /** Likely spam (issue #35), and why; null or absent when the call doesn't look like spam. */
@@ -322,6 +324,8 @@ export interface CallLogFilters {
   caller_name?: string;
   caller_company?: string;
   reference_number?: string;
+  /** Two-letter language code spoken on the call (#54). */
+  language?: string;
   tenant_id?: number;
 }
 
@@ -434,6 +438,8 @@ export interface Tenant {
    * legal requirement. On by default. */
   ai_notice_enabled?: boolean;
   noise_reduction: boolean;
+  /** Call summaries are written in English whatever language the caller spoke; the transcript stays as spoken. */
+  english_summaries: boolean;
   time_zone: string;
   opening_hours: Record<string, string[][]> | null;
   /** Delete call history older than this many days; null keeps it forever. */
@@ -512,6 +518,7 @@ export interface TenantCreate {
   ai_voice?: string;
   receptionist_name?: string | null;
   noise_reduction?: boolean;
+  english_summaries?: boolean;
   time_zone?: string;
   opening_hours?: Record<string, string[][]> | null;
   retention_days?: number | null;

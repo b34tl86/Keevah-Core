@@ -206,6 +206,7 @@ class TenantCreate(BaseModel):
     ai_voice: VoiceName = "Aoede"
     receptionist_name: str | None = None
     noise_reduction: bool = True
+    english_summaries: bool = True
     time_zone: str = "UTC"
     opening_hours: OpeningHours | None = None
     retention_days: RetentionDays | None = None
@@ -267,6 +268,7 @@ class TenantUpdate(BaseModel):
     ai_notice_template: NoticeTemplate | None = None  # null or "" means the default wording
     ai_notice_enabled: bool | None = None  # off is a compliance decision for the organisation; see the column
     noise_reduction: bool | None = None
+    english_summaries: bool | None = None
     time_zone: str | None = None
     opening_hours: OpeningHours | None = None
     retention_days: RetentionDays | None = None
@@ -354,6 +356,7 @@ class TenantOut(BaseModel):
     ai_notice_template: str | None = None
     ai_notice_enabled: bool = True
     noise_reduction: bool = True
+    english_summaries: bool = True
     time_zone: str = "UTC"
     opening_hours: dict[str, list[list[str]]] | None = None
     retention_days: int | None = None

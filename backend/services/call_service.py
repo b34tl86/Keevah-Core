@@ -35,6 +35,7 @@ class CallLogFilters:
     flagged: bool | None = None  # only calls where the caller asked for the instructions (issue #7)
     needs_attention: bool | None = None  # only calls with a frustrated or stuck caller (issue #42)
     spam: bool | None = None  # only calls flagged as likely spam (issue #35)
+    language: str | None = None  # only calls where this language (ISO 639-1) was spoken (#54)
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
@@ -115,6 +116,10 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.spam_reason.is_not(None))
     if filters.needs_attention:
         query = query.where(CallLog.needs_attention.is_(True))
+    if filters.language:
+        spoken = func.json_each(CallLog.languages).table_valued("value").alias("spoken")
+        query = query.where(exists(select(literal_column("1")).select_from(spoken)
+                                   .where(spoken.c.value == filters.language)))
     start, end = local_time.day_bounds(filters.date_from, filters.date_to, scope.zone)
     if start:
         query = query.where(CallLog.started_at >= start)

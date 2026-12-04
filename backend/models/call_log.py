@@ -79,6 +79,8 @@ class CallLog(Base):
     # encrypted like the transcript, since Keeva writes it and it may echo the caller.
     needs_attention: Mapped[bool] = mapped_column(default=False, server_default="0", index=True)
     attention_reason: Mapped[str | None] = mapped_column(EncryptedText)
+    # Languages spoken on the call (#54), ISO 639-1 codes in order of first use; null: unknown.
+    languages: Mapped[list[str] | None] = mapped_column(JSON)
     # What the call was about: Keeva's note, else who it reached, else the summary's pick; null: no department.
     department: Mapped[str | None] = mapped_column(String(64))
     # The person the call was put through to, by name; null when it reached no one by name.

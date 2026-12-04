@@ -340,6 +340,7 @@ describe("SettingsPage: saving", () => {
       receptionist_name: "",
       ai_notice_enabled: true,
       noise_reduction: true,
+      english_summaries: true,
       frustration_detection: true,
       frustration_action: "offer",
       time_zone: "UTC",
@@ -546,6 +547,20 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ noise_reduction: false });
+  });
+
+  it("writes call summaries in English by default, and saves turning that off (#54)", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("checkbox", { name: "Write call summaries in English" });
+    expect(toggle).toBeChecked();
+    expect(toggle).toHaveAccessibleDescription("The transcript stays in the language the caller spoke.");
+    await user.click(toggle);
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ english_summaries: false });
   });
 
   it("notices frustrated callers by default, and saves putting them through automatically (issue #42)", async () => {

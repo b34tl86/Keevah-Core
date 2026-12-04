@@ -1451,7 +1451,7 @@ class CallSession:
             {"speaker": t["speaker"], "text": t["text"][:10000], "timestamp_ms": max(0, int(t["timestamp_ms"]))}
             for t in [*entries, *spoken][:5000]
         ]
-        summary, action_items, summary_department = None, [], None
+        summary, action_items, summary_department, languages = None, [], None, None
         self._scan_for_extraction()  # the last words, said after the watcher's final look
         if spoken:  # nothing said beyond the notice (hung up during it, the AI never connected): nothing to summarise
             try:
@@ -1459,12 +1459,13 @@ class CallSession:
                     self.summarizer(transcripts, self.info, self.ctx.config), self.timing.summary_timeout)
                 summary, action_items = notes
                 summary_department = getattr(notes, "department", None)
+                languages = getattr(notes, "languages", None)
                 # The summary model also catches reworded attempts the patterns miss.
                 if getattr(notes, "asked_for_instructions", False) and not self.security_flags:
                     self.security_flags.append({"kind": "asked_for_instructions", "text": None, "timestamp_ms": None})
             except Exception:
                 log.exception("Call %s: summary unavailable; storing the call without it", self.ctx.call_uuid)
-                summary, action_items, summary_department = None, [], None
+                summary, action_items, summary_department, languages = None, [], None, None
         # Clamp to the ingest schema: one oversized item would otherwise get the whole record rejected.
         summary = summary[:20000] if summary else None
         action_items = [str(i).strip()[:500] for i in (action_items or []) if str(i).strip()][:50]
@@ -1485,6 +1486,7 @@ class CallSession:
             "transfer_warm": self.transfer_warm,
             "ai_summary": summary,
             "action_items": action_items or None,
+            "languages": languages,
             "callback_number": self.callback_number,
             "voicemail_message": self.voicemail_message,
             "end_reason": (self._end_reason or "")[:40] or None,

@@ -131,7 +131,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         if key not in generators:
             generators[key] = gemini_generator(*key)
         return await summarize_call(generators[key], transcripts, info,
-                                    departments=sorted(config.get("department_extensions") or {}))
+                                    departments=sorted(config.get("department_extensions") or {}),
+                                    english=config.get("english_summaries", True) is not False)
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,

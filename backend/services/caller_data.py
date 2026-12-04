@@ -676,5 +676,5 @@ def keep_private(log: CallLog) -> None:
     returned), with nothing that was said: no transcript, summary, message, name or notes."""
     log.transcripts = []
     for column in ("caller_name", "caller_company", "reference_number", "ai_summary", "action_items",
-                   "voicemail_message", "attention_reason", "security_flags"):
+                   "voicemail_message", "attention_reason", "security_flags", "languages"):
         setattr(log, column, None)
