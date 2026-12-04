@@ -1,4 +1,3 @@
-import { spokenBadge } from "./language";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinkIcon, MailIcon, SearchXIcon, UsersIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -27,6 +26,7 @@ import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
+import { spokenBadge } from "./language";
 import { ShareCallDialog } from "./ShareCallDialog";
 import { callerIdReceived, staffMatchDetail } from "./staff-match";
 import { transferLine } from "./transfers";

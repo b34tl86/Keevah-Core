@@ -1,4 +1,3 @@
-import { spokenBadge } from "./language";
 import { useQuery } from "@tanstack/react-query";
 import { DownloadIcon, PhoneOffIcon, SearchXIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -28,6 +27,7 @@ import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
 import { departmentsLine } from "./copy";
 import { FilterBar } from "./FilterBar";
 import { FilterChips } from "./FilterChips";
+import { spokenBadge } from "./language";
 import { lastTransferOutcome } from "./transfers";
 import { useCallLogFilters } from "./useCallLogFilters";
 
@@ -314,6 +314,7 @@ function CallLogRow({
   linkSearch: string;
 }) {
   // One truncated line, so the number is never broken inside itself.
+  const spoken = spokenBadge(log.languages);
   const sub = [log.caller_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
   const transfer = lastTransferOutcome(log);
   return (
@@ -352,7 +353,7 @@ function CallLogRow({
           {/* Likely spam: block it from the row, above the row's stretched link. */}
           {log.spam_reason && <BlockCallerButton call={log} compact />}
           {log.needs_attention && <NeedsAttentionBadge />}
-          {spokenBadge(log.languages) && <SpokenBadge text={spokenBadge(log.languages)!} />}
+          {spoken && <SpokenBadge text={spoken} />}
         </span>
         {/* How the last try at putting the caller through went; the call's sheet has every try. */}
         {transfer && (

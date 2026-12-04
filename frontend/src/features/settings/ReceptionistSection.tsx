@@ -234,8 +234,7 @@ function EnglishSummariesField({ form }: { form: UseFormReturn<SettingsValues> }
           Write call summaries in English
         </FieldLabel>
         <InfoTip label="Write call summaries in English" id="english-summaries-description">
-          On by default. Summaries, action items and the reason for the call are written in English even when the
-          caller spoke another language. The transcript always stays in the language spoken. Applies from the next call.
+          The transcript stays in the language the caller spoke.
         </InfoTip>
       </div>
     </Field>

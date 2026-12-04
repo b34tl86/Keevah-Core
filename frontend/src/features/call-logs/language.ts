@@ -10,9 +10,18 @@ export const LANGUAGES = [
   { code: "zh", name: "Chinese" },
 ] as const;
 
-const NAMES: Record<string, string> = Object.fromEntries(LANGUAGES.map((l) => [l.code, l.name]));
-
-export const languageName = (code: string): string => NAMES[code] ?? code.toUpperCase();
+let display: Intl.DisplayNames | null | undefined;
+/** The English name from the browser (so "de" is German); the upper-case code when it has none. */
+export function languageName(code: string): string {
+  try {
+    display ??= new Intl.DisplayNames(["en"], { type: "language" });
+    const name = display.of(code);
+    if (name && name !== code) return name;
+  } catch {
+    // fall through to the code
+  }
+  return code.toUpperCase();
+}
 
 export const languageNames = (codes: string[]): string => codes.map(languageName).join(", ");
 
