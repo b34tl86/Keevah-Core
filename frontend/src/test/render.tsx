@@ -99,6 +99,7 @@ export function makeCallLog(overrides: Partial<CallLog> = {}): CallLog {
     transfer_attempts: [],
     returned_at: null,
     is_test: false,
+    languages: null,
     created_at: "2026-10-23T10:05:20",
     ...overrides,
   };
@@ -157,6 +158,7 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     silence_prompt_seconds: 15,
     silence_hangup_seconds: 30,
     noise_reduction: true,
+    english_summaries: true,
     ai_fallback_extension: "100",
     department_extensions: { billing: "1001", support: "1002" },
     department_options: {},

@@ -207,6 +207,7 @@ const FIELD_LABELS: Record<string, string> = {
   opening_hours: "Opening hours",
   retention_days: "Data retention",
   noise_reduction: "Noise reduction",
+  english_summaries: "English call summaries",
   ai_notice_enabled: "AI notice",
   ami_username: "AMI username",
   ami_password: "AMI password",

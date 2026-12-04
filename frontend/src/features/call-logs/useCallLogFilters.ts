@@ -19,6 +19,7 @@ export const FILTER_KEYS = [
   "caller_name",
   "caller_company",
   "reference_number",
+  "language",
   "tenant_id",
 ] as const satisfies ReadonlyArray<keyof CallLogFilters>;
 
@@ -38,6 +39,7 @@ export const FILTER_LABELS: Record<FilterKey, string> = {
   caller_name: "Caller name",
   caller_company: "Company",
   reference_number: "Reference",
+  language: "Language",
   tenant_id: "Organisation",
 };
 
@@ -87,6 +89,9 @@ export function parseCallLogFilters(params: URLSearchParams, canFilterTenant: bo
   if (from && isIsoDate(from)) filters.date_from = from;
   // An inverted range can only come from a hand-edited URL: keep the start, drop the end.
   if (to && isIsoDate(to) && !(filters.date_from && to < filters.date_from)) filters.date_to = to;
+
+  const language = params.get("language")?.trim();
+  if (language && /^[a-z]{2}$/.test(language)) filters.language = language;
 
   const tenant = params.get("tenant_id")?.trim();
   if (canFilterTenant && tenant && /^\d{1,9}$/.test(tenant) && Number(tenant) > 0) filters.tenant_id = Number(tenant);
