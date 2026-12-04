@@ -38,8 +38,9 @@ export function elapsedSince(value: string | null | undefined, now: number): num
   return started ? Math.max(0, (now - started.getTime()) / 1000) : 0;
 }
 
-// Times are shown in the organisation's time zone; super admins, who see every organisation, get UTC.
-// AuthProvider sets it from /auth/me before any page renders.
+// Times are shown in the organisation's time zone; a super admin looking across organisations gets their own zone
+// (My account), else UTC. AuthProvider sets it from /auth/me before any page renders. A page that knows better (a
+// super admin's Call logs filtered to one organisation) passes that organisation's zone to the helpers instead.
 const BASE = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
 const DAY = { year: "numeric", month: "short", day: "2-digit" } as const;
 
@@ -51,6 +52,22 @@ function formattersFor(timeZone: string) {
     date: new Intl.DateTimeFormat("en-GB", { timeZone, ...DAY }),
     zoneName: new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "short" }),
   };
+}
+
+const zoned = new Map<string, ReturnType<typeof formattersFor>>();
+/** Formatters for an explicit zone (cached); an unknown zone falls back to the display zone. */
+function formattersIn(zone: string | null | undefined) {
+  if (!zone || zone === fmt.timeZone) return fmt;
+  let found = zoned.get(zone);
+  if (!found) {
+    try {
+      found = formattersFor(zone);
+    } catch {
+      return fmt;
+    }
+    zoned.set(zone, found);
+  }
+  return found;
 }
 
 let fmt = formattersFor("UTC");
@@ -67,20 +84,21 @@ export function setDisplayTimeZone(zone: string | null | undefined): void {
 }
 
 /** The zone's short name at that moment ("GST", "BST", "GMT+5:30", "UTC"); now if no date is given. */
-export function zoneLabel(at: Date = new Date()): string {
-  return fmt.zoneName.formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? fmt.timeZone;
+export function zoneLabel(at: Date = new Date(), zone?: string | null): string {
+  const f = formattersIn(zone);
+  return f.zoneName.formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? f.timeZone;
 }
 
 /** "23 Oct 2026, 10:05" in the display time zone. */
-export function formatDateTime(value: string | null | undefined): string {
+export function formatDateTime(value: string | null | undefined, zone?: string | null): string {
   const date = parseUtc(value);
-  return date ? fmt.dateTime.format(date) : "—";
+  return date ? formattersIn(zone).dateTime.format(date) : "—";
 }
 
 /** "23 Oct 2026, 10:05 GST": for a time shown on its own, away from a labelled column. */
-export function formatDateTimeWithZone(value: string | null | undefined): string {
+export function formatDateTimeWithZone(value: string | null | undefined, zone?: string | null): string {
   const date = parseUtc(value);
-  return date ? `${fmt.dateTime.format(date)} ${zoneLabel(date)}` : "—";
+  return date ? `${formattersIn(zone).dateTime.format(date)} ${zoneLabel(date, zone)}` : "—";
 }
 
 export function formatTime(value: string | null | undefined): string {

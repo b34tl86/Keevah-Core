@@ -52,7 +52,7 @@ def test_an_operator_sets_and_clears_their_time_zone_and_it_is_audited(super_adm
     assert super_admin.time_zone is None
 
 
-@pytest.mark.parametrize("zone", ["Mars/Olympus", "../etc/passwd", "x" * 65])
+@pytest.mark.parametrize("zone", ["Mars/Olympus", "../etc/passwd", "x" * 65, "localtime", "posixrules", "Etc", "posix/UTC"])
 def test_an_unknown_time_zone_is_refused(super_admin_client, zone):
     resp = super_admin_client.put("/auth/profile", json={"time_zone": zone}, headers=H)
     assert resp.status_code == 422 and resp.json()["detail"][0]["loc"] == ["body", "time_zone"]
