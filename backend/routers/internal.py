@@ -123,6 +123,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         ai_voice=tenant.ai_voice or "Aoede",
         receptionist_name=tenant.receptionist_name,
         noise_reduction=tenant.noise_reduction is not False,
+        english_summaries=tenant.english_summaries is not False,
         time_zone=tenant.time_zone or "UTC",
         opening_hours=tenant.opening_hours,
         ai_fallback_extension=tenant.ai_fallback_extension,
