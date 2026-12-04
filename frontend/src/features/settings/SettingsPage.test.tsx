@@ -340,7 +340,7 @@ describe("SettingsPage: saving", () => {
       receptionist_name: "",
       ai_notice_enabled: true,
       noise_reduction: true,
-    english_summaries: true,
+      english_summaries: true,
       frustration_detection: true,
       frustration_action: "offer",
       time_zone: "UTC",
@@ -555,6 +555,7 @@ describe("SettingsPage: saving", () => {
 
     const toggle = await screen.findByRole("checkbox", { name: "Write call summaries in English" });
     expect(toggle).toBeChecked();
+    expect(toggle).toHaveAccessibleDescription("The transcript stays in the language the caller spoke.");
     await user.click(toggle);
     await user.click(saveButton());
 

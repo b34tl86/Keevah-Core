@@ -13,10 +13,13 @@ describe("spokenBadge", () => {
   it("shows an unknown code in capitals", () => {
     expect(spokenBadge(["zz"])).toBe("Spoken in ZZ");
   });
+  it("takes names from the browser", () => {
+    expect(spokenBadge(["de"])).toBe("Spoken in German");
+  });
 });
 
 describe("languageNames", () => {
   it("joins names with commas", () => {
-    expect(languageNames(["ar", "tl"])).toBe("Arabic, Tagalog");
+    expect(languageNames(["ar", "de"])).toBe("Arabic, German");
   });
 });

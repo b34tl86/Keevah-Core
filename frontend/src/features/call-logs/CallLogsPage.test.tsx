@@ -190,6 +190,14 @@ describe("CallLogsPage", () => {
     expect(screen.getByRole("list", { name: "Active filters" })).toHaveTextContent("Language: Arabic");
   });
 
+  it("pre-fills the language filter from the URL (#54)", async () => {
+    const requests = mockCallLogList();
+    renderCallLogs("/call-logs?language=ar");
+    await waitFor(() => expect(requests.at(-1)!.get("language")).toBe("ar"));
+    expect(screen.getByRole("list", { name: "Active filters" })).toHaveTextContent("Language: Arabic");
+    expect(screen.getByRole("combobox", { name: "Language" })).toHaveTextContent("Arabic");
+  });
+
   it("writes the search to the URL once typing pauses", async () => {
     const requests = mockCallLogList();
     const { user, router } = renderCallLogs();
