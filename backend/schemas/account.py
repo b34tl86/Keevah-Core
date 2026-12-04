@@ -2,10 +2,14 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+import re
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, Field, field_validator
 
 from backend.schemas.common import STRICT_INPUT, Extension, LowerEmail, Name, Phone
 
+_AREA_LOCATION = re.compile(r"[A-Za-z]+(?:/[A-Za-z0-9_+-]+){1,2}")
 CurrentPassword = Field(min_length=1, max_length=256)
 Method = Literal["totp", "recovery_code"]
 
@@ -17,6 +21,21 @@ class ProfileUpdate(BaseModel):
 
     full_name: Name | None = None
     phone: Phone = None
+    time_zone: str | None = Field(default=None, max_length=64)  # operators only; null or blank goes back to UTC
+
+    @field_validator("time_zone")
+    @classmethod
+    def _known_zone(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        if not value:
+            return None
+        if value != "UTC" and (not _AREA_LOCATION.fullmatch(value) or value.split("/")[0] in ("posix", "right")):  # not "localtime", "posixrules" and the like
+            raise ValueError("That isn't a time zone we know.")
+        try:
+            ZoneInfo(value)
+        except Exception:  # unknown, or not a zone name at all
+            raise ValueError("That isn't a time zone we know.") from None
+        return value
 
 
 class ExtensionUpdate(BaseModel):

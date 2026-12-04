@@ -47,7 +47,7 @@ function useRouteChangeEffects(mainRef: React.RefObject<HTMLElement | null>) {
   }, [pathname, setOpenMobile, mainRef]);
 }
 
-/** The signed-in user's own clock (the organisation's zone; UTC for super admins). */
+/** The signed-in user's own clock (the organisation's zone; a super admin's own, else UTC). */
 function HeaderClock() {
   const user = useUser();
   const now = useNow();

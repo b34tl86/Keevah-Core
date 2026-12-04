@@ -31,6 +31,9 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(200))
     phone: Mapped[str | None] = mapped_column(String(32))  # international format, e.g. +971501234567
+    # An operator's own time zone (an IANA name) for views across every organisation; None means UTC. Members use
+    # their organisation's.
+    time_zone: Mapped[str | None] = mapped_column(String(64))
     role: Mapped[UserRole] = mapped_column(Enum(UserRole, native_enum=False, length=20))
     is_active: Mapped[bool] = mapped_column(default=True)
     # Bumped on password change / deactivation; tokens carrying an older value are rejected.

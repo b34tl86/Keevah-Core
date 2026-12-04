@@ -42,9 +42,10 @@ class OrgScope:
 
     @property
     def zone(self) -> ZoneInfo:
-        """The organisation's own calendar. Operators work in UTC, as they always have."""
-        if self.is_operator or self.tenant is None:
-            return local_time.zone("UTC")
+        """The calendar this request reads in: the organisation's own, whoever is looking. Across every organisation
+        an operator reads in their own zone (My account), else UTC."""
+        if self.tenant is None:
+            return local_time.zone(self.user.time_zone or "UTC")
         return local_time.zone(self.tenant.time_zone or "UTC")
 
     def can(self, cap: Cap) -> bool:

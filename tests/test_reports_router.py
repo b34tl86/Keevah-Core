@@ -137,6 +137,12 @@ def test_across_organisations_an_operator_reads_the_shared_zone_or_utc(super_adm
     assert run(super_admin_client, "department_summary").json()["time_zone"] == "Asia/Dubai"
 
 
+def test_across_mixed_zones_an_operator_reads_their_own_zone(super_admin_client, db, super_admin, harbourline, bluebay):
+    super_admin.time_zone = "Asia/Tokyo"
+    db.commit()
+    assert run(super_admin_client, "department_summary").json()["time_zone"] == "Asia/Tokyo"
+
+
 def test_an_unknown_report_is_not_found(owner_client):
     resp = run(owner_client, "nope", filters={})
     assert (resp.status_code, resp.json()["detail"]) == (404, "Report not found")
