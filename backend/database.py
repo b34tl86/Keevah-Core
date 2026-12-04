@@ -105,6 +105,9 @@ def run_migrations(eng: Engine) -> None:
         if "noise_reduction" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN noise_reduction BOOLEAN NOT NULL DEFAULT 1"))
             conn.commit()
+        if "english_summaries" not in cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN english_summaries BOOLEAN NOT NULL DEFAULT 1"))
+            conn.commit()
         if "retention_days" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN retention_days INTEGER"))
             conn.commit()
@@ -219,6 +222,7 @@ def run_migrations(eng: Engine) -> None:
             _ensure_column(conn, "call_logs", column, ddl)
         # The caller's number in one form; filled and indexed later, in batches, by the caller-number job.
         _ensure_column(conn, "call_logs", "caller_e164", "VARCHAR(16)")
+        _ensure_column(conn, "call_logs", "languages", "JSON")
         # A table that isn't there yet comes from create_all, indexes included.
         has_calls = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_logs'")).first()
         for name, cols in (("ix_call_logs_tenant_started", "tenant_id, started_at"),

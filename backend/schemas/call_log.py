@@ -11,6 +11,7 @@ CallerId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 StaffMatch = Literal["recognised", "ambiguous", "not_recognised", "unavailable"]  # telephony/staff_calls.py
 StaffMatchRule = Literal["extension", "prefix", "last_digits", "name"]
 LongText = Annotated[str, StringConstraints(max_length=20000)]
+LanguageCode = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
 
 
 class TranscriptEntry(BaseModel):
@@ -95,6 +96,8 @@ class CallLogIngest(BaseModel):
     department_noted: Annotated[str, StringConstraints(max_length=64)] | None = None
     summary_department: Annotated[str, StringConstraints(max_length=64)] | None = None
     transfer_wait_seconds: Annotated[int, Field(ge=0, le=86400)] | None = None
+    # English summaries (#54): ISO 639-1 codes in order of first use; left out by a telephony service older than it.
+    languages: Annotated[list[LanguageCode], Field(max_length=5)] | None = None
 
     @field_validator("call_uuid")
     @classmethod
@@ -140,6 +143,7 @@ class CallLogOut(BaseModel):
     flagged: bool = False
     spam_reason: str | None = None  # likely spam (issue #35): "no_speech", "short_repeat" or "many_calls"
     needs_attention: bool = False  # the caller was frustrated or stuck (issue #42)
+    languages: list[str] | None = None  # spoken on the call, ISO 639-1; null: unknown (#54)
     created_at: datetime
 
 
