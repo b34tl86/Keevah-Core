@@ -104,6 +104,11 @@ class CallLogIngest(BaseModel):
     def _uuid(cls, v: str | None) -> str | None:
         return None if v is None else str(UUID(v))
 
+    @field_validator("languages")
+    @classmethod
+    def _distinct_languages(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else list(dict.fromkeys(v))
+
     @field_validator("disposition")
     @classmethod
     def _not_blocked(cls, v: Disposition) -> Disposition:

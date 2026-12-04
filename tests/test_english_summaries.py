@@ -47,6 +47,11 @@ def test_ingest_stores_languages(client, admin_client, tenant):
     assert admin_client.get(f"/api/call-logs/{item['id']}").json()["languages"] == ["ar", "en"]
 
 
+def test_ingest_drops_repeated_codes_keeping_order(client, admin_client, tenant):
+    assert _ingest(client, tenant, 1, languages=["ar", "ar", "en"]).status_code == 201
+    assert admin_client.get("/api/call-logs").json()["items"][0]["languages"] == ["ar", "en"]
+
+
 def test_ingest_without_languages_still_works(client, admin_client, tenant):
     assert _ingest(client, tenant, 1).status_code == 201
     assert admin_client.get("/api/call-logs").json()["items"][0]["languages"] is None
