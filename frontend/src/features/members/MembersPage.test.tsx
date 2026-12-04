@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
+import { withCaps } from "@/test/caps";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import { builtinRoles, makeMember, mockRoles, ROLE_IDS } from "@/test/roles";
@@ -218,5 +219,88 @@ describe("MembersPage", () => {
     render();
     const row = within(await screen.findByRole("row", { name: /Ana Kaya/ }));
     expect(row.getByText("Front desk")).toBeInTheDocument();
+  });
+});
+
+describe("MembersPage: extra access", () => {
+  const openEdit = async (me: Me = makeMe("owner"), list?: Member[]) => {
+    const api = mockApi(list);
+    const utils = render(me);
+    await utils.user.click(await screen.findByRole("button", { name: "Edit Ana Kaya" }));
+    const dialog = await screen.findByRole("dialog");
+    return { ...api, ...utils, dialog };
+  };
+
+  it("shows the fieldset for a Staff member and hides it for an Admin", async () => {
+    const { user, dialog } = await openEdit();
+    expect(within(dialog).getByText("Extra access")).toBeInTheDocument();
+    for (const name of ["View contacts", "Add and edit contacts", "Merge and delete contacts", "View appointments"]) {
+      expect(within(dialog).getByRole("checkbox", { name })).not.toBeChecked();
+    }
+    await user.selectOptions(within(dialog).getByLabelText("Role"), "Admin");
+    expect(within(dialog).queryByText("Extra access")).not.toBeInTheDocument();
+  });
+
+  it("lists only what the person making the change holds", async () => {
+    const admin = withCaps(makeMe("admin"), { remove: ["appointments.view", "contacts.delete"] });
+    const { dialog } = await openEdit(admin);
+    const boxes = within(dialog)
+      .getAllByRole("checkbox")
+      .map((b) => b.id)
+      .filter((id) => id.includes("-extra-"));
+    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit"]);
+  });
+
+  it("ticks View when Add and edit is ticked, and keeps it while it's needed", async () => {
+    const { user, dialog } = await openEdit();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add and edit contacts" }));
+    const view = within(dialog).getByRole("checkbox", { name: "View contacts" });
+    expect(view).toBeChecked();
+    expect(view).toBeDisabled();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add and edit contacts" }));
+    expect(view).toBeEnabled();
+  });
+
+  it("sends extra_caps only when it changed", async () => {
+    const { user, puts, dialog } = await openEdit();
+    await user.click(within(dialog).getByLabelText("Can export call logs"));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toEqual([{ can_export: true }]));
+  });
+
+  it("sends the new list, with View included", async () => {
+    const { user, puts, dialog } = await openEdit();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add and edit contacts" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "View appointments" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toEqual([{ extra_caps: ["appointments.view", "contacts.edit", "contacts.view"] }]));
+  });
+
+  it("includes it in What they can do", async () => {
+    const { user, dialog } = await openEdit();
+    const what = within(await within(dialog).findByRole("region", { name: "What they can do" }));
+    expect(what.getByText("Contacts").nextElementSibling).toHaveTextContent("No access");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add and edit contacts" }));
+    expect(what.getByText("Contacts").nextElementSibling).toHaveTextContent("View contacts, Add and edit contacts");
+  });
+
+  it("shows extra access in the list", async () => {
+    mockApi([member({ extra_caps: ["contacts.edit", "contacts.view"] })]);
+    render();
+    const row = within(await screen.findByRole("row", { name: /Ana Kaya/ }));
+    expect(row.getAllByText(/Contacts: edit/).length).toBeGreaterThan(0);
+  });
+
+  it("sends extra access with an invite", async () => {
+    const { posts } = mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Full name"), "Rae Desk");
+    await user.type(within(dialog).getByLabelText("Email"), "rae@harbourline.test");
+    await user.click(within(dialog).getByRole("checkbox", { name: "View contacts" }));
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ extra_caps: ["contacts.view"] });
   });
 });

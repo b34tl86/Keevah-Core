@@ -32,6 +32,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
 import { useTableControls } from "@/hooks/use-table-controls";
+import { useCan } from "@/lib/capabilities";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
 import { formatDateTime, parseUtc } from "@/lib/format";
@@ -112,6 +113,11 @@ export function ContactsPage() {
 
 function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
   const user = useUser();
+  const can = useCan();
+  // Contacts has its own permissions: look, add and change, merge and delete. Dialling out and the caller settings stay with dial_out.manage.
+  const canEdit = can("contacts.edit");
+  const canDelete = can("contacts.delete");
+  const canDialOut = can("dial_out.manage");
   const contacts = useQuery(contactsQuery(tenantId));
   // The organisation's name, for a super admin (an admin's is on their account already).
   const tenant = useQuery({ ...tenantQuery(tenantId), enabled: isSuper, staleTime: 60_000 });
@@ -215,21 +221,27 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
         description={
           <>
             {`People and numbers ${organisation} knows: callers who gave their name, outside numbers staff dial through Keevah, and contacts you add.`}{" "}
-            Staff dial out only when it&apos;s turned on in{" "}
-            <Link to={isSuper ? `/settings/dial-out?tenant_id=${tenantId}` : "/settings/dial-out"}>
-              Dialling out
-            </Link>
-            , and only with their own PIN.
+            {canDialOut ? (
+              <>
+                Staff dial out only when it&apos;s turned on in{" "}
+                <Link to={isSuper ? `/settings/dial-out?tenant_id=${tenantId}` : "/settings/dial-out"}>Dialling out</Link>, and
+                only with their own PIN.
+              </>
+            ) : (
+              "Staff dial out only when it's turned on, and only with their own PIN."
+            )}
           </>
         }
         actions={
-          <Button ref={addButton} onClick={(event) => openDialog(null, event.currentTarget)}>
-            {addLabel}
-          </Button>
+          canEdit ? (
+            <Button ref={addButton} onClick={(event) => openDialog(null, event.currentTarget)}>
+              {addLabel}
+            </Button>
+          ) : undefined
         }
       />
 
-      <CallerSettingsCard tenantId={tenantId} />
+      {canDialOut && <CallerSettingsCard tenantId={tenantId} />}
 
       <Card className="gap-0 py-0">
         {contacts.isError ? (
@@ -242,8 +254,12 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
           <EmptyState
             icon={BookUserIcon}
             title="No contacts yet"
-            description="Callers who give their name and numbers staff dial through Keevah are saved here. You can add them yourself too."
-            action={<Button onClick={(event) => openDialog(null, event.currentTarget)}>{addLabel}</Button>}
+            description={
+              canEdit
+                ? "Callers who give their name and numbers staff dial through Keevah are saved here. You can add them yourself too."
+                : "Callers who give their name and numbers staff dial through Keevah are saved here."
+            }
+            action={canEdit ? <Button onClick={(event) => openDialog(null, event.currentTarget)}>{addLabel}</Button> : undefined}
           />
         ) : (
           <>
@@ -345,7 +361,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                                 ? `Dialled ${times(contact.times_dialled)}, last on ${formatDateTime(contact.last_dialled_at)}`
                                 : "Not dialled yet"}
                         </div>
-                        {contact.suggested_name && (
+                        {contact.suggested_name && canEdit && (
                           <Suggestion
                             contact={contact}
                             busy={suggestion.isPending}
@@ -388,7 +404,9 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                         <RowActions
                           contact={contact}
                           callsHref={callsHref(contact)}
-                          canMerge={total > 1}
+                          canEdit={canEdit}
+                          canMerge={canDelete && total > 1}
+                          canDelete={canDelete}
                           onEdit={(trigger) => openDialog(contact, trigger)}
                           onMerge={(trigger) => openMerge(contact, trigger)}
                           onDelete={(trigger) => void onDelete(contact, trigger)}
@@ -467,14 +485,18 @@ function Suggestion({
 function RowActions({
   contact,
   callsHref,
+  canEdit,
   canMerge,
+  canDelete,
   onEdit,
   onMerge,
   onDelete,
 }: {
   contact: Contact;
   callsHref: string;
+  canEdit: boolean;
   canMerge: boolean;
+  canDelete: boolean;
   onEdit: (trigger: HTMLElement | null) => void;
   onMerge: (trigger: HTMLElement | null) => void;
   onDelete: (trigger: HTMLElement | null) => void;
@@ -503,15 +525,17 @@ function RowActions({
           event.preventDefault();
         }}
       >
-        <DropdownMenuItem
-          onSelect={() => {
-            handOff.current = true;
-            onEdit(trigger.current);
-          }}
-        >
-          <PencilIcon aria-hidden="true" />
-          Edit
-        </DropdownMenuItem>
+        {canEdit && (
+          <DropdownMenuItem
+            onSelect={() => {
+              handOff.current = true;
+              onEdit(trigger.current);
+            }}
+          >
+            <PencilIcon aria-hidden="true" />
+            Edit
+          </DropdownMenuItem>
+        )}
         {canMerge && (
           <DropdownMenuItem
             onSelect={() => {
@@ -529,16 +553,18 @@ function RowActions({
             See their calls
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="destructive"
-          onSelect={() => {
-            handOff.current = true;
-            onDelete(trigger.current);
-          }}
-        >
-          <Trash2Icon aria-hidden="true" />
-          Delete
-        </DropdownMenuItem>
+        {canDelete && (
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => {
+              handOff.current = true;
+              onDelete(trigger.current);
+            }}
+          >
+            <Trash2Icon aria-hidden="true" />
+            Delete
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

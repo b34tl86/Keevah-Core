@@ -75,13 +75,35 @@ export const ROLE_ORDER: readonly RoleKey[] = ["owner", "admin", "manager", "rec
 /** Roles whose switches (transcripts, export, departments) mean something; Owners and Admins always have them all. */
 export const hasSwitches = (role: Pick<RoleDef, "full_access"> | undefined) => role !== undefined && !role.full_access;
 
-/** "Transcripts · Export · Sales, Support", "Transcripts · All departments", or "Full access" for Owners and Admins. */
-export function accessSummary(m: Pick<Member, "full_access" | "can_read_transcripts" | "can_export" | "departments">): string {
+/** What can be given to one person on top of their role, in the order the dialog lists it. */
+export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint: string }> = [
+  { cap: "contacts.view", label: "View contacts", hint: "See the contacts list." },
+  { cap: "contacts.edit", label: "Add and edit contacts", hint: "Add, change and answer name suggestions. Includes viewing." },
+  { cap: "contacts.delete", label: "Merge and delete contacts", hint: "Merge duplicates and delete contacts. Includes viewing." },
+  { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
+];
+const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
+
+/** Contacts edit and delete include view, as the API stores them. */
+export function withImpliedView(extras: readonly Capability[]): Capability[] {
+  const out = new Set(extras);
+  if (out.has("contacts.edit") || out.has("contacts.delete")) out.add("contacts.view");
+  return [...out].sort();
+}
+
+/** "Transcripts · Export · Sales, Support", "Transcripts · All departments", or "Full access" for Owners and Admins; extra access follows ("Contacts: edit · Appointments"). */
+export function accessSummary(
+  m: Pick<Member, "full_access" | "can_read_transcripts" | "can_export" | "departments"> & { extra_caps?: readonly Capability[] },
+): string {
   if (m.full_access) return "Full access";
   const parts: string[] = [];
   if (m.can_read_transcripts) parts.push("Transcripts");
   if (m.can_export) parts.push("Export");
   parts.push(m.departments === null ? "All departments" : m.departments.map((d) => humanize(d)).join(", ") || "No departments");
+  const extras = m.extra_caps ?? [];
+  const contacts = extras.includes("contacts.delete") ? "delete" : extras.includes("contacts.edit") ? "edit" : extras.includes("contacts.view") ? "view" : null;
+  if (contacts) parts.push(`Contacts: ${contacts}`);
+  if (extras.includes("appointments.view")) parts.push("Appointments");
   return parts.join(" · ");
 }
 
@@ -102,10 +124,11 @@ export const EXTENSION_RE = /^[0-9]{1,15}$/;
 export function effectiveCaps(
   caps: readonly Capability[],
   fullAccess: boolean,
-  access: { can_read_transcripts: boolean; can_export: boolean; departments: string[] | null },
+  access: { can_read_transcripts: boolean; can_export: boolean; departments: string[] | null; extra_caps?: readonly Capability[] },
 ): Set<Capability> {
   const out = new Set(caps);
   if (fullAccess) return out;
+  for (const cap of withImpliedView(access.extra_caps ?? [])) if (EXTRA_CAPS.has(cap)) out.add(cap);
   if (!access.can_read_transcripts) out.delete("calls.transcripts");
   if (!access.can_export) out.delete("calls.export");
   if (access.departments !== null) {

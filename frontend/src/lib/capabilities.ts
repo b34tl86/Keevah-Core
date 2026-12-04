@@ -36,11 +36,19 @@ export type Capability =
   | "appointments.manage"
   | "calls.block"
   | "integrations.manage"
-  | "callers.data_requests";
+  | "callers.data_requests"
+  | "contacts.view"
+  | "contacts.edit"
+  | "contacts.delete"
+  | "appointments.view";
+
+/** Appointments is one switch per organisation: off, nobody uses it there, operators included (the API refuses too). */
+const APPOINTMENT_CAPS: readonly Capability[] = ["appointments.view", "appointments.manage"];
 
 /** Operators may do everything; a member, what the active organisation's membership gives them. */
 export function can(me: Me | null | undefined, cap: Capability): boolean {
   if (!me) return false;
+  if (APPOINTMENT_CAPS.includes(cap) && me.active?.appointments_enabled === false) return false;
   if (me.is_super_admin) return true;
   return me.active?.capabilities.includes(cap) ?? false;
 }

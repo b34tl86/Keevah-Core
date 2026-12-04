@@ -91,6 +91,15 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     ],
   },
   {
+    label: "Contacts",
+    permissions: [
+      P("contacts.view", "View contacts"),
+      P("contacts.edit", "Add and edit contacts"),
+      P("contacts.delete", "Merge and delete contacts"),
+    ],
+  },
+  { label: "Appointments", permissions: [P("appointments.view", "View appointments")] },
+  {
     label: "Reports",
     permissions: [
       P("reports.view", "View reports"),
@@ -128,6 +137,7 @@ export function makeMember(overrides: Partial<Member> = {}): Member {
     can_read_transcripts: true,
     can_export: false,
     departments: null,
+    extra_caps: [],
     extension: null,
     is_active: true,
     account_active: true,

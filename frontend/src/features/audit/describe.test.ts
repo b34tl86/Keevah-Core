@@ -557,3 +557,20 @@ describe("scheduled report email events", () => {
     expect(changed(["a.test", "b.test"], [])).toBe("From a.test, b.test to none");
   });
 });
+
+describe("per-person access and platform defaults", () => {
+  it("label the new events", () => {
+    expect(eventLabel("user.access_changed")).toBe("Changed what someone can see or do");
+    expect(eventLabel("platform.defaults_updated")).toBe("Changed what new organisations start with");
+  });
+
+  it("word an extra access change and the Appointments switch plainly", () => {
+    expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["contacts.edit", "contacts.view"]] } }))).toBe(
+      "Extra access: none → Add and edit contacts, View contacts",
+    );
+    expect(eventSummary(event("tenant.updated", { changes: { appointments_enabled: [true, false] } }))).toBe("Appointments: on → off");
+    expect(eventSummary(event("platform.defaults_updated", { changes: { appointments_enabled: [true, false] } }))).toBe(
+      "Appointments: on → off",
+    );
+  });
+});
