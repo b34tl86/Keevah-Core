@@ -49,6 +49,8 @@ read-only where useful).
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
+| AI receptionist | Write call summaries in English (on by default): the summary, action items and reason for the call are in English whatever language the caller spoke. The transcript stays in the language spoken | Per organisation (Edit reception settings) | Added (#54) |
+| Call logs | Calls not spoken only in English show "Spoken in Arabic" (and so on); a Language filter (Arabic, English, Hindi, Urdu, Tagalog, French, Russian, Chinese) shows only those calls, and the CSV export has a Languages column | Per call | Added (#54) |
 | AI receptionist | Notice frustrated callers (on by default), and what Keeva does then: Offer to put them through · Put them through automatically | Per organisation (Edit reception settings) | Added (#42) |
 | Call logs | Calls where the caller was frustrated or stuck are marked "Needs attention", with the reason; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#42) |
 | Notifications | Call-summary recipient, which calls, test email | Per organisation | Added |
@@ -121,7 +123,7 @@ Navigation since the 2026-10-24 redesign:
 
 - **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
   checklist and test calls, with "2 of 6" beside it until the required steps are done).
-- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, frustrated
+- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, English summaries, frustrated
   callers), AI notice,
   Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
   timing and Waiting audio (what callers hear while they wait, its uploads and a test call).

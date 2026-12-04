@@ -170,6 +170,26 @@ describe("CallLogsPage", () => {
     expect(screen.getByRole("list", { name: "Active filters" })).toHaveTextContent("Needs attention: Yes");
   });
 
+  it("badges calls spoken in another language and filters by language (#54)", async () => {
+    const requests = mockCallLogList([
+      makeCallLog({ id: 101, languages: ["en"] }),
+      makeCallLog({ id: 102, caller_name: "Arabic caller", languages: ["ar"] }),
+    ]);
+    const { user } = renderCallLogs();
+    const table = await screen.findByRole("table", { name: "2 calls" });
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(within(first!).queryByText(/Spoken in/)).not.toBeInTheDocument();
+    expect(within(second!).getByText("Spoken in Arabic")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "More filters" }));
+    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(names).toEqual(["Any language", "Arabic", "English", "Hindi", "Urdu", "Tagalog", "French", "Russian", "Chinese"]);
+    await user.click(screen.getByRole("option", { name: "Arabic" }));
+    await waitFor(() => expect(requests.at(-1)!.get("language")).toBe("ar"));
+    expect(screen.getByRole("list", { name: "Active filters" })).toHaveTextContent("Language: Arabic");
+  });
+
   it("writes the search to the URL once typing pauses", async () => {
     const requests = mockCallLogList();
     const { user, router } = renderCallLogs();

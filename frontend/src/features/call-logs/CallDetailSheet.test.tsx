@@ -29,6 +29,25 @@ describe("CallDetailRoute", () => {
     expect(screen.getByText(/Times are in GST\./)).toBeInTheDocument();
   });
 
+  it("badges the languages spoken and sets each transcript line to auto direction (#54)", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ languages: ["ar", "en"] }));
+    renderCallLogs("/call-logs/101");
+
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Spoken in Arabic, English")).toBeInTheDocument();
+    const turns = within(within(section(dialog, "Transcript")).getByRole("list")).getAllByRole("listitem");
+    for (const turn of turns) expect(turn.querySelector("p[dir=auto]")).not.toBeNull();
+  });
+
+  it("shows no language badge for an English call", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ languages: ["en"] }));
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).queryByText(/Spoken in/)).not.toBeInTheDocument();
+  });
+
   it("marks a test call with a Test badge", async () => {
     mockCallLogList();
     mockCallLogDetail(makeCallLogDetail({ is_test: true }));

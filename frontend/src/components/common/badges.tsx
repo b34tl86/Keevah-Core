@@ -50,6 +50,11 @@ export function SpamBadge() {
   return <ToneBadge tone="warning">Likely spam</ToneBadge>;
 }
 
+/** The call was not in English only (#54): "Spoken in Arabic". */
+export function SpokenBadge({ text }: { text: string }) {
+  return <ToneBadge tone="neutral">{text}</ToneBadge>;
+}
+
 /**
  * The caller was frustrated or stuck (issue #42). Red with an alert icon and the words themselves, so it never relies
  * on colour alone.

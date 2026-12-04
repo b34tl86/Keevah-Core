@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { formatCalendarDay } from "@/lib/format";
 import { DISPOSITIONS } from "@/lib/status";
 import type { CallLogFilters } from "@/types/api";
+import { languageName } from "./language";
 import { FILTER_KEYS, FILTER_LABELS, type FilterKey } from "./useCallLogFilters";
 
 function chipValue(key: FilterKey, filters: CallLogFilters, tenantNames: Map<number, string>): string {
@@ -19,6 +20,8 @@ function chipValue(key: FilterKey, filters: CallLogFilters, tenantNames: Map<num
     case "date_from":
     case "date_to":
       return filters[key] ? formatCalendarDay(filters[key]) : "";
+    case "language":
+      return filters.language ? languageName(filters.language) : "";
     case "tenant_id":
       return filters.tenant_id === undefined ? "" : (tenantNames.get(filters.tenant_id) ?? `#${filters.tenant_id}`);
     default:
