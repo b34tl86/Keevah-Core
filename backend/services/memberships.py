@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from backend.database import utcnow
 from backend.models import MemberRole, Membership, Role, Tenant, User, UserRole
 from backend.permissions import (
+    CAP_INFO,
+    PERSON_GRANTABLE,
     Access,
     Cap,
     RoleSpec,
@@ -178,6 +180,8 @@ UNKNOWN_DEPARTMENT = "There's no department called {name}."
 STEWARDS_ONLY = "This person also uses Keevah elsewhere, so only they can change their sign-in details."
 MEMBER_NOT_FOUND = "Member not found"
 PASSWORD_OR_INVITE = "Enter a password, or send an invite instead"
+NOT_GRANTABLE = "Only these can be given to one person: {names}."
+EXTRA_NOT_HELD = "You can't give or take away {labels}: you don't have it yourself."
 
 
 def find_member(db: Session, tenant_id: int, user_id: int) -> Membership:
@@ -226,7 +230,8 @@ def member_out(db: Session, scope: "OrgScope", membership: Membership) -> Member
         role=roles.public_key(role), role_id=role.id, role_name=role.name, full_access=spec.full_access,
         capabilities=sorted(c.value for c in effective_caps(spec, membership.access)),
         can_read_transcripts=membership.can_read_transcripts, can_export=membership.can_export,
-        departments=membership.departments, extension=membership.extension, is_active=membership.is_active,
+        departments=membership.departments, extra_caps=sorted(c.value for c in membership.access.extra_caps),
+        extension=membership.extension, is_active=membership.is_active,
         account_active=user.is_active, two_step_enabled=user.two_step_enabled, invite_status=membership.invite_status,
         shared_account=_shared(db, user.id, membership.tenant_id), created_at=membership.created_at,
         last_login_at=user.last_login_at, can_manage=_may_manage(scope, db, membership),
@@ -252,6 +257,26 @@ def _normalised(role: RoleSpec, access: Access) -> Access:
 def _set_access(membership: Membership, access: Access) -> None:
     membership.can_read_transcripts, membership.can_export = access.can_read_transcripts, access.can_export
     membership.departments = None if access.departments is None else sorted(access.departments)
+    membership.extra_caps = sorted(c.value for c in access.extra_caps)
+
+
+def _extras(names: list[str]) -> frozenset[Cap]:
+    """The extra permissions sent, as Caps: every name must be one of PERSON_GRANTABLE, or 422."""
+    grantable = {c.value: c for c in PERSON_GRANTABLE}
+    if any(name not in grantable for name in names):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            NOT_GRANTABLE.format(names=", ".join(c.value for c in PERSON_GRANTABLE)))
+    return frozenset(grantable[name] for name in names)
+
+
+def _refuse_extras_not_held(scope: "OrgScope", before: frozenset[Cap], after: frozenset[Cap]) -> None:
+    """The subset rule for extras: every one added or taken away is one the actor holds (after their own switches and
+    extras). Operators may give and take any. Checked on the normalised lists, so what an extra implies counts too."""
+    if scope.is_operator:
+        return
+    if missing := (before ^ after) - scope.caps:
+        labels = ", ".join(sorted(CAP_INFO[c].label for c in missing))
+        raise HTTPException(status.HTTP_403_FORBIDDEN, EXTRA_NOT_HELD.format(labels=labels))
 
 
 def _invites():
@@ -282,7 +307,9 @@ def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec
     access = _normalised(role_spec, Access(
         default.can_read_transcripts if spec.can_read_transcripts is None else spec.can_read_transcripts,
         default.can_export if spec.can_export is None else spec.can_export,
-        None if spec.departments is None else frozenset(spec.departments)))
+        None if spec.departments is None else frozenset(spec.departments),
+        _extras(spec.extra_caps or [])))
+    _refuse_extras_not_held(scope, frozenset(), access.extra_caps)
     user = db.scalar(select(User).where(func.lower(User.email) == spec.email))
     if user is None:
         if spec.invite:
@@ -318,7 +345,7 @@ def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec
     db.flush()
     details = {"email": user.email, "role": role.name,
                "access": {"can_read_transcripts": access.can_read_transcripts, "can_export": access.can_export,
-                          "departments": membership.departments}}
+                          "departments": membership.departments, "extra_caps": membership.extra_caps}}
     target = {"target_type": "user", "target_id": user.id}
     if spec.invite:
         try:
@@ -366,10 +393,13 @@ def update_member(db: Session, scope: "OrgScope", membership: Membership, change
     access = _normalised(role_spec, Access(
         before.can_read_transcripts if data.get("can_read_transcripts") is None else data["can_read_transcripts"],
         before.can_export if data.get("can_export") is None else data["can_export"],
-        None if departments is None else frozenset(departments)))
+        None if departments is None else frozenset(departments),
+        before.extra_caps if data.get("extra_caps") is None else _extras(data["extra_caps"])))
+    _refuse_extras_not_held(scope, before.extra_caps, access.extra_caps)
     email, events = membership.user.email, []
     old = {"can_read_transcripts": before.can_read_transcripts, "can_export": before.can_export,
-           "departments": None if before.departments is None else sorted(before.departments)}
+           "departments": None if before.departments is None else sorted(before.departments),
+           "extra_caps": sorted(c.value for c in before.extra_caps)}
     with owner_guard(db, membership.tenant_id):
         if role.id != current.id:
             before_caps = sorted(c.value for c in roles.spec(current).caps)
@@ -379,7 +409,7 @@ def update_member(db: Session, scope: "OrgScope", membership: Membership, change
             roles.assign(membership, role)
         _set_access(membership, access)
         new = {"can_read_transcripts": membership.can_read_transcripts, "can_export": membership.can_export,
-               "departments": membership.departments}
+               "departments": membership.departments, "extra_caps": membership.extra_caps}
         if moved := {k: [old[k], new[k]] for k in old if old[k] != new[k]}:
             events.append(("user.access_changed", {"email": email, "changes": moved}))
         if "extension" in data and data["extension"] != membership.extension:
