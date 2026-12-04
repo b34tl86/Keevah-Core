@@ -53,10 +53,10 @@ def file_name(report_key: str, at: datetime, fmt: str) -> str:
     return f'{report_key.replace("_", "-")}-{at:%Y%m%d-%H%M%S}.{fmt}'
 
 
-def _zone_name(tenants: list[Tenant]) -> str:
-    """The zone the organisations all share, else UTC. Never scope.zone, which is UTC for operators."""
+def _zone_name(tenants: list[Tenant], scope: OrgScope) -> str:
+    """The zone the organisations all share, else the viewer's own (an operator's, from My account, or UTC)."""
     zones = {t.time_zone or "UTC" for t in tenants}
-    return zones.pop() if len(zones) == 1 else "UTC"
+    return zones.pop() if len(zones) == 1 else scope.zone.key
 
 
 def _department_labels(tenants: list[Tenant]) -> dict[str, str]:
@@ -108,7 +108,7 @@ def scoped(filters: ReportFilters, scope: OrgScope) -> ReportFilters:
 
 def report_context(db: Session, scope: OrgScope, *, for_export: bool) -> ReportContext:
     tenants = tenants_in_view(db, scope)
-    zone_name = _zone_name(tenants)
+    zone_name = _zone_name(tenants, scope)
     return ReportContext(
         organisation=scope.tenant.name if scope.tenant is not None else ALL_ORGANISATIONS,
         generated_by=scope.user.full_name or scope.user.email,

@@ -100,9 +100,16 @@ def test_operator_may_open_a_switched_off_organisation(db, super_admin, off_tena
     assert resolve_scope(db, super_admin, off_tenant.id).tenant_id == off_tenant.id
 
 
-def test_operator_inside_one_organisation_still_works_in_utc(db, super_admin, harbourline):
-    s = resolve_scope(db, super_admin, harbourline.id)  # Harbourline keeps Asia/Dubai; the operator's view doesn't
-    assert (s.tenant_id, s.zone.key) == (harbourline.id, "UTC")
+def test_operator_inside_one_organisation_reads_on_its_clock(db, super_admin, harbourline):
+    super_admin.time_zone = "Europe/London"  # their own zone doesn't matter once an organisation is in view
+    s = resolve_scope(db, super_admin, harbourline.id)
+    assert (s.tenant_id, s.zone.key) == (harbourline.id, "Asia/Dubai")
+
+
+def test_operator_across_organisations_reads_in_their_own_zone_or_utc(db, super_admin):
+    assert resolve_scope(db, super_admin, None, allow_platform=True).zone.key == "UTC"
+    super_admin.time_zone = "Asia/Tokyo"
+    assert resolve_scope(db, super_admin, None, allow_platform=True).zone.key == "Asia/Tokyo"
 
 
 @pytest.mark.parametrize("state", ["not_member", "switched_off", "pending", "organisation_off", "account_off"])

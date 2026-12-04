@@ -12,6 +12,7 @@ import { AccountPage } from "./AccountPage";
 const CURRENT = "Old-Passw0rd!x";
 const NEW = "N3w-Passw0rd!xy";
 const ME = makeMe("admin");
+const OPERATOR = makeMe("super_admin");
 
 const devices: DeviceSession[] = [
   {
@@ -145,6 +146,42 @@ describe("AccountPage", () => {
       mockAccount();
       await renderAccount(makeMe("super_admin"));
       expect(screen.queryByRole("region", { name: "Your extension" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("time zone", () => {
+    it("is only for super admins", async () => {
+      mockAccount();
+      await renderAccount();
+      expect(screen.queryByRole("region", { name: "Time zone" })).not.toBeInTheDocument();
+    });
+
+    it("saves a zone, and offers the browser's with one click", async () => {
+      mockAccount();
+      const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const chosen = browser === "Asia/Dubai" ? "Europe/London" : "Asia/Dubai";
+      let body: unknown;
+      server.use(
+        http.put("/auth/profile", async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({ ...OPERATOR, time_zone: (body as { time_zone: string }).time_zone, own_time_zone: (body as { time_zone: string }).time_zone });
+        }),
+      );
+      const { user } = await renderAccount(OPERATOR);
+      const section = screen.getByRole("region", { name: "Time zone" });
+      const select = within(section).getByLabelText("My time zone");
+      expect(select).toHaveValue("UTC");
+      expect(within(section).getByRole("button", { name: "Save" })).toBeDisabled();
+
+      await user.selectOptions(select, chosen);
+      await user.click(within(section).getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Time zone saved.")).toBeInTheDocument();
+      expect(body).toEqual({ time_zone: chosen });
+
+      await user.click(within(section).getByRole("button", { name: `Use ${browser.replaceAll("_", " ")}` }));
+      expect(select).toHaveValue(browser);
+      await user.click(within(section).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(body).toEqual({ time_zone: browser }));
     });
   });
 

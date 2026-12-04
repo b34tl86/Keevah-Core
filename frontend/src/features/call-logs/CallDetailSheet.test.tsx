@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { server } from "@/test/msw";
 import { withCaps } from "@/test/caps";
-import { makeCallLog, makeCallLogDetail, makeMe, renderRoutes } from "@/test/render";
+import { makeCallLog, makeCallLogDetail, makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { makeAppointment } from "@/features/appointments/test-utils";
 import { CallDetailRoute } from "./CallDetailSheet";
@@ -27,6 +27,23 @@ describe("CallDetailRoute", () => {
     const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
     expect(within(dialog).getByText("Started").nextElementSibling).toHaveTextContent("23 Oct 2026, 14:02 GST");
     expect(screen.getByText(/Times are in GST\./)).toBeInTheDocument();
+  });
+
+  it("shows a super admin's filtered organisation's zone, else their own", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    mockTenants([makeTenant({ id: 7, time_zone: "Asia/Dubai" })]);
+    const operator = makeMe("super_admin", { time_zone: "UTC" });
+    const filtered = renderCallLogs("/call-logs/101?tenant_id=7", operator);
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await waitFor(() =>
+      expect(within(dialog).getByText("Started").nextElementSibling).toHaveTextContent("23 Oct 2026, 14:02 GST"),
+    );
+    filtered.unmount();
+
+    renderCallLogs("/call-logs/101", operator);
+    const plain = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(plain).getByText("Started").nextElementSibling).toHaveTextContent("23 Oct 2026, 10:02 UTC");
   });
 
   it("badges the languages spoken and sets each transcript line to auto direction (#54)", async () => {

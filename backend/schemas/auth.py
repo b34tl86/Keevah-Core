@@ -74,7 +74,9 @@ class MeResponse(BaseModel):
     is_super_admin: bool
     memberships: list[MembershipSummary]  # usable ones, by organisation name; [] for operators
     active: ActiveOrganisation | None  # the one asked for when usable, else the first; None for operators naming none
-    time_zone: str  # the active organisation's: dates and times on the dashboard are shown in this zone; else UTC
+    time_zone: str  # the active organisation's: dates and times on the dashboard are shown in this zone; else the
+    # operator's own, else UTC
+    own_time_zone: str | None = None  # an operator's own zone as saved in My account; None for members or when unset
     # DEPRECATED (removed with the legacy role): "super_admin", or the active role as the old three-role code saw it
     # ("admin" for Owners and Admins, "viewer" for Managers and Staff); and the active organisation's id and name.
     role: str
