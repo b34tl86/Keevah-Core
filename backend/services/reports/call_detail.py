@@ -99,7 +99,7 @@ def over_limit(total_rows: int, ctx: ReportContext) -> bool:
     return total_rows > row_cap(ctx)
 
 
-def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[str | None, str | None]]:
+def summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[str | None, str | None]]:
     """The page's summaries and action items, a chunk of ids at a time. The ids come from a scoped query; the scope is
     applied again so that only an id it allows is ever decrypted."""
     found: dict[int, tuple[str | None, str | None]] = {}
@@ -110,16 +110,17 @@ def _summaries(db: Session, scope: OrgScope, ids: list[int]) -> dict[int, tuple[
     return found
 
 
-def _unsortable(scope: OrgScope, f: ReportFilters) -> frozenset[str]:
-    """The columns this viewer cannot sort by: a limited scope's hidden names, and the numbers while they are masked."""
+def unsortable(scope: OrgScope, f: ReportFilters, masked: frozenset[str] = MASKED_UNSORTABLE) -> frozenset[str]:
+    """The columns this viewer cannot sort by: a limited scope's hidden names, and `masked` (the numbers) while numbers
+    are masked. The custom report passes its maskable fields."""
     return ((LIMITED_UNSORTABLE if scope.departments is not None else frozenset())
-            | (MASKED_UNSORTABLE if f.mask_numbers else frozenset()))
+            | (masked if f.mask_numbers else frozenset()))
 
 
 def resolve_sort(req: ReportRequest, f: ReportFilters, scope: OrgScope) -> tuple[InstrumentedAttribute, bool]:
     """The column and direction the long table is read in. `f` is the narrowed filters. A column the viewer cannot sort
     by (a hand-edited link), or none that exists, falls back to the usual order, newest first."""
-    by = None if req.sort in _unsortable(scope, f) else SORTABLE.get(req.sort or "started_at")
+    by = None if req.sort in unsortable(scope, f) else SORTABLE.get(req.sort or "started_at")
     return (SORTABLE["started_at"], True) if by is None else (by, req.desc)
 
 
@@ -136,20 +137,21 @@ def _rows(db: Session, page: Sequence, f: ReportFilters, scope: OrgScope, ctx: R
             row["put_through_to"] = OTHER_DEPARTMENTS_LABEL if call["put_through_to"] else call["put_through_to"]
             row["transferred_to_extension"] = None
     if scope.can(Cap.CALLS_VIEW):  # the call log's rule for summaries
-        summaries = _summaries(db, scope, [call["id"] for call in page])
+        found = summaries(db, scope, [call["id"] for call in page])
         for row, call in zip(rows, page, strict=True):
-            row["ai_summary"], row["action_items"] = summaries.get(call["id"], (None, None))
+            row["ai_summary"], row["action_items"] = found.get(call["id"], (None, None))
     return rows
 
 
-def keyset_after(by: InstrumentedAttribute, value, last_id: int, desc: bool) -> ColumnElement[bool]:
+def keyset_after(by: ColumnElement, value, last_id: int, desc: bool, *,
+                 id_column: ColumnElement = CallLog.id) -> ColumnElement[bool]:
     """The calls after one with this sort value and id, in the order resolve_sort picks (then id descending). SQLite puts
-    NULLs first going up and last going down."""
+    NULLs first going up and last going down. `id_column` is the id as the query names it (a subquery's column)."""
     if value is None:
-        same = and_(by.is_(None), CallLog.id < last_id)
+        same = and_(by.is_(None), id_column < last_id)
         beyond = false() if desc else by.is_not(None)
     else:
-        same = and_(by == value, CallLog.id < last_id)
+        same = and_(by == value, id_column < last_id)
         beyond = or_(by < value, by.is_(None)) if desc else by > value
     return or_(same, beyond)
 
@@ -164,8 +166,8 @@ def build_call_detail(db: Session, scope: OrgScope, req: ReportRequest, ctx: Rep
                       .order_by(by.desc() if desc else by.asc(), CallLog.id.desc())
                       .offset((first - 1) * size).limit(size)).mappings().all()
     rows = _rows(db, page, f, scope, ctx)
-    unsortable = _unsortable(scope, f)
-    columns = [c.model_copy(update={"sortable": False}) if c.key in unsortable else c for c in COLUMNS]
+    blocked = unsortable(scope, f)
+    columns = [c.model_copy(update={"sortable": False}) if c.key in blocked else c for c in COLUMNS]
     if scope.can(Cap.CALLS_VIEW):
         columns = [*columns, *SUMMARY_COLUMNS]
     return ReportResult(

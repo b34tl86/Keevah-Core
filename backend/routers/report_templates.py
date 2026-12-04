@@ -27,12 +27,14 @@ from backend.schemas.report_templates import (
     TemplateRun,
     TemplateSummary,
 )
+from backend.schemas.report_builder import CustomDefinition, check_request
 from backend.schemas.reports import DepartmentOption, ReportFilters, ReportResult
 from backend.services import audit_service, roles
-from backend.services.reports import registry, schedules, templates
-from backend.services.reports.audit import audit_filters
+from backend.services.reports import custom, registry, schedules, templates
+from backend.services.reports.audit import audit_definition, audit_filters
 from backend.services.reports.filters import NO_DEPARTMENT, NOBODY, department_keys, department_label
-from backend.services.reports.registry import REPORTS, ReportContext
+from backend.services.reports.refusals import ONLY_CUSTOM
+from backend.services.reports.registry import CUSTOM, ReportContext, report_def
 from backend.services.reports.render import report_context
 from backend.services.scope import OrgScope
 
@@ -74,7 +76,9 @@ def _out(db: Session, scope: OrgScope, template: ReportTemplate, ctx: ReportCont
         filters = None
     try:
         templates.template_request(db, scope, template, 1, None, True)
-        problem = None if templates.may_run(scope, template) else templates.NEEDS_CALL_LOGS
+        refusal = templates.custom_refusal(scope, template)  # the owner sees why they can't run it
+        problem = (refusal.detail if refusal is not None
+                   else None if templates.may_run(scope, template) else templates.NEEDS_CALL_LOGS)
     except templates.TemplateRefused as refused:
         problem = refused.detail
     summary = _summary(db, scope, template)
@@ -83,11 +87,11 @@ def _out(db: Session, scope: OrgScope, template: ReportTemplate, ctx: ReportCont
         **summary.model_dump(), version=template.version, filters=filters, sort=template.sort,
         desc=template.desc, problem=problem,
         shares=SharesOut(roles=reach[0], departments=reach[1]) if summary.can_manage else None,
-        has_other_shares=summary.can_manage and reach[2])
+        has_other_shares=summary.can_manage and reach[2], definition=template.definition)
 
 
 def _summary(db: Session, scope: OrgScope, template: ReportTemplate) -> TemplateSummary:
-    report = REPORTS.get(template.report_key)
+    report = report_def(template.report_key)
     return TemplateSummary(
         id=template.id, name=template.name, report_key=template.report_key,
         report_title=report.title if report else template.report_key,
@@ -102,6 +106,31 @@ def _audit_filters(filters: ReportFilters, scope: OrgScope, ctx: ReportContext) 
     filters = filters.model_copy(update={"tenant_id": scope.tenant_id})  # never the organisation the body names
     return audit_filters(filters, known_people=frozenset(ctx.people_departments),
                          known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})
+
+
+def _definition_details(definition: CustomDefinition | None) -> dict:
+    """What a template's audit line keeps of its definition: audit_definition, never a label; nothing without one."""
+    return {} if definition is None else {"definition": audit_definition(definition)}
+
+
+def _definition_of(template: ReportTemplate) -> CustomDefinition | None:
+    return templates.saved_definition(template) if template.report_key == CUSTOM.key else None
+
+
+def _custom_fits(scope: OrgScope, template: ReportTemplate, filters: ReportFilters,
+                 sent: CustomDefinition | None) -> None:
+    """A changed custom template as it will be (its filters and sort, overlaid by the change) must still run for the
+    person changing it: 422 with the reason. A saved definition that no longer reads, left unchanged, stays as it is
+    (StaleDefinition) until someone sends a new one."""
+    try:
+        definition = sent or templates.saved_definition(template)
+    except templates.StaleDefinition:
+        return
+    try:
+        check_request(filters, definition, template.sort)
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
+    _checked(CUSTOM, filters, scope, definition=definition)
 
 
 def _no_caller_number_in_all(scope: OrgScope, filters: ReportFilters) -> None:
@@ -195,14 +224,14 @@ def run_template(template_id: int, body: TemplateRun, request: Request, db: Sess
                                            edited=body.filters, page_size=body.page_size, dates=dates)
     except templates.TemplateRefused as refusal:
         raise _refused(refusal) from None
-    report = REPORTS[template.report_key]
-    asked = asked.model_copy(update={"filters": _checked(report, asked.filters, scope)})
+    report = report_def(template.report_key)
+    asked = asked.model_copy(update={"filters": _checked(report, asked.filters, scope, definition=asked.definition)})
     ctx = report_context(db, scope, for_export=False)
-    if registry.waits(db, report, asked.filters):
+    if registry.waits(db, report, asked.filters, asked.definition):
         return registry.preparing(report, asked.filters, scope, ctx)
     # The builder narrows the filters to the viewer's departments and people (scoped_filters), as run_report relies on
     result = report.build(db, scope, asked, ctx)
-    registry.audit_view(db, scope, report, asked.filters, result, request, ctx)
+    registry.audit_view(db, scope, report, asked.filters, result, request, ctx, asked.definition)
     return result
 
 
@@ -215,9 +244,9 @@ def export_template(template_id: int, body: TemplateExport, request: Request, db
         report_request = templates.template_request(db, scope, template, 1, body.sort, body.desc)
     except templates.TemplateRefused as refusal:
         raise _refused(refusal) from None
-    report = REPORTS[template.report_key]
-    filters = _checked(report, report_request.filters, scope)
-    if registry.waits(db, report, filters):
+    report = report_def(template.report_key)
+    filters = _checked(report, report_request.filters, scope, definition=report_request.definition)
+    if registry.waits(db, report, filters, report_request.definition):
         raise HTTPException(status.HTTP_409_CONFLICT, registry.PREPARING)
     report_request = report_request.model_copy(update={"filters": filters})
     return export_response(db, scope, request, template.report_key, report_request, body.format,
@@ -227,11 +256,13 @@ def export_template(template_id: int, body: TemplateExport, request: Request, db
 @router.post("", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
 def save_template(body: TemplateCreate, request: Request, db: Session = Depends(get_db),
                   scope: OrgScope = Depends(BUILD)) -> TemplateOut:
-    if body.report_key not in REPORTS:
+    report = report_def(body.report_key)
+    if report is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REPORT_NOT_FOUND)
     # What isn't saved goes first, so a list that would be dropped anyway never refuses the save
     filters = templates.without_unsaved(body.filters)
-    _checked(REPORTS[body.report_key], filters, scope)  # a template of a report the saver may run, as it would run
+    # A template of a report the saver may run, as it would run
+    _checked(report, filters, scope, definition=body.definition)
     sharing = bool(body.shares.roles or body.shares.departments)
     if sharing:
         scope.require(Cap.REPORTS_SHARE)
@@ -241,7 +272,8 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
     saved = templates.saved_filters(filters)
     template = ReportTemplate(
         tenant_id=scope.tenant_id, owner_user_id=scope.user.id, owner_membership_id=scope.membership_id,
-        name=body.name, report_key=body.report_key, filters=saved, sort=body.sort, desc=body.desc)
+        name=body.name, report_key=body.report_key, filters=saved, sort=body.sort, desc=body.desc,
+        definition=body.definition.model_dump(mode="json") if body.definition is not None else None)
     db.add(template)
     if sharing:
         templates.set_shares(db, scope, template, body.shares.roles, body.shares.departments)
@@ -251,7 +283,8 @@ def save_template(body: TemplateCreate, request: Request, db: Session = Depends(
                             target_id=template.id, details={
                                 "report": body.report_key, "filters": _audit_filters(filters, scope, ctx),
                                 "shares": {"roles": len(set(body.shares.roles)),
-                                           "departments": len(set(body.shares.departments))}})
+                                           "departments": len(set(body.shares.departments))},
+                                **_definition_details(body.definition)})
     db.commit()
     db.refresh(template)
     return _out(db, scope, template, ctx)
@@ -265,6 +298,10 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     if body.version != template.version:
         raise HTTPException(status.HTTP_409_CONFLICT, templates.STALE)
     sent = body.model_fields_set
+    report = report_def(template.report_key)
+    if "definition" in sent and (report is CUSTOM) != (body.definition is not None):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            ONLY_CUSTOM if body.definition is not None else custom.CHOOSE_COLUMNS)
     changed = []
     ctx = report_context(db, scope, for_export=False)
     _claim(db, template, body.version)
@@ -273,8 +310,8 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     if "filters" in sent and body.filters is not None:
         _no_caller_number_in_all(scope, body.filters)
         shown = templates.without_unsaved(templates.apply_edit(scope, template, body.filters, ctx.people_departments))
-        if template.report_key in REPORTS:  # as it would run; an unknown report stays Unreadable, as before
-            _checked(REPORTS[template.report_key], shown, scope)
+        if report is not None and report is not CUSTOM:  # as it would run; an unknown report stays Unreadable
+            _checked(report, shown, scope)
         templates.check_departments(db, scope, shown.departments)
         template.filters = templates.saved_filters(shown)
         changed.append("filters")
@@ -287,14 +324,21 @@ def change_template(template_id: int, body: TemplateChange, request: Request, db
     if "sort" in sent:
         template.sort = body.sort
         changed.append("sort")
+    if body.definition is not None:
+        template.definition = body.definition.model_dump(mode="json")
+        changed.append("definition")
     if shown is None:
         try:
             shown = templates.load_filters(template)
         except templates.Unreadable:
             shown = None
+    if report is CUSTOM and sent & {"filters", "sort", "definition"} and shown is not None:
+        _custom_fits(scope, template, shown, body.definition)
     details: dict = {"report": template.report_key, "changed": changed}
     if shown is not None:
         details["filters"] = _audit_filters(shown, scope, ctx)
+    if body.definition is not None:
+        details.update(_definition_details(body.definition))
     audit_service.record_in(db, scope, "reports.template_changed", request=request, target_type="report_template",
                             target_id=template.id, details=details)
     db.commit()
@@ -324,7 +368,10 @@ def share_template(template_id: int, body: SharesIn, request: Request, db: Sessi
 def clone_template(template_id: int, body: TemplateClone, request: Request, db: Session = Depends(get_db),
                    scope: OrgScope = Depends(BUILD)) -> TemplateOut:
     source = _runnable(db, scope, template_id)  # never a copy of a report they can't run
-    if REPORTS[source.report_key].needs_number:  # its number isn't copied, so the copy could never run
+    refusal = templates.custom_refusal(scope, source)  # its owner still sees one they can't run: not copied
+    if refusal is not None:
+        raise HTTPException(refusal.status, refusal.detail)
+    if report_def(source.report_key).needs_number:  # its number isn't copied, so the copy could never run
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, templates.CALLER_HISTORY_NOT_COPIED)
     templates.check_room(db, scope)
     ctx = report_context(db, scope, for_export=False)
@@ -339,11 +386,12 @@ def clone_template(template_id: int, body: TemplateClone, request: Request, db: 
     copy = ReportTemplate(
         tenant_id=scope.tenant_id, owner_user_id=scope.user.id, owner_membership_id=scope.membership_id,
         name=body.name, report_key=source.report_key, filters=templates.saved_filters(filters), sort=source.sort,
-        desc=source.desc)
+        desc=source.desc, definition=source.definition)  # as it is: template_request above read it
     db.add(copy)
     db.flush()
     audit_service.record_in(db, scope, "reports.template_cloned", request=request, target_type="report_template",
-                            target_id=copy.id, details={"report": copy.report_key, "from_template": source.id})
+                            target_id=copy.id, details={"report": copy.report_key, "from_template": source.id,
+                                                        **_definition_details(_definition_of(source))})
     db.commit()
     db.refresh(copy)
     return _out(db, scope, copy, ctx)

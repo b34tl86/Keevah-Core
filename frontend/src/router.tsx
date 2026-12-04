@@ -94,6 +94,14 @@ export const routes: RouteObject[] = [
           { path: "reports", lazy: async () => ({ Component: (await import("@/features/reports/ReportsPage")).ReportsPage }) },
           { path: "reports/:key", lazy: async () => ({ Component: (await import("@/features/reports/ReportPage")).ReportPage }) },
           { path: "reports/t/:id", lazy: async () => ({ Component: (await import("@/features/reports/TemplatePage")).TemplatePage }) },
+          // Building a report needs Build and save reports too; the reports.view guard above still turns everyone else away.
+          {
+            element: <RequireCap cap="reports.build" />,
+            children: [
+              { path: "reports/new", lazy: async () => ({ Component: (await import("@/features/reports/builder/BuilderPage")).BuilderPage }) },
+              { path: "reports/t/:id/edit", lazy: async () => ({ Component: (await import("@/features/reports/builder/BuilderPage")).BuilderPage }) },
+            ],
+          },
         ],
       },
       {

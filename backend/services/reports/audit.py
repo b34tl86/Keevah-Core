@@ -11,6 +11,7 @@ from backend.schemas.reports import ReportFilters
 from backend.services.reports.filters import NO_DEPARTMENT, mask_number, scoped_filters
 
 if TYPE_CHECKING:
+    from backend.schemas.report_builder import CustomDefinition
     from backend.services.reports.registry import ReportContext
     from backend.services.scope import OrgScope
 
@@ -58,3 +59,10 @@ def scoped_audit_filters(filters: ReportFilters, scope: "OrgScope", ctx: "Report
     return audit_filters(scoped_filters(filters, scope, ctx.people_departments),
                          known_people=frozenset(ctx.people_departments),
                          known_departments=frozenset(ctx.department_labels) | {NO_DEPARTMENT})
+
+
+def audit_definition(definition: "CustomDefinition") -> dict:
+    """What an audit line keeps of a custom report's definition (S6): its columns' field keys in order and its shape.
+    Never a column's label, which a person typed."""
+    return {"columns": [c.field for c in definition.columns], "group_by": definition.group_by,
+            "layout": definition.layout, "chart": definition.chart}

@@ -5,11 +5,15 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 const TRUNCATED_TEXT =
   "Excel and CSV downloads stop at 100,000 rows and a PDF at 5,000. Narrow the dates or filters to get every row.";
 
-export function TruncatedNotice() {
+/** A custom report with summaries or action items stops sooner (fields.ENCRYPTED_ROW_LIMIT, result.download_limit). */
+const limitedText = (limit: number) =>
+  `Downloads of this report stop at ${limit.toLocaleString("en-GB")} rows because it includes summaries. Narrow the dates or filters to get every row.`;
+
+export function TruncatedNotice({ downloadLimit = null }: { downloadLimit?: number | null }) {
   return (
     <Alert>
       <InfoIcon aria-hidden="true" />
-      <AlertDescription>{TRUNCATED_TEXT}</AlertDescription>
+      <AlertDescription>{downloadLimit === null ? TRUNCATED_TEXT : limitedText(downloadLimit)}</AlertDescription>
     </Alert>
   );
 }

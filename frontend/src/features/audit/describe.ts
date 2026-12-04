@@ -2,7 +2,7 @@
 // name, so events added later (for example organisation changes) still display sensibly.
 import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
-import { isReportKey, REPORT_TITLES } from "@/features/reports/types";
+import { reportTitle } from "@/features/reports/types";
 import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/words";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
@@ -356,7 +356,7 @@ export function eventSummary(event: AuditEvent): string {
   }
   if ((event.action === "reports.exported" || BACKGROUND_EXPORTS.has(event.action)) && typeof d.report === "string" && typeof d.format === "string") {
     // A report added later falls back to its key.
-    const title = isReportKey(d.report) ? REPORT_TITLES[d.report] : humanize(d.report);
+    const title = reportTitle(d.report) ?? humanize(d.report);
     const format = FORMAT_NAMES[d.format] ?? d.format.toUpperCase();
     // Only the report, format, row count and a plain reason: the filters and the template are left out.
     const rows = typeof d.rows === "number" ? `, ${d.rows.toLocaleString()} ${d.rows === 1 ? "row" : "rows"}` : "";
@@ -382,7 +382,7 @@ export function eventSummary(event: AuditEvent): string {
     return `${d.departments.map((key) => humanize(String(key))).join(", ")}${shares}`;
   }
   if (event.action.startsWith("reports.template_") && typeof d.report === "string") {
-    const title = isReportKey(d.report) ? REPORT_TITLES[d.report] : humanize(d.report);
+    const title = reportTitle(d.report) ?? humanize(d.report);
     const withOwner = event.action === "reports.template_deleted" && (d.why === "owner_removed" || d.why === "owner_deleted");
     return withOwner ? `${title}, with its owner` : title;
   }

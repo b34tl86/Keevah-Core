@@ -1,11 +1,17 @@
 """Saved report templates: what is sent to save, change, share and clone one, and what comes back."""
-import unicodedata
+import json
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from backend.schemas.report_builder import CustomDefinition, check_request, has_control_characters
 from backend.schemas.reports import MAX_PAGE, DepartmentFilter, DepartmentOption, ReportFilters
+from backend.services.reports import fields
+from backend.services.reports.custom import CHOOSE_COLUMNS
+from backend.services.reports.refusals import ONLY_CUSTOM
+
+TOO_LARGE = "This report is too large to save."
 
 
 def _clean_name(value: str) -> str:
@@ -14,12 +20,19 @@ def _clean_name(value: str) -> str:
         raise ValueError("Give the template a name.")
     if len(value) > 80:
         raise ValueError("Use 80 characters or fewer.")
-    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value):
+    if has_control_characters(value):
         raise ValueError("Take the control characters out of the name.")
     return value
 
 
 TemplateName = Annotated[str, AfterValidator(_clean_name)]
+
+
+def _fits(definition: CustomDefinition | None) -> None:
+    """A byte budget on the JSON as stored, non-ASCII escaped (an Arabic letter counts 6); read at call time. Checked
+    by the model, so the refusal is about the request as a whole (loc ["body"]) and the screen shows it as such."""
+    if definition is not None and len(json.dumps(definition.model_dump(mode="json"))) > fields.DEFINITION_BYTES:
+        raise ValueError(TOO_LARGE)
 
 
 class SharesIn(BaseModel):
@@ -38,10 +51,23 @@ class TemplateCreate(BaseModel):
     sort: Annotated[str, Field(max_length=40)] | None = None
     desc: bool = True
     shares: SharesIn = SharesIn()
+    definition: CustomDefinition | None = None  # a custom report's, and only a custom report's
+
+    @model_validator(mode="after")
+    def _definition_fits(self) -> "TemplateCreate":
+        _fits(self.definition)
+        if self.report_key == "custom":
+            if self.definition is None:
+                raise ValueError(CHOOSE_COLUMNS)
+            check_request(self.filters, self.definition, self.sort)  # against the filters being saved
+        elif self.definition is not None:
+            raise ValueError(ONLY_CUSTOM)
+        return self
 
 
 class TemplateChange(BaseModel):
-    """Only the fields sent change."""
+    """Only the fields sent change. A definition is for a custom template only; the route checks it against the
+    template as it will be (its filters and sort, overlaid by these)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -50,6 +76,12 @@ class TemplateChange(BaseModel):
     filters: ReportFilters | None = None
     sort: Annotated[str, Field(max_length=40)] | None = None
     desc: bool | None = None
+    definition: CustomDefinition | None = None
+
+    @model_validator(mode="after")
+    def _definition_fits(self) -> "TemplateChange":
+        _fits(self.definition)
+        return self
 
 
 class TemplateClone(BaseModel):
@@ -93,6 +125,7 @@ class TemplateOut(TemplateSummary):
     desc: bool
     problem: str | None
     shares: SharesOut | None
+    definition: dict[str, Any] | None = None  # a custom template's, as stored (it may no longer read: problem says so)
     has_other_shares: bool = False  # shared with roles or departments a department-limited manager can't choose
 
 

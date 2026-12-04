@@ -14,7 +14,7 @@ const open = (path = "/reports/department_summary", who: Me = me) => renderRoute
 const CALLS = { key: "calls", title: "Calls",
   columns: [col("started_at", "Date and time", "datetime", true), col("caller_id", "Caller number", "text", true), col("reference_number", "Reference", "text")],
   rows: [{ started_at: "2026-11-20T10:00:00", caller_id: "+971505550101", reference_number: "R-1" }],
-  total: null, total_rows: 1, page: 1, page_size: 50 };
+  total: null, total_rows: 1, page: 1, page_size: 50, groups: [] };
 const callDetail = (table: Partial<typeof CALLS> = {}) =>
   makeReportResult({ key: "call_detail", title: "Call detail", cards: [], bars: null, heatmap: null, tables: [{ ...CALLS, ...table }] });
 
@@ -237,7 +237,7 @@ it("in print, long text breaks anywhere rather than push columns off the page; s
 });
 it("Put through with tries missed and nobody put through says so where its bars would be", async () => {
   const tries = { key: "by_department", title: "By department", columns: [col("name", "Department", "text"), col("not_answered", "Not answered", "int")],
-    rows: [{ name: "Sales", not_answered: 2 }], total: null, total_rows: 1, page: 1, page_size: 1 };
+    rows: [{ name: "Sales", not_answered: 2 }], total: null, total_rows: 1, page: 1, page_size: 1, groups: [] };
   mockReport(makeReportResult({ key: "put_through", title: "Put through", heatmap: null, tables: [tries],
     bars: { title: "Put through by department", series: [{ key: "warm", label: "Warm" }, { key: "cold", label: "Cold" }], rows: [] } }));
   open("/reports/put_through");
