@@ -77,6 +77,8 @@ export const activityQuery = () =>
 export const accountApi = {
   /** Name and phone. Returns the updated Me: put it in the ["me"] cache. */
   updateProfile: (body: { full_name?: string; phone?: string | null }) => api.put<Me>("/auth/profile", body),
+  /** A super admin's own time zone, for views across every organisation. Returns the updated Me. */
+  updateTimeZone: (time_zone: string) => api.put<Me>("/auth/profile", { time_zone }),
   /** Your own extension in one organisation, which Take call rings; null clears it. Returns the updated Me. */
   updateExtension: (tenantId: number, extension: string | null) =>
     api.put<Me>(`/auth/organisations/${tenantId}/extension`, { extension }),

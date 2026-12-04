@@ -37,6 +37,34 @@ def test_role_and_organisation_are_not_yours_to_change(viewer_client):
         assert viewer_client.put("/auth/profile", json=body, headers=H).status_code == 422
 
 
+# ------------------------------------------------------------------ operator time zone
+
+def test_an_operator_sets_and_clears_their_time_zone_and_it_is_audited(super_admin_client, db, super_admin):
+    resp = super_admin_client.put("/auth/profile", json={"time_zone": "Asia/Dubai"}, headers=H)
+    assert resp.status_code == 200 and resp.json()["own_time_zone"] == "Asia/Dubai"
+    assert resp.json()["time_zone"] == "Asia/Dubai"
+    db.refresh(super_admin)
+    assert super_admin.time_zone == "Asia/Dubai"
+    event = db.query(AuditEvent).filter_by(action="auth.profile_updated").order_by(AuditEvent.id.desc()).first()
+    assert event.details["changes"]["time_zone"] == [None, "Asia/Dubai"]
+    assert super_admin_client.put("/auth/profile", json={"time_zone": ""}, headers=H).json()["time_zone"] == "UTC"
+    db.refresh(super_admin)
+    assert super_admin.time_zone is None
+
+
+@pytest.mark.parametrize("zone", ["Mars/Olympus", "../etc/passwd", "x" * 65])
+def test_an_unknown_time_zone_is_refused(super_admin_client, zone):
+    resp = super_admin_client.put("/auth/profile", json={"time_zone": zone}, headers=H)
+    assert resp.status_code == 422 and resp.json()["detail"][0]["loc"] == ["body", "time_zone"]
+
+
+def test_members_cannot_set_a_time_zone(viewer_client, admin_client, db, viewer):
+    for client in (viewer_client, admin_client):
+        assert client.put("/auth/profile", json={"time_zone": "Asia/Dubai"}, headers=H).status_code == 403
+    db.refresh(viewer)
+    assert viewer.time_zone is None
+
+
 # ------------------------------------------------------------------ email
 
 def _request_email(client, email, password=DEFAULT_PASSWORD):

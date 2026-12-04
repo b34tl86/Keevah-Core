@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Super admins now see times in the right time zone.** Looking at one organisation, every time and date filter (Call logs, reports, exports) now uses that organisation's own zone, so it matches its dashboard. Across all organisations, super admins see their own zone, set under My account → Time zone (UTC until they choose one).
+
 ## [1.20.0] - 2026-12-04
 
 Six more ready-made reports, five more filters, a report builder of your own, and call summaries in English whatever language the caller spoke.

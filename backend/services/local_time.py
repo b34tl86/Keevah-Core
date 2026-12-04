@@ -1,7 +1,6 @@
 """An organisation's own calendar. "Today" and date filters follow its time zone, not the server's.
 
-Timestamps are stored as naive UTC. Operators look across every organisation, so they work in UTC; a request's own
-zone comes from its scope (OrgScope.zone).
+Timestamps are stored as naive UTC. A request's own zone comes from its scope (OrgScope.zone).
 """
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError

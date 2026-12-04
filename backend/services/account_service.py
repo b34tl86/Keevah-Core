@@ -36,7 +36,8 @@ def require_current_password(db: Session, request: Request, user: User, password
 
 
 def update_profile(db: Session, request: Request, user: User, body: ProfileUpdate) -> None:
-    """Name and phone, whichever were sent; null or blank clears the phone. Records what changed."""
+    """Name, phone and (operators only) time zone, whichever were sent; null or blank clears the phone or zone.
+    Records what changed."""
     changed: dict[str, list] = {}
     if body.full_name is not None and body.full_name != user.full_name:
         changed["full_name"] = [user.full_name, body.full_name]
@@ -44,6 +45,12 @@ def update_profile(db: Session, request: Request, user: User, body: ProfileUpdat
     if "phone" in body.model_fields_set and body.phone != user.phone:
         changed["phone"] = [user.phone, body.phone]
         user.phone = body.phone
+    if "time_zone" in body.model_fields_set:
+        if not user.is_super_admin:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only super admins have a time zone of their own.")
+        if body.time_zone != user.time_zone:
+            changed["time_zone"] = [user.time_zone, body.time_zone]
+            user.time_zone = body.time_zone
     if changed:
         audit_service.record(db, "auth.profile_updated", tenant_id=None, actor=user, request=request,
                              target_type="user",

@@ -85,8 +85,8 @@ read-only where useful).
 | Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
 | Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI | Deployment | Deployment (health shown in System health) |
-| Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation; UTC for super admins | Added |
-| Regional | Date format, per-user time zone | — | Missing (day month year, 24-hour clock) |
+| Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation. A super admin looking at one organisation sees its zone; across every organisation they see their own (My account → Time zone), UTC until they set it | Added |
+| Regional | Date format, a time zone for members | — | Missing (day month year, 24-hour clock) |
 | Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
 | Knowledge | Couldn't answer: questions the receptionist couldn't answer, numbers blanked out | Per organisation | Added |
 | Knowledge | URL links: See the pages and text, with View text on each page (exactly what was read from it) and "Little text" on pages that look built by JavaScript | Per organisation | Added |

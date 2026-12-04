@@ -119,6 +119,7 @@ def run_migrations(eng: Engine) -> None:
 
         # Account self-service: a phone number, and which device and address each sign-in came from.
         _ensure_column(conn, "users", "phone", "VARCHAR(32)")
+        _ensure_column(conn, "users", "time_zone", "VARCHAR(64)")
         _ensure_column(conn, "user_sessions", "device_label", "VARCHAR(80)")
         _ensure_column(conn, "user_sessions", "ip", "VARCHAR(64)")
         # Group dashboard: whether an organisation's staff see server status.
