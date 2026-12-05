@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { useForm } from "react-hook-form";
 import { server } from "@/test/msw";
@@ -44,6 +44,8 @@ describe("ReturnCallsSection", () => {
     expect(await screen.findByText("Connecting…")).toBeVisible();
     expect(posts).toBe(1);
     expect(screen.queryByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
+    // The button went away: focus moves to the status line, not the page.
+    await waitFor(() => expect(screen.getByText("Connecting…")).toHaveFocus());
   });
 
   it("shows when the last record came in once connected", async () => {
