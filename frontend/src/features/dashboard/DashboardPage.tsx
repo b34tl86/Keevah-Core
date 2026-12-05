@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -84,6 +85,7 @@ export function DashboardPage() {
 
   useOnCallEnded(onCallEnded);
   const live = useLiveCallsContext();
+  const isMobile = useIsMobile();
   // The provider keeps an operator to the active organisation; on an organisation's own page, narrow to that one.
   const calls = useMemo(
     () => (isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls),
@@ -215,18 +217,20 @@ export function DashboardPage() {
         />
       ) : (
         <>
-          {/* Live calls lead on phones. From 768px the tiles come first; from 1280px Live calls sits beside the chart. */}
+          {/* On phones the live strip replaces the Live calls card. From 768px the tiles come first; from 1280px Live calls sits beside the chart. */}
           <div className={ROW}>
-            <div className={cn("min-w-0 md:order-last xl:order-none xl:col-start-2", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
-              <LiveCalls
-                calls={calls}
-                liveCount={liveCount}
-                summarizingCalls={summarizingCalls}
-                status={live.status}
-                recentLogs={recent.data?.items}
-                organisationNames={organisationNames}
-              />
-            </div>
+            {!isMobile && (
+              <div className={cn("min-w-0 md:order-last xl:order-none xl:col-start-2", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
+                <LiveCalls
+                  calls={calls}
+                  liveCount={liveCount}
+                  summarizingCalls={summarizingCalls}
+                  status={live.status}
+                  recentLogs={recent.data?.items}
+                  organisationNames={organisationNames}
+                />
+              </div>
+            )}
             {tiles && <div className="min-w-0 xl:col-span-2 xl:row-start-1">{tiles}</div>}
             <div className={cn("min-w-0 xl:col-start-1", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
               {data ? (
