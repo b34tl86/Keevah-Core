@@ -299,10 +299,13 @@ def update_tenant(
         changes["staff_directory"] = [
             {**person, "department": person["department"] if person["department"] in changes["department_extensions"]
              else None} for person in tenant.staff_directory or []]
+    password_changed = changes.get("ami_password") is not None and _secret_differs(
+        tenant.ami_password_enc, changes["ami_password"])
+    if changes.get("ami_password") is not None and not password_changed:
+        changes.pop("ami_password")  # the same password: a fresh token would restart a connected link for nothing
     credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
-    credentials_changed = any(f in changes for f in RETURN_CALL_CREDENTIAL_FIELDS) or (
-        changes.get("ami_password") is not None and _secret_differs(tenant.ami_password_enc, changes["ami_password"]))
+    credentials_changed = password_changed or any(f in changes for f in RETURN_CALL_CREDENTIAL_FIELDS)
     if "ami_password" in changes:
         tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
     if "sip_password" in changes:
