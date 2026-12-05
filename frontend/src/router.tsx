@@ -55,6 +55,10 @@ export const routes: RouteObject[] = [
         element: <RequireCap cap="calls.view" />,
         children: [
       {
+        path: "messages",
+        lazy: async () => ({ Component: (await import("@/features/messages/MessagesPage")).MessagesPage }),
+      },
+      {
         path: "call-logs",
         lazy: async () => ({ Component: (await import("@/features/call-logs/CallLogsPage")).CallLogsPage }),
         children: [
