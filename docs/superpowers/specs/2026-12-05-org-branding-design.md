@@ -11,7 +11,7 @@ Organisations want Keevah to look like theirs: their logo on the dashboard their
    - the main buttons;
    - the sidebar and the phone tab bar, in the light theme;
    - the main buttons only, in the dark theme.
-3. **Emails** for that organisation carry the logo, the brand colour as the header and an optional footer line. This covers call summaries, a call emailed to a member, colleague and return-call emails, alerts, and invites to that organisation.
+3. **Emails** for that organisation carry the logo, the brand colour as the header and an optional footer line. This covers the HTML call emails: call summaries, a call emailed to a member, and colleague and return-call emails. Invites and alerts are plain-text system mail with no header, so they stay as they are **(call, found while planning)**.
 4. **Readability is guaranteed.** Keevah adjusts a colour until it meets WCAG AA. Green, amber and red still mean status only, and the yellow "you are here" marker and focus rings stay as they are.
 5. **Who controls it.**
    - A super admin switches branding on per organisation ("Allow branding"). It's off by default.
