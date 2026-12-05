@@ -106,6 +106,7 @@ def export_logs(
 @router.get("/messages", response_model=MessagePage)
 def list_messages(
     limit: int = Query(5, ge=1, le=50),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True)),
 ):
@@ -113,7 +114,7 @@ def list_messages(
     unreturned = scoped_query(scope, CallLogFilters()).where(
         CallLog.disposition == Disposition.voicemail, CallLog.returned_at.is_(None), CallLog.is_test.is_(False))
     total = db.scalar(select(func.count()).select_from(unreturned.subquery()))
-    items = db.scalars(unreturned.order_by(CallLog.started_at.desc(), CallLog.id.desc()).limit(limit)).all()
+    items = db.scalars(unreturned.order_by(CallLog.started_at.desc(), CallLog.id.desc()).limit(limit).offset(offset)).all()
     return MessagePage(items=[MessageOut.model_validate(i) for i in items], total=total)
 
 
