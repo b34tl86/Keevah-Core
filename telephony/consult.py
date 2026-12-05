@@ -176,7 +176,11 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
         return f'- {label}: "{value}"' if value else f"- {label}: not given"
 
     person = _value(summary.get("person"), 50)  # a person the caller asked for by name (a department transfer has none)
-    if person:
+    if summary.get("returning"):  # the caller is ringing back a colleague who missed-called them (#58)
+        opening = ("You have phoned a colleague because a caller they rang earlier is returning their call, and the "
+                   "caller is waiting on hold.")
+        greeting = '"Hello?"'
+    elif person:
         opening = (f"You have phoned {person} because a caller wants to speak to them, "
                    "and the caller is waiting on hold.")
         greeting = f'"Hello?" or "{person.split()[0]} speaking"'

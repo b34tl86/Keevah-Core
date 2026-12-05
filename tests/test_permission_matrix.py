@@ -138,6 +138,8 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/remove", outsider(SUPER, DENY), body=CONFIRM),  # past the guard: 409, still switched on
     Row("GET", "/api/tenants/{tenant_id}/setup", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-pbx", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/return-calls", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/return-calls/reconnect", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-smtp", outsider(ADMINS, HIDDEN)),
     # settings.view and settings.departments, as the staff list it tests: past the guard, 422 (no caller_id)
     # a department limit removes settings.departments, which the test needs

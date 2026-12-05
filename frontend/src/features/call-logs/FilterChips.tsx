@@ -16,6 +16,7 @@ function chipValue(key: FilterKey, filters: CallLogFilters, tenantNames: Map<num
     case "flagged":
     case "spam":
     case "needs_attention":
+    case "return_calls":
       return "Yes";
     case "date_from":
     case "date_to":

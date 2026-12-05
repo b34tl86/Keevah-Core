@@ -332,6 +332,16 @@ The **Returning callers** card at the top of Settings → Contacts (needs `dial_
 - **Country code for local numbers** (971, the UAE, by default): numbers are matched in international form, so 050 123 4567, 0501234567 and +971 50 123 4567 are the same caller.
 - **Data retention:** with a retention period set, contacts from calls whose caller hasn't called within the period are deleted with the old calls (audited as `contacts.purged`). Dial-out and admin contacts stay.
 
+### Return calls (issue #58)
+
+The **Return calls** card on Settings → Call timing (`settings.reception`: Owners, Admins and super admins).
+
+- **What it does:** when a colleague rings someone from their extension and isn't answered, that person may ring back. With the switch on, Keeva asks "Were you returning a call…", then warm-transfers the caller to the colleague who rang them, or takes their message if the colleague doesn't answer. A caller who says no is handled as any other caller.
+- **Only missed outbound calls count.** Keevah keeps them for 72 hours, and the **look-back** (24, 48 or 72 hours, 48 by default) decides how far back a missed call still counts. The transfer goes through even outside opening hours. A missed call stops counting once the same number has been rung and answered since, or once the caller has returned it (confirmed, put through, or a message taken); a later missed call counts again.
+- **Setup:** on your Yeastar S-Series, the manager user Keevah uses needs read access to call records (AMI read access). A switch-on that can't be checked is refused with a message on the switch.
+- **The connection shows under the switch:** *Connecting…*; *Connected · last record 5 minutes ago*; *Reconnecting to the phone system…*; or, when it stopped, the reason with a **Reconnect** button. A warning appears if the connection is up but no call records have arrived. Reconnect is audited as `return_calls.reconnected`; changing the switch or the look-back is audited with the other organisation settings.
+- **On the call:** the call page shows a **Return call** row ("Returning a call from ext 201 · put through", "· message taken" or "· caller said no"), and the Call logs filter **Return calls** lists only these calls.
+
 ### Blocked numbers (issue #35)
 
 Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Receptionists, and super admins with

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.config import settings
 from backend.database import SessionLocal
-from backend.models import CallLog, Disposition, Tenant
+from backend.models import CallLog, Disposition, Membership, Tenant, User
 from backend.services import audit_service, local_time
 from backend.services.email_settings import (
     get_decrypted_smtp_password,
@@ -464,6 +464,46 @@ def send_department_notes_job(tenant_id: int, call_log_id: int, department: str,
             log.info("Sent call notes for call %s to the %s department", call_log_id, department)
         else:
             _record_failure(db, tenant, call_log_id, msg, to=address, **extra)
+
+
+RETURN_CALL_SUBJECT = "Message from a caller returning your call"
+
+
+def send_return_call_message_job(tenant_id: int, call_log_id: int, db_engine: Any = None) -> None:
+    """Background task (#58): a caller who rang back a colleague left a message instead of being put through, so the
+    colleague gets it too. It goes to every active member of the organisation with that extension. The organisation's
+    usual summary email and Call logs carry the message whether or not anyone matches."""
+    session_factory = (lambda: Session(db_engine)) if db_engine is not None else SessionLocal
+    with session_factory() as db:
+        tenant = db.get(Tenant, tenant_id)
+        call_log = db.scalar(
+            select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
+        if not tenant or not call_log or (call_log.return_call or {}).get("outcome") != "message":
+            return
+        extension = (call_log.return_call or {}).get("extension")
+        if not extension:
+            return
+        addresses = list(dict.fromkeys(db.scalars(
+            select(User.email).join(Membership, Membership.user_id == User.id)
+            .where(Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
+                   Membership.accepted_at.is_not(None), User.is_active.is_(True),
+                   Membership.extension == extension, User.email.is_not(None), User.email != "")
+            .order_by(Membership.id))))
+        if not addresses:
+            return
+        config = resolve_smtp_config(db, tenant)
+        if not config:
+            for address in addresses:
+                _record_failure(db, tenant, call_log_id, NO_SERVER, to=address)
+            return
+        _, plain_text, html_content = format_call_email(tenant, call_log)
+        subject = f"[Test call] {RETURN_CALL_SUBJECT}" if call_log.is_test else RETURN_CALL_SUBJECT
+        for address in addresses:
+            ok, msg = _sync_send_email(config, address, subject, plain_text, html_content)
+            if ok:
+                log.info("Sent a return call message for call %s to a colleague", call_log_id)
+            else:
+                _record_failure(db, tenant, call_log_id, msg, to=address)
 
 
 def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, *, to: str | None,

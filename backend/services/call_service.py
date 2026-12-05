@@ -36,6 +36,7 @@ class CallLogFilters:
     needs_attention: bool | None = None  # only calls with a frustrated or stuck caller (issue #42)
     spam: bool | None = None  # only calls flagged as likely spam (issue #35)
     language: str | None = None  # only calls where this language (ISO 639-1) was spoken (#54)
+    return_calls: bool | None = None  # only calls from someone ringing back a colleague (#58)
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
@@ -114,6 +115,8 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.flagged.is_(True))
     if filters.spam:
         query = query.where(CallLog.spam_reason.is_not(None))
+    if filters.return_calls:
+        query = query.where(CallLog.return_call_matched.is_(True))
     if filters.needs_attention:
         query = query.where(CallLog.needs_attention.is_(True))
     if filters.language:
@@ -190,6 +193,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
+    log.return_call_matched = data.return_call is not None  # kept even for an opted-out caller: no words, no name
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     tenant = db.get(Tenant, tenant_id)
     call_facts.fill_report_fields(log, tenant, noted_department=data.department_noted,

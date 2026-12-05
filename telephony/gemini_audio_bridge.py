@@ -165,6 +165,49 @@ def _returning_lines(returning: dict | None) -> str:
     return "".join(lines)
 
 
+_RETURN_CALL_EXTENSION = re.compile(r"[0-9]{1,15}")
+_RETURN_CALL_WHEN = re.compile(r"(this|yesterday|on (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)) "
+                               r"(morning|afternoon|evening)")
+
+
+def checked_return_call(value: object) -> dict | None:
+    """A missed call from a colleague to this caller (#58), as the backend found it: kept only with an extension of
+    digits, and `when` only as one of the backend's own phrasings, so nothing else can reach the prompt."""
+    if not isinstance(value, dict):
+        return None
+    extension = value.get("extension")
+    if not isinstance(extension, str) or not _RETURN_CALL_EXTENSION.fullmatch(extension):
+        return None
+    when = value.get("when")
+    when = when if isinstance(when, str) and _RETURN_CALL_WHEN.fullmatch(when) else ""
+    return {"extension": extension, "when": when, "several": bool(value.get("several"))}
+
+
+def _return_call_lines(return_call: dict | None) -> str:
+    """A caller who may be returning a colleague's missed call (#58), from checked values only (checked_return_call).
+    The extension never goes in: the session holds it, and the AI never says extension numbers."""
+    if not return_call:
+        return ""
+    when = f", {return_call['when']}" if return_call.get("when") else ""
+    lines = [f"\n- The caller's number was called from a colleague's extension recently{when}.",
+             "\n- After your opening, ask once whether they're returning a call from the team, for example \"Were "
+             "you returning a call from one of our team?\" Then call `confirm_return_call` with their answer.",
+             "\n- Never name the colleague or describe the earlier call before they confirm. Never say an extension "
+             "number.",
+             "\n- If they confirm, offer to put them through to the colleague who called them. On a yes, call "
+             "`transfer_to_colleague_who_called`.",
+             "\n- Putting them through to the colleague who called is allowed at any hour, even while the office is "
+             "closed. For this colleague only, it overrides any rule that nobody can take a transferred call or that "
+             "you cannot transfer calls; every other transfer still follows those rules.",
+             "\n- If the colleague can't take the call, offer to take a message for them, and call "
+             "`leave_voicemail_note` without a department. If the caller would rather leave a message for a "
+             "department, include that department as usual."]
+    if return_call.get("several"):
+        lines.append("\n- More than one colleague called this number. If they aren't sure who called them, ask who "
+                     "they were trying to reach, and use the usual department or person transfer.")
+    return "".join(lines)
+
+
 def _speech_config(voice: str) -> dict:
     return {"voice_config": {"prebuilt_voice_config": {"voice_name": voice}}}
 
@@ -176,8 +219,12 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
                              notice_text: str | None = None, staff: list[dict] | None = None,
                              caller_staff: list[dict] | None = None, dial_out: bool = False,
                              frustration: bool = False, returning_caller: dict | None = None,
-                             booking: dict | None = None, note_departments: Sequence[str] = ()) -> str:
+                             booking: dict | None = None, note_departments: Sequence[str] = (),
+                             return_call: dict | None = None) -> str:
     """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff.
+
+    return_call: a colleague missed-called this number (#58); only what checked_return_call keeps is used, and never
+    for a colleague calling from their extension. None: the instruction is exactly what it was before.
 
     note_departments: the organisation's departments, at any hour (unlike `departments`, which are only those the call
     can be transferred to), so the AI names the one the call is about when it records the caller or a message. Empty:
@@ -242,8 +289,13 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
     colleague = _colleague_lines(tenant_name, caller_number, caller_staff or [], dial_out)
     if frustration:
         colleague += FRUSTRATION_RULE
-    # A colleague on their extension is greeted as one, never as a returning caller.
-    colleague += "" if caller_staff else _returning_lines(returning_caller)
+    # A colleague on their extension is greeted as one, never as a returning caller or one returning a call.
+    if not caller_staff:
+        returning = _returning_lines(returning_caller)
+        calling_back = _return_call_lines(checked_return_call(return_call))
+        if calling_back and returning:
+            calling_back += "\n- Ask about the return call first; check their name only after that."
+        colleague += calling_back + returning
     lookup = ""
     if knowledge:
         if sales_department:
@@ -457,12 +509,40 @@ def _attention_tool(departments: dict[str, str]) -> dict:
     }
 
 
+def _return_call_tools() -> list[dict]:
+    """A caller who may be returning a colleague's missed call (#58): the session holds the colleague's extension."""
+    return [
+        {
+            "name": "confirm_return_call",
+            "description": "Record the caller's answer to whether they're returning a call from one of the team.",
+            "parameters": {
+                "type": "object",
+                "properties": {"returning": {"type": "boolean",
+                                             "description": "True if they said they're returning a call from the team"}},
+                "required": ["returning"],
+            },
+        },
+        {
+            "name": "transfer_to_colleague_who_called",
+            "description": ("Put the caller through to the colleague who called them, once they've confirmed they're "
+                            "returning that call and said yes to being put through."),
+            "parameters": {
+                "type": "object",
+                "properties": {"urgency": {"type": "string", "enum": ["normal", "urgent"]}},
+            },
+        },
+    ]
+
+
 def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: list[dict] | None = None,
                 caller_staff: list[dict] | None = None, dial_out: bool = False,
                 contacts: list[dict] | None = None, frustration: bool = False,
-                booking: dict | None = None, note_departments: Sequence[str] = ()) -> list[dict]:
+                booking: dict | None = None, note_departments: Sequence[str] = (),
+                return_call: bool = False) -> list[dict]:
     """note_departments: the organisation's departments at any hour, offered as `department` on collect_caller_info and
-    leave_voicemail_note; `departments` are only those the call can be transferred to right now."""
+    leave_voicemail_note; `departments` are only those the call can be transferred to right now.
+
+    return_call: a colleague missed-called this caller (#58), so Keeva can ask and put them through, at any hour."""
     declarations = [
         {
             "name": "collect_caller_info",
@@ -535,6 +615,8 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
         declarations.insert(len(declarations) - 1, _dial_out_tool(caller_staff, contacts or []))
     if frustration:
         declarations.insert(len(declarations) - 1, _attention_tool(departments))
+    if return_call:
+        declarations[-1:-1] = _return_call_tools()  # before end_call
     if knowledge:
         declarations.append({
             "name": "search_knowledge",

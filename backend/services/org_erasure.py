@@ -35,6 +35,7 @@ from backend.models import (
     KnowledgeQuestion,
     KnowledgeSource,
     Membership,
+    OutboundCall,
     Tenant,
     TestCall,
     User,
@@ -72,6 +73,7 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
         }
         _delete(db, CallTallyBreakdown, tenant_id)  # usage too: the counts by intent and department
         _delete(db, WebhookDelivery, tenant_id)  # webhook deliveries carry the calls' details (#40)
+        _delete(db, OutboundCall, tenant_id)  # missed outbound calls carry callers' numbers (#58)
         erased["report_templates"] = remove_with_caller_numbers(db, tenant_id)  # templates that save a caller number
         erased["report_downloads"] = exports.clear_tenant(db, tenant_id)  # their files go after the commit
         epoch.bump(db, tenant_id)  # a download being built now is never marked ready
