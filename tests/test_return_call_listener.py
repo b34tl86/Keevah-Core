@@ -190,7 +190,7 @@ async def test_backoff_follows_5_15_60_300_then_300(db, tenant, factory, recorde
 async def test_two_missed_pings_mean_dropped_and_reconnect(db, tenant, cdr_ami, factory, recorded):
     point_at(db, tenant, cdr_ami.port)
     cdr_ami.answer_pings = False
-    sup = make_supervisor(factory, recorded, backoff=(0.6,))
+    sup = make_supervisor(factory, recorded, backoff=(2.0,))
     async with running(sup):
         await until(lambda: link_state(db, tenant)() == CONNECTED, db)
         await until(lambda: link_state(db, tenant)() == RECONNECTING, db)
