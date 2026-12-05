@@ -30,7 +30,7 @@ from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, Con
 from telephony import frustration
 from telephony.guard import extraction_attempt
 from telephony.hours import office_status
-from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, is_transient_error
+from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, checked_return_call, is_transient_error
 from telephony.noise import NoiseSuppressor
 from telephony.staff_calls import Match, find_contact, match_call
 from telephony.waiting import RING, WaitingAudio, WaitingPlayer, hold_tone_player, mix, transfer_class
@@ -48,7 +48,9 @@ CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model"
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 # The tools that move or end the call: refused while someone on the dashboard is putting the call through.
 TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dial_out", "end_call",
-                             "flag_needs_attention"})
+                             "flag_needs_attention", "transfer_to_colleague_who_called"})
+# A caller returning a colleague's missed call (#58): only answered when the call has one.
+RETURN_CALL_TOOLS = frozenset({"confirm_return_call", "transfer_to_colleague_who_called"})
 # A caller who needs attention (issue #42) and can't be put through to anyone right now.
 URGENT_MESSAGE = ("Nobody can be put through right now. Apologise briefly and offer to take an urgent message: start it "
                   "with \"Urgent:\", read it back with a callback number, then call leave_voicemail_note.")
@@ -266,6 +268,10 @@ class CallSession:
         self._failed_lookups = 0  # knowledge searches that found nothing: each a time Keeva couldn't help
         # For reports: the last department Keeva named that is one of the organisation's; any other name is ignored.
         self.department_noted: str | None = None
+        # A colleague missed-called this caller (#58): {extension, confirmed, outcome} for the call log, set when the
+        # call starts (_return_call). None: no such call, or the caller is staff.
+        self.return_call: dict | None = None
+        self._return_call_tried = False  # the colleague who called is rung once per call
 
         self._end_reason: str | None = None
         self._notice = bytearray(notice or b"")  # played before _outbuf; never cleared
@@ -319,6 +325,7 @@ class CallSession:
 
     async def run(self) -> dict:
         self._t0 = time.monotonic()
+        self.return_call = self._return_call()
         cancelled = False
         try:
             self._pacer = asyncio.create_task(self._pace_outbound(), name="pacer")  # first: the notice starts at once
@@ -682,6 +689,8 @@ class CallSession:
             "search_knowledge": self._on_search_knowledge,
             "dial_out": self._on_dial_out,
             "flag_needs_attention": self._on_needs_attention,
+            "confirm_return_call": self._on_confirm_return_call,
+            "transfer_to_colleague_who_called": self._on_transfer,
             **dict.fromkeys(BOOKING_ACTIONS, self._on_booking),
         }
         while True:
@@ -689,6 +698,8 @@ class CallSession:
             if call is None:
                 return
             handler = handlers.get(call.name)
+            if call.name in RETURN_CALL_TOOLS and self.return_call is None:
+                handler = None  # only offered for a caller a colleague missed-called
             if handler is None:
                 await self.bridge.send_tool_result(call, {"error": f"Unknown tool {call.name}"})
                 continue
@@ -784,6 +795,8 @@ class CallSession:
 
     async def _on_voicemail(self, call: ToolCall) -> bool:
         self.voicemail_message = _clean(call.args.get("message"), 20000)
+        if self.return_call and self.return_call["confirmed"] and self.return_call["outcome"] != "put_through":
+            self.return_call["outcome"] = "message"  # for the colleague who called (the backend emails them)
         self.callback_number = _clean(call.args.get("callback_number"), 64)
         self._note_department(call.args.get("department"))
         await self.bridge.send_tool_result(call, {
@@ -826,6 +839,8 @@ class CallSession:
     async def _transfer(self, call: ToolCall) -> bool:
         if call.name == "transfer_to_person":
             return await self._person_transfer(call)
+        if call.name == "transfer_to_colleague_who_called":
+            return await self._return_call_transfer(call)
         departments: dict[str, str] = self.ctx.config.get("department_extensions") or {}
         department = _clean(call.args.get("department"), 50)
         extension = departments.get(department or "")
@@ -873,6 +888,45 @@ class CallSession:
 
         return await self._put_through(call, department, person["extension"], name)
 
+    # ------------------------------------------------------------ a caller returning a colleague's missed call (#58)
+
+    def _return_call(self) -> dict | None:
+        """What the call log records about it, when the backend found one and the caller isn't staff."""
+        found = checked_return_call(self.ctx.config.get("return_call"))
+        if found is None or self.ctx.recognition().people:
+            return None
+        return {"extension": found["extension"], "confirmed": None, "outcome": None}
+
+    async def _on_confirm_return_call(self, call: ToolCall) -> bool:
+        returning = call.args.get("returning") is True
+        self.return_call["confirmed"] = returning
+        if returning:
+            if self.return_call["outcome"] == "declined":
+                self.return_call["outcome"] = None
+            next_step = ("Offer to put them through to the colleague who called them. On a yes, call "
+                         "transfer_to_colleague_who_called. Never name the colleague or say an extension number.")
+        else:
+            self.return_call["outcome"] = "declined"
+            next_step = "Carry on as with any caller, and don't mention the earlier call again."
+        await self.bridge.send_tool_result(call, {"confirmed": returning, "next_step": next_step})
+        return False
+
+    async def _return_call_transfer(self, call: ToolCall) -> bool:
+        """Always warm, whatever the organisation's transfer style or the hour: the colleague hears why first, and if
+        they can't take it, Keeva offers to take a message for them. Rung once per call."""
+        if not self.return_call["confirmed"]:
+            reason = ("Ask the caller first whether they're returning a call from the team, and call "
+                      "confirm_return_call.")
+        elif self._return_call_tried:
+            reason = ("The colleague who called has already been tried on this call and could not take it. Do not "
+                      "ring them again. Offer to take a message for the colleague who called instead.")
+        elif not self.ctx.trunk or self.consults is None:
+            reason = "Transfers are not available on this line. Offer to take a message instead."
+        else:
+            return await self._warm_transfer(call, None, self.return_call["extension"], "never", return_call=True)
+        await self.bridge.send_tool_result(call, {"transferring": False, "reason": reason})
+        return False
+
     def _tried(self, *, department: str | None = None, person: str | None = None) -> bool:
         """One try each per call: the last try for this person, or for the department itself, declined or went
         unanswered. A person's tries are their own: they never use up their department's."""
@@ -905,10 +959,13 @@ class CallSession:
         return await self._warm_transfer(call, department, extension, option.get("send_notes", "never"), person)
 
     async def _warm_transfer(self, call: ToolCall, department: str | None, extension: str, send_notes: str,
-                             person: str | None = None) -> bool:
+                             person: str | None = None, *, return_call: bool = False) -> bool:
         """Keeva asks the colleague first (telephony/consult.py): the caller hears the hold tone meanwhile, and is put
         through only on their yes. Otherwise Keeva comes back and offers to take a message, or, for a person, to try
-        their department if it hasn't been tried yet."""
+        their department if it hasn't been tried yet.
+
+        return_call: the colleague who missed-called this caller (#58), never named to the caller; told that the
+        caller is returning their call."""
         if self.consults is None:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
@@ -920,7 +977,12 @@ class CallSession:
         summary = {"caller_name": self.info.get("caller_name"), "caller_company": self.info.get("caller_company"),
                    "reason": reason, "urgency": "urgent" if call.args.get("urgency") == "urgent" else "normal",
                    "department": department}
-        if person:
+        if return_call:
+            summary["reason"], summary["returning"] = "returning your call", True
+            checking = ("Tell the caller in one short sentence that you'll check whether the colleague who called them "
+                        "is free to take the call, then stop speaking. Don't promise that they will.")
+            self._return_call_tried = True  # rung once, whatever happens next
+        elif person:
             summary["person"] = person
             checking = (f"Tell the caller in one short sentence that you'll check whether {person} is free to take "
                         "the call, then stop speaking. Don't promise that they will.")
@@ -941,6 +1003,8 @@ class CallSession:
             self.transferred_to, self.transfer_warm, self._end_reason = extension, True, "transferred"
             self._record_attempt(department, "warm", ACCEPTED, always or (consult.ask_notes and result.wants_notes),
                                  person)
+            if return_call:
+                self.return_call["outcome"] = "put_through"
 
         consult.on_bridge = on_bridge
         previous = self._end_reason
@@ -962,11 +1026,16 @@ class CallSession:
                 if self._end_reason == "transferred":
                     self._end_reason = previous
                 self.transfer_attempts.pop()
+                if return_call:
+                    self.return_call["outcome"] = None
                 outcome = DECLINED
             self._record_attempt(department, "warm", outcome, always, person)
             recorded = True
             await self._live(status="in_progress")
-            if not person:
+            if return_call:
+                notice = ("[System notice: the colleague who called can't take the call right now. Apologise briefly "
+                          "and offer to take a message for them.]")
+            elif not person:
                 notice = (f"[System notice: nobody in {_said(department)} can take the call right now. Apologise "
                           "briefly and offer to take a message for them.]")
             elif untried := self._untried_department(department):
@@ -1509,6 +1578,8 @@ class CallSession:
             payload["summary_department"] = summary_department[:64]
         if self.transfer_wait_seconds is not None:
             payload["transfer_wait_seconds"] = min(self.transfer_wait_seconds, 86400)
+        if self.return_call:  # likewise: a caller a colleague missed-called (#58)
+            payload["return_call"] = dict(self.return_call)
         try:
             if not await self.backend.ingest(self.ctx.tenant_id, payload):
                 self._dead_letter(payload)
