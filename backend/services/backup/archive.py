@@ -346,7 +346,8 @@ ORG_LEFT_OUT = frozenset({"system_settings", "user_sessions", "login_challenges"
                           "user_factors", "recovery_codes", "backup_records", "calendar_oauth_states",
                           "api_tokens",  # #40: credentials, like sessions; make new ones after a move
                           "report_schedule_runs",  # Project 3: delivery history (counts only); starts empty after a move
-                          "report_exports"})  # #49: short-lived downloads and their files; never restored
+                          "report_exports",  # #49: short-lived downloads and their files; never restored
+                          "outbound_calls", "return_call_links"})  # #58: 72 hours of missed calls and live link state
 ORG_SCOPE = "organisation"
 ORG_MANIFEST_VERSION = 3  # older restores refuse it outright (they'd take it for a whole server's backup)
 ORG_RESTORE_REFUSED = "This is a backup of one organisation. Restoring a single organisation isn't available yet."
