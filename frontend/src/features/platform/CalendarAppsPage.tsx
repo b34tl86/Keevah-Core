@@ -78,7 +78,7 @@ function NewOrganisations() {
     <Section
       id="new-organisations"
       title="New organisations"
-      description="What an organisation gets when it's created. Ones that exist keep their own setting, under Settings → Organisation."
+      description="What an organisation gets when it's created. Ones that exist keep their own setting, under Settings → Phone system → Organisation."
     >
       {defaults.isError ? (
         <ErrorState error={defaults.error} title="Couldn't load this setting" onRetry={() => void defaults.refetch()} />
@@ -89,9 +89,12 @@ function NewOrganisations() {
           <Checkbox
             id="new-orgs-appointments"
             checked={defaults.data.appointments_enabled}
-            disabled={save.isPending}
+            aria-disabled={save.isPending || undefined}
             aria-describedby="new-orgs-appointments-description"
-            onCheckedChange={(checked) => save.mutate(checked === true)}
+            onCheckedChange={(checked) => {
+              // Not disabled while saving: that would drop keyboard focus to the page (WCAG 2.4.3).
+              if (!save.isPending) save.mutate(checked === true);
+            }}
           />
           <div className="grid gap-0.5">
             <FieldLabel htmlFor="new-orgs-appointments">New organisations get Appointments</FieldLabel>

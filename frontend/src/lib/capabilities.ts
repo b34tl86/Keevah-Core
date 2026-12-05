@@ -43,7 +43,7 @@ export type Capability =
   | "appointments.view";
 
 /** Appointments is one switch per organisation: off, nobody uses it there, operators included (the API refuses too). */
-const APPOINTMENT_CAPS: readonly Capability[] = ["appointments.view", "appointments.manage"];
+export const APPOINTMENT_CAPS: readonly Capability[] = ["appointments.view", "appointments.manage"];
 
 /** Operators may do everything; a member, what the active organisation's membership gives them. */
 export function can(me: Me | null | undefined, cap: Capability): boolean {
