@@ -13,6 +13,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth, useUser } from "@/auth/auth";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useNow } from "@/hooks/use-now";
+import { clockIn, dayLineIn } from "@/lib/format";
 import { useTheme, type ThemeChoice } from "@/theme/theme";
 
 export function ThemeMenu() {
@@ -43,6 +46,19 @@ export function ThemeMenu() {
   );
 }
 
+/** The clock, as the first line of the account menu on phones. */
+function MenuClock() {
+  const user = useUser();
+  const now = useNow();
+  const zone = user.time_zone || "UTC";
+  const { time, zone: short } = clockIn(zone, now);
+  return (
+    <DropdownMenuLabel className="font-normal text-muted-foreground tabular-nums">
+      {dayLineIn(zone, now)} · <time className="font-semibold text-foreground">{time}</time> {short}
+    </DropdownMenuLabel>
+  );
+}
+
 function initials(name: string) {
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
@@ -52,6 +68,8 @@ export function UserMenu() {
   const user = useUser();
   const { signOut } = useAuth();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const { choice, setTheme } = useTheme();
 
   const onSignOut = async () => {
     await signOut();
@@ -72,6 +90,12 @@ export function UserMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
+        {isMobile && (
+          <>
+            <MenuClock />
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuLabel className="flex flex-col gap-1 font-normal">
           <span className="truncate text-sm font-medium text-foreground">{user.full_name}</span>
           <span className="truncate text-xs text-muted-foreground">{user.email}</span>
@@ -83,6 +107,24 @@ export function UserMenu() {
         <DropdownMenuItem onSelect={() => navigate("/account")}>
           <UserRoundIcon aria-hidden="true" /> My account
         </DropdownMenuItem>
+        {isMobile && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>Theme</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={choice} onValueChange={(v) => setTheme(v as ThemeChoice)}>
+              <DropdownMenuRadioItem value="light">
+                <SunIcon aria-hidden="true" /> Light
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="dark">
+                <MoonIcon aria-hidden="true" /> Dark
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="system">
+                <MonitorIcon aria-hidden="true" /> System
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem onSelect={() => void onSignOut()}>
           <LogOutIcon aria-hidden="true" /> Sign out
         </DropdownMenuItem>

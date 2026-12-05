@@ -84,6 +84,7 @@ export const routes: RouteObject[] = [
         path: "calendar/callback",
         lazy: async () => ({ Component: (await import("@/features/appointments/CalendarCallbackPage")).CalendarCallbackPage }),
       },
+      { path: "more", lazy: async () => ({ Component: (await import("@/components/layout/MorePage")).MorePage }) },
       {
         path: "account",
         lazy: async () => ({ Component: (await import("@/features/account/AccountShell")).AccountShell }),
