@@ -36,6 +36,7 @@ class CallLogFilters:
     needs_attention: bool | None = None  # only calls with a frustrated or stuck caller (issue #42)
     spam: bool | None = None  # only calls flagged as likely spam (issue #35)
     language: str | None = None  # only calls where this language (ISO 639-1) was spoken (#54)
+    return_calls: bool | None = None  # only calls from someone ringing back a colleague (#58)
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
@@ -114,6 +115,8 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.flagged.is_(True))
     if filters.spam:
         query = query.where(CallLog.spam_reason.is_not(None))
+    if filters.return_calls:
+        query = query.where(CallLog.return_call_matched.is_(True))
     if filters.needs_attention:
         query = query.where(CallLog.needs_attention.is_(True))
     if filters.language:

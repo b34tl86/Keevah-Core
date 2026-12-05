@@ -180,7 +180,7 @@ def test_export_holds_calls_transcripts_summaries_messages_and_contacts(owner_ap
     assert len(data["unsaved_calls"]) == 1 and path.exists()  # exporting deletes nothing
     assert "Omar" not in response.text
     line = db.scalar(select(AuditEvent).where(AuditEvent.action == "caller_data.exported"))
-    assert line.details["exported"] == {"calls": 4, "appointments": 0, "contacts": 1, "unsaved_calls": 1}
+    assert line.details["exported"] == {"calls": 4, "appointments": 0, "contacts": 1, "outbound_calls": 0, "unsaved_calls": 1}
     assert line.details["request_id"] == data["request_id"] and "501234567" not in json.dumps(line.details)
 
 
@@ -199,7 +199,7 @@ def test_erase_deletes_the_caller_everywhere_and_keeps_the_dashboard_counts(owne
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["erased"] == {"calls": 4, "contacts": 1, "webhook_deliveries": 2, "unsaved_calls": 1,
+    assert body["erased"] == {"calls": 4, "contacts": 1, "webhook_deliveries": 2, "unsaved_calls": 1, "outbound_calls": 0,
                               "audit_lines": 1, "appointments": 0, "report_templates": 0,
                               "report_downloads": 0}
     db.expire_all()
