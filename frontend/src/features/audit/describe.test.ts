@@ -574,4 +574,13 @@ describe("per-person access and platform defaults", () => {
       "Appointments: on → off",
     );
   });
+
+  it("words the branding events", () => {
+    expect(eventLabel("tenant.branding_allowed")).toBe("Changed whether branding is allowed");
+    expect(eventSummary(event("tenant.branding_allowed", { changes: { branding_allowed: [false, true] } }))).toBe("Allow branding: off → on");
+    expect(eventLabel("tenant.branding_updated")).toBe("Changed the organisation's branding");
+    expect(eventSummary(event("tenant.branding_updated", { changes: { brand_color: [null, "#336699"], logo_light: "changed", logo_dark: "removed" } }))).toBe(
+      "Brand colour: none → #336699 · Light logo changed · Dark logo removed",
+    );
+  });
 });

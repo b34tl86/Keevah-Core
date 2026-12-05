@@ -52,6 +52,7 @@ class Cap(StrEnum):
     CONTACTS_VIEW = "contacts.view"  # the contact list (#61)
     CONTACTS_EDIT = "contacts.edit"  # add and edit contacts, and accept or dismiss name suggestions
     CONTACTS_DELETE = "contacts.delete"  # delete and merge contacts: a merge deletes one
+    BRANDING_MANAGE = "branding.manage"  # the organisation's colour, logos and email footer (#22)
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                      "Connect calendars and choose what callers can book, and when."),
     Cap.APPOINTMENTS_VIEW: CapInfo("Reception", "View appointments",
                                    "See the bookings list, and the appointments booked on a call."),
+    Cap.BRANDING_MANAGE: CapInfo("Reception", "Manage branding",
+                                 "The organisation's colour, logos and email footer, once a super admin allows branding."),
     Cap.SETUP_RUN: CapInfo("Reception", "Run setup", "The setup checklist and test calls."),
     Cap.MEMBERS_VIEW: CapInfo("People", "View people", "See who uses Keevah here and their roles."),
     Cap.MEMBERS_INVITE: CapInfo("People", "Invite people", "Invite someone, with a role they could give."),
@@ -141,7 +144,8 @@ class Access:
 
 
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
-PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW)
+PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
+                                     Cap.BRANDING_MANAGE)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
@@ -216,6 +220,7 @@ LEGACY_ROLE = {MemberRole.owner: "admin", MemberRole.admin: "admin",
 # Every TenantUpdate field and the capability that changes it. None: operators only.
 TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "name": None, "subdomain": None, "is_active": None, "show_server_status": None, "appointments_enabled": None,
+    "branding_allowed": None,
     "asterisk_trunk": None, "asterisk_context": None, "sip_extension": None, "sip_password": None,
     "pbx_host": Cap.SETTINGS_RECEPTION, "pbx_port": Cap.SETTINGS_RECEPTION,
     "ami_username": Cap.SETTINGS_RECEPTION, "ami_password": Cap.SETTINGS_RECEPTION,

@@ -263,6 +263,7 @@ class TenantUpdate(BaseModel):
     is_active: bool | None = None
     show_server_status: bool | None = None
     appointments_enabled: bool | None = None
+    branding_allowed: bool | None = None
     pbx_host: Hostname | None = None
     pbx_port: Port | None = None
     ami_username: AmiUser | None = None
@@ -345,6 +346,7 @@ class TenantUpdate(BaseModel):
 
 
 SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status", "appointments_enabled",
+                                       "branding_allowed",
                                        "asterisk_trunk",
                                        "asterisk_context", "sip_extension", "sip_password"})
 
@@ -393,6 +395,7 @@ class TenantOut(BaseModel):
     staff_with_pin: list[str] = Field(default_factory=list)
     show_server_status: bool = False
     appointments_enabled: bool = True
+    branding_allowed: bool = False
 
     notification_email: str | None = None
     email_trigger: str = "all"
