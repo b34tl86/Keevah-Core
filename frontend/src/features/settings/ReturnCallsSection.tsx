@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "lucide-react";
 import { useWatch, type UseFormReturn } from "react-hook-form";
@@ -8,6 +9,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { NativeSelect } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { returnCallsQuery, tenantApi, tenantKeys } from "@/features/tenants/api";
+import { cn } from "@/lib/utils";
 import { formatDateTime, parseUtc } from "@/lib/format";
 import type { ReturnCallStatus, Tenant } from "@/types/api";
 import { describedBy, type SettingsValues } from "./settings-form";
@@ -55,6 +57,16 @@ export function ReturnCallsSection({ form, tenant }: { form: UseFormReturn<Setti
   });
   const data = saved ? status.data : undefined;
   const line = data ? stateLine(data) : null;
+  // Reconnect removes its own button once the state moves on: keep focus on the status line then, not the page.
+  const statusRef = useRef<HTMLSpanElement>(null);
+  const focusStatus = useRef(false);
+  const showReconnect = data?.state === "stopped";
+  useEffect(() => {
+    if (focusStatus.current && !showReconnect && !reconnect.isPending) {
+      focusStatus.current = false;
+      statusRef.current?.focus();
+    }
+  }, [showReconnect, reconnect.isPending, line]);
 
   return (
     <SettingsSection
@@ -94,9 +106,21 @@ export function ReturnCallsSection({ form, tenant }: { form: UseFormReturn<Setti
           <div className="grid gap-2" aria-live="polite">
             {line && (
               <div className="flex flex-wrap items-center gap-3 text-sm">
-                <span className={data?.state === "stopped" ? "text-tone-danger-fg" : "text-muted-foreground"}>{line}</span>
+                <span
+                  ref={statusRef}
+                  tabIndex={-1}
+                  className={cn("outline-none", data?.state === "stopped" ? "text-tone-danger-fg" : "text-muted-foreground")}
+                >
+                  {line}
+                </span>
                 {data?.state === "stopped" && (
-                  <Button type="button" variant="outline" size="sm" disabled={reconnect.isPending} onClick={() => reconnect.mutate()}>
+                  <Button type="button" variant="outline" size="sm" aria-disabled={reconnect.isPending || undefined}
+                    onClick={() => {
+                      if (reconnect.isPending) return;
+                      focusStatus.current = true;
+                      reconnect.mutate();
+                    }}
+                  >
                     {reconnect.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
                     Reconnect
                   </Button>
