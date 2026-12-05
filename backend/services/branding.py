@@ -6,14 +6,15 @@ preview. Keep the two in step; both are tested with the same vectors.
 import math
 import re
 
-_HEX = re.compile(r"^#?([0-9a-f]{3}|[0-9a-f]{6})$")
+_HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$")
 MIN_CONTRAST = 4.5
 _STEP = 0.01
 
 
 def normalise(value: str) -> str:
     """Lower-case #rrggbb from #rgb or #rrggbb in any case, else ValueError."""
-    m = _HEX.match(value.strip().lower()) if isinstance(value, str) and value.strip().startswith("#") else None
+    text = value.strip().lower() if isinstance(value, str) else ""
+    m = _HEX.match(text)
     if not m:
         raise ValueError(f"not a hex colour: {value!r}")
     h = m.group(1)
@@ -86,7 +87,7 @@ def _to_hex(lightness: float, chroma: float, hue: float) -> str:
                 hi = mid
         chroma = lo
     rgb = _linear_rgb(lightness, chroma, hue)
-    return "#" + "".join(f"{round(min(1.0, max(0.0, _delin(max(0.0, c)))) * 255):02x}" for c in rgb)
+    return "#" + "".join(f"{math.floor(min(1.0, max(0.0, _delin(max(0.0, c)))) * 255 + 0.5):02x}" for c in rgb)
 
 
 def _adjust(hex_: str, against: str, direction: int) -> str:
