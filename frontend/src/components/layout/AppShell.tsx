@@ -72,12 +72,16 @@ function ShellContent() {
   const { enabled, calls } = useLiveCallsContext();
   const stripShows = enabled && calls.length > 0;
   // On phones the page makes room for the tab bar, and for the live strip only while it shows.
+  // The same height, for a page's own fixed bar (the settings Save bar) to sit above: 0 from 768 px.
+  const phoneBottom = isMobile
+    ? `calc(64px + env(safe-area-inset-bottom)${stripShows ? " + 60px" : ""})`
+    : "0px";
   const mainPadding = isMobile
     ? { paddingBottom: `calc(1.5rem + 64px + env(safe-area-inset-bottom)${stripShows ? " + 60px" : ""})` }
     : undefined;
 
   return (
-    <SidebarInset>
+    <SidebarInset style={{ "--phone-bottom": phoneBottom } as React.CSSProperties}>
       <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4">
         {!isMobile && <SidebarTrigger aria-label="Toggle navigation" />}
         <OrganisationSwitcher />

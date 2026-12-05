@@ -48,6 +48,19 @@ describe("AppShell", () => {
     expect(main.style.paddingBottom).toContain("60px");
   });
 
+  it("sets --phone-bottom to the tab bar's height without the strip", async () => {
+    await show(375);
+    const shell = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(shell.style.getPropertyValue("--phone-bottom")).toBe("calc(64px + env(safe-area-inset-bottom))");
+  });
+
+  it("adds the strip's 60 px to --phone-bottom while a call is live", async () => {
+    live.calls = [{ call_uuid: "a" }];
+    await show(375);
+    const shell = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(shell.style.getPropertyValue("--phone-bottom")).toBe("calc(64px + env(safe-area-inset-bottom) + 60px)");
+  });
+
   it("at 1024 px keeps the trigger, clock and theme menu, with no tab bar or strip", async () => {
     const main = await show(1024);
     expect(screen.getByRole("button", { name: "Toggle navigation" })).toBeInTheDocument();
@@ -56,5 +69,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
     expect(screen.queryByTestId("strip")).toBeNull();
     expect(main.style.paddingBottom).toBe("");
+    const shell = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(shell.style.getPropertyValue("--phone-bottom")).toBe("0px");
   });
 });
