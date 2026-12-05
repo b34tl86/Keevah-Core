@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, PhoneIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,7 @@ export function MessageRow({ message: m, zone, canMark, onMarked, leaving = fals
   const mark = useMutation({
     mutationFn: () => markReturned(m.id, true, m.tenant_id),
     onSuccess: () => onMarked(m),
+    onError: () => void toast.error("Couldn't mark it as returned. Try again."),
   });
   const clock = zone ?? user.time_zone ?? "UTC";
   const number = m.callback_number || m.caller_id;

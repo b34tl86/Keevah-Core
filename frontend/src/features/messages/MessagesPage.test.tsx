@@ -75,6 +75,57 @@ describe("MessagesPage", () => {
     await waitFor(() => expect(calls).toEqual(["POST 1 7", "DELETE 1"]));
   });
 
+  it("shows a message once when a refresh shifts the list between pages", async () => {
+    const all = make(30);
+    server.use(
+      http.get("/api/call-logs/messages", ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset") ?? 0);
+        // A new voicemail arrived after page one: page two starts with page one's last row again.
+        const items = offset === 0 ? all.slice(0, 25) : all.slice(24, 30);
+        return HttpResponse.json({ items, total: 31 });
+      }),
+    );
+    const { user } = renderPage(<MessagesPage />, { me: makeMe("admin") });
+    await screen.findByText("Caller 1");
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(30));
+    expect(screen.getAllByText("Caller 25")).toHaveLength(1);
+  });
+
+  it("keeps focus in the list after Mark as returned: the next row, then the list when none is left", async () => {
+    let waiting = make(2);
+    server.use(
+      http.get("/api/call-logs/messages", () => HttpResponse.json({ items: waiting, total: waiting.length })),
+      http.post("/api/call-logs/:id/returned", ({ params }) => {
+        waiting = waiting.filter((m) => m.id !== Number(params.id));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderPage(<MessagesPage />, { me: makeMe("admin") });
+    const first = (await screen.findByText("Caller 1")).closest("li")!;
+    await user.click(within(first).getByRole("button", { name: "Mark as returned" }));
+    await waitFor(() => expect(screen.queryByText("Caller 1")).not.toBeInTheDocument());
+    const next = screen.getByRole("button", { name: "Mark as returned" });
+    expect(next).toHaveAccessibleDescription("Caller 2");
+    await waitFor(() => expect(next).toHaveFocus());
+
+    await user.click(next);
+    await screen.findByText("No messages to return.");
+    await waitFor(() => expect(screen.getByRole("group", { name: "Messages to return" })).toHaveFocus());
+  });
+
+  it("tells the person when marking fails, and the row stays", async () => {
+    serve(make(2));
+    server.use(http.post("/api/call-logs/:id/returned", () => HttpResponse.json({ detail: "Nope" }, { status: 500 })));
+    const { user } = renderPage(<MessagesPage />, { me: makeMe("admin") });
+    const row = (await screen.findByText("Caller 1")).closest("li")!;
+    const button = within(row).getByRole("button", { name: "Mark as returned" });
+    await user.click(button);
+    expect(await screen.findByText("Couldn't mark it as returned. Try again.")).toBeInTheDocument();
+    expect(screen.getByText("Caller 1")).toBeInTheDocument();
+    expect(button).toBeEnabled();
+  });
+
   it("shows the empty state", async () => {
     serve([]);
     renderPage(<MessagesPage />, { me: makeMe("admin") });
