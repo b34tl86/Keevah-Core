@@ -627,6 +627,14 @@ describe("SettingsPage: saving", () => {
     expect(puts[0]).toMatchObject({ allow_live_transfer: true });
   });
 
+  it("sits the save bar above the phone chrome through --phone-bottom, which is 0 where there is none", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "9");
+    const bar = screen.getByText("You have unsaved changes").closest(".sticky")!;
+    expect(bar.className).toContain("bottom-[var(--phone-bottom,0px)]");
+  });
+
   it("shows the save bar only while there are changes, and Discard restores the saved values", async () => {
     mockTenantApi();
     const { user } = renderSettings({ page: "departments" });
