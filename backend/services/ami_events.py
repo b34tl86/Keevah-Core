@@ -157,6 +157,7 @@ class AmiEventReader(AmiClient):
         self._pending_pings: set[str] = set()
         self._missed = 0
         self._lost = False
+        self._reading = False  # next_event is waiting for the connection (and so would see a pong)
         self._ping_task: asyncio.Task | None = None
 
     async def __aenter__(self) -> Self:
@@ -176,7 +177,7 @@ class AmiEventReader(AmiClient):
         try:
             while True:
                 await asyncio.sleep(self.ping_every)
-                if self._pending_pings:
+                if self._pending_pings and self._reading:  # a caller busy elsewhere reads no pongs: not a miss
                     self._missed += 1
                     if self._missed >= self.missed_pings:
                         self._lose()
@@ -194,10 +195,13 @@ class AmiEventReader(AmiClient):
         while True:
             if self._lost:
                 raise AmiConnectionLost("the phone system stopped answering")
+            self._reading = True
             try:
                 message = await self._read_message()
             except (ConnectionError, OSError, ValueError) as exc:  # ValueError: a line over the stream limit
                 raise AmiConnectionLost("the connection to the phone system failed") from exc
+            finally:
+                self._reading = False
             if message is None:
                 raise AmiConnectionLost("the phone system closed the connection")
             if "Response" in message and message.get("ActionID") in self._pending_pings:

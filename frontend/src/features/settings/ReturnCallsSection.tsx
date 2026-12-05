@@ -51,15 +51,18 @@ export function ReturnCallsSection({ form, tenant }: { form: UseFormReturn<Setti
   // Only a saved "on" has a connection to report on.
   const saved = tenant.return_calls_enabled === true;
   const status = useQuery({ ...returnCallsQuery(tenant.id), enabled: saved });
+  const focusStatus = useRef(false);
   const reconnect = useMutation({
     mutationFn: () => tenantApi.reconnectReturnCalls(tenant.id),
     onSuccess: (next) => queryClient.setQueryData(tenantKeys.returnCalls(tenant.id), next),
+    onError: () => {
+      focusStatus.current = false; // nothing is going to move focus: the button is still there
+    },
   });
   const data = saved ? status.data : undefined;
   const line = data ? stateLine(data) : null;
   // Reconnect removes its own button once the state moves on: keep focus on the status line then, not the page.
   const statusRef = useRef<HTMLSpanElement>(null);
-  const focusStatus = useRef(false);
   const showReconnect = data?.state === "stopped";
   useEffect(() => {
     if (focusStatus.current && !showReconnect && !reconnect.isPending) {

@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import OutboundCall, Tenant
+from backend.models import CallLog, OutboundCall, Tenant
 from backend.services import local_time, returning_callers
 from backend.services.scheduler import Job
 from telephony import staff_calls
@@ -74,6 +74,13 @@ def match(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | No
         OutboundCall.tenant_id == tenant.id, OutboundCall.number_e164 == number,
         OutboundCall.answered.is_(False), OutboundCall.started_at >= since)
         .order_by(OutboundCall.started_at.desc(), OutboundCall.id.desc())).all()
+    # A missed call the caller has since returned (confirmed, or put through, or a message taken) is dealt with.
+    handled = [c.started_at for c in db.scalars(select(CallLog).where(
+        CallLog.tenant_id == tenant.id, CallLog.caller_e164 == number, CallLog.return_call_matched.is_(True),
+        CallLog.started_at >= since).order_by(CallLog.started_at.desc()).limit(20))
+        if (c.return_call or {}).get("confirmed") is True or (c.return_call or {}).get("outcome")]
+    if handled:
+        rows = [r for r in rows if r.started_at > handled[0]]
     if not rows or not EXTENSION.fullmatch(rows[0].extension):
         return None
     newest = rows[0]

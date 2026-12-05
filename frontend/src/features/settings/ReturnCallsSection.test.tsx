@@ -48,6 +48,21 @@ describe("ReturnCallsSection", () => {
     await waitFor(() => expect(screen.getByText("Connecting…")).toHaveFocus());
   });
 
+  it("keeps focus where it is when Reconnect fails, and doesn't grab it later", async () => {
+    let current = status({ state: "stopped", detail: "SIGN_IN_REFUSED" });
+    server.use(
+      http.get("/api/tenants/:id/return-calls", () => HttpResponse.json(current)),
+      http.post("/api/tenants/:id/return-calls/reconnect", () => new HttpResponse(null, { status: 500 })),
+    );
+    const { user, queryClient } = renderPage(<Harness tenant={on} />);
+    await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reconnect");
+    // The state moves on by itself later (the status refetches): focus stays on the button's old place, not the line.
+    current = status({ state: "connecting", detail: null });
+    await queryClient.invalidateQueries();
+    expect(await screen.findByText("Connecting…")).not.toHaveFocus();
+  });
+
   it("shows when the last record came in once connected", async () => {
     server.use(http.get("/api/tenants/:id/return-calls", () => HttpResponse.json(status())));
     renderPage(<Harness tenant={on} />);
