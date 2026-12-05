@@ -41,6 +41,7 @@ from backend.services import (
     call_blocking,
     contacts,
     gemini_key,
+    return_calls,
     returning_callers,
     staff_pins,
     test_calls,
@@ -54,6 +55,7 @@ from backend.services.calendar import booking as calendar_booking
 from backend.services.email_service import (
     send_call_summary_job,
     send_department_notes_job,
+    send_return_call_message_job,
 )
 from backend.services.knowledge import providers
 from backend.services.knowledge.index import (
@@ -111,6 +113,17 @@ def _returning_caller(db: Session, tenant: Tenant, caller: str | None) -> dict |
         return None
 
 
+def _return_call(db: Session, tenant: Tenant, caller: str | None) -> dict | None:
+    """The colleague who missed-called this caller (#58). A failure here never costs the call its settings."""
+    if not caller:
+        return None
+    try:
+        return return_calls.match(db, tenant, caller)
+    except Exception:
+        log.exception("Tenant %s: couldn't look up a return call", tenant.id)
+        return None
+
+
 @router.get("/config/{tenant_id}", response_model=TelephonyConfig)
 @limiter.exempt
 def telephony_config(tenant_id: int, request: Request, caller: str | None = Query(None, max_length=200),
@@ -151,6 +164,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
             tenant, waiting_audio.telephony_config(db, tenant, models.live_model)),
         booking=calendar_booking.telephony_config(db, tenant),
         returning_caller=_returning_caller(db, tenant, caller),
+        return_call=_return_call(db, tenant, caller),
     )
 
 
@@ -237,6 +251,8 @@ def ingest(
     else:
         _call_stored(db, log)
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
+        if (log.return_call or {}).get("outcome") == "message":
+            background_tasks.add_task(send_return_call_message_job, tenant_id, log.id, db.get_bind())
         due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
                             if a.get("notes_due") and a.get("department"))
         for department, person in due:
