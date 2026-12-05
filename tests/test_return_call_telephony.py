@@ -1,10 +1,12 @@
 """Return calls (#58), the telephony side: a caller returning a missed call from a colleague is asked whether they are,
 and on a yes is put through, warm, to the colleague who called; no answer, and Keeva takes a message for them."""
 import asyncio
+import hashlib
+from datetime import datetime, timezone
 
 from telephony.consult import build_consult_instruction
 from telephony.gemini_audio_bridge import build_system_instruction, build_tools, checked_return_call
-from telephony.hours import DAYS
+from telephony.hours import DAYS, office_note
 from telephony.server import build_service
 from tests.test_call_session import (
     FakeBridge,
@@ -118,6 +120,37 @@ def test_the_server_offers_the_tools_at_any_hour():
     assert "confirm_return_call" not in {d["name"] for d in plain.tools[0]["function_declarations"]}
 
 
+OVERRIDE = "Putting them through to the colleague who called is allowed at any hour, even while the office is closed."
+
+
+def _closed_prompt(**kw):
+    """The instruction as bridge_factory builds it with the office closed (no departments to transfer to)."""
+    persona = "Be kind.\n\n" + office_note(CLOSED, "UTC", datetime(2026, 12, 5, 22, 0, tzinfo=timezone.utc))
+    return build_system_instruction(persona, "Acme", {}, caller_number="+971501234567", note_departments=["billing"],
+                                    **kw)
+
+
+def test_after_hours_the_return_call_transfer_overrides_the_closed_office_rule():
+    prompt = _closed_prompt(return_call=RC)
+    assert "Nobody can take a transferred call" in prompt and "You cannot transfer calls" in prompt
+    assert OVERRIDE in prompt and "For this colleague only, it overrides" in prompt
+    assert "every other transfer still follows those rules" in prompt
+    config = {"tenant_id": 1, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
+              "department_extensions": {"billing": "1001"}, "time_zone": "UTC", "opening_hours": CLOSED,
+              "caller_number": "+971501234567", "return_call": RC}
+    bridge = build_service().bridge_factory(config)
+    assert OVERRIDE in bridge.system_instruction
+    assert "transfer_to_colleague_who_called" in {d["name"] for d in bridge.tools[0]["function_declarations"]}
+
+
+def test_the_closed_office_prompt_without_a_return_call_is_unchanged():
+    # Byte for byte the instruction from before return calls (cb230cb), with the office closed.
+    for prompt in (_closed_prompt(), _closed_prompt(return_call=None), _closed_prompt(return_call={"extension": "x"})):
+        assert hashlib.sha256(prompt.encode()).hexdigest() == \
+            "a91d1388feecc49660682bce792b1333e897907fac644a019cfae48a148af79c"
+        assert OVERRIDE not in prompt
+
+
 # ------------------------------------------------------------ the call
 
 def returning_session(transferer=None, **config):
@@ -179,6 +212,36 @@ async def test_no_answer_leads_to_a_message_for_the_colleague():
     assert payload["transfer_attempts"] == [
         {"department": None, "style": "warm", "outcome": "no_answer", "notes_due": False}]
     assert_valid_ingest(payload)
+
+
+async def test_a_message_for_a_department_is_not_for_the_colleague():
+    # Confirmed, the colleague didn't answer, then the caller would rather leave a message for billing: an ordinary
+    # message for billing, and the colleague who called isn't emailed about it.
+    bridge, session, _reader = returning_session(FakeTransferer(answer=False))
+    bridge.transcripts = [{"speaker": "caller", "text": "Someone called me", "timestamp_ms": 10}]
+    task = asyncio.create_task(session.run())
+    bridge.tool("confirm_return_call", returning=True)
+    bridge.tool("transfer_to_colleague_who_called")
+    await until(lambda: bridge.notes)
+    bridge.tool("leave_voicemail_note", message="For the colleague: ring me", callback_number="+1555")
+    await until(lambda: session.return_call["outcome"] == "message")
+    bridge.tool("leave_voicemail_note", message="Actually, billing: my invoice is wrong", callback_number="+1555",
+                department="billing")
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["return_call"] == {"extension": "201", "confirmed": True, "outcome": None}
+    assert payload["disposition"] == "voicemail" and payload["department_noted"] == "billing"
+    assert_valid_ingest(payload)
+
+
+async def test_a_department_message_after_declining_stays_declined():
+    bridge, session, _reader = returning_session()
+    task = asyncio.create_task(session.run())
+    bridge.tool("confirm_return_call", returning=False)
+    bridge.tool("leave_voicemail_note", message="Billing please call me", department="billing")
+    bridge.tool("end_call")
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["return_call"]["outcome"] == "declined"
 
 
 async def test_the_colleague_is_rung_once():
