@@ -31,7 +31,8 @@ def test_switching_on_checks_the_sign_in_first(owner_client, db, tenant, monkeyp
     db.commit()
     monkeypatch.setattr(ami_events, "check_cdr_login", fake_check(False, SIGN_IN_REFUSED))
     r = owner_client.put(f"/api/tenants/{tenant.id}", json={"return_calls_enabled": True}, headers=H)
-    assert r.status_code == 422 and r.json()["detail"] == SIGN_IN_REFUSED
+    assert r.status_code == 422
+    assert r.json()["detail"] == [{"loc": ["body", "return_calls_enabled"], "msg": SIGN_IN_REFUSED, "type": "value_error"}]
     db.refresh(tenant)
     assert tenant.return_calls_enabled is False
     assert audit_events(db, "tenant.updated") == []
@@ -152,7 +153,8 @@ def test_switching_on_with_an_unreadable_stored_password_asks_for_it_again(owner
     calls = []
     monkeypatch.setattr(ami_events, "check_cdr_login", fake_check(True, "ok", calls))
     r = owner_client.put(f"/api/tenants/{tenant.id}", json={"return_calls_enabled": True}, headers=H)  # "enc" isn't a token
-    assert r.status_code == 422 and "Enter it again" in r.json()["detail"] and calls == []
+    assert r.status_code == 422 and calls == []
+    assert r.json()["detail"][0]["loc"] == ["body", "return_calls_enabled"] and "Enter it again" in r.json()["detail"][0]["msg"]
 
 
 def test_saving_the_same_password_leaves_the_stored_token_alone(owner_client, db, tenant):

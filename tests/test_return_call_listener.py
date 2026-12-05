@@ -3,6 +3,7 @@ refused sign-in leaves. No test connects to a real phone system."""
 import asyncio
 import contextlib
 import socket
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -23,15 +24,7 @@ from backend.services.return_call_listener import (
     clear_stop,
 )
 from backend.services.scheduler import Scheduler
-from tests.ami_cdr_server import REAL_CDR, CdrAmi
-
-
-@pytest.fixture
-async def cdr_ami():
-    server = CdrAmi()
-    await server.start()
-    yield server
-    await server.stop()
+from tests.ami_cdr_server import REAL_CDR
 
 
 @pytest.fixture
@@ -106,7 +99,7 @@ async def test_connects_logs_in_once_and_stores_missed_outbound_calls(db, tenant
         await until(lambda: link_state(db, tenant)() == CONNECTED, db)
         cdr_ami.push(REAL_CDR)
         cdr_ami.push(REAL_CDR)
-        cdr_ami.push({**REAL_CDR, "UniqueID": "2.0", "Disposition": "ANSWERED"})
+        cdr_ami.push({**REAL_CDR, "UniqueID": "2.0", "Disposition": "ANSWERED", "Destination": "90559999999"})
         await until(lambda: db.get(ReturnCallLink, tenant.id).events_24h == 3, db)
     assert len(cdr_ami.logins) == 1
     assert cdr_ami.logins[0]["Events"] == "cdr"
@@ -348,3 +341,89 @@ async def test_a_refused_sign_in_incident_closes_when_the_link_is_not_watched_an
     sup = make_supervisor(factory, [], report=alerts.report)
     await sup.reconcile()
     assert engine.open_keys("return_calls:") == set()
+
+
+async def test_an_answered_outbound_call_clears_that_organisations_missed_rows_for_the_number(
+        db, tenant, cdr_ami, supervisor):
+    from tests.conftest import make_tenant
+    other = make_tenant(db, "Other Ltd", "other")
+    point_at(db, tenant, cdr_ami.port)
+    for t, call_id in ((tenant, "keep-other-number"), (other, "keep-other-org")):
+        db.add(OutboundCall(tenant_id=t.id, extension="201", number_e164="+971501234140" if t is other else "+971551112222",
+                            started_at=datetime(2026, 12, 4, 8), answered=False, pbx_call_id=call_id))
+    db.commit()
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        cdr_ami.push(REAL_CDR)  # missed, 13:34 UTC
+        cdr_ami.push({**REAL_CDR, "UniqueID": "2.0", "StartTime": "2026-12-04 18:00:00", "Disposition": "ANSWERED"})
+        await until(lambda: db.get(ReturnCallLink, tenant.id).events_24h == 2, db)
+        cdr_ami.push({**REAL_CDR, "UniqueID": "3.0", "StartTime": "2026-12-04 19:00:00"})  # missed again, later
+        await until(lambda: db.get(ReturnCallLink, tenant.id).events_24h == 3, db)
+    ids = sorted(r.pbx_call_id for r in db.scalars(select(OutboundCall)))
+    assert ids == ["3.0", "keep-other-number", "keep-other-org"]
+
+
+async def test_a_database_error_storing_one_event_skips_it_and_keeps_the_connection(
+        db, tenant, cdr_ami, supervisor, monkeypatch):
+    real, calls = return_call_listener._store, []
+
+    def flaky(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return real(*args)
+
+    monkeypatch.setattr(return_call_listener, "_store", flaky)
+    point_at(db, tenant, cdr_ami.port)
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        cdr_ami.push(REAL_CDR)
+        cdr_ami.push({**REAL_CDR, "UniqueID": "2.0"})
+        await until(lambda: len(db.scalars(select(OutboundCall)).all()) == 1, db)
+        assert supervisor.skipped == {tenant.id: 1}
+    assert len(cdr_ami.logins) == 1
+
+
+async def flapping(db, tenant, cdr_ami, factory, recorded, monkeypatch, *, up_for, rounds_):
+    """Runs one listener against the fake server, closing each connection after `up_for` of fake time; returns the
+    backoff sleeps it asked for."""
+    point_at(db, tenant, cdr_ami.port)
+    real_sleep = asyncio.sleep
+    delays = []
+
+    async def fake_sleep(delay, *args):
+        delays.append(delay)
+        await real_sleep(0.02)
+
+    monkeypatch.setattr(return_call_listener.asyncio, "sleep", fake_sleep)
+    clock = [datetime(2026, 12, 4, 10, 0)]
+    monkeypatch.setattr(return_call_listener, "utcnow", lambda: clock[0])
+    sup = make_supervisor(factory, recorded, backoff=BACKOFF, ping_every=3600)
+    key = (tenant.pbx_host, tenant.pbx_port, tenant.ami_username, tenant.ami_password_enc)
+    task = asyncio.create_task(sup._listen(tenant.id, key))
+    try:
+        for i in range(rounds_):
+            await until(lambda: len(cdr_ami.logins) == i + 1 and link_state(db, tenant)() == CONNECTED, db)
+            clock[0] += up_for
+            cdr_ami.drop()
+        await until(lambda: len([d for d in delays if d in BACKOFF]) >= rounds_)
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    assert len(cdr_ami.logins) <= rounds_ + 1
+    return [d for d in delays if d in BACKOFF]
+
+
+async def test_a_link_that_drops_right_after_each_login_still_waits_the_full_backoff(
+        db, tenant, cdr_ami, factory, recorded, monkeypatch):
+    delays = await flapping(db, tenant, cdr_ami, factory, recorded, monkeypatch,
+                            up_for=timedelta(seconds=1), rounds_=4)
+    assert delays[:4] == [5, 15, 60, 300]
+
+
+async def test_a_link_that_stayed_up_long_enough_starts_the_backoff_again(
+        db, tenant, cdr_ami, factory, recorded, monkeypatch):
+    delays = await flapping(db, tenant, cdr_ami, factory, recorded, monkeypatch,
+                            up_for=timedelta(minutes=6), rounds_=3)
+    assert delays[:3] == [5, 5, 5]

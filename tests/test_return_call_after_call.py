@@ -100,3 +100,10 @@ def test_return_calls_filter(owner_client, client, tenant):
     body = owner_client.get(f"/api/call-logs?tenant_id={tenant.id}&return_calls=true").json()
     assert body["total"] == 1 and body["items"][0]["return_call"]["extension"] == "201"
     assert owner_client.get(f"/api/call-logs?tenant_id={tenant.id}").json()["total"] == 2
+
+
+def test_a_test_calls_email_to_the_colleague_says_so_in_the_subject(db, engine, tenant, members, outbox):
+    from tests.conftest import make_call_log
+    log = make_call_log(db, tenant, return_call=MESSAGE, is_test=True)
+    email_service.send_return_call_message_job(tenant.id, log.id, engine)
+    assert sorted(m["subject"] for m in outbox) == [f"[Test call] {RETURN_CALL_SUBJECT}"] * 2

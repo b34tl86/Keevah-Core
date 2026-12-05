@@ -124,3 +124,39 @@ def test_a_failed_return_call_lookup_never_costs_the_call_its_settings(client, t
     monkeypatch.setattr(return_calls, "match", boom)
     response = client.get(f"/internal/config/{tenant.id}?caller=0501234567", headers=SECRET)
     assert response.status_code == 200 and response.json()["return_call"] is None
+
+
+def _call(db, tenant, *, ago, **fields):
+    from tests.conftest import make_call_log
+    return make_call_log(db, tenant, caller_e164=NUMBER, return_call_matched=True, started_at=NOW - ago, **fields)
+
+
+@pytest.mark.parametrize("record", [{"extension": "201", "confirmed": True, "outcome": None},
+                                    {"extension": "201", "confirmed": False, "outcome": "put_through"},
+                                    {"extension": "201", "confirmed": True, "outcome": "message"}])
+def test_a_missed_call_before_a_dealt_with_return_call_no_longer_matches(db, tenant, record):
+    _outbound(db, tenant, "201", NUMBER, ago=hours(5))
+    _call(db, tenant, ago=hours(3), return_call=record)
+    assert return_calls.match(db, tenant, NUMBER, NOW) is None
+
+
+def test_a_later_missed_call_still_matches(db, tenant):
+    _outbound(db, tenant, "201", NUMBER, ago=hours(5))
+    _call(db, tenant, ago=hours(3), return_call={"extension": "201", "confirmed": True, "outcome": "put_through"})
+    _outbound(db, tenant, "202", NUMBER, ago=hours(1))
+    found = return_calls.match(db, tenant, NUMBER, NOW)
+    assert found["extension"] == "202" and found["several"] is False
+
+
+def test_a_declined_or_unasked_match_does_not_use_the_missed_call_up(db, tenant):
+    _outbound(db, tenant, "201", NUMBER, ago=hours(5))
+    _call(db, tenant, ago=hours(3), return_call={"extension": "201", "confirmed": False, "outcome": None})
+    assert return_calls.match(db, tenant, NUMBER, NOW)["extension"] == "201"
+
+
+def test_another_organisations_return_call_does_not_use_it_up(db, tenant):
+    from tests.conftest import make_tenant
+    other = make_tenant(db, "Other Ltd", "other")
+    _outbound(db, tenant, "201", NUMBER, ago=hours(5))
+    _call(db, other, ago=hours(3), return_call={"extension": "201", "confirmed": True, "outcome": "put_through"})
+    assert return_calls.match(db, tenant, NUMBER, NOW)["extension"] == "201"

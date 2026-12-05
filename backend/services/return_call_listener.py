@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from cryptography.fernet import InvalidToken
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 CONNECTING, CONNECTED, RECONNECTING, STOPPED = "connecting", "connected", "reconnecting", "stopped"
 BACKOFF = (5, 15, 60, 300)  # seconds between tries after a drop; the last one repeats
+STABLE_AFTER = timedelta(minutes=5)  # a link up this long has earned a fresh backoff
 RECONCILE_EVERY = 60.0
 PING_EVERY = 60.0
 NO_RECORDS_WARNING = "No call records from the phone system yet. Check that the manager user can read call records."
@@ -149,7 +150,12 @@ def _store(session_factory: Callable[[], Session], tid: int, event: dict[str, st
                 record = parse_cdr(event, OutboundRules.of(tenant))
             except MalformedCdr:
                 record, malformed = None, True
-            if record is not None and not record.answered:
+            if record is not None and record.answered:
+                # Dealt with: the colleague reached them, so earlier missed calls to the number are no longer pending.
+                db.execute(delete(OutboundCall).where(
+                    OutboundCall.tenant_id == tid, OutboundCall.number_e164 == record.number_e164,
+                    OutboundCall.started_at <= record.started_at))
+            elif record is not None:
                 db.execute(insert(OutboundCall).values(
                     tenant_id=tid, extension=record.extension, number_e164=record.number_e164,
                     started_at=record.started_at, answered=False, pbx_call_id=record.pbx_call_id,
@@ -180,6 +186,7 @@ class Supervisor:
         self._refused: dict[int, Key] = {}
         self.running: dict[int, asyncio.Task] = {}
         self.malformed: dict[int, int] = {}
+        self.skipped: dict[int, int] = {}  # events the database refused to store
         self._keys: dict[int, Key] = {}
 
     async def run(self) -> None:
@@ -277,10 +284,16 @@ class Supervisor:
                     await self._state(tid, STOPPED, PASSWORD_UNREADABLE)
                     return
                 async with AmiEventReader(address, port, username, secret, ping_every=self.ping_every) as reader:
-                    failures = 0
+                    up_since = utcnow()
                     await self._state(tid, CONNECTED)
-                    while True:
-                        await self._on_event(tid, await reader.next_event(), times)
+                    try:
+                        while True:
+                            await self._on_event(tid, await reader.next_event(), times)
+                    finally:
+                        # Only a link that stayed up earns a fresh backoff: one that drops right after each sign-in
+                        # must not log in every few seconds.
+                        if utcnow() - up_since >= STABLE_AFTER:
+                            failures = 0
             except AmiAuthError:
                 self._refused[tid] = key
                 await self._write_stop(tid)
@@ -303,6 +316,13 @@ class Supervisor:
         times.append(now)
         while times[0] < now - _DAY:
             times.popleft()
-        if await asyncio.to_thread(_store, self.session_factory, tid, event, now, len(times)):
+        try:
+            malformed = await asyncio.to_thread(_store, self.session_factory, tid, event, now, len(times))
+        except Exception:  # noqa: BLE001 - one event the database can't take must not cost the link its connection
+            self.skipped[tid] = self.skipped.get(tid, 0) + 1
+            log.exception("Skipped a call record for organisation %s that could not be stored (%d so far)", tid,
+                          self.skipped[tid])
+            return
+        if malformed:
             self.malformed[tid] = self.malformed.get(tid, 0) + 1
             log.warning("Skipped an unreadable call record for organisation %s (%d so far)", tid, self.malformed[tid])

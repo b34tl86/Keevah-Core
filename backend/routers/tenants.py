@@ -54,6 +54,7 @@ from backend.services import (
 )
 from backend.services.ami_service import check_ami
 from backend.services.crypto import decrypt_secret, encrypt_value
+from backend.services.errors import field_error
 from backend.services.reports import schedules, templates
 from backend.services.scope import ORG_NOT_FOUND, OrgScope, resolve_scope
 from backend.services.voice_service import pcm_to_wav
@@ -341,11 +342,11 @@ def update_tenant(
         try:
             secret = decrypt_secret(tenant.ami_password_enc)
         except InvalidToken:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, STORED_PASSWORD_UNREADABLE) from None
+            raise field_error("return_calls_enabled", STORED_PASSWORD_UNREADABLE, status.HTTP_422_UNPROCESSABLE_CONTENT) from None
         ok, message = anyio.from_thread.run(functools.partial(
             ami_events.check_cdr_login, tenant.pbx_host, tenant.pbx_port, tenant.ami_username, secret))
         if not ok:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+            raise field_error("return_calls_enabled", message, status.HTTP_422_UNPROCESSABLE_CONTENT)
     if credentials_changed or switched_on:
         return_call_listener.clear_stop(db, tenant.id)  # a new password or address deserves one fresh try
 

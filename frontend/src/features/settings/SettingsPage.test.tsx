@@ -2461,3 +2461,22 @@ describe("SettingsPage: explanations behind ?", () => {
     );
   });
 });
+
+describe("SettingsPage: return calls", () => {
+  it("puts the server's word about the phone system's sign-in on the switch", async () => {
+    mockTenantApi({
+      put: () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "return_calls_enabled"], msg: "The phone system refused the sign-in", type: "value_error" }] },
+          { status: 422 },
+        ),
+    });
+    const { user } = renderSettings({ page: "call-timing" });
+
+    const box = await screen.findByRole("checkbox", { name: /Put callers returning a missed call through/ });
+    await user.click(box);
+    await user.click(saveButton());
+    await waitFor(() => expect(box).toHaveAccessibleDescription(/The phone system refused the sign-in/));
+    expect(box).toHaveAttribute("aria-invalid", "true");
+  });
+});

@@ -15,18 +15,10 @@ from backend.services.ami_events import (
     check_cdr_login,
     parse_cdr,
 )
-from tests.ami_cdr_server import REAL_CDR, CdrAmi
+from tests.ami_cdr_server import REAL_CDR
 
 RULES = OutboundRules(country_code="971", time_zone="Asia/Dubai", strip_prefixes=("9",), extension_length=3,
                       staff_extensions=frozenset({"201"}))
-
-
-@pytest.fixture
-async def cdr_ami():
-    server = CdrAmi()
-    await server.start()
-    yield server
-    await server.stop()
 
 
 def test_the_real_s_series_event_is_a_missed_outbound_call():
@@ -156,3 +148,12 @@ async def test_check_cdr_login_reports_a_closed_port():
     await probe.wait_closed()
     ok, detail = await check_cdr_login("127.0.0.1", port, "u", "p", allow_loopback=True, timeout=1)
     assert ok is False and "connect" in detail.lower()
+
+
+async def test_reader_busy_consumer_is_not_a_missed_pong(cdr_ami):
+    async with AmiEventReader("127.0.0.1", cdr_ami.port, "keevah", "s3cret", ping_every=0.05) as reader:
+        cdr_ami.push(REAL_CDR)
+        await reader.next_event()
+        await asyncio.sleep(0.4)  # the caller is busy (a locked database) and reads nothing for many ping periods
+        cdr_ami.push({**REAL_CDR, "UniqueID": "2.0"})
+        assert (await asyncio.wait_for(reader.next_event(), 2))["UniqueID"] == "2.0"
