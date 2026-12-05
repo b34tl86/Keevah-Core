@@ -55,6 +55,7 @@ from backend.services import (
     caller_numbers,
     identity,
     membership_backfill,
+    return_calls,
 )
 from backend.services import roles as role_service
 from backend.services import alerts as alert_service
@@ -103,6 +104,8 @@ async def lifespan(_app: FastAPI):
     for job in webhooks.jobs(SessionLocal):  # sending webhook events: only where the timed jobs run
         scheduler.add(job)
     for job in export_jobs.jobs(SessionLocal):  # background downloads: expired files and old rows go hourly
+        scheduler.add(job)
+    for job in return_calls.jobs(SessionLocal):  # missed outbound calls older than 72 hours go hourly (#58)
         scheduler.add(job)
     # every call's number in E.164, in batches (old calls, and all again after a country-code change); index last
     scheduler.add(Job("caller_numbers", lambda: caller_numbers.run(SessionLocal), every=caller_numbers.JOB_EVERY))

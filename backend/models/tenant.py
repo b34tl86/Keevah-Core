@@ -70,6 +70,10 @@ class Tenant(Base):
     dial_out_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16); off by default.
     allow_live_transfer: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Return calls (#58): a caller ringing back a missed outbound call is put through to the colleague who rang them,
+    # when the call was within return_calls_window_hours (24, 48 or 72). Off until the organisation turns it on.
+    return_calls_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    return_calls_window_hours: Mapped[int] = mapped_column(Integer, default=48, server_default="48")
     # Notice frustrated callers (issue #42): on by default. What Keeva does then: "offer" a person, or "transfer"
     # (put them through straight away: the right department if she knows it, else the fallback).
     frustration_detection: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

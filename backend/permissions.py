@@ -212,6 +212,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
     "frustration_detection": Cap.SETTINGS_RECEPTION, "frustration_action": Cap.SETTINGS_RECEPTION,
+    "return_calls_enabled": Cap.SETTINGS_RECEPTION, "return_calls_window_hours": Cap.SETTINGS_RECEPTION,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

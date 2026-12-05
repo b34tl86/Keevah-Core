@@ -190,6 +190,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
+    log.return_call_matched = data.return_call is not None  # kept even for an opted-out caller: no words, no name
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
     tenant = db.get(Tenant, tenant_id)
     call_facts.fill_report_fields(log, tenant, noted_department=data.department_noted,
