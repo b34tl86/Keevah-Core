@@ -95,15 +95,20 @@ def _wanted(session_factory: Callable[[], Session]) -> dict[int, Key]:
                 if t.pbx_host and t.ami_username and state != STOPPED}
 
 
-def _observations(session_factory: Callable[[], Session]) -> list[Observation]:
-    out = []
+def _observations(session_factory: Callable[[], Session]) -> tuple[list[Observation], list[int]]:
+    """What to report this round, and the organisations whose link is not watched (any more): off, deactivated, or
+    stopped for a reason that is not a refused sign-in."""
+    out, unwatched = [], []
     with session_factory() as db:
         rows = db.execute(
-            select(Tenant.id, Tenant.name, ReturnCallLink.state, ReturnCallLink.detail)
-            .join(ReturnCallLink, ReturnCallLink.tenant_id == Tenant.id)
-            .where(Tenant.is_active.is_(True), Tenant.return_calls_enabled.is_(True))).all()
-    for tid, name, state, detail in rows:
+            select(Tenant.id, Tenant.name, ReturnCallLink.state, ReturnCallLink.detail,
+                   Tenant.is_active & Tenant.return_calls_enabled)
+            .join(ReturnCallLink, ReturnCallLink.tenant_id == Tenant.id)).all()
+    for tid, name, state, detail, watched in rows:
         key = f"return_calls:{tid}"
+        if not watched or (state == STOPPED and detail != SIGN_IN_REFUSED):
+            unwatched.append(tid)
+            continue
         if state == STOPPED and detail == SIGN_IN_REFUSED:
             out.append(Observation(
                 key, tid, False, f"Return calls stopped for {name}: sign-in refused",
@@ -111,7 +116,14 @@ def _observations(session_factory: Callable[[], Session]) -> list[Observation]:
                                   "then press Reconnect."))
         elif state == CONNECTED:
             out.append(Observation(key, tid, True, "", ""))
-    return out
+    return out, unwatched
+
+
+def _forget(key: str, tenant_id: int, why: str) -> None:
+    """Closes the organisation's open incident, if there is one (the engine exists only in the lock holder)."""
+    engine = alerts.current()
+    if engine is not None and (key, tenant_id) in engine.open_keys("return_calls:"):
+        engine.forget(key, tenant_id, why)
 
 
 def _set_state(session_factory: Callable[[], Session], tid: int, state: str, detail: str | None = None) -> None:
@@ -154,13 +166,18 @@ def _store(session_factory: Callable[[], Session], tid: int, event: dict[str, st
 class Supervisor:
     def __init__(self, session_factory: Callable[[], Session], *, reconcile_every: float = RECONCILE_EVERY,
                  backoff: tuple[float, ...] = BACKOFF, ping_every: float = PING_EVERY,
-                 allow_loopback: bool = False, report: Callable[[Observation], None] = alerts.report) -> None:
+                 allow_loopback: bool = False, report: Callable[[Observation], None] = alerts.report,
+                 forget: Callable[[str, int, str], None] | None = None) -> None:
         self.session_factory = session_factory
         self.reconcile_every = reconcile_every
         self.backoff = backoff
         self.ping_every = ping_every
         self.allow_loopback = allow_loopback
         self.report = report
+        self.forget = forget or _forget
+        # Organisations whose sign-in this process saw refused, with the key that was refused. Set before the stop is
+        # written, so a failing write can never lead to another login with the same refused password.
+        self._refused: dict[int, Key] = {}
         self.running: dict[int, asyncio.Task] = {}
         self.malformed: dict[int, int] = {}
         self._keys: dict[int, Key] = {}
@@ -180,14 +197,23 @@ class Supervisor:
             if task.done():
                 del self.running[tid], self._keys[tid]
         wanted = await asyncio.to_thread(_wanted, self.session_factory)
+        for tid, refused_key in list(self._refused.items()):
+            if wanted.get(tid) != refused_key:  # a new address or password, or no longer wanted at all
+                del self._refused[tid]
         for tid in list(self.running):
             if tid not in wanted or self._keys[tid] != wanted[tid]:
                 await self._cancel(tid)
         for tid, key in wanted.items():
-            if tid not in self.running:
+            if tid not in self.running and self._refused.get(tid) != key:
                 self._keys[tid] = key
                 self.running[tid] = asyncio.create_task(self._listen(tid, key))
-        for observation in await asyncio.to_thread(_observations, self.session_factory):
+        observations, unwatched = await asyncio.to_thread(_observations, self.session_factory)
+        for tid in unwatched:  # an open "sign-in refused" incident of a link nobody runs any more closes
+            try:
+                await asyncio.to_thread(self.forget, f"return_calls:{tid}", tid, "return calls are off or not running")
+            except Exception:  # noqa: BLE001
+                log.exception("Couldn't close the return-call incident of organisation %s", tid)
+        for observation in observations:
             try:
                 await asyncio.to_thread(self.report, observation)
             except Exception:  # noqa: BLE001
@@ -210,6 +236,20 @@ class Supervisor:
 
     async def _state(self, tid: int, state: str, detail: str | None = None) -> None:
         await asyncio.to_thread(_set_state, self.session_factory, tid, state, detail)
+
+    async def _write_stop(self, tid: int) -> None:
+        """Stores the refusal, trying again until it is stored. Until then `_refused` keeps the key from being
+        started; once it is stored the database's stop does that, and the guard is let go (so Reconnect works)."""
+        failures = 0
+        while True:
+            try:
+                await self._state(tid, STOPPED, SIGN_IN_REFUSED)
+                break
+            except Exception:  # noqa: BLE001
+                log.exception("Couldn't store the stop of organisation %s's return-call link; trying again", tid)
+                await asyncio.sleep(self.backoff[min(failures, len(self.backoff) - 1)])
+                failures += 1
+        self._refused.pop(tid, None)
 
     async def _vetted_address(self, host: str, port: int) -> str | None:
         """The address to connect to, or None when it is one a tenant must never make the server connect to."""
@@ -242,7 +282,8 @@ class Supervisor:
                     while True:
                         await self._on_event(tid, await reader.next_event(), times)
             except AmiAuthError:
-                await self._state(tid, STOPPED, SIGN_IN_REFUSED)
+                self._refused[tid] = key
+                await self._write_stop(tid)
                 return  # never retried: the server may block this address
             except (OSError, TimeoutError, AmiError):
                 pass

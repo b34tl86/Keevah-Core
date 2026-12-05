@@ -153,3 +153,15 @@ def test_switching_on_with_an_unreadable_stored_password_asks_for_it_again(owner
     monkeypatch.setattr(ami_events, "check_cdr_login", fake_check(True, "ok", calls))
     r = owner_client.put(f"/api/tenants/{tenant.id}", json={"return_calls_enabled": True}, headers=H)  # "enc" isn't a token
     assert r.status_code == 422 and "Enter it again" in r.json()["detail"] and calls == []
+
+
+def test_saving_the_same_password_leaves_the_stored_token_alone(owner_client, db, tenant):
+    tenant.ami_password_enc = encrypt_value("same")
+    db.commit()
+    token = tenant.ami_password_enc
+    r = owner_client.put(f"/api/tenants/{tenant.id}", json={"ami_password": "same", "pbx_host": tenant.pbx_host},
+                         headers=H)
+    assert r.status_code == 200
+    db.expire_all()
+    assert db.get(type(tenant), tenant.id).ami_password_enc == token  # the listener's key is unchanged: no restart
+    assert audit_events(db, "tenant.updated") == []

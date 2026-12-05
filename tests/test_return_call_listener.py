@@ -14,6 +14,7 @@ from backend.services import return_call_listener
 from backend.services.ami_events import SIGN_IN_REFUSED
 from backend.services.crypto import encrypt_value
 from backend.services.return_call_listener import (
+    set_state,
     BACKOFF,
     CONNECTED,
     RECONNECTING,
@@ -279,3 +280,71 @@ def test_only_the_lock_holder_runs_listeners(engine, tmp_path, monkeypatch, hold
     with TestClient(main.create_app()):
         pass
     assert len(ran) == (1 if holds_lock else 0)
+
+
+async def test_a_failed_stop_write_never_lets_the_refused_login_repeat(db, tenant, cdr_ami, factory, recorded, monkeypatch):
+    point_at(db, tenant, cdr_ami.port)
+    cdr_ami.refuse = True
+    real, failures = return_call_listener._set_state, []
+
+    def flaky(session_factory, tid, state, detail=None):
+        if state == STOPPED and len(failures) < 3:
+            failures.append(state)
+            raise RuntimeError("database is locked")
+        return real(session_factory, tid, state, detail)
+
+    monkeypatch.setattr(return_call_listener, "_set_state", flaky)
+    sup = make_supervisor(factory, recorded)
+    try:
+        await rounds(sup, 10)
+    finally:
+        await sup.stop()
+    assert len(failures) == 3
+    assert len(cdr_ami.logins) == 1  # the stop is kept trying until it is written, and nothing logs in meanwhile
+    db.expire_all()
+    assert db.get(ReturnCallLink, tenant.id).state == STOPPED
+
+
+async def test_a_refused_key_is_not_started_again_even_when_the_stop_is_not_stored(db, tenant, cdr_ami, factory, recorded):
+    point_at(db, tenant, cdr_ami.port)
+    sup = make_supervisor(factory, recorded)
+    key = (tenant.pbx_host, tenant.pbx_port, tenant.ami_username, tenant.ami_password_enc)
+    sup._refused[tenant.id] = key  # a refusal this process saw whose stop never reached the database
+    try:
+        await rounds(sup, 3)
+        assert sup.running == {} and cdr_ami.logins == []
+        tenant.ami_password_enc = encrypt_value("s3cret")  # a new password is a new key: tried once
+        db.commit()
+        await rounds(sup, 3)
+    finally:
+        await sup.stop()
+    assert len(cdr_ami.logins) == 1 and tenant.id not in sup._refused
+
+
+@pytest.mark.parametrize("how", ["switched off", "deactivated", "not allowed", "password unreadable"])
+async def test_a_refused_sign_in_incident_closes_when_the_link_is_not_watched_any_more(
+        db, tenant, factory, recorded, how, monkeypatch):
+    from backend.services import alerts
+    from backend.services.alerts.engine import AlertEngine, Observation
+
+    point_at(db, tenant, 59999)
+    engine = AlertEngine(factory, notify=lambda *_a, **_k: [], tz=None)
+    monkeypatch.setattr(alerts, "_engine", engine)
+    set_state(db, tenant.id, STOPPED, SIGN_IN_REFUSED)
+    key = f"return_calls:{tenant.id}"
+    for _ in range(2):
+        engine.observe([Observation(key, tenant.id, False, "Return calls stopped", SIGN_IN_REFUSED)])
+    assert engine.open_keys("return_calls:") == {(key, tenant.id)}
+
+    if how == "switched off":
+        tenant.return_calls_enabled = False
+    elif how == "deactivated":
+        tenant.is_active = False
+    elif how == "not allowed":
+        set_state(db, tenant.id, STOPPED, return_call_listener.NOT_ALLOWED)
+    else:
+        set_state(db, tenant.id, STOPPED, return_call_listener.PASSWORD_UNREADABLE)
+    db.commit()
+    sup = make_supervisor(factory, [], report=alerts.report)
+    await sup.reconcile()
+    assert engine.open_keys("return_calls:") == set()
