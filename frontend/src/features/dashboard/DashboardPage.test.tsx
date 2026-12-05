@@ -279,6 +279,24 @@ describe("DashboardPage: the group", () => {
     expect(updated.closest("p")).toHaveTextContent(/^1 organisation · Today · updated \d+ s ago$/);
   });
 
+  it("phones show no Live calls card", async () => {
+    const width = window.innerWidth;
+    try {
+      withApi();
+      window.innerWidth = 375;
+      const { unmount } = renderRoutes(routes, { path: "/", me: superMe });
+      await screen.findByRole("table", { name: "By organisation" });
+      expect(screen.queryByRole("region", { name: /Live calls/ })).not.toBeInTheDocument();
+      unmount();
+      window.innerWidth = 1280;
+      renderRoutes(routes, { path: "/", me: superMe });
+      await screen.findByRole("table", { name: "By organisation" });
+      expect(screen.getByRole("region", { name: /Live calls/ })).toBeInTheDocument();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it("sections come in the approved order", async () => {
     withApi({ data: makeWeek({ server_status_visible: true }) });
     renderRoutes(routes, { path: "/?range=7d", me: superMe });
