@@ -325,7 +325,7 @@ class CallSession:
 
     async def run(self) -> dict:
         self._t0 = time.monotonic()
-        self.return_call = self._return_call()
+        self.return_call = self._return_call()  # here, not in __init__: from the config as the call starts
         cancelled = False
         try:
             self._pacer = asyncio.create_task(self._pace_outbound(), name="pacer")  # first: the notice starts at once
@@ -796,7 +796,9 @@ class CallSession:
     async def _on_voicemail(self, call: ToolCall) -> bool:
         self.voicemail_message = _clean(call.args.get("message"), 20000)
         if self.return_call and self.return_call["confirmed"] and self.return_call["outcome"] != "put_through":
-            self.return_call["outcome"] = "message"  # for the colleague who called (the backend emails them)
+            # A message without a department is for the colleague who called (the backend emails them); one for a
+            # department is an ordinary message, and the colleague isn't told of it.
+            self.return_call["outcome"] = None if _clean(call.args.get("department"), 50) else "message"
         self.callback_number = _clean(call.args.get("callback_number"), 64)
         self._note_department(call.args.get("department"))
         await self.bridge.send_tool_result(call, {

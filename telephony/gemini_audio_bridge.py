@@ -195,7 +195,13 @@ def _return_call_lines(return_call: dict | None) -> str:
              "\n- Never name the colleague or describe the earlier call before they confirm. Never say an extension "
              "number.",
              "\n- If they confirm, offer to put them through to the colleague who called them. On a yes, call "
-             "`transfer_to_colleague_who_called`."]
+             "`transfer_to_colleague_who_called`.",
+             "\n- Putting them through to the colleague who called is allowed at any hour, even while the office is "
+             "closed. For this colleague only, it overrides any rule that nobody can take a transferred call or that "
+             "you cannot transfer calls; every other transfer still follows those rules.",
+             "\n- If the colleague can't take the call, offer to take a message for them, and call "
+             "`leave_voicemail_note` without a department. If the caller would rather leave a message for a "
+             "department, include that department as usual."]
     if return_call.get("several"):
         lines.append("\n- More than one colleague called this number. If they aren't sure who called them, ask who "
                      "they were trying to reach, and use the usual department or person transfer.")
