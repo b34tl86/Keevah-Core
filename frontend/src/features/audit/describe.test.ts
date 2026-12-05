@@ -30,6 +30,7 @@ describe("organisation events", () => {
   it("have plain-language labels", () => {
     expect(eventLabel("tenant.updated")).toBe("Changed organisation settings");
     expect(eventLabel("tenant.pbx_tested")).toBe("Tested the phone system connection");
+    expect(eventLabel("return_calls.reconnected")).toBe("Reconnected return calls to the phone system");
   });
 
   it("summarise changes with readable field names, edits and new passwords (never values)", () => {

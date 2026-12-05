@@ -39,6 +39,14 @@ class ReturningCaller(BaseModel):
     open_message: OpenMessage | None = None
 
 
+class ReturnCallMatch(BaseModel):
+    """The colleague who missed-called this caller (#58): their extension, when (spoken, in the organisation's time)
+    and whether several colleagues did."""
+    extension: str
+    when: str
+    several: bool = False
+
+
 class TelephonyConfig(BaseModel):
     tenant_id: int
     tenant_name: str
@@ -90,6 +98,8 @@ class TelephonyConfig(BaseModel):
     # A returning caller (issue #41), for a config asked for with the call's caller ID: their name and any message
     # still waiting. None: not recognised, or the organisation has it turned off.
     returning_caller: ReturningCaller | None = None
+    # A missed outbound call to this caller within the window (#58), for a config asked for with the caller ID.
+    return_call: ReturnCallMatch | None = None
 
 
 class LiveCallUpdate(BaseModel):

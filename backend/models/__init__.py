@@ -47,3 +47,7 @@ from backend.models.report_schedule import (  # noqa: E402 - scheduled report em
 )
 
 __all__ += ["ReportSchedule", "ReportScheduleRecipient", "ReportScheduleRun"]
+
+from backend.models.return_call import OutboundCall, ReturnCallLink  # noqa: E402 - return calls (#58)
+
+__all__ += ["OutboundCall", "ReturnCallLink"]

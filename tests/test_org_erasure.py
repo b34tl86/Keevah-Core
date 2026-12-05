@@ -28,6 +28,8 @@ from backend.models import (
     Contact,
     Disposition,
     Incident,
+    OutboundCall,
+    ReturnCallLink,
     KnowledgeChunk,
     KnowledgePage,
     KnowledgeQuestion,
@@ -154,6 +156,9 @@ def populate(db, tenant, tag: str) -> dict:
         StaffPin(tenant_id=tenant.id, name="John Smith", pin_hash="hash"),
         CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="447700900123", label="+44 7700 900123"),
         CallerOptOut(tenant_id=tenant.id, number_hash=uuid.uuid4().hex),  # #37
+        OutboundCall(tenant_id=tenant.id, extension="201", number_e164="+971501234567", started_at=utcnow(),
+                     answered=False, pbx_call_id=f"1.{tag}"),  # #58
+        ReturnCallLink(tenant_id=tenant.id, state="connected"),
         WaitingAudioFile(tenant_id=tenant.id, kind="music", name="Jingle.wav", key="ab" * 32, duration_ms=2000,
                          rights_confirmed=True),
         AuditEvent(action="tenant.created", tenant_id=tenant.id, target_type="tenant", target_id=str(tenant.id),
@@ -272,7 +277,7 @@ def test_clear_history_erases_calls_questions_usage_tests_and_dead_letters_only(
     db.expire_all()
     counts = _counts(db, org.id)
     for table in ("call_logs", "knowledge_questions", "call_tallies", "call_tally_breakdowns", "test_calls",
-                  "webhook_deliveries", "report_exports"):
+                  "webhook_deliveries", "report_exports", "outbound_calls"):
         assert counts[table] == 0, table
     assert _transcripts(db, made["call_ids"]) == 0
     assert not made["dead_letter"].exists() and not made["report_file"].exists()

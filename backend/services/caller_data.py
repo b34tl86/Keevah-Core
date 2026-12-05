@@ -37,6 +37,7 @@ from backend.models import (
     CallLog,
     Contact,
     Disposition,
+    OutboundCall,
     Tenant,
     Transcript,
     WebhookDelivery,
@@ -118,6 +119,13 @@ class Caller:
     def contacts(self) -> list[Contact]:
         found = {c.id: c for n in self.numbers if (c := contacts.by_number(self.db, self.tenant.id, n)) is not None}
         return list(found.values())
+
+    @cached_property
+    def outbound_calls(self) -> list[OutboundCall]:
+        """Missed calls the organisation's team made to one of their numbers (#58), newest first."""
+        return list(self.db.scalars(select(OutboundCall).where(
+            OutboundCall.tenant_id == self.tenant.id, OutboundCall.number_e164.in_(self.numbers))
+            .order_by(OutboundCall.started_at.desc(), OutboundCall.id.desc())))
 
     @cached_property
     def appointments(self) -> list[Appointment]:
@@ -291,6 +299,26 @@ def _erase_contacts(caller: Caller) -> int:
     ids = [c.id for c in caller.contacts if c.source == SOURCE_CALL]
     if ids:
         caller.db.execute(delete(Contact).where(Contact.id.in_(ids)))
+    return len(ids)
+
+
+# --- missed outbound calls (#58): kept 72 hours so a caller ringing back reaches the colleague who called
+
+
+def _find_outbound(caller: Caller) -> Found:
+    items = [_item(when=o.started_at, title="Ext " + o.extension, tags=["Missed"]) for o in caller.outbound_calls[:LISTED]]
+    return Found(count=len(caller.outbound_calls), items=items)
+
+
+def _export_outbound(caller: Caller) -> list:
+    return [{"extension": o.extension, "number": o.number_e164, "started_at": o.started_at, "answered": o.answered}
+            for o in caller.outbound_calls]
+
+
+def _erase_outbound(caller: Caller) -> int:
+    ids = [o.id for o in caller.outbound_calls]
+    for chunk in _ids_in_chunks(ids):
+        caller.db.execute(delete(OutboundCall).where(OutboundCall.id.in_(chunk)))
     return len(ids)
 
 
@@ -544,6 +572,8 @@ FINDERS: tuple[Finder, ...] = (
     Finder("calls", "Calls, transcripts, summaries and messages", _find_calls, _export_calls, _erase_calls),
     Finder("appointments", "Appointments", _find_appointments, _export_appointments, _erase_appointments),
     Finder("contacts", "Contacts", _find_contacts, _export_contacts, _erase_contacts),
+    Finder("outbound_calls", "Missed calls your team made to this number", _find_outbound, _export_outbound,
+           _erase_outbound),
     Finder("block_list", "Blocked and allowed numbers", _find_block_entries),
     Finder("webhook_deliveries", "Webhook deliveries", _find_deliveries, None, _erase_deliveries),
     Finder("unsaved_calls", "Calls not saved yet", _find_dead_letters, _export_dead_letters, _erase_dead_letters),

@@ -91,6 +91,9 @@ class CallLog(Base):
     after_hours: Mapped[bool | None]
     # The caller's number in E.164 with the organisation's country code; null: not a phone number (or not read yet).
     caller_e164: Mapped[str | None] = mapped_column(String(16))
+    # The caller was ringing back a colleague (#58): {extension, confirmed, outcome}; null: not a return call.
+    return_call: Mapped[dict | None] = mapped_column(JSON)
+    return_call_matched: Mapped[bool] = mapped_column(default=False, server_default="0", index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     __table_args__ = (

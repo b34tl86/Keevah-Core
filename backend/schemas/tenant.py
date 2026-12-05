@@ -250,6 +250,9 @@ class TenantCreate(BaseModel):
         return v
 
 
+ReturnCallWindow = Literal[24, 48, 72]  # hours a missed outbound call can be returned within (#58)
+
+
 class TenantUpdate(BaseModel):
     """Partial update. Admins may only send the PBX/AI/notification fields (enforced in the router)."""
 
@@ -287,6 +290,8 @@ class TenantUpdate(BaseModel):
     staff_match_caller_name: bool | None = None
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
+    return_calls_enabled: bool | None = None
+    return_calls_window_hours: ReturnCallWindow | None = None
     frustration_detection: bool | None = None
     frustration_action: FrustrationAction | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
@@ -377,6 +382,8 @@ class TenantOut(BaseModel):
     dial_out_enabled: bool = False
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
     allow_live_transfer: bool = False
+    return_calls_enabled: bool = False
+    return_calls_window_hours: int = 48
     # Notice frustrated callers (issue #42), and what Keeva does then.
     frustration_detection: bool = True
     frustration_action: str = "offer"
@@ -438,6 +445,16 @@ class ErasedCounts(BaseModel):
 
 class HistoryCleared(BaseModel):
     erased: ErasedCounts
+
+
+class ReturnCallStatusOut(BaseModel):
+    """How the link to the phone system's call records is doing (#58). `state` is "off" when the setting is off."""
+    enabled: bool
+    state: Literal["off", "connecting", "connected", "reconnecting", "stopped"]
+    detail: str | None = None
+    last_event_at: datetime | None = None
+    events_24h: int = 0
+    no_records_warning: str | None = None
 
 
 class PbxTestRequest(BaseModel):
