@@ -440,6 +440,8 @@ async def reschedule(db: Session, tenant: Tenant, *, call_uuid: str | None, call
 
 async def cancel(db: Session, tenant: Tenant, *, call_uuid: str | None, caller_id: str | None, number: str | None,
                  name: str | None, day: str | None, at: str | None, now: datetime | None = None) -> Appointment:
+    if not tenant.appointments_enabled:  # as _setup: a call already under way when the switch went off
+        raise BookingProblem("off", "Booking isn't available right now. Offer to take a message instead.")
     appt = _one(find_bookings(db, tenant, caller_id=caller_id, number=number, name=name, day=day, at=at, now=now))
     conn = db.get(CalendarConnection, appt.connection_id) if appt.connection_id else None
     if conn is not None and appt.provider_event_id:

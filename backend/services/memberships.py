@@ -182,6 +182,7 @@ MEMBER_NOT_FOUND = "Member not found"
 PASSWORD_OR_INVITE = "Enter a password, or send an invite instead"
 NOT_GRANTABLE = "Only these can be given to one person: {names}."
 EXTRA_NOT_HELD = "You can't give or take away {labels}: you don't have it yourself."
+EXTRAS_NEED_CHANGE_ROLE = "Only people who can change access can give extra access when inviting."
 
 
 def find_member(db: Session, tenant_id: int, user_id: int) -> Membership:
@@ -309,6 +310,8 @@ def add_member(db: Session, scope: "OrgScope", background: BackgroundTasks, spec
         default.can_export if spec.can_export is None else spec.can_export,
         None if spec.departments is None else frozenset(spec.departments),
         _extras(spec.extra_caps or [])))
+    if access.extra_caps and not (scope.is_operator or scope.can(Cap.MEMBERS_CHANGE_ROLE)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, EXTRAS_NEED_CHANGE_ROLE)
     _refuse_extras_not_held(scope, frozenset(), access.extra_caps)
     user = db.scalar(select(User).where(func.lower(User.email) == spec.email))
     if user is None:

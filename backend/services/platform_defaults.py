@@ -20,6 +20,9 @@ def get(db: Session) -> PlatformDefaults:
     row = db.get(SystemSetting, KEY)
     if row is None:
         return PlatformDefaults()
+    if not isinstance(row.value, dict):
+        log.warning("Stored platform defaults are not an object; using the built-in ones")
+        return PlatformDefaults()
     try:
         return PlatformDefaults.model_validate({**PlatformDefaults().model_dump(), **row.value})
     except ValidationError:
