@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { ErrorState } from "@/components/common/states";
 import { Spinner } from "@/components/ui/spinner";
 import { ForbiddenPage } from "@/features/errors/ErrorPages";
-import { canAny, type Capability } from "@/lib/capabilities";
+import { APPOINTMENT_CAPS, canAny, type Capability } from "@/lib/capabilities";
 import { loginUrlFor } from "@/lib/safe-next";
 import { useAuth } from "./auth";
 
@@ -42,7 +42,12 @@ export function RequireRole({ children }: { children?: ReactNode }) {
  * organisation they're using. Operators pass. The API enforces it too. */
 export function RequireCap({ cap, children }: { cap: Capability | readonly Capability[]; children?: ReactNode }) {
   const { user } = useAuth();
-  if (!canAny(user, typeof cap === "string" ? [cap] : cap)) return <ForbiddenPage />;
+  const caps = typeof cap === "string" ? [cap] : cap;
+  if (!canAny(user, caps)) {
+    // Every listed one is an Appointments permission and the organisation has the feature off: say that, not "your role".
+    const off = user?.active?.appointments_enabled === false && caps.every((c) => APPOINTMENT_CAPS.includes(c));
+    return <ForbiddenPage appointmentsOff={off} />;
+  }
   return children ?? <Outlet />;
 }
 

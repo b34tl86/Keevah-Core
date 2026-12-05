@@ -13,7 +13,7 @@ const bluebay = { tenant_id: 11, tenant_name: "Bluebay Clinic", role: "staff" as
 function meIn(memberships: Me["memberships"], activeId = 7): Me {
   const me = makeMe("owner");
   const active = memberships.find((m) => m.tenant_id === activeId)!;
-  return { ...me, memberships, active: { ...active, capabilities: me.active!.capabilities, departments: null } };
+  return { ...me, memberships, active: { ...active, capabilities: me.active!.capabilities, departments: null, appointments_enabled: true } };
 }
 
 const routes = [

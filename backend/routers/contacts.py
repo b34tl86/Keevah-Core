@@ -1,5 +1,5 @@
-"""Settings → Contacts, returning callers, and each person's dial-out PIN (Owners, Admins and operators:
-Cap.DIAL_OUT_MANAGE)."""
+"""Settings → Contacts (contacts.view, contacts.edit, contacts.delete), returning callers, and each person's dial-out
+PIN (Owners, Admins and operators: Cap.DIAL_OUT_MANAGE)."""
 from datetime import datetime
 from typing import Annotated
 
@@ -14,7 +14,10 @@ from backend.services.errors import field_error
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["contacts"])
-MANAGE = org_scope(Cap.DIAL_OUT_MANAGE)
+MANAGE = org_scope(Cap.DIAL_OUT_MANAGE)  # dial-out switch, prefix, PINs, caller settings
+VIEW = org_scope(Cap.CONTACTS_VIEW)
+EDIT = org_scope(Cap.CONTACTS_EDIT)
+DELETE = org_scope(Cap.CONTACTS_DELETE)
 NOT_FOUND = "Contact not found"
 
 
@@ -83,12 +86,12 @@ def _found(db: Session, scope: OrgScope, contact_id: int) -> contacts.Contact:
 
 
 @router.get("/contacts", response_model=list[ContactOut])
-def list_contacts(db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+def list_contacts(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
     return contacts.listed(db, scope.tenant_id)
 
 
 @router.post("/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
-def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
+def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
     if contacts.count(db, scope.tenant_id) >= contacts.MAX_CONTACTS:
         raise HTTPException(status.HTTP_409_CONFLICT, contacts.TOO_MANY)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number)
@@ -103,7 +106,7 @@ def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db)
 
 @router.put("/contacts/{contact_id}", response_model=ContactOut)
 def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session = Depends(get_db),
-                 scope: OrgScope = Depends(MANAGE)):
+                 scope: OrgScope = Depends(EDIT)):
     contact = _found(db, scope, contact_id)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number, editing=contact)
     before = {"name": contact.name, "number": contact.number}
@@ -118,7 +121,7 @@ def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session
 
 @router.post("/contacts/{contact_id}/suggestion", response_model=ContactOut)
 def answer_suggestion(contact_id: int, body: SuggestionIn, request: Request, db: Session = Depends(get_db),
-                      scope: OrgScope = Depends(MANAGE)):
+                      scope: OrgScope = Depends(EDIT)):
     """A later caller gave a different name: use it, or keep the contact's name and stop suggesting that one."""
     contact = _found(db, scope, contact_id)
     suggested = contact.suggested_name
@@ -140,7 +143,7 @@ def answer_suggestion(contact_id: int, body: SuggestionIn, request: Request, db:
 
 @router.post("/contacts/{contact_id}/merge", response_model=ContactOut)
 def merge_contacts(contact_id: int, body: MergeIn, request: Request, db: Session = Depends(get_db),
-                   scope: OrgScope = Depends(MANAGE)):
+                   scope: OrgScope = Depends(DELETE)):
     """Two contacts for the same person: `other_id` is folded into this one (its numbers, calls and dial-outs), then
     deleted. This contact keeps its name and number."""
     contact = _found(db, scope, contact_id)
@@ -160,7 +163,7 @@ def merge_contacts(contact_id: int, body: MergeIn, request: Request, db: Session
 
 @router.delete("/contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_contact(contact_id: int, request: Request, db: Session = Depends(get_db),
-                   scope: OrgScope = Depends(MANAGE)):
+                   scope: OrgScope = Depends(DELETE)):
     contact = _found(db, scope, contact_id)
     _audit(db, scope, request, "contact.deleted", {"name": contact.name, "number": contact.number})
     db.delete(contact)

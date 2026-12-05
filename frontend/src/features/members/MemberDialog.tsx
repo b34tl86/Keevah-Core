@@ -133,8 +133,13 @@ function MemberForm({
 
   const [savedAccess, setAccess] = useState<Access>(
     member
-      ? { can_read_transcripts: member.can_read_transcripts, can_export: member.can_export, departments: member.departments }
-      : { can_read_transcripts: true, can_export: false, departments: null },
+      ? {
+          can_read_transcripts: member.can_read_transcripts,
+          can_export: member.can_export,
+          departments: member.departments,
+          extra_caps: member.extra_caps ?? [],
+        }
+      : { can_read_transcripts: true, can_export: false, departments: null, extra_caps: [] },
   );
   const [touchedSwitches, setTouchedSwitches] = useState(false);
   // A new person takes the chosen role's defaults until their switches are set by hand.
@@ -186,6 +191,9 @@ function MemberForm({
       const before = member.departments === null ? null : [...member.departments].sort().join("\n");
       const after = access.departments === null ? null : [...access.departments].sort().join("\n");
       if (before !== after) body.departments = access.departments;
+      // Sent only when it changed.
+      const wasExtra = [...(member.extra_caps ?? [])].sort().join(",");
+      if (wasExtra !== [...access.extra_caps].sort().join(",")) body.extra_caps = access.extra_caps;
     }
     return body;
   };
@@ -212,7 +220,11 @@ function MemberForm({
           invite: inviting,
         };
         if (extension.trim()) body.extension = extension.trim();
-        if (hasSwitches(role)) Object.assign(body, access);
+        if (hasSwitches(role)) {
+          const { extra_caps, ...switches } = access;
+          Object.assign(body, switches);
+          if (extra_caps.length) body.extra_caps = extra_caps;
+        }
         if (!inviting) body.password = password;
         await membersApi.invite(tenantId, body);
         return "added";

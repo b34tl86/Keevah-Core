@@ -15,6 +15,7 @@ from backend.services import (
     gemini_key,
     identity,
     licence,
+    platform_defaults,
     system_status,
     two_step,
 )
@@ -169,3 +170,23 @@ async def test_smtp(
                          outcome="success" if ok else "failure", details={"detail": detail})
     db.commit()
     return {"ok": ok, "detail": detail}
+
+
+@router.get("/platform-defaults", response_model=platform_defaults.PlatformDefaults)
+def read_platform_defaults(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
+    return platform_defaults.get(db)
+
+
+@router.put("/platform-defaults", response_model=platform_defaults.PlatformDefaults)
+def update_platform_defaults(
+    body: platform_defaults.PlatformDefaults, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
+):
+    previous = platform_defaults.save(db, body, user)
+    after = body.model_dump()
+    changes = {k: [v, after[k]] for k, v in previous.model_dump().items() if after[k] != v}
+    if changes:  # sending the same again records nothing
+        audit_service.record(db, "platform.defaults_updated", tenant_id=None, actor_role="super_admin", actor=user,
+                             request=request, details={"changes": changes})
+    db.commit()
+    return platform_defaults.get(db)

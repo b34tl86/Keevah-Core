@@ -1,5 +1,7 @@
 import { useWatch, type UseFormReturn } from "react-hook-form";
 import { Link } from "react-router";
+import { useUser } from "@/auth/auth";
+import { can } from "@/lib/capabilities";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -88,6 +90,8 @@ export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }
   const prefixId = "call-outside_line_prefix";
   const staff = useSettingsHref("/settings/staff");
   const contacts = useSettingsHref("/settings/contacts");
+  // Dialling out and Contacts are separate permissions: link only to what this person may open.
+  const canOpenContacts = can(useUser(), "contacts.view");
   return (
     <SettingsSection
       id="dial-out"
@@ -100,7 +104,7 @@ export function DialOutSection({ form }: { form: UseFormReturn<SettingsValues> }
       }
       info={
         <>
-          Numbers they dial are saved to <Link to={contacts}>Contacts</Link>.
+          Numbers they dial are saved to {canOpenContacts ? <Link to={contacts}>Contacts</Link> : "Contacts"}.
         </>
       }
     >

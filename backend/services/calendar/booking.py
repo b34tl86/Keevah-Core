@@ -96,6 +96,8 @@ class Setup:
 
 def telephony_config(db: Session, tenant: Tenant) -> dict | None:
     """What a call needs to offer booking; None when the organisation hasn't set it up (no tools offered then)."""
+    if not tenant.appointments_enabled:
+        return None
     kinds = bookable_types(db, tenant.id)
     if not kinds:
         return None
@@ -103,6 +105,8 @@ def telephony_config(db: Session, tenant: Tenant) -> dict | None:
 
 
 def _setup(db: Session, tenant: Tenant, type_name: str | None) -> Setup:
+    if not tenant.appointments_enabled:
+        raise BookingProblem("off", "Booking isn't available right now. Offer to take a message instead.")
     value = stored(db, tenant.id)
     kinds = bookable_types(db, tenant.id, value)
     if not kinds:
@@ -436,6 +440,8 @@ async def reschedule(db: Session, tenant: Tenant, *, call_uuid: str | None, call
 
 async def cancel(db: Session, tenant: Tenant, *, call_uuid: str | None, caller_id: str | None, number: str | None,
                  name: str | None, day: str | None, at: str | None, now: datetime | None = None) -> Appointment:
+    if not tenant.appointments_enabled:  # as _setup: a call already under way when the switch went off
+        raise BookingProblem("off", "Booking isn't available right now. Offer to take a message instead.")
     appt = _one(find_bookings(db, tenant, caller_id=caller_id, number=number, name=name, day=day, at=at, now=now))
     conn = db.get(CalendarConnection, appt.connection_id) if appt.connection_id else None
     if conn is not None and appt.provider_event_id:

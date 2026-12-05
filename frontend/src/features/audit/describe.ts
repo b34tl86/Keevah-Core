@@ -35,6 +35,8 @@ const LABELS: Record<string, string> = {
   "user.two_step_reset": "Reset two-step sign-in",
   "user.deactivated": "Deactivated a user",
   "user.deleted": "Deleted an account",
+  "user.access_changed": "Changed what someone can see or do",
+  "platform.defaults_updated": "Changed what new organisations start with",
   "user.reactivated": "Reactivated a user",
   "user.invited": "Invited a user",
   "user.invite_resent": "Sent an invite again",
@@ -240,6 +242,17 @@ const FIELD_LABELS: Record<string, string> = {
   recognise_days: "Days to look back in calls",
   save_caller_contacts: "Save callers as contacts",
   country_code: "Country code for local numbers",
+  extra_caps: "Extra access",
+  appointments_enabled: "Appointments",
+  can_read_transcripts: "Can read transcripts",
+  can_export: "Can export call logs",
+};
+// The extra access a person can be given, as the Members page words it.
+const EXTRA_ACCESS: Record<string, string> = {
+  "contacts.view": "View contacts",
+  "contacts.edit": "Add and edit contacts",
+  "contacts.delete": "Merge and delete contacts",
+  "appointments.view": "View appointments",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {
@@ -291,6 +304,8 @@ function showField(field: string, value: unknown): string {
     return value ? "on" : "off";
   }
   if (field === "return_calls_window_hours" && typeof value === "number") return `${value} hours`;
+  if (field === "appointments_enabled" && typeof value === "boolean") return value ? "on" : "off";
+  if (field === "extra_caps" && Array.isArray(value)) return value.length ? value.map((c) => EXTRA_ACCESS[String(c)] ?? humanize(String(c))).join(", ") : "none";
   if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";
   if (field === "staff_extension_length" && value === null) return "none";
   if (field === "outside_line_prefix" && value === "") return "none";
