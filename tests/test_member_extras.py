@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from backend.models import AuditEvent, MemberRole, Membership, Role
+from backend.models import AuditEvent, MemberRole, Membership, Role, User
 from backend.permissions import (
     BUILTIN_ROLES,
     PERSON_GRANTABLE,
@@ -174,7 +174,6 @@ def test_built_ins_get_none_of_the_four():
     assert BUILTIN_ROLES["admin"].caps >= set(PERSON_GRANTABLE) <= BUILTIN_ROLES["owner"].caps
 
 
-
 def test_resending_an_extra_you_dont_hold_unchanged_is_fine(app, db, tenant, staff):
     """The dashboard sends the whole list on save: an admin without contacts.delete may add contacts.edit to someone
     who already has contacts.delete, as long as the delete stays as it was."""
@@ -194,3 +193,26 @@ def test_resending_an_extra_you_dont_hold_unchanged_is_fine(app, db, tenant, sta
     resp = actor.put(target(tenant, staff), headers=H, json={"extra_caps": ["contacts.edit", "contacts.view"]})
     assert resp.status_code == 403 and "Merge and delete contacts" in resp.json()["detail"]
     assert "contacts.delete" in membership(db, staff, tenant).extra_caps
+
+
+def test_invite_with_extras_needs_change_role(app, db, tenant, invites_on):
+    """Spec: only the people who can change access may give extras, inviting included. Inviting without extras
+    stays open to anyone who may invite."""
+    role = Role(tenant_id=tenant.id, name="Inviter", description="", is_builtin=False,
+                caps=sorted(c.value for c in Cap if c != Cap.MEMBERS_CHANGE_ROLE))
+    db.add(role)
+    db.commit()
+    inviter = authenticate(TestClient(app), make_member(db, tenant, "inviter@test.com", role))
+    body = {"email": "new@example.com", "full_name": "Ana Kaya", "role": "staff"}
+    resp = inviter.post(f"/api/tenants/{tenant.id}/members", headers=H, json={**body, "extra_caps": ["contacts.view"]})
+    assert resp.status_code == 403
+    assert db.scalar(select(User).where(User.email == "new@example.com")) is None
+    resp = inviter.post(f"/api/tenants/{tenant.id}/members", headers=H, json={**body, "extra_caps": []})
+    assert resp.status_code == 201, resp.text
+
+
+def test_operator_invites_with_extras(super_admin_client, tenant, invites_on):
+    resp = super_admin_client.post(f"/api/tenants/{tenant.id}/members", headers=H,
+                                   json={"email": "new@example.com", "full_name": "Ana Kaya", "role": "staff",
+                                         "extra_caps": ["appointments.view"]})
+    assert resp.status_code == 201 and resp.json()["extra_caps"] == ["appointments.view"]

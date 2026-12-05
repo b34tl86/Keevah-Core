@@ -185,7 +185,8 @@ def update_platform_defaults(
     previous = platform_defaults.save(db, body, user)
     after = body.model_dump()
     changes = {k: [v, after[k]] for k, v in previous.model_dump().items() if after[k] != v}
-    audit_service.record(db, "platform.defaults_updated", tenant_id=None, actor_role="super_admin", actor=user,
-                         request=request, details={"changes": changes})
+    if changes:  # sending the same again records nothing
+        audit_service.record(db, "platform.defaults_updated", tenant_id=None, actor_role="super_admin", actor=user,
+                             request=request, details={"changes": changes})
     db.commit()
     return platform_defaults.get(db)

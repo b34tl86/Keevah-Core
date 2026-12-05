@@ -43,7 +43,7 @@ class Cap(StrEnum):
     REPORTS_SHARE = "reports.share"  # share templates with roles and departments, and manage shared ones
     SETUP_RUN = "setup.run"
     AUDIT_VIEW = "audit.view"
-    DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and the contact list
+    DIAL_OUT_MANAGE = "dial_out.manage"  # staff dialling out: the switch, PINs and caller settings (contacts: CONTACTS_*)
     APPOINTMENTS_MANAGE = "appointments.manage"  # booking on calls: connected calendars, appointment types and hours
     APPOINTMENTS_VIEW = "appointments.view"  # the bookings list, and the appointments shown on a call (#60)
     CALLS_BLOCK = "calls.block"  # block and unblock callers, and keep the allow list (#35)

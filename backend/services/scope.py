@@ -86,11 +86,11 @@ def _operator_scope(user: User, tenant: Tenant | None) -> OrgScope:
 
 
 def _member_scope(db: Session, user: User, membership: Membership) -> OrgScope:
-    """What they may do is their role row's, read now: a change to the role applies on their next request."""
+    """What they may do is their role row's, read now: a change to the role applies on their next request.
+    The caps stay whole when Appointments is off: they are the actor's side of every grant rule, and require() refuses
+    the two appointment caps itself. Only what /auth/me reports drops them."""
     access, role = membership.access, roles.spec_of(db, membership)
     caps = effective_caps(role, access)
-    if not membership.tenant.appointments_enabled:
-        caps -= APPOINTMENT_CAPS
     return OrgScope(
         user=user, tenant=membership.tenant, role=role, caps=caps,
         departments=None if role.full_access else access.departments, membership_id=membership.id)

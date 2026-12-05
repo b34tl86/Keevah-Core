@@ -129,3 +129,112 @@ def test_me_reports_appointments_enabled(admin_client, super_admin_client, db, t
     assert not {"appointments.view", "appointments.manage"} & set(me["capabilities"])
     named = super_admin_client.get("/auth/me", params={"tenant_id": tenant.id}).json()["active"]
     assert named["appointments_enabled"] is False
+
+
+# ------------------------------------------------------------------ the switch off never touches who may grant what
+
+
+def members(tenant) -> str:
+    return f"/api/tenants/{tenant.id}/members"
+
+
+def test_switch_off_owner_still_manages_admins(owner_client, db, tenant, other_admin, staff, invites_on):
+    switch(db, tenant, False)
+    resp = owner_client.post(members(tenant), headers=H,
+                             json={"email": "new.admin@example.com", "full_name": "Ana Kaya", "role": "admin"})
+    assert resp.status_code == 201, resp.text
+    assert owner_client.put(f"{members(tenant)}/{other_admin.id}", headers=H,
+                            json={"extension": "201"}).status_code == 200
+    assert owner_client.put(f"{members(tenant)}/{staff.id}", headers=H, json={"role": "admin"}).status_code == 200
+    assert owner_client.delete(f"{members(tenant)}/{other_admin.id}", headers=H).status_code == 204
+    roles_listed = owner_client.get("/api/roles", params={"tenant_id": tenant.id}).json()
+    assert all(r["can_assign"] for r in roles_listed if r["key"] in ("owner", "admin"))
+
+
+def test_switch_off_appointment_role_stays_editable(admin_client, db, tenant):
+    from backend.models import Role
+
+    role = Role(tenant_id=tenant.id, name="Bookings desk", description="", is_builtin=False,
+                caps=["appointments.manage", "appointments.view", "calls.view"])
+    db.add(role)
+    db.commit()
+    switch(db, tenant, False)
+    q = {"tenant_id": tenant.id}
+    resp = admin_client.patch(f"/api/roles/{role.id}", params=q, headers=H, json={"description": "Front desk"})
+    assert resp.status_code == 200, resp.text
+    assert {"appointments.manage", "appointments.view"} <= set(resp.json()["caps"])
+    copy = admin_client.post(f"/api/roles/{role.id}/duplicate", params=q, headers=H)
+    assert copy.status_code == 201, copy.text
+    assert {"appointments.manage", "appointments.view"} <= set(copy.json()["caps"])
+
+
+def test_switch_off_extras_still_given_and_taken(owner_client, db, tenant, staff):
+    switch(db, tenant, False)
+    url = f"{members(tenant)}/{staff.id}"
+    resp = owner_client.put(url, headers=H, json={"extra_caps": ["appointments.view"]})
+    assert resp.status_code == 200 and resp.json()["extra_caps"] == ["appointments.view"]
+    resp = owner_client.put(url, headers=H, json={"extra_caps": []})
+    assert resp.status_code == 200 and resp.json()["extra_caps"] == []
+
+
+def test_switch_off_me_and_routes_still_refuse(app, owner_client, db, tenant, staff):
+    switch(db, tenant, False)
+    owner_me = owner_client.get("/auth/me").json()["active"]
+    assert not {"appointments.view", "appointments.manage"} & set(owner_me["capabilities"])
+    assert "members.change_role" in owner_me["capabilities"]
+    for path in ("/api/appointments", f"/api/tenants/{tenant.id}/calendars",
+                 f"/api/tenants/{tenant.id}/appointment-settings"):
+        resp = owner_client.get(path, params={"tenant_id": tenant.id})
+        assert (resp.status_code, resp.json()["detail"]) == (403, OFF), path
+
+
+async def test_switch_off_cancel_refuses_and_deletes_nothing(db, tenant, ready, fake):
+    from backend.services.calendar import booking
+    from tests.test_calendar_booking import NOW
+
+    appt, _ = await _book(db, tenant)
+    assert len(fake.events) == 1
+    switch(db, tenant, False)
+    with pytest.raises(booking.BookingProblem) as refused:
+        await booking.cancel(db, tenant, call_uuid="c", caller_id="+971501234567", number=None, name=None,
+                             day="2026-11-17", at=None, now=NOW)
+    assert refused.value.reason == "off"
+    assert len(fake.events) == 1 and db.get(Appointment, appt.id).status != "cancelled"
+
+
+def test_switch_off_mid_call_refuses_cancel(client, db, tenant, ready, fake):
+    url = f"/internal/appointments/{tenant.id}"
+    start = client.post(f"{url}/slots", json={"type": "Consultation"}, headers=SECRET).json()["slots"][0]["start"]
+    body = {"call_uuid": "33333333-3333-3333-3333-333333333333", "type": "Consultation", "start": start,
+            "caller_name": "Alice Wong", "caller_number": "+971501234567"}
+    assert client.post(f"{url}/book", json=body, headers=SECRET).json()["ok"]
+    assert len(fake.events) == 1
+    switch(db, tenant, False)  # the call is still going
+    refused = client.post(f"{url}/cancel", json={"call_uuid": body["call_uuid"], "caller_id": "+971501234567",
+                                                 "day": start[:10]}, headers=SECRET).json()
+    assert refused["ok"] is False and refused["reason"] == "off"
+    assert len(fake.events) == 1
+    assert db.scalar(select(Appointment.status)) != "cancelled"
+
+
+@pytest.mark.parametrize("stored", [None, ["appointments_enabled"], "off", 3])
+def test_platform_defaults_not_a_dict_falls_back(db, stored):
+    from backend.models import SystemSetting
+    from backend.services import platform_defaults
+
+    db.add(SystemSetting(key=platform_defaults.KEY, value=stored))
+    db.commit()
+    assert platform_defaults.get(db) == platform_defaults.PlatformDefaults()
+
+
+def test_platform_defaults_unchanged_put_is_not_audited(super_admin_client, db):
+    def count() -> int:
+        return len(db.scalars(select(AuditEvent).where(AuditEvent.action == "platform.defaults_updated")).all())
+
+    assert super_admin_client.put("/api/system/platform-defaults", json={"appointments_enabled": True},
+                                  headers=H).status_code == 200
+    assert count() == 0
+    super_admin_client.put("/api/system/platform-defaults", json={"appointments_enabled": False}, headers=H)
+    assert count() == 1
+    super_admin_client.put("/api/system/platform-defaults", json={"appointments_enabled": False}, headers=H)
+    assert count() == 1
