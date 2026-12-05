@@ -352,6 +352,8 @@ describe("SettingsPage: saving", () => {
       silence_hangup_seconds: 30,
       dial_out_enabled: false,
       allow_live_transfer: false,
+      return_calls_enabled: false,
+      return_calls_window_hours: 48,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -2487,5 +2489,24 @@ describe("SettingsPage: explanations behind ?", () => {
     expect(screen.getByRole("checkbox", { name: "Reduce background noise on callers' audio" })).toHaveAccessibleDescription(
       /Steady sounds like air conditioning/,
     );
+  });
+});
+
+describe("SettingsPage: return calls", () => {
+  it("puts the server's word about the phone system's sign-in on the switch", async () => {
+    mockTenantApi({
+      put: () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "return_calls_enabled"], msg: "The phone system refused the sign-in", type: "value_error" }] },
+          { status: 422 },
+        ),
+    });
+    const { user } = renderSettings({ page: "call-timing" });
+
+    const box = await screen.findByRole("checkbox", { name: /Put callers returning a missed call through/ });
+    await user.click(box);
+    await user.click(saveButton());
+    await waitFor(() => expect(box).toHaveAccessibleDescription(/The phone system refused the sign-in/));
+    expect(box).toHaveAttribute("aria-invalid", "true");
   });
 });

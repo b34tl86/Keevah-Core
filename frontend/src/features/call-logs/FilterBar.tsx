@@ -182,6 +182,23 @@ export function FilterBar({
             </Field>
             <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
               <Checkbox
+                id="call-filter-return-calls"
+                className="mt-0.5"
+                checked={filters.return_calls === true}
+                aria-describedby="call-filter-return-calls-description"
+                onCheckedChange={(checked) => onChange({ return_calls: checked === true ? true : undefined })}
+              />
+              <div className="grid gap-1">
+                <FieldLabel htmlFor="call-filter-return-calls" className="cursor-pointer">
+                  Return calls
+                </FieldLabel>
+                <FieldDescription id="call-filter-return-calls-description">
+                  Only callers who were returning a colleague&apos;s missed call.
+                </FieldDescription>
+              </div>
+            </Field>
+            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+              <Checkbox
                 id="call-filter-needs-attention"
                 className="mt-0.5"
                 checked={filters.needs_attention === true}

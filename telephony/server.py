@@ -23,6 +23,7 @@ from telephony.gemini_audio_bridge import (
     GeminiLiveBridge,
     build_system_instruction,
     build_tools,
+    checked_return_call,
     gemini_connector,
     opening_turn,
 )
@@ -91,6 +92,9 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         says_notice = bool((notice_text or "").strip())
         # Notice frustrated callers (issue #42): on unless the organisation turned it off; an older backend sends none.
         frustration = bool(config.get("frustration_detection"))
+        # A colleague missed-called this caller (#58): Keeva asks, and offers to put them through, at any hour. Never a
+        # colleague calling from their extension.
+        return_call = None if caller_staff else checked_return_call(config.get("return_call"))
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
@@ -101,10 +105,10 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,
                                      returning_caller=config.get("returning_caller"), booking=booking,
-                                     note_departments=note_departments),
+                                     note_departments=note_departments, return_call=return_call),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
                         contacts=contacts, frustration=frustration, booking=booking,
-                        note_departments=note_departments),
+                        note_departments=note_departments, return_call=bool(return_call)),
             voice=config.get("ai_voice") or "Aoede",
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),

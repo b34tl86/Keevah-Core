@@ -270,6 +270,16 @@ changes nothing. It's in the organisation's audit log, naming the token.
 curl -s -X POST https://keevah.example.com/api/v1/messages/1482/returned -H "Authorization: Bearer $KEEVAH_TOKEN"
 ```
 
+## Return calls (dashboard routes)
+
+These belong to the dashboard, not the token API: they use a signed-in session, and need `settings.reception` for the first two.
+
+| Route | |
+| --- | --- |
+| `GET /api/tenants/{id}/return-calls` | The connection's state: `enabled`, `state` (`off`, `connecting`, `connected`, `reconnecting` or `stopped`), `detail`, `last_event_at`, `events_24h` and `no_records_warning` |
+| `POST /api/tenants/{id}/return-calls/reconnect` | Asks the telephony service to connect again; answers with the same fields. Audited as `return_calls.reconnected` |
+| `GET /api/call-logs?return_calls=true` | Only calls where the caller was returning a colleague's missed call; each call carries `return_call` (`extension`, `confirmed`, `outcome`) |
+
 ## For Keevah developers: sending an event
 
 Code that records something calls `backend.services.webhooks.emit(db, tenant_id, event, payload)`. It queues one
