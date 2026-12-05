@@ -51,7 +51,8 @@ export function TakeCall({ call, compact = false }: { call: LiveCall; compact?: 
       else toast.info(`Your phone (ext ${extension}) wasn't answered. Keeva is back with the caller and will take a message.`);
     },
     onError: (e) => {
-      if (e instanceof ApiError && e.code === "no_extension") {
+      // The compact button has no form to ask in: say so, and leave the button usable.
+      if (!compact && e instanceof ApiError && e.code === "no_extension") {
         setAsking(true);
         return;
       }

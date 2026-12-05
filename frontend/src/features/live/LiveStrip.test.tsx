@@ -46,6 +46,8 @@ function mockContext(calls: LiveCall[], status: LiveState = "live") {
 }
 
 describe("LiveStrip", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("shows the count and opens the sheet", async () => {
     server.use(http.get("/api/live-calls/options", () => HttpResponse.json(OPTIONS)));
     mockContext([call(1), call(2)]);
@@ -65,7 +67,50 @@ describe("LiveStrip", () => {
     await screen.findByRole("dialog");
     mockContext([]);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /on the line now/, hidden: true })).not.toBeInTheDocument());
+  });
+
+  it("slides out before it unmounts, and is out of the accessibility tree while leaving", () => {
+    vi.useFakeTimers();
+    mockContext([call(1)]);
+    renderPage(<LiveStrip />, { me: makeMe("receptionist") });
+    const button = screen.getByRole("button", { name: "1 on the line now. Open live calls" });
+    const strip = button.parentElement!;
+    mockContext([]);
+    expect(strip).toBeInTheDocument();
+    expect(strip).toHaveAttribute("aria-hidden", "true");
+    expect(strip.className).toContain("slide-out-to-bottom-full");
     expect(screen.queryByRole("button", { name: /on the line now/ })).not.toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(150));
+    expect(strip).not.toBeInTheDocument();
+  });
+
+  it("never says nobody is on the line when calls arrive after a quiet start", () => {
+    vi.useFakeTimers();
+    mockContext([], "connecting");
+    renderPage(<LiveStrip />, { me: makeMe("receptionist") });
+    const region = () => screen.getByRole("status", { name: "" });
+    expect(region()).toHaveTextContent("");
+    mockContext([call(1), call(2)], "live");
+    expect(region()).not.toHaveTextContent("Nobody on the line");
+    act(() => void vi.advanceTimersByTime(0));
+    expect(region()).toHaveTextContent("2 on the line now");
+    mockContext([]);
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(region()).toHaveTextContent("Nobody on the line");
+  });
+
+  it("tells the person when taking a call from the strip fails, and the button stays usable", async () => {
+    server.use(
+      http.get("/api/live-calls/options", () => HttpResponse.json(OPTIONS)),
+      http.post("/api/live-calls/:uuid/take", () => HttpResponse.json({ detail: "Already taken by Alex Kim." }, { status: 409 })),
+    );
+    mockContext([call(1)]);
+    const { user } = renderPage(<LiveStrip />, { me: makeMe("receptionist") });
+    const take = await screen.findByRole("button", { name: "Take" });
+    await user.click(take);
+    expect(await screen.findByText("Already taken by Alex Kim.")).toBeInTheDocument();
+    expect(take).toBeEnabled();
   });
 
   it("keeps the calls while reconnecting", () => {
