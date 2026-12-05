@@ -1,4 +1,5 @@
 // One live-calls stream for the whole app: the dashboard and the phone strip read the same connection.
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
@@ -13,6 +14,8 @@ import {
   useLiveCalls,
   type LiveState,
 } from "@/features/dashboard/use-live-calls";
+import { callLogKeys } from "@/features/call-logs/api";
+import { dashboardKeys } from "@/features/dashboard/api";
 import { can } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
 
@@ -48,9 +51,29 @@ function Stream({
   children: ReactNode;
 }) {
   const listeners = useRef(new Set<EndedListener>());
+  const queryClient = useQueryClient();
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => pending.forEach(clearTimeout);
+  }, []);
   const onCallEnded = useCallback(
-    (uuid: string) => listeners.current.forEach((fn) => fn(uuid)),
-    [],
+    (uuid: string) => {
+      // On every page: the numbers, the call logs, Messages and its badge all follow a call ending.
+      const refresh = () => {
+        void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+        void queryClient.invalidateQueries({ queryKey: callLogKeys.all });
+      };
+      refresh();
+      // The call record (and so the numbers) is posted after the summary is written, a few seconds after hang-up.
+      const timer = setTimeout(() => {
+        timers.current.delete(timer);
+        refresh();
+      }, 5_000);
+      timers.current.add(timer);
+      listeners.current.forEach((fn) => fn(uuid));
+    },
+    [queryClient],
   );
   const live = useLiveCalls({ onCallEnded, organisation });
   // An operator's stream carries every organisation's calls; with one active, only that one's are shown.
