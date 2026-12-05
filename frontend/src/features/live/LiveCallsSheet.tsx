@@ -1,0 +1,69 @@
+import { ClockIcon } from "lucide-react";
+import { ToneBadge } from "@/components/common/badges";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SendToFallback } from "@/features/dashboard/SendToFallback";
+import { TakeCall } from "@/features/dashboard/TakeCall";
+import { AttentionLine } from "@/features/dashboard/LiveCallDialog";
+import { useNow } from "@/hooks/use-now";
+import { callReasonLabel } from "@/lib/callReasons";
+import { elapsedSince, formatClock } from "@/lib/format";
+import { liveStatus } from "@/lib/status";
+import type { LiveCall } from "@/types/api";
+import { useLiveCallsContext } from "./LiveCallsProvider";
+import { callerOf } from "./pick-call";
+
+function CallCard({ call }: { call: LiveCall }) {
+  const now = useNow();
+  const status = liveStatus(call.status);
+  const elapsed = formatClock(elapsedSince(call.started_at, now));
+  return (
+    <li className="grid gap-3 rounded-lg border p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-medium [overflow-wrap:anywhere]">{callerOf(call)}</p>
+          {call.intent && <p className="text-xs text-muted-foreground">{callReasonLabel(call.intent)}</p>}
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-sm tabular-nums" aria-label={`Call duration: ${elapsed}`}>
+          <ClockIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+          {elapsed}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <ToneBadge tone={status.tone} dot>
+          {status.label}
+        </ToneBadge>
+        {call.needs_attention && <AttentionLine reason={call.attention_reason} />}
+      </div>
+      <div className="grid gap-3 [&_button]:min-h-12">
+        <TakeCall call={call} />
+        <SendToFallback call={call} />
+      </div>
+    </li>
+  );
+}
+
+/** Every live call, as cards, in a sheet from the bottom. It closes itself when the last call ends. */
+export function LiveCallsSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { calls } = useLiveCallsContext();
+  return (
+    <Sheet open={open && calls.length > 0} onOpenChange={onOpenChange}>
+      <SheetContent side="bottom" showCloseButton={false} className="max-h-[85dvh]">
+        <SheetHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <SheetTitle>On the line now</SheetTitle>
+            <SheetDescription>Calls Keeva is handling right now.</SheetDescription>
+          </div>
+          <Button type="button" variant="ghost" className="min-h-11 shrink-0" aria-label="Close live calls" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+        </SheetHeader>
+        <ul className="grid gap-3 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {calls.map((call) => (
+            <CallCard key={call.call_uuid} call={call} />
+          ))}
+        </ul>
+      </SheetContent>
+    </Sheet>
+  );
+}
