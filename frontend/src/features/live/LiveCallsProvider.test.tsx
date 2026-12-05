@@ -1,5 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { dashboardKeys } from "@/features/dashboard/api";
+import { callLogKeys } from "@/features/call-logs/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider, ME_KEY } from "@/auth/auth";
 import { makeMe } from "@/test/render";
@@ -30,11 +32,12 @@ const Source = vi.fn(function (this: unknown) {
   });
 });
 
-function setup(me: Me, ui: React.ReactNode) {
+function setup(
+  me: Me,
+  ui: React.ReactNode,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   vi.stubGlobal("EventSource", Source);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
   client.setQueryData(ME_KEY, me);
   return render(
     <QueryClientProvider client={client}>
@@ -55,6 +58,7 @@ function Reader({ name = "r" }: { name?: string }) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   Source.mockClear();
   sources = [];
@@ -91,6 +95,20 @@ describe("LiveCallsProvider", () => {
       sources[0]!.fire("snapshot", { calls: [call("a", 7), call("b", 9)] }),
     );
     expect(screen.getByTestId("r")).toHaveTextContent("true:7");
+  });
+
+  it("refreshes the call logs and the dashboard after a call ends, then again once its record is saved, on any page", () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    setup(makeMe("admin"), <Reader />, client);
+    const keys = () => invalidate.mock.calls.map(([f]) => f?.queryKey);
+    act(() => sources[0]!.fire("call_ended", { call_uuid: "abc" }));
+    expect(keys()).toEqual([dashboardKeys.all, callLogKeys.all]);
+    act(() => void vi.advanceTimersByTime(4_999));
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    act(() => void vi.advanceTimersByTime(1));
+    expect(keys()).toEqual([dashboardKeys.all, callLogKeys.all, dashboardKeys.all, callLogKeys.all]);
   });
 
   it("calls every ended listener", () => {
