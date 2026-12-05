@@ -18,6 +18,7 @@ from backend.config import settings
 from backend.database import SessionLocal
 from backend.models import CallLog, Disposition, Membership, Tenant, User
 from backend.services import audit_service, local_time
+from backend.services.branding import EmailBrand, InlineImage, email_brand
 from backend.services.email_settings import (
     get_decrypted_smtp_password,
     get_raw_email_settings,
@@ -97,6 +98,7 @@ def _sync_send_email(
     html_content: str,
     timeout: int = 12,
     attachments: list[Attachment] | None = None,
+    inline_images: list[InlineImage] | None = None,
 ) -> tuple[bool, str]:
     """Synchronously send an email using Python's standard smtplib. A message that can't be built fails here,
     before any connection is opened, and never raises."""
@@ -107,6 +109,9 @@ def _sync_send_email(
         msg["To"] = to_email
         msg.set_content(text_content)
         msg.add_alternative(html_content, subtype="html")
+        for image in inline_images or []:
+            maintype, subtype = image.content_type.split("/", 1)
+            msg.get_payload()[1].add_related(image.data, maintype, subtype, cid=f"<{image.cid}>")
         for attachment in attachments or []:
             if (not ATTACHMENT_NAME.fullmatch(attachment.filename)
                     or attachment.content_type not in ATTACHMENT_TYPES):
@@ -168,11 +173,13 @@ async def send_email(
 
 
 def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, summary: bool = True,
-                      transcript: bool | None = None, sent_by: str | None = None) -> tuple[str, str, str]:
+                      transcript: bool | None = None, sent_by: str | None = None,
+                      brand: EmailBrand | None = None) -> tuple[str, str, str]:
     """Generate (subject, plain_text, html) for a finished call.
 
     details: who called (name, company, number, callback number, reference). summary: the intent, AI summary, action
     items and voicemail. transcript: None follows the organisation's setting. sent_by: a member sent it by hand.
+    brand: the organisation's colour, logo and footer line (#22); None leaves the email as it always was.
     The time, length and outcome of the call and the link to it are always there."""
     caller_disp = log.caller_name or "Unknown caller"
     if log.caller_company:
@@ -313,6 +320,23 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
                         <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #1e293b;">{html.escape(log.ai_summary or "No summary available.")}</p>
                     </div>"""
 
+    header_cell_html = f"""<td style="padding: 20px 24px; background: #0f172a; color: #ffffff;">
+                    <div style="font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #94a3b8;">Keevah AI Receptionist</div>
+                    <div style="font-size: 18px; font-weight: 700; margin-top: 4px;">{html.escape(tenant.name)}</div>
+                </td>"""
+    brand_footer_html = ""
+    if brand:
+        logo_html = (f'<img src="cid:{brand.logo.cid}" alt="{html.escape(tenant.name, quote=True)}" height="40" '
+                     'style="display: block; height: 40px; max-width: 200px; width: auto; margin-bottom: 10px; border: 0;">'
+                     if brand.logo else "")
+        header_cell_html = f"""<td style="padding: 20px 24px; background: {brand.color}; color: #ffffff;">
+                    {logo_html}
+                    <div style="font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #ffffff;">Keevah AI Receptionist</div>
+                    <div style="font-size: 18px; font-weight: 700; margin-top: 4px;">{html.escape(tenant.name)}</div>
+                </td>"""
+        if brand.footer:
+            brand_footer_html = f'<div style="margin-top: 8px; color: #64748b;">{html.escape(brand.footer)}</div>'
+
     html_content = f"""
     <!DOCTYPE html>
     <html>
@@ -320,10 +344,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
     <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
         <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
             <tr>
-                <td style="padding: 20px 24px; background: #0f172a; color: #ffffff;">
-                    <div style="font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #94a3b8;">Keevah AI Receptionist</div>
-                    <div style="font-size: 18px; font-weight: 700; margin-top: 4px;">{html.escape(tenant.name)}</div>
-                </td>
+                {header_cell_html}
             </tr>
             <tr>
                 <td style="padding: 24px;">
@@ -352,7 +373,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
             </tr>
             <tr>
                 <td style="padding: 16px 24px; background: #f8fafc; border-top: 1px solid #e5e7eb; font-size: 12px; color: #94a3b8; text-align: center;">
-                    {html.escape(footer)}
+                    {html.escape(footer)}{brand_footer_html}
                 </td>
             </tr>
         </table>
@@ -361,6 +382,14 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
     """
 
     return subject, plain_text, html_content
+
+
+def _send_call_email(config: SmtpConfig, to: str, subject: str, plain_text: str, html_content: str,
+                     brand: EmailBrand | None) -> tuple[bool, str]:
+    """Sends a call email, with the organisation's logo inline when it has one."""
+    if brand and brand.logo:
+        return _sync_send_email(config, to, subject, plain_text, html_content, inline_images=[brand.logo])
+    return _sync_send_email(config, to, subject, plain_text, html_content)
 
 
 def should_send_email_for_call(trigger: str, log: CallLog) -> bool:
@@ -403,8 +432,9 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tupl
     if not config:
         _record_failure(db, tenant, call_log.id, NO_SERVER, to=to)
         return False, NO_SERVER
-    subject, plain_text, html_content = format_call_email(tenant, call_log)
-    ok, msg = _sync_send_email(config, to, subject, plain_text, html_content)
+    brand = email_brand(db, tenant)
+    subject, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
+    ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
     if ok:
         log.info("Sent call summary email for call %s to %s", call_log.id, to)
         return True, ""
@@ -416,9 +446,10 @@ def send_call_to_member(db: Session, tenant: Tenant, call_log: CallLog, config: 
                         details: bool, summary: bool, transcript: bool) -> tuple[bool, str]:
     """Emails the chosen parts of a call to one member, over an encrypted connection only (the caller checks with
     is_encrypted first). A failure goes in the audit log. Returns (sent, why not)."""
+    brand = email_brand(db, tenant)
     subject, plain_text, html_content = format_call_email(
-        tenant, call_log, details=details, summary=summary, transcript=transcript, sent_by=sent_by)
-    ok, msg = _sync_send_email(config, to, subject, plain_text, html_content)
+        tenant, call_log, details=details, summary=summary, transcript=transcript, sent_by=sent_by, brand=brand)
+    ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
     if ok:
         log.info("Emailed call %s to a member, %s", call_log.id, to)
         return True, ""
@@ -454,12 +485,13 @@ def send_department_notes_job(tenant_id: int, call_log_id: int, department: str,
         if not config:
             _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, **extra)
             return
-        _, plain_text, html_content = format_call_email(tenant, call_log)
+        brand = email_brand(db, tenant)
+        _, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
         named = person or department.replace("_", " ")  # as the dashboard shows it: "customer service"
         subject = f"Call notes: {call_log.caller_name or call_log.caller_id or 'Unknown caller'} for {named}"
         if call_log.is_test:  # from Setup's test call, as the summary email says too
             subject = f"[Test call] {subject}"
-        ok, msg = _sync_send_email(config, address, subject, plain_text, html_content)
+        ok, msg = _send_call_email(config, address, subject, plain_text, html_content, brand)
         if ok:
             log.info("Sent call notes for call %s to the %s department", call_log_id, department)
         else:
@@ -496,10 +528,11 @@ def send_return_call_message_job(tenant_id: int, call_log_id: int, db_engine: An
             for address in addresses:
                 _record_failure(db, tenant, call_log_id, NO_SERVER, to=address)
             return
-        _, plain_text, html_content = format_call_email(tenant, call_log)
+        brand = email_brand(db, tenant)
+        _, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
         subject = f"[Test call] {RETURN_CALL_SUBJECT}" if call_log.is_test else RETURN_CALL_SUBJECT
         for address in addresses:
-            ok, msg = _sync_send_email(config, address, subject, plain_text, html_content)
+            ok, msg = _send_call_email(config, address, subject, plain_text, html_content, brand)
             if ok:
                 log.info("Sent a return call message for call %s to a colleague", call_log_id)
             else:

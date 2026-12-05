@@ -5,6 +5,12 @@ preview. Keep the two in step; both are tested with the same vectors.
 """
 import math
 import re
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.models import BrandLogo, Tenant
 
 _HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$")
 MIN_CONTRAST = 4.5
@@ -111,3 +117,36 @@ def for_white_text(hex: str) -> str:  # noqa: A002
 def for_dark_text(hex: str, text: str = "#14181d") -> str:  # noqa: A002
     """Dark theme: lighten until `text` reaches 4.5:1."""
     return _adjust(hex, normalise(text), 1)
+
+
+LOGO_CID = "brand-logo"
+DEFAULT_EMAIL_COLOR = "#0f172a"  # the header colour of an unbranded call email
+
+
+@dataclass(frozen=True)
+class InlineImage:
+    cid: str
+    data: bytes
+    content_type: str
+
+
+@dataclass(frozen=True)
+class EmailBrand:
+    color: str
+    footer: str | None
+    logo: InlineImage | None
+
+
+def email_brand(db: Session, tenant: Tenant) -> EmailBrand | None:
+    """What a call email shows of the organisation's branding, or None when branding isn't allowed or nothing is set.
+    The colour is the light-theme one (white text on it stays readable); the logo is the `light` variant, which sits on
+    that colour."""
+    if not tenant.branding_allowed:
+        return None
+    row = db.scalar(select(BrandLogo).where(BrandLogo.tenant_id == tenant.id, BrandLogo.variant == "light"))
+    logo = InlineImage(LOGO_CID, row.data, row.content_type) if row else None
+    color = for_white_text(tenant.brand_color) if tenant.brand_color else None
+    footer = (tenant.email_footer or "").strip() or None
+    if not (color or footer or logo):
+        return None
+    return EmailBrand(color=color or DEFAULT_EMAIL_COLOR, footer=footer, logo=logo)
