@@ -21,6 +21,19 @@ describe("brand colours", () => {
     expect(forDarkText("#ffd200")).toBe("#ffd200");
   });
 
+  it("pins exact outputs", () => {
+    expect(forWhiteText("#ffd200")).toBe("#8e7400");
+    expect(forWhiteText("#00c2ff")).toBe("#007da6");
+    expect(forDarkText("#1a3d7c")).toBe("#5980c5");
+    expect(forDarkText("#5b2a86")).toBe("#9b6ccd");
+    // gamut clipping: pure green is out of range once darkened, so chroma is reduced
+    expect(forWhiteText("#00ff00")).toBe("#008900");
+  });
+
+  it("trims whitespace", () => {
+    expect(normalise("  #ABC ")).toBe("#aabbcc");
+  });
+
   it("normalises hex", () => {
     expect(normalise("#ABC")).toBe("#aabbcc");
     expect(normalise("#AbCdEf")).toBe("#abcdef");

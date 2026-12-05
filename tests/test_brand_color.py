@@ -1,10 +1,11 @@
 import math
+import re
 
 import pytest
 
 from backend.services.branding import _to_oklch, contrast, for_dark_text, for_white_text, normalise
 
-HEX = __import__("re").compile(r"^#[0-9a-f]{6}$")
+HEX = re.compile(r"^#[0-9a-f]{6}$")
 
 
 def test_dark_navy_passes_unchanged_for_white_text():
@@ -26,12 +27,25 @@ def test_yellow_already_passes_on_dark():
     assert for_dark_text("#ffd200") == "#ffd200"
 
 
+def test_normalise_trims_whitespace():
+    assert normalise("  #ABC ") == "#aabbcc"
+
+
 def test_normalise():
     assert normalise("#ABC") == "#aabbcc"
     assert normalise("#AbCdEf") == "#abcdef"
     for bad in ("blue", "#12", "#ggg", "abcdef", ""):
         with pytest.raises(ValueError):
             normalise(bad)
+
+
+def test_pinned_outputs():
+    assert for_white_text("#ffd200") == "#8e7400"
+    assert for_white_text("#00c2ff") == "#007da6"
+    assert for_dark_text("#1a3d7c") == "#5980c5"
+    assert for_dark_text("#5b2a86") == "#9b6ccd"
+    # gamut clipping: pure green is out of range once darkened, so chroma is reduced
+    assert for_white_text("#00ff00") == "#008900"
 
 
 @pytest.mark.parametrize("c", ["#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ffd200"])
