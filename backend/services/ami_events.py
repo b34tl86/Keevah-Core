@@ -27,7 +27,6 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Self
 
 from backend.services.ami_service import (
-    BANNER_MARKER,
     AmiAuthError,
     AmiClient,
     AmiError,
@@ -58,7 +57,7 @@ class MalformedCdr(ValueError):
 @dataclass(frozen=True)
 class OutboundRules:
     country_code: str
-    time_zone: str
+    time_zone: str | None
     strip_prefixes: tuple[str, ...]  # longest first
     extension_length: int | None
     staff_extensions: frozenset[str]
@@ -149,6 +148,8 @@ class AmiEventReader(AmiClient):
     each event. `next_event` raises AmiConnectionLost when the link closes or `missed_pings` Pings in a row go
     unanswered."""
 
+    _login_events = "cdr"
+
     def __init__(self, host: str, port: int, username: str, secret: str, *, timeout: float = 5.0,
                  ping_every: float = 60.0, missed_pings: int = 2) -> None:
         super().__init__(host, port, username, secret, timeout)
@@ -159,22 +160,7 @@ class AmiEventReader(AmiClient):
         self._ping_task: asyncio.Task | None = None
 
     async def __aenter__(self) -> Self:
-        self._reader, self._writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port), self.timeout
-        )
-        try:
-            banner = (await asyncio.wait_for(self._reader.readline(), self.timeout)).decode("utf-8", "replace")
-            if BANNER_MARKER not in banner.lower():
-                raise AmiProtocolError("not an AMI service")
-            try:
-                await self.action("Login", Username=self.username, Secret=self.secret, Events="cdr")
-            except AmiProtocolError:
-                raise
-            except AmiError as exc:
-                raise AmiAuthError("Authentication failed") from exc
-        except BaseException:
-            await self._close()
-            raise
+        await super().__aenter__()
         self._ping_task = asyncio.create_task(self._ping_loop())
         return self
 
@@ -196,7 +182,7 @@ class AmiEventReader(AmiClient):
                         self._lose()
                         return
                 self._pending_pings.add(await self._send("Ping", {}))
-        except (AmiError, OSError):
+        except Exception:  # noqa: BLE001 - a dead task must not leave a silent, half-working link
             self._lose()
 
     def _lose(self) -> None:
@@ -210,7 +196,7 @@ class AmiEventReader(AmiClient):
                 raise AmiConnectionLost("the phone system stopped answering")
             try:
                 message = await self._read_message()
-            except (ConnectionError, OSError) as exc:
+            except (ConnectionError, OSError, ValueError) as exc:  # ValueError: a line over the stream limit
                 raise AmiConnectionLost("the connection to the phone system failed") from exc
             if message is None:
                 raise AmiConnectionLost("the phone system closed the connection")

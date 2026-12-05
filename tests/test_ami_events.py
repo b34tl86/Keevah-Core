@@ -135,6 +135,7 @@ async def test_check_cdr_login_refused_uses_the_sign_in_message(cdr_ami):
     cdr_ami.refuse = True
     assert await check_cdr_login("127.0.0.1", cdr_ami.port, "keevah", "bad", allow_loopback=True) == (
         False, SIGN_IN_REFUSED)
+    assert len(cdr_ami.logins) == 1  # refused once, never retried
 
 
 async def test_check_cdr_login_success_logs_off(cdr_ami):
