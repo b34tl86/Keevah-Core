@@ -51,3 +51,7 @@ __all__ += ["ReportSchedule", "ReportScheduleRecipient", "ReportScheduleRun"]
 from backend.models.return_call import OutboundCall, ReturnCallLink  # noqa: E402 - return calls (#58)
 
 __all__ += ["OutboundCall", "ReturnCallLink"]
+
+from backend.models.brand_logo import BrandLogo  # noqa: E402 - branding per organisation (#22)
+
+__all__ += ["BrandLogo"]

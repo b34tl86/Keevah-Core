@@ -173,7 +173,8 @@ def test_contacts_and_appointments_view_are_explained():
 
 
 def test_person_grantable_is_the_four_and_no_limited_built_in_has_them():
-    assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW)
+    assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
+                                Cap.BRANDING_MANAGE)
     for key in ("manager", "receptionist", "staff"):
         assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE)
 

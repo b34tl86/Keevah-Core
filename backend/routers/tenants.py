@@ -370,6 +370,8 @@ def update_tenant(
     changed.pop("email_include_transcript", None)  # audited on its own below
     domains_changed = "report_attachment_domains" in changed
     domains_before = changed.pop("report_attachment_domains", None)  # audited on its own below, as domain names only
+    branding_changed = "branding_allowed" in changed
+    changed.pop("branding_allowed", None)  # audited on its own below
     notice_changed = "ai_notice_template" in changed
     notice_before = changed.pop("ai_notice_template", None)  # and this
     waiting_changed = "waiting_audio" in changed
@@ -388,6 +390,9 @@ def update_tenant(
     if domains_changed:
         _audit(db, "tenant.report_attachment_domains_changed", scope, tenant, request,
                details={"before": list(domains_before or []), "after": list(tenant.report_attachment_domains)})
+    if branding_changed:
+        _audit(db, "tenant.branding_allowed", scope, tenant, request,
+               details={"changes": {"branding_allowed": [not tenant.branding_allowed, tenant.branding_allowed]}})
     if wiring:
         _audit(db, "tenant.wiring_changed", scope, tenant, request, details={"changes": wiring})
     if notice_changed:
