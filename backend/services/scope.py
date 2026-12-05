@@ -17,6 +17,8 @@ from backend.services import local_time, roles
 ORG_NOT_FOUND = "Organisation not found"
 CHOOSE_ORGANISATION = "Choose an organisation"
 NO_ORGANISATION = "You aren't part of an organisation"
+APPOINTMENTS_OFF = "Appointments isn't turned on for this organisation."
+APPOINTMENT_CAPS = frozenset({Cap.APPOINTMENTS_VIEW, Cap.APPOINTMENTS_MANAGE})
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,8 @@ class OrgScope:
         return cap in self.caps
 
     def require(self, cap: Cap) -> None:
+        if cap in APPOINTMENT_CAPS and self.tenant is not None and not self.tenant.appointments_enabled:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=APPOINTMENTS_OFF)  # even for operators
         if cap not in self.caps:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
 
@@ -84,8 +88,11 @@ def _operator_scope(user: User, tenant: Tenant | None) -> OrgScope:
 def _member_scope(db: Session, user: User, membership: Membership) -> OrgScope:
     """What they may do is their role row's, read now: a change to the role applies on their next request."""
     access, role = membership.access, roles.spec_of(db, membership)
+    caps = effective_caps(role, access)
+    if not membership.tenant.appointments_enabled:
+        caps -= APPOINTMENT_CAPS
     return OrgScope(
-        user=user, tenant=membership.tenant, role=role, caps=effective_caps(role, access),
+        user=user, tenant=membership.tenant, role=role, caps=caps,
         departments=None if role.full_access else access.departments, membership_id=membership.id)
 
 
