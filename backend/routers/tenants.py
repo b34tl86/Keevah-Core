@@ -41,6 +41,7 @@ from backend.services import (
     audit_service,
     memberships,
     org_erasure,
+    platform_defaults,
     setup_checklist,
     staff_pins,
     transfer_audio,
@@ -179,7 +180,10 @@ def create_tenant(
 ):
     """A new organisation, with its first Owner invited (or added) when `owner` is given: one transaction, so an
     owner that can't be added leaves no organisation behind."""
-    tenant = Tenant(**body.model_dump(exclude={"ami_password", "owner"}),
+    fields = body.model_dump(exclude={"ami_password", "owner"})
+    if fields["appointments_enabled"] is None:
+        fields["appointments_enabled"] = platform_defaults.get(db).appointments_enabled
+    tenant = Tenant(**fields,
                     ami_password_enc=encrypt_value(body.ami_password),
                     id=org_erasure.next_tenant_id(db))  # never a removed organisation's id
     db.add(tenant)

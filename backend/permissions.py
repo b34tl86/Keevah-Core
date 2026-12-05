@@ -215,7 +215,7 @@ LEGACY_ROLE = {MemberRole.owner: "admin", MemberRole.admin: "admin",
 
 # Every TenantUpdate field and the capability that changes it. None: operators only.
 TENANT_FIELD_CAPS: dict[str, Cap | None] = {
-    "name": None, "subdomain": None, "is_active": None, "show_server_status": None,
+    "name": None, "subdomain": None, "is_active": None, "show_server_status": None, "appointments_enabled": None,
     "asterisk_trunk": None, "asterisk_context": None, "sip_extension": None, "sip_password": None,
     "pbx_host": Cap.SETTINGS_RECEPTION, "pbx_port": Cap.SETTINGS_RECEPTION,
     "ami_username": Cap.SETTINGS_RECEPTION, "ami_password": Cap.SETTINGS_RECEPTION,

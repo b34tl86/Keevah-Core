@@ -252,7 +252,8 @@ def me_response(db: Session, user: User, scope: OrgScope | None) -> MeResponse:
         role=roles.public_key(here_role) if here_role else None, role_name=here_role.name if here_role else None,
         extension=here.extension if here is not None else None,
         capabilities=sorted(c.value for c in scope.caps),
-        departments=None if scope.departments is None else sorted(scope.departments))
+        departments=None if scope.departments is None else sorted(scope.departments),
+        appointments_enabled=tenant.appointments_enabled)
     if user.is_super_admin:
         legacy_role = UserRole.super_admin.value
     else:
