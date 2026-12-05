@@ -79,7 +79,7 @@ export function UserMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="h-9 gap-2 px-1.5" aria-label={`Account: ${user.full_name}`}>
+        <Button variant="ghost" className="h-11 min-w-11 gap-2 px-1.5 md:h-9 md:min-w-0" aria-label={`Account: ${user.full_name}`}>
           <span
             aria-hidden="true"
             className="flex size-7 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
