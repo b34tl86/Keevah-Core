@@ -303,4 +303,13 @@ describe("MembersPage: extra access", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ extra_caps: ["contacts.view"] });
   });
+
+  it("doesn't offer extra access to someone who may invite but not change access", async () => {
+    mockApi();
+    const { user } = render(withCaps(makeMe("admin"), { remove: ["members.change_role"] }));
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Departments")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Extra access")).not.toBeInTheDocument();
+  });
 });

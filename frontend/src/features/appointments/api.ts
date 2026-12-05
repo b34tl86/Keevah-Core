@@ -1,6 +1,6 @@
 // Appointment booking (issue #39): the platform's Google and Microsoft 365 apps (super admins), each organisation's
 // connected calendars and booking settings (appointments.manage), the OAuth return, and the appointments Keevah
-// booked on calls (calls.view). Datetimes from the API are naive UTC, as everywhere else.
+// booked on calls (appointments.view). Datetimes from the API are naive UTC, as everywhere else.
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
@@ -87,7 +87,7 @@ export interface AppointmentSettings extends AppointmentSettingsUpdate {
   time_zone: string;
 }
 
-// ---- Appointments (calls.view)
+// ---- Appointments (appointments.view)
 
 export type AppointmentWhen = "upcoming" | "past" | "all";
 

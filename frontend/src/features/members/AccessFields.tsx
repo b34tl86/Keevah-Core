@@ -56,8 +56,9 @@ export function AccessFields({
 }) {
   const id = useId();
   const can = useCan();
-  // Only what the person making the change holds themselves: nobody can hand out access they lack.
-  const grantable = EXTRA_ACCESS.filter((e) => can(e.cap));
+  // Only what the person making the change holds themselves: nobody can hand out access they lack. And only people who
+  // can change access give it at all; the API refuses an invite with extras from anyone else.
+  const grantable = can("members.change_role") ? EXTRA_ACCESS.filter((e) => can(e.cap)) : [];
   const chosen = value.departments;
   const stale = (chosen ?? []).filter((d) => !organisationDepartments.includes(d));
   const listed = [...organisationDepartments, ...stale];
