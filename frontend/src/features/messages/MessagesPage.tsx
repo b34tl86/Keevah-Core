@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
@@ -36,7 +37,26 @@ export function MessagesPage() {
     return queryClient.invalidateQueries({ queryKey: callLogKeys.all });
   };
 
+  const list = useRef<HTMLDivElement>(null);
+  // Where focus goes once the marked row has left the list: the row that took its place, or the list itself.
+  const refocus = useRef<{ id: number; index: number } | null>(null);
+
+  // A refresh between pages can shift the list, so a row may come twice: show each message once.
+  const items = useMemo(
+    () => [...new Map((messages.data?.pages.flatMap((p) => p.items) ?? []).map((m) => [m.id, m])).values()],
+    [messages.data],
+  );
+  // After the refreshed list has rendered without the marked row (the row's own button would take focus with it).
+  useEffect(() => {
+    const target = refocus.current;
+    if (!target || messages.isFetching || items.some((m) => m.id === target.id)) return;
+    refocus.current = null;
+    const buttons = list.current?.querySelectorAll<HTMLButtonElement>("button[data-mark]");
+    (buttons?.[Math.min(Math.max(target.index, 0), buttons.length - 1)] ?? list.current)?.focus();
+  }, [items, messages.isFetching]);
+
   const onMarked = async (message: Message) => {
+    refocus.current = { id: message.id, index: items.findIndex((m) => m.id === message.id) };
     toast("Marked as returned", {
       action: {
         label: "Undo",
@@ -50,13 +70,14 @@ export function MessagesPage() {
     await refresh();
   };
 
-  const items = messages.data?.pages.flatMap((p) => p.items) ?? [];
   const total = messages.data?.pages[0]?.total ?? 0;
   const canMark = can(user, "calls.mark_returned");
 
   return (
     <div className="space-y-6">
       <PageHeader title="Messages to return" description={total ? `${total} waiting` : undefined} />
+      {/* A focus target when the last message goes, so focus stays in the list rather than falling to the page. */}
+      <div ref={list} tabIndex={-1} role="group" aria-label="Messages to return" className="space-y-6 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       {messages.isPending ? (
         <div className="space-y-3" aria-hidden="true">
           {Array.from({ length: 3 }, (_, i) => (
@@ -91,6 +112,7 @@ export function MessagesPage() {
           )}
         </>
       )}
+      </div>
     </div>
   );
 }

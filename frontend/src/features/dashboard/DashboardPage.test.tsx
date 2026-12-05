@@ -6,7 +6,7 @@ import type { BoardRow } from "@/features/board/api";
 import { withCaps } from "@/test/caps";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
 import type { CallLog, Setup } from "@/types/api";
-import type { DashboardData, Message, StatusPanel, Totals } from "./api";
+import { dashboardKeys, type DashboardData, type Message, type StatusPanel, type Totals } from "./api";
 import { LiveCallsProvider } from "@/features/live/LiveCallsProvider";
 import { DashboardPage } from "./DashboardPage";
 
@@ -302,7 +302,7 @@ describe("DashboardPage: the group", () => {
     renderRoutes(routes, { path: "/?range=7d", me: superMe });
     const status = await screen.findByRole("region", { name: "Server status" });
     expectInOrder([
-      // Live calls lead on phones; from 768px the tiles come first and Live calls sits beside the chart.
+      // Live calls come first in the document; from 768px md:order-last shows them after the tiles. Phones leave them to the strip.
       screen.getByRole("region", { name: /Live calls/ }),
       screen.getByRole("region", { name: "Headline numbers" }),
       screen.getByRole("region", { name: /^Calls per day/ }),
@@ -588,6 +588,26 @@ describe("DashboardPage: one organisation", () => {
       // The record (and so the tally) is posted a few seconds after hang-up, once the summary is written.
       await act(() => vi.advanceTimersByTimeAsync(5_000));
       await waitFor(() => expect(asked).toHaveLength(3));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a call ending refreshes once, not once for the provider and again for the page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", status: "in_progress" }]);
+      withApi();
+      const { queryClient } = renderRoutes(routes, { path: "/" });
+      expect(await screen.findByText("Bob Builder")).toBeInTheDocument();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const dashboardRefreshes = () => invalidate.mock.calls.filter(([f]) => f?.queryKey === dashboardKeys.all).length;
+      live.end("uuid-1");
+      expect(dashboardRefreshes()).toBe(1);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(dashboardRefreshes()).toBe(2);
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(dashboardRefreshes()).toBe(2);
     } finally {
       vi.useRealTimers();
     }
