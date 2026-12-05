@@ -70,6 +70,24 @@ describe("LiveStrip", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /on the line now/, hidden: true })).not.toBeInTheDocument());
   });
 
+  it("doesn't reopen the sheet by itself when a new call arrives after the line went quiet", async () => {
+    server.use(http.get("/api/live-calls/options", () => HttpResponse.json(OPTIONS)));
+    mockContext([call(1)]);
+    const { user } = renderPage(<LiveStrip />, { me: makeMe("receptionist") });
+    await user.click(screen.getByRole("button", { name: "1 on the line now. Open live calls" }));
+    await screen.findByRole("dialog");
+    mockContext([]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const focused = document.activeElement;
+    mockContext([call(3)]);
+    expect(await screen.findByRole("button", { name: "1 on the line now. Open live calls" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(focused);
+    // A tap still opens it.
+    await user.click(screen.getByRole("button", { name: "1 on the line now. Open live calls" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("slides out before it unmounts, and is out of the accessibility tree while leaving", () => {
     vi.useFakeTimers();
     mockContext([call(1)]);
@@ -139,6 +157,41 @@ describe("LiveStrip", () => {
     expect(await screen.findByRole("button", { name: "Take" })).toBeInTheDocument();
     expect(tenants).toContain("9");
     expect(tenants.every((t) => t === "9")).toBe(true);
+  });
+});
+
+describe("the sheet's call cards", () => {
+  const open = async (calls: LiveCall[], me = makeMe("receptionist")) => {
+    server.use(http.get("/api/live-calls/options", () => HttpResponse.json(OPTIONS)));
+    mockContext(calls);
+    const { user } = renderPage(<LiveStrip />, { me });
+    await user.click(screen.getByRole("button", { name: /on the line now. Open live calls/ }));
+    return within(await screen.findByRole("dialog"));
+  };
+
+  it("shows the department, and who is putting the call through", async () => {
+    const dialog = await open([call(1, 7, { department: "billing_team", taken_by: "Alex Kim" })]);
+    expect(dialog.getByText("Billing team")).toBeInTheDocument();
+    expect(dialog.getByText("Being put through by Alex Kim")).toBeInTheDocument();
+  });
+
+  it("names each call's organisation for an operator with none active", async () => {
+    server.use(
+      http.get("/api/tenants", () =>
+        HttpResponse.json([
+          { id: 7, name: "Acme Corp" },
+          { id: 9, name: "Birch Dental" },
+        ]),
+      ),
+    );
+    const dialog = await open([call(1, 7), call(2, 9)], makeMe("super_admin"));
+    expect(await dialog.findByText("Acme Corp")).toBeInTheDocument();
+    expect(dialog.getByText("Birch Dental")).toBeInTheDocument();
+  });
+
+  it("leaves the organisation out for a member, whose calls are all one organisation's", async () => {
+    const dialog = await open([call(1, 7)]);
+    expect(dialog.queryByText("Acme Corp")).not.toBeInTheDocument();
   });
 });
 
