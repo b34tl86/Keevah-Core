@@ -352,6 +352,8 @@ describe("SettingsPage: saving", () => {
       silence_hangup_seconds: 30,
       dial_out_enabled: false,
       allow_live_transfer: false,
+      return_calls_enabled: false,
+      return_calls_window_hours: 48,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",

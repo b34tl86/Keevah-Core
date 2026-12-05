@@ -6,6 +6,7 @@ import type {
   HistoryCleared,
   PbxTestDraft,
   PbxTestResult,
+  ReturnCallStatus,
   RecognitionTest,
   RecognitionTestResult,
   SmtpTestResult,
@@ -19,6 +20,7 @@ export const tenantKeys = {
   list: () => ["tenants", "list"] as const,
   detail: (id: number) => ["tenants", "detail", id] as const,
   notice: (id: number) => ["tenants", "ai-notice", id] as const,
+  returnCalls: (id: number) => ["tenants", "return-calls", id] as const,
 };
 
 // Recording a wording can take Gemini up to 20 seconds; leave room beyond the usual 15.
@@ -49,10 +51,22 @@ export const aiNoticeQuery = (id: number) =>
     staleTime: 0,
   });
 
+/** The return-call connection's state; only worth asking once the setting is on. */
+export const returnCallsQuery = (id: number) =>
+  queryOptions({
+    queryKey: tenantKeys.returnCalls(id),
+    queryFn: ({ signal }) => api.get<ReturnCallStatus>(`/api/tenants/${id}/return-calls`, undefined, signal),
+    staleTime: 0,
+    // Watch it come up (or go down) without a reload.
+    refetchInterval: (query) => (["connecting", "reconnecting"].includes(query.state.data?.state ?? "") ? 4000 : false),
+  });
+
 export const tenantApi = {
   create: (body: TenantCreate) => api.post<Tenant>("/api/tenants", body),
   update: (id: number, body: TenantUpdate) => api.put<Tenant>(`/api/tenants/${id}`, body),
   testPbx: (id: number, draft?: PbxTestDraft) => api.post<PbxTestResult>(`/api/tenants/${id}/test-pbx`, draft),
+  /** Asks the telephony service to connect to the phone system again; answers with the state it's in now. */
+  reconnectReturnCalls: (id: number) => api.post<ReturnCallStatus>(`/api/tenants/${id}/return-calls/reconnect`),
   testSmtp: (id: number) => api.post<SmtpTestResult>(`/api/tenants/${id}/test-smtp`),
   /** The notice spoken with this wording (null: the standard one), as WAV bytes. Nothing is saved. */
   previewNotice: (id: number, template: string | null) =>

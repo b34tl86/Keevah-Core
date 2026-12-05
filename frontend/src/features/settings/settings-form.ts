@@ -43,6 +43,7 @@ export const SECTIONS = [
   { id: "waiting-audio", label: "Waiting audio", page: "waiting-audio", cap: "settings.reception" },
   { id: "hours", label: "Opening hours", page: "hours", cap: "settings.hours" },
   { id: "call-handling", label: "Call timing", page: "call-timing", cap: "settings.reception" },
+  { id: "return-calls", label: "Return calls", page: "call-timing", cap: "settings.reception" },
   { id: "departments", label: "Departments", page: "departments", cap: "settings.departments" },
   { id: "fallback", label: "Fallback extension", page: "departments", cap: "settings.departments" },
   // What each department's callers hear while they wait: the waiting audio's capability, not the departments'.
@@ -106,6 +107,8 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   silence_hangup_seconds: "call-handling",
   dial_out_enabled: "dial-out",
   outside_line_prefix: "dial-out",
+  return_calls_enabled: "return-calls",
+  return_calls_window_hours: "return-calls",
   notification_email: "notifications",
   email_trigger: "notifications",
   email_include_transcript: "notifications",
@@ -617,6 +620,8 @@ export function makeSchema(isSuper: boolean) {
     silence_prompt_seconds: wholeIn(5, 120),
     silence_hangup_seconds: wholeIn(10, 300),
     dial_out_enabled: z.boolean(),
+    return_calls_enabled: z.boolean(),
+    return_calls_window_hours: z.enum(["24", "48", "72"]),
     allow_live_transfer: z.boolean(),
     outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
@@ -714,6 +719,8 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     silence_prompt_seconds: String(tenant.silence_prompt_seconds ?? 15),
     silence_hangup_seconds: String(tenant.silence_hangup_seconds ?? 30),
     dial_out_enabled: tenant.dial_out_enabled ?? false,
+    return_calls_enabled: tenant.return_calls_enabled ?? false,
+    return_calls_window_hours: String(tenant.return_calls_window_hours ?? 48) as "24" | "48" | "72",
     allow_live_transfer: tenant.allow_live_transfer ?? false,
     outside_line_prefix: tenant.outside_line_prefix ?? "",
     hours_enabled: tenant.opening_hours != null,
@@ -810,6 +817,8 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     silence_prompt_seconds: Number(values.silence_prompt_seconds),
     silence_hangup_seconds: Number(values.silence_hangup_seconds),
     dial_out_enabled: values.dial_out_enabled,
+    return_calls_enabled: values.return_calls_enabled,
+    return_calls_window_hours: Number(values.return_calls_window_hours) as 24 | 48 | 72,
     allow_live_transfer: values.allow_live_transfer,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
@@ -892,6 +901,8 @@ const FIELD_CAPS: Record<string, Capability> = {
   staff_match_caller_name: "settings.departments",
   dial_out_enabled: "dial_out.manage",
   outside_line_prefix: "dial_out.manage",
+  return_calls_enabled: "settings.reception",
+  return_calls_window_hours: "settings.reception",
   waiting_audio: "settings.reception",
 };
 
@@ -929,6 +940,8 @@ const DIRECT_FIELDS = [
   "silence_prompt_seconds",
   "silence_hangup_seconds",
   "dial_out_enabled",
+  "return_calls_enabled",
+  "return_calls_window_hours",
   "allow_live_transfer",
   "outside_line_prefix",
   "staff_extension_length",
@@ -969,6 +982,8 @@ const FIELD_LABELS: Record<string, string> = {
   silence_hangup_seconds: "Then hang up after",
   dial_out_enabled: "Staff can dial outside numbers through Keevah",
   outside_line_prefix: "Outside line prefix",
+  return_calls_enabled: "Return calls",
+  return_calls_window_hours: "Return calls look-back",
   ai_fallback_extension: "Fallback extension",
   allow_live_transfer: "Let staff send live calls to the fallback",
   notification_email: "Send call summaries to",

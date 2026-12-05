@@ -225,8 +225,29 @@ export interface CallLog {
   spam_reason?: SpamReason | null;
   /** The caller was frustrated or stuck, and Keeva flagged the call (issue #42). */
   needs_attention?: boolean;
+  /** The caller was returning a colleague's missed call (#58); null or absent otherwise. */
+  return_call?: ReturnCall | null;
   created_at: string;
 }
+
+/** What a return call was: the colleague's extension, whether the caller confirmed it, and how it ended. */
+export interface ReturnCall {
+  extension: string;
+  confirmed: boolean | null;
+  outcome: "put_through" | "message" | "declined" | null;
+}
+
+/** GET /api/tenants/{id}/return-calls, and the answer to its reconnect. */
+export interface ReturnCallStatus {
+  enabled: boolean;
+  state: "off" | "connecting" | "connected" | "reconnecting" | "stopped";
+  detail: string | null;
+  last_event_at: string | null;
+  events_24h: number;
+  no_records_warning: string | null;
+}
+
+export type ReturnCallWindowHours = 24 | 48 | 72;
 
 export type SpamReason = "no_speech" | "short_repeat" | "many_calls";
 
@@ -320,6 +341,8 @@ export interface CallLogFilters {
   /** Only calls flagged as likely spam. */
   spam?: boolean;
   needs_attention?: boolean;
+  /** Only calls where the caller was returning a colleague's missed call. */
+  return_calls?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;
@@ -467,6 +490,10 @@ export interface Tenant {
   dial_out_enabled: boolean;
   /** Staff may send a call in progress to the fallback extension from the dashboard. */
   allow_live_transfer?: boolean;
+  /** Callers returning a missed call are put through to the colleague who rang them (#58). */
+  return_calls_enabled?: boolean;
+  /** How far back a missed call still counts as one to return. */
+  return_calls_window_hours?: ReturnCallWindowHours;
   /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
   frustration_detection?: boolean;
   /** What she does then: offer a person, or put them through straight away. */
@@ -558,6 +585,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   staff_match_caller_name?: boolean;
   dial_out_enabled?: boolean;
   allow_live_transfer?: boolean;
+  return_calls_enabled?: boolean;
+  return_calls_window_hours?: ReturnCallWindowHours;
   frustration_detection?: boolean;
   frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */
