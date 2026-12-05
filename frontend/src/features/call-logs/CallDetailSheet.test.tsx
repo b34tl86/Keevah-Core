@@ -661,4 +661,40 @@ describe("CallDetailRoute: appointments", () => {
     await within(dialog).findByText("Transcript");
     expect(within(dialog).queryByRole("region", { name: "Appointments" })).not.toBeInTheDocument();
   });
+
+  it("does not ask for or show appointments without View appointments, or when the organisation has them off", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    let asked = 0;
+    server.use(
+      http.get("/api/appointments", () => {
+        asked += 1;
+        return HttpResponse.json({ items: [makeAppointment()], total: 1, page: 1, page_size: 25 });
+      }),
+    );
+    const manager = makeMe("manager");
+    renderCallLogs("/call-logs/101", manager);
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("Transcript");
+    expect(within(dialog).queryByRole("region", { name: "Appointments" })).not.toBeInTheDocument();
+    expect(asked).toBe(0);
+  });
+
+  it("shows nothing when the switch is off, even for an operator", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    let asked = 0;
+    server.use(
+      http.get("/api/appointments", () => {
+        asked += 1;
+        return HttpResponse.json({ items: [makeAppointment()], total: 1, page: 1, page_size: 25 });
+      }),
+    );
+    const owner = makeMe("owner");
+    renderCallLogs("/call-logs/101", { ...owner, active: { ...owner.active!, appointments_enabled: false } });
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("Transcript");
+    expect(within(dialog).queryByRole("region", { name: "Appointments" })).not.toBeInTheDocument();
+    expect(asked).toBe(0);
+  });
 });

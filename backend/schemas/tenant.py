@@ -212,6 +212,7 @@ class TenantCreate(BaseModel):
     retention_days: RetentionDays | None = None
     ring_seconds: RingSeconds = 25
     max_call_minutes: MaxCallMinutes = 30
+    appointments_enabled: bool | None = None  # None: the platform default (operators only)
     silence_prompt_seconds: SilencePromptSeconds = 15
     silence_hangup_seconds: SilenceHangupSeconds = 30
     ai_fallback_extension: Extension
@@ -261,6 +262,7 @@ class TenantUpdate(BaseModel):
     subdomain: Subdomain | None = None
     is_active: bool | None = None
     show_server_status: bool | None = None
+    appointments_enabled: bool | None = None
     pbx_host: Hostname | None = None
     pbx_port: Port | None = None
     ami_username: AmiUser | None = None
@@ -342,7 +344,8 @@ class TenantUpdate(BaseModel):
         return v
 
 
-SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status", "asterisk_trunk",
+SUPER_ADMIN_TENANT_FIELDS = frozenset({"name", "subdomain", "is_active", "show_server_status", "appointments_enabled",
+                                       "asterisk_trunk",
                                        "asterisk_context", "sip_extension", "sip_password"})
 
 
@@ -389,6 +392,7 @@ class TenantOut(BaseModel):
     # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.
     staff_with_pin: list[str] = Field(default_factory=list)
     show_server_status: bool = False
+    appointments_enabled: bool = True
 
     notification_email: str | None = None
     email_trigger: str = "all"

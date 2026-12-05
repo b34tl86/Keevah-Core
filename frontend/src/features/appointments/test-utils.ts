@@ -83,5 +83,6 @@ export function mockAppointmentApi({
     http.get("/api/tenants/:id/calendars", () => HttpResponse.json(calendars)),
     http.get("/api/tenants/:id/appointment-settings", () => HttpResponse.json(settings)),
     http.get("/api/system/calendar-apps", () => HttpResponse.json(apps)),
+    http.get("/api/system/platform-defaults", () => HttpResponse.json({ appointments_enabled: true })),
   );
 }

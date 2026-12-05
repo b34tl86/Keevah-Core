@@ -242,9 +242,11 @@ ROWS: list[Row] = [
         body={"recognise_callers": True, "recognise_days": 0, "save_caller_contacts": True, "country_code": "971"}),
     Row("PUT", "/api/tenants/{tenant_id}/staff-pins", outsider(ADMINS, HIDDEN), body={"name": "Nobody", "pin": "2580"}),  # past the guard: 422, no such person
     Row("DELETE", "/api/tenants/{tenant_id}/staff-pins/{name}", outsider(ADMINS, HIDDEN)),
-    # --- appointment booking (issue #39): appointments.manage is Owners and Admins only; viewing is calls.view
+    # --- appointment booking (issue #39): appointments.manage is Owners and Admins only; viewing is appointments.view
     Row("GET", "/api/system/calendar-apps", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/calendar-apps", outsider(SUPER, DENY), body={}),
+    Row("GET", "/api/system/platform-defaults", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/platform-defaults", outsider(SUPER, DENY), body={"appointments_enabled": True}),
     Row("GET", "/api/tenants/{tenant_id}/calendars", outsider(ADMINS, HIDDEN)),
     # Past the guard: 400, no calendar app is set up on this server.
     Row("POST", "/api/tenants/{tenant_id}/calendars/connect", outsider(ADMINS, HIDDEN), body={"provider": "google"}),
@@ -253,7 +255,7 @@ ROWS: list[Row] = [
     Row("POST", "/api/calendars/oauth/finish", {**EVERYONE, "outsider": ALLOW}, body={"state": "not a state"}),
     Row("GET", "/api/tenants/{tenant_id}/appointment-settings", outsider(ADMINS, HIDDEN)),
     Row("PUT", "/api/tenants/{tenant_id}/appointment-settings", outsider(ADMINS, HIDDEN), body={}),
-    Row("GET", "/api/appointments", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/appointments", outsider(ADMINS, HIDDEN)),  # appointments.view: Owners and Admins; others if given it
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),

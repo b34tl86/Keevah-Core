@@ -1,6 +1,6 @@
 // Appointment booking (issue #39): the platform's Google and Microsoft 365 apps (super admins), each organisation's
 // connected calendars and booking settings (appointments.manage), the OAuth return, and the appointments Keevah
-// booked on calls (calls.view). Datetimes from the API are naive UTC, as everywhere else.
+// booked on calls (appointments.view). Datetimes from the API are naive UTC, as everywhere else.
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
@@ -24,6 +24,11 @@ export interface CalendarApps {
 export interface CalendarAppsUpdate {
   google?: { client_id: string; client_secret?: string | null };
   microsoft?: { client_id: string; client_secret?: string | null; tenant?: string };
+}
+
+/** What new organisations start with (GET and PUT /api/system/platform-defaults, operators). */
+export interface PlatformDefaults {
+  appointments_enabled: boolean;
 }
 
 // ---- Organisation: calendars and booking settings (appointments.manage)
@@ -82,7 +87,7 @@ export interface AppointmentSettings extends AppointmentSettingsUpdate {
   time_zone: string;
 }
 
-// ---- Appointments (calls.view)
+// ---- Appointments (appointments.view)
 
 export type AppointmentWhen = "upcoming" | "past" | "all";
 
@@ -129,6 +134,7 @@ export const APPOINTMENTS_PAGE_SIZE = 25;
 
 export const appointmentKeys = {
   calendarApps: ["calendar-apps"] as const,
+  platformDefaults: ["platform-defaults"] as const,
   calendars: (tenantId: number) => ["calendars", tenantId] as const,
   settings: (tenantId: number) => ["appointment-settings", tenantId] as const,
   list: (filters: AppointmentFilters, page: number) => ["appointments", filters, page] as const,
@@ -139,6 +145,12 @@ export const calendarAppsQuery = () =>
   queryOptions({
     queryKey: appointmentKeys.calendarApps,
     queryFn: ({ signal }) => api.get<CalendarApps>("/api/system/calendar-apps", undefined, signal),
+  });
+
+export const platformDefaultsQuery = () =>
+  queryOptions({
+    queryKey: appointmentKeys.platformDefaults,
+    queryFn: ({ signal }) => api.get<PlatformDefaults>("/api/system/platform-defaults", undefined, signal),
   });
 
 export const calendarsQuery = (tenantId: number) =>
@@ -162,6 +174,7 @@ export const appointmentsQuery = (filters: AppointmentFilters, page = 1) =>
   });
 
 export const appointmentApi = {
+  savePlatformDefaults: (body: PlatformDefaults) => api.put<PlatformDefaults>("/api/system/platform-defaults", body),
   saveCalendarApps: (body: CalendarAppsUpdate) => api.put<CalendarApps>("/api/system/calendar-apps", body),
   /** The address to send the browser to, at Google or Microsoft. */
   connect: (tenantId: number, body: ConnectCalendar) =>

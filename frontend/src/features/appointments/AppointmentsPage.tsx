@@ -1,4 +1,4 @@
-// /appointments: what Keevah booked on calls, upcoming first. Anyone who can see call logs (calls.view); a super
+// /appointments: what Keevah booked on calls, upcoming first. Anyone with appointments.view; a super
 // admin picks the organisation, as on the organisation settings pages.
 import { useQuery } from "@tanstack/react-query";
 import { CalendarCheckIcon } from "lucide-react";

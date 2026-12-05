@@ -18,7 +18,7 @@ export function CallAppointments({
   tenantId: number;
 }) {
   const user = useUser();
-  const allowed = can(user, "calls.view");
+  const allowed = can(user, "appointments.view");
   const list = useQuery({
     ...appointmentsQuery({ tenant_id: tenantId, when: "all", call_id: callId }),
     enabled: allowed,

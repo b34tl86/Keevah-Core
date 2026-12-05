@@ -2,8 +2,10 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { describe, expect, it } from "vitest";
+import { withCaps } from "@/test/caps";
+import { routes as appRoutes } from "@/router";
 import { fieldError, server } from "@/test/msw";
-import { makeMe, makeTenant, renderPage } from "@/test/render";
+import { makeMe, makeTenant, renderPage, renderRoutes } from "@/test/render";
 import type { CallerSettings, Contact, ContactInput, Me } from "@/types/api";
 import { ContactsPage } from "./ContactsPage";
 
@@ -370,5 +372,64 @@ describe("ContactsPage: callers", () => {
     const card = screen.getByRole("region", { name: "Returning callers" });
     await user.click(await within(card).findByRole("checkbox", { name: "Recognise returning callers" }));
     expect(within(card).queryByLabelText("Look back in calls for")).not.toBeInTheDocument();
+  });
+});
+
+describe("ContactsPage: what each permission allows", () => {
+  const viewer = () => withCaps(makeMe("staff"), { add: ["contacts.view"] });
+  const openMenu = async (user: Awaited<ReturnType<typeof renderContacts>>["user"], name: string) => {
+    await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+    return screen.findAllByRole("menuitem");
+  };
+
+  it("lets someone with only View contacts look, and nothing more", async () => {
+    mockContacts({ contacts: [...CONTACTS, SARA] });
+    const { user } = await renderContacts({ me: viewer() });
+    expect(screen.queryByRole("button", { name: "Add contact" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Rename Sara Khan/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Keep the name/ })).not.toBeInTheDocument();
+    const items = (await openMenu(user, "Ahmed at Emaar")).map((i) => i.textContent);
+    expect(items).toEqual(["See their calls"]);
+    expect(screen.queryByText("Returning callers")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Dialling out" })).not.toBeInTheDocument();
+  });
+
+  it("lets Add and edit add, edit and answer suggestions, but not merge or delete", async () => {
+    mockContacts({ contacts: [...CONTACTS, SARA] });
+    const { user } = await renderContacts({ me: withCaps(viewer(), { add: ["contacts.edit"] }) });
+    expect(screen.getByRole("button", { name: "Add contact" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename Sara Khan to Sara K" })).toBeInTheDocument();
+    const items = (await openMenu(user, "Ahmed at Emaar")).map((i) => i.textContent);
+    expect(items).toEqual(["Edit", "See their calls"]);
+  });
+
+  it("lets Merge and delete merge and delete", async () => {
+    mockContacts();
+    const { user } = await renderContacts({ me: withCaps(viewer(), { add: ["contacts.delete"] }) });
+    const items = (await openMenu(user, "Ahmed at Emaar")).map((i) => i.textContent);
+    expect(items).toEqual(["Merge…", "See their calls", "Delete"]);
+  });
+
+  it("shows the caller settings card only with dial_out.manage", async () => {
+    mockContacts();
+    await renderContacts({ me: viewer() });
+    expect(screen.queryByRole("heading", { name: "Returning callers" })).not.toBeInTheDocument();
+  });
+
+  it("opens the Contacts route, with Contacts in the Settings menu, for a contacts-only member", async () => {
+    mockContacts();
+    server.use(http.get("/api/live-calls", () => HttpResponse.json([])), http.get("/api/tenants/:id", () => HttpResponse.json(makeTenant())));
+    renderRoutes(appRoutes, { me: viewer(), path: "/settings/contacts" });
+    expect(await screen.findByRole("table", { name: "Contacts" })).toBeInTheDocument();
+    const menu = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(menu).getByRole("link", { name: "Contacts", hidden: true })).toBeInTheDocument();
+    expect(within(menu).queryByRole("link", { name: "Dialling out", hidden: true })).not.toBeInTheDocument();
+  });
+
+  it("keeps the route closed to someone without View contacts, even with dial_out.manage", async () => {
+    mockContacts();
+    server.use(http.get("/api/live-calls", () => HttpResponse.json([])));
+    renderRoutes(appRoutes, { me: withCaps(makeMe("staff"), { add: ["dial_out.manage"] }), path: "/settings/contacts" });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
   });
 });

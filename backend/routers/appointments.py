@@ -1,7 +1,7 @@
 """Appointment booking in the dashboard (issue #39).
 
 Settings → Calendar apps (operators): the server's Google and Microsoft OAuth apps. Settings → Appointments
-(Cap.APPOINTMENTS_MANAGE): connected calendars and booking settings. Appointments (Cap.CALLS_VIEW): what Keeva booked.
+(Cap.APPOINTMENTS_MANAGE): connected calendars and booking settings. Appointments (Cap.APPOINTMENTS_VIEW): what Keeva booked.
 """
 from datetime import datetime
 from typing import Literal
@@ -213,7 +213,7 @@ def list_appointments(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: Session = Depends(get_db),
-    scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW)),
+    scope: OrgScope = Depends(org_scope(Cap.APPOINTMENTS_VIEW)),
 ):
     """The bookings Keeva made. Someone limited to some departments sees those made on calls they can see."""
     query = select(Appointment).where(Appointment.tenant_id == scope.tenant_id)

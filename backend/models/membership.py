@@ -42,6 +42,9 @@ class Membership(Base):
     can_read_transcripts: Mapped[bool] = mapped_column(default=True)
     can_export: Mapped[bool] = mapped_column(default=False)
     departments: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)  # None: every department
+    # What this one person holds beyond their role (permissions.PERSON_GRANTABLE), sorted names. Always [] for
+    # Owners and Admins, who hold everything already.
+    extra_caps: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     is_active: Mapped[bool] = mapped_column(default=True)  # switched off in THIS organisation only
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who invited
@@ -57,11 +60,14 @@ class Membership(Base):
 
     @property
     def access(self) -> "Access":
-        """The stored switches as they are, departments as a frozenset. Never raises, never normalises."""
-        from backend.permissions import Access
+        """The stored switches as they are, departments as a frozenset, extras as Caps (only PERSON_GRANTABLE
+        ones: a name this version doesn't know, or one that can't be an extra, is dropped). Never raises, never
+        normalises."""
+        from backend.permissions import PERSON_GRANTABLE, Access, parse_caps
 
         return Access(self.can_read_transcripts, self.can_export,
-                      None if self.departments is None else frozenset(self.departments))
+                      None if self.departments is None else frozenset(self.departments),
+                      parse_caps(self.extra_caps) & frozenset(PERSON_GRANTABLE))
 
     @property
     def invite_status(self) -> Literal["pending", "failed"] | None:

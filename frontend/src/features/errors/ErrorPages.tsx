@@ -4,13 +4,18 @@ import { EmptyState } from "@/components/common/states";
 import { useDocumentTitle } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
 
-export function ForbiddenPage() {
-  useDocumentTitle("Access denied");
+/** The in-shell 403 page. `appointmentsOff`: the organisation has Appointments switched off, which no role changes. */
+export function ForbiddenPage({ appointmentsOff = false }: { appointmentsOff?: boolean }) {
+  useDocumentTitle(appointmentsOff ? "Appointments is off" : "Access denied");
   return (
     <EmptyState
       icon={ShieldOffIcon}
-      title="You don't have permission to view this page"
-      description="Your role doesn't include access to this area. Ask an administrator in your organisation if you need it."
+      title={appointmentsOff ? "Appointments is off" : "You don't have permission to view this page"}
+      description={
+        appointmentsOff
+          ? "Appointments isn't turned on for this organisation."
+          : "Your role doesn't include access to this area. Ask an administrator in your organisation if you need it."
+      }
       action={
         <Button asChild variant="outline">
           <Link to="/">Back to overview</Link>

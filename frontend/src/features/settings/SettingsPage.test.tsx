@@ -369,7 +369,7 @@ describe("SettingsPage: saving", () => {
     });
     // Nor the wiring (super admins only), nor an unchanged notice wording.
     for (const key of [
-      "name", "subdomain", "is_active", "show_server_status", "ami_password", "smtp_host", "smtp_password",
+      "name", "subdomain", "is_active", "show_server_status", "appointments_enabled", "ami_password", "smtp_host", "smtp_password",
       "asterisk_trunk", "asterisk_context", "ai_notice_template",
     ])
       expect(puts[0]).not.toHaveProperty(key);
@@ -846,6 +846,28 @@ describe("SettingsPage: server status on the dashboard", () => {
     mockTenantApi({ tenant: makeTenant({ show_server_status: true }) });
     renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
     expect(await screen.findByRole("checkbox", { name: /Show server status/ })).toBeChecked();
+  });
+});
+
+describe("SettingsPage: Appointments for this organisation", () => {
+  it("the operator can switch Appointments off for an organisation", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
+
+    const box = await screen.findByRole("checkbox", { name: "Appointments for this organisation" });
+    expect(box).toBeChecked();
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ appointments_enabled: false });
+  });
+
+  it("an organisation admin does not see it", async () => {
+    mockTenantApi();
+    renderSettings({ page: "phone-system" });
+    await screen.findByLabelText("PBX host / IP");
+    expect(screen.queryByRole("checkbox", { name: "Appointments for this organisation" })).not.toBeInTheDocument();
   });
 });
 

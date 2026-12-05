@@ -96,6 +96,8 @@ class Tenant(Base):
 
     # Its admins and viewers see server status on their dashboard (plain states only); set by super admins.
     show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Appointments (#60): operators switch it off per organisation; bookings and calendars are kept while it is off.
+    appointments_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
     # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)

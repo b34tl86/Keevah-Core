@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { makeMember as member } from "@/test/roles";
-import { accessSummary, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
+import { accessSummary, effectiveCaps, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
 
 describe("members api", () => {
   it("summarises access", () => {
@@ -12,6 +12,26 @@ describe("members api", () => {
       "Transcripts · All departments",
     );
     expect(accessSummary({ full_access: true, can_read_transcripts: true, can_export: true, departments: null })).toBe("Full access");
+  });
+
+  it("adds what someone has been given on top of their role", () => {
+    const base = { full_access: false, can_read_transcripts: true, can_export: false, departments: null };
+    expect(accessSummary({ ...base, extra_caps: ["contacts.edit", "contacts.view"] })).toBe("Transcripts · All departments · Contacts: edit");
+    expect(accessSummary({ ...base, extra_caps: ["contacts.view"] })).toBe("Transcripts · All departments · Contacts: view");
+    expect(accessSummary({ ...base, extra_caps: ["appointments.view", "contacts.delete", "contacts.view"] })).toBe(
+      "Transcripts · All departments · Contacts: delete · Appointments",
+    );
+    expect(accessSummary({ ...base, extra_caps: [] })).toBe("Transcripts · All departments");
+  });
+
+  it("joins extra access into what they can do, with view implied", () => {
+    const held = effectiveCaps(["calls.view"], false, {
+      can_read_transcripts: true,
+      can_export: false,
+      departments: null,
+      extra_caps: ["contacts.edit", "appointments.view"],
+    });
+    expect([...held].sort()).toEqual(["appointments.view", "calls.view", "contacts.edit", "contacts.view"]);
   });
 
   it("has switches only for roles without full access", () => {
