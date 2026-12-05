@@ -443,6 +443,16 @@ class HistoryCleared(BaseModel):
     erased: ErasedCounts
 
 
+class ReturnCallStatusOut(BaseModel):
+    """How the link to the phone system's call records is doing (#58). `state` is "off" when the setting is off."""
+    enabled: bool
+    state: Literal["off", "connecting", "connected", "reconnecting", "stopped"]
+    detail: str | None = None
+    last_event_at: datetime | None = None
+    events_24h: int = 0
+    no_records_warning: str | None = None
+
+
 class PbxTestRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

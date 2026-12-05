@@ -1,3 +1,6 @@
+import functools
+
+import anyio.from_thread
 from cryptography.fernet import InvalidToken
 from fastapi import (
     APIRouter,
@@ -28,6 +31,7 @@ from backend.schemas.tenant import (
     PbxTestRequest,
     RecognitionTest,
     RecognitionTestOut,
+    ReturnCallStatusOut,
     TenantCreate,
     TenantOut,
     TenantUpdate,
@@ -36,11 +40,13 @@ from backend.schemas.tenant import (
 )
 from backend.services import (
     ai_models,
+    ami_events,
     ai_notice,
     asterisk_config,
     audit_service,
     memberships,
     org_erasure,
+    return_call_listener,
     setup_checklist,
     staff_pins,
     transfer_audio,
@@ -65,10 +71,20 @@ STILL_ON = "Switch the organisation off first."
 CREDENTIAL_FIELDS = ("ami_password", "sip_password")
 LONG_TEXT_FIELDS = ("ai_persona_prompt", "staff_directory")  # staff_directory: names stay out of the audit
 # Phone wiring on Keevah's Asterisk: no two organisations may share a trunk or a route.
+RETURN_CALL_CREDENTIAL_FIELDS = ("pbx_host", "pbx_port", "ami_username")  # a change here restarts a stopped link
+STORED_PASSWORD_UNREADABLE = "The stored manager password could not be read. Enter it again."
 WIRING_FIELDS = {"asterisk_trunk": "trunk", "asterisk_context": "route"}
 
 
 OPERATOR_ONLY_FIELDS = "Only a super-admin can change name, subdomain, status, server status or phone wiring"
+
+
+def _secret_differs(stored_enc: str, given: str) -> bool:
+    """Whether a password in a save is not the one already stored (one that can't be read counts as different)."""
+    try:
+        return decrypt_secret(stored_enc) != given
+    except InvalidToken:
+        return True
 
 
 def _audit(db: Session, action: str, who: OrgScope | User, tenant: Tenant, request: Request, *,
@@ -285,6 +301,8 @@ def update_tenant(
              else None} for person in tenant.staff_directory or []]
     credentials_updated = [f for f in CREDENTIAL_FIELDS if changes.get(f) is not None]
     before = {f: getattr(tenant, f) for f in changes if f not in CREDENTIAL_FIELDS and hasattr(tenant, f)}
+    credentials_changed = any(f in changes for f in RETURN_CALL_CREDENTIAL_FIELDS) or (
+        changes.get("ami_password") is not None and _secret_differs(tenant.ami_password_enc, changes["ami_password"]))
     if "ami_password" in changes:
         tenant.ami_password_enc = encrypt_value(changes.pop("ami_password"))
     if "sip_password" in changes:
@@ -313,6 +331,20 @@ def update_tenant(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     if changes.get("waiting_audio") and (problem := waiting_audio.problem(db, tenant, tenant.waiting_audio)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    # Switching return calls on signs in once first, so a wrong password shows here and not as a silent stop. The
+    # check is async: this route runs in a worker thread, so it is handed to the event loop.
+    switched_on = changes.get("return_calls_enabled") is True and before.get("return_calls_enabled") is False
+    if switched_on:
+        try:
+            secret = decrypt_secret(tenant.ami_password_enc)
+        except InvalidToken:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, STORED_PASSWORD_UNREADABLE) from None
+        ok, message = anyio.from_thread.run(functools.partial(
+            ami_events.check_cdr_login, tenant.pbx_host, tenant.pbx_port, tenant.ami_username, secret))
+        if not ok:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+    if credentials_changed or switched_on:
+        return_call_listener.clear_stop(db, tenant.id)  # a new password or address deserves one fresh try
 
     # Someone renamed or removed takes their dial-out PIN with them: a PIN belongs to a person, not a name.
     if "staff_directory" in changes:
@@ -468,6 +500,24 @@ async def test_pbx_connection(
     )
     db.commit()
     return {"ok": ok, "detail": detail}
+
+
+@router.get("/{tenant_id}/return-calls", response_model=ReturnCallStatusOut)
+def get_return_calls(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_RECEPTION))):
+    return return_call_listener.status(db, scope.tenant)
+
+
+@router.post("/{tenant_id}/return-calls/reconnect", response_model=ReturnCallStatusOut)
+@limiter.limit(PBX_TEST_LIMIT)
+def reconnect_return_calls(
+    request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_RECEPTION)),
+):
+    """Lets a stopped link try again. The process that runs the timed jobs starts the listener on its next round."""
+    tenant = scope.tenant
+    return_call_listener.clear_stop(db, tenant.id)
+    _audit(db, "return_calls.reconnected", scope, tenant, request)
+    db.commit()
+    return return_call_listener.status(db, tenant)
 
 
 @router.post("/{tenant_id}/test-smtp")

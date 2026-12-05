@@ -1,0 +1,281 @@
+"""The return-call supervisor against a fake AMI server: connections, stored calls, backoff, and the stop that a
+refused sign-in leaves. No test connects to a real phone system."""
+import asyncio
+import contextlib
+import socket
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from backend import main
+from backend.models import OutboundCall, ReturnCallLink
+from backend.services import return_call_listener
+from backend.services.ami_events import SIGN_IN_REFUSED
+from backend.services.crypto import encrypt_value
+from backend.services.return_call_listener import (
+    BACKOFF,
+    CONNECTED,
+    RECONNECTING,
+    STOPPED,
+    Supervisor,
+    clear_stop,
+)
+from backend.services.scheduler import Scheduler
+from tests.ami_cdr_server import REAL_CDR, CdrAmi
+
+
+@pytest.fixture
+async def cdr_ami():
+    server = CdrAmi()
+    await server.start()
+    yield server
+    await server.stop()
+
+
+@pytest.fixture
+def factory(engine):
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+@pytest.fixture
+def recorded():
+    return []
+
+
+@pytest.fixture
+def supervisor(factory, recorded):
+    return make_supervisor(factory, recorded)
+
+
+def make_supervisor(factory, recorded, **overrides):
+    options = {"reconcile_every": 0.05, "backoff": (0.01, 0.02), "ping_every": 0.05, "allow_loopback": True,
+               "report": recorded.append}
+    return Supervisor(factory, **{**options, **overrides})
+
+
+def point_at(db, tenant, port):
+    tenant.pbx_host, tenant.pbx_port, tenant.ami_username = "127.0.0.1", port, "ami"
+    tenant.ami_password_enc = encrypt_value("s3cret")
+    tenant.return_calls_enabled = True
+    tenant.outside_line_prefix, tenant.staff_extension_length, tenant.time_zone = "9", 3, "Asia/Dubai"
+    db.commit()
+
+
+async def until(check, db=None, timeout=5.0):
+    """Waits for `check()` to hold, reading fresh data each time."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        if db is not None:
+            db.expire_all()
+        result = check()
+        if result:
+            return result
+        if loop.time() > deadline:
+            raise AssertionError("timed out waiting")
+        await asyncio.sleep(0.01)
+
+
+def link_state(db, tenant):
+    return lambda: (link := db.get(ReturnCallLink, tenant.id)) is not None and link.state
+
+
+@contextlib.asynccontextmanager
+async def running(supervisor):
+    task = asyncio.create_task(supervisor.run())
+    try:
+        yield supervisor
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await supervisor.stop()
+
+
+async def rounds(supervisor, count, pause=0.05):
+    for _ in range(count):
+        await supervisor.reconcile()
+        await asyncio.sleep(pause)
+
+
+async def test_connects_logs_in_once_and_stores_missed_outbound_calls(db, tenant, cdr_ami, supervisor):
+    point_at(db, tenant, cdr_ami.port)
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        cdr_ami.push(REAL_CDR)
+        cdr_ami.push(REAL_CDR)
+        cdr_ami.push({**REAL_CDR, "UniqueID": "2.0", "Disposition": "ANSWERED"})
+        await until(lambda: db.get(ReturnCallLink, tenant.id).events_24h == 3, db)
+    assert len(cdr_ami.logins) == 1
+    assert cdr_ami.logins[0]["Events"] == "cdr"
+    rows = db.scalars(select(OutboundCall)).all()
+    assert [(r.extension, r.number_e164, r.answered) for r in rows] == [("201", "+971501234140", False)]
+    link = db.get(ReturnCallLink, tenant.id)
+    assert link.state == "connected" and link.events_24h == 3 and link.last_event_at is not None
+    assert any(a.get("Action") == "Logoff" for a in cdr_ami.actions)  # stopping logs off
+
+
+async def test_refused_sign_in_never_retries_across_rounds_or_restarts(db, tenant, cdr_ami, factory, recorded):
+    point_at(db, tenant, cdr_ami.port)
+    cdr_ami.refuse = True
+    first = make_supervisor(factory, recorded)
+    try:
+        await rounds(first, 10)
+    finally:
+        await first.stop()
+    second = make_supervisor(factory, recorded)  # a restart of the whole application
+    try:
+        await rounds(second, 10)
+    finally:
+        await second.stop()
+    assert len(cdr_ami.logins) == 1
+    db.expire_all()
+    link = db.get(ReturnCallLink, tenant.id)
+    assert (link.state, link.detail) == ("stopped", SIGN_IN_REFUSED)
+    assert [o.ok for o in recorded if o.key == f"return_calls:{tenant.id}"][:2] == [False, False]
+    assert "sign-in refused" in recorded[0].title
+    assert "press Reconnect" in recorded[0].detail
+
+
+async def test_a_credentials_change_clears_the_stop(db, tenant, cdr_ami, supervisor):
+    point_at(db, tenant, cdr_ami.port)
+    cdr_ami.refuse = True
+    await rounds(supervisor, 4)
+    assert len(cdr_ami.logins) == 1
+    cdr_ami.refuse = False
+    clear_stop(db, tenant.id)  # what update_tenant does
+    db.commit()
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+    assert len(cdr_ami.logins) == 2
+
+
+async def test_a_drop_backs_off_and_reconnects(db, tenant, cdr_ami, supervisor, monkeypatch):
+    states = []
+    real = return_call_listener.set_state
+    monkeypatch.setattr(return_call_listener, "set_state",
+                        lambda session, tid, state, detail=None: (states.append(state), real(session, tid, state, detail))[1])
+    point_at(db, tenant, cdr_ami.port)
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        cdr_ami.drop()
+        await until(lambda: len(cdr_ami.logins) == 2 and link_state(db, tenant)() == CONNECTED, db)
+    assert RECONNECTING in states
+    assert states.index(RECONNECTING) < len(states) - 1 and states[-1] == CONNECTED
+
+
+async def test_backoff_follows_5_15_60_300_then_300(db, tenant, factory, recorded, monkeypatch):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        free_port = s.getsockname()[1]  # nothing listens here
+    point_at(db, tenant, free_port)
+    real_sleep = asyncio.sleep
+    delays = []
+
+    async def fake_sleep(delay, *args):
+        delays.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(return_call_listener.asyncio, "sleep", fake_sleep)
+    sup = make_supervisor(factory, recorded, backoff=BACKOFF)
+    key = (tenant.pbx_host, tenant.pbx_port, tenant.ami_username, tenant.ami_password_enc)
+    task = asyncio.create_task(sup._listen(tenant.id, key))
+    try:
+        for _ in range(500):
+            if len(delays) >= 6:
+                break
+            await real_sleep(0.01)
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    assert delays[:6] == [5, 15, 60, 300, 300, 300]
+
+
+async def test_two_missed_pings_mean_dropped_and_reconnect(db, tenant, cdr_ami, factory, recorded):
+    point_at(db, tenant, cdr_ami.port)
+    cdr_ami.answer_pings = False
+    sup = make_supervisor(factory, recorded, backoff=(0.6,))
+    async with running(sup):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        await until(lambda: link_state(db, tenant)() == RECONNECTING, db)
+        assert len(cdr_ami.logins) == 1  # nothing signs in again until the backoff is over
+        await until(lambda: len(cdr_ami.logins) == 2, db)
+
+
+async def test_switching_off_stops_the_listener_and_logs_off(db, tenant, cdr_ami, supervisor):
+    point_at(db, tenant, cdr_ami.port)
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        tenant.return_calls_enabled = False
+        db.commit()
+        await until(lambda: supervisor.running == {})
+        await until(lambda: any(a.get("Action") == "Logoff" for a in cdr_ami.actions))
+
+
+async def test_a_changed_password_restarts_the_listener(db, tenant, cdr_ami, supervisor):
+    point_at(db, tenant, cdr_ami.port)
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        tenant.ami_password_enc = encrypt_value("other")
+        db.commit()
+        await until(lambda: len(cdr_ami.logins) == 2, db)
+        await until(lambda: link_state(db, tenant)() == STOPPED, db)  # the fake refuses "other": stopped, once
+        await rounds(supervisor, 3)
+    assert len(cdr_ami.logins) == 2
+
+
+async def test_a_malformed_event_is_skipped_and_counted(db, tenant, cdr_ami, supervisor):
+    point_at(db, tenant, cdr_ami.port)
+    async with running(supervisor):
+        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
+        cdr_ami.push({**REAL_CDR, "UniqueID": ""})
+        cdr_ami.push(REAL_CDR)
+        await until(lambda: len(db.scalars(select(OutboundCall)).all()) == 1, db)
+        assert supervisor.malformed == {tenant.id: 1}
+
+
+async def test_a_blocked_address_stops_without_connecting_or_alerting(db, tenant, cdr_ami, factory, recorded):
+    point_at(db, tenant, cdr_ami.port)  # loopback, and this supervisor doesn't allow it
+    sup = make_supervisor(factory, recorded, allow_loopback=False)
+    try:
+        await rounds(sup, 4)
+    finally:
+        await sup.stop()
+    link = db.get(ReturnCallLink, tenant.id)
+    assert (link.state, link.detail) == (STOPPED, return_call_listener.NOT_ALLOWED)
+    assert cdr_ami.logins == [] and cdr_ami.actions == []
+    assert recorded == []
+
+
+async def test_inactive_or_unfilled_organisations_are_left_alone(db, tenant, cdr_ami, supervisor):
+    point_at(db, tenant, cdr_ami.port)
+    tenant.is_active = False
+    db.commit()
+    await rounds(supervisor, 3)
+    assert supervisor.running == {} and cdr_ami.logins == []
+
+
+@pytest.mark.parametrize("holds_lock", [False, True])
+def test_only_the_lock_holder_runs_listeners(engine, tmp_path, monkeypatch, holds_lock):
+    from fastapi.testclient import TestClient
+
+    sched = Scheduler(sessionmaker(bind=engine), lock_path=tmp_path / "s.lock")
+
+    async def start() -> bool:
+        return holds_lock
+
+    ran = []
+
+    async def fake_run(self):
+        ran.append(self)
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(sched, "start", start)
+    monkeypatch.setattr(main, "scheduler", sched)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(Supervisor, "run", fake_run)
+    with TestClient(main.create_app()):
+        pass
+    assert len(ran) == (1 if holds_lock else 0)
