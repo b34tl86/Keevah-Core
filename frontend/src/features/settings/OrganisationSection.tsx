@@ -158,6 +158,31 @@ function EditableOrganisation({ form, tenant }: { form: UseFormReturn<SettingsVa
           </Field>
         )}
       />
+
+      <Controller
+        control={control}
+        name="appointments_enabled"
+        render={({ field }) => (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="org-appointments"
+              ref={field.ref}
+              name={field.name}
+              checked={field.value}
+              onBlur={field.onBlur}
+              aria-describedby="org-appointments-description"
+              onCheckedChange={(checked) => field.onChange(checked === true)}
+            />
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor="org-appointments">Appointments for this organisation</FieldLabel>
+              <InfoTip label="Appointments for this organisation" id="org-appointments-description">
+                Off hides Appointments from everyone here, operators too, and the receptionist stops booking. Nothing is
+                deleted: turn it on again and it all comes back.
+              </InfoTip>
+            </div>
+          </Field>
+        )}
+      />
     </FieldGroup>
   );
 }

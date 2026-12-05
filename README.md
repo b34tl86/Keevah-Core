@@ -1,6 +1,6 @@
 # Keevah
 
-Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Summaries are written in English whatever language the caller spoke (a per-organisation switch; the transcript stays in the language spoken), and the call log shows which languages were spoken and can filter by language. Staff review calls in a multi-tenant admin dashboard, with a call log and ready-made reports you can save as templates and share; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
+Keevah is an AI receptionist for Grandstream UCM and Yeastar S-Series IP-PBX systems. Inbound calls are answered in real time by Google Gemini Live. The receptionist greets the caller, collects their name, company, reason for calling and any invoice or ticket number, then puts them through to the right department or person (cold or warm), takes a message, answers from the organisation's knowledge or books an appointment in Google Calendar or Microsoft 365 / Outlook. It recognises returning callers and saves them as contacts, turns away blocked numbers and likely spam before the AI answers, and flags frustrated callers and offers them a person. Every call is logged with an encrypted transcript, an AI summary and action items. Summaries are written in English whatever language the caller spoke (a per-organisation switch; the transcript stays in the language spoken), and the call log shows which languages were spoken and can filter by language. Owners and Admins can give one person extra access (Contacts, Appointments) without changing their role, and operators can switch Appointments off for an organisation. Staff review calls in a multi-tenant admin dashboard, with a call log and ready-made reports you can save as templates and share; webhooks and an API pass calls on to other systems, and Settings → Privacy finds, exports or erases one caller's data.
 
 ---
 
@@ -422,12 +422,16 @@ organisation.
 | Departments, staff list, fallback extension; opening hours | ✓ | ✓ | ✓ (unless limited to some departments) | | |
 | Knowledge: documents, URL links, notes, "Couldn't answer", Ask Keevah | ✓ | ✓ | ✓ | | |
 | Read the reception settings | ✓ | ✓ | ✓ | | |
-| Change the other reception settings, the AI notice, dialling out and contacts; resend or share a call | ✓ | ✓ | | | |
+| Change the other reception settings, the AI notice and dialling out; resend or share a call | ✓ | ✓ | | | |
+| Contacts: view; add and edit; merge and delete | ✓ | ✓ | extra access | extra access | extra access |
+| Appointments: view the list and a call's bookings (Settings → Appointments is Owners and Admins) | ✓ | ✓ | extra access | extra access | extra access |
 | Members: invite people, change their role and access, switch off, remove | ✓ | ✓ (not Owners) | | | |
 | Roles & permissions: make and change the organisation's own roles | ✓ | ✓ | | | |
 | Usage, Setup and test calls, the audit log | ✓ | ✓ | | | |
 | Webhooks and API tokens (Settings → Integrations) | ✓ | ✓ | | | |
 | Caller data requests: find, export and erase one caller's data (Settings → Privacy) | ✓ | ✓ | | | |
+
+**Extra access.** Under Settings → Members, an Owner or Admin can tick **View contacts**, **Add and edit contacts**, **Merge and delete contacts** and **View appointments** for one person, on top of their role. Add and edit and Merge and delete include View. Nobody can give what they don't hold themselves; Owners and Admins already have all four. An operator can switch Appointments off for a whole organisation, and it then disappears for everyone there.
 
 Owners and admins can also make the organisation's own roles under **Settings → Roles & permissions**: start from a
 built-in (or from empty), name it, and tick what it can do, each permission explained in a line. Built-in roles

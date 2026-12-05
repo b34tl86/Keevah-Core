@@ -25,6 +25,7 @@ from backend.permissions import (
     can_grant,
     effective_caps,
     parse_caps,
+    with_implied,
 )
 from backend.services import audit_service
 
@@ -154,7 +155,7 @@ def _caps_named(values: list[str]) -> frozenset[Cap]:
     unknown = [v for v in values if v not in {c.value for c in Cap}]
     if unknown:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"There's no permission called {unknown[0]}.")
-    return frozenset(Cap(v) for v in values)
+    return with_implied(Cap(v) for v in values)
 
 
 def _check_grantable(scope, caps: frozenset[Cap]) -> None:

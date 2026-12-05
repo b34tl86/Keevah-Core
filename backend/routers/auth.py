@@ -50,7 +50,7 @@ from backend.services import (
 from backend.services.auth_service import burn_password_check, verify_password
 from backend.services.bootstrap import needs_first_admin
 from backend.services.email_service import resolve_smtp_config
-from backend.services.scope import OrgScope, me_scope, usable_memberships
+from backend.services.scope import APPOINTMENT_CAPS, OrgScope, me_scope, usable_memberships
 from backend.services.security_policy import get_policy, requires_two_step
 
 router = APIRouter()
@@ -240,6 +240,14 @@ def _summary(db: Session, m) -> MembershipSummary:
                              role_name=role.name, time_zone=m.tenant.time_zone or "UTC", extension=m.extension)
 
 
+def reported_caps(scope: OrgScope) -> frozenset:
+    """What the dashboard is told: a member loses both appointment caps while the organisation has Appointments off.
+    An operator keeps them; the dashboard reads appointments_enabled for them. scope.caps itself stays whole."""
+    if scope.role is not None and scope.tenant is not None and not scope.tenant.appointments_enabled:
+        return scope.caps - APPOINTMENT_CAPS
+    return scope.caps
+
+
 def me_response(db: Session, user: User, scope: OrgScope | None) -> MeResponse:
     """Who the person is, the organisations they can use, and the one in use (`scope`, from me_scope) with what
     they may do there. Names come from here, not /api/tenants, which Staff can't read."""
@@ -251,8 +259,9 @@ def me_response(db: Session, user: User, scope: OrgScope | None) -> MeResponse:
         tenant_id=tenant.id, tenant_name=tenant.name, time_zone=tenant.time_zone or "UTC",
         role=roles.public_key(here_role) if here_role else None, role_name=here_role.name if here_role else None,
         extension=here.extension if here is not None else None,
-        capabilities=sorted(c.value for c in scope.caps),
-        departments=None if scope.departments is None else sorted(scope.departments))
+        capabilities=sorted(c.value for c in reported_caps(scope)),
+        departments=None if scope.departments is None else sorted(scope.departments),
+        appointments_enabled=tenant.appointments_enabled)
     if user.is_super_admin:
         legacy_role = UserRole.super_admin.value
     else:

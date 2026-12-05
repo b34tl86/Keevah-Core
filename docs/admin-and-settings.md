@@ -250,6 +250,7 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **A role in use can't be deleted:** "Move its 3 people to another role first".
 - **Changes apply at once** to everyone with the role, without signing out: every request reads the role from the
   database.
+- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the four permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete` and `appointments.view` (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all four), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete" and "Appointments" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
 - **Assigning:** pick the role when inviting someone, or on their Members entry, which shows "What they can do",
   group by group.
 - **Audit:** `role.created`, `role.updated` and `role.deleted` with the permissions before and after;
@@ -310,18 +311,19 @@ Each saved person in Staff has a **Dial-out PIN** line: "PIN set" or "No PIN", a
 
 ### Contacts
 
-Settings → **Contacts** (admins and super admins). Callers who gave their name on a call, the outside numbers staff can ask Keevah to dial by name, and contacts an admin added.
+Settings → **Contacts** (needs **View contacts**, `contacts.view`: Owners and Admins, and anyone given it as a role permission or as extra access). Callers who gave their name on a call, the outside numbers staff can ask Keevah to dial by name, and contacts an admin added.
 
 - **The list** shows each contact's name, where it came from (**From a call**, **Dial-out** or **Added by an admin**), its number (as dialled in the UAE: 050 123 4567, 04 234 5678; other countries as +44…), the numbers merged into it, its last call and number of calls, and when it was last dialled, by whom and how many times. Search finds a contact by name or by any of its numbers however it's typed; the filter shows one source at a time.
 - **Their calls:** the number of calls, and **See their calls** in the row's menu, open Call logs filtered to the contact's number.
 - **Filled in by dial-outs:** each number staff dial is saved with the name they gave, or as the number when they gave none, marked Dial-out. Dialling it again updates its count; it's never added twice.
 - **Add, Edit and Delete:** a name (up to 80 characters: letters, digits, spaces and `. ' - & , ( )`, each once per organisation) and a UAE mobile or landline number, each number once. A contact saved from a call keeps its own number (from any country) when only its name changes. Delete asks first. Up to 1,000 contacts added by admins or dialled by staff per organisation; contacts from calls don't count towards that (up to 5,000 of them). A deleted number dialled again is saved again.
+- **Who can do what:** `contacts.view` opens the page and the list; `contacts.edit` (Add and edit contacts) adds **Add contact**, **Edit** and **Use it** or **Keep** on a suggested name; `contacts.delete` (Merge and delete contacts) adds **Merge** and **Delete**. Edit and delete always include view. The Returning callers card and the links to Dialling out need `dial_out.manage`. A person can be given these without a role change: see **Extra access** under Roles and permissions.
 - **Merge:** two contacts for the same person become one. The one you opened keeps its name and number; the other's numbers, calls and dial-outs move to it, and the other is deleted. Calls from any of its numbers are recognised as the contact.
 - **The audit log** records `contact.created`, `contact.updated`, `contact.merged` and `contact.deleted` with the name and number, and `contacts.caller_settings_changed` with what changed.
 
 ### Returning callers (issue #41)
 
-The **Returning callers** card at the top of Settings → Contacts (admins and super admins).
+The **Returning callers** card at the top of Settings → Contacts (needs `dial_out.manage`: Owners and Admins).
 
 - **Recognise returning callers** (on by default): at the start of a call, Keevah looks the caller's number up in Contacts first, then in the organisation's calls from the last **30 days** (7 days to a year). A contact is recognised however long ago they last called, and after data retention has deleted their calls.
 - **What Keeva is told:** the caller's name, if known, and whether a message they left is still waiting to be returned (which day, and which department has it). Never what was said, never a transcript. Calls from a recognised staff extension aren't treated as returning callers.
@@ -547,8 +549,10 @@ bookings Keevah made, found by the number they're calling from and the day (or a
 name it was booked under). A caller who gives an email address gets a confirmation (booked, moved or cancelled)
 through the platform's email server, only over an encrypted connection.
 
-**Appointments** (sidebar, `calls.view`): upcoming, past or all bookings, each linked to the call it was made on. A
-call's page shows the bookings made, moved or cancelled on it. Someone limited to some departments sees only bookings
+**Appointments** (sidebar, `appointments.view`: Owners and Admins, or anyone given **View appointments** as a role permission or as extra access, and only while the organisation has Appointments switched on): upcoming, past or all bookings, each linked to the call it was made on. A
+call's page shows the bookings made, moved or cancelled on it (also with `appointments.view`).
+
+**The organisation switch.** Operators turn Appointments on or off for an organisation with **Appointments for this organisation** (Settings → Phone system → Organisation; operators only). Off, the sidebar entry, Settings → Appointments and the bookings on calls disappear for everyone there, operators included, the API answers "Appointments isn't turned on for this organisation." (403), and the receptionist doesn't offer booking. Nothing is deleted. **Settings → Calendar apps → New organisations get Appointments** sets what an organisation created from now on starts with (on by default); organisations that exist keep their own setting. The change is audited as `platform.defaults_updated`. Someone limited to some departments sees only bookings
 made on calls they can see.
 
 ## 4. Permission matrix (enforced by the API)
@@ -579,8 +583,12 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | | |
 | `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | | |
 | `settings.ai_notice`: notice wording, on/off, Listen | ✓ | ✓ | | | |
-| `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, contacts | ✓ | ✓ | | | |
-| `appointments.manage`: Settings → Appointments: connect and disconnect calendars, appointment types, bookable hours, booking rules (viewing appointments is `calls.view`) | ✓ | ✓ | | | |
+| `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, the returning caller settings | ✓ | ✓ | | | |
+| `contacts.view`: open Contacts and see the list | ✓ | ✓ | extra | extra | extra |
+| `contacts.edit`: add and edit contacts, answer a suggested name (includes `contacts.view`) | ✓ | ✓ | extra | extra | extra |
+| `contacts.delete`: merge and delete contacts (includes `contacts.view`) | ✓ | ✓ | extra | extra | extra |
+| `appointments.view`: the Appointments page and a call's bookings | ✓ | ✓ | extra | extra | extra |
+| `appointments.manage`: Settings → Appointments: connect and disconnect calendars, appointment types, bookable hours, booking rules | ✓ | ✓ | | | |
 | `knowledge.view`: knowledge, Couldn't answer, Ask Keevah (read only without `knowledge.edit`) | ✓ | ✓ | ✓ | | |
 | `knowledge.edit`: upload, add, change and remove knowledge; answer or dismiss questions | ✓ | ✓ | ✓ | | |
 | `members.view`: the Members page and the roles list | ✓ | ✓ | | | |

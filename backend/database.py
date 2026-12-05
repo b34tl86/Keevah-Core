@@ -172,6 +172,8 @@ def run_migrations(eng: Engine) -> None:
         # comes from create_all; services/roles.py seeds the built-ins and fills role_id in at start-up.
         _ensure_column(conn, "memberships", "role_id", "INTEGER REFERENCES roles(id)")
         _ensure_column(conn, "memberships", "extension", "VARCHAR(15)")
+        # Per-person extra permissions (#60, #61): what one member holds beyond their role, as sorted names.
+        _ensure_column(conn, "memberships", "extra_caps", "JSON NOT NULL DEFAULT '[]'")
         # Staff recognition (issue #28): how the PBX shows an extension, and what each call's caller ID matched.
         _ensure_column(conn, "tenants", "staff_extension_length", "INTEGER")
         _ensure_column(conn, "tenants", "staff_strip_prefixes", "JSON NOT NULL DEFAULT '[]'")
@@ -205,6 +207,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "save_caller_contacts", "BOOLEAN NOT NULL DEFAULT 1")
         _ensure_column(conn, "tenants", "country_code", "VARCHAR(3) NOT NULL DEFAULT '971'")
         _ensure_column(conn, "tenants", "report_epoch", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "appointments_enabled", "BOOLEAN NOT NULL DEFAULT 1")
         contact_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contacts)")).fetchall()}
         if contact_cols and "source" not in contact_cols:
             _ensure_column(conn, "contacts", "source", "VARCHAR(10) NOT NULL DEFAULT 'admin'")
