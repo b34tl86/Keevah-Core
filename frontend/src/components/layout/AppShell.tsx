@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
+import { LiveCallsProvider } from "@/features/live/LiveCallsProvider";
 import { SettingsSearchShortcut } from "@/features/settings-search/SettingsSearch";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn } from "@/lib/format";
@@ -95,7 +96,9 @@ export function AppShell() {
         Skip to content
       </a>
       <AppSidebar />
-      <ShellContent />
+      <LiveCallsProvider>
+        <ShellContent />
+      </LiveCallsProvider>
       <SettingsSearchShortcut />
     </SidebarProvider>
   );

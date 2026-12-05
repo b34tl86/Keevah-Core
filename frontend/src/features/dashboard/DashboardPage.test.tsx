@@ -7,7 +7,14 @@ import { withCaps } from "@/test/caps";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
 import type { CallLog, Setup } from "@/types/api";
 import type { DashboardData, Message, StatusPanel, Totals } from "./api";
+import { LiveCallsProvider } from "@/features/live/LiveCallsProvider";
 import { DashboardPage } from "./DashboardPage";
+
+const page = (
+  <LiveCallsProvider>
+    <DashboardPage />
+  </LiveCallsProvider>
+);
 
 /** A live-calls stream that connects with `calls` on the line, and can end one of them. */
 function stream(calls: object[] = []) {
@@ -193,8 +200,8 @@ function expectInOrder(regions: HTMLElement[]) {
 }
 
 const routes = [
-  { path: "/", element: <DashboardPage /> },
-  { path: "/organisations/:tenantId", element: <DashboardPage /> },
+  { path: "/", element: page },
+  { path: "/organisations/:tenantId", element: page },
   { path: "/call-logs/:id", element: <p>Call detail</p> },
   { path: "/call-logs", element: <p>All logs</p> },
 ];
@@ -814,7 +821,7 @@ describe("DashboardPage: the setup banner", () => {
         path: "/",
         element: (
           <main id="main" tabIndex={-1}>
-            <DashboardPage />
+            {page}
           </main>
         ),
       },

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cityOf } from "@/features/board/parts";
 import { callLogKeys } from "@/features/call-logs/api";
+import { useLiveCallsContext, useOnCallEnded } from "@/features/live/LiveCallsProvider";
 import { SetupBanner } from "@/features/setup/SetupBanner";
 import { pluralize } from "@/lib/format";
 import { SETTINGS_CAPS } from "@/components/layout/nav";
@@ -33,7 +34,6 @@ import { ServerStatusPanel } from "./ServerStatusPanel";
 import { StatusPill } from "./StatusPill";
 import { UpdatedAgo } from "./UpdatedAgo";
 import { UpdateNotice } from "./UpdateNotice";
-import { useLiveCalls } from "./use-live-calls";
 import { WhatCallersWanted } from "./WhatCallersWanted";
 
 // From 1280px: a wide section beside a narrow one, two lists side by side, or three.
@@ -82,8 +82,9 @@ export function DashboardPage() {
     [queryClient],
   );
 
-  const live = useLiveCalls({ onCallEnded, organisation: user.active?.tenant_id ?? null });
-  // A super admin's stream carries every organisation's calls; everyone else's is already their own.
+  useOnCallEnded(onCallEnded);
+  const live = useLiveCallsContext();
+  // The provider keeps an operator to the active organisation; on an organisation's own page, narrow to that one.
   const calls = useMemo(
     () => (isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls),
     [isSuper, tenantId, live.calls],
