@@ -45,6 +45,8 @@ const SLIDE_MS = 150;
 export function LiveStrip() {
   const { enabled, calls } = useLiveCallsContext();
   const [open, setOpen] = useState(false);
+  // The sheet opens only from a tap: once nobody is on the line it forgets it was open, so the next call can't reopen it.
+  if (open && calls.length === 0) setOpen(false);
   const [seenCalls, setSeenCalls] = useState(false);
   const announcement = useAnnounce(calls.length, seenCalls || calls.length > 0);
   const picked = pickCall(calls);
