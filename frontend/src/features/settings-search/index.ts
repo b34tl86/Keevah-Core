@@ -248,6 +248,13 @@ export const SETTINGS: readonly Setting[] = [
     id: "dial-out-enabled",
     words: ["dial out", "outbound", "outside line", "call out", "external calls"],
   },
+  {
+    ...TIMING,
+    label: "Put callers returning a missed call through to the colleague who rang them",
+    section: "Return calls",
+    id: "return-calls-enabled",
+    words: ["return call", "call back", "callback", "missed call", "ring back", "returning a call"],
+  },
   // The prefix only shows while dial-out is on, so it opens at the switch above it.
   {
     ...DIAL_OUT,

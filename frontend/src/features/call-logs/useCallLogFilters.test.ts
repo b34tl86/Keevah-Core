@@ -1,4 +1,4 @@
-import { isIsoDate, parseCallLogFilters, parsePage } from "./useCallLogFilters";
+import { FILTER_KEYS, FILTER_LABELS, isIsoDate, parseCallLogFilters, parsePage } from "./useCallLogFilters";
 
 const parse = (qs: string, canFilterTenant = false) => parseCallLogFilters(new URLSearchParams(qs), canFilterTenant);
 
@@ -54,5 +54,14 @@ describe("parsePage", () => {
     expect(parsePage("-2")).toBe(1);
     expect(parsePage("2.5")).toBe(1);
     expect(parsePage("abc")).toBe(1);
+  });
+});
+
+describe("return calls filter", () => {
+  it("reads ?return_calls=true, and ignores any other value", () => {
+    expect(parse("return_calls=true")).toEqual({ return_calls: true });
+    expect(parse("return_calls=1")).toEqual({});
+    expect(FILTER_KEYS.indexOf("return_calls")).toBe(FILTER_KEYS.indexOf("needs_attention") + 1);
+    expect(FILTER_LABELS.return_calls).toBe("Return calls");
   });
 });

@@ -1,5 +1,14 @@
 // Words the call pages share.
 import { humanize } from "@/lib/format";
+import type { ReturnCall } from "@/types/api";
+
+const RETURN_OUTCOMES = { put_through: "put through", message: "message taken", declined: "caller said no" } as const;
+
+/** What the call page says about a caller returning a colleague's missed call. */
+export function returnCallLine(rc: ReturnCall): string {
+  const line = `Returning a call from ext ${rc.extension}`;
+  return rc.outcome ? `${line} · ${RETURN_OUTCOMES[rc.outcome]}` : line;
+}
 
 export const TRANSCRIPT_HIDDEN = "Transcripts are hidden for you. Ask an admin if you need them.";
 
