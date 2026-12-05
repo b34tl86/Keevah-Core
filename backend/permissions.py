@@ -101,7 +101,7 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                       "Departments, the staff directory, the fallback extension and live transfers."),
     Cap.SETTINGS_HOURS: CapInfo("Reception", "Edit opening hours", "When staff take transferred calls."),
     Cap.DIAL_OUT_MANAGE: CapInfo("Reception", "Manage dialling out",
-                                 "Whether staff can have Keeva ring outside numbers, their PINs and the contacts."),
+                                 "The dial-out switch, the outside-line prefix, staff PINs and caller settings."),
     Cap.APPOINTMENTS_MANAGE: CapInfo("Reception", "Manage appointments",
                                      "Connect calendars and choose what callers can book, and when."),
     Cap.APPOINTMENTS_VIEW: CapInfo("Reception", "View appointments",
