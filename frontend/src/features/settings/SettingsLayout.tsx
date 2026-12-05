@@ -57,7 +57,7 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
       { path: "/settings/departments", label: "Departments", scoped: true, form: "departments" },
       { path: "/settings/staff", label: "Staff directory", scoped: true, form: "staff" },
       { path: "/settings/dial-out", label: "Dialling out", scoped: true, form: "dial-out" },
-      { path: "/settings/contacts", label: "Contacts", scoped: true, cap: "dial_out.manage" },
+      { path: "/settings/contacts", label: "Contacts", scoped: true, cap: "contacts.view" },
       { path: "/settings/blocked-numbers", label: "Blocked numbers", scoped: true, cap: "calls.block" },
     ],
   },

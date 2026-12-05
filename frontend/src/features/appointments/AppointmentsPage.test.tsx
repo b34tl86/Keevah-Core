@@ -1,8 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
+import { routes as appRoutes } from "@/router";
+import { withCaps } from "@/test/caps";
 import { server } from "@/test/msw";
-import { makeMe, makeTenant, renderPage } from "@/test/render";
+import { makeMe, makeTenant, renderPage, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import type { Appointment } from "./api";
 import { AppointmentsPage } from "./AppointmentsPage";
@@ -94,5 +96,15 @@ describe("formatWhen", () => {
     expect(formatWhen("2026-11-18T06:30:00", "Asia/Dubai", now)).toBe("Wed 18 Nov, 10:30");
     expect(formatWhen("2027-01-04T05:00:00", "Asia/Dubai", now)).toBe("Mon 4 Jan 2027, 09:00");
     expect(formatWhen(null, "Asia/Dubai", now)).toBe("—");
+  });
+
+  it("is closed to someone without View appointments, and opens for someone given it", async () => {
+    mockList();
+    server.use(http.get("/api/live-calls", () => HttpResponse.json([])));
+    const closed = renderRoutes(appRoutes, { me: makeMe("manager"), path: "/appointments" });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+    closed.unmount();
+    renderRoutes(appRoutes, { me: withCaps(makeMe("manager"), { add: ["appointments.view"] }), path: "/appointments" });
+    expect(await screen.findByRole("table", { name: "Appointments" })).toBeInTheDocument();
   });
 });

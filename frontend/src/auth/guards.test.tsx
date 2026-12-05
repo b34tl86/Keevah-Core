@@ -1,6 +1,7 @@
 import { screen } from "@testing-library/react";
 import { Outlet } from "react-router";
 import { makeMe, renderRoutes } from "@/test/render";
+import type { Me } from "@/types/api";
 import { RequireAuth, RequireCap, RequireRole } from "./guards";
 
 const routes = [
@@ -62,5 +63,28 @@ describe("RequireCap", () => {
   it("lets operators through", async () => {
     renderRoutes(capRoutes, { path: "/audit", me: makeMe("super_admin") });
     expect(await screen.findByText("Audit log")).toBeInTheDocument();
+  });
+});
+
+describe("RequireCap with Appointments switched off", () => {
+  const appointmentRoutes = [
+    { path: "/appointments", element: <RequireCap cap="appointments.view"><p>Appointments</p></RequireCap> },
+    { path: "/audit", element: <RequireCap cap="audit.view"><p>Audit log</p></RequireCap> },
+  ];
+  const off = (me: Me): Me => (me.active ? { ...me, active: { ...me.active, appointments_enabled: false } } : me);
+
+  it.each(["owner", "super_admin"] as const)("tells %s the organisation doesn't have it", async (role) => {
+    const me = makeMe(role);
+    renderRoutes(appointmentRoutes, { path: "/appointments", me: off(role === "super_admin" ? { ...me, active: makeMe("owner").active } : me) });
+    expect(await screen.findByText("Appointments isn't turned on for this organisation.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your role doesn't include/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Appointments", { selector: "p" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the role wording for a permission the person lacks", async () => {
+    renderRoutes(appointmentRoutes, { path: "/appointments", me: makeMe("staff") });
+    expect(await screen.findByText(/Your role doesn't include access to this area/)).toBeInTheDocument();
+    renderRoutes(appointmentRoutes, { path: "/audit", me: off(makeMe("manager")) });
+    expect((await screen.findAllByText(/Your role doesn't include access to this area/)).length).toBeGreaterThan(0);
   });
 });

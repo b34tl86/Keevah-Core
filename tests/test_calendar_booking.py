@@ -16,7 +16,14 @@ from sqlalchemy import select
 
 from backend.config import settings
 from backend.database import utcnow
-from backend.models import Appointment, AuditEvent, CalendarConnection, CalendarOAuthState, SystemSetting
+from backend.models import (
+    Appointment,
+    AuditEvent,
+    CalendarConnection,
+    CalendarOAuthState,
+    Membership,
+    SystemSetting,
+)
 from backend.services.calendar import apps, booking, connections, providers, slots
 from backend.services.calendar import settings as booking_settings
 from backend.services.crypto import decrypt_value, encrypt_value
@@ -565,8 +572,8 @@ def test_settings_are_checked_and_say_when_booking_is_ready(admin_client, db, te
     assert db.scalar(select(AuditEvent).where(AuditEvent.action == "appointments.settings_updated")) is not None
 
 
-async def test_appointments_list_and_the_calls_they_were_made_on(admin_client, staff_limited_client, db, tenant,
-                                                                 ready, fake):
+async def test_appointments_list_and_the_calls_they_were_made_on(admin_client, staff_limited_client, staff_limited, db,
+                                                                 tenant, ready, fake):
     call = make_call_log(db, tenant, call_uuid="00000000-0000-0000-0000-0000000000aa")
     appt, _ = await booking.book(db, tenant, call_uuid=call.call_uuid, type_name="Consultation",
                                  start=(await booking.find_slots(db, tenant, "Consultation", None, None))["slots"][0]["start"],
@@ -577,7 +584,11 @@ async def test_appointments_list_and_the_calls_they_were_made_on(admin_client, s
     on_call = admin_client.get("/api/appointments", params={"tenant_id": tenant.id, "call_id": call.id, "when": "all"})
     assert on_call.json()["total"] == 1
     assert admin_client.get("/api/appointments", params={"tenant_id": tenant.id, "when": "past"}).json()["total"] == 0
-    # Someone limited to a department sees only bookings made on calls they can see.
+    # Staff have no appointments.view; given it, someone limited to a department sees only bookings on calls they see.
+    assert staff_limited_client.get("/api/appointments").status_code == 403
+    membership = db.scalar(select(Membership).where(Membership.user_id == staff_limited.id))
+    membership.extra_caps = ["appointments.view"]
+    db.commit()
     assert staff_limited_client.get("/api/appointments").json()["total"] == 0
 
 

@@ -72,6 +72,7 @@ export function makeMe(role: MemberRole | "super_admin" | "viewer" = "admin", ov
       extension: null,
       capabilities: capsFor(memberRole),
       departments: null,
+      appointments_enabled: true,
     },
     role: memberRole === "owner" || memberRole === "admin" ? "admin" : "viewer",
     tenant_id: tenantId,
@@ -174,6 +175,7 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     asterisk_context: "from-acme",
     is_active: true,
     show_server_status: false,
+    appointments_enabled: true,
     created_at: "2026-09-01T09:00:00",
     ...overrides,
   };

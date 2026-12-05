@@ -64,6 +64,7 @@ class ActiveOrganisation(BaseModel):
     extension: str | None  # their own phone here, for Take call; None for operators
     capabilities: list[str]  # sorted Cap values
     departments: list[str] | None  # sorted; None: every department
+    appointments_enabled: bool  # the organisation's switch; operators see it too, so the dashboard can hide Appointments
 
 
 class MeResponse(BaseModel):

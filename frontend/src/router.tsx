@@ -64,10 +64,15 @@ export const routes: RouteObject[] = [
           },
         ],
       },
-      {
-        path: "appointments",
-        lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsPage")).AppointmentsPage }),
+        ],
       },
+      {
+        element: <RequireCap cap="appointments.view" />,
+        children: [
+          {
+            path: "appointments",
+            lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsPage")).AppointmentsPage }),
+          },
         ],
       },
       // Where Google or Microsoft send the browser back after connecting a calendar. The API checks who may.
@@ -138,7 +143,7 @@ export const routes: RouteObject[] = [
               },
               { element: <RequireCap cap="knowledge.view" />, children: [{ path: "knowledge", lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }) }] },
               { element: <RequireCap cap="appointments.manage" />, children: [{ path: "appointments", lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsSettingsPage")).AppointmentsSettingsPage }) }] },
-              { element: <RequireCap cap="dial_out.manage" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
+              { element: <RequireCap cap="contacts.view" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
               { element: <RequireCap cap="calls.block" />, children: [{ path: "blocked-numbers", lazy: async () => ({ Component: (await import("@/features/call-blocking/BlockedNumbersPage")).BlockedNumbersPage }) }] },
               { element: <RequireCap cap="members.view" />, children: [{ path: "members", lazy: async () => ({ Component: (await import("@/features/members/MembersPage")).MembersPage }) }] },
               { element: <RequireCap cap="roles.manage" />, children: [{ path: "roles", lazy: async () => ({ Component: (await import("@/features/roles/RolesPage")).RolesPage }) }] },
