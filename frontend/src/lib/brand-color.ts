@@ -7,8 +7,9 @@ type Rgb = [number, number, number];
 
 export function normalise(value: string): string {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(typeof value === "string" ? value.trim().toLowerCase() : "");
-  if (!m) throw new Error(`not a hex colour: ${String(value)}`);
-  const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+  const digits = m?.[1];
+  if (!digits) throw new Error(`not a hex colour: ${String(value)}`);
+  const h = digits.length === 3 ? [...digits].map((c) => c + c).join("") : digits;
   return `#${h}`;
 }
 
