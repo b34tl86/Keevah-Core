@@ -24,6 +24,8 @@ class AmiProtocolError(AmiError):
 
 
 class AmiClient:
+    _login_events = "off"  # the event classes the Login asks for; a listener overrides it
+
     def __init__(self, host: str, port: int, username: str, secret: str, timeout: float = 5.0) -> None:
         self.host, self.port = host, port
         self.username, self.secret = username, secret
@@ -41,7 +43,7 @@ class AmiClient:
             if BANNER_MARKER not in banner.lower():
                 raise AmiProtocolError("not an AMI service")
             try:
-                await self.action("Login", Username=self.username, Secret=self.secret, Events="off")
+                await self.action("Login", Username=self.username, Secret=self.secret, Events=self._login_events)
             except AmiProtocolError:
                 raise
             except AmiError as exc:

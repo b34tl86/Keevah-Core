@@ -124,6 +124,10 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "user_sessions", "ip", "VARCHAR(64)")
         # Group dashboard: whether an organisation's staff see server status.
         _ensure_column(conn, "tenants", "show_server_status", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "return_calls_enabled", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "return_calls_window_hours", "INTEGER NOT NULL DEFAULT 48")
+        _ensure_column(conn, "call_logs", "return_call", "JSON")
+        _ensure_column(conn, "call_logs", "return_call_matched", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "email_include_transcript", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "ai_notice_template", "TEXT")
         # Transfer options: per department, cold or warm and where the notes go; and a call's transfer attempts.
@@ -233,7 +237,8 @@ def run_migrations(eng: Engine) -> None:
         has_calls = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_logs'")).first()
         for name, cols in (("ix_call_logs_tenant_started", "tenant_id, started_at"),
                            ("ix_call_logs_tenant_department", "tenant_id, department"),
-                           ("ix_call_logs_tenant_disposition", "tenant_id, disposition")) if has_calls else ():
+                           ("ix_call_logs_tenant_disposition", "tenant_id, disposition"),
+                           ("ix_call_logs_return_call_matched", "return_call_matched")) if has_calls else ():
             conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON call_logs ({cols})"))
         conn.commit()
 

@@ -26,7 +26,7 @@ import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@
 import { can } from "@/lib/capabilities";
 import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
-import { TRANSCRIPT_HIDDEN } from "./copy";
+import { returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { spokenBadge } from "./language";
 import { ShareCallDialog } from "./ShareCallDialog";
@@ -221,6 +221,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
     ...(call.needs_attention
       ? [{ label: "Why it needed attention", value: call.attention_reason || "The caller seemed frustrated", wide: true }]
       : []),
+    // A caller ringing back a colleague's missed call (#58).
+    ...(call.return_call ? [{ label: "Return call", value: returnCallLine(call.return_call), wide: true }] : []),
     // What the caller said when they tried to get the instructions out of the receptionist (issue #7).
     ...(call.security_flags?.length
       ? [{ label: "Asked for instructions", value: <AskedForInstructions flags={call.security_flags} />, wide: true }]

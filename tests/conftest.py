@@ -702,3 +702,14 @@ def world(db, harbourline, bluebay) -> World:
         "export_id": running.public_id,
     }
     return World(tenant_a=a, tenant_b=b, ids=ids, people=people)
+
+
+@pytest.fixture
+async def cdr_ami():
+    """A fake S-Series AMI server that streams Cdr events (#58); no test connects to a real phone system."""
+    from tests.ami_cdr_server import CdrAmi
+
+    server = CdrAmi()
+    await server.start()
+    yield server
+    await server.stop()

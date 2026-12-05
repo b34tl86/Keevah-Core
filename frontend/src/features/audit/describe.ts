@@ -92,6 +92,7 @@ const LABELS: Record<string, string> = {
   "tenant.created": "Added an organisation",
   "tenant.updated": "Changed organisation settings",
   "tenant.deactivated": "Deactivated an organisation",
+  "return_calls.reconnected": "Reconnected return calls to the phone system",
   "tenant.pbx_tested": "Tested the phone system connection",
   "tenant.smtp_tested": "Sent a test email",
   "tenant.ai_notice_changed": "Changed the AI notice wording",
@@ -233,6 +234,8 @@ const FIELD_LABELS: Record<string, string> = {
   dial_out_enabled: "Staff dial-out",
   allow_live_transfer: "Send live calls to the fallback",
   outside_line_prefix: "Outside line prefix",
+  return_calls_enabled: "Return calls",
+  return_calls_window_hours: "Return calls look-back",
   frustration_detection: "Notice frustrated callers",
   frustration_action: "When a caller is frustrated",
   recognise_callers: "Recognise returning callers",
@@ -297,9 +300,10 @@ export function eventLabel(action: string): string {
 
 function showField(field: string, value: unknown): string {
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
-  if ((field === "dial_out_enabled" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
+  if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
     return value ? "on" : "off";
   }
+  if (field === "return_calls_window_hours" && typeof value === "number") return `${value} hours`;
   if (field === "appointments_enabled" && typeof value === "boolean") return value ? "on" : "off";
   if (field === "extra_caps" && Array.isArray(value)) return value.length ? value.map((c) => EXTRA_ACCESS[String(c)] ?? humanize(String(c))).join(", ") : "none";
   if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";

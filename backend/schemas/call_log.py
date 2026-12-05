@@ -60,6 +60,15 @@ class TransferAttempt(BaseModel):
         return data
 
 
+class ReturnCallRecord(BaseModel):
+    """The caller was ringing back a colleague (#58): who, whether the caller confirmed it, and how it ended."""
+    model_config = STRICT_INPUT
+
+    extension: Extension
+    confirmed: bool | None = None
+    outcome: Literal["put_through", "message", "declined"] | None = None
+
+
 class CallLogIngest(BaseModel):
     model_config = STRICT_INPUT
 
@@ -98,6 +107,8 @@ class CallLogIngest(BaseModel):
     transfer_wait_seconds: Annotated[int, Field(ge=0, le=86400)] | None = None
     # English summaries (#54): ISO 639-1 codes in order of first use; left out by a telephony service older than it.
     languages: Annotated[list[LanguageCode], Field(max_length=5)] | None = None
+    # Return calls (#58): left out by a telephony service older than it.
+    return_call: ReturnCallRecord | None = None
 
     @field_validator("call_uuid")
     @classmethod
@@ -149,6 +160,7 @@ class CallLogOut(BaseModel):
     spam_reason: str | None = None  # likely spam (issue #35): "no_speech", "short_repeat" or "many_calls"
     needs_attention: bool = False  # the caller was frustrated or stuck (issue #42)
     languages: list[str] | None = None  # spoken on the call, ISO 639-1; null: unknown (#54)
+    return_call: ReturnCallRecord | None = None  # the colleague the caller was ringing back (#58)
     created_at: datetime
 
 

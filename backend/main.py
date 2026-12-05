@@ -56,6 +56,8 @@ from backend.services import (
     contacts_caps_backfill,
     identity,
     membership_backfill,
+    return_call_listener,
+    return_calls,
 )
 from backend.services import roles as role_service
 from backend.services import alerts as alert_service
@@ -106,9 +108,11 @@ async def lifespan(_app: FastAPI):
         scheduler.add(job)
     for job in export_jobs.jobs(SessionLocal):  # background downloads: expired files and old rows go hourly
         scheduler.add(job)
+    for job in return_calls.jobs(SessionLocal):  # missed outbound calls older than 72 hours go hourly (#58)
+        scheduler.add(job)
     # every call's number in E.164, in batches (old calls, and all again after a country-code change); index last
     scheduler.add(Job("caller_numbers", lambda: caller_numbers.run(SessionLocal), every=caller_numbers.JOB_EVERY))
-    exports_task = schedules_task = None
+    exports_task = schedules_task = return_calls_supervisor = return_calls_task = None
     holds_lock = await scheduler.start()
     if holds_lock:
         alert_service.install(alert_engine)  # only the process that runs the timed jobs sends alerts
@@ -123,9 +127,25 @@ async def lifespan(_app: FastAPI):
             exports_task = asyncio.create_task(export_jobs.work(SessionLocal, render_pool))
             # scheduled report emails: only where the timed jobs run, building through the same pool
             schedules_task = asyncio.create_task(schedules.work(SessionLocal, render_pool))
+            # the missed outbound calls: one phone-system connection per organisation, only where the timed jobs run
+            return_calls_supervisor = return_call_listener.Supervisor(SessionLocal)
+            return_calls_task = asyncio.create_task(return_calls_supervisor.run())
         yield
     finally:
         alert_service.install(None)
+        # The phone-system connections log off before the lock is let go, so a new lock holder can sign in at once
+        if return_calls_task is not None:
+            return_calls_task.cancel()
+            try:
+                await return_calls_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                log.exception("The return-call supervisor failed while stopping")
+            try:
+                await return_calls_supervisor.stop()
+            except Exception:
+                log.exception("The return-call listeners failed while stopping")
         # The downloads and scheduled emails end before the pool stops (T4), and before the lock is let go: another
         # process may take it, and start its own, at once
         try:

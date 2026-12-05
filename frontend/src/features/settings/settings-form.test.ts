@@ -2,6 +2,8 @@ import { withCaps } from "@/test/caps";
 import { makeMe, makeTenant } from "@/test/render";
 import {
   buildPayload,
+  canEditField,
+  FIELD_SECTIONS,
   canUseSection,
   clearDepartment,
   departmentChoices,
@@ -89,7 +91,7 @@ describe("visibleSections", () => {
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(16);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(17);
   });
 });
 
@@ -153,6 +155,8 @@ describe("buildPayload", () => {
       silence_hangup_seconds: 30,
       dial_out_enabled: false,
       allow_live_transfer: false,
+      return_calls_enabled: false,
+      return_calls_window_hours: 48,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -632,5 +636,29 @@ describe("staff recognition", () => {
       staff_strip_prefixes: ["9", "9714234"],
       staff_match_caller_name: true,
     });
+  });
+});
+
+describe("return-call settings", () => {
+  it("round-trips the return-call settings", () => {
+    const tenant = makeTenant({ return_calls_enabled: true, return_calls_window_hours: 72 });
+    const form = valuesFrom(tenant);
+    expect(form).toMatchObject({ return_calls_enabled: true, return_calls_window_hours: "72" });
+    expect(buildPayload(form, makeMe("admin"), tenant)).toMatchObject({ return_calls_enabled: true, return_calls_window_hours: 72 });
+  });
+
+  it("starts off, looking back 48 hours", () => {
+    expect(valuesFrom(makeTenant())).toMatchObject({ return_calls_enabled: false, return_calls_window_hours: "48" });
+  });
+
+  it("maps both fields to the return-calls section and settings.reception", () => {
+    expect(FIELD_SECTIONS.return_calls_enabled).toBe("return-calls");
+    expect(FIELD_SECTIONS.return_calls_window_hours).toBe("return-calls");
+    expect(SECTIONS.find((s) => s.id === "return-calls")).toMatchObject({ label: "Return calls", page: "call-timing", cap: "settings.reception" });
+    const withoutReception = withCaps(makeMe("manager"), { remove: ["settings.reception"] });
+    expect(canEditField(makeMe("admin"), "return_calls_enabled")).toBe(true);
+    expect(canEditField(makeMe("admin"), "return_calls_window_hours")).toBe(true);
+    expect(canEditField(withoutReception, "return_calls_enabled")).toBe(false);
+    expect(canEditField(withoutReception, "return_calls_window_hours")).toBe(false);
   });
 });
