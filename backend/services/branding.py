@@ -1,0 +1,112 @@
+"""Brand colours kept readable, worked out in OKLCH.
+
+A copy in TypeScript (frontend/src/lib/brand-color.ts) drives the live
+preview. Keep the two in step; both are tested with the same vectors.
+"""
+import math
+import re
+
+_HEX = re.compile(r"^#?([0-9a-f]{3}|[0-9a-f]{6})$")
+MIN_CONTRAST = 4.5
+_STEP = 0.01
+
+
+def normalise(value: str) -> str:
+    """Lower-case #rrggbb from #rgb or #rrggbb in any case, else ValueError."""
+    m = _HEX.match(value.strip().lower()) if isinstance(value, str) and value.strip().startswith("#") else None
+    if not m:
+        raise ValueError(f"not a hex colour: {value!r}")
+    h = m.group(1)
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return "#" + h
+
+
+def _to_rgb(hex_: str) -> tuple[float, float, float]:
+    h = normalise(hex_)[1:]
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def _lin(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _delin(c: float) -> float:
+    return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+def _luminance(hex_: str) -> float:
+    r, g, b = (_lin(c) for c in _to_rgb(hex_))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a_hex: str, b_hex: str) -> float:
+    la, lb = _luminance(a_hex), _luminance(b_hex)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _to_oklch(hex_: str) -> tuple[float, float, float]:
+    r, g, b = (_lin(c) for c in _to_rgb(hex_))
+    l = math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    m = math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    s = math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    lab_l = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    lab_a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    lab_b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return lab_l, math.hypot(lab_a, lab_b), math.degrees(math.atan2(lab_b, lab_a)) % 360
+
+
+def _linear_rgb(lightness: float, chroma: float, hue: float) -> tuple[float, float, float]:
+    a = chroma * math.cos(math.radians(hue))
+    b = chroma * math.sin(math.radians(hue))
+    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    return (
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    )
+
+
+def _in_gamut(rgb: tuple[float, float, float]) -> bool:
+    return all(-1e-6 <= c <= 1 + 1e-6 for c in rgb)
+
+
+def _to_hex(lightness: float, chroma: float, hue: float) -> str:
+    """Clip to sRGB by reducing chroma (bisection), keeping lightness and hue."""
+    if not _in_gamut(_linear_rgb(lightness, chroma, hue)):
+        lo, hi = 0.0, chroma
+        for _ in range(30):
+            mid = (lo + hi) / 2
+            if _in_gamut(_linear_rgb(lightness, mid, hue)):
+                lo = mid
+            else:
+                hi = mid
+        chroma = lo
+    rgb = _linear_rgb(lightness, chroma, hue)
+    return "#" + "".join(f"{round(min(1.0, max(0.0, _delin(max(0.0, c)))) * 255):02x}" for c in rgb)
+
+
+def _adjust(hex_: str, against: str, direction: int) -> str:
+    start = normalise(hex_)
+    if contrast(start, against) >= MIN_CONTRAST:
+        return start
+    lightness, chroma, hue = _to_oklch(start)
+    for _ in range(101):
+        lightness = min(1.0, max(0.0, lightness + direction * _STEP))
+        candidate = _to_hex(lightness, chroma, hue)
+        if contrast(candidate, against) >= MIN_CONTRAST:
+            return candidate
+    return "#000000" if direction < 0 else "#ffffff"
+
+
+def for_white_text(hex: str) -> str:  # noqa: A002
+    """Light theme: darken until white text reaches 4.5:1."""
+    return _adjust(hex, "#ffffff", -1)
+
+
+def for_dark_text(hex: str, text: str = "#14181d") -> str:  # noqa: A002
+    """Dark theme: lighten until `text` reaches 4.5:1."""
+    return _adjust(hex, normalise(text), 1)
