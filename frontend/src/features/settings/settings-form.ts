@@ -83,6 +83,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   is_active: "organisation",
   show_server_status: "organisation",
   appointments_enabled: "organisation",
+  branding_allowed: "organisation",
   pbx_host: "pbx",
   pbx_port: "pbx",
   ami_username: "pbx",
@@ -573,6 +574,7 @@ export function makeSchema(isSuper: boolean) {
     is_active: z.boolean(),
     show_server_status: z.boolean(),
     appointments_enabled: z.boolean(),
+    branding_allowed: z.boolean(),
     pbx_host: z
       .string()
       .trim()
@@ -696,6 +698,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     is_active: tenant.is_active,
     show_server_status: tenant.show_server_status,
     appointments_enabled: tenant.appointments_enabled,
+    branding_allowed: tenant.branding_allowed,
     pbx_host: tenant.pbx_host,
     pbx_port: String(tenant.pbx_port),
     ami_username: tenant.ami_username,
@@ -855,6 +858,7 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     body.is_active = values.is_active;
     body.show_server_status = values.show_server_status;
     body.appointments_enabled = values.appointments_enabled;
+    body.branding_allowed = values.branding_allowed;
     // A wiring name goes only when it changed (blank is none): a save for another reason never touches the wiring,
     // which starts line monitoring once both names are set.
     for (const field of WIRING_FIELDS) {
@@ -958,13 +962,14 @@ const DIRECT_FIELDS = [
   "email_trigger",
   "report_attachment_domains",
 ] as const satisfies readonly SettingsPath[];
-const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status", "appointments_enabled", ...WIRING_FIELDS, "sip_extension", "sip_password"]);
+const SUPER_ONLY = new Set<string>(["name", "subdomain", "is_active", "show_server_status", "appointments_enabled", "branding_allowed", ...WIRING_FIELDS, "sip_extension", "sip_password"]);
 const FIELD_LABELS: Record<string, string> = {
   name: "Organisation name",
   subdomain: "Subdomain",
   is_active: "Organisation is active",
   show_server_status: "Show server status on this organisation's dashboard",
   appointments_enabled: "Appointments for this organisation",
+  branding_allowed: "Allow branding",
   pbx_host: "PBX host",
   pbx_port: "AMI port",
   ami_username: "AMI username",

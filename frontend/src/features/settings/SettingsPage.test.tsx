@@ -268,6 +268,7 @@ describe("SettingsPage: which organisation", () => {
     // Every page, folded groups included.
     expect(within(nav).getAllByRole("link", { hidden: true }).map((a) => a.getAttribute("href"))).toEqual([
       "/settings/setup",
+      "/settings/branding",
       "/settings/receptionist",
       "/settings/ai-notice",
       "/settings/knowledge",
@@ -369,7 +370,7 @@ describe("SettingsPage: saving", () => {
     });
     // Nor the wiring (super admins only), nor an unchanged notice wording.
     for (const key of [
-      "name", "subdomain", "is_active", "show_server_status", "appointments_enabled", "ami_password", "smtp_host", "smtp_password",
+      "name", "subdomain", "is_active", "show_server_status", "appointments_enabled", "branding_allowed", "ami_password", "smtp_host", "smtp_password",
       "asterisk_trunk", "asterisk_context", "ai_notice_template",
     ])
       expect(puts[0]).not.toHaveProperty(key);
@@ -2500,5 +2501,26 @@ describe("SettingsPage: return calls", () => {
     await user.click(saveButton());
     await waitFor(() => expect(box).toHaveAccessibleDescription(/The phone system refused the sign-in/));
     expect(box).toHaveAttribute("aria-invalid", "true");
+  });
+});
+
+describe("SettingsPage: Allow branding", () => {
+  it("the super admin can allow branding for an organisation", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ me: makeMe("super_admin"), page: "phone-system" });
+
+    const box = await screen.findByRole("checkbox", { name: "Allow branding" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ branding_allowed: true });
+  });
+
+  it("an owner does not see it", async () => {
+    mockTenantApi();
+    renderSettings({ me: makeMe("owner"), page: "phone-system" });
+    await screen.findByLabelText("PBX host / IP");
+    expect(screen.queryByRole("checkbox", { name: "Allow branding" })).not.toBeInTheDocument();
   });
 });

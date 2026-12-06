@@ -35,6 +35,7 @@ export const SETTINGS_CAPS: readonly Capability[] = [
   "dial_out.manage",
   "contacts.view",
   "appointments.manage",
+  "branding.manage",
   "calls.block", // Blocked numbers (issue #35): receptionists unblock here
 ];
 

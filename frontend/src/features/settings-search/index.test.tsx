@@ -5,6 +5,7 @@ import { AccountPage } from "@/features/account/AccountPage";
 import { ContactsPage } from "@/features/contacts/ContactsPage";
 import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 import { AppointmentsSettingsPage } from "@/features/appointments/AppointmentsSettingsPage";
+import { BrandingPage } from "@/features/branding/BrandingPage";
 import { AiModelsPage } from "@/features/platform/AiModelsPage";
 import { BackupsPage } from "@/features/platform/BackupsPage";
 import { EmailServerPage } from "@/features/platform/EmailServerPage";
@@ -27,6 +28,9 @@ const tenant = makeTenant();
 function mockApi() {
   mockAppointmentApi();
   server.use(
+    http.get("/api/tenants/:id/branding", () =>
+      HttpResponse.json({ allowed: true, brand_color: null, color_light: null, color_dark: null, email_footer: null, logo_light_url: null, logo_dark_url: null }),
+    ),
     http.get("/api/tenants", () => HttpResponse.json([tenant])),
     http.get("/api/tenants/:id", () => HttpResponse.json(tenant)),
     http.get("/api/board", () => HttpResponse.json({ generated_at: "2026-10-26T10:00:00", organisations: [] })),
@@ -123,6 +127,7 @@ const PAGES: Array<[path: string, page: ComponentType, address: string]> = [
   ),
   ["/settings/knowledge", KnowledgePage, "/settings/knowledge?tenant_id=7"],
   ["/settings/appointments", AppointmentsSettingsPage, "/settings/appointments?tenant_id=7"],
+  ["/settings/branding", BrandingPage, "/settings/branding?tenant_id=7"],
   ["/settings/contacts", ContactsPage, "/settings/contacts?tenant_id=7"],
   ["/settings/email", EmailServerPage, "/settings/email"],
   ["/settings/ai-models", AiModelsPage, "/settings/ai-models"],
@@ -154,7 +159,7 @@ describe("the list of settings", () => {
   it("has every page of the Settings menu", () => {
     const pages = new Set(SETTINGS.map((s) => s.path));
     for (const path of [
-      "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/appointments", "/settings/contacts",
+      "/settings/setup", ...Object.values(FORM_PAGES).map((p) => p.path), "/settings/knowledge", "/settings/appointments", "/settings/branding", "/settings/contacts",
       "/settings/members", "/settings/roles", "/settings/usage", "/settings/organisations", "/settings/email", "/settings/ai-models", "/settings/calendar-apps",
       "/settings/platform-usage", "/settings/security", "/settings/backups", "/account",
       "/settings/blocked-numbers", "/settings/platform-blocked-numbers",

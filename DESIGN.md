@@ -213,6 +213,9 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 - **Field Stroke** (field-stroke): input borders and the scrollbar thumb.
 - **Dark theme**: Slate Ground (ground-dark), Slate Row (board-row-dark), Deep Panel (sign-panel-dark), Board Head Deep (board-head-dark), with ink, rules and Open-Hours Green (strip-open-dark) shifted to hold AA. The yellow does not change between themes.
 
+### Organisation branding
+An organisation a super admin has allowed can set one brand colour (#22). It replaces Sign-Panel Charcoal and nothing else: `--primary` and `--sidebar` in the light theme, with white text on top, and `--primary` alone in the dark theme, with `#14181d` text on top. Keevah moves the colour in OKLCH, keeping its hue, until that text reaches 4.5:1, so the AA pairs above still hold. The brand colour never changes the focus ring, the wayfinding yellow, the state tones or the chart series: a customer's red must not read as "failed". Call emails use the same colour for their header band.
+
 ### Named Rules
 **The Wayfinding Rule.** Signage yellow says "you are here" or "now" and nothing else: the active-location bar, the day strip's now-marker, selection, the dark focus ring. It never fills a button, a heading or a status.
 

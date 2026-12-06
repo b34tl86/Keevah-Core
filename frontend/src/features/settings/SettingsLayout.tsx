@@ -38,7 +38,13 @@ const itemVisible = (item: Item, me: Me) =>
 const FIRST_ORGANISATION_PAGE = "/settings/receptionist";
 
 const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
-  { label: "Organisation", items: [{ path: "/settings/setup", label: "Setup", scoped: true, cap: "setup.run" }] },
+  {
+    label: "Organisation",
+    items: [
+      { path: "/settings/setup", label: "Setup", scoped: true, cap: "setup.run" },
+      { path: "/settings/branding", label: "Branding", scoped: true, cap: "branding.manage" },
+    ],
+  },
   {
     label: "Receptionist",
     items: [
@@ -351,9 +357,9 @@ export function SettingsHome() {
   const tenantId = params.get("tenant_id");
   if (tenantId) return <Navigate to={`${FIRST_ORGANISATION_PAGE}?tenant_id=${tenantId}`} replace />;
   if (user.is_super_admin) return <Navigate to="/settings/organisations" replace />;
-  // Setup is a checklist, not a page of settings: start at the first page of settings this person can use.
-  const first = ORGANISATION_GROUPS.flatMap((g) => g.items).find(
-    (item) => item.path !== "/settings/setup" && itemVisible(item, user),
-  );
+  // Setup is a checklist, not a page of settings, and Branding is a finishing touch: start at the first other page of
+  // settings this person can use, and fall back to Branding for someone who can use nothing else.
+  const pages = ORGANISATION_GROUPS.flatMap((g) => g.items).filter((item) => item.path !== "/settings/setup" && itemVisible(item, user));
+  const first = pages.find((item) => item.path !== "/settings/branding") ?? pages[0];
   return <Navigate to={first?.path ?? "/account"} replace />;
 }
