@@ -20,7 +20,7 @@ Setting up an organisation means typing every department, person and member by h
 The other way considered was parsing files in the browser and saving through the existing endpoints. It was rejected: the server would still need every check, and members need server-side invites anyway.
 
 ## #52 Staff directory
-- **One line per person:** name, extension, department, email, the PIN icon, and an extension warning icon with its reason on hover or focus. The Edit dialog is as today.
+- **One line per person:** name, extension, department, email, the PIN icon, and an extension warning icon with its reason on hover or focus. The fields stay editable in place, as today: the Staff directory and Departments are lists edited inside the settings form, not tables with an Edit dialog **(found while planning)**. Find, filter and sort change only which rows show and in what order. The saved order never changes, and adding a person clears the find box and filters so the new row is visible.
 - **Email.** Optional, validated as an address. The same address can't be used twice in one organisation, compared case-insensitively. Changes are audited like other staff changes. It's included in backups and organisation exports.
 - **PIN icon.**
   - The icon shows whether a PIN is set, with "PIN set" or "No PIN" as text for screen readers.
