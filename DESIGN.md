@@ -214,7 +214,14 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 - **Dark theme**: Slate Ground (ground-dark), Slate Row (board-row-dark), Deep Panel (sign-panel-dark), Board Head Deep (board-head-dark), with ink, rules and Open-Hours Green (strip-open-dark) shifted to hold AA. The yellow does not change between themes.
 
 ### Organisation branding
-An organisation a super admin has allowed can set one brand colour (#22). It replaces Sign-Panel Charcoal and nothing else: `--primary` and `--sidebar` in the light theme, with white text on top, and `--primary` alone in the dark theme, with `#14181d` text on top. Keevah moves the colour in OKLCH, keeping its hue, until that text reaches 4.5:1, so the AA pairs above still hold. The brand colour never changes the focus ring, the wayfinding yellow, the state tones or the chart series: a customer's red must not read as "failed". Call emails use the same colour for their header band.
+An organisation a super admin has allowed can set one brand colour (#22). It replaces Sign-Panel Charcoal and nothing else. Keevah moves the colour in OKLCH, keeping its hue, and works out three values on the server:
+- **Buttons and links (light theme):** `--primary`, darkened until white text on it, and it on the page ground (`#f3f4f1`), both reach 4.5:1.
+- **Sidebar (light theme):** its own value, darkened further until white text reaches 7:1. The whole sign-panel set follows from it: white text, muted text at 80 % white (at least 4.5:1), a darker active fill (30 % black), a border at 16 % white. The wayfinding bar and the sidebar focus ring stay signage yellow, at least 3:1 on the sidebar and on the active fill.
+- **Dark theme:** `--primary` alone, lightened until `#14181d` text on it reaches 4.5:1. The dark sidebar stays Deep Panel.
+
+`src/test/contrast.test.ts` re-runs every light pair above with adjusted brand colours applied (`#ffd200`, `#00c2ff`, `#00ff00`), so these hold. The brand colour never changes the focus ring, the wayfinding yellow, the state tones or the chart series: a customer's red must not read as "failed". Call emails use the buttons' colour for their header band.
+
+The sidebar and the email header band are dark surfaces in both themes: they show the organisation's dark-background logo, or else its main logo on a white plate.
 
 ### Named Rules
 **The Wayfinding Rule.** Signage yellow says "you are here" or "now" and nothing else: the active-location bar, the day strip's now-marker, selection, the dark focus ring. It never fills a button, a heading or a status.
