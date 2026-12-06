@@ -1,11 +1,14 @@
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type Ref } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { useConfirm } from "@/components/common/confirm";
+import { ListToolbar } from "@/components/common/ListToolbar";
+import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { pluralize } from "@/lib/format";
 import type { DepartmentOptions } from "@/types/api";
 import {
@@ -26,7 +29,8 @@ import { SettingsSection } from "./SettingsSection";
 
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
 // From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
-const WIDE_COLUMNS = "grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]";
+// The header uses it with "!" so it wins over ROW_GRID's own columns at that width.
+const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]!";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
   `Cold puts the caller straight through. Warm: ${receptionist} asks your colleague first. Use Cold for ring groups, queues or menus.`;
@@ -42,6 +46,18 @@ const SEND_NOTES: Array<Choice<SendNotes>> = [
   { value: "ask", label: "Ask the colleague" },
   { value: "never", label: "Never" },
 ];
+const NO_ROWS: DepartmentRow[] = [];
+type DepartmentSort = "name" | "extension" | "transfer";
+type DepartmentFilter = "transfer" | "notes_email" | "waiting_audio";
+const SORT_LABELS: Record<DepartmentSort, string> = { name: "Department name", extension: "Extension", transfer: "Transfer" };
+// A department with no name (or extension) yet has nothing to rank, so it goes last.
+const SORTERS: Record<DepartmentSort, (row: DepartmentRow) => string | null> = {
+  name: (row) => normaliseDepartmentName(row.name) || null,
+  extension: (row) => row.extension.trim() || null,
+  transfer: (row) => row.transfer,
+};
+const INITIAL_SORT: { key: DepartmentSort; direction: "asc" | "desc" } = { key: "name", direction: "asc" };
+const searchText = (row: DepartmentRow) => `${row.name} ${row.extension} ${row.notes_email}`;
 /** A small label over a row's option. */
 const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground @min-[50rem]/depts:sr-only";
 
@@ -74,16 +90,19 @@ function changeStaff(form: UseFormReturn<SettingsValues>, change: (rows: StaffRo
 
 export function DepartmentsSection({
   form,
+  tenantId,
   savedNames,
 }: {
   form: UseFormReturn<SettingsValues>;
+  tenantId: number;
   /** Department names currently saved on the server. Removing one of these asks first. */
   savedNames: ReadonlySet<string>;
 }) {
   const { control, getValues } = form;
   const { errors } = form.formState;
   const { fields, append, remove } = useFieldArray({ control, name: "departments" });
-  const rows = useWatch({ control, name: "departments" }) ?? [];
+  const rows = useWatch({ control, name: "departments" }) ?? NO_ROWS;
+  const ownAudio = useWatch({ control, name: "waiting_departments" });
   // What is typed in the Receptionist name field, so the line follows it before the form is saved.
   const receptionist = (useWatch({ control, name: "receptionist_name" }) ?? "").trim() || "the receptionist";
   const help = helpFor(receptionist);
@@ -97,6 +116,59 @@ export function DepartmentsSection({
   const staffKnowsAs = useRef(new Map<string, string>());
   const atLimit = fields.length >= MAX_DEPARTMENTS;
   const listError = errors.departments?.message ?? errors.departments?.root?.message;
+
+  const filters = useMemo<Record<DepartmentFilter, FilterDef<DepartmentRow>>>(() => {
+    const hasOwnAudio = (row: DepartmentRow) => !!ownAudio?.[normaliseDepartmentName(row.name)]?.audio;
+    return {
+      transfer: {
+        label: "Transfer",
+        options: [
+          { value: "cold", label: "Cold", test: (row) => row.transfer === "cold" },
+          { value: "warm", label: "Warm", test: (row) => row.transfer === "warm" },
+        ],
+      },
+      notes_email: {
+        label: "Notes email",
+        options: [
+          { value: "has", label: "Has a notes email", test: (row) => !!row.notes_email.trim() },
+          { value: "none", label: "No notes email", test: (row) => !row.notes_email.trim() },
+        ],
+      },
+      waiting_audio: {
+        label: "Waiting audio",
+        options: [
+          { value: "own", label: "Has its own waiting audio", test: hasOwnAudio },
+          { value: "organisation", label: "Uses the organisation's", test: (row) => !hasOwnAudio(row) },
+        ],
+      },
+    };
+  }, [ownAudio]);
+  const controls = useListControls({
+    rows,
+    searchText,
+    sorters: SORTERS,
+    initialSort: INITIAL_SORT,
+    labels: SORT_LABELS,
+    filters,
+    storageKey: `ng:list:departments:${tenantId}`,
+  });
+
+  // Which rows show, and in what order. The form's own array is never reordered: this only picks and orders the rows
+  // drawn. A row with an error always shows. While focus is inside the list the order is held as it was, so a row you
+  // are editing doesn't jump or vanish because of what you typed.
+  const [held, setHeld] = useState<string[] | null>(null);
+  const shown = useMemo(() => {
+    // The watched values can be a render behind the field array (a row just added, a form just reset): only draw
+    // rows the array has, and always draw one the controls haven't seen yet.
+    const live = controls.visibleIndexes.filter((i) => i < fields.length);
+    fields.forEach((_, i) => {
+      if ((errors.departments?.[i] || !rows[i]) && !live.includes(i)) live.push(i);
+    });
+    if (!held) return live;
+    const byId = new Map(fields.map((field, i) => [field.id, i]));
+    const kept = held.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+    return [...kept, ...live.filter((i) => !kept.includes(i))];
+  }, [controls.visibleIndexes, fields, rows, errors.departments, held]);
 
   // After a removal: re-check names, then move focus to the row that took its place (or the
   // one above, or "Add department"), so keyboard users aren't dropped at the top of the page.
@@ -149,12 +221,21 @@ export function DepartmentsSection({
     }
     if (known) changeStaff(form, (staff) => clearDepartment(staff, known));
     staffKnowsAs.current.delete(id);
-    afterRemove.current = index;
+    afterRemove.current = Math.max(0, shown.indexOf(index));
     remove(index);
   };
 
-  const addRow = () =>
+  const addRow = () => {
+    // The new row would be filtered out or sorted away: show everything first.
+    controls.clear();
+    setHeld(null);
     append(departmentRow(), { shouldFocus: true, focusName: `departments.${fields.length}.name` });
+  };
+
+  const holdOrder = () => setHeld((current) => current ?? shown.flatMap((i) => (fields[i] ? [fields[i].id] : [])));
+  const releaseOrder = (event: FocusEvent<HTMLUListElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setHeld(null);
+  };
 
   return (
     <SettingsSection
@@ -178,35 +259,44 @@ export function DepartmentsSection({
           </p>
         ) : (
           <div className="@container/depts space-y-2">
+            <ListToolbar controls={controls} searchLabel="Find a department" />
             {/* Behind the card's "?" for the eye; still each Transfer choice's description for a screen reader. */}
             <span id={HELP_ID} hidden>
               {help}
             </span>
-            {/* Visible column labels; each input carries the same name as its aria-label. */}
-            <div aria-hidden="true" className={`${ROW_GRID} pt-2 text-sm font-medium @min-[50rem]/depts:hidden`}>
-              <span>Department name</span>
-              <span>Extension</span>
-            </div>
-            <div aria-hidden="true" className={`hidden ${WIDE_COLUMNS} gap-x-2 pt-2 text-sm font-medium @min-[50rem]/depts:grid`}>
-              {["Department name", "Extension", "Transfer", "Notes email", "Send notes"].map((head) => (
-                <span key={head} data-column-head="">
+            {/* Column labels: one grid, two columns on a phone and all five from 50rem of list width. Name, Extension
+                and Transfer sort; the rest label inputs that carry the same name as their aria-label. */}
+            <div className={`${ROW_GRID} pt-2 text-sm font-medium ${WIDE_COLUMNS}`}>
+              <SortHeader inForm label="Department name" sortKey="name" controls={controls} />
+              <SortHeader inForm label="Extension" sortKey="extension" controls={controls} />
+              <SortHeader inForm label="Transfer" sortKey="transfer" controls={controls} className="hidden @min-[50rem]/depts:block" />
+              {["Notes email", "Send notes"].map((head) => (
+                <span key={head} aria-hidden="true" data-column-head="" className="hidden self-center @min-[50rem]/depts:block">
                   {head}
                 </span>
               ))}
             </div>
-            <ul ref={listRef} className="divide-y">
-              {fields.map((field, index) => (
-                <DepartmentItem
-                  key={field.id}
-                  form={form}
-                  index={index}
-                  id={`dept-${field.id}`}
-                  row={rows[index]}
-                  onNameFocus={(value) => noteName(field.id, value)}
-                  onNameSettle={(value) => settleName(field.id, index, value)}
-                  onRemove={() => void removeRow(index)}
-                />
-              ))}
+            {shown.length === 0 && (
+              <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+                No department matches. Clear the find box or the filters to see them all.
+              </p>
+            )}
+            <ul ref={listRef} className="divide-y" onFocus={holdOrder} onBlur={releaseOrder}>
+              {shown.map((index) => {
+                const field = fields[index]!;
+                return (
+                  <DepartmentItem
+                    key={field.id}
+                    form={form}
+                    index={index}
+                    id={`dept-${field.id}`}
+                    row={rows[index]}
+                    onNameFocus={(value) => noteName(field.id, value)}
+                    onNameSettle={(value) => settleName(field.id, index, value)}
+                    onRemove={() => void removeRow(index)}
+                  />
+                );
+              })}
             </ul>
           </div>
         )}

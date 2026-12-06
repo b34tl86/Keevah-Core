@@ -214,7 +214,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       case "report-attachments":
         return <ReportAttachmentsSection form={form} />;
       case "departments":
-        return <DepartmentsSection form={form} savedNames={savedNames} />;
+        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} />;
       case "fallback":
         return <FallbackSection form={form} />;
       case "staff":

@@ -2742,3 +2742,125 @@ describe("SettingsPage: staff directory list, fix round 1", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(shared);
   });
 });
+
+describe("SettingsPage: find, filter and sort departments", () => {
+  const tenant = () =>
+    makeTenant({
+      department_extensions: { billing: "1001", sales: "1003", support: "1002" },
+      department_options: {
+        billing: { transfer: "cold", notes_email: "", send_notes: "never" },
+        sales: { transfer: "warm", notes_email: "sales@acme.test", send_notes: "always" },
+      },
+      waiting_audio: {
+        default: { source: "tone", track: null, file_id: null, messages: [], message_every: 45 },
+        departments: { sales: { source: "silence", track: null, file_id: null, messages: false } },
+      },
+    });
+  const names = () => screen.getAllByRole("textbox", { name: "Department name" }).map((el) => (el as HTMLInputElement).value);
+  const pick = async (user: UserEvent, option: string) => {
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    await user.click(await screen.findByRole("checkbox", { name: option }));
+  };
+
+  it("the Warm filter shows only the warm departments", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+    expect(names()).toEqual(["billing", "sales", "support"]);
+
+    await pick(user, "Warm");
+    expect(names()).toEqual(["sales", "support"]);
+    expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
+  });
+
+  it("editing a filtered department edits that one, and saves the form's own order", async () => {
+    const { puts } = mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await pick(user, "Warm");
+    // Sorted by extension, descending: the order on screen is no longer the form's.
+    await user.click(screen.getByRole("button", { name: "Extension" }));
+    await user.click(screen.getByRole("button", { name: "Extension" }));
+    expect(names()).toEqual(["sales", "support"]);
+    const extension = screen.getAllByRole("textbox", { name: "Extension" })[1]!;
+    await user.clear(extension);
+    await user.type(extension, "1999");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_extensions).toEqual({ billing: "1001", sales: "1003", support: "1999" });
+  });
+
+  it("Add department clears the view so the new row shows", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await pick(user, "Warm");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    expect(names()).toHaveLength(4);
+    expect(screen.queryByText(/^Showing /)).toBeNull();
+    expect(screen.getAllByRole("textbox", { name: "Department name" })[3]).toHaveFocus();
+  });
+
+  it("has its own waiting audio uses the organisation's waiting-audio settings", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await pick(user, "Has its own waiting audio");
+    expect(names()).toEqual(["sales"]);
+    await user.click(screen.getByRole("checkbox", { name: "Has its own waiting audio" }));
+    await user.click(screen.getByRole("checkbox", { name: "Uses the organisation's" }));
+    expect(names()).toEqual(["billing", "support"]);
+  });
+
+  it("finds by name, extension or notes email", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await user.type(find, "SALES@acme");
+    expect(names()).toEqual(["sales"]);
+    await user.clear(find);
+    await user.type(find, "1002");
+    expect(names()).toEqual(["support"]);
+  });
+
+  it("a row with an error shows even when the filter hides it", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    // Billing (cold) gets a bad notes email, then the Warm filter would hide it: its error keeps it on show.
+    const email = screen.getAllByRole("textbox", { name: /^Notes email for / })[0]!;
+    await user.type(email, "not-an-email");
+    await user.click(saveButton());
+    await waitFor(() => expect(email).toHaveAttribute("aria-invalid", "true"));
+    await pick(user, "Warm");
+    expect(names()).toEqual(["sales", "support", "billing"]);
+    // Fixed, and it is filtered out like any other cold department.
+    await user.keyboard("{Escape}");
+    const fix = screen.getByRole("textbox", { name: "Notes email for billing" });
+    await user.clear(fix);
+    await user.type(fix, "billing@acme.test");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    await waitFor(() => expect(names()).toEqual(["sales", "support"]));
+  });
+
+  it("sorts by name and says so", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+    const header = screen.getByRole("columnheader", { name: /Department name/ });
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+
+    await user.click(within(header).getByRole("button"));
+    expect(names()).toEqual(["support", "sales", "billing"]);
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(screen.getByText("Sorted by Department name, Z to A")).toBeInTheDocument();
+  });
+});

@@ -45,7 +45,7 @@ read-only where useful).
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
 | AI receptionist | Departments: Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
-| AI receptionist | Staff: people callers can ask for by name (name, extension, department), up to 200 | Per organisation (admins and super admins) | Added |
+| AI receptionist | Staff: people callers can ask for by name (name, extension, department, optional email), up to 200 | Per organisation (admins and super admins) | Added |
 | AI receptionist | Voice: ten voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
@@ -270,6 +270,7 @@ Settings → Staff directory. The people callers can ask for by name.
 | Name | As said on the phone, for example "John Smith". Up to 50 characters: letters in any language with their accents, spaces and `. ' -`, starting with a letter ("Use letters for the name."). Each name once per organisation, whatever its capitals or spacing ("There's already someone called John Smith.", shown on the later row). |
 | Extension | Digits, up to 15. Two people can share one, such as a shared desk phone. |
 | Department | One of the organisation's departments, or None. |
+| Email | Optional. A valid address, up to 254 characters, used once in the organisation whatever its capitals ("{email} is already used by {name}."). Saved with the domain in lowercase and spaces trimmed. |
 
 - **Up to 200 people** per organisation ("Up to 200 people.").
 - **A person takes calls the way their department is set up:** Cold or Warm, and its notes choice. Someone with no department is Warm, with no notes. There are no per-person transfer or notes settings.
@@ -283,6 +284,21 @@ Settings → Staff directory. The people callers can ask for by name.
 - **Dashboard:** a call put through to a person counts under their department on the **Put through to staff** tab, and under their name on the **Put through to people** tab, which is shown when anyone was put through by name (up to ten rows, the quietest people together on the last). Both count from the call's own record, so renaming or moving someone later doesn't change past figures.
 - **Upgrade:** people added as departments to get around the old 50-department limit stay departments. Move them to Staff by hand.
 - **Warnings:** under the list, "Check these extensions" names anyone with no extension, an extension that isn't digits only, an extension that isn't the **Extension length** set under Staff recognition, and extensions shared by two or more people (the receptionist then asks which of them is calling). They're warnings: a shared extension still saves.
+
+### Find, filter and sort long lists (#52, #53)
+
+Members, the Staff directory and Departments each have a find box, a **Filter** menu and sortable column headings.
+
+- **Find** narrows the list as you type, with no button. It ignores capitals and accents and works in Arabic. It looks at name, extension, department and email (Members also match the role; Departments match name, extension and notes email).
+- **Filter** menu, one group per question. Choices within a group match either (Warm or Cold); different groups must all match.
+  - **Members:** role; access (can read transcripts, can export, all departments, some departments); status (Active, Switched off, Invited). A failed invite counts as Invited.
+  - **Staff directory:** department; PIN set or not set; has an email or none; extension warnings.
+  - **Departments:** Transfer (Cold, Warm); Notes email (has one, none); Waiting audio (has its own, or uses the organisation's).
+- **Count line:** while the find box or a filter is in use, "Showing {visible} of {total}" with a **Clear** button.
+- **Sort:** click a heading to sort by it (names A first); click again to reverse. The heading says which way it sorts (`aria-sort`, and an arrow), and a screen reader hears "Sorted by {column}, A to Z".
+- **Remembered for the visit:** find text, filters and sort are kept in the browser tab (`sessionStorage`, key `ng:list:{page}:{organisation}`), per organisation, so editing a row and coming back finds the list as you left it. A filter choice that no longer exists is ignored.
+- **In the Staff directory and Departments** (lists inside a form): find, filter and sort never change the order the list is saved in. **Add** clears the find box and filters first, so the new row shows. A row with an error always shows, even if the filter would hide it. While you edit a row, the list holds its order, so the row doesn't jump or vanish under you.
+- **Staff directory lines:** one line per person with their email, a **PIN** icon ("PIN set" or "No PIN" for a screen reader; the PIN itself never reaches the browser) and a warning icon when their extension needs a look. The warning's text is its name and tooltip.
 
 ### Staff recognition
 
