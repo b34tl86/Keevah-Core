@@ -2621,7 +2621,7 @@ describe("SettingsPage: staff directory list", () => {
     const shared = "Ann Lee and Cy Young share extension 1001, so the receptionist asks which of them is calling.";
     const ann = rowOf(staff, "Ann Lee");
     expect(within(ann).getByRole("img", { name: "PIN set" })).toBeInTheDocument();
-    expect(within(ann).getByRole("img", { name: shared })).toHaveAttribute("title", shared);
+    expect(within(ann).getByRole("img", { name: shared })).toBeInTheDocument();
     const bob = rowOf(staff, "Bob Ray");
     expect(within(bob).getByRole("img", { name: "No PIN" })).toBeInTheDocument();
     expect(within(bob).queryByRole("img", { name: /share extension/ })).not.toBeInTheDocument();
@@ -2692,5 +2692,53 @@ describe("SettingsPage: staff directory list", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.staff_directory).toEqual([ZED, { ...AMY, extension: "1099" }, MIA]);
+  });
+});
+
+describe("SettingsPage: staff directory list, fix round 1", () => {
+  const ALI = { name: "Ali Noor", extension: "1001", department: null, email: null };
+  const BOB = { name: "Bob Ray", extension: "1002", department: null, email: null };
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
+  const names = (staff: HTMLElement) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .map((el) => (el as HTMLInputElement).value);
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("keeps the row being edited, and its focus, until focus leaves it", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ALI, BOB] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "ali");
+    expect(names(staff)).toEqual(["Ali Noor"]);
+
+    const name = within(staff).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Omar");
+    expect(names(staff)).toEqual(["Omar"]);
+    expect(name).toHaveFocus();
+
+    await user.click(within(staff).getByRole("searchbox", { name: "Find a person" }));
+    await waitFor(() => expect(within(staff).queryByDisplayValue("Omar")).not.toBeInTheDocument());
+  });
+
+  it("shows the warning text when the warning icon takes focus", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ staff_directory: [ALI, { ...BOB, extension: "1001" }] }),
+    });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const shared = "Ali Noor and Bob Ray share extension 1001, so the receptionist asks which of them is calling.";
+    const icon = within(staff).getAllByRole("img", { name: shared })[0]!;
+    expect(icon).toHaveAttribute("tabindex", "0");
+    await user.click(within(staff).getAllByRole("textbox", { name: "Email" })[0]!);
+    await user.tab();
+    expect(icon).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(shared);
   });
 });
