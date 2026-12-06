@@ -13,7 +13,7 @@ from backend.permissions import Cap
 from backend.schemas.common import Blankable
 from backend.schemas.branding import BrandingIn, BrandingSettingsOut
 from backend.services import audit_service, brand_logos, branding
-from backend.services.scope import OrgScope, me_scope
+from backend.services.scope import OrgScope, me_scope, resolve_scope
 
 MANAGE = org_scope(Cap.BRANDING_MANAGE)
 NOT_ALLOWED = "A super admin needs to allow branding for this organisation."
@@ -88,9 +88,15 @@ def delete_logo(variant: Variant, request: Request, db: Session = Depends(get_db
 @router.get("/branding/logo/{variant}")
 def serve_logo(variant: Variant, tenant_id: Annotated[int | None, Blankable] = None,
                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """The logo of the organisation in use, chosen as /auth/me chooses it. 404 for anything else, so a missing logo
+    """The logo of the organisation in use, named by ?tenant_id= (the URLs from /auth/me carry it), else chosen as /auth/me chooses it. 404 for anything else, so a missing logo
     and an organisation that isn't theirs look the same."""
-    scope = me_scope(db, user, tenant_id)
+    if tenant_id is None:
+        scope = me_scope(db, user, None)
+    else:  # the URL names the organisation: a member of it or an operator, else the same 404 as no logo
+        try:
+            scope = resolve_scope(db, user, tenant_id)
+        except HTTPException:
+            scope = None
     tenant = None if scope is None else scope.tenant
     row = None if tenant is None or not tenant.branding_allowed else brand_logos.logo_of(db, tenant.id, variant)
     if row is None:
