@@ -1,9 +1,8 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
 import { LiveCallsProvider, useLiveCallsContext } from "@/features/live/LiveCallsProvider";
-import { LiveStrip } from "@/features/live/LiveStrip";
 import { SettingsSearchShortcut } from "@/features/settings-search/SettingsSearch";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useNow } from "@/hooks/use-now";
@@ -12,7 +11,8 @@ import { msSinceLastRefresh, refreshSession } from "@/lib/session";
 import { AppSidebar } from "./AppSidebar";
 import { ThemeMenu, UserMenu } from "./HeaderMenus";
 import { OrganisationSwitcher } from "./OrganisationSwitcher";
-import { PhoneTabBar } from "./PhoneTabBar";
+
+const PhoneChrome = lazy(() => import("./PhoneChrome"));
 
 const KEEP_ALIVE_MS = 10 * 60_000;
 
@@ -97,10 +97,9 @@ function ShellContent() {
         </div>
       </main>
       {isMobile && (
-        <div className="fixed inset-x-0 bottom-0 z-30">
-          <LiveStrip />
-          <PhoneTabBar />
-        </div>
+        <Suspense fallback={null}>
+          <PhoneChrome />
+        </Suspense>
       )}
     </SidebarInset>
   );
