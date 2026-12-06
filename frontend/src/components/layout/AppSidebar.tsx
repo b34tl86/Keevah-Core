@@ -16,6 +16,7 @@ import {
 import { useUser } from "@/auth/auth";
 import { APP_NAME } from "@/lib/app";
 import { zoneLabel } from "@/lib/format";
+import { BrandLogo } from "./BrandLogo";
 import { NAV_GROUPS, navItemVisible, type NavItem } from "./nav";
 
 function isActive(item: NavItem, pathname: string) {
@@ -25,6 +26,8 @@ function isActive(item: NavItem, pathname: string) {
 export function AppSidebar() {
   const user = useUser();
   const { pathname } = useLocation();
+  const logos = user.active?.branding;
+  const branded = Boolean(logos?.logo_light_url || logos?.logo_dark_url);
 
   return (
     <Sidebar collapsible="icon" aria-label="Main navigation">
@@ -33,13 +36,19 @@ export function AppSidebar() {
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild tooltip={APP_NAME}>
               <NavLink to="/">
-                <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                  <PhoneCallIcon className="size-4" aria-hidden="true" />
-                </span>
-                <span className="grid flex-1 text-left leading-tight">
-                  <span className="truncate text-base font-semibold tracking-[-0.01em]">{APP_NAME}</span>
-                  <span className="truncate text-xs text-sidebar-muted-foreground">AI Receptionist</span>
-                </span>
+                {branded ? (
+                  <BrandLogo />
+                ) : (
+                  <>
+                    <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+                      <PhoneCallIcon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="grid flex-1 text-left leading-tight">
+                      <span className="truncate text-base font-semibold tracking-[-0.01em]">{APP_NAME}</span>
+                      <span className="truncate text-xs text-sidebar-muted-foreground">AI Receptionist</span>
+                    </span>
+                  </>
+                )}
               </NavLink>
             </SidebarMenuButton>
           </SidebarMenuItem>

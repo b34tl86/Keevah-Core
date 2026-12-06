@@ -30,6 +30,14 @@ export interface MembershipSummary {
   staff_match_rule?: StaffMatchRule | null;
 }
 
+/** What the dashboard wears for an organisation (/auth/me active.branding). The logo URLs are used as given. */
+export interface Branding {
+  color_light: string | null;
+  color_dark: string | null;
+  logo_light_url: string | null;
+  logo_dark_url: string | null;
+}
+
 /** The organisation this tab is using, and what the person may do there. */
 export interface ActiveOrganisation extends Omit<MembershipSummary, "role" | "role_name"> {
   /** null: an operator who named an organisation. */
@@ -41,6 +49,8 @@ export interface ActiveOrganisation extends Omit<MembershipSummary, "role" | "ro
   departments: string[] | null;
   /** Appointments is switched on for this organisation (an operator can switch it off, for everyone). */
   appointments_enabled: boolean;
+  /** null: branding not allowed, or nothing set. */
+  branding: Branding | null;
 }
 
 /** GET /auth/me?tenant_id= */

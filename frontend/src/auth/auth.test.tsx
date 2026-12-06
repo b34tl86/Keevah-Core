@@ -17,7 +17,7 @@ function twoOrgMe(): Me {
   return {
     ...me,
     memberships: [bluebay, harbourline],
-    active: { ...harbourline, capabilities: me.active!.capabilities, departments: null, appointments_enabled: true },
+    active: { ...harbourline, capabilities: me.active!.capabilities, departments: null, appointments_enabled: true, branding: null },
     tenant_id: 9,
     tenant_name: "Harbourline Logistics",
   };
