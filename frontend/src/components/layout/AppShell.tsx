@@ -70,7 +70,7 @@ function ShellContent() {
     <SidebarInset>
       <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4">
         <SidebarTrigger aria-label="Toggle navigation" />
-        <BrandLogo className="max-h-6 md:hidden" />
+        <BrandLogo className="max-h-6" />
         <OrganisationSwitcher />
         <div className="ml-auto flex items-center gap-1">
           <HeaderClock />
