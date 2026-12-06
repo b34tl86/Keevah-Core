@@ -73,6 +73,7 @@ export function makeMe(role: MemberRole | "super_admin" | "viewer" = "admin", ov
       capabilities: capsFor(memberRole),
       departments: null,
       appointments_enabled: true,
+      branding: null,
     },
     role: memberRole === "owner" || memberRole === "admin" ? "admin" : "viewer",
     tenant_id: tenantId,

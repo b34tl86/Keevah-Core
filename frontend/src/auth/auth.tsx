@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
 import { setDisplayTimeZone } from "@/lib/format";
+import { applyBranding } from "@/theme/branding";
 import { onScopeChanged, onSessionExpired, sessionFlag } from "@/lib/session";
 import { getActiveOrgId, setActiveOrgId } from "./active-org";
 import type { Me } from "@/types/api";
@@ -46,6 +47,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (me.data !== followed) {
     setFollowed(me.data);
     followServer(me.data);
+    // Before the shell renders; a signed-out answer (null) clears it.
+    if (me.data !== undefined) applyBranding(me.data?.active?.branding ?? null, me.data?.active?.tenant_id ?? null);
   }
 
   const clearSession = useCallback(() => {
