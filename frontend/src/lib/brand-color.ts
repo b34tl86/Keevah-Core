@@ -6,6 +6,8 @@ const MIN_CONTRAST = 4.5;
 const SIDEBAR_CONTRAST = 7;
 /** The light theme's page ground (--background), which buttons and links also sit on. */
 export const PAGE_GROUND = "#f3f4f1";
+/** The dark theme's page ground, card and popover (--background, --card, --popover), which buttons and links sit on. */
+export const DARK_SURFACES = ["#14181d", "#1c2127", "#20262d"];
 const STEP = 0.01;
 type Rgb = [number, number, number];
 
@@ -104,5 +106,5 @@ export const forWhiteText = (hex: string): string => adjust(hex, ["#ffffff", PAG
 /** Light theme sidebar: darken until white text reaches 7:1. */
 export const forSidebar = (hex: string): string => adjust(hex, ["#ffffff"], -1, SIDEBAR_CONTRAST);
 
-/** Dark theme: lighten until `text` reaches 4.5:1. */
-export const forDarkText = (hex: string, text = "#14181d"): string => adjust(hex, [normalise(text)], 1);
+/** Dark theme: lighten until `text` on it, and it on every dark surface, reach 4.5:1. */
+export const forDarkText = (hex: string, text = "#14181d"): string => adjust(hex, [normalise(text), ...DARK_SURFACES], 1);

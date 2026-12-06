@@ -16,6 +16,8 @@ _HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$")
 MIN_CONTRAST = 4.5
 SIDEBAR_CONTRAST = 7.0  # white text on the sidebar, so its quieter text reaches 4.5:1 and the yellow marker 3:1 on it
 PAGE_GROUND = "#f3f4f1"  # the light theme's page ground (--background), which buttons and links also sit on
+# The dark theme's page ground, card and popover (--background, --card, --popover), which buttons and links sit on.
+DARK_SURFACES = ("#14181d", "#1c2127", "#20262d")
 _STEP = 0.01
 
 
@@ -127,8 +129,8 @@ def for_sidebar(hex: str) -> str:  # noqa: A002
 
 
 def for_dark_text(hex: str, text: str = "#14181d") -> str:  # noqa: A002
-    """Dark theme: lighten until `text` reaches 4.5:1."""
-    return _adjust(hex, (normalise(text),), 1)
+    """Dark theme: lighten until `text` on it, and it on every dark surface, reach 4.5:1."""
+    return _adjust(hex, (normalise(text), *DARK_SURFACES), 1)
 
 
 def safe_hex(value: str | None) -> str | None:
