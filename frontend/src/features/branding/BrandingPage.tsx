@@ -128,7 +128,8 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
   const form = useForm<Values>({ resolver: zodResolver(schema), mode: "onTouched", defaultValues: toValues(saved) });
   const { errors, isDirty } = form.formState;
   useUnsavedChangesGuard(isDirty);
-  useEffect(() => form.reset(toValues(saved)), [form, saved]);
+  // Only when the stored colour or footer changes (a logo upload replaces `saved` too); edits in progress stay.
+  useEffect(() => form.reset(toValues(saved), { keepDirtyValues: true }), [form, saved.brand_color, saved.email_footer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const color = useWatch({ control: form.control, name: "color" });
   const footer = useWatch({ control: form.control, name: "footer" });
@@ -278,8 +279,8 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
 
       <Section id="brand-preview" title="Preview" description="How it will look once saved. Nothing changes until you press Save.">
         <div className="grid gap-4 @min-[40rem]:grid-cols-2">
-          <Preview theme="light" colour={light} logo={saved.logo_light_url} footer={footer.trim()} />
-          <Preview theme="dark" colour={dark} logo={saved.logo_dark_url ?? saved.logo_light_url} footer={footer.trim()} />
+          <Preview theme="light" colour={light} emailColour={light} logo={saved.logo_light_url} footer={footer.trim()} />
+          <Preview theme="dark" colour={dark} emailColour={light} logo={saved.logo_dark_url ?? saved.logo_light_url} footer={footer.trim()} />
         </div>
       </Section>
     </div>
@@ -374,7 +375,8 @@ function LogoSlot({
  * One theme's preview: the top bar, the sidebar, a button and the email header, with the colour as the dashboard
  * would apply it (a theme with no brand colour keeps Keevah's own).
  */
-function Preview({ theme, colour, logo, footer }: { theme: "light" | "dark"; colour: string | null; logo: string | null; footer: string }) {
+/** `emailColour`: emails always use the light colour, whatever theme the panel shows. */
+function Preview({ theme, colour, emailColour, logo, footer }: { theme: "light" | "dark"; colour: string | null; emailColour: string | null; logo: string | null; footer: string }) {
   const style = colour
     ? ({
         "--primary": colour,
@@ -401,7 +403,7 @@ function Preview({ theme, colour, logo, footer }: { theme: "light" | "dark"; col
         </div>
       </div>
       <div className="border-t">
-        <div className="flex items-center gap-2 bg-primary px-3 py-2 text-primary-foreground">
+        <div className="flex items-center gap-2 px-3 py-2" style={{ backgroundColor: emailColour ?? PICKER_FALLBACK, color: "#ffffff" }}>
           {mark}
           <span className="ml-auto text-xs">Email header</span>
         </div>

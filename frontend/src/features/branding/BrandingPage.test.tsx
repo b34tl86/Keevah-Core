@@ -123,6 +123,37 @@ describe("BrandingPage", () => {
     expect(await screen.findByAltText("Current logo")).toHaveAttribute("src", "/api/branding/logo/light?tenant_id=7&v=1");
   });
 
+  it("keeps an unsaved footer and colour when a logo is uploaded", async () => {
+    mockBranding();
+    server.use(
+      http.put("/api/tenants/7/branding/logo/light", () => HttpResponse.json(settings({ logo_light_url: "/api/branding/logo/light?tenant_id=7&v=2" }))),
+    );
+    const { user } = render();
+    await user.type(await colourField(), "#1d3557");
+    await user.type(screen.getByRole("textbox", { name: "Footer line" }), "Typed, not saved");
+    await user.upload(screen.getByLabelText("Logo"), new File(["x"], "logo.png", { type: "image/png" }));
+    await screen.findByAltText("Current logo");
+    expect(screen.getByRole("textbox", { name: "Footer line" })).toHaveValue("Typed, not saved");
+    expect(screen.getByRole("textbox", { name: "Brand colour" })).toHaveValue("#1d3557");
+  });
+
+  it("keeps an unsaved footer when the colour is reset", async () => {
+    mockBranding(settings({ brand_color: "#ffd200", color_light: "#7a6400", color_dark: "#ffd200" }));
+    const { user } = render();
+    await user.type(await screen.findByRole("textbox", { name: "Footer line" }), "Typed, not saved");
+    await user.click(screen.getByRole("button", { name: "Reset to Keevah's colours" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Brand colour" })).toHaveValue(""));
+    expect(screen.getByRole("textbox", { name: "Footer line" })).toHaveValue("Typed, not saved");
+  });
+
+  it("shows the light colour with white text on the email header in the dark panel too", async () => {
+    mockBranding(settings({ brand_color: "#ffd200", color_light: "#7a6400", color_dark: "#ffd200" }));
+    render();
+    const dark = await screen.findByRole("group", { name: "Dark preview" });
+    const header = within(dark).getByText("Email header").parentElement!;
+    expect(header).toHaveStyle({ backgroundColor: forWhiteText("#ffd200"), color: "#ffffff" });
+  });
+
   it("shows the reason and no form when branding isn't allowed", async () => {
     mockBranding(settings({ allowed: false }));
     render();
