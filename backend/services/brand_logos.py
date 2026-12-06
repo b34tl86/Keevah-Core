@@ -65,7 +65,7 @@ def urls(db: Session, tenant_id: int) -> dict[str, str | None]:
     """{"light": url | None, "dark": url | None}; the version in each URL changes with every upload."""
     found = {r.variant: r for r in db.scalars(select(BrandLogo).where(BrandLogo.tenant_id == tenant_id))}
     return {v: None if v not in found else
-            f"/api/branding/logo/{v}?v={int(found[v].updated_at.replace(tzinfo=UTC).timestamp() * 1000)}"
+            f"/api/branding/logo/{v}?tenant_id={tenant_id}&v={int(found[v].updated_at.replace(tzinfo=UTC).timestamp() * 1000)}"
             for v in VARIANTS}
 
 

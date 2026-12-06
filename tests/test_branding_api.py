@@ -8,7 +8,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from backend.models import AuditEvent, BrandLogo
-from backend.services import branding
+from backend.services import brand_logos, branding
 from tests.conftest import add_membership, authenticate, make_member, make_tenant
 
 H = {"X-CSRF-Token": "test-csrf-token"}
@@ -100,7 +100,7 @@ def test_auth_me_carries_the_branding(owner_client, allowed):
     brand = owner_client.get("/auth/me").json()["active"]["branding"]
     assert brand["color_light"] == branding.for_white_text("#ffcc00")
     assert brand["color_dark"] == branding.for_dark_text("#ffcc00")
-    assert brand["logo_light_url"].startswith("/api/branding/logo/light?v=")
+    assert brand["logo_light_url"].startswith(f"/api/branding/logo/light?tenant_id={allowed.id}&v=")
     assert brand["logo_dark_url"] is None
 
 
@@ -190,24 +190,49 @@ def test_no_logo_is_a_404(owner_client, allowed):
     assert owner_client.get("/api/branding/logo/light").status_code == 404
 
 
-def test_a_member_of_one_organisation_cannot_read_anothers_logo(db, app, allowed):
+def _two_orgs(db, allowed):
+    """`allowed` (A) and a second allowed organisation (B), each with a differently coloured light logo."""
     other = make_tenant(db, "Other Org", "other")
     other.branding_allowed = True
     db.commit()
+    for org, colour in ((allowed, (200, 0, 0)), (other, (0, 0, 200))):
+        db.add(BrandLogo(tenant_id=org.id, variant="light", content_type="image/png",
+                         data=brand_logos.reencode(image(colour=colour))))
+    db.commit()
+    return other
+
+
+def _my_logo_url(client, tenant_id):
+    return client.get(f"/auth/me?tenant_id={tenant_id}").json()["active"]["branding"]["logo_light_url"]
+
+
+def test_the_logo_url_from_auth_me_serves_the_active_organisations_logo(db, app, allowed):
+    other = _two_orgs(db, allowed)
     person = make_member(db, allowed, "dana@test.com", "owner")
     add_membership(db, person, other, "staff")
     mine = authenticate(TestClient(app), person)
-    # the logo is the other organisation's: asking while it is active gets it, and nobody else's session can
-    db.add(BrandLogo(tenant_id=other.id, variant="light", content_type="image/png", data=image()))
-    db.commit()
-    assert mine.get(f"/api/branding/logo/light?tenant_id={other.id}").status_code == 200
-    assert mine.get(f"/api/branding/logo/light?tenant_id={allowed.id}").status_code == 404  # none of its own
+    for org in (allowed, other):
+        link = _my_logo_url(mine, org.id)
+        assert f"tenant_id={org.id}" in link
+        assert mine.get(link).content == brand_logos.logo_of(db, org.id, "light").data
+    assert mine.get(_my_logo_url(mine, other.id)).content != mine.get(_my_logo_url(mine, allowed.id)).content
 
-    outsider = make_member(db, make_tenant(db, "Third", "third"), "eve@test.com", "owner")
-    eve = authenticate(TestClient(app), outsider)
-    assert eve.get(f"/api/branding/logo/light?tenant_id={other.id}").status_code == 404  # falls back to her own
-    gone = eve.get("/api/branding/logo/light?tenant_id=99999")
-    assert gone.status_code == 404 and gone.json() == eve.get("/api/branding/logo/light").json()
+
+def test_a_member_of_one_organisation_gets_404_for_anothers_logo_url(db, app, allowed):
+    other = _two_orgs(db, allowed)
+    person = make_member(db, allowed, "dana@test.com", "owner")
+    mine = authenticate(TestClient(app), person)
+    foreign = f"/api/branding/logo/light?tenant_id={other.id}&v=1"
+    missing = mine.get("/api/branding/logo/light?tenant_id=99999&v=1")
+    assert mine.get(foreign).status_code == 404 and missing.status_code == 404
+    assert mine.get(foreign).json() == missing.json()
+
+
+def test_an_operator_with_an_organisation_active_gets_its_logo(db, super_admin_client, allowed):
+    other = _two_orgs(db, allowed)
+    link = _my_logo_url(super_admin_client, other.id)
+    assert super_admin_client.get(link).content == brand_logos.logo_of(db, other.id, "light").data
+    assert super_admin_client.get("/api/branding/logo/light").status_code == 404  # none named
 
 
 def test_a_manager_without_the_capability_gets_403(manager_client, allowed):
