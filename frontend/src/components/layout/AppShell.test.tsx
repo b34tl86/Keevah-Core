@@ -35,7 +35,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("button", { name: "Toggle navigation" })).toBeNull();
     expect(document.querySelector("header time")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Theme:/ })).toBeNull();
-    expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
     expect(main.style.paddingBottom).toContain("64px");
     expect(main.style.paddingBottom).toContain("env(safe-area-inset-bottom)");
     expect(main.style.paddingBottom).not.toContain("60px");
@@ -44,7 +44,7 @@ describe("AppShell", () => {
   it("on a phone adds the strip's 60 px while a call is live", async () => {
     live.calls = [{ call_uuid: "a" }];
     const main = await show(375);
-    expect(screen.getByTestId("strip")).toBeInTheDocument();
+    expect(await screen.findByTestId("strip")).toBeInTheDocument();
     expect(main.style.paddingBottom).toContain("60px");
   });
 
