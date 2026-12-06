@@ -9,8 +9,8 @@ from backend.models import AuditEvent
 from backend.schemas.tenant import StaffMember, staff_directory_problem
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-JOHN = {"name": "John Smith", "extension": "1023", "department": "billing"}
-SAM = {"name": "Sam Lee", "extension": "1023", "department": None}
+JOHN = {"name": "John Smith", "extension": "1023", "department": "billing", "email": None}
+SAM = {"name": "Sam Lee", "extension": "1023", "department": None, "email": None}
 
 
 def save(client, tenant, staff, **more):
