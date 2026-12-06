@@ -119,3 +119,37 @@ describe("useListControls", () => {
     expect(result.current.sortAnnouncement).toBe("Sorted by Dept, Z to A");
   });
 });
+
+describe("a kept filter whose options load later", () => {
+  it("stays applied and stored once its option appears", () => {
+    sessionStorage.setItem(
+      "ng:list:staff:1",
+      JSON.stringify({ query: "", sort: { key: "name", direction: "asc" }, chosen: { dept: ["Sales"], pin: [] } }),
+    );
+    const useStaff = (rows: P[]) => {
+      const opts = [...new Set(rows.map((r) => r.dept))].map((d) => ({ value: d, label: d, test: (p: P) => p.dept === d }));
+      return useListControls<P, "name", "dept">({
+        rows,
+        searchText,
+        sorters: { name: (p) => p.name },
+        initialSort: { key: "name", direction: "asc" },
+        filters: { dept: { label: "Department", options: opts } },
+        storageKey: "ng:list:staff:1",
+      });
+    };
+    const { result, rerender } = renderHook(({ rows }) => useStaff(rows), { initialProps: { rows: [] as P[] } });
+    expect(result.current.filtering).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem("ng:list:staff:1")!).chosen.dept).toEqual(["Sales"]);
+    rerender({ rows: ROWS });
+    expect(result.current.active.dept).toEqual(["Sales"]);
+    expect(result.current.visible.map((p) => p.name)).toEqual(["Ali", "José"]);
+    expect(JSON.parse(sessionStorage.getItem("ng:list:staff:1")!).chosen.dept).toEqual(["Sales"]);
+  });
+
+  it("does not hide everything when no chosen value matches an option", () => {
+    sessionStorage.setItem("ng:list:staff:2", JSON.stringify({ chosen: { dept: ["Gone"], pin: [] } }));
+    const { result } = setup("ng:list:staff:2");
+    expect(result.current.visible).toHaveLength(5);
+    expect(result.current.filtering).toBe(false);
+  });
+});
