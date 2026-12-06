@@ -1,4 +1,5 @@
-"""Logos for branding (#22): checked by what Pillow finds in the bytes, then stored as PNG with no metadata."""
+"""Logos for branding (#22): checked by what Pillow finds in the bytes, then stored as a display-size PNG with no
+metadata."""
 import warnings
 from datetime import UTC
 from io import BytesIO
@@ -15,10 +16,14 @@ from backend.services import branding
 VARIANTS = ("light", "dark")
 MAX_BYTES = 256 * 1024
 MAX_SIDE = 2000
-ACCEPTED = {"PNG", "JPEG", "WEBP"}
+# Shown at up to 160 x 40; stored at twice that for sharp screens, so emails and the dashboard stay small.
+STORED_BOX = (320, 80)
+MAX_STORED_BYTES = 100 * 1024
+ACCEPTED = ("PNG", "JPEG", "WEBP")
 BAD_FILE = "Upload a PNG, JPEG or WebP image."
 TOO_BIG = f"The logo must be {MAX_BYTES // 1024} KB or smaller."
 TOO_WIDE = f"The logo must be {MAX_SIDE} pixels or fewer on each side."
+TOO_DETAILED = "The logo is too detailed to store small enough for emails. Try a simpler image with fewer colours."
 
 
 class LogoProblem(ValueError):
@@ -31,21 +36,25 @@ def reencode(data: bytes) -> bytes:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            probe = Image.open(BytesIO(data))
+            probe = Image.open(BytesIO(data), formats=ACCEPTED)  # no other parser ever sees the bytes
             if probe.format not in ACCEPTED:
                 raise LogoProblem(BAD_FILE)
             if max(probe.size) > MAX_SIDE:
                 raise LogoProblem(TOO_WIDE)
             probe.verify()
-            img = Image.open(BytesIO(data))  # verify() leaves the first one unusable
+            img = Image.open(BytesIO(data), formats=ACCEPTED)  # verify() leaves the first one unusable
             rgba = img.convert("RGBA")
+            rgba.thumbnail(STORED_BOX, Image.Resampling.LANCZOS)  # only ever shrinks; keeps the aspect ratio
             out = BytesIO()
             rgba.save(out, format="PNG", optimize=True)
     except LogoProblem:
         raise
     except Exception:  # Pillow raises many kinds for a damaged or hostile file
         raise LogoProblem(BAD_FILE) from None
-    return out.getvalue()
+    png = out.getvalue()
+    if len(png) > MAX_STORED_BYTES:
+        raise LogoProblem(TOO_DETAILED)
+    return png
 
 
 def logo_of(db: Session, tenant_id: int, variant: str) -> BrandLogo | None:
@@ -62,21 +71,23 @@ def save(db: Session, tenant_id: int, variant: str, png: bytes) -> None:
 
 
 def urls(db: Session, tenant_id: int) -> dict[str, str | None]:
-    """{"light": url | None, "dark": url | None}; the version in each URL changes with every upload."""
-    found = {r.variant: r for r in db.scalars(select(BrandLogo).where(BrandLogo.tenant_id == tenant_id))}
+    """{"light": url | None, "dark": url | None}; the version in each URL changes with every upload. Reads only the
+    variant and its time, never the image."""
+    found = dict(db.execute(
+        select(BrandLogo.variant, BrandLogo.updated_at).where(BrandLogo.tenant_id == tenant_id)).all())
     return {v: None if v not in found else
-            f"/api/branding/logo/{v}?tenant_id={tenant_id}&v={int(found[v].updated_at.replace(tzinfo=UTC).timestamp() * 1000)}"
+            f"/api/branding/logo/{v}?tenant_id={tenant_id}&v={int(found[v].replace(tzinfo=UTC).timestamp() * 1000)}"
             for v in VARIANTS}
 
 
 def public(db: Session, tenant: Tenant) -> BrandingOut | None:
-    """For /auth/me: None when branding isn't allowed or there is nothing to show."""
+    """For /auth/me: None when branding isn't allowed or there is nothing to show. A stored colour that isn't one
+    counts as no colour."""
     if not tenant.branding_allowed:
         return None
     logos = urls(db, tenant.id)
-    if tenant.brand_color is None and not any(logos.values()):
+    light, dark, sidebar = branding.theme_colours(tenant.brand_color)
+    if light is None and not any(logos.values()):
         return None
-    return BrandingOut(
-        color_light=None if tenant.brand_color is None else branding.for_white_text(tenant.brand_color),
-        color_dark=None if tenant.brand_color is None else branding.for_dark_text(tenant.brand_color),
-        logo_light_url=logos["light"], logo_dark_url=logos["dark"])
+    return BrandingOut(color_light=light, color_dark=dark, color_sidebar=sidebar,
+                       logo_light_url=logos["light"], logo_dark_url=logos["dark"])

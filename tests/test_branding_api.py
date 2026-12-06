@@ -64,6 +64,7 @@ def test_a_short_colour_is_stored_in_full_and_blank_clears(owner_client, allowed
 @pytest.mark.parametrize("body", [
     {"brand_color": "red"}, {"brand_color": "#12345"}, {"brand_color": "#gggggg"},
     {"email_footer": "two\nlines"}, {"email_footer": "tab\there"}, {"email_footer": "x" * 201},
+    {"email_footer": "Acme ‮evil"}, {"email_footer": "Acme ⁦x⁩"},
     {"surprise": 1},
 ])
 def test_a_bad_colour_or_footer_is_refused(owner_client, allowed, body):
@@ -275,3 +276,65 @@ def test_logo_changes_are_audited(owner_client, allowed, db):
     count = len(db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.branding_updated")).all())
     owner_client.delete(url(allowed, "/logo/dark"), headers=H)  # nothing to remove: nothing to record
     assert len(db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.branding_updated")).all()) == count
+
+
+# ------------------------------------------------------------ final review fixes
+
+def test_auth_me_and_settings_carry_the_sidebar_colour(owner_client, allowed):
+    owner_client.put(url(allowed), headers=H, json={"brand_color": "#ffd200"})
+    brand = owner_client.get("/auth/me").json()["active"]["branding"]
+    assert brand["color_sidebar"] == branding.for_sidebar("#ffd200") == "#695500"
+    assert owner_client.get(url(allowed)).json()["color_sidebar"] == "#695500"
+
+
+def test_a_large_photo_is_stored_downscaled_to_fit_320_by_80(owner_client, allowed, db):
+    # photo-like: soft detail everywhere, which a lossless full-size PNG would blow up to megabytes
+    photo = Image.effect_noise((120, 90), 60).convert("RGB").resize((2000, 1500), Image.Resampling.BICUBIC)
+    out = BytesIO()
+    photo.save(out, format="JPEG", quality=50)  # about 205 KB; about 1.3 MB as a full-size PNG
+    assert len(out.getvalue()) <= brand_logos.MAX_BYTES  # the input itself is accepted
+    assert upload(owner_client, allowed, "light", out.getvalue(), mime="image/jpeg").status_code == 200
+    stored = db.scalars(select(BrandLogo)).one()
+    img = Image.open(BytesIO(stored.data))
+    assert img.size[0] <= 320 and img.size[1] <= 80
+    assert abs(img.size[0] / img.size[1] - 2000 / 1500) < 0.05  # aspect kept
+    assert len(stored.data) <= brand_logos.MAX_STORED_BYTES
+
+
+def test_a_small_logo_is_not_enlarged(owner_client, allowed, db):
+    assert upload(owner_client, allowed, "light", image(size=(40, 20))).status_code == 200
+    assert Image.open(BytesIO(db.scalars(select(BrandLogo)).one().data)).size == (40, 20)
+
+
+def test_a_logo_still_too_big_once_downscaled_is_refused_clearly(owner_client, allowed, db, monkeypatch):
+    monkeypatch.setattr(brand_logos, "MAX_STORED_BYTES", 50)
+    resp = upload(owner_client, allowed, "light", image(size=(400, 100)))
+    assert resp.status_code == 422 and resp.json()["detail"] == brand_logos.TOO_DETAILED
+    assert db.scalars(select(BrandLogo)).all() == []
+
+
+def test_logo_urls_never_read_the_image_bytes(owner_client, allowed, db):
+    from sqlalchemy import event
+    upload(owner_client, allowed, "light", image())
+    seen = []
+    engine = db.get_bind()
+    listener = lambda conn, cursor, statement, *a: seen.append(statement)  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        assert brand_logos.urls(db, allowed.id)["light"] is not None
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+    selects = [s for s in seen if "brand_logos" in s]
+    assert selects and all("brand_logos.data" not in s for s in selects)
+
+
+def test_a_corrupt_stored_colour_does_not_break_auth_me(owner_client, allowed, db):
+    upload(owner_client, allowed, "light", image())
+    allowed.brand_color = "red;}x"
+    db.commit()
+    resp = owner_client.get("/auth/me")
+    assert resp.status_code == 200
+    brand = resp.json()["active"]["branding"]
+    assert brand["color_light"] is None and brand["color_sidebar"] is None and brand["logo_light_url"]
+    got = owner_client.get(url(allowed))
+    assert got.status_code == 200 and got.json()["color_light"] is None

@@ -14,6 +14,8 @@ from backend.models import BrandLogo, Tenant
 
 _HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$")
 MIN_CONTRAST = 4.5
+SIDEBAR_CONTRAST = 7.0  # white text on the sidebar, so its quieter text reaches 4.5:1 and the yellow marker 3:1 on it
+PAGE_GROUND = "#f3f4f1"  # the light theme's page ground (--background), which buttons and links also sit on
 _STEP = 0.01
 
 
@@ -96,27 +98,56 @@ def _to_hex(lightness: float, chroma: float, hue: float) -> str:
     return "#" + "".join(f"{math.floor(min(1.0, max(0.0, _delin(max(0.0, c)))) * 255 + 0.5):02x}" for c in rgb)
 
 
-def _adjust(hex_: str, against: str, direction: int) -> str:
+def _adjust(hex_: str, against: tuple[str, ...], direction: int, ratio: float = MIN_CONTRAST) -> str:
+    """Move the colour's OKLCH lightness (hue kept) until it reaches `ratio` against every colour in `against`."""
     start = normalise(hex_)
-    if contrast(start, against) >= MIN_CONTRAST:
+
+    def passes(c: str) -> bool:
+        return all(contrast(c, a) >= ratio for a in against)
+
+    if passes(start):
         return start
     lightness, chroma, hue = _to_oklch(start)
     for _ in range(101):
         lightness = min(1.0, max(0.0, lightness + direction * _STEP))
         candidate = _to_hex(lightness, chroma, hue)
-        if contrast(candidate, against) >= MIN_CONTRAST:
+        if passes(candidate):
             return candidate
     return "#000000" if direction < 0 else "#ffffff"
 
 
 def for_white_text(hex: str) -> str:  # noqa: A002
-    """Light theme: darken until white text reaches 4.5:1."""
-    return _adjust(hex, "#ffffff", -1)
+    """Light theme buttons and links: darken until white text on it, and it on the page ground, reach 4.5:1."""
+    return _adjust(hex, ("#ffffff", PAGE_GROUND), -1)
+
+
+def for_sidebar(hex: str) -> str:  # noqa: A002
+    """Light theme sidebar: darken until white text reaches 7:1."""
+    return _adjust(hex, ("#ffffff",), -1, SIDEBAR_CONTRAST)
 
 
 def for_dark_text(hex: str, text: str = "#14181d") -> str:  # noqa: A002
     """Dark theme: lighten until `text` reaches 4.5:1."""
-    return _adjust(hex, normalise(text), 1)
+    return _adjust(hex, (normalise(text),), 1)
+
+
+def safe_hex(value: str | None) -> str | None:
+    """A stored colour as #rrggbb, or None when it is missing or not a colour (a restored or hand-edited database),
+    so a bad value shows Keevah's colours rather than failing /auth/me or an email."""
+    if not value:
+        return None
+    try:
+        return normalise(value)
+    except ValueError:
+        return None
+
+
+def theme_colours(stored: str | None) -> tuple[str | None, str | None, str | None]:
+    """(light, dark, sidebar) for a stored colour, or three Nones when there is none (or it isn't a colour)."""
+    colour = safe_hex(stored)
+    if colour is None:
+        return None, None, None
+    return for_white_text(colour), for_dark_text(colour), for_sidebar(colour)
 
 
 LOGO_CID = "brand-logo"
@@ -135,18 +166,22 @@ class EmailBrand:
     color: str
     footer: str | None
     logo: InlineImage | None
+    logo_on_plate: bool = False  # the light-background logo, so it sits on a white plate in the dark header band
 
 
 def email_brand(db: Session, tenant: Tenant) -> EmailBrand | None:
     """What a call email shows of the organisation's branding, or None when branding isn't allowed or nothing is set.
-    The colour is the light-theme one (white text on it stays readable); the logo is the `light` variant, which sits on
-    that colour."""
+    The colour is the light-theme one (white text on it stays readable). The header band is a dark surface, so the
+    logo is the `dark` variant when there is one, else the `light` one on a white plate."""
     if not tenant.branding_allowed:
         return None
-    row = db.scalar(select(BrandLogo).where(BrandLogo.tenant_id == tenant.id, BrandLogo.variant == "light"))
+    rows = {r.variant: r for r in db.scalars(select(BrandLogo).where(BrandLogo.tenant_id == tenant.id))}
+    row = rows.get("dark") or rows.get("light")
     logo = InlineImage(LOGO_CID, row.data, row.content_type) if row else None
-    color = for_white_text(tenant.brand_color) if tenant.brand_color else None
+    colour = safe_hex(tenant.brand_color)
+    color = for_white_text(colour) if colour else None
     footer = (tenant.email_footer or "").strip() or None
     if not (color or footer or logo):
         return None
-    return EmailBrand(color=color or DEFAULT_EMAIL_COLOR, footer=footer, logo=logo)
+    return EmailBrand(color=color or DEFAULT_EMAIL_COLOR, footer=footer, logo=logo,
+                      logo_on_plate=row is not None and row.variant == "light")
