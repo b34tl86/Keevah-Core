@@ -77,9 +77,8 @@ export function useListControls<T, K extends string, F extends string = never>({
     const saved = read(key) as Partial<Saved<K, F>> | null;
     const chosen = {} as Record<F, string[]>;
     for (const f of Object.keys(filterDefs) as F[]) {
-      const known = new Set(filterDefs[f].options.map((o) => o.value));
       const got = saved?.chosen?.[f];
-      chosen[f] = Array.isArray(got) ? got.filter((v) => known.has(v)) : [];
+      chosen[f] = Array.isArray(got) ? got.filter((v): v is string => typeof v === "string") : [];
     }
     const s = saved?.sort;
     const sort =
@@ -107,7 +106,7 @@ export function useListControls<T, K extends string, F extends string = never>({
 
   const visibleIndexes = useMemo(() => {
     const q = foldText(query.trim());
-    const picked = (Object.keys(filterDefs) as F[]).filter((f) => chosen[f]?.length);
+    const picked = liveFilters(filterDefs, chosen);
     const indexes: number[] = [];
     rows.forEach((row, i) => {
       if (q && !foldText(searchText(row)).includes(q)) return;
@@ -150,7 +149,7 @@ export function useListControls<T, K extends string, F extends string = never>({
     update({ query: "", chosen: none });
   };
 
-  const filtering = query.trim() !== "" || (Object.values(chosen) as string[][]).some((v) => v.length > 0);
+  const filtering = query.trim() !== "" || liveFilters(filterDefs, chosen).length > 0;
 
   return {
     query,
@@ -168,4 +167,9 @@ export function useListControls<T, K extends string, F extends string = never>({
     sortAnnouncement: announced,
     filters: filterDefs,
   };
+}
+
+/** Filters with a chosen value that matches a current option. A kept value whose option isn't there (yet) is ignored, not dropped. */
+function liveFilters<T, F extends string>(defs: Record<F, FilterDef<T>>, chosen: Record<F, string[]>): F[] {
+  return (Object.keys(defs) as F[]).filter((f) => defs[f].options.some((o) => chosen[f]?.includes(o.value)));
 }
