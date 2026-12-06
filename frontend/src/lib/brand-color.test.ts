@@ -1,4 +1,4 @@
-import { contrast, forDarkText, forSidebar, forWhiteText, normalise, PAGE_GROUND, toOklch } from "./brand-color";
+import { contrast, DARK_SURFACES, forDarkText, forSidebar, forWhiteText, normalise, PAGE_GROUND, toOklch } from "./brand-color";
 
 // Same vectors as tests/test_brand_color.py.
 describe("brand colours", () => {
@@ -24,8 +24,8 @@ describe("brand colours", () => {
   it("pins exact outputs", () => {
     expect(forWhiteText("#ffd200")).toBe("#846b00");
     expect(forWhiteText("#00c2ff")).toBe("#00779e");
-    expect(forDarkText("#1a3d7c")).toBe("#5980c5");
-    expect(forDarkText("#5b2a86")).toBe("#9b6ccd");
+    expect(forDarkText("#1a3d7c")).toBe("#648cd3");
+    expect(forDarkText("#5b2a86")).toBe("#a878da");
     // gamut clipping: pure green is out of range once darkened, so chroma is reduced
     expect(forWhiteText("#00ff00")).toBe("#008200");
   });
@@ -68,5 +68,12 @@ describe("brand colours", () => {
       const d = Math.abs(toOklch(out)[2] - toOklch(c)[2]);
       expect(Math.min(d, 360 - d)).toBeLessThanOrEqual(3);
     }
+  });
+});
+
+describe("dark brand colour", () => {
+  it.each(["#1a3d7c", "#5b2a86", "#000000", "#262b33", "#ffd200"])("reads on every dark surface for %s", (c) => {
+    const d = forDarkText(c);
+    for (const surface of DARK_SURFACES) expect(contrast(d, surface)).toBeGreaterThanOrEqual(4.5);
   });
 });

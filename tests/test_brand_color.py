@@ -44,8 +44,8 @@ def test_normalise():
 def test_pinned_outputs():
     assert for_white_text("#ffd200") == "#846b00"
     assert for_white_text("#00c2ff") == "#00779e"
-    assert for_dark_text("#1a3d7c") == "#5980c5"
-    assert for_dark_text("#5b2a86") == "#9b6ccd"
+    assert for_dark_text("#1a3d7c") == "#648cd3"
+    assert for_dark_text("#5b2a86") == "#a878da"
     # gamut clipping: pure green is out of range once darkened, so chroma is reduced
     assert for_white_text("#00ff00") == "#008200"
 
@@ -86,3 +86,10 @@ def test_safe_hex_turns_a_bad_stored_colour_into_none():
     assert safe_hex("#ABC") == "#aabbcc"
     assert safe_hex(None) is None
     assert safe_hex("red;}") is None
+
+
+@pytest.mark.parametrize("c", ["#1a3d7c", "#5b2a86", "#000000", "#262b33", "#ffd200"])
+def test_dark_colour_reads_on_every_dark_surface(c):
+    d = for_dark_text(c)
+    for surface in ("#14181d", "#1c2127", "#20262d"):  # page ground, card, popover
+        assert contrast(d, surface) >= 4.5

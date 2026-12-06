@@ -217,9 +217,9 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 An organisation a super admin has allowed can set one brand colour (#22). It replaces Sign-Panel Charcoal and nothing else. Keevah moves the colour in OKLCH, keeping its hue, and works out three values on the server:
 - **Buttons and links (light theme):** `--primary`, darkened until white text on it, and it on the page ground (`#f3f4f1`), both reach 4.5:1.
 - **Sidebar (light theme):** its own value, darkened further until white text reaches 7:1. The whole sign-panel set follows from it: white text, muted text at 80 % white (at least 4.5:1), a darker active fill (30 % black), a border at 16 % white. The wayfinding bar and the sidebar focus ring stay signage yellow, at least 3:1 on the sidebar and on the active fill.
-- **Dark theme:** `--primary` alone, lightened until `#14181d` text on it reaches 4.5:1. The dark sidebar stays Deep Panel.
+- **Dark theme:** `--primary` alone, lightened until `#14181d` text on it, and it on the dark page ground, card and popover, all reach 4.5:1. The dark sidebar stays Deep Panel.
 
-`src/test/contrast.test.ts` re-runs every light pair above with adjusted brand colours applied (`#ffd200`, `#00c2ff`, `#00ff00`), so these hold. The brand colour never changes the focus ring, the wayfinding yellow, the state tones or the chart series: a customer's red must not read as "failed". Call emails use the buttons' colour for their header band.
+`src/test/contrast.test.ts` re-runs every pair above, in both themes, with brand colours applied (`#ffd200`, `#00c2ff`, `#00ff00` and others), so these hold. The brand colour never changes the focus ring, the wayfinding yellow, the state tones or the chart series: a customer's red must not read as "failed". Call emails use the buttons' colour for their header band.
 
 The sidebar and the email header band are dark surfaces in both themes: they show the organisation's dark-background logo, or else its main logo on a white plate.
 

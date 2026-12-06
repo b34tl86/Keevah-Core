@@ -131,3 +131,24 @@ describe.each(["#ffd200", "#00c2ff", "#00ff00", "#1a3d7c"])("light tokens brande
     expect(t["sidebar-accent"]).not.toBe(t.sidebar);
   });
 });
+
+// Dark theme: the brand replaces --primary only; it must hold as text and as a fill on every dark surface.
+describe.each(["#ffd200", "#00c2ff", "#00ff00", "#1a3d7c", "#5b2a86", "#000000"])("dark tokens branded %s", (brand) => {
+  const css = brandCss(forWhiteText(brand), forDarkText(brand), forSidebar(brand));
+  const block = /:root\.dark\{([^}]*)\}/.exec(css)![1]!;
+  const overrides = Object.fromEntries(
+    block.split(";").filter(Boolean).map((decl) => {
+      const [name, value] = decl.split(/:(.*)/s) as [string, string];
+      return [name.replace(/^--/, ""), resolveToken(value)];
+    }),
+  );
+  const t = { ...tokens(".dark"), ...overrides };
+
+  it("changes only --primary and its text", () => {
+    expect(Object.keys(overrides).sort()).toEqual(["primary", "primary-foreground"]);
+  });
+
+  it.each([...TEXT_PAIRS, ["primary", "popover"]] as Array<[string, string]>)("text %s on %s is at least 4.5:1", (fg, bg) => {
+    expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(4.5);
+  });
+});
