@@ -343,8 +343,24 @@ describe("MembersPage: find, filter and sort", () => {
     await user.click(screen.getByRole("button", { name: "Filter" }));
     await user.click(await screen.findByRole("checkbox", { name: "Invited" }));
     expect(has("Ben Okafor")).toBeInTheDocument();
-    for (const gone of ["Ana Kaya", "Owner Person", "Cara Lim", "Dev Shah"]) expect(has(gone)).toBeNull();
-    expect(screen.getByText("Showing 1 of 5")).toBeInTheDocument();
+    for (const gone of ["Ana Kaya", "Owner Person", "Dev Shah"]) expect(has(gone)).toBeNull();
+    expect(screen.getByText("Showing 2 of 5")).toBeInTheDocument();
+  });
+
+  it("counts a failed invite as Invited, and neither as Active", async () => {
+    mockApi();
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Invited" }));
+    expect(has("Ben Okafor")).toBeInTheDocument();
+    expect(has("Cara Lim")).toBeInTheDocument();
+    expect(screen.getByText("Showing 2 of 5")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Invited" }));
+    await user.click(screen.getByRole("checkbox", { name: "Active" }));
+    expect(has("Ben Okafor")).toBeNull();
+    expect(has("Cara Lim")).toBeNull();
+    expect(has("Ana Kaya")).toBeInTheDocument();
   });
 
   it("sorts by email and reverses on the second click", async () => {

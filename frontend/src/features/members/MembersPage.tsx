@@ -120,7 +120,11 @@ function Members({ tenantId }: { tenantId: number }) {
         options: ["Active", "Switched off", "Invited"].map((label) => ({
           value: label,
           label,
-          test: (m: Member) => memberStatus(m) === label,
+          // A failed invite is still an invite.
+          test: (m: Member) => {
+            const status = memberStatus(m);
+            return status === label || (label === "Invited" && status === "Invite failed");
+          },
         })),
       },
     };
