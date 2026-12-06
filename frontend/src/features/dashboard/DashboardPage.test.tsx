@@ -6,8 +6,15 @@ import type { BoardRow } from "@/features/board/api";
 import { withCaps } from "@/test/caps";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
 import type { CallLog, Setup } from "@/types/api";
-import type { DashboardData, Message, StatusPanel, Totals } from "./api";
+import { dashboardKeys, type DashboardData, type Message, type StatusPanel, type Totals } from "./api";
+import { LiveCallsProvider } from "@/features/live/LiveCallsProvider";
 import { DashboardPage } from "./DashboardPage";
+
+const page = (
+  <LiveCallsProvider>
+    <DashboardPage />
+  </LiveCallsProvider>
+);
 
 /** A live-calls stream that connects with `calls` on the line, and can end one of them. */
 function stream(calls: object[] = []) {
@@ -193,8 +200,8 @@ function expectInOrder(regions: HTMLElement[]) {
 }
 
 const routes = [
-  { path: "/", element: <DashboardPage /> },
-  { path: "/organisations/:tenantId", element: <DashboardPage /> },
+  { path: "/", element: page },
+  { path: "/organisations/:tenantId", element: page },
   { path: "/call-logs/:id", element: <p>Call detail</p> },
   { path: "/call-logs", element: <p>All logs</p> },
 ];
@@ -272,12 +279,30 @@ describe("DashboardPage: the group", () => {
     expect(updated.closest("p")).toHaveTextContent(/^1 organisation · Today · updated \d+ s ago$/);
   });
 
+  it("phones show no Live calls card", async () => {
+    const width = window.innerWidth;
+    try {
+      withApi();
+      window.innerWidth = 375;
+      const { unmount } = renderRoutes(routes, { path: "/", me: superMe });
+      await screen.findByRole("table", { name: "By organisation" });
+      expect(screen.queryByRole("region", { name: /Live calls/ })).not.toBeInTheDocument();
+      unmount();
+      window.innerWidth = 1280;
+      renderRoutes(routes, { path: "/", me: superMe });
+      await screen.findByRole("table", { name: "By organisation" });
+      expect(screen.getByRole("region", { name: /Live calls/ })).toBeInTheDocument();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it("sections come in the approved order", async () => {
     withApi({ data: makeWeek({ server_status_visible: true }) });
     renderRoutes(routes, { path: "/?range=7d", me: superMe });
     const status = await screen.findByRole("region", { name: "Server status" });
     expectInOrder([
-      // Live calls lead on phones; from 768px the tiles come first and Live calls sits beside the chart.
+      // Live calls come first in the document; from 768px md:order-last shows them after the tiles. Phones leave them to the strip.
       screen.getByRole("region", { name: /Live calls/ }),
       screen.getByRole("region", { name: "Headline numbers" }),
       screen.getByRole("region", { name: /^Calls per day/ }),
@@ -568,6 +593,26 @@ describe("DashboardPage: one organisation", () => {
     }
   });
 
+  it("a call ending refreshes once, not once for the provider and again for the page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const live = stream([{ call_uuid: "uuid-1", tenant_id: 7, caller_name: "Bob Builder", status: "in_progress" }]);
+      withApi();
+      const { queryClient } = renderRoutes(routes, { path: "/" });
+      expect(await screen.findByText("Bob Builder")).toBeInTheDocument();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const dashboardRefreshes = () => invalidate.mock.calls.filter(([f]) => f?.queryKey === dashboardKeys.all).length;
+      live.end("uuid-1");
+      expect(dashboardRefreshes()).toBe(1);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(dashboardRefreshes()).toBe(2);
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(dashboardRefreshes()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a super admin's view of one organisation leaves out another's ending call", async () => {
     const live = stream([
       { call_uuid: "u1", tenant_id: 7, caller_name: "Alice Wong", status: "in_progress" },
@@ -814,7 +859,7 @@ describe("DashboardPage: the setup banner", () => {
         path: "/",
         element: (
           <main id="main" tabIndex={-1}>
-            <DashboardPage />
+            {page}
           </main>
         ),
       },

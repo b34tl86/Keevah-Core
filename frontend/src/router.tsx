@@ -55,6 +55,10 @@ export const routes: RouteObject[] = [
         element: <RequireCap cap="calls.view" />,
         children: [
       {
+        path: "messages",
+        lazy: async () => ({ Component: (await import("@/features/messages/MessagesPage")).MessagesPage }),
+      },
+      {
         path: "call-logs",
         lazy: async () => ({ Component: (await import("@/features/call-logs/CallLogsPage")).CallLogsPage }),
         children: [
@@ -80,6 +84,7 @@ export const routes: RouteObject[] = [
         path: "calendar/callback",
         lazy: async () => ({ Component: (await import("@/features/appointments/CalendarCallbackPage")).CalendarCallbackPage }),
       },
+      { path: "more", lazy: async () => ({ Component: (await import("@/components/layout/MorePage")).MorePage }) },
       {
         path: "account",
         lazy: async () => ({ Component: (await import("@/features/account/AccountShell")).AccountShell }),
