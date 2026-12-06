@@ -1,5 +1,5 @@
 import { KeyRoundIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { ListToolbar } from "@/components/common/ListToolbar";
@@ -7,6 +7,7 @@ import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { humanize } from "@/lib/format";
@@ -177,7 +178,24 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const forced = errorRows.filter((i) => !shown.has(i));
   // A row just added isn't in the watched values yet; it shows at once so it can take focus.
   const unwatched = fields.flatMap((_, i) => (i >= rows.length ? [i] : []));
-  const order = [...controls.visibleIndexes, ...forced, ...unwatched].filter((i) => i < fields.length);
+  const base = [...controls.visibleIndexes, ...forced, ...unwatched].filter((i) => i < fields.length);
+  // The row being edited stays where it was, shown, even when what's typed means it no longer fits the find box,
+  // a filter or the sort. It takes its place in the order once focus leaves it.
+  const [editing, setEditing] = useState<{ index: number; position: number } | null>(null);
+  const order =
+    editing && editing.index < fields.length
+      ? [...base.filter((i) => i !== editing.index)].toSpliced(editing.position, 0, editing.index)
+      : base;
+  const onRowFocus = (event: FocusEvent) => {
+    const li = (event.target as HTMLElement).closest<HTMLElement>("[data-staff-index]");
+    if (!li) return;
+    const index = Number(li.dataset.staffIndex);
+    setEditing((e) => (e?.index === index ? e : { index, position: Math.max(order.indexOf(index), 0) }));
+  };
+  const onRowBlur = (event: FocusEvent) => {
+    const li = (event.target as HTMLElement).closest("[data-staff-index]");
+    if (!li?.contains(event.relatedTarget as Node | null)) setEditing(null);
+  };
   const forcedKey = forced.join(",");
   const focusForced = useRef("");
   // A row that was hidden and now shows for its error: move focus to the field that's wrong, as for any other row.
@@ -205,6 +223,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const removeRow = (index: number) => {
     // Focus goes by place on screen, which isn't the place in the list when it's sorted or filtered.
     afterRemove.current = Math.max(order.indexOf(index), 0);
+    setEditing(null);
     remove(index);
   };
 
@@ -265,7 +284,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
                 No one matches. Use Clear to see everyone.
               </p>
             )}
-            <ul ref={listRef} className="divide-y">
+            <ul ref={listRef} className="divide-y" onFocus={onRowFocus} onBlur={onRowBlur}>
               {order.map((index) => {
                 const field = fields[index]!;
                 return (
@@ -463,15 +482,24 @@ function StaffItem({
           {/* A slot of the same width with or without a warning, so the columns line up. */}
           <span className="inline-flex size-8 items-center justify-center">
             {warning && (
-              <span role="img" aria-label={warning} title={warning} className="inline-flex text-tone-warning-fg">
-                <TriangleAlertIcon className="size-4" aria-hidden="true" />
-              </span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    role="img"
+                    aria-label={warning}
+                    tabIndex={0}
+                    className="inline-flex size-8 items-center justify-center rounded-md text-tone-warning-fg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <TriangleAlertIcon className="size-4" aria-hidden="true" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{warning}</TooltipContent>
+              </Tooltip>
             )}
           </span>
           <span
             role="img"
             aria-label={pinIsSet ? "PIN set" : "No PIN"}
-            title={pinIsSet ? "PIN set" : "No PIN"}
             className={cn("inline-flex size-8 items-center justify-center", pinIsSet ? "text-foreground" : "text-muted-foreground/50")}
           >
             <KeyRoundIcon className="size-4" aria-hidden="true" />
