@@ -81,6 +81,7 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "contacts.edit", label: "Add and edit contacts", hint: "Add, change and answer name suggestions. Includes viewing." },
   { cap: "contacts.delete", label: "Merge and delete contacts", hint: "Merge duplicates and delete contacts. Includes viewing." },
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
+  { cap: "branding.manage", label: "Manage branding", hint: "Change the logo, colour and email footer under Settings → Branding." },
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
 
@@ -104,6 +105,7 @@ export function accessSummary(
   const contacts = extras.includes("contacts.delete") ? "delete" : extras.includes("contacts.edit") ? "edit" : extras.includes("contacts.view") ? "view" : null;
   if (contacts) parts.push(`Contacts: ${contacts}`);
   if (extras.includes("appointments.view")) parts.push("Appointments");
+  if (extras.includes("branding.manage")) parts.push("Branding");
   return parts.join(" · ");
 }
 

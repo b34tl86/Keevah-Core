@@ -143,6 +143,7 @@ export const routes: RouteObject[] = [
               },
               { element: <RequireCap cap="knowledge.view" />, children: [{ path: "knowledge", lazy: async () => ({ Component: (await import("@/features/knowledge/KnowledgePage")).KnowledgePage }) }] },
               { element: <RequireCap cap="appointments.manage" />, children: [{ path: "appointments", lazy: async () => ({ Component: (await import("@/features/appointments/AppointmentsSettingsPage")).AppointmentsSettingsPage }) }] },
+              { element: <RequireCap cap="branding.manage" />, children: [{ path: "branding", lazy: async () => ({ Component: (await import("@/features/branding/BrandingPage")).BrandingPage }) }] },
               { element: <RequireCap cap="contacts.view" />, children: [{ path: "contacts", lazy: async () => ({ Component: (await import("@/features/contacts/ContactsPage")).ContactsPage }) }] },
               { element: <RequireCap cap="calls.block" />, children: [{ path: "blocked-numbers", lazy: async () => ({ Component: (await import("@/features/call-blocking/BlockedNumbersPage")).BlockedNumbersPage }) }] },
               { element: <RequireCap cap="members.view" />, children: [{ path: "members", lazy: async () => ({ Component: (await import("@/features/members/MembersPage")).MembersPage }) }] },

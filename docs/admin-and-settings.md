@@ -250,7 +250,7 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **A role in use can't be deleted:** "Move its 3 people to another role first".
 - **Changes apply at once** to everyone with the role, without signing out: every request reads the role from the
   database.
-- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the four permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete` and `appointments.view` (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all four), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete" and "Appointments" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
+- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the five permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view` and `branding.manage` ("Manage branding") (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all four), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete" and "Appointments" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
 - **Assigning:** pick the role when inviting someone, or on their Members entry, which shows "What they can do",
   group by group.
 - **Audit:** `role.created`, `role.updated` and `role.deleted` with the permissions before and after;
@@ -524,6 +524,17 @@ moving to a new server. Changes are audited as `calendar.apps_updated`, never wi
 4. From **Overview**, copy the **Application (client) ID**, and the **Directory (tenant) ID** for a single-tenant
    app (otherwise leave **Directory** as `common`, or `organizations`). Enter them with the secret and save.
 
+#### Settings → Branding (Owners and Admins: `branding.manage`)
+
+Needs a super admin to tick **Allow branding** for the organisation first (Settings → Phone system → Organisation; super admins only, audited as `tenant.branding_allowed`). Until then the page says "A super admin needs to allow branding for this organisation." and shows no form, the API answers 403 with the same words, and nothing branded shows anywhere. What was set is kept, and comes back when branding is allowed again.
+
+- **Brand colour**: a colour picker paired with a hex field (`#rrggbb`; `#rgb` is accepted). Keevah keeps it readable. In the light theme it is darkened, keeping its hue, until white text on it reaches 4.5:1; in the dark theme it is lightened until `#14181d` text does. A colour that already passes is used as it is. The page says "Adjusted to #xxxxxx so text stays readable" when it changes the colour. The light colour is the dashboard's buttons (`--primary`) and sidebar; the dark colour is the buttons only. The focus ring, wayfinding yellow, state colours and charts never change. **Reset to Keevah's colours** clears it.
+- **Logos**: a logo, and an optional one for dark backgrounds (the light one is used when there isn't one). A PNG, JPEG or WebP, up to 256 KB and 2000 px on a side; the file's contents decide, not its name. SVG is refused. Logos are re-encoded as PNG with no metadata. A logo is saved when you upload it; **Remove** deletes it. Its address carries a version, so a changed logo shows at once.
+- **Email footer**: one line of plain text, up to 200 characters, under the call emails' own footer. Only the HTML call emails are branded (header band in the colour, the logo, the footer line); invites and alerts are plain-text system mail and stay as they are.
+- **Preview**: the top bar, sidebar, a button and the email header, in light and dark. Nothing is applied until **Save**; after saving, the dashboard picks it up straight away and remembers it for the next load so there's no flash of Keevah's colours.
+- **Routes** (`branding.manage`): `GET` and `PUT /api/tenants/{id}/branding` (`brand_color`, `email_footer`; both always sent, blank clears), `PUT` and `DELETE /api/tenants/{id}/branding/logo/{light|dark}` (multipart `file`). Changes are audited as `tenant.branding_updated`, with `changes` keys `brand_color`, `email_footer`, `logo_light` and `logo_dark` (a logo's value is "changed" or "removed"). `GET /auth/me` carries the colours and logo addresses in `active.branding`, or `null` when branding isn't allowed or nothing is set.
+- **Who**: `branding.manage` ("Manage branding") is held by Owners and Admins, and can be given to one person as extra access (Settings → Members).
+
 #### Settings → Appointments (Owners and Admins: `appointments.manage`)
 
 - **Calendars**: **Connect a calendar** picks Google or Microsoft 365 (only those set up on the server) and whose
@@ -599,6 +610,7 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `contacts.delete`: merge and delete contacts (includes `contacts.view`) | ✓ | ✓ | extra | extra | extra |
 | `appointments.view`: the Appointments page and a call's bookings | ✓ | ✓ | extra | extra | extra |
 | `appointments.manage`: Settings → Appointments: connect and disconnect calendars, appointment types, bookable hours, booking rules | ✓ | ✓ | | | |
+| `branding.manage`: Settings → Branding: logo, brand colour, email footer (only when a super admin has allowed branding) | ✓ | ✓ | extra | extra | extra |
 | `knowledge.view`: knowledge, Couldn't answer, Ask Keevah (read only without `knowledge.edit`) | ✓ | ✓ | ✓ | | |
 | `knowledge.edit`: upload, add, change and remove knowledge; answer or dismiss questions | ✓ | ✓ | ✓ | | |
 | `members.view`: the Members page and the roles list | ✓ | ✓ | | | |

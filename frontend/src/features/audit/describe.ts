@@ -260,6 +260,7 @@ const EXTRA_ACCESS: Record<string, string> = {
   "contacts.edit": "Add and edit contacts",
   "contacts.delete": "Merge and delete contacts",
   "appointments.view": "View appointments",
+  "branding.manage": "Manage branding",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {

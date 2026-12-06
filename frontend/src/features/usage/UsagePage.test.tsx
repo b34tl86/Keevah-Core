@@ -112,6 +112,7 @@ describe("Settings menu", () => {
     // Every page, folded groups included.
     expect(within(nav).getAllByRole("link", { hidden: true }).map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Setup", "/settings/setup?tenant_id=7"],
+      ["Branding", "/settings/branding?tenant_id=7"],
       ["Voice and greeting", "/settings/receptionist?tenant_id=7"],
       ["AI notice", "/settings/ai-notice?tenant_id=7"],
       ["Knowledge", "/settings/knowledge?tenant_id=7"],
@@ -157,6 +158,7 @@ describe("Settings menu", () => {
     const nav = await screen.findByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("link", { hidden: true }).map((a) => a.textContent)).toEqual([
       "Setup",
+      "Branding",
       "Voice and greeting",
       "AI notice",
       "Knowledge",
