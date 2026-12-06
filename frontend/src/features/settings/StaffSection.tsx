@@ -1,5 +1,5 @@
 import { KeyRoundIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { ListToolbar } from "@/components/common/ListToolbar";
@@ -9,6 +9,7 @@ import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useHeldOrder } from "@/hooks/use-held-order";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { humanize } from "@/lib/format";
 import type { Tenant } from "@/types/api";
@@ -151,7 +152,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const items: StaffItemData[] = rows.map((row, index) => ({
     row,
     index,
-    pinSet: pinState(row, savedNames, withPin).kind === "saved" && withPin.has(tidyName(row.name)),
+    pinSet: (() => { const p = pinState(row, savedNames, withPin); return p.kind === "saved" && p.hasPin; })(),
     warned: warningsByRow.has(index),
   }));
   const filters = useMemo(() => staffFilters(departmentChoices(watchedDepartments ?? [])), [watchedDepartments]);
@@ -179,34 +180,23 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   // A row just added isn't in the watched values yet; it shows at once so it can take focus.
   const unwatched = fields.flatMap((_, i) => (i >= rows.length ? [i] : []));
   const base = [...controls.visibleIndexes, ...forced, ...unwatched].filter((i) => i < fields.length);
-  // The row being edited stays where it was, shown, even when what's typed means it no longer fits the find box,
-  // a filter or the sort. It takes its place in the order once focus leaves it.
-  const [editing, setEditing] = useState<{ index: number; position: number } | null>(null);
-  const order =
-    editing && editing.index < fields.length
-      ? [...base.filter((i) => i !== editing.index)].toSpliced(editing.position, 0, editing.index)
-      : base;
-  const onRowFocus = (event: FocusEvent) => {
-    const li = (event.target as HTMLElement).closest<HTMLElement>("[data-staff-index]");
-    if (!li) return;
-    const index = Number(li.dataset.staffIndex);
-    setEditing((e) => (e?.index === index ? e : { index, position: Math.max(order.indexOf(index), 0) }));
-  };
-  const onRowBlur = (event: FocusEvent) => {
-    const li = (event.target as HTMLElement).closest("[data-staff-index]");
-    if (!li?.contains(event.relatedTarget as Node | null)) setEditing(null);
-  };
-  const forcedKey = forced.join(",");
-  const focusForced = useRef("");
-  // A row that was hidden and now shows for its error: move focus to the field that's wrong, as for any other row.
+  // While focus is inside the list the whole order is held as it was, so a row you are editing, and the rows around
+  // it, don't move because of what you typed. It takes effect again once focus leaves the list.
+  const ids = useMemo(() => fields.map((field) => field.id), [fields]);
+  const held = useHeldOrder(listRef, ids, base);
+  const order = held.order;
+
+  // A row that was hidden and now shows for its error: after a Save attempt (and only then), move focus to the field
+  // that's wrong, as for any other row. Typing in the find box or fixing another row must never move focus.
+  const { submitCount } = form.formState;
+  const lastSubmit = useRef(submitCount);
   useEffect(() => {
-    if (forcedKey === focusForced.current) return;
-    focusForced.current = forcedKey;
-    if (!forcedKey) return;
-    const first = Number(forcedKey.split(",")[0]);
-    const li = listRef.current?.querySelector(`[data-staff-index="${first}"]`) ?? null;
+    if (submitCount === lastSubmit.current) return;
+    lastSubmit.current = submitCount;
+    if (!forced.length) return;
+    const li = listRef.current?.querySelector(`[data-staff-index="${forced[0]}"]`) ?? null;
     firstInvalid(li)?.focus();
-  }, [forcedKey]);
+  });
 
   // After a removal: re-check names, then move focus to the row that took its place (or the one above, or "Add
   // person"), as Departments does.
@@ -223,19 +213,15 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const removeRow = (index: number) => {
     // Focus goes by place on screen, which isn't the place in the list when it's sorted or filtered.
     afterRemove.current = Math.max(order.indexOf(index), 0);
-    setEditing(null);
+    held.clear();
     remove(index);
   };
 
   // A new row would be hidden by a find or filter that doesn't match it, so those are cleared first.
   const addRow = () => {
     controls.clear();
+    held.clear();
     append(staffRow(), { shouldFocus: true, focusName: `staff.${fields.length}.name` });
-  };
-
-  // Enter in the find box is for finding, not for saving the form.
-  const keepFindFromSaving = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && (event.target as HTMLElement).tagName === "INPUT") event.preventDefault();
   };
 
   return (
@@ -264,14 +250,13 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
         ) : (
           <div className="space-y-2">
             <p className="max-w-prose text-sm text-muted-foreground">Renaming someone removes their PIN.</p>
-            <div onKeyDown={keepFindFromSaving}>
-              <ListToolbar controls={controls} searchLabel="Find a person" />
-            </div>
+            <ListToolbar controls={controls} searchLabel="Find a person" />
             {/* The column labels sort. Each field has its own label too, which a screen reader reads. */}
-            <div role="row" className="flex flex-wrap items-center gap-x-2 pt-1 lg:hidden">
+            <div role="row" className="flex flex-wrap items-center gap-x-2 pt-1">
               <span className="text-xs text-muted-foreground">Sort by</span>
+              <SortHeader inForm label="Saved order" sortKey="order" controls={controls} />
               {SORT_COLUMNS.map(([key, label]) => (
-                <SortHeader key={key} inForm label={label} sortKey={key} controls={controls} />
+                <SortHeader key={key} inForm label={label} sortKey={key} controls={controls} className="lg:hidden" />
               ))}
             </div>
             <div role="row" className={cn(ROW_GRID, "hidden pt-1 lg:grid")}>
@@ -284,7 +269,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
                 No one matches. Use Clear to see everyone.
               </p>
             )}
-            <ul ref={listRef} className="divide-y" onFocus={onRowFocus} onBlur={onRowBlur}>
+            <ul ref={listRef} className="divide-y" onFocus={held.onFocus} onBlur={held.onBlur}>
               {order.map((index) => {
                 const field = fields[index]!;
                 return (
@@ -488,7 +473,7 @@ function StaffItem({
                     role="img"
                     aria-label={warning}
                     tabIndex={0}
-                    className="inline-flex size-8 items-center justify-center rounded-md text-tone-warning-fg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="relative inline-flex size-8 items-center justify-center rounded-md text-tone-warning-fg outline-none pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
                     <TriangleAlertIcon className="size-4" aria-hidden="true" />
                   </span>

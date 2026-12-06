@@ -23,7 +23,7 @@ import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { can } from "@/lib/capabilities";
 import { errorMessage } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, humanize } from "@/lib/format";
 import { parseTenantId } from "@/lib/params";
 import type { Member } from "@/types/api";
 import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, ROLE_ORDER } from "./api";
@@ -44,7 +44,8 @@ const SORTERS: Record<MemberSort, (m: Member) => string | number | null> = {
   status: (m) => STATUS_RANK[memberStatus(m)],
 };
 const INITIAL_SORT: { key: MemberSort; direction: "asc" | "desc" } = { key: "role", direction: "asc" };
-const searchText = (m: Member) => `${m.full_name} ${m.email} ${m.role_name}`;
+const searchText = (m: Member) =>
+  [m.full_name, m.email, m.role_name, m.extension ?? "", ...(m.departments ?? []).flatMap((d) => [d, humanize(d)])].join(" ");
 
 const STATUS_TONE: Record<ReturnType<typeof memberStatus>, StateTone> = {
   Active: "success",

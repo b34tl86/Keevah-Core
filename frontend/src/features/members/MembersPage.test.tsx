@@ -336,6 +336,21 @@ describe("MembersPage: find, filter and sort", () => {
     expect(screen.getByText("Showing 1 of 3")).toBeInTheDocument();
   });
 
+  it("finds members by extension and by department", async () => {
+    const dialled = member({ user_id: 11, email: "kim@harbourline.test", full_name: "Kim Ode", extension: "1023", departments: ["sales_team"] });
+    mockApi([owner, ana, dialled]);
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    const box = screen.getByRole("searchbox", { name: "Find a member" });
+    await user.type(box, "1023");
+    expect(has("Kim Ode")).toBeInTheDocument();
+    expect(has("Ana Kaya")).toBeNull();
+    await user.clear(box);
+    await user.type(box, "sales team");
+    expect(has("Kim Ode")).toBeInTheDocument();
+    expect(has("Owner Person")).toBeNull();
+  });
+
   it("shows only invited people under the Invited status filter", async () => {
     mockApi();
     const { user } = render();
