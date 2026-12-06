@@ -21,6 +21,7 @@ from backend.routers import (
     appointments,
     audit,
     auth,
+    branding,
     call_logs,
     contacts,
     dashboard,
@@ -187,6 +188,7 @@ def create_app() -> FastAPI:
     app.include_router(tenants.router)
     app.include_router(test_calls.router)
     app.include_router(waiting_audio.router)
+    app.include_router(branding.router)
     app.include_router(users.router)
     app.include_router(members.router)
     app.include_router(roles.router)
