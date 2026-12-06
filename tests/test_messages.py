@@ -1,5 +1,5 @@
 """Messages to return: unreturned voicemails, newest first, and marking one returned."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -17,6 +17,18 @@ def test_admin_lists_their_unreturned_messages_newest_first(admin_client, db, te
     body = admin_client.get("/api/call-logs/messages").json()
     assert [m["id"] for m in body["items"]] == [new.id, old.id] and body["total"] == 2
     assert body["items"][1]["callback_number"] == "+15550002222"
+
+
+def test_messages_page_with_offset(admin_client, db, tenant):
+    start = datetime(2026, 10, 20, 9, 0)
+    made = [make_call_log(db, tenant, disposition=Disposition.voicemail, started_at=start + timedelta(minutes=i))
+            for i in range(30)]
+    newest_first = [m.id for m in reversed(made)]
+    first = admin_client.get("/api/call-logs/messages?limit=25").json()
+    assert [m["id"] for m in first["items"]] == newest_first[:25] and first["total"] == 30
+    second = admin_client.get("/api/call-logs/messages?limit=25&offset=25").json()
+    assert [m["id"] for m in second["items"]] == newest_first[25:] and second["total"] == 30
+    assert admin_client.get("/api/call-logs/messages?offset=-1").status_code == 422
 
 
 def test_marking_returned_hides_it_and_is_audited(admin_client, db, tenant):

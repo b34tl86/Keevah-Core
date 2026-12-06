@@ -283,7 +283,7 @@ function SaveBar({
 }) {
   return (
     // The opaque strip hides content scrolling underneath; the card floats on it.
-    <div ref={ref} className="sticky bottom-0 z-10 bg-background pt-2 pb-4">
+    <div ref={ref} className="sticky bottom-[var(--phone-bottom,0px)] z-10 bg-background pt-2 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border bg-card px-4 py-3 shadow-[0_-6px_16px_-8px_color-mix(in_oklab,var(--foreground)_22%,transparent)]">
         <p className="text-sm font-medium">You have unsaved changes</p>
         <div className="ml-auto flex items-center gap-2">
