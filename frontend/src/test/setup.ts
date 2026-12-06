@@ -24,6 +24,12 @@ class ResizeObserverStub {
   disconnect() {}
 }
 globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
+// The app shell opens the live-calls stream for everyone who may see it; a test that wants calls stubs its own.
+class EventSourceStub {
+  addEventListener() {}
+  close() {}
+}
+globalThis.EventSource ??= EventSourceStub as unknown as typeof EventSource;
 Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};

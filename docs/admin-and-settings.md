@@ -233,6 +233,15 @@ turns this on: with it off, both buttons are hidden and the API refuses both.
   409 when it's switched off or someone else has the call); `GET /api/live-calls/options` says what the person may
   do with a call in an organisation; `PUT /auth/organisations/{id}/extension` sets your own extension.
 
+### On a phone (issue #56)
+
+Below 768 px wide, a tab bar runs along the bottom: Dashboard, Calls, Messages (with how many are waiting to be
+returned) and More. While anyone is on the line, a strip above it says "N on the line now" on every page. Tap it to
+open the live calls, then **Take the call** or **Send to fallback**. The dashboard's Live calls card is hidden on a
+phone, because the strip replaces it. **Messages** lists every message to return, with **Load more** and **Undo**;
+it's available at every width but isn't in the sidebar. **More** lists the other pages you can use. From 768 px up
+nothing changes.
+
 ### Roles and permissions (issue #17)
 
 Settings → Access → Roles & permissions (needs "Manage roles and permissions", `roles.manage`: Owners and Admins).

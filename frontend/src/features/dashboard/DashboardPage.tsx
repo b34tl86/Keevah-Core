@@ -1,22 +1,23 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Building2Icon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cityOf } from "@/features/board/parts";
-import { callLogKeys } from "@/features/call-logs/api";
+import { useLiveCallsContext, useOnCallEnded } from "@/features/live/LiveCallsProvider";
 import { SetupBanner } from "@/features/setup/SetupBanner";
 import { pluralize } from "@/lib/format";
 import { SETTINGS_CAPS } from "@/components/layout/nav";
 import { can, canAny } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
 import { AlertStrip } from "./AlertStrip";
-import { dashboardKeys, dashboardQuery, dashboardStatusQuery, recentCallsQuery } from "./api";
+import { dashboardQuery, dashboardStatusQuery, recentCallsQuery } from "./api";
 import { BusiestTimes } from "./BusiestTimes";
 import { ByOrganisation } from "./ByOrganisation";
 import { CallOutcomes } from "./CallOutcomes";
@@ -33,7 +34,6 @@ import { ServerStatusPanel } from "./ServerStatusPanel";
 import { StatusPill } from "./StatusPill";
 import { UpdatedAgo } from "./UpdatedAgo";
 import { UpdateNotice } from "./UpdateNotice";
-import { useLiveCalls } from "./use-live-calls";
 import { WhatCallersWanted } from "./WhatCallersWanted";
 
 // From 1280px: a wide section beside a narrow one, two lists side by side, or three.
@@ -54,15 +54,12 @@ export function DashboardPage() {
   const tenantId = isSuper ? Number(params.tenantId) || null : (user.active?.tenant_id ?? null);
   const group = isSuper && tenantId === null;
   const [period, setPeriod] = usePeriod();
-  const queryClient = useQueryClient();
   const [summarizingCalls, setSummarizingCalls] = useState<Map<string, LiveCall>>(new Map());
   const knownCallsRef = useRef<Map<string, LiveCall>>(new Map());
 
   const onCallEnded = useCallback(
     (uuid: string) => {
-      void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
-      void queryClient.invalidateQueries({ queryKey: callLogKeys.all });
-
+      // The provider refreshes the numbers and the lists; this only keeps the call on screen while its summary is written.
       // Put the call into summarizingCalls so it doesn't vanish while backend summarization completes
       const lastKnown = knownCallsRef.current.get(uuid);
       if (lastKnown) {
@@ -72,18 +69,14 @@ export function DashboardPage() {
           return next;
         });
       }
-
-      // The call record (and so the numbers) is posted after the summary is written, a few seconds after hang-up.
-      setTimeout(() => {
-        void queryClient.invalidateQueries({ queryKey: callLogKeys.all });
-        void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
-      }, 5_000);
     },
-    [queryClient],
+    [],
   );
 
-  const live = useLiveCalls({ onCallEnded, organisation: user.active?.tenant_id ?? null });
-  // A super admin's stream carries every organisation's calls; everyone else's is already their own.
+  useOnCallEnded(onCallEnded);
+  const live = useLiveCallsContext();
+  const isMobile = useIsMobile();
+  // The provider keeps an operator to the active organisation; on an organisation's own page, narrow to that one.
   const calls = useMemo(
     () => (isSuper && tenantId ? live.calls.filter((c) => c.tenant_id === tenantId) : live.calls),
     [isSuper, tenantId, live.calls],
@@ -214,18 +207,20 @@ export function DashboardPage() {
         />
       ) : (
         <>
-          {/* Live calls lead on phones. From 768px the tiles come first; from 1280px Live calls sits beside the chart. */}
+          {/* On phones the live strip replaces the Live calls card. From 768px the tiles come first; from 1280px Live calls sits beside the chart. */}
           <div className={ROW}>
-            <div className={cn("min-w-0 md:order-last xl:order-none xl:col-start-2", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
-              <LiveCalls
-                calls={calls}
-                liveCount={liveCount}
-                summarizingCalls={summarizingCalls}
-                status={live.status}
-                recentLogs={recent.data?.items}
-                organisationNames={organisationNames}
-              />
-            </div>
+            {!isMobile && (
+              <div className={cn("min-w-0 md:order-last xl:order-none xl:col-start-2", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
+                <LiveCalls
+                  calls={calls}
+                  liveCount={liveCount}
+                  summarizingCalls={summarizingCalls}
+                  status={live.status}
+                  recentLogs={recent.data?.items}
+                  organisationNames={organisationNames}
+                />
+              </div>
+            )}
             {tiles && <div className="min-w-0 xl:col-span-2 xl:row-start-1">{tiles}</div>}
             <div className={cn("min-w-0 xl:col-start-1", tiles ? "xl:row-start-2" : "xl:row-start-1")}>
               {data ? (
