@@ -4,6 +4,7 @@
 import { Building2Icon, CheckIcon, ChevronsUpDownIcon } from "lucide-react";
 import { useLocation } from "react-router";
 import { useUser } from "@/auth/auth";
+import { operatorOrgId } from "@/auth/use-branding";
 import { RoleBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,8 +37,7 @@ function PlainName({ name }: { name: string }) {
 function OperatorContext() {
   const { pathname, search } = useLocation();
   const tenantNames = useTenantNames();
-  const inContext =
-    Number(/^\/organisations\/(\d+)/.exec(pathname)?.[1] ?? new URLSearchParams(search).get("tenant_id")) || null;
+  const inContext = operatorOrgId(pathname, search);
   const name = inContext ? tenantNames.get(inContext) : undefined;
   return name ? <PlainName name={name} /> : null;
 }

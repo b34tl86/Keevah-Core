@@ -2,6 +2,8 @@
 // 4.5:1 for text (1.4.3) and 3:1 for control borders and focus rings (1.4.11).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { forDarkText, forSidebar, forWhiteText } from "@/lib/brand-color";
+import { brandCss } from "@/theme/branding";
 
 const css = readFileSync(resolve(__dirname, "../index.css"), "utf8");
 
@@ -76,5 +78,56 @@ describe.each([":root", ".dark"] as const)("design tokens %s", (selector) => {
 
   it.each(UI_PAIRS)("control %s on %s is at least 3:1", (fg, bg) => {
     expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// Branding (#22): an organisation's colour replaces some light tokens (src/theme/branding.ts brandCss). Every pair
+// above must still hold with the brand applied, for colours Keevah had to adjust (and one it didn't).
+const mixChannel = (a: string, b: string, p: number, i: number) =>
+  Math.round(parseInt(a.slice(i, i + 2), 16) * p + parseInt(b.slice(i, i + 2), 16) * (1 - p));
+const full = (hex: string) => (hex.length === 4 ? `#${[...hex.slice(1)].map((c) => c + c).join("")}` : hex);
+
+/** Resolves a brand token: a hex, or color-mix(in srgb,A N%,B) as the browser does in sRGB. */
+function resolveToken(value: string): string {
+  const m = /^color-mix\(in srgb,(#[0-9a-f]{3,6}) (\d+)%,(#[0-9a-f]{6})\)$/.exec(value);
+  if (!m) return full(value);
+  const [a, b, p] = [full(m[1]!), m[3]!, Number(m[2]) / 100];
+  return `#${[1, 3, 5].map((i) => mixChannel(a, b, p, i).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function brandedLight(brand: string): Record<string, string> {
+  const css = brandCss(forWhiteText(brand), forDarkText(brand), forSidebar(brand));
+  const block = /:root:not\(\.dark\)\{([^}]*)\}/.exec(css)![1]!;
+  const overrides = Object.fromEntries(
+    block.split(";").filter(Boolean).map((decl) => {
+      const [name, value] = decl.split(/:(.*)/s) as [string, string];
+      return [name.replace(/^--/, ""), resolveToken(value)];
+    }),
+  );
+  return { ...tokens(":root"), ...overrides };
+}
+
+describe.each(["#ffd200", "#00c2ff", "#00ff00", "#1a3d7c"])("light tokens branded %s", (brand) => {
+  const t = brandedLight(brand);
+
+  it("derives the sidebar from its own colour and keeps the yellow", () => {
+    expect(t.sidebar).toBe(forSidebar(brand));
+    expect(t.primary).toBe(forWhiteText(brand));
+    for (const kept of ["wayfinding", "sidebar-ring", "sidebar-primary", "ring"]) expect(t[kept]).toBe(tokens(":root")[kept]);
+  });
+
+  it.each(TEXT_PAIRS)("text %s on %s is at least 4.5:1", (fg, bg) => {
+    expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([...UI_PAIRS, ["wayfinding", "sidebar-accent"], ["sidebar-ring", "sidebar-accent"]] as Array<[string, string]>)(
+    "control %s on %s is at least 3:1",
+    (fg, bg) => {
+      expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it("keeps the active fill distinct from the sidebar", () => {
+    expect(t["sidebar-accent"]).not.toBe(t.sidebar);
   });
 });

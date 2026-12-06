@@ -1,4 +1,4 @@
-import { contrast, forDarkText, forWhiteText, normalise, toOklch } from "./brand-color";
+import { contrast, forDarkText, forSidebar, forWhiteText, normalise, PAGE_GROUND, toOklch } from "./brand-color";
 
 // Same vectors as tests/test_brand_color.py.
 describe("brand colours", () => {
@@ -22,12 +22,12 @@ describe("brand colours", () => {
   });
 
   it("pins exact outputs", () => {
-    expect(forWhiteText("#ffd200")).toBe("#8e7400");
-    expect(forWhiteText("#00c2ff")).toBe("#007da6");
+    expect(forWhiteText("#ffd200")).toBe("#846b00");
+    expect(forWhiteText("#00c2ff")).toBe("#00779e");
     expect(forDarkText("#1a3d7c")).toBe("#5980c5");
     expect(forDarkText("#5b2a86")).toBe("#9b6ccd");
     // gamut clipping: pure green is out of range once darkened, so chroma is reduced
-    expect(forWhiteText("#00ff00")).toBe("#008900");
+    expect(forWhiteText("#00ff00")).toBe("#008200");
   });
 
   it("trims whitespace", () => {
@@ -47,5 +47,26 @@ describe("brand colours", () => {
     expect(d).toMatch(/^#[0-9a-f]{6}$/);
     expect(contrast(w, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrast(d, "#14181d")).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the light colour readable on the page ground too", () => {
+    for (const c of ["#ffd200", "#00c2ff", "#00ff00"]) expect(contrast(forWhiteText(c), PAGE_GROUND)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("pins the sidebar colours", () => {
+    expect(forSidebar("#ffd200")).toBe("#695500");
+    expect(forSidebar("#00c2ff")).toBe("#005e7e");
+    expect(forSidebar("#00ff00")).toBe("#006700");
+    expect(forSidebar("#1a3d7c")).toBe("#1a3d7c"); // already 7:1 with white
+  });
+
+  it.each(["#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ffd200"])("gives a sidebar with white text at 7:1 for %s, hue kept", (c) => {
+    const out = forSidebar(c);
+    expect(out).toMatch(/^#[0-9a-f]{6}$/);
+    expect(contrast(out, "#ffffff")).toBeGreaterThanOrEqual(7);
+    if (c !== "#000000" && c !== "#ffffff") {
+      const d = Math.abs(toOklch(out)[2] - toOklch(c)[2]);
+      expect(Math.min(d, 360 - d)).toBeLessThanOrEqual(3);
+    }
   });
 });

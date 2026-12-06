@@ -34,6 +34,7 @@ export interface MembershipSummary {
 export interface Branding {
   color_light: string | null;
   color_dark: string | null;
+  color_sidebar: string | null;
   logo_light_url: string | null;
   logo_dark_url: string | null;
 }
