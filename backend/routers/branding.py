@@ -24,11 +24,10 @@ router = APIRouter(prefix="/api", tags=["branding"])
 
 def _settings(db: Session, tenant: Tenant) -> BrandingSettingsOut:
     logos = brand_logos.urls(db, tenant.id)
-    colour = tenant.brand_color
+    light, dark, sidebar = branding.theme_colours(tenant.brand_color)
     return BrandingSettingsOut(
-        allowed=tenant.branding_allowed, brand_color=colour,
-        color_light=None if colour is None else branding.for_white_text(colour),
-        color_dark=None if colour is None else branding.for_dark_text(colour),
+        allowed=tenant.branding_allowed, brand_color=branding.safe_hex(tenant.brand_color),
+        color_light=light, color_dark=dark, color_sidebar=sidebar,
         email_footer=tenant.email_footer, logo_light_url=logos["light"], logo_dark_url=logos["dark"])
 
 

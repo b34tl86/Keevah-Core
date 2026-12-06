@@ -259,6 +259,9 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
 
     footer = (f"Sent by {sent_by} from Keevah for {tenant.name}. Don't forward it outside {tenant.name}."
               if sent_by else f"Sent automatically by Keevah AI Receptionist for {tenant.name}.")
+    if brand and brand.footer:  # the organisation's line, above Keevah's own
+        lines.append("")
+        lines.append(brand.footer)
     if sent_by:
         lines.append("")
         lines.append(footer)
@@ -326,16 +329,19 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
                 </td>"""
     brand_footer_html = ""
     if brand:
-        logo_html = (f'<img src="cid:{brand.logo.cid}" alt="{html.escape(tenant.name, quote=True)}" height="40" '
-                     'style="display: block; height: 40px; max-width: 200px; width: auto; margin-bottom: 10px; border: 0;">'
-                     if brand.logo else "")
-        header_cell_html = f"""<td style="padding: 20px 24px; background: {brand.color}; color: #ffffff;">
-                    {logo_html}
-                    <div style="font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #ffffff;">Keevah AI Receptionist</div>
-                    <div style="font-size: 18px; font-weight: 700; margin-top: 4px;">{html.escape(tenant.name)}</div>
+        if brand.logo:  # the logo replaces the "Keevah AI Receptionist" label
+            plate = "background: #ffffff; border-radius: 6px; padding: 4px; " if brand.logo_on_plate else ""
+            top_html = (f'<img src="cid:{brand.logo.cid}" alt="{html.escape(tenant.name, quote=True)}" height="40" '
+                        f'style="display: block; height: 40px; max-width: 200px; width: auto; {plate}border: 0;">')
+        else:
+            top_html = ('<div style="font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; '
+                        'color: #ffffff;">Keevah AI Receptionist</div>')
+        header_cell_html = f"""<td bgcolor="{brand.color}" style="padding: 20px 24px; background: {brand.color}; color: #ffffff;">
+                    {top_html}
+                    <div style="font-size: 18px; font-weight: 700; margin-top: {10 if brand.logo else 4}px;">{html.escape(tenant.name)}</div>
                 </td>"""
-        if brand.footer:
-            brand_footer_html = f'<div style="margin-top: 8px; color: #64748b;">{html.escape(brand.footer)}</div>'
+        if brand.footer:  # above Keevah's own footer line
+            brand_footer_html = f'<div style="margin-bottom: 8px; color: #64748b;">{html.escape(brand.footer)}</div>'
 
     html_content = f"""
     <!DOCTYPE html>
@@ -373,7 +379,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
             </tr>
             <tr>
                 <td style="padding: 16px 24px; background: #f8fafc; border-top: 1px solid #e5e7eb; font-size: 12px; color: #94a3b8; text-align: center;">
-                    {html.escape(footer)}{brand_footer_html}
+                    {brand_footer_html}{html.escape(footer)}
                 </td>
             </tr>
         </table>

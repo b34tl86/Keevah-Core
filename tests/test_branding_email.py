@@ -153,3 +153,61 @@ def test_an_unbranded_organisation_sends_no_images(db, tenant, outbox):
     db.commit()
     deliver_call_summary(db, tenant, make_call_log(db, tenant))
     assert outbox[0]["images"] is None and "cid:" not in outbox[0]["html"]
+
+
+# ------------------------------------------------------------ final review: dark header band, spec-literal layout
+
+DARK_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==")
+
+
+def test_the_header_band_uses_the_dark_background_logo_when_there_is_one(db, tenant):
+    brand_tenant(db, tenant)
+    db.add(BrandLogo(tenant_id=tenant.id, variant="dark", content_type="image/png", data=DARK_PNG))
+    db.commit()
+    brand = email_brand(db, tenant)
+    assert brand.logo == InlineImage("brand-logo", DARK_PNG, "image/png") and not brand.logo_on_plate
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    assert "background: #ffffff; border-radius" not in html
+
+
+def test_a_light_logo_alone_sits_on_a_white_plate_in_the_header_band(db, tenant):
+    brand_tenant(db, tenant)
+    brand = email_brand(db, tenant)
+    assert brand.logo_on_plate
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    assert 'src="cid:brand-logo"' in html and "background: #ffffff; border-radius: 6px" in html
+
+
+def test_the_logo_replaces_the_keevah_label_and_the_band_has_bgcolor_for_outlook(db, tenant):
+    brand_tenant(db, tenant)
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=email_brand(db, tenant))
+    header = html[html.index("<td bgcolor="):html.index("</td>", html.index("<td bgcolor="))]
+    assert f'bgcolor="{for_white_text("#ff8800")}"' in header
+    assert "Keevah AI Receptionist" not in header and "cid:brand-logo" in header
+
+
+def test_without_a_logo_the_branded_header_keeps_the_label(db, tenant):
+    brand_tenant(db, tenant, logo=False)
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=email_brand(db, tenant))
+    assert ">Keevah AI Receptionist</div>" in html
+
+
+def test_the_unbranded_header_is_byte_for_byte_the_old_one(db, tenant):
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant))
+    assert 'color: #94a3b8;">Keevah AI Receptionist</div>' in html and "bgcolor" not in html
+
+
+def test_the_footer_line_goes_above_keevahs_footer_in_html_and_plain_text(db, tenant):
+    brand_tenant(db, tenant)
+    call = make_call_log(db, tenant)
+    _, text, html = format_call_email(tenant, call, brand=email_brand(db, tenant), sent_by="Ann")
+    assert html.index("Acme Ltd, 1 High St") < html.index("Sent by Ann from Keevah")
+    assert "Acme Ltd, 1 High St" in text and text.index("Acme Ltd, 1 High St") < text.index("Sent by Ann from Keevah")
+
+
+def test_a_corrupt_stored_colour_does_not_break_the_email(db, tenant):
+    brand_tenant(db, tenant, color="not-a-colour")
+    brand = email_brand(db, tenant)
+    assert brand.color == "#0f172a" and brand.logo is not None
+    format_call_email(tenant, make_call_log(db, tenant), brand=brand)
