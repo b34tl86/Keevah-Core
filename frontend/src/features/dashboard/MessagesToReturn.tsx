@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, PhoneIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,81 @@ function whenIn(zone: string, startedAt: string, now: number): string {
 }
 
 /**
+ * One message: who, when (on `zone`'s clock), the first line of what they said, the number to ring and, for
+ * those who may, "Mark as returned". `onMarked` runs once it is marked; the button stays busy until it settles.
+ */
+export function MessageRow({ message: m, zone, canMark, onMarked, leaving = false }: {
+  message: Message;
+  zone?: string;
+  canMark: boolean;
+  onMarked: (message: Message) => void | Promise<void>;
+  /** Fading out while the list refreshes. */
+  leaving?: boolean;
+}) {
+  const id = useId();
+  const user = useUser();
+  const now = useNow();
+  const mark = useMutation({
+    mutationFn: () => markReturned(m.id, true, m.tenant_id),
+    onSuccess: () => onMarked(m),
+    onError: () => void toast.error("Couldn't mark it as returned. Try again."),
+  });
+  const clock = zone ?? user.time_zone ?? "UTC";
+  const number = m.callback_number || m.caller_id;
+  const tel = dialable(number);
+  const firstLine = m.voicemail_message?.split("\n").find((line) => line.trim())?.trim();
+  return (
+    <li
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3",
+        leaving && "board-leave",
+      )}
+    >
+      <div className="min-w-0 flex-[1_1_16rem] space-y-0.5 text-sm">
+        <p className="[overflow-wrap:anywhere]">
+          <Link id={id} to={`/call-logs/${m.id}`} className="font-semibold">
+            {who(m)}
+          </Link>{" "}
+          <span className="text-muted-foreground tabular-nums">
+            · {m.caller_company && `${m.caller_company} · `}
+            <time dateTime={m.started_at}>{whenIn(clock, m.started_at, now)}</time>
+          </span>
+        </p>
+        {firstLine && <p className="line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">{firstLine}</p>}
+      </div>
+      {(number || canMark) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {tel ? (
+            <Button variant="outline" asChild>
+              <a href={`tel:${tel}`} aria-label={`Call ${formatPhone(number)}`} className="tabular-nums">
+                <PhoneIcon data-icon="inline-start" aria-hidden="true" />
+                {formatPhone(number)}
+              </a>
+            </Button>
+          ) : (
+            // Not one number ("ask for Sam, after 5"): what they said, with nothing to dial.
+            number && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{number}</span>
+          )}
+          {canMark && (
+            <Button
+              type="button"
+              variant="outline"
+              data-mark=""
+              aria-describedby={id}
+              // Only the row being marked: the one that takes its place can take focus.
+              disabled={mark.isPending}
+              onClick={() => mark.mutate()}
+            >
+              Mark as returned
+            </Button>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/**
  * One organisation's messages nobody has rung back yet, newest first: who, when (on the organisation's
  * clock), the first line of what they said and the number to ring. Admins mark one as returned here; it can be
  * un-marked from the call's own page. The rest are counted, with a way to all of them in the call logs.
@@ -42,7 +118,6 @@ export function MessagesToReturn({ scope, zone, canMark }: {
 }) {
   const id = useId();
   const user = useUser();
-  const now = useNow();
   const queryClient = useQueryClient();
   const messages = useQuery(messagesQuery(scope, SHOWN));
   const card = useRef<HTMLDivElement>(null);
@@ -52,19 +127,16 @@ export function MessagesToReturn({ scope, zone, canMark }: {
   // The row just marked fades out while the list refreshes, so it doesn't vanish with the rows below jumping up.
   const [leaving, setLeaving] = useState<number | null>(null);
 
-  const mark = useMutation({
-    mutationFn: (message: Message) => markReturned(message.id, true, message.tenant_id),
-    onSuccess: async (_, message) => {
-      refocus.current = { id: message.id, index: messages.data?.items.findIndex((m) => m.id === message.id) ?? 0 };
-      setAnnouncement(`Message from ${who(message)} marked as returned.`);
-      setLeaving(message.id);
-      void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
-      // Still pending until the list has refreshed, so the row can't be marked twice meanwhile.
-      await queryClient.invalidateQueries({ queryKey: callLogKeys.all });
-      // Gone by now; if the refresh failed, the row comes back rather than staying invisible.
-      setLeaving(null);
-    },
-  });
+  // Still pending until the list has refreshed, so the row can't be marked twice meanwhile.
+  const onMarked = async (message: Message) => {
+    refocus.current = { id: message.id, index: messages.data?.items.findIndex((m) => m.id === message.id) ?? 0 };
+    setAnnouncement(`Message from ${who(message)} marked as returned.`);
+    setLeaving(message.id);
+    void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+    await queryClient.invalidateQueries({ queryKey: callLogKeys.all });
+    // Gone by now; if the refresh failed, the row comes back rather than staying invisible.
+    setLeaving(null);
+  };
 
   const items = messages.data?.items;
   // After the refreshed list has rendered without the marked row (the row's own button would take focus with it).
@@ -115,64 +187,9 @@ export function MessagesToReturn({ scope, zone, canMark }: {
         ) : (
           <>
             <ul className="divide-y divide-board-rule">
-              {data!.items.map((m) => {
-                const number = m.callback_number || m.caller_id;
-                const tel = dialable(number);
-                const marking = mark.isPending && mark.variables?.id === m.id;
-                const firstLine = m.voicemail_message?.split("\n").find((line) => line.trim())?.trim();
-                return (
-                  <li
-                    key={m.id}
-                    className={cn(
-                      "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3",
-                      leaving === m.id && "board-leave",
-                    )}
-                  >
-                    <div className="min-w-0 flex-[1_1_16rem] space-y-0.5 text-sm">
-                      <p className="[overflow-wrap:anywhere]">
-                        <Link id={`${id}-${m.id}`} to={`/call-logs/${m.id}`} className="font-semibold">
-                          {who(m)}
-                        </Link>{" "}
-                        <span className="text-muted-foreground tabular-nums">
-                          · {m.caller_company && `${m.caller_company} · `}
-                          <time dateTime={m.started_at}>{whenIn(clock, m.started_at, now)}</time>
-                        </span>
-                      </p>
-                      {firstLine && (
-                        <p className="line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">{firstLine}</p>
-                      )}
-                    </div>
-                    {(number || canMark) && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {tel ? (
-                          <Button variant="outline" asChild>
-                            <a href={`tel:${tel}`} aria-label={`Call ${formatPhone(number)}`} className="tabular-nums">
-                              <PhoneIcon data-icon="inline-start" aria-hidden="true" />
-                              {formatPhone(number)}
-                            </a>
-                          </Button>
-                        ) : (
-                          // Not one number ("ask for Sam, after 5"): what they said, with nothing to dial.
-                          number && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{number}</span>
-                        )}
-                        {canMark && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            data-mark=""
-                            aria-describedby={`${id}-${m.id}`}
-                            // Only the row being marked: the one that takes its place can take focus.
-                            disabled={marking}
-                            onClick={() => mark.mutate(m)}
-                          >
-                            Mark as returned
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
+              {data!.items.map((m) => (
+                <MessageRow key={m.id} message={m} zone={clock} canMark={canMark} leaving={leaving === m.id} onMarked={onMarked} />
+              ))}
             </ul>
             {more > 0 && (
               <p className="border-t border-board-rule px-4 py-2.5 text-sm text-muted-foreground tabular-nums">

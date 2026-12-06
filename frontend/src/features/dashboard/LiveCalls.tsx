@@ -174,7 +174,7 @@ function Elapsed({ startedAt }: { startedAt?: string | null }) {
 }
 
 /** The organisation a call came in for, above the caller (group view only). */
-function OrganisationLine({ name }: { name?: string }) {
+export function OrganisationLine({ name }: { name?: string }) {
   return name ? <p className="truncate text-xs font-medium text-muted-foreground">{name}</p> : null;
 }
 
