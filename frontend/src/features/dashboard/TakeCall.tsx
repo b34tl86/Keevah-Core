@@ -32,8 +32,9 @@ const takeCall = (call: LiveCall) =>
     timeoutMs: TAKE_TIMEOUT_MS,
   });
 
-/** Shown when the organisation allows live transfers and this person may take calls there (calls.take). */
-export function TakeCall({ call }: { call: LiveCall }) {
+/** Shown when the organisation allows live transfers and this person may take calls there (calls.take). `compact` is
+ * the phone strip: one 44px "Take" button, and nothing at all when an extension would have to be asked for first. */
+export function TakeCall({ call, compact = false }: { call: LiveCall; compact?: boolean }) {
   const id = useId();
   const queryClient = useQueryClient();
   const optionsQuery = liveCallOptionsQuery(call.tenant_id);
@@ -50,7 +51,8 @@ export function TakeCall({ call }: { call: LiveCall }) {
       else toast.info(`Your phone (ext ${extension}) wasn't answered. Keeva is back with the caller and will take a message.`);
     },
     onError: (e) => {
-      if (e instanceof ApiError && e.code === "no_extension") {
+      // The compact button has no form to ask in: say so, and leave the button usable.
+      if (!compact && e instanceof ApiError && e.code === "no_extension") {
         setAsking(true);
         return;
       }
@@ -74,6 +76,7 @@ export function TakeCall({ call }: { call: LiveCall }) {
   if (!opts?.can_take) return null;
   const extension = opts.extension;
   const someoneElse = Boolean(call.taken_by) && !take.isPending;
+  if (compact && !extension) return null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -86,7 +89,7 @@ export function TakeCall({ call }: { call: LiveCall }) {
     saveAndTake.mutate(wanted);
   };
 
-  if (asking) {
+  if (asking && !compact) {
     return (
       <form onSubmit={submit} noValidate className="grid gap-3 rounded-lg border p-3">
         <Field data-invalid={!!error}>
@@ -117,6 +120,15 @@ export function TakeCall({ call }: { call: LiveCall }) {
           </Button>
         </div>
       </form>
+    );
+  }
+
+  if (compact) {
+    return (
+      <Button type="button" variant="secondary" className="min-h-11 shrink-0 px-4" disabled={take.isPending || someoneElse || call.status === "transferring"} onClick={() => take.mutate()}>
+        {take.isPending ? <Spinner data-icon="inline-start" aria-hidden="true" /> : null}
+        Take
+      </Button>
     );
   }
 

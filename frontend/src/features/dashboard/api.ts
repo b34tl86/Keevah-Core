@@ -145,10 +145,10 @@ export interface MessagePage {
  * The newest `limit` messages to return: one organisation's, or (a super admin with no scope) everyone's.
  * Keyed under the call logs, so a call ending or a call marked returned refreshes it with them.
  */
-export const messagesQuery = (scope: { tenant_id?: number }, limit: number) =>
+export const messagesQuery = (scope: { tenant_id?: number }, limit: number, offset = 0) =>
   queryOptions({
-    queryKey: [...callLogKeys.all, "messages", scope, limit],
-    queryFn: ({ signal }) => api.get<MessagePage>("/api/call-logs/messages", { ...scope, limit }, signal),
+    queryKey: [...callLogKeys.all, "messages", scope, limit, offset],
+    queryFn: ({ signal }) => api.get<MessagePage>("/api/call-logs/messages", { ...scope, limit, offset }, signal),
   });
 
 // ---------------------------------------------------------------- acting on a call in progress (#16, #17)

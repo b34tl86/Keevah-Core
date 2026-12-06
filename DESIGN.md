@@ -275,7 +275,7 @@ The dashboard is one page for the group and for each organisation. While the tel
   - Busiest times across the page;
   - and the server status panel when it is switched on.
 
-From 1280px a wide section and a narrow one split 1.6 : 1, and lists side by side split evenly. Below 1280px each row stacks, with How calls ended before Recent calls. On phones (below 768px) Live calls comes before the tiles.
+From 1280px a wide section and a narrow one split 1.6 : 1, and lists side by side split evenly. Below 1280px each row stacks, with How calls ended before Recent calls. On phones (below 768px) there is no Live calls card; the live strip stands in for it.
 
 From 768px By organisation is a board table (Organisation, Status, Local time, Today 00–24 when the chosen date is today, Calls, Handled, Hung up, Minutes, Avg call, After hours, Messages, Live, Last call). Every number sorts, and the table scrolls inside its own box rather than widening the page. Below 768px each organisation becomes a stacked list item in the same order, so nothing scrolls sideways at 390px.
 
@@ -288,6 +288,13 @@ System health puts a status pill beside its title, the dashboard's grammar in th
 The sections inside lay out by their column's width (container queries), not the window's. Below 1280px it is one column in that order.
 
 Table cells pad 12px; board rows pad 14px vertically. List items pad 16px by 12px.
+
+### Phones
+
+Below 768px (the `useIsMobile()` breakpoint) the shell changes; from 768px up nothing does.
+- **Tab bar.** Fixed to the bottom, 64px plus the safe-area inset, on Sign-Panel Charcoal. Dashboard, Calls, Messages (with a count, "99+" above 99) and More. The current tab is Sign-Panel Active with white semibold text and a 3px signage-yellow bar along its top edge. A tab the person can't use is left out. Every tap target is at least 44px.
+- **Live strip.** While anyone is on the line, a 60px strip in Board Head Black with a 4px signage-yellow bar on its start edge sits above the tab bar on every page. It reads "N on the line now" and slides in and out over 150ms (no slide under reduced motion). Tapping it opens a bottom sheet of live calls, each with a 48px "Take the call" and "Send to fallback". The dashboard hides its Live calls card on phones, because the strip replaces it.
+- **Stacking, bottom to top:** the tab bar, then a page's own fixed bar, then the strip.
 
 ## Elevation & Depth
 

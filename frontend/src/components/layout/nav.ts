@@ -5,6 +5,7 @@ import {
   LayoutDashboardIcon,
   ListIcon,
   ScrollTextIcon,
+  UserRoundIcon,
   SlidersHorizontalIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -66,3 +67,31 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     ],
   },
 ];
+
+export interface PhoneTab {
+  to: string;
+  label: "Dashboard" | "Calls" | "Messages" | "More";
+  end?: boolean;
+}
+
+const dashboardItem = (me: Me) => NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === "/" && navItemVisible(i, me));
+
+/** The phone's bottom tabs: a tab the person can't use is left out. More is always there. */
+export function phoneTabs(me: Me): PhoneTab[] {
+  const tabs: PhoneTab[] = [];
+  if (dashboardItem(me)) tabs.push({ to: "/", label: "Dashboard", end: true });
+  if (canAny(me, ["calls.view"])) {
+    tabs.push({ to: "/call-logs", label: "Calls" }, { to: "/messages", label: "Messages" });
+  }
+  tabs.push({ to: "/more", label: "More", end: true });
+  return tabs;
+}
+
+/** Everything the tabs leave out, in the sidebar's groups, then the person's own account. */
+export function moreItems(me: Me): Array<{ label: string; items: NavItem[] }> {
+  const groups = NAV_GROUPS.map((g) => ({
+    label: g.label,
+    items: g.items.filter((i) => i.to !== "/" && i.to !== "/call-logs" && navItemVisible(i, me)),
+  })).filter((g) => g.items.length > 0);
+  return [...groups, { label: "Account", items: [{ to: "/account", label: "My account", icon: UserRoundIcon }] }];
+}

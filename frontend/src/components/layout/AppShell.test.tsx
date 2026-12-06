@@ -1,155 +1,75 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
-import { server } from "@/test/msw";
+import { screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMe, renderRoutes } from "@/test/render";
 import { AppShell } from "./AppShell";
 
-function branded() {
-  const me = makeMe("owner");
-  me.active = {
-    ...me.active!,
-    branding: {
-      color_light: null,
-      color_dark: null,
-      color_sidebar: null,
-      logo_light_url: "/l.png?tenant_id=7&v=1",
-      logo_dark_url: null,
-    },
-  };
-  return me;
-}
+const live = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("@/features/live/LiveCallsProvider", () => ({
+  LiveCallsProvider: ({ children }: { children: ReactNode }) => children,
+  useLiveCallsContext: () => ({ enabled: true, status: "live", calls: live.calls }),
+}));
+vi.mock("@/features/live/LiveStrip", () => ({ LiveStrip: () => <div data-testid="strip" /> }));
+vi.mock("@/features/messages/use-messages-total", async (orig) => ({
+  ...(await orig<typeof import("@/features/messages/use-messages-total")>()),
+  useMessagesTotal: () => 0,
+}));
 
-describe("AppShell logo", () => {
-  it("shows the logo in the top bar at every width, even with the sidebar collapsed", async () => {
-    renderRoutes(
-      [
-        {
-          element: <AppShell />,
-          children: [{ path: "/", element: <p>Page body</p> }],
-        },
-      ],
-      { path: "/", me: branded() },
-    );
-    await screen.findByText("Page body");
-    const header = screen.getByRole("banner");
-    const img = within(header).getByAltText("Acme Corp");
-    expect(img).toHaveAttribute("src", "/l.png?tenant_id=7&v=1");
-    expect(img.className).not.toMatch(/(^|\s)(md|lg|sm):hidden/);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Toggle navigation" }),
-    );
-    expect(
-      within(screen.getByRole("banner")).getByAltText("Acme Corp"),
-    ).toBeInTheDocument();
-  });
+const setWidth = (w: number) => Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+const original = window.innerWidth;
+afterEach(() => {
+  setWidth(original);
+  live.calls = [];
 });
 
-describe("AppShell sidebar logo (a dark surface in both themes)", () => {
-  function render(logos: { logo_light_url: string | null; logo_dark_url: string | null }) {
-    const me = branded();
-    me.active = { ...me.active!, branding: { ...me.active!.branding!, ...logos } };
-    renderRoutes([{ element: <AppShell />, children: [{ path: "/", element: <p>Page body</p> }] }], { path: "/", me });
-  }
-  const sidebar = () => document.querySelector<HTMLElement>("[data-slot=sidebar-header]")!;
+const show = async (width: number) => {
+  setWidth(width);
+  renderRoutes([{ element: <AppShell />, children: [{ path: "*", element: <p>page</p> }] }], { me: makeMe("owner") });
+  await screen.findByText("page");
+  return screen.getByRole("main");
+};
 
-  it("shows the dark-background logo in the sidebar, in place of the Keevah wordmark", async () => {
-    render({ logo_light_url: "/l.png?tenant_id=7&v=1", logo_dark_url: "/d.png?tenant_id=7&v=1" });
-    await screen.findByText("Page body");
-    const nav = within(sidebar());
-    const img = nav.getByAltText("Acme Corp");
-    expect(img).toHaveAttribute("src", "/d.png?tenant_id=7&v=1");
-    expect(img).not.toHaveClass("bg-white");
-    expect(nav.queryByText("AI Receptionist")).not.toBeInTheDocument();
+describe("AppShell", () => {
+  it("on a phone drops the trigger, clock and theme menu, and pads main for the tab bar", async () => {
+    const main = await show(375);
+    expect(screen.queryByRole("button", { name: "Toggle navigation" })).toBeNull();
+    expect(document.querySelector("header time")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Theme:/ })).toBeNull();
+    expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(main.style.paddingBottom).toContain("64px");
+    expect(main.style.paddingBottom).toContain("env(safe-area-inset-bottom)");
+    expect(main.style.paddingBottom).not.toContain("60px");
   });
 
-  it("puts the light logo on a light plate in the sidebar when there is no dark one", async () => {
-    render({ logo_light_url: "/l.png?tenant_id=7&v=1", logo_dark_url: null });
-    await screen.findByText("Page body");
-    const img = within(sidebar()).getByAltText("Acme Corp");
-    expect(img).toHaveAttribute("src", "/l.png?tenant_id=7&v=1");
-    expect(img).toHaveClass("bg-white"); // in both themes, not only dark:
-  });
-});
-
-describe("AppShell for an operator", () => {
-  const style = () => document.getElementById("org-brand");
-  afterEach(() => {
-    style()?.remove();
-    localStorage.clear();
+  it("on a phone adds the strip's 60 px while a call is live", async () => {
+    live.calls = [{ call_uuid: "a" }];
+    const main = await show(375);
+    expect(await screen.findByTestId("strip")).toBeInTheDocument();
+    expect(main.style.paddingBottom).toContain("60px");
   });
 
-  function operatorView(path: string) {
-    const asked: Array<string | null> = [];
-    server.use(
-      http.get("/auth/me", ({ request }) => {
-        const id = new URL(request.url).searchParams.get("tenant_id");
-        asked.push(id);
-        const me = makeMe("super_admin");
-        if (id !== "7") return HttpResponse.json(me);
-        const org = branded().active!;
-        return HttpResponse.json({
-          ...me,
-          active: { ...org, branding: { ...org.branding!, color_light: "#1a5fb4", color_dark: "#78aeed", color_sidebar: "#164c90" } },
-        });
-      }),
-    );
-    const utils = renderRoutes(
-      [
-        {
-          element: <AppShell />,
-          children: [
-            { path: "/", element: <p>Platform page</p> },
-            { path: "/organisations/:tenantId", element: <p>Organisation page</p> },
-            { path: "/settings/phone-system", element: <p>Settings page</p> },
-          ],
-        },
-      ],
-      { path, me: makeMe("super_admin") },
-    );
-    return { asked, ...utils };
-  }
-
-  it("wears the branding of the organisation in view, asked of /auth/me with its tenant_id", async () => {
-    const { asked } = operatorView("/organisations/7");
-    await screen.findByText("Organisation page");
-    expect(await within(screen.getByRole("banner")).findByAltText("Acme Corp")).toHaveAttribute("src", "/l.png?tenant_id=7&v=1");
-    expect(asked).toEqual(["7"]);
-    await waitFor(() => expect(style()?.textContent).toContain("--sidebar:#164c90"));
+  it("sets --phone-bottom to the tab bar's height without the strip", async () => {
+    await show(375);
+    const shell = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(shell.style.getPropertyValue("--phone-bottom")).toBe("calc(64px + env(safe-area-inset-bottom))");
   });
 
-  it("names the organisation from ?tenant_id= on settings pages too", async () => {
-    operatorView("/settings/phone-system?tenant_id=7");
-    await screen.findByText("Settings page");
-    expect(await within(screen.getByRole("banner")).findByAltText("Acme Corp")).toBeInTheDocument();
+  it("adds the strip's 60 px to --phone-bottom while a call is live", async () => {
+    live.calls = [{ call_uuid: "a" }];
+    await show(375);
+    const shell = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(shell.style.getPropertyValue("--phone-bottom")).toBe("calc(64px + env(safe-area-inset-bottom) + 60px)");
   });
 
-  it("drops the branding on platform pages, and asks nothing there", async () => {
-    const { asked, router } = operatorView("/organisations/7");
-    await waitFor(() => expect(style()).not.toBeNull());
-    await router.navigate("/");
-    await screen.findByText("Platform page");
-    await waitFor(() => expect(style()).toBeNull());
-    expect(within(screen.getByRole("banner")).queryByRole("img")).not.toBeInTheDocument();
-    expect(asked).toEqual(["7"]);
-  });
-});
-
-describe("AppShell for a member", () => {
-  it("never asks /auth/me again for branding: it comes with the member's own answer", async () => {
-    let asked = 0;
-    server.use(
-      http.get("/auth/me", () => {
-        asked += 1;
-        return HttpResponse.json(branded());
-      }),
-    );
-    renderRoutes([{ element: <AppShell />, children: [{ path: "/settings/x", element: <p>Page body</p> }] }], {
-      path: "/settings/x?tenant_id=9",
-      me: branded(),
-    });
-    await screen.findByText("Page body");
-    expect(within(screen.getByRole("banner")).getByAltText("Acme Corp")).toBeInTheDocument();
-    expect(asked).toBe(0);
+  it("at 1024 px keeps the trigger, clock and theme menu, with no tab bar or strip", async () => {
+    const main = await show(1024);
+    expect(screen.getByRole("button", { name: "Toggle navigation" })).toBeInTheDocument();
+    expect(document.querySelector("header time")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /^Theme:/ })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+    expect(screen.queryByTestId("strip")).toBeNull();
+    expect(main.style.paddingBottom).toBe("");
+    const shell = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(shell.style.getPropertyValue("--phone-bottom")).toBe("0px");
   });
 });

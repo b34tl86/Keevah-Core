@@ -66,3 +66,13 @@ describe("OrganisationSwitcher", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+describe("a long organisation name", () => {
+  it("is cut short with an ellipsis inside a shrinkable button", async () => {
+    const me = meIn([harbourline, bluebay]);
+    renderRoutes([{ path: "*", element: <OrganisationSwitcher /> }], { me });
+    const button = await screen.findByRole("button", { name: /switch organisation/ });
+    expect(button).toHaveClass("min-w-0");
+    expect(screen.getByText("Harbourline Logistics")).toHaveClass("truncate");
+  });
+});
