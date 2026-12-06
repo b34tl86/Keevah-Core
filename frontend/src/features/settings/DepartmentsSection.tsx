@@ -1,5 +1,5 @@
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { useConfirm } from "@/components/common/confirm";
@@ -47,6 +47,9 @@ const SEND_NOTES: Array<Choice<SendNotes>> = [
   { value: "never", label: "Never" },
 ];
 const NO_ROWS: DepartmentRow[] = [];
+/** Where a menu or select opened from a row is drawn: outside the list, but still part of editing it. */
+const POPUP = "[role=listbox],[role=menu],[role=dialog],[data-radix-popper-content-wrapper]";
+type ListRow = DepartmentRow & { openedAs: string };
 type DepartmentSort = "name" | "extension" | "transfer";
 type DepartmentFilter = "transfer" | "notes_email" | "waiting_audio";
 const SORT_LABELS: Record<DepartmentSort, string> = { name: "Department name", extension: "Extension", transfer: "Transfer" };
@@ -117,8 +120,23 @@ export function DepartmentsSection({
   const atLimit = fields.length >= MAX_DEPARTMENTS;
   const listError = errors.departments?.message ?? errors.departments?.root?.message;
 
-  const filters = useMemo<Record<DepartmentFilter, FilterDef<DepartmentRow>>>(() => {
-    const hasOwnAudio = (row: DepartmentRow) => !!ownAudio?.[normaliseDepartmentName(row.name)]?.audio;
+  const [held, setHeld] = useState<string[] | null>(null);
+  // Each row's name as it was when the row first showed (its saved name; "" for a new row). The waiting audio is kept
+  // under that name, so a rename in progress doesn't change which rows have their own audio.
+  const [opened, setOpened] = useState<Record<string, string>>({});
+  const fresh = fields.flatMap((field, i) => (field.id in opened ? [] : [[field.id, rows[i]?.name ?? ""] as const]));
+  if (fresh.length) setOpened({ ...Object.fromEntries(fresh), ...opened });
+  const listRows = useMemo<ListRow[]>(
+    () =>
+      rows.map((row, i) => ({
+        ...row,
+        openedAs: normaliseDepartmentName(opened[fields[i]?.id ?? ""] ?? row.name),
+      })),
+    [rows, fields, opened],
+  );
+
+  const filters = useMemo<Record<DepartmentFilter, FilterDef<ListRow>>>(() => {
+    const hasOwnAudio = (row: ListRow) => !!row.openedAs && !!ownAudio?.[row.openedAs]?.audio;
     return {
       transfer: {
         label: "Transfer",
@@ -144,7 +162,7 @@ export function DepartmentsSection({
     };
   }, [ownAudio]);
   const controls = useListControls({
-    rows,
+    rows: listRows,
     searchText,
     sorters: SORTERS,
     initialSort: INITIAL_SORT,
@@ -156,7 +174,26 @@ export function DepartmentsSection({
   // Which rows show, and in what order. The form's own array is never reordered: this only picks and orders the rows
   // drawn. A row with an error always shows. While focus is inside the list the order is held as it was, so a row you
   // are editing doesn't jump or vanish because of what you typed.
-  const [held, setHeld] = useState<string[] | null>(null);
+  // Whether the last press was inside the list, for when focus is on the page itself. A press or focus that lands
+  // outside the list (and outside any menu it opened) also ends the hold, for when no blur reached the list.
+  const pointerInList = useRef(false);
+  useEffect(() => {
+    const inside = (target: EventTarget | null) => target instanceof Node && !!listRef.current?.contains(target);
+    const outside = (target: EventTarget | null) => target instanceof Element && !inside(target) && !target.contains(listRef.current) && !target.closest(POPUP);
+    const press = (event: PointerEvent) => {
+      pointerInList.current = inside(event.target);
+      if (outside(event.target)) setHeld(null);
+    };
+    const focus = (event: FocusEvent) => {
+      if (outside(event.target)) setHeld(null);
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("focusin", focus);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("focusin", focus);
+    };
+  }, []);
   const shown = useMemo(() => {
     // The watched values can be a render behind the field array (a row just added, a form just reset): only draw
     // rows the array has, and always draw one the controls haven't seen yet.
@@ -233,8 +270,17 @@ export function DepartmentsSection({
   };
 
   const holdOrder = () => setHeld((current) => current ?? shown.flatMap((i) => (fields[i] ? [fields[i].id] : [])));
-  const releaseOrder = (event: FocusEvent<HTMLUListElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setHeld(null);
+  // Focus has really left the list only when, a frame later, it is on something outside it. Not when it is nowhere
+  // (a click on text in a row), nor inside a menu or select the list opened, which sits outside it in the page.
+  const releaseOrder = () => {
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (listRef.current?.contains(active)) return;
+      // Focus on the page itself, or on a container around the list (the form takes it on a click), is nowhere.
+      if (active && active !== document.body && !active.contains(listRef.current)) {
+        if (!active.closest(POPUP)) setHeld(null);
+      } else if (!pointerInList.current) setHeld(null);
+    });
   };
 
   return (

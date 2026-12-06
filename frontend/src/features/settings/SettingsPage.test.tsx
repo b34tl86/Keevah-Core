@@ -2759,6 +2759,8 @@ describe("SettingsPage: find, filter and sort departments", () => {
   const names = () => screen.getAllByRole("textbox", { name: "Department name" }).map((el) => (el as HTMLInputElement).value);
   const pick = async (user: UserEvent, option: string) => {
     await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    // Focus leaving a row releases its held order a frame later.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await user.click(await screen.findByRole("checkbox", { name: option }));
   };
 
@@ -2849,6 +2851,76 @@ describe("SettingsPage: find, filter and sort departments", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     await waitFor(() => expect(names()).toEqual(["sales", "support"]));
+  });
+
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const nameInput = (value: string) =>
+    screen.getAllByRole("textbox", { name: "Department name" }).find((el) => (el as HTMLInputElement).value === value)!;
+  const renameTo = async (user: UserEvent, from: string, to: string) => {
+    const input = nameInput(from);
+    await user.clear(input);
+    await user.type(input, to);
+    return input;
+  };
+
+  it("holds the order while you edit, and keeps it when you click text inside the list", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    await pick(user, "Warm");
+    await user.keyboard("{Escape}");
+    expect(names()).toEqual(["sales", "support"]);
+
+    // Support would sort first as "alpha", but not while it is being edited.
+    const input = await renameTo(user, "support", "alpha");
+    expect(names()).toEqual(["sales", "alpha"]);
+    // Text that can't take focus: focus drops to the page, but the click was inside the list.
+    await user.click(input.closest("li")!);
+    await frame();
+    await frame();
+    expect(names()).toEqual(["sales", "alpha"]);
+
+    await user.click(find);
+    await waitFor(() => expect(names()).toEqual(["alpha", "sales"]));
+  });
+
+  it("tabbing from row to row doesn't reorder, and leaving the list re-applies the order", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    expect(names()).toEqual(["billing", "sales", "support"]);
+
+    // Billing becomes "zeta", last by name, but it keeps its place while focus stays in the list.
+    await renameTo(user, "billing", "zeta");
+    for (let i = 0; i < 30 && document.activeElement !== nameInput("sales"); i++) await user.tab();
+    expect(nameInput("sales")).toHaveFocus();
+    await frame();
+    await frame();
+    expect(names()).toEqual(["zeta", "sales", "support"]);
+
+    await user.click(find);
+    await waitFor(() => expect(names()).toEqual(["sales", "support", "zeta"]));
+  });
+
+  it("a renamed department keeps its own waiting audio until saved; a new row has none", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    await pick(user, "Has its own waiting audio");
+    await user.keyboard("{Escape}");
+    expect(names()).toEqual(["sales"]);
+
+    await renameTo(user, "sales", "sales_team");
+    await user.click(find);
+    await frame();
+    expect(names()).toEqual(["sales_team"]);
+
+    // A new row (Add clears the view) isn't in the filter, whatever it's called.
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    await user.type(screen.getAllByRole("textbox", { name: "Department name" })[3]!, "sales");
+    await pick(user, "Has its own waiting audio");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(names()).toEqual(["sales_team"]));
   });
 
   it("sorts by name and says so", async () => {
