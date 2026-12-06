@@ -47,8 +47,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (me.data !== followed) {
     setFollowed(me.data);
     followServer(me.data);
-    // Before the shell renders; a signed-out answer (null) clears it.
-    if (me.data !== undefined) applyBranding(me.data?.active?.branding ?? null, me.data?.active?.tenant_id ?? null);
+    // Before the shell renders; a signed-out answer (null) clears it. An operator's is the organisation in view,
+    // applied by the shell (use-branding.ts).
+    if (me.data !== undefined && !me.data?.is_super_admin) applyBranding(me.data?.active?.branding ?? null, me.data?.active?.tenant_id ?? null);
   }
 
   const clearSession = useCallback(() => {

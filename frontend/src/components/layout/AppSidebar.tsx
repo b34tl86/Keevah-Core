@@ -16,6 +16,7 @@ import {
 import { useUser } from "@/auth/auth";
 import { APP_NAME } from "@/lib/app";
 import { zoneLabel } from "@/lib/format";
+import { useBranding } from "@/auth/use-branding";
 import { BrandLogo } from "./BrandLogo";
 import { NAV_GROUPS, navItemVisible, type NavItem } from "./nav";
 
@@ -26,7 +27,7 @@ function isActive(item: NavItem, pathname: string) {
 export function AppSidebar() {
   const user = useUser();
   const { pathname } = useLocation();
-  const logos = user.active?.branding;
+  const logos = useBranding().branding;
   const branded = Boolean(logos?.logo_light_url || logos?.logo_dark_url);
 
   return (
@@ -37,7 +38,7 @@ export function AppSidebar() {
             <SidebarMenuButton size="lg" asChild tooltip={APP_NAME}>
               <NavLink to="/">
                 {branded ? (
-                  <BrandLogo />
+                  <BrandLogo surface="dark" />
                 ) : (
                   <>
                     <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">

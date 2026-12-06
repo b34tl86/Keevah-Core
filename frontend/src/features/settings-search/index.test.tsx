@@ -29,7 +29,7 @@ function mockApi() {
   mockAppointmentApi();
   server.use(
     http.get("/api/tenants/:id/branding", () =>
-      HttpResponse.json({ allowed: true, brand_color: null, color_light: null, color_dark: null, email_footer: null, logo_light_url: null, logo_dark_url: null }),
+      HttpResponse.json({ allowed: true, brand_color: null, color_light: null, color_dark: null, color_sidebar: null, email_footer: null, logo_light_url: null, logo_dark_url: null }),
     ),
     http.get("/api/tenants", () => HttpResponse.json([tenant])),
     http.get("/api/tenants/:id", () => HttpResponse.json(tenant)),

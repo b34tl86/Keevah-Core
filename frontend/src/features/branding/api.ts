@@ -10,6 +10,7 @@ export interface BrandingSettings {
   brand_color: string | null;
   color_light: string | null;
   color_dark: string | null;
+  color_sidebar: string | null;
   email_footer: string | null;
   logo_light_url: string | null;
   logo_dark_url: string | null;

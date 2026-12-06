@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
+import { useOperatorBranding } from "@/auth/use-branding";
 import { SettingsSearchShortcut } from "@/features/settings-search/SettingsSearch";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn } from "@/lib/format";
@@ -65,6 +66,7 @@ function ShellContent() {
   const mainRef = useRef<HTMLElement>(null);
   useRouteChangeEffects(mainRef);
   useKeepAlive();
+  useOperatorBranding();
 
   return (
     <SidebarInset>

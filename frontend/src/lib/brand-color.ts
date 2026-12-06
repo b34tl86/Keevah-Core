@@ -2,6 +2,10 @@
 // A copy of backend/services/branding.py; keep the two in step (same test vectors).
 
 const MIN_CONTRAST = 4.5;
+/** White text on the sidebar: 7:1, so its quieter text reaches 4.5:1 and the yellow marker 3:1 on it. */
+const SIDEBAR_CONTRAST = 7;
+/** The light theme's page ground (--background), which buttons and links also sit on. */
+export const PAGE_GROUND = "#f3f4f1";
 const STEP = 0.01;
 type Rgb = [number, number, number];
 
@@ -80,20 +84,25 @@ function toHex(lightness: number, chroma: number, hue: number): string {
   );
 }
 
-function adjust(hex: string, against: string, direction: 1 | -1): string {
+/** Moves the colour's OKLCH lightness (hue kept) until it reaches `ratio` against every colour in `against`. */
+function adjust(hex: string, against: string[], direction: 1 | -1, ratio = MIN_CONTRAST): string {
   const start = normalise(hex);
-  if (contrast(start, against) >= MIN_CONTRAST) return start;
+  const passes = (c: string) => against.every((a) => contrast(c, a) >= ratio);
+  if (passes(start)) return start;
   let [lightness, chroma, hue] = toOklch(start);
   for (let i = 0; i < 101; i++) {
     lightness = Math.min(1, Math.max(0, lightness + direction * STEP));
     const candidate = toHex(lightness, chroma, hue);
-    if (contrast(candidate, against) >= MIN_CONTRAST) return candidate;
+    if (passes(candidate)) return candidate;
   }
   return direction < 0 ? "#000000" : "#ffffff";
 }
 
-/** Light theme: darken until white text reaches 4.5:1. */
-export const forWhiteText = (hex: string): string => adjust(hex, "#ffffff", -1);
+/** Light theme buttons and links: darken until white text on it, and it on the page ground, reach 4.5:1. */
+export const forWhiteText = (hex: string): string => adjust(hex, ["#ffffff", PAGE_GROUND], -1);
+
+/** Light theme sidebar: darken until white text reaches 7:1. */
+export const forSidebar = (hex: string): string => adjust(hex, ["#ffffff"], -1, SIDEBAR_CONTRAST);
 
 /** Dark theme: lighten until `text` reaches 4.5:1. */
-export const forDarkText = (hex: string, text = "#14181d"): string => adjust(hex, normalise(text), 1);
+export const forDarkText = (hex: string, text = "#14181d"): string => adjust(hex, [normalise(text)], 1);

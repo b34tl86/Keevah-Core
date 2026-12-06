@@ -22,10 +22,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { tenantsQuery } from "@/features/tenants/api";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
-import { forDarkText, forWhiteText, normalise } from "@/lib/brand-color";
+import { forDarkText, forSidebar, forWhiteText, normalise } from "@/lib/brand-color";
+import { cn } from "@/lib/utils";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { parseTenantId } from "@/lib/params";
 import { brandingApi, brandingKeys, brandingQuery, type BrandingSettings, type LogoVariant } from "./api";
+import { DEFAULT_EMAIL_COLOR, KEEVAH_LIGHT } from "./preview-tokens";
 
 const PATH = "/settings/branding";
 const FOOTER_MAX = 200;
@@ -172,6 +174,7 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
 
   const light = brand && forWhiteText(brand);
   const dark = brand && forDarkText(brand);
+  const sidebar = brand && forSidebar(brand);
   const colourId = "brand-color";
   const footerId = "brand-footer-input";
 
@@ -209,6 +212,7 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
               <FieldDescription id={`${colourId}-note`}>
                 {brand === null ? "Blank uses Keevah's colours." : null}
                 {light && light !== brand && <span className="block">Adjusted to {light} so text stays readable</span>}
+                {sidebar && sidebar !== light && <span className="block">Sidebar: adjusted to {sidebar} so its text stays readable</span>}
                 {dark && dark !== brand && <span className="block">In dark mode: adjusted to {dark} so text stays readable</span>}
               </FieldDescription>
               <FieldError id={`${colourId}-error`}>{errors.color?.message}</FieldError>
@@ -279,8 +283,8 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
 
       <Section id="brand-preview" title="Preview" description="How it will look once saved. Nothing changes until you press Save.">
         <div className="grid gap-4 @min-[40rem]:grid-cols-2">
-          <Preview theme="light" colour={light} emailColour={light} logo={saved.logo_light_url} footer={footer.trim()} />
-          <Preview theme="dark" colour={dark} emailColour={light} logo={saved.logo_dark_url ?? saved.logo_light_url} footer={footer.trim()} />
+          <Preview theme="light" brand={brand} logoLight={saved.logo_light_url} logoDark={saved.logo_dark_url} footer={footer.trim()} />
+          <Preview theme="dark" brand={brand} logoLight={saved.logo_light_url} logoDark={saved.logo_dark_url} footer={footer.trim()} />
         </div>
       </Section>
     </div>
@@ -375,16 +379,38 @@ function LogoSlot({
  * One theme's preview: the top bar, the sidebar, a button and the email header, with the colour as the dashboard
  * would apply it (a theme with no brand colour keeps Keevah's own).
  */
-/** `emailColour`: emails always use the light colour, whatever theme the panel shows. */
-function Preview({ theme, colour, emailColour, logo, footer }: { theme: "light" | "dark"; colour: string | null; emailColour: string | null; logo: string | null; footer: string }) {
-  const style = colour
-    ? ({
-        "--primary": colour,
-        "--primary-foreground": theme === "light" ? "#ffffff" : "#14181d",
-        ...(theme === "light" ? { "--sidebar": colour, "--sidebar-foreground": "#ffffff" } : {}),
-      } as CSSProperties)
-    : undefined;
-  const mark = logo ? <img src={logo} alt="" className="h-6 max-w-28 object-contain" /> : <span className="text-sm font-semibold">Your name</span>;
+/**
+ * `brand`: the colour as typed (null for Keevah's). The light panel always carries the light tokens itself, so it
+ * shows the light theme for a viewer in dark mode, and Keevah's colours, not the live brand, when the field is blank.
+ * The sidebar and the email header are dark surfaces: they show the dark-background logo, else the logo on a plate.
+ */
+function Preview({ theme, brand, logoLight, logoDark, footer }: { theme: "light" | "dark"; brand: string | null; logoLight: string | null; logoDark: string | null; footer: string }) {
+  const style =
+    theme === "light"
+      ? ({
+          ...KEEVAH_LIGHT,
+          colorScheme: "light",
+          ...(brand ? { "--primary": forWhiteText(brand) } : {}),
+          ...(brand ? { "--sidebar": forSidebar(brand), "--sidebar-foreground": "#ffffff" } : {}),
+        } as CSSProperties)
+      : brand
+        ? ({ "--primary": forDarkText(brand), "--primary-foreground": "#14181d" } as CSSProperties)
+        : undefined;
+  const emailColour = brand ? forWhiteText(brand) : DEFAULT_EMAIL_COLOR;
+  const img = "h-6 max-w-28 object-contain";
+  const plate = "rounded bg-white p-0.5";
+  const name = <span className="text-sm font-semibold">Your name</span>;
+  const onTheme = theme === "light" ? logoLight : (logoDark ?? logoLight);
+  const topMark = onTheme ? (
+    <img src={onTheme} alt="" className={cn(img, theme === "dark" && !logoDark && plate)} />
+  ) : (
+    name
+  );
+  const darkMark = logoDark ? (
+    <img src={logoDark} alt="" className={img} data-testid="dark-surface-logo" />
+  ) : logoLight ? (
+    <img src={logoLight} alt="" className={cn(img, plate)} data-testid="dark-surface-logo" />
+  ) : null;
   return (
     <div
       role="group"
@@ -393,18 +419,21 @@ function Preview({ theme, colour, emailColour, logo, footer }: { theme: "light" 
       style={style}
     >
       <div className="flex items-center gap-2 border-b bg-card px-3 py-2 text-card-foreground">
-        {mark}
+        {topMark}
         <span className="ml-auto text-xs text-muted-foreground">Top bar</span>
       </div>
       <div className="flex min-h-32">
-        <div className="w-28 shrink-0 bg-sidebar p-3 text-sm text-sidebar-foreground">Sidebar</div>
+        <div className="flex w-28 shrink-0 flex-col items-start gap-2 bg-sidebar p-3 text-sm text-sidebar-foreground">
+          {darkMark}
+          <span>Sidebar</span>
+        </div>
         <div className="flex flex-1 items-start p-3">
           <span className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">Button</span>
         </div>
       </div>
       <div className="border-t">
-        <div className="flex items-center gap-2 px-3 py-2" style={{ backgroundColor: emailColour ?? PICKER_FALLBACK, color: "#ffffff" }}>
-          {mark}
+        <div className="flex items-center gap-2 px-3 py-2" style={{ backgroundColor: emailColour, color: "#ffffff" }}>
+          {darkMark ?? name}
           <span className="ml-auto text-xs">Email header</span>
         </div>
         {footer && <p className="px-3 py-2 text-xs text-muted-foreground">{footer}</p>}
