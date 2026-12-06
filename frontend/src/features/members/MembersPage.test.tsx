@@ -313,3 +313,68 @@ describe("MembersPage: extra access", () => {
     expect(within(dialog).queryByText("Extra access")).not.toBeInTheDocument();
   });
 });
+
+describe("MembersPage: find, filter and sort", () => {
+  const front = member({ user_id: 9, email: "zed@harbourline.test", full_name: "Zed Mora", role: "custom", role_id: 20, role_name: "Front desk" });
+  const names = () =>
+    screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]!.textContent ?? "");
+  const has = (name: string) => screen.queryByRole("row", { name: new RegExp(name) });
+
+  beforeEach(() => window.sessionStorage.clear());
+
+  it("finds members by role name as you type", async () => {
+    mockApi([owner, ana, front]);
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    await user.type(screen.getByRole("searchbox", { name: "Find a member" }), "front desk");
+    expect(has("Zed Mora")).toBeInTheDocument();
+    expect(has("Ana Kaya")).toBeNull();
+    expect(has("Owner Person")).toBeNull();
+    expect(screen.getByText("Showing 1 of 3")).toBeInTheDocument();
+  });
+
+  it("shows only invited people under the Invited status filter", async () => {
+    mockApi();
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Invited" }));
+    expect(has("Ben Okafor")).toBeInTheDocument();
+    for (const gone of ["Ana Kaya", "Owner Person", "Cara Lim", "Dev Shah"]) expect(has(gone)).toBeNull();
+    expect(screen.getByText("Showing 1 of 5")).toBeInTheDocument();
+  });
+
+  it("sorts by email and reverses on the second click", async () => {
+    mockApi();
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    const header = screen.getByRole("columnheader", { name: /Email/ });
+    await user.click(within(header).getByRole("button", { name: /Email/ }));
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+    const asc = names();
+    expect(asc.map((n) => n.slice(0, 3))).toEqual(["Ana", "Ben", "Car", "Dev", "Own"]);
+    await user.click(within(header).getByRole("button", { name: /Email/ }));
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(names()).toEqual([...asc].reverse());
+    expect(screen.getByText("Sorted by Email, Z to A")).toBeInTheDocument();
+  });
+
+  it("keeps the find box and filters after switching someone off", async () => {
+    const { puts } = mockApi();
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    const box = screen.getByRole("searchbox", { name: "Find a member" });
+    await user.type(box, "Ana");
+    await user.click(screen.getByRole("button", { name: "More actions for Ana Kaya" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Switch off" }));
+    await user.click(await screen.findByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(puts).toEqual([{ is_active: false }]));
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    expect(screen.getByRole("searchbox", { name: "Find a member" })).toHaveValue("Ana");
+    expect(has("Ben Okafor")).toBeNull();
+    expect(screen.getByText("Showing 1 of 5")).toBeInTheDocument();
+  });
+});
