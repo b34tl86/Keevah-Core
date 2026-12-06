@@ -8,6 +8,7 @@ import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useHeldOrder } from "@/hooks/use-held-order";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { pluralize } from "@/lib/format";
 import type { DepartmentOptions } from "@/types/api";
@@ -47,19 +48,18 @@ const SEND_NOTES: Array<Choice<SendNotes>> = [
   { value: "never", label: "Never" },
 ];
 const NO_ROWS: DepartmentRow[] = [];
-/** Where a menu or select opened from a row is drawn: outside the list, but still part of editing it. */
-const POPUP = "[role=listbox],[role=menu],[role=dialog],[data-radix-popper-content-wrapper]";
-type ListRow = DepartmentRow & { openedAs: string };
-type DepartmentSort = "name" | "extension" | "transfer";
+type ListRow = DepartmentRow & { openedAs: string; index: number };
+type DepartmentSort = "order" | "name" | "extension" | "transfer";
 type DepartmentFilter = "transfer" | "notes_email" | "waiting_audio";
-const SORT_LABELS: Record<DepartmentSort, string> = { name: "Department name", extension: "Extension", transfer: "Transfer" };
+const SORT_LABELS: Record<DepartmentSort, string> = { order: "Saved order", name: "Department name", extension: "Extension", transfer: "Transfer" };
 // A department with no name (or extension) yet has nothing to rank, so it goes last.
-const SORTERS: Record<DepartmentSort, (row: DepartmentRow) => string | null> = {
+const SORTERS: Record<DepartmentSort, (row: ListRow) => string | number | null> = {
+  order: (row) => row.index,
   name: (row) => normaliseDepartmentName(row.name) || null,
   extension: (row) => row.extension.trim() || null,
   transfer: (row) => row.transfer,
 };
-const INITIAL_SORT: { key: DepartmentSort; direction: "asc" | "desc" } = { key: "name", direction: "asc" };
+const INITIAL_SORT: { key: DepartmentSort; direction: "asc" | "desc" } = { key: "order", direction: "asc" };
 const searchText = (row: DepartmentRow) => `${row.name} ${row.extension} ${row.notes_email}`;
 /** A small label over a row's option. */
 const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground @min-[50rem]/depts:sr-only";
@@ -120,7 +120,6 @@ export function DepartmentsSection({
   const atLimit = fields.length >= MAX_DEPARTMENTS;
   const listError = errors.departments?.message ?? errors.departments?.root?.message;
 
-  const [held, setHeld] = useState<string[] | null>(null);
   // Each row's name as it was when the row first showed (its saved name; "" for a new row). The waiting audio is kept
   // under that name, so a rename in progress doesn't change which rows have their own audio.
   const [opened, setOpened] = useState<Record<string, string>>({});
@@ -130,6 +129,7 @@ export function DepartmentsSection({
     () =>
       rows.map((row, i) => ({
         ...row,
+        index: i,
         openedAs: normaliseDepartmentName(opened[fields[i]?.id ?? ""] ?? row.name),
       })),
     [rows, fields, opened],
@@ -174,38 +174,18 @@ export function DepartmentsSection({
   // Which rows show, and in what order. The form's own array is never reordered: this only picks and orders the rows
   // drawn. A row with an error always shows. While focus is inside the list the order is held as it was, so a row you
   // are editing doesn't jump or vanish because of what you typed.
-  // Whether the last press was inside the list, for when focus is on the page itself. A press or focus that lands
-  // outside the list (and outside any menu it opened) also ends the hold, for when no blur reached the list.
-  const pointerInList = useRef(false);
-  useEffect(() => {
-    const inside = (target: EventTarget | null) => target instanceof Node && !!listRef.current?.contains(target);
-    const outside = (target: EventTarget | null) => target instanceof Element && !inside(target) && !target.contains(listRef.current) && !target.closest(POPUP);
-    const press = (event: PointerEvent) => {
-      pointerInList.current = inside(event.target);
-      if (outside(event.target)) setHeld(null);
-    };
-    const focus = (event: FocusEvent) => {
-      if (outside(event.target)) setHeld(null);
-    };
-    document.addEventListener("pointerdown", press, true);
-    document.addEventListener("focusin", focus);
-    return () => {
-      document.removeEventListener("pointerdown", press, true);
-      document.removeEventListener("focusin", focus);
-    };
-  }, []);
-  const shown = useMemo(() => {
+  const live = useMemo(() => {
     // The watched values can be a render behind the field array (a row just added, a form just reset): only draw
     // rows the array has, and always draw one the controls haven't seen yet.
-    const live = controls.visibleIndexes.filter((i) => i < fields.length);
+    const indexes = controls.visibleIndexes.filter((i) => i < fields.length);
     fields.forEach((_, i) => {
-      if ((errors.departments?.[i] || !rows[i]) && !live.includes(i)) live.push(i);
+      if ((errors.departments?.[i] || !rows[i]) && !indexes.includes(i)) indexes.push(i);
     });
-    if (!held) return live;
-    const byId = new Map(fields.map((field, i) => [field.id, i]));
-    const kept = held.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
-    return [...kept, ...live.filter((i) => !kept.includes(i))];
-  }, [controls.visibleIndexes, fields, rows, errors.departments, held]);
+    return indexes;
+  }, [controls.visibleIndexes, fields, rows, errors.departments]);
+  const ids = useMemo(() => fields.map((field) => field.id), [fields]);
+  const held = useHeldOrder(listRef, ids, live);
+  const shown = held.order;
 
   // After a removal: re-check names, then move focus to the row that took its place (or the
   // one above, or "Add department"), so keyboard users aren't dropped at the top of the page.
@@ -265,22 +245,8 @@ export function DepartmentsSection({
   const addRow = () => {
     // The new row would be filtered out or sorted away: show everything first.
     controls.clear();
-    setHeld(null);
+    held.clear();
     append(departmentRow(), { shouldFocus: true, focusName: `departments.${fields.length}.name` });
-  };
-
-  const holdOrder = () => setHeld((current) => current ?? shown.flatMap((i) => (fields[i] ? [fields[i].id] : [])));
-  // Focus has really left the list only when, a frame later, it is on something outside it. Not when it is nowhere
-  // (a click on text in a row), nor inside a menu or select the list opened, which sits outside it in the page.
-  const releaseOrder = () => {
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (listRef.current?.contains(active)) return;
-      // Focus on the page itself, or on a container around the list (the form takes it on a click), is nowhere.
-      if (active && active !== document.body && !active.contains(listRef.current)) {
-        if (!active.closest(POPUP)) setHeld(null);
-      } else if (!pointerInList.current) setHeld(null);
-    });
   };
 
   return (
@@ -306,6 +272,10 @@ export function DepartmentsSection({
         ) : (
           <div className="@container/depts space-y-2">
             <ListToolbar controls={controls} searchLabel="Find a department" />
+            <div className="flex items-center gap-x-2 pt-1 text-xs text-muted-foreground">
+              Sort by
+              <SortHeader inForm label="Saved order" sortKey="order" controls={controls} />
+            </div>
             {/* Behind the card's "?" for the eye; still each Transfer choice's description for a screen reader. */}
             <span id={HELP_ID} hidden>
               {help}
@@ -327,7 +297,7 @@ export function DepartmentsSection({
                 No department matches. Clear the find box or the filters to see them all.
               </p>
             )}
-            <ul ref={listRef} className="divide-y" onFocus={holdOrder} onBlur={releaseOrder}>
+            <ul ref={listRef} className="divide-y" onFocus={held.onFocus} onBlur={held.onBlur}>
               {shown.map((index) => {
                 const field = fields[index]!;
                 return (

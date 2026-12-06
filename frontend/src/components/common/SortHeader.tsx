@@ -32,7 +32,7 @@ export function SortHeader<K extends string>({
       variant="ghost"
       size="sm"
       className={cn(
-        "-ml-2.5 text-xs font-semibold tracking-[0.06em] uppercase",
+        "-ml-2.5 min-h-11 text-xs sm:min-h-0 font-semibold tracking-[0.06em] uppercase",
         inForm ? "text-muted-foreground" : "text-board-head-foreground hover:bg-white/10 hover:text-white",
       )}
       onClick={() => controls.toggleSort(sortKey)}

@@ -82,7 +82,7 @@ export function useListControls<T, K extends string, F extends string = never>({
     }
     const s = saved?.sort;
     const sort =
-      s && s.key in sorters && (s.direction === "asc" || s.direction === "desc")
+      s && Object.hasOwn(sorters, s.key) && (s.direction === "asc" || s.direction === "desc")
         ? { key: s.key, direction: s.direction }
         : initialSort;
     return { query: typeof saved?.query === "string" ? saved.query : "", sort, chosen };
