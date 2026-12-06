@@ -499,14 +499,14 @@ describe("staff", () => {
   it("maps no department to an empty choice and back to null", () => {
     const tenant = makeTenant({
       staff_directory: [
-        { name: "John Smith", extension: "2001", department: null },
-        { name: "Ann Lee", extension: "2002", department: "billing" },
+        { name: "John Smith", extension: "2001", department: null, email: null },
+        { name: "Ann Lee", extension: "2002", department: "billing", email: null },
       ],
     });
     const form = valuesFrom(tenant);
     expect(form.staff).toEqual([
-      { name: "John Smith", extension: "2001", department: "" },
-      { name: "Ann Lee", extension: "2002", department: "billing" },
+      { name: "John Smith", extension: "2001", department: "", email: "" },
+      { name: "Ann Lee", extension: "2002", department: "billing", email: "" },
     ]);
     expect(buildPayload(form, ADMIN, tenant).staff_directory).toEqual(tenant.staff_directory);
   });
@@ -520,7 +520,7 @@ describe("staff", () => {
     const form = staff(staffRow("  John   Smith ", " 2001 ", ""), staffRow(), staffRow("", "  ", ""));
     expect(isBlankStaffRow(staffRow("  ", " ", "billing"))).toBe(true);
     expect(buildPayload(form, ADMIN, makeTenant()).staff_directory).toEqual([
-      { name: "John Smith", extension: "2001", department: null },
+      { name: "John Smith", extension: "2001", department: null, email: null },
     ]);
     expect(staffList(form.staff)).toHaveLength(1);
   });
@@ -600,6 +600,38 @@ describe("staffProblemPath", () => {
   });
 });
 
+describe("staff email", () => {
+  const issues = (...rows: StaffRow[]) => {
+    const result = makeSchema(false).safeParse(values({ staff: rows }));
+    return result.success ? [] : result.error.issues.map((i) => [i.path.join("."), i.message]);
+  };
+
+  it("is optional, and a bad address or a long one is refused", () => {
+    expect(issues(staffRow("Ann", "1", "", ""), staffRow("Bo", "2", "", "  "))).toEqual([]);
+    expect(issues(staffRow("Ann", "1", "", "ann@example.com"))).toEqual([]);
+    expect(issues(staffRow("Ann", "1", "", "nope"))).toEqual([["staff.0.email", "Enter a valid email address."]]);
+    const long = `${"a".repeat(250)}@x.com`;
+    expect(issues(staffRow("Ann", "1", "", long))).toEqual([["staff.0.email", "Use up to 254 characters."]]);
+  });
+
+  it("must be used by one person, in any case, naming the first", () => {
+    expect(issues(staffRow("Ana", "1", "", "Ana@x.com"), staffRow("Bo", "2", "", " ana@X.com "))).toEqual([
+      ["staff.1.email", "ana@X.com is already used by Ana."],
+    ]);
+  });
+
+  it("is sent for every person, null when blank", () => {
+    expect(staffList([staffRow("Ana", "1", "", " Ana@x.com "), staffRow("Bo", "2")]).map((p) => p.email)).toEqual(["Ana@x.com", null]);
+  });
+
+  it("puts the server's clash on the later row's email", () => {
+    const form = values({
+      staff: [staffRow("Ana", "1", "", "ana@x.com"), staffRow("Bo", "2", "", "Ana@x.com")],
+    });
+    expect(staffProblemPath("ana@x.com is already used by Ana.", form)).toBe("staff.1.email");
+  });
+});
+
 describe("departmentChoices", () => {
   it("offers each department as it will be saved, once, in list order, blank and invalid names aside", () => {
     const rows = [dept("Sales Team", "1"), dept("", ""), dept("billing", "2"), dept("2nd floor", "3"), dept("sales_team", "4"), dept("", "5")];
@@ -625,6 +657,8 @@ describe("staff recognition", () => {
     expect(staffWarnings(rows, "").map((w) => w.kind)).toEqual(["missing", "format", "shared"]);
     expect(staffWarnings(rows, "4").map((w) => w.kind)).toEqual(["missing", "format", "length", "shared"]);
     expect(staffWarnings([staffRow("John Smith", "1023")], "4")).toEqual([]);
+    // Each says which rows it's about, by position in the list given.
+    expect(staffWarnings(rows, "").map((w) => w.rows)).toEqual([[2], [3], [0, 1]]);
   });
 
   it("loads and saves the recognition settings", () => {

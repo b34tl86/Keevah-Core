@@ -1038,8 +1038,8 @@ describe("SettingsPage: departments", () => {
 });
 
 describe("SettingsPage: staff", () => {
-  const JOHN = { name: "John Smith", extension: "1023", department: "billing" };
-  const SAM = { name: "Sam Lee", extension: "1024", department: "support" };
+  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null };
+  const SAM = { name: "Sam Lee", extension: "1024", department: "support", email: null };
   const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
   /** The Department select on the staff row whose name field holds `name`. */
   const departmentOf = async (name: string) => {
@@ -1155,7 +1155,7 @@ describe("SettingsPage: staff", () => {
       {
         caller_id: "sip:91023@pbx",
         caller_name: null,
-        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing" }],
+        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing", email: null }],
         staff_extension_length: null,
         staff_strip_prefixes: ["9"],
         staff_match_caller_name: false,
@@ -2500,5 +2500,197 @@ describe("SettingsPage: return calls", () => {
     await user.click(saveButton());
     await waitFor(() => expect(box).toHaveAccessibleDescription(/The phone system refused the sign-in/));
     expect(box).toHaveAttribute("aria-invalid", "true");
+  });
+});
+
+describe("SettingsPage: staff directory list", () => {
+  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com" };
+  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null };
+  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com" };
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
+  const names = (staff: HTMLElement) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .map((el) => (el as HTMLInputElement).value);
+  const rowOf = (staff: HTMLElement, name: string) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .find((el) => (el as HTMLInputElement).value === name)!
+      .closest("li")!;
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("edits the person on screen while a find narrows the list to the third", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "cy");
+    expect(names(staff)).toEqual(["Cy Young"]);
+    expect(within(staff).getAllByRole("status")[0]).toHaveTextContent("Showing 1 of 3");
+
+    const name = within(staff).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Cyrus Young");
+    await user.click(within(staff).getByRole("button", { name: "Clear" }));
+    expect(names(staff)).toEqual(["Ann Lee", "Bob Ray", "Cyrus Young"]);
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([ANN, BOB, { ...CY, name: "Cyrus Young" }]);
+  });
+
+  it("filters by department, PIN, email and warning", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ staff_directory: [ANN, BOB, { ...CY, extension: "1001" }], staff_with_pin: ["Bob Ray"] }),
+    });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.click(within(staff).getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Support" }));
+    expect(names(staff)).toEqual(["Bob Ray"]);
+    await user.click(screen.getByRole("checkbox", { name: "Support" }));
+    await user.click(screen.getByRole("checkbox", { name: "No email" }));
+    expect(names(staff)).toEqual(["Bob Ray"]);
+    await user.click(screen.getByRole("checkbox", { name: "No email" }));
+    await user.click(screen.getByRole("checkbox", { name: "Has a warning" }));
+    expect(names(staff)).toEqual(["Ann Lee", "Cy Young"]);
+    await user.click(screen.getByRole("checkbox", { name: "Has a warning" }));
+    await user.click(screen.getByRole("checkbox", { name: "PIN set" }));
+    expect(names(staff)).toEqual(["Bob Ray"]);
+  });
+
+  it("shows a hidden row that has an error on Save, and focuses the field that is wrong", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    // Changed without leaving the field, so it isn't checked (and shown) until Save.
+    fireEvent.change(within(rowOf(staff, "Cy Young")).getByRole("textbox", { name: "Extension" }), { target: { value: "" } });
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "ann");
+    expect(names(staff)).toEqual(["Ann Lee"]);
+
+    await user.click(saveButton());
+    const extension = await waitFor(() => {
+      const box = within(rowOf(staff, "Cy Young")).getByRole("textbox", { name: "Extension" });
+      expect(box).toHaveFocus();
+      return box;
+    });
+    expect(extension).toBeInvalid();
+    expect(within(rowOf(staff, "Cy Young")).getByText("Enter an extension.")).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+  });
+
+  it("clears the find box and filters on Add person, then focuses the new row", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const find = within(staff).getByRole("searchbox", { name: "Find a person" });
+    await user.type(find, "ann");
+    await user.click(within(staff).getByRole("button", { name: "Add person" }));
+
+    expect(find).toHaveValue("");
+    await waitFor(() => expect(names(staff)).toHaveLength(4));
+    await waitFor(() => expect(within(rowOf(staff, "")).getByRole("textbox", { name: "Name" })).toHaveFocus());
+  });
+
+  it("does not save the form on Enter in the find box", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("textbox", { name: "Extension" }), "5");
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "ann{Enter}");
+    expect(puts).toHaveLength(0);
+  });
+
+  it("has a PIN icon that says PIN set or No PIN, and a warning icon named by the warning", async () => {
+    mockTenantApi({
+      tenant: makeTenant({
+        staff_directory: [ANN, BOB, { ...CY, extension: "1001" }],
+        staff_with_pin: ["Ann Lee"],
+      }),
+    });
+    renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const shared = "Ann Lee and Cy Young share extension 1001, so the receptionist asks which of them is calling.";
+    const ann = rowOf(staff, "Ann Lee");
+    expect(within(ann).getByRole("img", { name: "PIN set" })).toBeInTheDocument();
+    expect(within(ann).getByRole("img", { name: shared })).toHaveAttribute("title", shared);
+    const bob = rowOf(staff, "Bob Ray");
+    expect(within(bob).getByRole("img", { name: "No PIN" })).toBeInTheDocument();
+    expect(within(bob).queryByRole("img", { name: /share extension/ })).not.toBeInTheDocument();
+    expect(within(rowOf(staff, "Cy Young")).getByRole("img", { name: shared })).toBeInTheDocument();
+    // The summary stays at the bottom too.
+    expect(screen.getByText("Check these extensions")).toBeInTheDocument();
+  });
+
+  it("checks an email address, and that no one else has it", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const email = within(rowOf(staff, "Bob Ray")).getByRole("textbox", { name: "Email" });
+    await user.type(email, "nope");
+    await user.tab();
+    expect(await within(staff).findByText("Enter a valid email address.")).toBeInTheDocument();
+    expect(email).toBeInvalid();
+
+    await user.clear(email);
+    await user.type(email, "ANN@x.com");
+    await user.tab();
+    expect(await within(staff).findByText("ANN@x.com is already used by Ann Lee.")).toBeInTheDocument();
+    await user.click(saveButton());
+    expect(puts).toHaveLength(0);
+
+    await user.clear(email);
+    await user.type(email, "bob@x.com");
+    await user.tab();
+    await waitFor(() => expect(within(staff).queryByText(/already used by/)).not.toBeInTheDocument());
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([ANN, { ...BOB, email: "bob@x.com" }]);
+  });
+
+  it("keeps every existing email when saving after an unrelated edit", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const extension = within(rowOf(staff, "Bob Ray")).getByRole("textbox", { name: "Extension" });
+    await user.clear(extension);
+    await user.type(extension, "2002");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory?.map((p) => p.email)).toEqual(["ann@x.com", null, "cy@x.com"]);
+  });
+
+  it("shows the list sorted by a column, and still saves it in the saved order", async () => {
+    const ZED = { name: "Zed Ng", extension: "1010", department: null, email: null };
+    const AMY = { name: "Amy Fox", extension: "1011", department: null, email: null };
+    const MIA = { name: "Mia Poe", extension: "1012", department: null, email: null };
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ZED, AMY, MIA] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    expect(names(staff)).toEqual(["Zed Ng", "Amy Fox", "Mia Poe"]);
+    // The wide-screen headings and the narrow-screen strip both render in jsdom: use the first.
+    await user.click(within(staff).getAllByRole("button", { name: "Name" })[0]!);
+    expect(names(staff)).toEqual(["Amy Fox", "Mia Poe", "Zed Ng"]);
+    expect(within(staff).getAllByText("Sorted by Name, A to Z").length).toBeGreaterThan(0);
+    await user.click(within(staff).getAllByRole("button", { name: "Name" })[0]!);
+    expect(names(staff)).toEqual(["Zed Ng", "Mia Poe", "Amy Fox"]);
+
+    const extension = within(rowOf(staff, "Amy Fox")).getByRole("textbox", { name: "Extension" });
+    await user.clear(extension);
+    await user.type(extension, "1099");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([ZED, { ...AMY, extension: "1099" }, MIA]);
   });
 });
