@@ -8,6 +8,8 @@ from pydantic import (
     model_validator,
 )
 
+from backend.schemas.branding import BrandingOut
+
 
 
 class ChangePasswordRequest(BaseModel):
@@ -65,6 +67,7 @@ class ActiveOrganisation(BaseModel):
     capabilities: list[str]  # sorted Cap values
     departments: list[str] | None  # sorted; None: every department
     appointments_enabled: bool  # the organisation's switch; operators see it too, so the dashboard can hide Appointments
+    branding: BrandingOut | None = None  # None: not allowed, or nothing set
 
 
 class MeResponse(BaseModel):

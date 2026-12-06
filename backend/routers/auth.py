@@ -39,6 +39,7 @@ from backend.permissions import legacy_role as legacy
 from backend.schemas.auth import ActiveOrganisation, LoginRequest, MembershipSummary, MeResponse
 from backend.services import (
     audit_service,
+    brand_logos,
     login_challenge,
     recovery_codes,
     roles,
@@ -261,7 +262,7 @@ def me_response(db: Session, user: User, scope: OrgScope | None) -> MeResponse:
         extension=here.extension if here is not None else None,
         capabilities=sorted(c.value for c in reported_caps(scope)),
         departments=None if scope.departments is None else sorted(scope.departments),
-        appointments_enabled=tenant.appointments_enabled)
+        appointments_enabled=tenant.appointments_enabled, branding=brand_logos.public(db, tenant))
     if user.is_super_admin:
         legacy_role = UserRole.super_admin.value
     else:
