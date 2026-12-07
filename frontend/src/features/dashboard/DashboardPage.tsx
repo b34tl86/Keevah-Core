@@ -24,9 +24,11 @@ import { CallOutcomes } from "./CallOutcomes";
 import { CallsChart } from "./CallsChart";
 import { DateRangePicker, HEADER_CONTROL } from "./DateRangePicker";
 import { HeadlineNumbers } from "./HeadlineNumbers";
+import { HoursLine } from "./HoursLine";
 import { LiveCalls } from "./LiveCalls";
 import { MessagesToReturn } from "./MessagesToReturn";
 import { OrganisationBand } from "./OrganisationBand";
+import { PeriodMenu } from "./PeriodMenu";
 import { describePeriod, usePeriod } from "./period";
 import { PutThrough } from "./PutThrough";
 import { RecentCalls } from "./RecentCalls";
@@ -141,7 +143,7 @@ export function DashboardPage() {
   const loading = <Skeleton className="h-72 w-full" aria-hidden="true" />;
   const failed = <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />;
   const tiles = data ? (
-    <HeadlineNumbers stats={data.stats} zones={zones} />
+    <HeadlineNumbers stats={data.stats} zones={zones} compact={isMobile} />
   ) : (
     // As tall as a row of tiles with their trends, so the page doesn't jump when the numbers arrive.
     !dashboard.isError && <Skeleton className="h-40 w-full" aria-hidden="true" />
@@ -169,9 +171,9 @@ export function DashboardPage() {
         }
         back={isSuper && !group ? { to: `/${search}`, label: "Group dashboard" } : undefined}
         actions={
-          // Phones: two rows, the quick dates, then the calendar beside this page's action.
+          // Phones: one period menu, then this page's action.
           <>
-            <DateRangePicker value={period} onChange={setPeriod} />
+            {isMobile ? <PeriodMenu value={period} onChange={setPeriod} /> : <DateRangePicker value={period} onChange={setPeriod} />}
             {group ? (
               <Button variant="outline" asChild className={HEADER_CONTROL}>
                 <Link to="/settings/organisations">
@@ -193,7 +195,11 @@ export function DashboardPage() {
         }
       />
       {setupTenantId !== null && <SetupBanner key={setupTenantId} tenantId={setupTenantId} isSuper={isSuper} />}
-      {!group && <OrganisationBand row={row} />}
+      {/* Phones: the hours on one line, then the messages to return; the full band opens under the line. */}
+      {!group && (isMobile ? <HoursLine row={row} /> : <OrganisationBand row={row} />)}
+      {!group && isMobile && (
+        <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={can(user, "calls.mark_returned")} />
+      )}
       {noOrganisations ? (
         <EmptyState
           icon={Building2Icon}
@@ -267,7 +273,9 @@ export function DashboardPage() {
             : (
                 <>
                   <div className={ROW}>
-                    <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={can(user, "calls.mark_returned")} />
+                    {!isMobile && (
+                      <MessagesToReturn scope={scope} zone={row?.time_zone} canMark={can(user, "calls.mark_returned")} />
+                    )}
                     {data && <WhatCallersWanted intents={data.stats.intents} />}
                   </div>
                   <div className={ROW}>

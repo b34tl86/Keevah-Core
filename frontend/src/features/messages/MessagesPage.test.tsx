@@ -140,3 +140,25 @@ describe("badgeText", () => {
     expect(badgeText(100)).toBe("99+");
   });
 });
+
+describe("MessagesPage on a phone", () => {
+  const original = { width: window.innerWidth, matchMedia: window.matchMedia };
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 375 });
+    window.matchMedia = ((query: string) =>
+      ({ matches: query === "(max-width: 767px)", media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: original.width });
+    window.matchMedia = original.matchMedia;
+  });
+
+  it("has Call back and Mark returned in each row's menu", async () => {
+    serve(make(2));
+    const { user } = renderPage(<MessagesPage />, { me: makeMe("admin") });
+    await screen.findByText("Caller 1");
+    await user.click(screen.getByRole("button", { name: "Actions for Caller 1" }));
+    expect(await screen.findByRole("menuitem", { name: "Call back" })).toHaveAttribute("href", "tel:+971501234567");
+    expect(screen.getByRole("menuitem", { name: "Mark returned" })).toBeInTheDocument();
+  });
+});
