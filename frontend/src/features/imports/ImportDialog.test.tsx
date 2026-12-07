@@ -190,3 +190,62 @@ describe("ImportMenu downloads", () => {
     await waitFor(() => expect(seen).toEqual([format]));
   });
 });
+
+describe("ImportDialog: choosing the same file again", () => {
+  it("runs a new preview each time, even for the same file", async () => {
+    let previews = 0;
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () => {
+        previews += 1;
+        return HttpResponse.json(preview);
+      }),
+    );
+    const { user } = dialog();
+    await user.click(screen.getByRole("button", { name: "Upload list" }));
+    const input = await screen.findByLabelText(/choose a file/i);
+    const file = testFile(["Name,Extension\nSales,101\n"], "d.csv", "text/csv");
+    await user.upload(input, file);
+    await screen.findByText("Sales");
+    expect(previews).toBe(1);
+    await user.upload(screen.getByLabelText(/choose a file/i), file);
+    await waitFor(() => expect(previews).toBe(2));
+  });
+});
+
+describe("ImportMenu: shown rows", () => {
+  const shown = [
+    { Name: "Sales", Extension: "101" },
+    { Name: "=Bad", Extension: "102" },
+  ];
+  let saved: Blob[] = [];
+  beforeEach(() => {
+    saved = [];
+    URL.createObjectURL = vi.fn((b: Blob) => {
+      saved.push(b);
+      return "blob:x";
+    });
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  it("downloads the rows shown, built in the browser, with the formula prefix", async () => {
+    const { user } = renderPage(<ImportMenu tenantId={7} list="departments" shown={shown} />);
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Shown rows (CSV)" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const text = await new Promise<string>((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.readAsText(saved[0]!);
+    });
+    expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Transfer,Notes email\r\nSales,101,,\r\n'=Bad,102,,\r\n");
+  });
+
+  it("offers only Shown rows to someone who can't change the list", async () => {
+    const { user } = renderPage(<ImportMenu tenantId={7} list="departments" canChange={false} shown={shown} />);
+    expect(screen.queryByRole("button", { name: "Upload list" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByRole("menuitem", { name: "Shown rows (CSV)" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Template (CSV)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Current list (CSV)" })).not.toBeInTheDocument();
+  });
+});
