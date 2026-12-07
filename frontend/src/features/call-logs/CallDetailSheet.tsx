@@ -78,7 +78,7 @@ export function CallDetailRoute() {
         side={phone ? "bottom" : "right"}
         className={cn(
           "w-full gap-0 data-[side=right]:sm:max-w-2xl",
-          phone && "h-dvh max-h-none rounded-none border-t-0",
+          phone && "data-[side=bottom]:h-dvh data-[side=bottom]:max-h-none data-[side=bottom]:border-t-0 rounded-none",
         )}
         // There's no trigger to return to; the row that opened this call is the natural place.
         onCloseAutoFocus={(e) => {
