@@ -18,7 +18,7 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_FOUR = ["appointments.view", "contacts.delete", "contacts.edit", "contacts.view"]
+ALL_FOUR = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view"]  # all the grantable ones
 
 
 def membership(db, user, tenant) -> Membership:

@@ -25,6 +25,7 @@ const RETENTION = org("Data retention", "/settings/retention", "settings.recepti
 const PHONE_SYSTEM = org("Phone system", "/settings/phone-system", "settings.reception");
 const KNOWLEDGE: Page = { page: "Knowledge", path: "/settings/knowledge", who: "knowledge.view", scoped: true };
 const APPOINTMENTS: Page = { page: "Appointments", path: "/settings/appointments", who: "appointments.manage", scoped: true };
+const BRANDING: Page = { page: "Branding", path: "/settings/branding", who: "branding.manage", scoped: true };
 const CALENDAR_APPS: Page = { page: "Calendar apps", path: "/settings/calendar-apps", who: "operators" };
 const BLOCKED: Page = { page: "Blocked numbers", path: "/settings/blocked-numbers", who: "calls.block", scoped: true };
 const PLATFORM_BLOCKED: Page = { page: "Blocked numbers (all organisations)", path: "/settings/platform-blocked-numbers", who: "operators" };
@@ -86,6 +87,13 @@ export const SETTINGS: readonly Setting[] = [
     section: "Organisation",
     id: "org-server-status",
     words: ["health", "system status"],
+  }),
+  superOnly({
+    ...PHONE_SYSTEM,
+    label: "Allow branding",
+    section: "Organisation",
+    id: "org-branding",
+    words: ["logo", "colour", "white label", "let this organisation brand"],
   }),
 
   { ...PHONE_SYSTEM, label: "PBX connection", id: "pbx", words: ["phone system", "asterisk", "grandstream", "yeastar", "ami"] },
@@ -439,6 +447,13 @@ export const SETTINGS: readonly Setting[] = [
     id: "booking-rules",
     words: ["how far ahead", "minimum notice", "start times", "slots"],
   },
+
+  // ---- Organisation → Branding
+  whole(BRANDING, ["logo", "colour", "color", "brand", "theme", "email footer", "white label", "appearance"]),
+  { ...BRANDING, label: "Colour", id: "brand-colour", words: ["brand colour", "brand color", "primary colour", "accent"] },
+  { ...BRANDING, label: "Email footer", id: "brand-footer", words: ["footer line", "signature", "address in emails"] },
+  { ...BRANDING, label: "Logos", id: "brand-logos", words: ["upload logo", "dark logo", "picture", "image"] },
+  { ...BRANDING, label: "Preview", id: "brand-preview", words: ["how it looks"] },
 
   // ---- Organisation → Contacts, Users, Usage
   whole(BLOCKED, ["spam", "robocalls", "block", "blocklist", "unblock", "allow list", "nuisance calls", "auto-block"]),

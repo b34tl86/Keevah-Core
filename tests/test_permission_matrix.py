@@ -158,6 +158,13 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/waiting-audio/test-call", outsider(ADMINS, HIDDEN)),  # 422, no body
     Row("GET", "/api/tenants/{tenant_id}/waiting-audio/test-call/{test_id}", outsider(ADMINS, HIDDEN),
         params={"test_id": "waiting_test_id"}),
+    # --- branding (#22): branding.manage (Owners, Admins, operators); past the guard: 422, no body or no file. The logo
+    # itself is served to anyone using the organisation (Harbourline has one); the outsider is sent to their own, which has none.
+    Row("GET", "/api/tenants/{tenant_id}/branding", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/branding", outsider(ADMINS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/branding/logo/{variant}", outsider(ADMINS, HIDDEN)),
+    Row("DELETE", "/api/tenants/{tenant_id}/branding/logo/{variant}", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/branding/logo/{variant}", outsider(EVERYONE, HIDDEN)),
     # --- people
     Row("GET", "/api/users", outsider(SUPER, DENY)),
     Row("POST", "/api/users", outsider(SUPER, DENY)),
@@ -411,6 +418,17 @@ def _a_shared_template(world, db):
 
     owner = world.people["owner"]  # the one person who may reach this schedule
     world.ids["schedule_id"] = make_schedule(db, template, owner, [owner]).id
+
+
+@pytest.fixture(autouse=True)
+def _branding_on_with_a_logo(world, db):
+    """Harbourline has branding allowed and a light logo."""
+    from backend.models import BrandLogo
+
+    world.tenant_a.branding_allowed = True
+    db.add(BrandLogo(tenant_id=world.tenant_a.id, variant="light", content_type="image/png", data=b"png"))
+    db.commit()
+    world.ids["variant"] = "light"
 
 
 def _send(client, row: Row, world) -> int:

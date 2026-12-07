@@ -98,6 +98,10 @@ class Tenant(Base):
     show_server_status: Mapped[bool] = mapped_column(Boolean, default=False)
     # Appointments (#60): operators switch it off per organisation; bookings and calendars are kept while it is off.
     appointments_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Branding (#22): super admins allow it per organisation; the colour and footer are kept while it is off.
+    branding_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    brand_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
+    email_footer: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)  # one line, plain text
 
     # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)

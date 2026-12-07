@@ -91,6 +91,8 @@ const LABELS: Record<string, string> = {
   "knowledge.question_dismissed": "Dismissed an unanswered question",
   "tenant.created": "Added an organisation",
   "tenant.updated": "Changed organisation settings",
+  "tenant.branding_allowed": "Changed whether branding is allowed",
+  "tenant.branding_updated": "Changed the organisation's branding",
   "tenant.deactivated": "Deactivated an organisation",
   "return_calls.reconnected": "Reconnected return calls to the phone system",
   "tenant.pbx_tested": "Tested the phone system connection",
@@ -244,6 +246,11 @@ const FIELD_LABELS: Record<string, string> = {
   country_code: "Country code for local numbers",
   extra_caps: "Extra access",
   appointments_enabled: "Appointments",
+  branding_allowed: "Allow branding",
+  brand_color: "Brand colour",
+  email_footer: "Email footer",
+  logo_light: "Light logo",
+  logo_dark: "Dark logo",
   can_read_transcripts: "Can read transcripts",
   can_export: "Can export call logs",
 };
@@ -253,6 +260,7 @@ const EXTRA_ACCESS: Record<string, string> = {
   "contacts.edit": "Add and edit contacts",
   "contacts.delete": "Merge and delete contacts",
   "appointments.view": "View appointments",
+  "branding.manage": "Manage branding",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {
@@ -304,7 +312,7 @@ function showField(field: string, value: unknown): string {
     return value ? "on" : "off";
   }
   if (field === "return_calls_window_hours" && typeof value === "number") return `${value} hours`;
-  if (field === "appointments_enabled" && typeof value === "boolean") return value ? "on" : "off";
+  if ((field === "appointments_enabled" || field === "branding_allowed") && typeof value === "boolean") return value ? "on" : "off";
   if (field === "extra_caps" && Array.isArray(value)) return value.length ? value.map((c) => EXTRA_ACCESS[String(c)] ?? humanize(String(c))).join(", ") : "none";
   if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";
   if (field === "staff_extension_length" && value === null) return "none";
@@ -543,6 +551,11 @@ export function eventSummary(event: AuditEvent): string {
     const caller = typeof d.caller_name === "string" && d.caller_name ? `for ${d.caller_name}` : null;
     const line = [type, start, caller].filter(Boolean).join(" · ");
     if (line) return line;
+  }
+  if (event.action === "tenant.branding_updated" && d.changes && typeof d.changes === "object") {
+    // A logo says "changed" or "removed"; the colour and footer carry before and after.
+    return Object.entries(d.changes as Record<string, unknown>).map(([field, v]) => Array.isArray(v)
+      ? `${fieldLabel(field)}: ${String(v[0] ?? "none")} → ${String(v[1] ?? "none")}` : `${fieldLabel(field)} ${String(v)}`).join(" · ");
   }
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];

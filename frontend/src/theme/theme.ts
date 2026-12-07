@@ -15,14 +15,18 @@ function readChoice(): ThemeChoice {
   }
 }
 
-let choice: ThemeChoice = typeof window === "undefined" ? "system" : readChoice();
+let choice: ThemeChoice =
+  typeof window === "undefined" ? "system" : readChoice();
 const listeners = new Set<() => void>();
 
 export const resolveTheme = (c: ThemeChoice): "light" | "dark" =>
   c === "system" ? (media().matches ? "dark" : "light") : c;
 
 function apply() {
-  document.documentElement.classList.toggle("dark", resolveTheme(choice) === "dark");
+  document.documentElement.classList.toggle(
+    "dark",
+    resolveTheme(choice) === "dark",
+  );
   for (const listener of listeners) listener();
 }
 

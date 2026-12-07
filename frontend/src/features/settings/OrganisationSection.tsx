@@ -183,6 +183,31 @@ function EditableOrganisation({ form, tenant }: { form: UseFormReturn<SettingsVa
           </Field>
         )}
       />
+
+      <Controller
+        control={control}
+        name="branding_allowed"
+        render={({ field }) => (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="org-branding"
+              ref={field.ref}
+              name={field.name}
+              checked={field.value}
+              onBlur={field.onBlur}
+              aria-describedby="org-branding-description"
+              onCheckedChange={(checked) => field.onChange(checked === true)}
+            />
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor="org-branding">Allow branding</FieldLabel>
+              <InfoTip label="Allow branding" id="org-branding-description">
+                Lets this organisation's owners and admins set a logo, a colour and an email footer under Settings →
+                Branding. Off hides it everywhere; what they set is kept, and comes back when you turn it on again.
+              </InfoTip>
+            </div>
+          </Field>
+        )}
+      />
     </FieldGroup>
   );
 }

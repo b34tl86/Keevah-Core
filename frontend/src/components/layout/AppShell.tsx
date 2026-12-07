@@ -2,12 +2,14 @@ import { lazy, Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useUser } from "@/auth/auth";
+import { useOperatorBranding } from "@/auth/use-branding";
 import { LiveCallsProvider, useLiveCallsContext } from "@/features/live/LiveCallsProvider";
 import { SettingsSearchShortcut } from "@/features/settings-search/SettingsSearch";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn } from "@/lib/format";
 import { msSinceLastRefresh, refreshSession } from "@/lib/session";
+import { BrandLogo } from "./BrandLogo";
 import { AppSidebar } from "./AppSidebar";
 import { ThemeMenu, UserMenu } from "./HeaderMenus";
 import { OrganisationSwitcher } from "./OrganisationSwitcher";
@@ -68,6 +70,7 @@ function ShellContent() {
   const mainRef = useRef<HTMLElement>(null);
   useRouteChangeEffects(mainRef);
   useKeepAlive();
+  useOperatorBranding();
   const isMobile = useIsMobile();
   const { enabled, calls } = useLiveCallsContext();
   const stripShows = enabled && calls.length > 0;
@@ -84,6 +87,7 @@ function ShellContent() {
     <SidebarInset style={{ "--phone-bottom": phoneBottom } as React.CSSProperties}>
       <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card px-3 sm:px-4">
         {!isMobile && <SidebarTrigger aria-label="Toggle navigation" />}
+        <BrandLogo className="max-h-6" />
         <OrganisationSwitcher />
         <div className="ml-auto flex items-center gap-1">
           {!isMobile && <HeaderClock />}

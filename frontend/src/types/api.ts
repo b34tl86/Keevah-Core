@@ -30,6 +30,15 @@ export interface MembershipSummary {
   staff_match_rule?: StaffMatchRule | null;
 }
 
+/** What the dashboard wears for an organisation (/auth/me active.branding). The logo URLs are used as given. */
+export interface Branding {
+  color_light: string | null;
+  color_dark: string | null;
+  color_sidebar: string | null;
+  logo_light_url: string | null;
+  logo_dark_url: string | null;
+}
+
 /** The organisation this tab is using, and what the person may do there. */
 export interface ActiveOrganisation extends Omit<MembershipSummary, "role" | "role_name"> {
   /** null: an operator who named an organisation. */
@@ -41,6 +50,8 @@ export interface ActiveOrganisation extends Omit<MembershipSummary, "role" | "ro
   departments: string[] | null;
   /** Appointments is switched on for this organisation (an operator can switch it off, for everyone). */
   appointments_enabled: boolean;
+  /** null: branding not allowed, or nothing set. */
+  branding: Branding | null;
 }
 
 /** GET /auth/me?tenant_id= */
@@ -527,6 +538,8 @@ export interface Tenant {
   show_server_status: boolean;
   /** Appointments is on for this organisation; only operators change it. */
   appointments_enabled: boolean;
+  /** Branding is allowed for this organisation; only super admins change it (#22). */
+  branding_allowed: boolean;
   created_at: string;
   /** No active Owner: an operator needs to invite or promote one (operators' list). */
   needs_owner?: boolean;
@@ -575,6 +588,7 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   is_active?: boolean;
   show_server_status?: boolean;
   appointments_enabled?: boolean;
+  branding_allowed?: boolean;
   /** null or "": the standard wording. */
   ai_notice_template?: string | null;
   ai_notice_enabled?: boolean;
