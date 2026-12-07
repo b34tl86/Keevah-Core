@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { cn } from "cn";
 import { RollingValue } from "@/features/board/RollingValue";
 import { useNow } from "@/hooks/use-now";
 import type { Bucket, Stats } from "./api";
@@ -67,9 +68,10 @@ function trends(buckets: Bucket[]) {
 /**
  * The five numbers at the top of the dashboard, for the chosen dates, each with its trend across the chart's
  * hours or days. `zones` are the time zones in view (the organisation's, or every organisation's in the
- * group), so today's trends end at the current hour. Who is on the line now is in Live calls.
+ * group), so today's trends end at the current hour. `compact` (phones): three tiles a row in the order Calls, Handled,
+ * Avg call, Hung up early, Minutes, each with a short label and no trend. Who is on the line now is in Live calls.
  */
-export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: string[] }) {
+export function HeadlineNumbers({ stats, zones = [], compact = false }: { stats: Stats; zones?: string[]; compact?: boolean }) {
   const now = useNow();
   const { totals, previous, change } = stats;
   const versus = comparedWith(stats);
@@ -85,53 +87,87 @@ export function HeadlineNumbers({ stats, zones = [] }: { stats: Stats; zones?: s
       : undefined;
   const trend = trends(bucketsSoFar(stats, zones, now));
   const by = stats.granularity === "hour" ? "by hour" : "by day";
+  const tiles = {
+    calls: (
+        <Tile
+          key="calls"
+          label="Calls received"
+          short="Calls"
+          compact={compact}
+          value={count(totals.calls)}
+          change={changeLine(totals.calls, previous.calls, change.calls, versus, inCalls)}
+          trend={trend.calls}
+          by={by}
+        />
+    ),
+    handled: (
+        <Tile
+          key="handled"
+          label="Handled by the receptionist"
+          short="Handled"
+          compact={compact}
+          value={count(totals.handled)}
+          note={totals.calls ? `${Math.round((totals.handled / totals.calls) * 100)}% of calls` : undefined}
+          change={changeLine(totals.handled, previous.handled, change.handled, versus, inCalls)}
+          trend={trend.handled}
+          by={by}
+        />
+    ),
+    hung: (
+        <Tile
+          key="hung"
+          label="Hung up early"
+          short="Hung up early"
+          compact={compact}
+          value={count(totals.abandoned)}
+          note="before being helped"
+          change={changeLine(totals.abandoned, previous.abandoned, change.abandoned, versus, inCalls)}
+          trend={trend.abandoned}
+          by={by}
+        />
+    ),
+    minutes: (
+        <Tile
+          key="minutes"
+          label="Minutes on the phone"
+          short="Minutes"
+          compact={compact}
+          value={count(minutes)}
+          note={minutes >= 60 ? hoursAndMinutes(minutes) : undefined}
+          change={changeLine(minutes, wholeMinutes(previous.seconds), change.seconds, versus, inMinutes)}
+          trend={trend.minutes}
+          by={by}
+        />
+    ),
+    average: (
+        <Tile
+          key="average"
+          label="Average call"
+          short="Avg call"
+          compact={compact}
+          value={minutesSeconds(totals.average_seconds)}
+          note="minutes : seconds"
+          change={averageChange}
+          trend={trend.average}
+          by={by}
+        />
+    ),
+  };
+  // Phones put the average call before the two lesser figures.
+  const order = compact
+    ? [tiles.calls, tiles.handled, tiles.average, tiles.hung, tiles.minutes]
+    : [tiles.calls, tiles.handled, tiles.hung, tiles.minutes, tiles.average];
   return (
-    <section aria-label="Headline numbers" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 [&>:last-child]:col-span-2 md:[&>:last-child]:col-span-1">
-      <Tile
-        label="Calls received"
-        value={count(totals.calls)}
-        change={changeLine(totals.calls, previous.calls, change.calls, versus, inCalls)}
-        trend={trend.calls}
-        by={by}
-      />
-      <Tile
-        label="Handled by the receptionist"
-        value={count(totals.handled)}
-        note={totals.calls ? `${Math.round((totals.handled / totals.calls) * 100)}% of calls` : undefined}
-        change={changeLine(totals.handled, previous.handled, change.handled, versus, inCalls)}
-        trend={trend.handled}
-        by={by}
-      />
-      <Tile
-        label="Hung up early"
-        value={count(totals.abandoned)}
-        note="before being helped"
-        change={changeLine(totals.abandoned, previous.abandoned, change.abandoned, versus, inCalls)}
-        trend={trend.abandoned}
-        by={by}
-      />
-      <Tile
-        label="Minutes on the phone"
-        value={count(minutes)}
-        note={minutes >= 60 ? hoursAndMinutes(minutes) : undefined}
-        change={changeLine(minutes, wholeMinutes(previous.seconds), change.seconds, versus, inMinutes)}
-        trend={trend.minutes}
-        by={by}
-      />
-      <Tile
-        label="Average call"
-        value={minutesSeconds(totals.average_seconds)}
-        note="minutes : seconds"
-        change={averageChange}
-        trend={trend.average}
-        by={by}
-      />
+    <section aria-label="Headline numbers" className={cn(compact ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 [&>:last-child]:col-span-2 md:[&>:last-child]:col-span-1")}>
+      {order}
     </section>
   );
 }
 
-function Tile({ label, value, note, change, trend, by }: {
+function Tile({ label, short, compact, value, note, change, trend, by }: {
   label: string;
+  short: string;
+  compact: boolean;
   value: string;
   note?: string;
   change?: string;
@@ -139,6 +175,20 @@ function Tile({ label, value, note, change, trend, by }: {
   by: string;
 }) {
   const id = useId();
+  if (compact) {
+    // Phones: the short label on one line, the figure and its change; the full label is the group's name.
+    return (
+      <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-0.5 rounded-md border bg-card px-3 py-2">
+        <p aria-hidden="true" className="truncate text-xs text-muted-foreground">
+          {short}
+        </p>
+        <p className="text-xl leading-tight font-semibold tracking-[-0.02em] tabular-nums">
+          <RollingValue value={value} />
+        </p>
+        {change && <p className="text-[0.6875rem] leading-tight text-muted-foreground tabular-nums">{change}</p>}
+      </div>
+    );
+  }
   // The trend sits at the foot of the tile, so a row of tiles lines their trends up.
   return (
     <div role="group" aria-labelledby={id} className="flex flex-col justify-between gap-2 rounded-md border bg-card px-4 py-3">

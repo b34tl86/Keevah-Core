@@ -22,6 +22,14 @@ def test_admin_lists_only_own_tenant_logs(admin_client, db, tenant):
     assert body["page"] == 1 and body["page_size"] == 25
 
 
+def test_list_items_carry_the_callback_number(admin_client, db, tenant):
+    with_number = make_call_log(db, tenant, callback_number="+971501234567", started_at=datetime(2026, 10, 21, 9, 0))
+    without = make_call_log(db, tenant, started_at=datetime(2026, 10, 20, 9, 0))
+    items = {i["id"]: i for i in admin_client.get("/api/call-logs").json()["items"]}
+    assert items[with_number.id]["callback_number"] == "+971501234567"
+    assert items[without.id]["callback_number"] is None
+
+
 def test_viewer_can_list_logs(viewer_client, db, tenant):
     make_call_log(db, tenant)
     resp = viewer_client.get("/api/call-logs")
