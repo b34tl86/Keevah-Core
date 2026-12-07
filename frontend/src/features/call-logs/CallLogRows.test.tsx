@@ -87,6 +87,12 @@ describe("Call logs as rows on a phone", () => {
     await waitFor(() => expect(marked).toEqual(["8"]));
   });
 
+  it("names the menu by the caller's number when there is no name", async () => {
+    mockCallLogList([message({ caller_name: "", caller_id: "+971501234567" })]);
+    renderCallLogs();
+    expect(await screen.findByRole("button", { name: "Actions for +971 50 123 4567" })).toBeInTheDocument();
+  });
+
   it("gives a withheld caller with nothing to mark neither action nor menu", async () => {
     mockCallLogList([makeCallLog({ caller_id: "", caller_name: "Withheld Wendy" })]);
     renderCallLogs();

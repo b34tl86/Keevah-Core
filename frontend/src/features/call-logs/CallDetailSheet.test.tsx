@@ -805,6 +805,8 @@ describe("CallDetailRoute on phones", () => {
   it("closes back to Messages when opened from there", async () => {
     mockCallLogList();
     mockCallLogDetail();
+    // A memory router keeps no browser history, so stand in for the entry BrowserRouter would have recorded.
+    window.history.replaceState({ idx: 1 }, "");
     const { router } = renderRoutes([...routes, { path: "/messages", element: <p>Messages page</p> }], {
       path: "/messages",
     });
@@ -812,5 +814,41 @@ describe("CallDetailRoute on phones", () => {
     const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/messages"));
+  });
+
+  it("closes to the list when the call was reached by a sign-in redirect, with nowhere to go back to", async () => {
+    window.history.replaceState(null, "");
+    mockCallLogList();
+    mockCallLogDetail();
+    const { router } = renderRoutes([...routes, { path: "/login", element: <p>Login</p> }], { path: "/login" });
+    await act(() => router.navigate("/call-logs/101", { replace: true }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/call-logs"));
+  });
+
+  it("shows Returned, and no controls, to someone who cannot mark returned", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message({ returned_at: "2026-03-02T10:00:00Z" }));
+    renderCallLogs("/call-logs/101", withCaps(makeMe("admin"), { remove: ["calls.mark_returned"] }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Returned")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /Mark returned|Mark as waiting/ })).not.toBeInTheDocument();
+  });
+
+  it("shows no Returned status on a voicemail that is still waiting", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    renderCallLogs("/call-logs/101", makeMe("viewer"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).queryByText("Returned")).not.toBeInTheDocument();
+  });
+
+  it("makes the close button 44 px", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(dialog.className).toContain("[&>button]:size-11");
   });
 });

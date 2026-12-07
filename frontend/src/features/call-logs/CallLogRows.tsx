@@ -6,6 +6,7 @@ import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, SpokenB
 import { Skeleton } from "@/components/ui/skeleton";
 import { callReasonLabel } from "@/lib/callReasons";
 import { formatDateTime, formatDuration } from "@/lib/format";
+import { formatPhone } from "@/lib/phone";
 import type { CallLog } from "@/types/api";
 import { callBackNumber } from "./call-back";
 import { spokenBadge } from "./language";
@@ -55,7 +56,7 @@ export function CallLogRows({
         const name = log.caller_name || "Unknown caller";
         const spoken = spokenBadge(log.languages);
         return (
-          <SwipeRow key={log.id} name={name} actions={actions}>
+          <SwipeRow key={log.id} name={log.caller_name || formatPhone(log.caller_id) || "this call"} actions={actions}>
             <Link
               to={`/call-logs/${log.id}${linkSearch}`}
               data-call-id={log.id}

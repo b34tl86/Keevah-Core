@@ -47,8 +47,6 @@ const noSearch = () => "";
 const WRAP = "whitespace-normal leading-tight";
 const SORT_WRAP = "[&>button]:h-auto [&>button]:min-h-7 [&>button]:py-1 [&>button]:whitespace-normal [&>button]:leading-tight";
 
-const plural = (n: number, one: string, many: string) => `${count(n)} ${n === 1 ? one : many}`;
-
 /**
  * Every organisation for the chosen dates with its status today, busiest first; every number sorts. Each
  * opens its own dashboard for the same dates. On phones each organisation is a stacked item in the same order.
@@ -137,33 +135,6 @@ export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow
   return (
     <section aria-labelledby="by-org-title" className="min-w-0 space-y-3">
       <SectionHead id="by-org-title" title="By organisation" note={note} />
-      {/* Phones: each organisation stacks, so nothing scrolls sideways. */}
-      <ul aria-label="By organisation" className="divide-y divide-board-rule rounded-md border bg-card md:hidden">
-        {table.visible.map(({ tenant_id, totals, after_hours, messages, row }) => (
-          <li key={tenant_id} className="relative space-y-3 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <IdentityPlate row={row} link={`/organisations/${row.id}${search}`} />
-              <LocalClock zone={row.time_zone} now={now} className="shrink-0" />
-            </div>
-            <StatusWord row={row} now={now} inline />
-            {day && (
-              <DayStrip hours={row.hours_today} hoursSet={row.hours_set} callTimes={row.call_times_today}
-                        zone={row.time_zone} now={now} />
-            )}
-            <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
-              <span>
-                <span className="text-base font-semibold text-foreground">{count(totals.calls)}</span>{" "}
-                {totals.calls === 1 ? "call" : "calls"} · {count(wholeMinutes(totals.seconds))} min ·{" "}
-                {plural(messages, "message", "messages")}
-                {after_hours !== null && ` · ${count(after_hours)} after hours`}
-              </span>
-              <span>
-                Last call <LastCall row={row} />
-              </span>
-            </p>
-          </li>
-        ))}
-      </ul>
       {/* Contained inline, so a table wider than the column scrolls in its box instead of widening the page. */}
       <div className="hidden overflow-x-auto rounded-md border bg-card [contain:inline-size] md:block">
         <Table aria-label="By organisation">
