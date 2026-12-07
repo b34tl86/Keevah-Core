@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Colleagues are told who's calling.** When a caller hasn't said their name, the colleague Keeva rings is now told the name their number is saved under (in Contacts or from an earlier call, said as "the number is saved as…") and the caller's number, instead of hearing that Keeva doesn't know. This applies to every warm transfer.
+
+### Added
+- **A reminder when a returned call is put through.** For a return call, Keeva reminds the colleague when they rang the caller, for example "you rang them today at 2:20 pm". Only the colleague hears the time. (#58)
+
 ## [1.21.0] - 2026-12-07
 
 Return calls on the Yeastar S-Series, a tab bar for phones, branding per organisation, find, filter and sort for long lists, and extra access for one person.

@@ -166,6 +166,9 @@ def _returning_lines(returning: dict | None) -> str:
 
 
 _RETURN_CALL_EXTENSION = re.compile(r"[0-9]{1,15}")
+# When the colleague rang, to the minute, for the colleague's own briefing only (the backend's describe_at).
+_RETURN_CALL_AT = re.compile(r"(today|yesterday|on (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)) at "
+                             r"(1[0-2]|[1-9]):[0-5][0-9] (am|pm)")
 _RETURN_CALL_WHEN = re.compile(r"(this|yesterday|on (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)) "
                                r"(morning|afternoon|evening)")
 
@@ -180,7 +183,9 @@ def checked_return_call(value: object) -> dict | None:
         return None
     when = value.get("when")
     when = when if isinstance(when, str) and _RETURN_CALL_WHEN.fullmatch(when) else ""
-    return {"extension": extension, "when": when, "several": bool(value.get("several"))}
+    at = value.get("at")
+    at = at if isinstance(at, str) and _RETURN_CALL_AT.fullmatch(at) else ""
+    return {"extension": extension, "when": when, "at": at, "several": bool(value.get("several"))}
 
 
 def _return_call_lines(return_call: dict | None) -> str:
