@@ -5,6 +5,7 @@ changing their access by hand (the role ceiling, managing their current role, yo
 Owner) and stores nothing. Apply works it out again from the file it is sent, then goes through
 memberships.add_member and update_member one row at a time, so every rule applies again there. add_member commits
 per row: Apply isn't one transaction, and reports each row that didn't go through.
+A blank Extension keeps the stored extension.
 """
 from typing import Literal
 
@@ -129,9 +130,6 @@ def _classify(db: Session, scope: OrgScope, rows) -> list[dict]:
                 continue
             entry["status"] = "new"
             continue
-        if membership.user_id == scope.user.id:
-            entry["reason"] = SELF
-            continue
         current = roles.role_of(db, membership)
         target = normalise_access(role_spec, Access(True, True, None if departments is None else
                                                     frozenset(departments), frozenset()))
@@ -147,6 +145,9 @@ def _classify(db: Session, scope: OrgScope, rows) -> list[dict]:
             entry["reason"] = NAME_BY_PERSON
         if not changes:
             entry["status"] = "same"
+            continue
+        if membership.user_id == scope.user.id:  # only a change to your own access is refused
+            entry["reason"] = SELF
             continue
         if not may_change:
             entry["reason"] = NO_CHANGE_RIGHT
