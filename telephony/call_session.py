@@ -30,7 +30,14 @@ from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, Con
 from telephony import frustration
 from telephony.guard import extraction_attempt
 from telephony.hours import office_status
-from telephony.gemini_audio_bridge import INTENTS, INTERRUPTED, ToolCall, checked_return_call, is_transient_error
+from telephony.gemini_audio_bridge import (
+    INTENTS,
+    INTERRUPTED,
+    ToolCall,
+    _plain_name,
+    checked_return_call,
+    is_transient_error,
+)
 from telephony.noise import NoiseSuppressor
 from telephony.staff_calls import Match, find_contact, match_call
 from telephony.waiting import RING, WaitingAudio, WaitingPlayer, hold_tone_player, mix, transfer_class
@@ -51,6 +58,8 @@ TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dia
                              "flag_needs_attention", "transfer_to_colleague_who_called"})
 # A caller returning a colleague's missed call (#58): only answered when the call has one.
 RETURN_CALL_TOOLS = frozenset({"confirm_return_call", "transfer_to_colleague_who_called"})
+# A caller ID that can be read out to a colleague: digits, with an optional leading +.
+_DIALLED = re.compile(r"\+?[0-9]{3,20}")
 # A caller who needs attention (issue #42) and can't be put through to anyone right now.
 URGENT_MESSAGE = ("Nobody can be put through right now. Apologise briefly and offer to take an urgent message: start it "
                   "with \"Urgent:\", read it back with a callback number, then call leave_voicemail_note.")
@@ -272,6 +281,7 @@ class CallSession:
         # call starts (_return_call). None: no such call, or the caller is staff.
         self.return_call: dict | None = None
         self._return_call_tried = False  # the colleague who called is rung once per call
+        self._return_call_at = ""  # when the colleague rang this caller, to the minute (checked_return_call)
 
         self._end_reason: str | None = None
         self._notice = bytearray(notice or b"")  # played before _outbuf; never cleared
@@ -897,7 +907,18 @@ class CallSession:
         found = checked_return_call(self.ctx.config.get("return_call"))
         if found is None or self.ctx.recognition().people:
             return None
+        self._return_call_at = found["at"]  # for the colleague's briefing only; never in the call log or the caller's prompt
         return {"extension": found["extension"], "confirmed": None, "outcome": None}
+
+    def _caller_details(self) -> dict:
+        """Who is calling, for a colleague's briefing: the name the caller gave, or else the name their number is saved
+        under (a contact or an earlier call, unconfirmed), and the number itself. Each checked before it's passed on."""
+        given = self.info.get("caller_name")
+        returning = self.ctx.config.get("returning_caller")
+        saved = _plain_name(returning.get("name")) if isinstance(returning, dict) and not given else None
+        number = self._caller_id()
+        return {"caller_name": given, "saved_name": saved if saved and len(saved.split()) <= 4 else None,
+                "number": number if _DIALLED.fullmatch(number) else None}
 
     async def _on_confirm_return_call(self, call: ToolCall) -> bool:
         returning = call.args.get("returning") is True
@@ -976,11 +997,11 @@ class CallSession:
             return False
         always = send_notes == "always"
         reason = _clean(call.args.get("reason"), 200) or (self.info.get("intent") or "a general enquiry").replace("_", " ")
-        summary = {"caller_name": self.info.get("caller_name"), "caller_company": self.info.get("caller_company"),
-                   "reason": reason, "urgency": "urgent" if call.args.get("urgency") == "urgent" else "normal",
+        summary = {**self._caller_details(), "caller_company": self.info.get("caller_company"), "reason": reason, "urgency": "urgent" if call.args.get("urgency") == "urgent" else "normal",
                    "department": department}
         if return_call:
             summary["reason"], summary["returning"] = "returning your call", True
+            summary["called_at"] = self._return_call_at or None
             checking = ("Tell the caller in one short sentence that you'll check whether the colleague who called them "
                         "is free to take the call, then stop speaking. Don't promise that they will.")
             self._return_call_tried = True  # rung once, whatever happens next

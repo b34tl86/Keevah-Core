@@ -688,7 +688,8 @@ async def test_accept_bridges_and_records_attempt(send_notes, wants_notes, notes
     assert at_bridge == [(False, "1001", "transferred", [attempt])]
     assert transfer_result(bridge) == {"transferring": True, "instructions": CHECKING_WORDS}
     (consult,) = session.consults.opened.values()
-    assert consult.summary == {"caller_name": "John Doe", "caller_company": "Globex", "reason": "Disputed invoice",
+    assert consult.summary == {"caller_name": "John Doe", "saved_name": None, "number": "+15550001111",
+                               "caller_company": "Globex", "reason": "Disputed invoice",
                                "urgency": "urgent", "department": "billing"}
     assert consult.ask_notes is (send_notes == "ask")
     assert NOTICE_TEXT not in json.dumps(consult.settings)  # the AI notice is for callers only

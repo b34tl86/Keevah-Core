@@ -205,6 +205,19 @@ async def test_consult_registry_single_use_and_expires():
 # ------------------------------------------------------------------ what the colleague's leg is told
 
 
+def test_the_colleague_hears_the_saved_name_or_the_number_when_the_caller_gave_none():
+    plain = {**SUMMARY, "caller_name": None}
+    saved = build_consult_instruction("Acme", "Keeva", {**plain, "saved_name": "Ahmed Saleh", "number": "+971501234140"},
+                                      ask_notes=False)
+    assert '- Name: not given by the caller. Their number is saved as "Ahmed Saleh"' in saved
+    assert '- Number: "+971501234140"' in saved and "If the colleague asks who it is" in saved
+    number_only = build_consult_instruction("Acme", "Keeva", {**plain, "number": "+971501234140"}, ask_notes=False)
+    assert "- Name: not given" in number_only and '- Number: "+971501234140"' in number_only
+    given = build_consult_instruction("Acme", "Keeva", {**SUMMARY, "saved_name": "Ahmed Saleh"}, ask_notes=False)
+    assert '- Name: "John Doe"' in given and "Ahmed Saleh" not in given  # what the caller said wins
+    assert "you rang them" not in given  # only a return call has a time
+
+
 async def test_consult_instruction_has_no_notice_and_no_knowledge():
     text = build_consult_instruction("Acme", "Keeva", SUMMARY, ask_notes=True)
     for detail in ("John Doe", "Globex", "Disputed invoice 4401", "billing", "Acme", "Keeva", "Can you take the call?",
