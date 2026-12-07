@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { PhoneIcon, CheckIcon } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { renderPage } from "@/test/render";
@@ -36,17 +36,35 @@ describe("SwipeRow", () => {
     expect(screen.getByRole("button", { name: "Mark returned" })).toBeInTheDocument();
   });
 
-  it("closes on a drag back, on Escape and on a tap outside", () => {
+  it("closes on a drag back, on Escape and on a tap outside", async () => {
+    const { row } = setup();
+    const gone = () => waitFor(() => expect(screen.queryByRole("link", { name: "Call back" })).toBeNull());
+    drag(row, -80, 0);
+    drag(row, 80, 0);
+    await gone();
+    drag(row, -80, 0);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await gone();
+    drag(row, -80, 0);
+    fireEvent.pointerDown(document.body, { pointerType: "touch", clientX: 5, clientY: 5 });
+    await gone();
+  });
+
+  it("keeps the actions mounted through the slide back, so the strip is never blank", async () => {
     const { row } = setup();
     drag(row, -80, 0);
     drag(row, 80, 0);
-    expect(screen.queryByRole("link", { name: "Call back" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Call back" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Call back" })).toBeNull());
+  });
+
+  it("clips only while it is dragged, open or closing, so the focus ring shows at rest", async () => {
+    const { row } = setup();
+    expect(row).not.toHaveClass("overflow-hidden");
     drag(row, -80, 0);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("link", { name: "Call back" })).toBeNull();
-    drag(row, -80, 0);
-    fireEvent.pointerDown(document.body, { pointerType: "touch", clientX: 5, clientY: 5 });
-    expect(screen.queryByRole("link", { name: "Call back" })).toBeNull();
+    expect(row).toHaveClass("overflow-hidden");
+    drag(row, 80, 0);
+    await waitFor(() => expect(row).not.toHaveClass("overflow-hidden"));
   });
 
   it("ignores a mostly vertical drag and a mouse drag", () => {
@@ -77,12 +95,12 @@ describe("SwipeRow", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("mirrors the swipe under rtl", () => {
+  it("mirrors the swipe under rtl", async () => {
     document.documentElement.dir = "rtl";
     try {
       const { row } = setup();
       drag(row, -80, 0);
-      expect(screen.queryByRole("link", { name: "Call back" })).toBeNull();
+      await waitFor(() => expect(screen.queryByRole("link", { name: "Call back" })).toBeNull());
       drag(row, 80, 0);
       expect(screen.getByRole("link", { name: "Call back" })).toBeInTheDocument();
     } finally {

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { DownloadIcon, PhoneOffIcon, SearchXIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { DownloadIcon, PhoneOffIcon, SearchIcon, SearchXIcon, SlidersHorizontalIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
@@ -26,11 +26,14 @@ import { can, departmentsOf } from "@/lib/capabilities";
 import type { CallLog } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
 import { departmentsLine } from "./copy";
-import { FilterBar } from "./FilterBar";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { CallLogRows, CallLogRowsSkeleton } from "./CallLogRows";
+import { DebouncedInput, FilterBar } from "./FilterBar";
+import { FilterSheet } from "./FilterSheet";
 import { FilterChips } from "./FilterChips";
 import { spokenBadge } from "./language";
 import { lastTransferOutcome } from "./transfers";
-import { useCallLogFilters } from "./useCallLogFilters";
+import { TEXT_FILTER_MAX, useCallLogFilters } from "./useCallLogFilters";
 
 /** Handed to the :callId child route (the detail sheet) through <Outlet context>. */
 export interface CallLogsOutletContext {
@@ -60,6 +63,11 @@ export function CallLogsPage() {
   const showOrg = user.is_super_admin;
   const departments = departmentsOf(user);
   const hasFilters = activeCount > 0;
+  const phone = useIsMobile();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const canMark = can(user, "calls.mark_returned");
+  // The search box has its own place on a phone, so the Filter button counts the rest.
+  const sheetCount = activeCount - (filters.q !== undefined ? 1 : 0);
   const settled = list.data && !list.isPlaceholderData ? list.data : undefined;
 
   // A ?page= past the end (an old bookmark, or calls removed since): go to the last real page.
@@ -98,7 +106,7 @@ export function CallLogsPage() {
 
   let body;
   if (list.isPending || outOfRange) {
-    body = <CallLogTable showOrg={showOrg} />;
+    body = phone ? <CallLogRowsSkeleton /> : <CallLogTable showOrg={showOrg} />;
   } else if (list.isError) {
     body = <ErrorState error={list.error} title="Couldn't load calls" onRetry={() => void list.refetch()} />;
   } else if (list.data.items.length === 0) {
@@ -118,6 +126,17 @@ export function CallLogsPage() {
         icon={PhoneOffIcon}
         title="No calls yet"
         description="Once the PBX routes calls to the AI receptionist they'll be listed here."
+      />
+    );
+  } else if (phone) {
+    body = (
+      <CallLogRows
+        rows={list.data.items}
+        zone={zone}
+        activeId={callId}
+        linkSearch={search}
+        canMark={canMark}
+        busy={list.isPlaceholderData}
       />
     );
   } else {
@@ -154,7 +173,39 @@ export function CallLogsPage() {
       {departments && <p className="text-sm text-muted-foreground">{departmentsLine(departments)}</p>}
 
       <div className="space-y-3">
-        <FilterBar filters={filters} canFilterTenant={canFilterTenant} onChange={setFilters} />
+        {phone ? (
+          <form role="search" aria-label="Search calls" className="flex items-center gap-2" onSubmit={(e) => e.preventDefault()}>
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 start-3 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <DebouncedInput
+                type="search"
+                aria-label="Search calls"
+                className="h-11 ps-9 text-base"
+                placeholder="Caller, company, reference or intent"
+                maxLength={TEXT_FILTER_MAX.q}
+                autoComplete="off"
+                value={filters.q ?? ""}
+                onCommit={(q) => setFilters({ q }, { replace: true })}
+              />
+            </div>
+            <Button type="button" variant="outline" className="min-h-11 shrink-0" onClick={() => setFilterOpen(true)}>
+              <SlidersHorizontalIcon data-icon="inline-start" aria-hidden="true" />
+              {sheetCount > 0 ? `Filter (${sheetCount})` : "Filter"}
+            </Button>
+            <FilterSheet
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              filters={filters}
+              canFilterTenant={canFilterTenant}
+              onChange={setFilters}
+            />
+          </form>
+        ) : (
+          <FilterBar filters={filters} canFilterTenant={canFilterTenant} onChange={setFilters} />
+        )}
         <FilterChips
           filters={filters}
           tenantNames={tenantNames}
