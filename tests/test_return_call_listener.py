@@ -187,15 +187,27 @@ async def test_backoff_follows_5_15_60_300_then_300(db, tenant, factory, recorde
     assert delays[:6] == [5, 15, 60, 300, 300, 300]
 
 
-async def test_two_missed_pings_mean_dropped_and_reconnect(db, tenant, cdr_ami, factory, recorded):
+async def test_two_missed_pings_mean_dropped_and_reconnect(db, tenant, cdr_ami, factory, recorded, monkeypatch):
+    # Each state change is noted as it happens, with the sign-in count and the time, so a slow
+    # machine polling the database can't miss the first drop and see the next one instead.
+    loop = asyncio.get_running_loop()
+    seen = []
+    real = return_call_listener.set_state
+    monkeypatch.setattr(return_call_listener, "set_state",
+                        lambda session, tid, state, detail=None:
+                        (seen.append((state, len(cdr_ami.logins), loop.time())), real(session, tid, state, detail))[1])
     point_at(db, tenant, cdr_ami.port)
     cdr_ami.answer_pings = False
     sup = make_supervisor(factory, recorded, backoff=(2.0,))
     async with running(sup):
-        await until(lambda: link_state(db, tenant)() == CONNECTED, db)
-        await until(lambda: link_state(db, tenant)() == RECONNECTING, db)
-        assert len(cdr_ami.logins) == 1  # nothing signs in again until the backoff is over
-        await until(lambda: len(cdr_ami.logins) == 2, db)
+        await until(lambda: any(state == RECONNECTING for state, _, _ in seen))
+        await until(lambda: len(cdr_ami.logins) == 2, timeout=10.0)
+        second_sign_in = loop.time()
+    states = [state for state, _, _ in seen]
+    assert CONNECTED in states and states.index(CONNECTED) < states.index(RECONNECTING)
+    _, logins_at_drop, dropped_at = seen[states.index(RECONNECTING)]
+    assert logins_at_drop == 1
+    assert second_sign_in - dropped_at >= 1.9  # nothing signs in again until the backoff is over
 
 
 async def test_switching_off_stops_the_listener_and_logs_off(db, tenant, cdr_ami, supervisor):
