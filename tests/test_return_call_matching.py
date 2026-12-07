@@ -7,7 +7,7 @@ from backend.config import settings
 from backend.database import utcnow
 from backend.models import CallBlockEntry, OutboundCall
 from backend.services import call_blocking, return_calls
-from backend.services.return_calls import describe_when
+from backend.services.return_calls import describe_at, describe_when
 
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
 NOW = datetime(2026, 12, 4, 10, 0)
@@ -34,7 +34,7 @@ def _outbound(db, tenant, extension, number, *, ago, answered=False, now=NOW):
 def test_a_missed_call_in_the_window_matches_with_the_extension(db, tenant):
     _outbound(db, tenant, "201", NUMBER, ago=hours(22))  # 16:00 in Dubai, the day before
     assert return_calls.match(db, tenant, "0501234567", NOW) == {
-        "extension": "201", "when": "yesterday afternoon", "several": False}
+        "extension": "201", "when": "yesterday afternoon", "at": "yesterday at 4:00 pm", "several": False}
 
 
 def test_the_window_is_the_organisations_choice(db, tenant):
@@ -108,6 +108,13 @@ def test_when_reads_the_organisations_day(tenant):
     assert describe_when(datetime(2026, 12, 4, 5, 0), tenant, NOW) == "this morning"  # 09:00 Dubai
     assert describe_when(datetime(2026, 12, 3, 9, 0), tenant, NOW) == "yesterday afternoon"  # 13:00
     assert describe_when(datetime(2026, 12, 1, 14, 0), tenant, NOW) == "on Tuesday evening"  # 18:00
+
+
+def test_at_gives_the_colleague_the_exact_time_on_the_organisations_clock(tenant):
+    assert describe_at(datetime(2026, 12, 4, 5, 0), tenant, NOW) == "today at 9:00 am"  # 09:00 Dubai
+    assert describe_at(datetime(2026, 12, 3, 10, 20), tenant, NOW) == "yesterday at 2:20 pm"
+    assert describe_at(datetime(2026, 12, 1, 20, 5), tenant, NOW) == "on Wednesday at 12:05 am"  # past midnight
+    assert describe_at(datetime(2026, 12, 4, 8, 0), tenant, NOW) == "today at 12:00 pm"
 
 
 def test_the_call_config_carries_return_call(client, db, tenant):
