@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { callLogKeys, markReturned } from "@/features/call-logs/api";
+import { callLogKeys } from "@/features/call-logs/api";
 import { dashboardKeys, type Message, type MessagePage } from "@/features/dashboard/api";
 import { MessageRow } from "@/features/dashboard/MessagesToReturn";
 import { api } from "@/lib/api";
 import { can } from "@/lib/capabilities";
+import { toastMarkedReturned } from "@/features/call-logs/use-mark-returned";
 import { useMessagesScope } from "./use-messages-total";
 
 const PAGE = 25;
@@ -57,16 +57,7 @@ export function MessagesPage() {
 
   const onMarked = async (message: Message) => {
     refocus.current = { id: message.id, index: items.findIndex((m) => m.id === message.id) };
-    toast("Marked as returned", {
-      action: {
-        label: "Undo",
-        onClick: () => {
-          void markReturned(message.id, false, message.tenant_id)
-            .then(refresh)
-            .catch(() => toast.error("Couldn't undo. Try again from the call's page."));
-        },
-      },
-    });
+    toastMarkedReturned(message, refresh);
     await refresh();
   };
 
