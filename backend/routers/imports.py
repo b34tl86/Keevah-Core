@@ -1,4 +1,4 @@
-"""Uploading lists from a CSV or Excel file: departments here; staff and members follow the same two steps.
+"""Uploading lists from a CSV or Excel file: departments and staff here; members follow the same two steps.
 
 Preview reads the file and says what each row would do, storing nothing. Apply reads the same file again with a mode
 and saves the valid rows. The template and current list download as CSV or Excel.
@@ -13,6 +13,7 @@ from backend.dependencies import get_db, org_scope
 from backend.middleware.rate_limit import limiter
 from backend.permissions import Cap
 from backend.services.imports import departments as department_import
+from backend.services.imports import staff as staff_import
 from backend.services.imports.departments import normalise_department  # noqa: F401  (staff and members reuse it)
 from backend.services.imports.files import MAX_BYTES, ImportFileError, read_table, write_table
 from backend.services.scope import OrgScope
@@ -22,7 +23,7 @@ TOO_BIG = "The file is over 1 MB."
 MEDIA = {"csv": "text/csv; charset=utf-8",
          "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
-DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)
+DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)  # the staff directory is gated by the same right
 
 router = APIRouter(prefix="/api/tenants", tags=["imports"])
 
@@ -79,3 +80,30 @@ def departments_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope
 @router.get("/{tenant_id}/imports/departments/current")
 def departments_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
     return _download(department_import.COLUMNS, department_import.current_rows(scope.tenant), format, "departments")
+
+
+@router.post("/{tenant_id}/imports/staff/preview")
+@limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
+async def preview_staff(request: Request, file: UploadFile, scope: OrgScope = Depends(DEPARTMENTS)):
+    _, rows = await _table(file, staff_import.COLUMNS, {"Name", "Extension"})
+    return staff_import.preview(scope.tenant, rows)
+
+
+@router.post("/{tenant_id}/imports/staff/apply")
+@limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
+async def apply_staff(
+    request: Request, file: UploadFile, mode: Annotated[Literal["add", "add_update"], Form()],
+    db: Session = Depends(get_db), scope: OrgScope = Depends(DEPARTMENTS),
+):
+    name, rows = await _table(file, staff_import.COLUMNS, {"Name", "Extension"})
+    return staff_import.apply(db, scope, rows, mode, name, request)
+
+
+@router.get("/{tenant_id}/imports/staff/template")
+def staff_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
+    return _download(staff_import.COLUMNS, [], format, "staff")
+
+
+@router.get("/{tenant_id}/imports/staff/current")
+def staff_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
+    return _download(staff_import.COLUMNS, staff_import.current_rows(scope.tenant), format, "staff")

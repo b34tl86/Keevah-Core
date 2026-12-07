@@ -7,12 +7,12 @@ Transfer or Notes email cell, and the department's other options).
 import re
 from typing import Literal
 
-from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from backend.models import Tenant
 from backend.schemas.tenant import department_options_problem
 from backend.services import audit_service
+from backend.services.imports import validators
 from backend.services.scope import OrgScope
 
 COLUMNS = ["Name", "Extension", "Transfer", "Notes email"]
@@ -25,9 +25,6 @@ BAD_EMAIL = "That isn't an email address."
 TWICE = "Appears twice in this file."
 OVER_LIMIT = f"Over the {MAX_DEPARTMENTS}-department limit."
 
-_KEY = re.compile(r"[a-z][a-z0-9_]{0,49}")
-_EXTENSION = re.compile(r"[0-9]{1,15}")
-_EMAIL = TypeAdapter(EmailStr)
 _DEFAULTS = {"transfer": "warm", "notes_email": None, "send_notes": "never"}
 
 
@@ -35,15 +32,13 @@ def normalise_department(name: str) -> str | None:
     """"Front Desk" -> "front_desk": trimmed, lower-cased, spaces and hyphens as "_". None when it still isn't a valid
     department name."""
     key = re.sub(r"[\s-]+", "_", (name or "").strip().lower())
-    return key if _KEY.fullmatch(key) else None
-
-
-def _address(value: str) -> str:
-    local, _, domain = value.strip().rpartition("@")
-    return f"{local}@{domain.lower()}"
+    return validators.department_key(key)
 
 
 def _option(tenant: Tenant, key: str) -> dict:
+    """What is stored for a department; one that isn't in the list has none, whatever options were left behind."""
+    if key not in (tenant.department_extensions or {}):
+        return dict(_DEFAULTS)
     return {**_DEFAULTS, **(tenant.department_options or {}).get(key, {})}
 
 
@@ -65,19 +60,17 @@ def _classify(tenant: Tenant, rows) -> list[dict]:
         if key is None:
             entry["reason"] = BAD_NAME
             continue
-        if not _EXTENSION.fullmatch(extension):
+        if validators.extension(extension) is None:
             entry["reason"] = BAD_EXTENSION
             continue
         if transfer and transfer not in ("warm", "cold"):
             entry["reason"] = BAD_TRANSFER
             continue
         if notes:
-            try:
-                _EMAIL.validate_python(notes)
-            except ValidationError:
+            notes = validators.email(notes)
+            if notes is None:
                 entry["reason"] = BAD_EMAIL
                 continue
-            notes = _address(notes)
         if key in seen:
             entry["reason"] = TWICE
             continue
