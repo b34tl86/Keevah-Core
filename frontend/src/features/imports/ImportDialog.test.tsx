@@ -107,8 +107,27 @@ describe("ImportDialog", () => {
     expect(screen.getByText("Added 1, updated 0, skipped 1")).toBeInTheDocument();
     expect(onApplied).toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    await user.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    const footerClose = screen.getAllByRole("button", { name: "Close" }).find((b) => b.getAttribute("data-slot") !== "dialog-close");
+    await user.click(footerClose!);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("a new file clears the last results and brings Apply back", async () => {
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)),
+      http.post("/api/tenants/7/imports/departments/apply", () =>
+        HttpResponse.json({ added: 0, updated: 0, skipped: 1, errors: [{ line: 4, reason: "Could not send the invite." }] }),
+      ),
+    );
+    const { user } = dialog();
+    await upload(user);
+    await screen.findByText("Sales");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Line 4: Could not send the invite.");
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    await user.upload(screen.getByLabelText(/choose a file/i), testFile(["Name,Extension B,1"], "e.csv", "text/csv"));
+    expect(await screen.findByRole("button", { name: "Apply" })).toBeEnabled();
+    expect(screen.queryByText("Line 4: Could not send the invite.")).not.toBeInTheDocument();
   });
 
   it("disables Apply when nothing would change", async () => {
