@@ -1,11 +1,13 @@
 import { useMemo } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { cn } from "cn";
 import type { BoardRow } from "@/features/board/api";
 import { DayStrip } from "@/features/board/DayStrip";
-import { IdentityPlate, LastCall, LocalClock, StatusWord } from "@/features/board/parts";
+import { IdentityPlate, LastCall, LocalClock, OrgPlate, StatusWord } from "@/features/board/parts";
 import { SortableHead } from "@/features/users/table-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { NativeSelect } from "@/components/ui/native-select";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useNow } from "@/hooks/use-now";
 import { useTableControls } from "@/hooks/use-table-controls";
 import type { OrgStats, Stats } from "./api";
@@ -45,14 +47,13 @@ const noSearch = () => "";
 const WRAP = "whitespace-normal leading-tight";
 const SORT_WRAP = "[&>button]:h-auto [&>button]:min-h-7 [&>button]:py-1 [&>button]:whitespace-normal [&>button]:leading-tight";
 
-const plural = (n: number, one: string, many: string) => `${count(n)} ${n === 1 ? one : many}`;
-
 /**
  * Every organisation for the chosen dates with its status today, busiest first; every number sorts. Each
  * opens its own dashboard for the same dates. On phones each organisation is a stacked item in the same order.
  */
 export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow[] }) {
   const now = useNow();
+  const isMobile = useIsMobile();
   const { search } = useLocation();
   const rows = useMemo(() => {
     const byId = new Map(board.map((r) => [r.id, r]));
@@ -92,36 +93,48 @@ export function ByOrganisation({ stats, board }: { stats: Stats; board: BoardRow
     </SortableHead>
   );
 
+  if (isMobile) {
+    // Phones: one row per organisation, in the sort order the menu above sets.
+    return (
+      <section aria-labelledby="by-org-title" className="min-w-0 space-y-3">
+        <SectionHead id="by-org-title" title="By organisation" note={note} />
+        <NativeSelect
+          aria-label="Sort organisations by"
+          className="h-11 text-base"
+          value={table.sort.key}
+          onChange={(e) => table.toggleSort(e.target.value as SortKey)}
+        >
+          {(Object.keys(SORTS) as SortKey[]).map((key) => (
+            <option key={key} value={key}>
+              {SORTS[key].noun[0]!.toUpperCase() + SORTS[key].noun.slice(1)}
+            </option>
+          ))}
+        </NativeSelect>
+        <ul aria-label="By organisation" className="divide-y divide-board-rule rounded-md border bg-card">
+          {table.visible.map(({ tenant_id, totals, row }) => (
+            <li key={tenant_id} className="relative flex min-h-14 items-center gap-3 px-4 py-2">
+              <div className="min-w-0 flex-1">
+                <Link
+                  to={`/organisations/${row.id}${search}`}
+                  className="block text-foreground no-underline after:absolute after:inset-0"
+                >
+                  <OrgPlate row={row} />
+                </Link>
+                <p className="truncate text-sm text-muted-foreground tabular-nums">
+                  {count(totals.calls)} {totals.calls === 1 ? "call" : "calls"} · {count(totals.handled)} handled
+                </p>
+              </div>
+              <StatusWord row={row} now={now} />
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+
   return (
     <section aria-labelledby="by-org-title" className="min-w-0 space-y-3">
       <SectionHead id="by-org-title" title="By organisation" note={note} />
-      {/* Phones: each organisation stacks, so nothing scrolls sideways. */}
-      <ul aria-label="By organisation" className="divide-y divide-board-rule rounded-md border bg-card md:hidden">
-        {table.visible.map(({ tenant_id, totals, after_hours, messages, row }) => (
-          <li key={tenant_id} className="relative space-y-3 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <IdentityPlate row={row} link={`/organisations/${row.id}${search}`} />
-              <LocalClock zone={row.time_zone} now={now} className="shrink-0" />
-            </div>
-            <StatusWord row={row} now={now} inline />
-            {day && (
-              <DayStrip hours={row.hours_today} hoursSet={row.hours_set} callTimes={row.call_times_today}
-                        zone={row.time_zone} now={now} />
-            )}
-            <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
-              <span>
-                <span className="text-base font-semibold text-foreground">{count(totals.calls)}</span>{" "}
-                {totals.calls === 1 ? "call" : "calls"} · {count(wholeMinutes(totals.seconds))} min ·{" "}
-                {plural(messages, "message", "messages")}
-                {after_hours !== null && ` · ${count(after_hours)} after hours`}
-              </span>
-              <span>
-                Last call <LastCall row={row} />
-              </span>
-            </p>
-          </li>
-        ))}
-      </ul>
       {/* Contained inline, so a table wider than the column scrolls in its box instead of widening the page. */}
       <div className="hidden overflow-x-auto rounded-md border bg-card [contain:inline-size] md:block">
         <Table aria-label="By organisation">

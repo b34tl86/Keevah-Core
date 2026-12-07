@@ -234,6 +234,8 @@ export interface CallLog {
   is_test: boolean;
   /** Language codes spoken on the call (#54); null when unknown (older calls). */
   languages: string[] | null;
+  /** The number the caller left to be called back on (or a note about it); null when they left none. */
+  callback_number: string | null;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
   /** Likely spam (issue #35), and why; null or absent when the call doesn't look like spam. */
@@ -320,7 +322,6 @@ export interface TranscriptEntry {
 export interface CallLogDetail extends CallLog {
   ai_summary: string | null;
   action_items: string[] | null;
-  callback_number: string | null;
   voicemail_message: string | null;
   /** Why the call ended, from the telephony service (e.g. "caller_hangup", "no_input"); absent on older calls. */
   end_reason?: string | null;

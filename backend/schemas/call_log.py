@@ -161,6 +161,7 @@ class CallLogOut(BaseModel):
     needs_attention: bool = False  # the caller was frustrated or stuck (issue #42)
     languages: list[str] | None = None  # spoken on the call, ISO 639-1; null: unknown (#54)
     return_call: ReturnCallRecord | None = None  # the colleague the caller was ringing back (#58)
+    callback_number: str | None = None  # the number the caller left, so a row can offer "Call back"
     created_at: datetime
 
 
@@ -185,7 +186,6 @@ class MessagePage(BaseModel):
 class CallLogDetail(CallLogOut):
     ai_summary: str | None
     action_items: list[str] | None
-    callback_number: str | None
     voicemail_message: str | None
     end_reason: str | None
     caller_id_name: str | None = None

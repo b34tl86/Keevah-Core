@@ -64,25 +64,7 @@ export function FilterBar({
               </div>
             </Field>
 
-            <Field className="lg:col-span-3">
-              <FieldLabel htmlFor="call-filter-outcome">{FILTER_LABELS.disposition}</FieldLabel>
-              <Select
-                value={filters.disposition ?? ANY}
-                onValueChange={(value) => onChange({ disposition: value === ANY ? undefined : (value as Disposition) })}
-              >
-                <SelectTrigger id="call-filter-outcome" className="w-full">
-                  <SelectValue placeholder="Any outcome" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ANY}>Any outcome</SelectItem>
-                  {DISPOSITION_ORDER.map((d) => (
-                    <SelectItem key={d} value={d}>
-                      {DISPOSITIONS[d].label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            <OutcomeField className="lg:col-span-3" filters={filters} onChange={onChange} />
 
             <DateRangeFields
               className="sm:col-span-2 lg:col-span-4"
@@ -124,113 +106,7 @@ export function FilterBar({
           >
           <div className={cn("-mx-1 overflow-hidden px-1 transition-opacity duration-200", !moreOpen && "opacity-0")}>
           <div className={cn("grid gap-4 pt-1 pb-1 sm:grid-cols-2", canFilterTenant ? "lg:grid-cols-6" : "lg:grid-cols-5")}>
-            {MORE_TEXT_FIELDS.map(({ key, placeholder, inputMode }) => (
-              <Field key={key}>
-                <FieldLabel htmlFor={`call-filter-${key}`}>{FILTER_LABELS[key]}</FieldLabel>
-                <DebouncedInput
-                  id={`call-filter-${key}`}
-                  placeholder={placeholder}
-                  inputMode={inputMode}
-                  maxLength={TEXT_FILTER_MAX[key]}
-                  autoComplete="off"
-                  value={filters[key] ?? ""}
-                  onCommit={(value) => onChange({ [key]: value }, TYPING)}
-                />
-              </Field>
-            ))}
-            <Field>
-              <FieldLabel htmlFor="call-filter-language">{FILTER_LABELS.language}</FieldLabel>
-              <Select
-                value={filters.language ?? ANY}
-                onValueChange={(value) => onChange({ language: value === ANY ? undefined : value })}
-              >
-                <SelectTrigger id="call-filter-language" className="w-full">
-                  <SelectValue placeholder="Any language" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ANY}>Any language</SelectItem>
-                  {LANGUAGES.map((l) => (
-                    <SelectItem key={l.code} value={l.code}>
-                      {l.name}
-                    </SelectItem>
-                  ))}
-                  {filters.language && !LANGUAGES.some((l) => l.code === filters.language) && (
-                    <SelectItem value={filters.language}>{languageName(filters.language)}</SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-            </Field>
-            {canFilterTenant && (
-              <OrganisationSelect value={filters.tenant_id} onChange={(tenant_id) => onChange({ tenant_id })} />
-            )}
-            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
-              <Checkbox
-                id="call-filter-flagged"
-                className="mt-0.5"
-                checked={filters.flagged === true}
-                aria-describedby="call-filter-flagged-description"
-                onCheckedChange={(checked) => onChange({ flagged: checked === true ? true : undefined })}
-              />
-              <div className="grid gap-1">
-                <FieldLabel htmlFor="call-filter-flagged" className="cursor-pointer">
-                  Only calls where the caller asked for the receptionist's instructions
-                </FieldLabel>
-                <FieldDescription id="call-filter-flagged-description">
-                  Someone tried to get it to read out its prompt or settings, or to ignore its rules.
-                </FieldDescription>
-              </div>
-            </Field>
-            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
-              <Checkbox
-                id="call-filter-return-calls"
-                className="mt-0.5"
-                checked={filters.return_calls === true}
-                aria-describedby="call-filter-return-calls-description"
-                onCheckedChange={(checked) => onChange({ return_calls: checked === true ? true : undefined })}
-              />
-              <div className="grid gap-1">
-                <FieldLabel htmlFor="call-filter-return-calls" className="cursor-pointer">
-                  Return calls
-                </FieldLabel>
-                <FieldDescription id="call-filter-return-calls-description">
-                  Only callers who were returning a colleague&apos;s missed call.
-                </FieldDescription>
-              </div>
-            </Field>
-            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
-              <Checkbox
-                id="call-filter-needs-attention"
-                className="mt-0.5"
-                checked={filters.needs_attention === true}
-                aria-describedby="call-filter-needs-attention-description"
-                onCheckedChange={(checked) => onChange({ needs_attention: checked === true ? true : undefined })}
-              />
-              <div className="grid gap-1">
-                <FieldLabel htmlFor="call-filter-needs-attention" className="cursor-pointer">
-                  Only calls that needed attention
-                </FieldLabel>
-                <FieldDescription id="call-filter-needs-attention-description">
-                  The caller seemed frustrated or stuck: they asked for a person, repeated themselves, or were unhappy.
-                </FieldDescription>
-              </div>
-            </Field>
-            <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
-              <Checkbox
-                id="call-filter-spam"
-                className="mt-0.5"
-                checked={filters.spam === true}
-                aria-describedby="call-filter-spam-description"
-                onCheckedChange={(checked) => onChange({ spam: checked === true ? true : undefined })}
-              />
-              <div className="grid gap-1">
-                <FieldLabel htmlFor="call-filter-spam" className="cursor-pointer">
-                  Only calls that look like spam
-                </FieldLabel>
-                <FieldDescription id="call-filter-spam-description">
-                  The caller said nothing, or the same number kept making very short calls or rang many times.
-                </FieldDescription>
-              </div>
-            </Field>
+            <MoreFields filters={filters} canFilterTenant={canFilterTenant} onChange={onChange} />
           </div>
           </div>
           </div>
@@ -240,11 +116,163 @@ export function FilterBar({
   );
 }
 
+type ChangeHandler = (partial: Partial<CallLogFilters>, options?: UpdateOptions) => void;
+
+function OutcomeField({ filters, onChange, className }: { filters: CallLogFilters; onChange: ChangeHandler; className?: string }) {
+  return (
+    <Field className={className}>
+      <FieldLabel htmlFor="call-filter-outcome">{FILTER_LABELS.disposition}</FieldLabel>
+      <Select
+        value={filters.disposition ?? ANY}
+        onValueChange={(value) => onChange({ disposition: value === ANY ? undefined : (value as Disposition) })}
+      >
+        <SelectTrigger id="call-filter-outcome" className="w-full">
+          <SelectValue placeholder="Any outcome" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ANY}>Any outcome</SelectItem>
+          {DISPOSITION_ORDER.map((d) => (
+            <SelectItem key={d} value={d}>
+              {DISPOSITIONS[d].label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
+/** The text, language, organisation and yes-or-no filters that sit under "More filters". */
+function MoreFields({ filters, canFilterTenant, onChange }: { filters: CallLogFilters; canFilterTenant: boolean; onChange: ChangeHandler }) {
+  return (
+    <>
+      {MORE_TEXT_FIELDS.map(({ key, placeholder, inputMode }) => (
+        <Field key={key}>
+          <FieldLabel htmlFor={`call-filter-${key}`}>{FILTER_LABELS[key]}</FieldLabel>
+          <DebouncedInput
+            id={`call-filter-${key}`}
+            placeholder={placeholder}
+            inputMode={inputMode}
+            maxLength={TEXT_FILTER_MAX[key]}
+            autoComplete="off"
+            value={filters[key] ?? ""}
+            onCommit={(value) => onChange({ [key]: value }, TYPING)}
+          />
+        </Field>
+      ))}
+      <Field>
+        <FieldLabel htmlFor="call-filter-language">{FILTER_LABELS.language}</FieldLabel>
+        <Select
+          value={filters.language ?? ANY}
+          onValueChange={(value) => onChange({ language: value === ANY ? undefined : value })}
+        >
+          <SelectTrigger id="call-filter-language" className="w-full">
+            <SelectValue placeholder="Any language" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ANY}>Any language</SelectItem>
+            {LANGUAGES.map((l) => (
+              <SelectItem key={l.code} value={l.code}>
+                {l.name}
+              </SelectItem>
+            ))}
+            {filters.language && !LANGUAGES.some((l) => l.code === filters.language) && (
+              <SelectItem value={filters.language}>{languageName(filters.language)}</SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      </Field>
+      {canFilterTenant && (
+        <OrganisationSelect value={filters.tenant_id} onChange={(tenant_id) => onChange({ tenant_id })} />
+      )}
+      <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+        <Checkbox
+          id="call-filter-flagged"
+          className="mt-0.5"
+          checked={filters.flagged === true}
+          aria-describedby="call-filter-flagged-description"
+          onCheckedChange={(checked) => onChange({ flagged: checked === true ? true : undefined })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="call-filter-flagged" className="cursor-pointer">
+            Only calls where the caller asked for the receptionist's instructions
+          </FieldLabel>
+          <FieldDescription id="call-filter-flagged-description">
+            Someone tried to get it to read out its prompt or settings, or to ignore its rules.
+          </FieldDescription>
+        </div>
+      </Field>
+      <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+        <Checkbox
+          id="call-filter-return-calls"
+          className="mt-0.5"
+          checked={filters.return_calls === true}
+          aria-describedby="call-filter-return-calls-description"
+          onCheckedChange={(checked) => onChange({ return_calls: checked === true ? true : undefined })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="call-filter-return-calls" className="cursor-pointer">
+            Return calls
+          </FieldLabel>
+          <FieldDescription id="call-filter-return-calls-description">
+            Only callers who were returning a colleague&apos;s missed call.
+          </FieldDescription>
+        </div>
+      </Field>
+      <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+        <Checkbox
+          id="call-filter-needs-attention"
+          className="mt-0.5"
+          checked={filters.needs_attention === true}
+          aria-describedby="call-filter-needs-attention-description"
+          onCheckedChange={(checked) => onChange({ needs_attention: checked === true ? true : undefined })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="call-filter-needs-attention" className="cursor-pointer">
+            Only calls that needed attention
+          </FieldLabel>
+          <FieldDescription id="call-filter-needs-attention-description">
+            The caller seemed frustrated or stuck: they asked for a person, repeated themselves, or were unhappy.
+          </FieldDescription>
+        </div>
+      </Field>
+      <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+        <Checkbox
+          id="call-filter-spam"
+          className="mt-0.5"
+          checked={filters.spam === true}
+          aria-describedby="call-filter-spam-description"
+          onCheckedChange={(checked) => onChange({ spam: checked === true ? true : undefined })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="call-filter-spam" className="cursor-pointer">
+            Only calls that look like spam
+          </FieldLabel>
+          <FieldDescription id="call-filter-spam-description">
+            The caller said nothing, or the same number kept making very short calls or rang many times.
+          </FieldDescription>
+        </div>
+      </Field>
+    </>
+  );
+}
+
+/** Every filter but the search box, open, for the Filter sheet on phones. */
+export function FilterFields({ filters, canFilterTenant, onChange }: { filters: CallLogFilters; canFilterTenant: boolean; onChange: ChangeHandler }) {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 [&_input:not([type=checkbox])]:h-11 [&_[role=combobox]]:h-11">
+      <OutcomeField className="sm:col-span-2" filters={filters} onChange={onChange} />
+      <DateRangeFields className="sm:col-span-2" from={filters.date_from ?? ""} to={filters.date_to ?? ""} onCommit={(range) => onChange(range, TYPING)} />
+      <MoreFields filters={filters} canFilterTenant={canFilterTenant} onChange={onChange} />
+    </div>
+  );
+}
+
 /**
  * A text input that writes to the URL once typing pauses, and follows the URL when the filter
  * changes elsewhere (a removed chip, Clear all, back/forward) without clobbering what's being typed.
  */
-function DebouncedInput({
+export function DebouncedInput({
   value,
   onCommit,
   ...props

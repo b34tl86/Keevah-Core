@@ -15,6 +15,7 @@ import { Empty, EmptyContent, EmptyHeader, EmptyMedia } from "@/components/ui/em
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { CallAppointments } from "@/features/appointments/CallAppointments";
 import { dashboardKeys } from "@/features/dashboard/api";
 import { useTenantNames } from "@/features/tenants/api";
@@ -26,6 +27,8 @@ import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@
 import { can } from "@/lib/capabilities";
 import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
+import { callBackNumber } from "./call-back";
+import { useMarkReturned } from "./use-mark-returned";
 import { returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { spokenBadge } from "./language";
@@ -64,13 +67,20 @@ export function CallDetailRoute() {
   const location = useLocation();
   const navigate = useNavigate();
   const outlet = useOutletContext<CallLogsOutletContext | undefined>();
-  const close = () => navigate({ pathname: "/call-logs", search: location.search });
+  const phone = useIsMobile();
+  // On a phone the call is a screen of its own: closing goes back to where it was opened from (the list, Messages).
+  const close = () =>
+    phone && ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0
+      ? navigate(-1) : navigate({ pathname: "/call-logs", search: location.search });
 
   return (
     <Sheet open onOpenChange={(open) => !open && close()}>
       <SheetContent
-        side="right"
-        className="w-full gap-0 data-[side=right]:sm:max-w-2xl"
+        side={phone ? "bottom" : "right"}
+        className={cn(
+          "w-full gap-0 data-[side=right]:sm:max-w-2xl",
+          phone && "data-[side=bottom]:h-dvh data-[side=bottom]:max-h-none data-[side=bottom]:border-t-0 rounded-none [&>button]:size-11",
+        )}
         // There's no trigger to return to; the row that opened this call is the natural place.
         onCloseAutoFocus={(e) => {
           e.preventDefault();
@@ -169,6 +179,7 @@ function CallDetailSkeleton() {
 
 function CallDetailView({ call }: { call: CallLogDetail }) {
   const user = useUser();
+  const phone = useIsMobile();
   const tenantNames = useTenantNames();
   // Read in the zone the list behind it is read in: a super admin filtered to one organisation gets its zone.
   const zone = useCallLogZone(useCallLogFilters().filters.tenant_id);
@@ -230,6 +241,125 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   ];
 
   const spoken = spokenBadge(call.languages);
+
+  const summary = (
+    <DetailSection title="AI summary">
+      {call.ai_summary ? (
+        <p className="leading-relaxed whitespace-pre-line">{call.ai_summary}</p>
+      ) : (
+        <p className="text-muted-foreground">No summary was generated for this call.</p>
+      )}
+      {phone && spoken && <p className="text-sm text-muted-foreground">{spoken}</p>}
+    </DetailSection>
+  );
+  const actions = actionItems.length > 0 && (
+    <DetailSection title="Action items">
+      <ul className="list-disc space-y-1 pl-5">
+        {actionItems.map((item, i) => (
+          <li key={i}>{item}</li>
+        ))}
+      </ul>
+    </DetailSection>
+  );
+  const message = call.voicemail_message && (
+    <DetailSection title="Message left">
+      <blockquote className="rounded-lg border border-tone-warning-border bg-tone-warning-bg px-3 py-2 leading-relaxed whitespace-pre-line text-tone-warning-fg">
+        {call.voicemail_message}
+      </blockquote>
+    </DetailSection>
+  );
+  const transcript = call.transcripts_hidden ? (
+    <p className="text-muted-foreground">{TRANSCRIPT_HIDDEN}</p>
+  ) : call.transcripts.length ? (
+    <ol className="space-y-3">
+      {call.transcripts.map((turn, i) => (
+        <TranscriptTurn key={i} turn={turn} receptionist={call.receptionist_name} />
+      ))}
+    </ol>
+  ) : (
+    <p className="text-muted-foreground">No transcript was recorded.</p>
+  );
+  const details = (
+    <dl className="flex flex-wrap gap-x-6 gap-y-3 rounded-lg border p-3">
+      {meta.map((item) => (
+        <div
+          key={item.label}
+          // Two to a row on a phone, three from sm; a nowrap number keeps its own width, so the gap always separates it.
+          className={cn(
+            "basis-[calc(50%-0.75rem)] sm:basis-[calc(33.333%-1rem)] grow",
+            item.mono ? "min-w-fit" : "min-w-0",
+            item.wide && "basis-full",
+          )}
+        >
+          <dt className="text-xs text-muted-foreground">{item.label}</dt>
+          <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "tabular-nums")}>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+  const appointments = <CallAppointments callId={call.id} callUuid={call.call_uuid} tenantId={call.tenant_id} />;
+
+  if (phone) {
+    const canMark = can(user, "calls.mark_returned") && call.disposition === "voicemail";
+    const dial = callBackNumber(call);
+    const hasBar = dial !== null || canMark;
+    return (
+      <>
+        <SheetHeader className="gap-1 border-b pe-12">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
+            <DispositionBadge value={call.disposition} />
+            {call.is_test && <TestBadge />}
+            {call.flagged && <FlaggedBadge />}
+            {call.spam_reason && <SpamBadge />}
+            {call.needs_attention && <NeedsAttentionBadge />}
+          </div>
+          <SheetDescription className="wrap-break-word">{subtitle}</SheetDescription>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
+            <CopyLinkButton />
+            <ResendSummaryButton callId={call.id} />
+            <ShareCallButton callId={call.id} />
+            <BlockCallerButton call={call} />
+            {call.disposition === "voicemail" && call.returned_at && (
+              <span className="inline-flex items-center gap-1 text-sm font-medium text-tone-success-fg">
+                <span>Returned</span>
+                <span aria-hidden="true">✓</span>
+              </span>
+            )}
+          </div>
+        </SheetHeader>
+
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Call details"
+          className={cn("min-h-0 flex-1 space-y-6 overflow-y-auto p-4", !hasBar && "pb-[calc(1rem+env(safe-area-inset-bottom))]")}
+        >
+          {message}
+          {summary}
+          {actions}
+          <details>
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">Transcript</summary>
+            <div className="pt-2">{transcript}</div>
+          </details>
+          {details}
+          {appointments}
+        </div>
+
+        {hasBar && (
+          <div className="flex gap-2 border-t bg-card p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            {dial !== null && (
+              <Button asChild className="h-12 flex-1">
+                <a href={`tel:${dial}`}>Call back</a>
+              </Button>
+            )}
+            {canMark && <MarkReturnedBar call={call} />}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
       <SheetHeader className="gap-1 border-b pr-12">
@@ -259,66 +389,17 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         aria-label="Call details"
         className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4"
       >
-        <dl className="flex flex-wrap gap-x-6 gap-y-3 rounded-lg border p-3">
-          {meta.map((item) => (
-            <div
-              key={item.label}
-              // Two to a row on a phone, three from sm; a nowrap number keeps its own width, so the gap always separates it.
-              className={cn(
-                "basis-[calc(50%-0.75rem)] sm:basis-[calc(33.333%-1rem)] grow",
-                item.mono ? "min-w-fit" : "min-w-0",
-                item.wide && "basis-full",
-              )}
-            >
-              <dt className="text-xs text-muted-foreground">{item.label}</dt>
-              <dd className={cn("mt-0.5 font-medium wrap-break-word", item.mono && "tabular-nums")}>
-                {item.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        {details}
 
-        <DetailSection title="AI summary">
-          {call.ai_summary ? (
-            <p className="leading-relaxed whitespace-pre-line">{call.ai_summary}</p>
-          ) : (
-            <p className="text-muted-foreground">No summary was generated for this call.</p>
-          )}
-        </DetailSection>
+        {summary}
 
-        {actionItems.length > 0 && (
-          <DetailSection title="Action items">
-            <ul className="list-disc space-y-1 pl-5">
-              {actionItems.map((item, i) => (
-                <li key={i}>{item}</li>
-              ))}
-            </ul>
-          </DetailSection>
-        )}
+        {actions}
 
-        <CallAppointments callId={call.id} callUuid={call.call_uuid} tenantId={call.tenant_id} />
+        {appointments}
 
-        {call.voicemail_message && (
-          <DetailSection title="Message left">
-            <blockquote className="rounded-lg border border-tone-warning-border bg-tone-warning-bg px-3 py-2 leading-relaxed whitespace-pre-line text-tone-warning-fg">
-              {call.voicemail_message}
-            </blockquote>
-          </DetailSection>
-        )}
+        {message}
 
-        <DetailSection title="Transcript">
-          {call.transcripts_hidden ? (
-            <p className="text-muted-foreground">{TRANSCRIPT_HIDDEN}</p>
-          ) : call.transcripts.length ? (
-            <ol className="space-y-3">
-              {call.transcripts.map((turn, i) => (
-                <TranscriptTurn key={i} turn={turn} receptionist={call.receptionist_name} />
-              ))}
-            </ol>
-          ) : (
-            <p className="text-muted-foreground">No transcript was recorded.</p>
-          )}
-        </DetailSection>
+        <DetailSection title="Transcript">{transcript}</DetailSection>
       </div>
     </>
   );
@@ -363,6 +444,35 @@ function TranscriptTurn({ turn, receptionist }: { turn: TranscriptEntry; recepti
         <p dir="auto" className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
       </div>
     </li>
+  );
+}
+
+/** The action bar's second button on a phone: marks the message returned (with the toast and Undo), or puts it back. */
+function MarkReturnedBar({ call }: { call: CallLogDetail }) {
+  const queryClient = useQueryClient();
+  const markWithUndo = useMarkReturned();
+  const returned = Boolean(call.returned_at);
+  const [pending, setPending] = useState(false);
+  const press = async () => {
+    setPending(true);
+    try {
+      if (returned) {
+        await markReturned(call.id, false, call.tenant_id);
+        void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+        await queryClient.invalidateQueries({ queryKey: callLogKeys.all });
+      } else {
+        await markWithUndo(call); // shows its own error toast
+      }
+    } catch {
+      if (returned) toast.error("Couldn't mark it as waiting. Try again.");
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <Button type="button" variant="outline" className="h-12 flex-1" disabled={pending} onClick={() => void press()}>
+      {returned ? "Mark as waiting" : "Mark returned"}
+    </Button>
   );
 }
 

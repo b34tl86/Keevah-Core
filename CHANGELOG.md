@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Colleagues are told who's calling.** When a caller hasn't said their name, the colleague Keeva rings is now told the name their number is saved under (in Contacts or from an earlier call, said as "the number is saved as…") and the caller's number, instead of hearing that Keeva doesn't know. This applies to every warm transfer.
 
 ### Added
+- **Phones get rows, a full-screen call and a dashboard that opens on what needs you.** Below 768 px, Call logs is a list of rows with a find box and a Filter sheet, and Call logs and Messages rows have swipe and menu actions: Call back and Mark returned. A call opens full screen with the message first and Call back and Mark returned at the bottom, and shows whether it was returned. The dashboard opens with one period menu (Today, Yesterday, 7 days, 30 days, Dates…), an hours line (tap it for the full day), Messages to return and compact tiles; the group dashboard lists its organisations as rows. Tablets and desktop look the same as before. (#56)
 - **A reminder when a returned call is put through.** For a return call, Keeva reminds the colleague when they rang the caller, for example "you rang them today at 2:20 pm". Only the colleague hears the time. (#58)
 
 ## [1.21.0] - 2026-12-07

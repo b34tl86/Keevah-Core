@@ -33,13 +33,15 @@ function whenIn(zone: string, startedAt: string, now: number): string {
  * One message: who, when (on `zone`'s clock), the first line of what they said, the number to ring and, for
  * those who may, "Mark as returned". `onMarked` runs once it is marked; the button stays busy until it settles.
  */
-export function MessageRow({ message: m, zone, canMark, onMarked, leaving = false }: {
+export function MessageRow({ message: m, zone, canMark, onMarked, leaving = false, bare = false }: {
   message: Message;
   zone?: string;
   canMark: boolean;
   onMarked: (message: Message) => void | Promise<void>;
   /** Fading out while the list refreshes. */
   leaving?: boolean;
+  /** Inside a list item of its own (a swipe row): a div, not an li. */
+  bare?: boolean;
 }) {
   const id = useId();
   const user = useUser();
@@ -53,8 +55,9 @@ export function MessageRow({ message: m, zone, canMark, onMarked, leaving = fals
   const number = m.callback_number || m.caller_id;
   const tel = dialable(number);
   const firstLine = m.voicemail_message?.split("\n").find((line) => line.trim())?.trim();
+  const Row = bare ? "div" : "li";
   return (
-    <li
+    <Row
       className={cn(
         "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3",
         leaving && "board-leave",
@@ -100,7 +103,7 @@ export function MessageRow({ message: m, zone, canMark, onMarked, leaving = fals
           )}
         </div>
       )}
-    </li>
+    </Row>
   );
 }
 

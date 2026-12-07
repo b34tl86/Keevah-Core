@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { server } from "@/test/msw";
@@ -696,5 +697,158 @@ describe("CallDetailRoute: appointments", () => {
     await within(dialog).findByText("Transcript");
     expect(within(dialog).queryByRole("region", { name: "Appointments" })).not.toBeInTheDocument();
     expect(asked).toBe(0);
+  });
+});
+
+describe("CallDetailRoute on phones", () => {
+  const original = { width: window.innerWidth, matchMedia: window.matchMedia };
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 375 });
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query === "(max-width: 767px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: original.width });
+    window.matchMedia = original.matchMedia;
+  });
+
+  const message = (overrides = {}) =>
+    makeCallLogDetail({
+      disposition: "voicemail",
+      voicemail_message: "Please call me back.",
+      callback_number: "+971509876543",
+      returned_at: null,
+      ...overrides,
+    });
+
+  it("puts the message first, then the summary, the folded transcript and the details", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    const { user } = renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+
+    const headings = within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Message left", "AI summary", "Action items"]);
+    const summary = within(dialog).getByText("Transcript", { selector: "summary" });
+    const details = summary.closest("details")!;
+    const dl = within(dialog).getByText("Started").closest("dl")!;
+    expect(details.open).toBe(false);
+    expect(summary.compareDocumentPosition(dl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog).getByText("AI summary").compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(summary);
+    expect(details.open).toBe(true);
+  });
+
+  it("overrides the bottom sheet's own height and border so it covers the screen", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(dialog.className).toContain("data-[side=bottom]:h-dvh");
+    expect(dialog.className).toContain("data-[side=bottom]:border-t-0");
+  });
+
+  it("says what was spoken under the summary, not in the header", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message({ languages: ["ar", "en"] }));
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getAllByText("Spoken in Arabic, English")).toHaveLength(1);
+    expect(section(dialog, "AI summary")).toHaveTextContent("Spoken in Arabic, English");
+  });
+
+  it("has Call back and Mark returned at the bottom, and flips to Mark as waiting", async () => {
+    mockCallLogList();
+    let detail = message();
+    server.use(
+      http.get("/api/appointments", () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 25 })),
+      http.get("/api/call-logs/:id", () => HttpResponse.json(detail)),
+      http.post("/api/call-logs/:id/returned", () => {
+        detail = { ...detail, returned_at: "2026-10-25T08:00:00" };
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete("/api/call-logs/:id/returned", () => {
+        detail = { ...detail, returned_at: null };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+
+    expect(within(dialog).getByRole("link", { name: "Call back" })).toHaveAttribute("href", "tel:+971509876543");
+    // The header's own control is not repeated.
+    expect(within(dialog).queryByRole("button", { name: "Mark as returned" })).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Mark returned" }));
+    expect(await screen.findByText("Marked as returned")).toBeInTheDocument();
+    const waiting = await within(dialog).findByRole("button", { name: "Mark as waiting" });
+
+    await user.click(waiting);
+    expect(await within(dialog).findByRole("button", { name: "Mark returned" })).toBeInTheDocument();
+  });
+
+  it("has no action bar when there is nobody to ring and nothing to mark", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ disposition: "transferred", callback_number: null, caller_id: "anonymous" }));
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).queryByRole("link", { name: "Call back" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /Mark/ })).not.toBeInTheDocument();
+  });
+
+  it("closes back to Messages when opened from there", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    // A memory router keeps no browser history, so stand in for the entry BrowserRouter would have recorded.
+    window.history.replaceState({ idx: 1 }, "");
+    const { router } = renderRoutes([...routes, { path: "/messages", element: <p>Messages page</p> }], {
+      path: "/messages",
+    });
+    await act(() => router.navigate("/call-logs/101"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/messages"));
+  });
+
+  it("closes to the list when the call was reached by a sign-in redirect, with nowhere to go back to", async () => {
+    window.history.replaceState(null, "");
+    mockCallLogList();
+    mockCallLogDetail();
+    const { router } = renderRoutes([...routes, { path: "/login", element: <p>Login</p> }], { path: "/login" });
+    await act(() => router.navigate("/call-logs/101", { replace: true }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/call-logs"));
+  });
+
+  it("shows Returned, and no controls, to someone who cannot mark returned", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message({ returned_at: "2026-03-02T10:00:00Z" }));
+    renderCallLogs("/call-logs/101", withCaps(makeMe("admin"), { remove: ["calls.mark_returned"] }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByText("Returned")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /Mark returned|Mark as waiting/ })).not.toBeInTheDocument();
+  });
+
+  it("shows no Returned status on a voicemail that is still waiting", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    renderCallLogs("/call-logs/101", makeMe("viewer"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).queryByText("Returned")).not.toBeInTheDocument();
+  });
+
+  it("makes the close button 44 px", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(dialog.className).toContain("[&>button]:size-11");
   });
 });
