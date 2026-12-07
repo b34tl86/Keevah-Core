@@ -18,4 +18,10 @@ describe("errorsCsv", () => {
     const csv = errorsCsv(["Name"], [row(2, "error", { Name: "=HYPERLINK(\"x\",\"y\")" }, "+bad, really")]);
     expect(csv).toBe("Name,Problem\r\n\"'=HYPERLINK(\"\"x\"\",\"\"y\"\")\",\"'+bad, really\"\r\n");
   });
+
+  it("prefixes tab, CR, @ and - starts too", () => {
+    const csv = errorsCsv(["A", "B"], [row(2, "error", { A: "@x", B: "-1" }, "\tbad")]);
+    expect(csv).toBe("A,B,Problem\r\n'@x,'-1,'\tbad\r\n");
+    expect(errorsCsv(["A"], [row(2, "error", { A: "\rx" })])).toBe('A,Problem\r\n"\'\rx",\r\n');
+  });
 });

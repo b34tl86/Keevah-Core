@@ -74,6 +74,43 @@ describe("ImportDialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("starts on Add new only", async () => {
+    let body = "";
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)),
+      http.post("/api/tenants/7/imports/departments/apply", async ({ request }) => {
+        body = await request.text();
+        return HttpResponse.json({ added: 1, updated: 0, skipped: 0, errors: [] });
+      }),
+    );
+    const { user, onApplied } = dialog();
+    await upload(user);
+    await screen.findByText("Sales");
+    expect(screen.getByRole("radio", { name: "Add new only" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(/name="mode"\r?\n\r?\n([^\r\n]*)/.exec(body)?.[1]).toBe("add");
+  });
+
+  it("keeps the dialog open and lists the rows Apply could not save", async () => {
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)),
+      http.post("/api/tenants/7/imports/departments/apply", () =>
+        HttpResponse.json({ added: 1, updated: 0, skipped: 1, errors: [{ line: 4, reason: "Could not send the invite." }] }),
+      ),
+    );
+    const { user, onApplied } = dialog();
+    await upload(user);
+    await screen.findByText("Sales");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText("Line 4: Could not send the invite.")).toBeInTheDocument();
+    expect(screen.getByText("Added 1, updated 0, skipped 1")).toBeInTheDocument();
+    expect(onApplied).toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("disables Apply when nothing would change", async () => {
     server.use(
       http.post("/api/tenants/7/imports/departments/preview", () =>

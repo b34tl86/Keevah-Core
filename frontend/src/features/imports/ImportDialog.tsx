@@ -18,7 +18,7 @@ import { saveBlob } from "@/features/reports/api";
 import { tenantKeys } from "@/features/tenants/api";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { errorMessage } from "@/lib/errors";
-import { importsApi, type ImportList, type ImportMode, type PreviewResult, type PreviewRow, type RowStatus } from "./api";
+import { importsApi, type ApplyResult, type ImportList, type ImportMode, type PreviewResult, type PreviewRow, type RowStatus } from "./api";
 import { errorsCsv } from "./errors-csv";
 
 const STATUS_LABEL: Record<RowStatus, string> = { new: "New", update: "Update", same: "No change", error: "Error" };
@@ -107,7 +107,8 @@ function ImportBody({
 }) {
   const fileId = useId();
   const [file, setFile] = useState<File | null>(null);
-  const [mode, setMode] = useState<ImportMode>("add_update");
+  const [mode, setMode] = useState<ImportMode>("add");
+  const [applied, setApplied] = useState<ApplyResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [result, setResult] = useState<PreviewResult | null>(null);
 
@@ -125,9 +126,12 @@ function ImportBody({
   const applyMutation = useMutation({
     mutationFn: () => importsApi.apply(tenantId, list, file as File, mode),
     onSuccess: (r) => {
-      toast.success(`Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}`);
       onApplied();
-      onDone();
+      if (r.errors.length > 0) setApplied(r);
+      else {
+        toast.success(`Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}`);
+        onDone();
+      }
     },
     onError: (e) => setProblem(errorMessage(e)),
   });
@@ -179,6 +183,17 @@ function ImportBody({
           />
         </div>
         <FormError message={problem} />
+        {applied && (
+          <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p className="font-medium">{`Added ${applied.added}, updated ${applied.updated}, skipped ${applied.skipped}`}</p>
+            <p>These rows were not saved:</p>
+            <ul className="list-disc ps-5">
+              {applied.errors.map((e) => (
+                <li key={`${e.line}-${e.reason}`}>{`Line ${e.line}: ${e.reason}`}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {previewMutation.isPending && (
           <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
             <Spinner aria-hidden="true" /> Reading the file
@@ -186,7 +201,9 @@ function ImportBody({
         )}
         {result && (
           <div className="space-y-3">
-            <p className="text-sm font-medium">{summary(result)}</p>
+            <p role="status" className="text-sm font-medium">
+              {summary(result)}
+            </p>
             <ListToolbar controls={controls} searchLabel="Find a row" />
             <div className="max-h-80 overflow-auto rounded-lg border">
               <Table>
@@ -238,17 +255,17 @@ function ImportBody({
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" className="min-h-11 sm:min-h-0" onClick={onDone}>
-          Cancel
+          {applied ? "Close" : "Cancel"}
         </Button>
-        <Button
+        {!applied && <Button
           type="button"
           className="min-h-11 sm:min-h-0"
           disabled={!result || !file || changes === 0 || busy}
           onClick={() => applyMutation.mutate()}
         >
           {applyMutation.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          Apply
-        </Button>
+          {applyMutation.isPending ? "Applying…" : "Apply"}
+        </Button>}
       </DialogFooter>
     </>
   );
