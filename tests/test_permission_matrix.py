@@ -154,6 +154,10 @@ ROWS: list[Row] = [
     Row("POST", "/api/tenants/{tenant_id}/imports/staff/apply", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/imports/staff/template", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/imports/staff/current", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/members/preview", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/members/apply", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/members/template", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/members/current", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
