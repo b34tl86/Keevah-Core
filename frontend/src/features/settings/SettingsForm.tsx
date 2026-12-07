@@ -11,7 +11,7 @@ import { FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { tenantApi, tenantKeys } from "@/features/tenants/api";
+import { tenantApi, tenantKeys, tenantQuery } from "@/features/tenants/api";
 import { DangerZone } from "@/features/tenants/DangerZone";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
@@ -179,6 +179,15 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     }
   };
 
+  // An upload saves on the server at once. Once the saved organisation is back, the form takes it, as after a save,
+  // so the new rows show and the form isn't left stale or dirty.
+  const refreshAfterImport = () => {
+    void queryClient
+      .fetchQuery({ ...tenantQuery(tenant.id), staleTime: 0 })
+      .then((updated) => form.reset(valuesFrom(updated)))
+      .catch(() => undefined);
+  };
+
   const discard = () => {
     keepFocusOutOfSaveBar();
     form.reset();
@@ -214,11 +223,11 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       case "report-attachments":
         return <ReportAttachmentsSection form={form} />;
       case "departments":
-        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} />;
+        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} dirty={isDirty} onImported={refreshAfterImport} />;
       case "fallback":
         return <FallbackSection form={form} />;
       case "staff":
-        return <StaffSection form={form} tenant={tenant} />;
+        return <StaffSection form={form} tenant={tenant} dirty={isDirty} onImported={refreshAfterImport} />;
       case "staff-recognition":
         return <StaffRecognitionSection form={form} tenantId={tenant.id} />;
       case "hours":

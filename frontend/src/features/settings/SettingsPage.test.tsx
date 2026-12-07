@@ -3,7 +3,7 @@ import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { toast } from "sonner";
-import { server } from "@/test/msw";
+import { server, testFile } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
 import type { AiNotice, DepartmentOptions, Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
@@ -3085,5 +3085,128 @@ describe("SettingsPage: people lists, fix round 2", () => {
     expect(deptNames()).toEqual(["support", "sales", "billing"]);
     await user.click(screen.getByRole("button", { name: "Saved order" }));
     expect(deptNames()).toEqual(["billing", "sales", "support"]);
+  });
+});
+
+describe("SettingsPage: uploading lists (#51)", () => {
+  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null };
+  const MIA = { name: "Mia Park", extension: "1030", department: "support", email: null };
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
+
+  it("gives someone who can change the lists an Upload list button on Staff and Departments", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const staff = renderSettings({ me: makeMe("manager"), page: "staff" });
+    expect(within(await staffSection()).getByRole("button", { name: "Upload list" })).toBeEnabled();
+    staff.unmount();
+
+    renderSettings({ me: makeMe("manager"), page: "departments" });
+    const departments = await screen.findByRole("region", { name: "Departments" });
+    expect(within(departments).getByRole("button", { name: "Upload list" })).toBeEnabled();
+  });
+
+  it("shows no upload to a staff member", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    renderSettings({ me: makeMe("staff"), page: "staff" });
+    await screen.findByRole("navigation", { name: "Settings" });
+    expect(screen.queryByRole("button", { name: "Upload list" })).not.toBeInTheDocument();
+  });
+
+  it("still offers Upload when there are no staff yet", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [] }) });
+    renderSettings({ me: makeMe("manager"), page: "staff" });
+    expect(within(await staffSection()).getByRole("button", { name: "Upload list" })).toBeEnabled();
+  });
+
+  it("turns Upload off after an edit, and says to save or discard first", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings({ page: "staff" });
+    const staff = await staffSection();
+    expect(within(staff).getByRole("button", { name: "Upload list" })).toBeEnabled();
+    await user.type(within(staff).getByRole("textbox", { name: "Extension" }), "9");
+    expect(within(staff).getByRole("button", { name: "Upload list" })).toBeDisabled();
+    expect(within(staff).getByText("Save or discard your changes first.")).toBeInTheDocument();
+  });
+
+  it("shows the new person after Apply, without a reload, and leaves the form clean", async () => {
+    let applied = false;
+    mockTenantApi({ get: () => HttpResponse.json(makeTenant({ staff_directory: applied ? [JOHN, MIA] : [JOHN] })) });
+    server.use(
+      http.post("/api/tenants/:id/imports/staff/preview", () =>
+        HttpResponse.json({
+          rows: [{ line: 2, status: "new", reason: null, values: { Name: "Mia Park", Extension: "1030", Department: "support", Email: "" } }],
+          counts: { new: 1, update: 0, same: 0, error: 0 },
+          over_limit: 0,
+        }),
+      ),
+      http.post("/api/tenants/:id/imports/staff/apply", () => {
+        applied = true;
+        return HttpResponse.json({ added: 1, updated: 0, skipped: 0, errors: [] });
+      }),
+    );
+    const { user } = renderSettings({ page: "staff" });
+    const staff = await staffSection();
+    expect(within(staff).queryByDisplayValue("Mia Park")).not.toBeInTheDocument();
+    await user.click(within(staff).getByRole("button", { name: "Upload list" }));
+    await user.upload(await screen.findByLabelText(/choose a file/i), testFile(["Name,Extension\nMia Park,1030\n"], "s.csv", "text/csv"));
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    expect(await within(staff).findByDisplayValue("Mia Park")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("downloads only the rows the find box leaves", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN, MIA] }) });
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((b: Blob) => {
+      blobs.push(b);
+      return "blob:x";
+    });
+    URL.revokeObjectURL = vi.fn();
+    const { user } = renderSettings({ page: "staff" });
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "Mia");
+    await user.click(within(staff).getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Shown rows (CSV)" }));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    const text = await new Promise<string>((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.readAsText(blobs[0]!);
+    });
+    expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Department,Email\r\nMia Park,1030,support,\r\n");
+  });
+});
+
+describe("SettingsPage: uploading departments (#51)", () => {
+  it("shows the new department after Apply and leaves the form clean", async () => {
+    let applied = false;
+    mockTenantApi({
+      get: () =>
+        HttpResponse.json(
+          makeTenant({ department_extensions: applied ? { billing: "1001", support: "1002", sales: "1003" } : { billing: "1001", support: "1002" } }),
+        ),
+    });
+    server.use(
+      http.post("/api/tenants/:id/imports/departments/preview", () =>
+        HttpResponse.json({
+          rows: [{ line: 2, status: "new", reason: null, values: { Name: "sales", Extension: "1003", Transfer: "", "Notes email": "" } }],
+          counts: { new: 1, update: 0, same: 0, error: 0 },
+          over_limit: 0,
+        }),
+      ),
+      http.post("/api/tenants/:id/imports/departments/apply", () => {
+        applied = true;
+        return HttpResponse.json({ added: 1, updated: 0, skipped: 0, errors: [] });
+      }),
+    );
+    const { user } = renderSettings({ page: "departments" });
+    const departments = await screen.findByRole("region", { name: "Departments" });
+    expect(within(departments).queryByDisplayValue("sales")).not.toBeInTheDocument();
+    await user.click(within(departments).getByRole("button", { name: "Upload list" }));
+    await user.upload(await screen.findByLabelText(/choose a file/i), testFile(["Name,Extension\nsales,1003\n"], "d.csv", "text/csv"));
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    expect(await within(departments).findByDisplayValue("sales")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
   });
 });

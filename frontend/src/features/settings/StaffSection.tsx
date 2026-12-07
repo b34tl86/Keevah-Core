@@ -7,6 +7,9 @@ import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useUser } from "@/auth/auth";
+import { ImportMenu } from "@/features/imports/ImportDialog";
+import { can } from "@/lib/capabilities";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useHeldOrder } from "@/hooks/use-held-order";
@@ -40,6 +43,7 @@ const ROW_GRID =
 /** Over each field on a phone, where the column labels don't fit; for screen readers only from 640px. */
 const FIELD_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground sm:sr-only";
 const LIMIT_ID = "staff-limit";
+const UNSAVED = "Save or discard your changes first.";
 
 /** As for departments: a duplicate name's error is on the later row, so editing one row can make or clear another's. */
 function revalidateOtherNames(form: UseFormReturn<SettingsValues>, except: number | null, key?: string) {
@@ -133,7 +137,20 @@ function revalidateOtherEmails(form: UseFormReturn<SettingsValues>, except: numb
   if (paths.length) void form.trigger(paths);
 }
 
-export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
+export function StaffSection({
+  form,
+  tenant,
+  dirty = false,
+  onImported,
+}: {
+  form: UseFormReturn<SettingsValues>;
+  tenant: Tenant;
+  /** The settings form has unsaved changes, so an upload (which saves at once) would clash with them. */
+  dirty?: boolean;
+  /** Runs after an upload is applied: the form takes the saved list. */
+  onImported?: () => void;
+}) {
+  const me = useUser();
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
   const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
@@ -165,6 +182,21 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
     filters,
     storageKey: `ng:list:staff:${tenant.id}`,
   });
+  const importMenu = (
+    <ImportMenu
+      tenantId={tenant.id}
+      list="staff"
+      canChange={can(me, "settings.departments")}
+      disabledReason={dirty ? UNSAVED : undefined}
+      onApplied={onImported}
+      shown={controls.visible.map(({ row }) => ({
+        Name: row.name.trim(),
+        Extension: row.extension.trim(),
+        Department: row.department,
+        Email: row.email.trim(),
+      }))}
+    />
+  );
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const afterRemove = useRef<number | null>(null);
@@ -250,7 +282,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
         ) : (
           <div className="space-y-2">
             <p className="max-w-prose text-sm text-muted-foreground">Renaming someone removes their PIN.</p>
-            <ListToolbar controls={controls} searchLabel="Find a person" />
+            <ListToolbar controls={controls} searchLabel="Find a person" actions={importMenu} />
             {/* The column labels sort. Each field has its own label too, which a screen reader reads. */}
             <div role="row" className="flex flex-wrap items-center gap-x-2 pt-1">
               <span className="text-xs text-muted-foreground">Sort by</span>
@@ -296,6 +328,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
         <FieldError>{listError}</FieldError>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {fields.length === 0 && importMenu}
           <Button
             ref={addRef}
             type="button"
