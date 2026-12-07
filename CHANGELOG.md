@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-07
+
+Phones get rows, a full-screen call and a dashboard that opens on what needs you; upload Departments, Staff and Members from a CSV or Excel file; and colleagues are told who is calling.
+
 ### Fixed
 - **Colleagues are told who's calling.** When a caller hasn't said their name, the colleague Keeva rings is now told the name their number is saved under (in Contacts or from an earlier call, said as "the number is saved as…") and the caller's number, instead of hearing that Keeva doesn't know. This applies to every warm transfer.
 
