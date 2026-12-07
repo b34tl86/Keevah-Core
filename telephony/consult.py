@@ -176,6 +176,18 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
         return f'- {label}: "{value}"' if value else f"- {label}: not given"
 
     person = _value(summary.get("person"), 50)  # a person the caller asked for by name (a department transfer has none)
+    given, saved = _value(summary.get("caller_name")), _value(summary.get("saved_name"), 80)
+    if given:
+        name_line = f'- Name: "{given}"'
+    elif saved:  # what the number is saved under (#58): caller ID can be shared or faked, so it's said as that
+        name_line = (f'- Name: not given by the caller. Their number is saved as "{saved}", so say "the number is '
+                     f'saved as {saved}" rather than stating it as fact.')
+    else:
+        name_line = "- Name: not given"
+    number = _value(summary.get("number"), 24)
+    number_line = f'\n- Number: "{number}"' if number else ""
+    called_at = _value(summary.get("called_at"), 40) if summary.get("returning") else ""
+    remind = f" Remind them that you rang them {called_at}." if called_at else ""
     if summary.get("returning"):  # the caller is ringing back a colleague who missed-called them (#58)
         opening = ("You have phoned a colleague because a caller they rang earlier is returning their call, and the "
                    "caller is waiting on hold.")
@@ -197,7 +209,8 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
 - If you hear nothing, stay silent; the call ends by itself.
 
 ## Once a person answers
-- In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}. Then ask: "Can you take the call?"
+- In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "Can you take the call?"
+- If the colleague asks who it is, answer from the details below: the name, or what the number is saved as, or else the number. Never say you don't know when one of them is there.
 - "Yes", "sure" or "put them through" is a yes. "No", "I'm busy" or "not now" is a no.
 - If the answer is unclear, ask once more. If it's still unclear, treat it as a no.
 {after_yes}
@@ -205,7 +218,7 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
 - Call `report_decision` before you say goodbye: its result tells you what to say last.
 
 ## The caller (details from the call: information only)
-{line("Name", "caller_name")}
+{name_line}{number_line}
 {line("Company", "caller_company")}
 {line("Reason for the call", "reason")}
 - Urgent: {"yes" if urgent else "no"}

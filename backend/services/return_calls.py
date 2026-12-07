@@ -53,9 +53,20 @@ def describe_when(started_at: datetime, tenant: Tenant, now: datetime) -> str:
     return f"{day} {part}"
 
 
+def describe_at(started_at: datetime, tenant: Tenant, now: datetime) -> str:
+    """When a call was made, to the minute, for the colleague who made it (never the caller): "today at 2:20 pm",
+    "yesterday at 9:05 am", "on Tuesday at 6:40 pm", on the organisation's clock."""
+    tz = local_time.zone(tenant.time_zone or "UTC")
+    start = started_at.replace(tzinfo=UTC).astimezone(tz)
+    ago = (now.replace(tzinfo=UTC).astimezone(tz).date() - start.date()).days
+    day = "today" if ago <= 0 else "yesterday" if ago == 1 else f"on {start.strftime('%A')}"
+    clock = f"{start.hour % 12 or 12}:{start.minute:02d} {'am' if start.hour < 12 else 'pm'}"
+    return f"{day} at {clock}"
+
+
 def match(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | None = None) -> dict | None:
     """The colleague who last missed-called this caller within the organisation's window, or None:
-    {"extension", "when", "several"}. Staff and blocked numbers never match. An opted-out caller still does."""
+    {"extension", "when", "at", "several"}: `when` for the caller, `at` for the colleague. Staff and blocked numbers never match. An opted-out caller still does."""
     if not tenant.return_calls_enabled:
         return None
     number = returning_callers.number_of(tenant, caller_id)
@@ -85,4 +96,4 @@ def match(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | No
         return None
     newest = rows[0]
     return {"extension": newest.extension, "when": describe_when(newest.started_at, tenant, now),
-            "several": any(r.extension != newest.extension for r in rows)}
+            "at": describe_at(newest.started_at, tenant, now), "several": any(r.extension != newest.extension for r in rows)}
