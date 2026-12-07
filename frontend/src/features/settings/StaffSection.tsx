@@ -1,11 +1,16 @@
-import { PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
+import { ListToolbar } from "@/components/common/ListToolbar";
+import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useHeldOrder } from "@/hooks/use-held-order";
+import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { humanize } from "@/lib/format";
 import type { Tenant } from "@/types/api";
 import {
@@ -13,6 +18,7 @@ import {
   describedBy,
   isBlankStaffRow,
   MAX_STAFF,
+  staffEmailKey,
   staffKey,
   staffRow,
   staffWarnings,
@@ -24,10 +30,13 @@ import {
 import { SettingsSection } from "./SettingsSection";
 import { StaffPinControl } from "./StaffPinDialog";
 
-// Name, extension, department and remove on one line from 640px. On a phone the name shares the first line with the
-// remove button, and the extension and department share the second.
+// One line a person from 1024px: name, extension, department, email, then the warning, PIN and remove buttons (three
+// 2rem slots, kept even when empty so the columns line up). From 640px the email wraps to a second line; on a phone
+// the name shares the first line with the buttons, and the extension and department share the second.
+const ACTIONS_WIDTH = "6.5rem";
 const ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_11rem_2rem]";
+  "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6.5rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_11rem_6.5rem] " +
+  "lg:grid-cols-[minmax(0,1.2fr)_7rem_minmax(0,10rem)_minmax(0,1.4fr)_6.5rem]";
 /** Over each field on a phone, where the column labels don't fit; for screen readers only from 640px. */
 const FIELD_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground sm:sr-only";
 const LIMIT_ID = "staff-limit";
@@ -43,6 +52,87 @@ function revalidateOtherNames(form: UseFormReturn<SettingsValues>, except: numbe
   if (paths.length) void form.trigger(paths);
 }
 
+/** A row as the list controls see it: its place in the form's list is how it's told apart, whatever the order shown. */
+interface StaffItemData {
+  row: StaffRow;
+  index: number;
+  pinSet: boolean;
+  warned: boolean;
+}
+type StaffSortKey = "order" | "name" | "extension" | "department" | "email";
+type StaffFilter = "department" | "pin" | "email" | "warning";
+
+const NO_DEPARTMENT = "-none";
+const SORT_COLUMNS: Array<[StaffSortKey, string]> = [
+  ["name", "Name"],
+  ["extension", "Extension"],
+  ["department", "Department"],
+  ["email", "Email"],
+];
+const blank = (text: string) => text.trim() || null;
+const SORTERS: Record<StaffSortKey, (item: StaffItemData) => string | number | null> = {
+  order: (item) => item.index,
+  name: (item) => blank(tidyName(item.row.name)),
+  extension: (item) => blank(item.row.extension),
+  department: (item) => blank(item.row.department),
+  email: (item) => blank(item.row.email),
+};
+const SORT_LABELS: Partial<Record<StaffSortKey, string>> = {
+  order: "Saved order",
+  name: "Name",
+  extension: "Extension",
+  department: "Department",
+  email: "Email",
+};
+const searchText = ({ row }: StaffItemData) =>
+  [row.name, row.extension, row.department, humanize(row.department), row.email].join(" ");
+const hasEmail = ({ row }: StaffItemData) => row.email.trim() !== "";
+const INITIAL_SORT: { key: StaffSortKey; direction: "asc" | "desc" } = { key: "order", direction: "asc" };
+
+function staffFilters(departments: string[]): Record<StaffFilter, FilterDef<StaffItemData>> {
+  return {
+    department: {
+      label: "Department",
+      options: [
+        ...departments.map((name) => ({ value: name, label: humanize(name), test: ({ row }: StaffItemData) => row.department === name })),
+        { value: NO_DEPARTMENT, label: "No department", test: ({ row }) => !row.department },
+      ],
+    },
+    pin: {
+      label: "Dial-out PIN",
+      options: [
+        { value: "set", label: "PIN set", test: (item) => item.pinSet },
+        { value: "unset", label: "No PIN", test: (item) => !item.pinSet },
+      ],
+    },
+    email: {
+      label: "Email",
+      options: [
+        { value: "has", label: "Has an email", test: hasEmail },
+        { value: "none", label: "No email", test: (item) => !hasEmail(item) },
+      ],
+    },
+    warning: {
+      label: "Extension warnings",
+      options: [{ value: "warned", label: "Has a warning", test: (item) => item.warned }],
+    },
+  };
+}
+
+/** The first input of a row that is marked wrong. */
+const firstInvalid = (item: Element | null) => item?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? null;
+
+/** As for names: a duplicate address's error is on the later row, so editing one row can make or clear another's. */
+function revalidateOtherEmails(form: UseFormReturn<SettingsValues>, except: number, key: string) {
+  const paths = form.getValues("staff").flatMap((row, j): SettingsPath[] => {
+    if (j === except) return [];
+    const path: SettingsPath = `staff.${j}.email`;
+    const clash = !!key && !isBlankStaffRow(row) && staffEmailKey(row.email) === key;
+    return clash || form.getFieldState(path).error ? [path] : [];
+  });
+  if (paths.length) void form.trigger(paths);
+}
+
 export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
@@ -52,15 +142,61 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   const { fields, append, remove } = useFieldArray({ control, name: "staff" });
   const rows = useWatch({ control, name: "staff" }) ?? [];
   // The departments as they're being edited, so a new one can be chosen before it's saved.
-  const departments = departmentChoices(useWatch({ control, name: "departments" }) ?? []);
+  const watchedDepartments = useWatch({ control, name: "departments" });
+  const departments = departmentChoices(watchedDepartments ?? []);
   const receptionist = (useWatch({ control, name: "receptionist_name" }) ?? "").trim() || "the receptionist";
   const extensionLength = useWatch({ control, name: "staff_extension_length" }) ?? "";
   const warnings = staffWarnings(rows, extensionLength);
+  const warningsByRow = new Map<number, string[]>();
+  for (const w of warnings) for (const i of w.rows) warningsByRow.set(i, [...(warningsByRow.get(i) ?? []), w.message]);
+  const items: StaffItemData[] = rows.map((row, index) => ({
+    row,
+    index,
+    pinSet: (() => { const p = pinState(row, savedNames, withPin); return p.kind === "saved" && p.hasPin; })(),
+    warned: warningsByRow.has(index),
+  }));
+  const filters = useMemo(() => staffFilters(departmentChoices(watchedDepartments ?? [])), [watchedDepartments]);
+  const controls = useListControls({
+    rows: items,
+    searchText,
+    sorters: SORTERS,
+    initialSort: INITIAL_SORT,
+    labels: SORT_LABELS,
+    filters,
+    storageKey: `ng:list:staff:${tenant.id}`,
+  });
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const afterRemove = useRef<number | null>(null);
   const atLimit = fields.length >= MAX_STAFF;
   const listError = errors.staff?.message ?? errors.staff?.root?.message;
+
+  // Rows are shown in the order the controls give, but each keeps its place in the form's list, so what's typed in a
+  // row is that person's, and the order saved is the order of the list, whatever is shown.
+  // A row with a problem always shows, even when the find box or a filter would hide it.
+  const errorRows = fields.flatMap((_, i) => (errors.staff?.[i] && Object.keys(errors.staff[i]).length ? [i] : []));
+  const shown = new Set(controls.visibleIndexes);
+  const forced = errorRows.filter((i) => !shown.has(i));
+  // A row just added isn't in the watched values yet; it shows at once so it can take focus.
+  const unwatched = fields.flatMap((_, i) => (i >= rows.length ? [i] : []));
+  const base = [...controls.visibleIndexes, ...forced, ...unwatched].filter((i) => i < fields.length);
+  // While focus is inside the list the whole order is held as it was, so a row you are editing, and the rows around
+  // it, don't move because of what you typed. It takes effect again once focus leaves the list.
+  const ids = useMemo(() => fields.map((field) => field.id), [fields]);
+  const held = useHeldOrder(listRef, ids, base);
+  const order = held.order;
+
+  // A row that was hidden and now shows for its error: after a Save attempt (and only then), move focus to the field
+  // that's wrong, as for any other row. Typing in the find box or fixing another row must never move focus.
+  const { submitCount } = form.formState;
+  const lastSubmit = useRef(submitCount);
+  useEffect(() => {
+    if (submitCount === lastSubmit.current) return;
+    lastSubmit.current = submitCount;
+    if (!forced.length) return;
+    const li = listRef.current?.querySelector(`[data-staff-index="${forced[0]}"]`) ?? null;
+    firstInvalid(li)?.focus();
+  });
 
   // After a removal: re-check names, then move focus to the row that took its place (or the one above, or "Add
   // person"), as Departments does.
@@ -75,11 +211,18 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
   }, [fields, form]);
 
   const removeRow = (index: number) => {
-    afterRemove.current = index;
+    // Focus goes by place on screen, which isn't the place in the list when it's sorted or filtered.
+    afterRemove.current = Math.max(order.indexOf(index), 0);
+    held.clear();
     remove(index);
   };
 
-  const addRow = () => append(staffRow(), { shouldFocus: true, focusName: `staff.${fields.length}.name` });
+  // A new row would be hidden by a find or filter that doesn't match it, so those are cleared first.
+  const addRow = () => {
+    controls.clear();
+    held.clear();
+    append(staffRow(), { shouldFocus: true, focusName: `staff.${fields.length}.name` });
+  };
 
   return (
     <SettingsSection
@@ -107,26 +250,43 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
         ) : (
           <div className="space-y-2">
             <p className="max-w-prose text-sm text-muted-foreground">Renaming someone removes their PIN.</p>
-            {/* Column labels from 640px; each field has its own label too, which a screen reader reads. */}
-            <div aria-hidden="true" className={cn(ROW_GRID, "hidden pt-2 text-sm font-medium sm:grid")}>
-              <span>Name</span>
-              <span>Extension</span>
-              <span>Department</span>
-            </div>
-            <ul ref={listRef} className="divide-y">
-              {fields.map((field, index) => (
-                <StaffItem
-                  key={field.id}
-                  form={form}
-                  index={index}
-                  id={`staff-${field.id}`}
-                  row={rows[index]}
-                  departments={departments}
-                  onRemove={() => removeRow(index)}
-                  pin={pinState(rows[index], savedNames, withPin)}
-                  tenantId={tenant.id}
-                />
+            <ListToolbar controls={controls} searchLabel="Find a person" />
+            {/* The column labels sort. Each field has its own label too, which a screen reader reads. */}
+            <div role="row" className="flex flex-wrap items-center gap-x-2 pt-1">
+              <span className="text-xs text-muted-foreground">Sort by</span>
+              <SortHeader inForm label="Saved order" sortKey="order" controls={controls} />
+              {SORT_COLUMNS.map(([key, label]) => (
+                <SortHeader key={key} inForm label={label} sortKey={key} controls={controls} className="lg:hidden" />
               ))}
+            </div>
+            <div role="row" className={cn(ROW_GRID, "hidden pt-1 lg:grid")}>
+              {SORT_COLUMNS.map(([key, label]) => (
+                <SortHeader key={key} inForm label={label} sortKey={key} controls={controls} />
+              ))}
+            </div>
+            {order.length === 0 && (
+              <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+                No one matches. Use Clear to see everyone.
+              </p>
+            )}
+            <ul ref={listRef} className="divide-y" onFocus={held.onFocus} onBlur={held.onBlur}>
+              {order.map((index) => {
+                const field = fields[index]!;
+                return (
+                  <StaffItem
+                    key={field.id}
+                    form={form}
+                    index={index}
+                    id={`staff-${field.id}`}
+                    row={rows[index]}
+                    departments={departments}
+                    onRemove={() => removeRow(index)}
+                    pin={pinState(rows[index], savedNames, withPin)}
+                    warning={(warningsByRow.get(index) ?? []).join(" ")}
+                    tenantId={tenant.id}
+                  />
+                );
+              })}
             </ul>
           </div>
         )}
@@ -177,6 +337,7 @@ function StaffItem({
   departments,
   onRemove,
   pin,
+  warning,
   tenantId,
 }: {
   form: UseFormReturn<SettingsValues>;
@@ -187,6 +348,8 @@ function StaffItem({
   departments: string[];
   onRemove: () => void;
   pin: PinState;
+  /** What's wrong with their extension, in words; "" when nothing is. */
+  warning: string;
   tenantId: number;
 }) {
   const { control, register, setValue } = form;
@@ -194,12 +357,15 @@ function StaffItem({
   const nameError = rowErrors?.name?.message;
   const extensionError = rowErrors?.extension?.message;
   const departmentError = rowErrors?.department?.message;
+  const emailError = rowErrors?.email?.message;
   const path = `staff.${index}` as const;
   const nameField = register(`${path}.name`);
   const label = row?.name?.trim() || `person ${index + 1}`;
+  const emailField = register(`${path}.email`);
+  const pinIsSet = pin.kind === "saved" && pin.hasPin;
 
   return (
-    <li className="space-y-1 py-3 first:pt-0 last:pb-0">
+    <li data-staff-index={index} className="space-y-1 py-3 first:pt-0 last:pb-0">
       <div className={ROW_GRID}>
         <div className="col-span-2 min-w-0 sm:col-span-1">
           <label htmlFor={`${id}-name`} className={FIELD_LABEL}>
@@ -272,21 +438,74 @@ function StaffItem({
             )}
           />
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="col-start-3 row-start-1 self-end text-muted-foreground hover:text-destructive sm:col-start-4"
-          aria-label={`Remove ${label}`}
-          data-remove-person=""
-          onClick={onRemove}
+        <div className="col-span-3 min-w-0 sm:col-span-4 lg:col-span-1">
+          <label htmlFor={`${id}-email`} className={FIELD_LABEL}>
+            Email
+          </label>
+          <Input
+            id={`${id}-email`}
+            type="text"
+            inputMode="email"
+            dir="ltr"
+            placeholder="maria@example.com"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-invalid={!!emailError}
+            aria-describedby={describedBy(emailError && `${id}-email-error`)}
+            {...emailField}
+            onBlur={(event) => {
+              revalidateOtherEmails(form, index, staffEmailKey(event.target.value));
+              return emailField.onBlur(event);
+            }}
+          />
+        </div>
+        <div
+          className="col-start-3 row-start-1 flex items-center justify-end self-end sm:col-start-4 lg:col-start-5"
+          style={{ width: ACTIONS_WIDTH }}
         >
-          <Trash2Icon aria-hidden="true" />
-        </Button>
+          {/* A slot of the same width with or without a warning, so the columns line up. */}
+          <span className="inline-flex size-8 items-center justify-center">
+            {warning && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    role="img"
+                    aria-label={warning}
+                    tabIndex={0}
+                    className="relative inline-flex size-8 items-center justify-center rounded-md text-tone-warning-fg outline-none pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <TriangleAlertIcon className="size-4" aria-hidden="true" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{warning}</TooltipContent>
+              </Tooltip>
+            )}
+          </span>
+          <span
+            role="img"
+            aria-label={pinIsSet ? "PIN set" : "No PIN"}
+            className={cn("inline-flex size-8 items-center justify-center", pinIsSet ? "text-foreground" : "text-muted-foreground/50")}
+          >
+            <KeyRoundIcon className="size-4" aria-hidden="true" />
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground hover:text-destructive"
+            aria-label={`Remove ${label}`}
+            data-remove-person=""
+            onClick={onRemove}
+          >
+            <Trash2Icon aria-hidden="true" />
+          </Button>
+        </div>
       </div>
       <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
+      <FieldError id={`${id}-email-error`}>{emailError}</FieldError>
       {pin.kind === "saved" && <StaffPinControl tenantId={tenantId} name={pin.name} hasPin={pin.hasPin} id={id} />}
       {pin.kind === "unsaved" && (
         <p className="text-sm text-muted-foreground">

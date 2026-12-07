@@ -384,11 +384,21 @@ export function departmentRow(name = "", extension = "", options?: DepartmentOpt
 export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim() && !row.notes_email.trim();
 
 /** One person in the form (department "" for none). */
-export type StaffRow = { name: string; extension: string; department: string };
+export type StaffRow = { name: string; extension: string; department: string; email: string };
 type StaffField = keyof StaffRow;
-const STAFF_FIELDS = ["name", "extension", "department"] as const satisfies StaffField[];
+const STAFF_FIELDS = ["name", "extension", "department", "email"] as const satisfies StaffField[];
 
-export const staffRow = (name = "", extension = "", department = ""): StaffRow => ({ name, extension, department });
+export const staffRow = (name = "", extension = "", department = "", email = ""): StaffRow => ({
+  name,
+  extension,
+  department,
+  email,
+});
+
+/** The longest email address the API takes (backend/schemas/tenant.py). */
+export const STAFF_EMAIL_MAX = 254;
+/** An address as the duplicate check compares it: trimmed, in any case. */
+export const staffEmailKey = (email: string) => email.trim().toLowerCase();
 
 /** A row with no name and no extension is ignored on save, whatever department it has. */
 export const isBlankStaffRow = (row: StaffRow) => !row.name.trim() && !row.extension.trim();
@@ -396,8 +406,11 @@ export const isBlankStaffRow = (row: StaffRow) => !row.name.trim() && !row.exten
 /** A name as the duplicate check compares it: tidied, in any case. */
 export const staffKey = (name: string) => tidyName(name).toLowerCase();
 
-const staffRows = z.array(z.object({ name: z.string(), extension: z.string(), department: z.string() })).superRefine((rows, ctx) => {
+const staffRows = z
+  .array(z.object({ name: z.string(), extension: z.string(), department: z.string(), email: z.string() }))
+  .superRefine((rows, ctx) => {
   const seen = new Set<string>();
+  const emails = new Map<string, string>(); // address (any case) -> the first person using it
   let filled = 0;
   rows.forEach((row, i) => {
     if (isBlankStaffRow(row)) return;
@@ -418,6 +431,19 @@ const staffRows = z.array(z.object({ name: z.string(), extension: z.string(), de
       ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Enter an extension." });
     } else if (!EXTENSION_RE.test(extension)) {
       ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Use digits only, up to 15." });
+    }
+    const email = row.email.trim();
+    if (email) {
+      const other = emails.get(staffEmailKey(email));
+      if (charCount(email) > STAFF_EMAIL_MAX) {
+        ctx.addIssue({ code: "custom", path: [i, "email"], message: `Use up to ${STAFF_EMAIL_MAX} characters.` });
+      } else if (!z.string().email().safeParse(email).success) {
+        ctx.addIssue({ code: "custom", path: [i, "email"], message: "Enter a valid email address." });
+      } else if (other !== undefined) {
+        ctx.addIssue({ code: "custom", path: [i, "email"], message: `${email} is already used by ${other}.` });
+      } else {
+        emails.set(staffEmailKey(email), name || "someone else");
+      }
     }
   });
   if (filled > MAX_STAFF) ctx.addIssue({ code: "custom", message: `Up to ${MAX_STAFF} people.` });
@@ -453,6 +479,8 @@ const prefixesValid = (text: string) => parsePrefixes(text).every((p) => /^[0-9]
 export interface StaffWarning {
   kind: "missing" | "format" | "length" | "shared";
   message: string;
+  /** The rows (positions in the list given) the warning is about. */
+  rows: number[];
 }
 
 const namesList = (names: string[]) =>
@@ -465,32 +493,34 @@ const namesList = (names: string[]) =>
 export function staffWarnings(rows: StaffRow[], extensionLength: string): StaffWarning[] {
   const length = /^\d{1,2}$/.test(extensionLength.trim()) ? Number(extensionLength.trim()) : null;
   const warnings: StaffWarning[] = [];
-  const byExtension = new Map<string, string[]>();
-  for (const row of rows) {
+  const byExtension = new Map<string, Array<{ name: string; index: number }>>();
+  for (const [index, row] of rows.entries()) {
     if (isBlankStaffRow(row)) continue;
     const name = tidyName(row.name) || "Someone without a name";
     const extension = row.extension.trim();
     if (!extension) {
-      warnings.push({ kind: "missing", message: `${name} has no extension, so they can't be recognised when they call in.` });
+      warnings.push({ kind: "missing", message: `${name} has no extension, so they can't be recognised when they call in.`, rows: [index] });
       continue;
     }
     if (!EXTENSION_RE.test(extension)) {
-      warnings.push({ kind: "format", message: `${name}'s extension ${extension} isn't digits only.` });
+      warnings.push({ kind: "format", message: `${name}'s extension ${extension} isn't digits only.`, rows: [index] });
       continue;
     }
     if (length && extension.length !== length) {
       warnings.push({
         kind: "length",
         message: `${name}'s extension ${extension} isn't ${length} digits, the extension length under Staff recognition.`,
+        rows: [index],
       });
     }
-    byExtension.set(extension, [...(byExtension.get(extension) ?? []), name]);
+    byExtension.set(extension, [...(byExtension.get(extension) ?? []), { name, index }]);
   }
-  for (const [extension, names] of byExtension) {
-    if (names.length > 1) {
+  for (const [extension, people] of byExtension) {
+    if (people.length > 1) {
       warnings.push({
         kind: "shared",
-        message: `${namesList(names)} share extension ${extension}, so the receptionist asks which of them is calling.`,
+        message: `${namesList(people.map((p) => p.name))} share extension ${extension}, so the receptionist asks which of them is calling.`,
+        rows: people.map((p) => p.index),
       });
     }
   }
@@ -737,7 +767,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) =>
       departmentRow(name, extension, tenant.department_options?.[name]),
     ),
-    staff: (tenant.staff_directory ?? []).map((p) => staffRow(p.name, p.extension, p.department ?? "")),
+    staff: (tenant.staff_directory ?? []).map((p) => staffRow(p.name, p.extension, p.department ?? "", p.email ?? "")),
     staff_extension_length: tenant.staff_extension_length ? String(tenant.staff_extension_length) : "",
     staff_strip_prefixes: (tenant.staff_strip_prefixes ?? []).join(", "),
     staff_match_caller_name: tenant.staff_match_caller_name ?? false,
@@ -773,7 +803,13 @@ export function departmentOptionsDict(rows: DepartmentRow[]): Record<string, Dep
 export function staffList(rows: StaffRow[]): StaffMember[] {
   return rows
     .filter((row) => !isBlankStaffRow(row))
-    .map((row) => ({ name: tidyName(row.name), extension: row.extension.trim(), department: row.department || null }));
+        // Every row sends its email (null for none): the API keeps only what it's sent, so a row without one would clear it.
+    .map((row) => ({
+      name: tidyName(row.name),
+      extension: row.extension.trim(),
+      department: row.department || null,
+      email: row.email.trim() || null,
+    }));
 }
 
 /** The departments a person can be in: each one being edited, under the name it will save as, once, in list order. */
@@ -1012,6 +1048,7 @@ const DEPT_ORDER = 100;
 const STAFF_ORDER = 10_000;
 const STAFF_PREFIX = "staff_directory";
 const DUPLICATE_PERSON = /^There's already someone called (.+).$/;
+const EMAIL_TAKEN = /^(.+) is already used by (.+).$/;
 
 export interface ServerFieldError {
   path: SettingsPath;
@@ -1127,6 +1164,13 @@ function staffTarget(message: string, values: SettingsValues): { index: number; 
     const same = values.staff.flatMap((row, i) => (!isBlankStaffRow(row) && staffKey(row.name) === staffKey(duplicate) ? [i] : []));
     const index = same[1] ?? same[0];
     return index === undefined ? null : { index, field: "name" };
+  }
+  const taken = EMAIL_TAKEN.exec(message)?.[1];
+  if (taken) {
+    // The later of the rows with that address, as the API checks them in order.
+    const same = values.staff.flatMap((row, i) => (!isBlankStaffRow(row) && staffEmailKey(row.email) === staffEmailKey(taken) ? [i] : []));
+    const index = same[1] ?? same[0];
+    return index === undefined ? null : { index, field: "email" };
   }
   const missing = NO_DEPARTMENT.exec(message)?.[1];
   if (missing) {
