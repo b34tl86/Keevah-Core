@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Upload Departments, the Staff directory and Members from a CSV or Excel file.** Upload list and Download are next to the find box (and beside Invite someone on Members). You see every row as New, Update, No change or Error before anything is saved, then choose Add new only (the default) or Add and update. Uploads only add or update and never remove anyone. Download a template, the current list, the rows with errors, or the rows you are looking at. (#51)
+
 ## [1.21.0] - 2026-12-07
 
 Return calls on the Yeastar S-Series, a tab bar for phones, branding per organisation, find, filter and sort for long lists, and extra access for one person.

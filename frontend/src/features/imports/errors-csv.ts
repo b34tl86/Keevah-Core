@@ -19,3 +19,10 @@ export function errorsCsv(columns: string[], rows: PreviewRow[]): string {
   }
   return lines.join("\r\n") + "\r\n";
 }
+
+/** "Shown rows": the rows the find box and filters leave, as CSV text, with the same prefix rule. */
+export function rowsCsv(columns: string[], rows: Array<Record<string, string>>): string {
+  const lines = [columns.map(cell).join(",")];
+  for (const row of rows) lines.push(columns.map((c) => row[c] ?? "").map(cell).join(","));
+  return lines.join("\r\n") + "\r\n";
+}

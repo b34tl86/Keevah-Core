@@ -19,7 +19,7 @@ import { tenantKeys } from "@/features/tenants/api";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { errorMessage } from "@/lib/errors";
 import { importsApi, type ApplyResult, type ImportList, type ImportMode, type PreviewResult, type PreviewRow, type RowStatus } from "./api";
-import { errorsCsv } from "./errors-csv";
+import { errorsCsv, rowsCsv } from "./errors-csv";
 
 const STATUS_LABEL: Record<RowStatus, string> = { new: "New", update: "Update", same: "No change", error: "Error" };
 const STATUS_CLASS: Record<RowStatus, string> = {
@@ -174,6 +174,8 @@ function ImportBody({
             className="block min-h-11 w-full text-sm sm:min-h-0"
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null;
+              // Cleared so choosing the same file again (after fixing it) still counts as a new choice.
+              e.target.value = "";
               setFile(f);
               setResult(null);
               setProblem(null);
@@ -274,24 +276,33 @@ function ImportBody({
   );
 }
 
-/** Upload list, plus a Download menu for the template and the current list. */
+/** Upload list, plus a Download menu: the rows shown for anyone, the template and current list for those who can change the list. */
 export function ImportMenu({
-  tenantId, list, disabledReason, onApplied,
+  tenantId, list, canChange = true, shown, disabledReason, onApplied,
 }: {
   tenantId: number;
   list: ImportList;
+  /** Whether this person can change the list: Upload, Template and Current list show only then. */
+  canChange?: boolean;
+  /** The rows the page is showing now, by column name, for "Shown rows (CSV)". */
+  shown?: Array<Record<string, string>>;
   disabledReason?: string;
   /** Runs after an apply, once the tenant and member lists have been refreshed. */
   onApplied?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { title, columns } = IMPORT_COLUMNS[list];
+  if (!canChange && !shown) return null;
   const download = async (kind: "template" | "current", format: "csv" | "xlsx") => {
     try {
       await importsApi.download(tenantId, list, kind, format);
     } catch (e) {
       toast.error(errorMessage(e));
     }
+  };
+  const downloadShown = () => {
+    // The BOM lets Excel read Arabic names as UTF-8.
+    saveBlob(new Blob(["﻿", rowsCsv(columns, shown ?? [])], { type: "text/csv;charset=utf-8" }), `${list}-shown.csv`);
   };
   const item = (label: string, kind: "template" | "current", format: "csv" | "xlsx") => (
     <DropdownMenuItem className="min-h-11 sm:min-h-0" onSelect={() => void download(kind, format)}>
@@ -300,18 +311,20 @@ export function ImportMenu({
   );
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <ImportDialog
-        tenantId={tenantId}
-        list={list}
-        title={title}
-        columns={columns}
-        disabledReason={disabledReason}
-        onApplied={() => {
-          void queryClient.invalidateQueries({ queryKey: tenantKeys.detail(tenantId) });
-          void queryClient.invalidateQueries({ queryKey: memberKeys.all(tenantId) });
-          onApplied?.();
-        }}
-      />
+      {canChange && (
+        <ImportDialog
+          tenantId={tenantId}
+          list={list}
+          title={title}
+          columns={columns}
+          disabledReason={disabledReason}
+          onApplied={() => {
+            void queryClient.invalidateQueries({ queryKey: tenantKeys.detail(tenantId) });
+            void queryClient.invalidateQueries({ queryKey: memberKeys.all(tenantId) });
+            onApplied?.();
+          }}
+        />
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" className="min-h-11 sm:min-h-0">
@@ -320,10 +333,15 @@ export function ImportMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {item("Template (CSV)", "template", "csv")}
-          {item("Template (Excel)", "template", "xlsx")}
-          {item("Current list (CSV)", "current", "csv")}
-          {item("Current list (Excel)", "current", "xlsx")}
+          {canChange && item("Template (CSV)", "template", "csv")}
+          {canChange && item("Template (Excel)", "template", "xlsx")}
+          {canChange && item("Current list (CSV)", "current", "csv")}
+          {canChange && item("Current list (Excel)", "current", "xlsx")}
+          {shown && (
+            <DropdownMenuItem className="min-h-11 sm:min-h-0" onSelect={downloadShown}>
+              Shown rows (CSV)
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

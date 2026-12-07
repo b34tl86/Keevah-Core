@@ -1,6 +1,6 @@
 // The find box, Filter menu, count line and Clear for a long list. Pairs with useListControls.
 import { FilterIcon, SearchIcon } from "lucide-react";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -23,11 +23,14 @@ export function ListToolbar<F extends string>({
   controls,
   searchLabel,
   filters,
+  actions,
 }: {
   controls: ToolbarControls<F>;
   searchLabel: string;
   /** Which of the controls' filters to offer, in order; all when omitted. */
   filters?: F[];
+  /** Buttons that sit after the Filter button, such as an upload menu. */
+  actions?: ReactNode;
 }) {
   const id = useId();
   const names = filters ?? (Object.keys(controls.filters) as F[]);
@@ -39,7 +42,7 @@ export function ListToolbar<F extends string>({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-start gap-2">
         <div className="relative min-w-48 flex-1">
           <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -92,6 +95,7 @@ export function ListToolbar<F extends string>({
             </PopoverContent>
           </Popover>
         )}
+        {actions}
       </div>
       {/* Always mounted so screen readers hear the count and the sort change. */}
       <div className="flex min-h-5 items-center gap-3 text-sm text-muted-foreground">
