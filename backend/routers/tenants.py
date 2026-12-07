@@ -131,8 +131,19 @@ def _options(value: dict | None) -> dict:
     return out
 
 
+def _address(value: object) -> object:
+    """An email address as saved: trimmed, with its domain in lower case (the part before the @ keeps its case)."""
+    value = _text(value)
+    if isinstance(value, str) and "@" in value:
+        local, _, domain = value.rpartition("@")
+        return f"{local}@{domain.lower()}"
+    return value
+
+
 def _people(value: list | None) -> list:
-    return [{k: _text(v) for k, v in dict(person).items()} for person in value or []]
+    """Staff as saved: text trimmed, an email with its domain lower-cased, and a missing email the same as none."""
+    return [{"email": None, **{k: _address(v) if k == "email" else _text(v) for k, v in dict(person).items()}}
+            for person in value or []]
 
 
 _NORMALISE = {"opening_hours": _hours, "department_options": _options, "staff_directory": _people,

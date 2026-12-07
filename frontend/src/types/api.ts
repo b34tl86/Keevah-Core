@@ -206,6 +206,8 @@ export interface StaffMember {
   name: string;
   extension: string;
   department: string | null;
+  /** Optional, unique in the organisation ignoring case; null when not set. */
+  email?: string | null;
 }
 
 /** CallLogOut */

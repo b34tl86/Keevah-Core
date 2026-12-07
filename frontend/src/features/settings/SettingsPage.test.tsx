@@ -1047,8 +1047,8 @@ describe("SettingsPage: departments", () => {
 });
 
 describe("SettingsPage: staff", () => {
-  const JOHN = { name: "John Smith", extension: "1023", department: "billing" };
-  const SAM = { name: "Sam Lee", extension: "1024", department: "support" };
+  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null };
+  const SAM = { name: "Sam Lee", extension: "1024", department: "support", email: null };
   const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
   /** The Department select on the staff row whose name field holds `name`. */
   const departmentOf = async (name: string) => {
@@ -1164,7 +1164,7 @@ describe("SettingsPage: staff", () => {
       {
         caller_id: "sip:91023@pbx",
         caller_name: null,
-        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing" }],
+        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing", email: null }],
         staff_extension_length: null,
         staff_strip_prefixes: ["9"],
         staff_match_caller_name: false,
@@ -2530,5 +2530,560 @@ describe("SettingsPage: Allow branding", () => {
     renderSettings({ me: makeMe("owner"), page: "phone-system" });
     await screen.findByLabelText("PBX host / IP");
     expect(screen.queryByRole("checkbox", { name: "Allow branding" })).not.toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: staff directory list", () => {
+  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com" };
+  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null };
+  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com" };
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
+  const names = (staff: HTMLElement) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .map((el) => (el as HTMLInputElement).value);
+  const rowOf = (staff: HTMLElement, name: string) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .find((el) => (el as HTMLInputElement).value === name)!
+      .closest("li")!;
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("edits the person on screen while a find narrows the list to the third", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "cy");
+    expect(names(staff)).toEqual(["Cy Young"]);
+    expect(within(staff).getAllByRole("status")[0]).toHaveTextContent("Showing 1 of 3");
+
+    const name = within(staff).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Cyrus Young");
+    await user.click(within(staff).getByRole("button", { name: "Clear" }));
+    expect(names(staff)).toEqual(["Ann Lee", "Bob Ray", "Cyrus Young"]);
+
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([ANN, BOB, { ...CY, name: "Cyrus Young" }]);
+  });
+
+  it("filters by department, PIN, email and warning", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ staff_directory: [ANN, BOB, { ...CY, extension: "1001" }], staff_with_pin: ["Bob Ray"] }),
+    });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.click(within(staff).getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Support" }));
+    expect(names(staff)).toEqual(["Bob Ray"]);
+    await user.click(screen.getByRole("checkbox", { name: "Support" }));
+    await user.click(screen.getByRole("checkbox", { name: "No email" }));
+    expect(names(staff)).toEqual(["Bob Ray"]);
+    await user.click(screen.getByRole("checkbox", { name: "No email" }));
+    await user.click(screen.getByRole("checkbox", { name: "Has a warning" }));
+    expect(names(staff)).toEqual(["Ann Lee", "Cy Young"]);
+    await user.click(screen.getByRole("checkbox", { name: "Has a warning" }));
+    await user.click(screen.getByRole("checkbox", { name: "PIN set" }));
+    expect(names(staff)).toEqual(["Bob Ray"]);
+  });
+
+  it("shows a hidden row that has an error on Save, and focuses the field that is wrong", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    // Changed without leaving the field, so it isn't checked (and shown) until Save.
+    fireEvent.change(within(rowOf(staff, "Cy Young")).getByRole("textbox", { name: "Extension" }), { target: { value: "" } });
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "ann");
+    expect(names(staff)).toEqual(["Ann Lee"]);
+
+    await user.click(saveButton());
+    const extension = await waitFor(() => {
+      const box = within(rowOf(staff, "Cy Young")).getByRole("textbox", { name: "Extension" });
+      expect(box).toHaveFocus();
+      return box;
+    });
+    expect(extension).toBeInvalid();
+    expect(within(rowOf(staff, "Cy Young")).getByText("Enter an extension.")).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+  });
+
+  it("clears the find box and filters on Add person, then focuses the new row", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const find = within(staff).getByRole("searchbox", { name: "Find a person" });
+    await user.type(find, "ann");
+    await user.click(within(staff).getByRole("button", { name: "Add person" }));
+
+    expect(find).toHaveValue("");
+    await waitFor(() => expect(names(staff)).toHaveLength(4));
+    await waitFor(() => expect(within(rowOf(staff, "")).getByRole("textbox", { name: "Name" })).toHaveFocus());
+  });
+
+  it("does not save the form on Enter in the find box", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("textbox", { name: "Extension" }), "5");
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "ann{Enter}");
+    expect(puts).toHaveLength(0);
+  });
+
+  it("has a PIN icon that says PIN set or No PIN, and a warning icon named by the warning", async () => {
+    mockTenantApi({
+      tenant: makeTenant({
+        staff_directory: [ANN, BOB, { ...CY, extension: "1001" }],
+        staff_with_pin: ["Ann Lee"],
+      }),
+    });
+    renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const shared = "Ann Lee and Cy Young share extension 1001, so the receptionist asks which of them is calling.";
+    const ann = rowOf(staff, "Ann Lee");
+    expect(within(ann).getByRole("img", { name: "PIN set" })).toBeInTheDocument();
+    expect(within(ann).getByRole("img", { name: shared })).toBeInTheDocument();
+    const bob = rowOf(staff, "Bob Ray");
+    expect(within(bob).getByRole("img", { name: "No PIN" })).toBeInTheDocument();
+    expect(within(bob).queryByRole("img", { name: /share extension/ })).not.toBeInTheDocument();
+    expect(within(rowOf(staff, "Cy Young")).getByRole("img", { name: shared })).toBeInTheDocument();
+    // The summary stays at the bottom too.
+    expect(screen.getByText("Check these extensions")).toBeInTheDocument();
+  });
+
+  it("checks an email address, and that no one else has it", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const email = within(rowOf(staff, "Bob Ray")).getByRole("textbox", { name: "Email" });
+    await user.type(email, "nope");
+    await user.tab();
+    expect(await within(staff).findByText("Enter a valid email address.")).toBeInTheDocument();
+    expect(email).toBeInvalid();
+
+    await user.clear(email);
+    await user.type(email, "ANN@x.com");
+    await user.tab();
+    expect(await within(staff).findByText("ANN@x.com is already used by Ann Lee.")).toBeInTheDocument();
+    await user.click(saveButton());
+    expect(puts).toHaveLength(0);
+
+    await user.clear(email);
+    await user.type(email, "bob@x.com");
+    await user.tab();
+    await waitFor(() => expect(within(staff).queryByText(/already used by/)).not.toBeInTheDocument());
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([ANN, { ...BOB, email: "bob@x.com" }]);
+  });
+
+  it("keeps every existing email when saving after an unrelated edit", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const extension = within(rowOf(staff, "Bob Ray")).getByRole("textbox", { name: "Extension" });
+    await user.clear(extension);
+    await user.type(extension, "2002");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory?.map((p) => p.email)).toEqual(["ann@x.com", null, "cy@x.com"]);
+  });
+
+  it("shows the list sorted by a column, and still saves it in the saved order", async () => {
+    const ZED = { name: "Zed Ng", extension: "1010", department: null, email: null };
+    const AMY = { name: "Amy Fox", extension: "1011", department: null, email: null };
+    const MIA = { name: "Mia Poe", extension: "1012", department: null, email: null };
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ZED, AMY, MIA] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    expect(names(staff)).toEqual(["Zed Ng", "Amy Fox", "Mia Poe"]);
+    // The wide-screen headings and the narrow-screen strip both render in jsdom: use the first.
+    await user.click(within(staff).getAllByRole("button", { name: "Name" })[0]!);
+    expect(names(staff)).toEqual(["Amy Fox", "Mia Poe", "Zed Ng"]);
+    expect(within(staff).getAllByText("Sorted by Name, A to Z").length).toBeGreaterThan(0);
+    await user.click(within(staff).getAllByRole("button", { name: "Name" })[0]!);
+    expect(names(staff)).toEqual(["Zed Ng", "Mia Poe", "Amy Fox"]);
+
+    const extension = within(rowOf(staff, "Amy Fox")).getByRole("textbox", { name: "Extension" });
+    await user.clear(extension);
+    await user.type(extension, "1099");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.staff_directory).toEqual([ZED, { ...AMY, extension: "1099" }, MIA]);
+  });
+});
+
+describe("SettingsPage: staff directory list, fix round 1", () => {
+  const ALI = { name: "Ali Noor", extension: "1001", department: null, email: null };
+  const BOB = { name: "Bob Ray", extension: "1002", department: null, email: null };
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
+  const names = (staff: HTMLElement) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .map((el) => (el as HTMLInputElement).value);
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("keeps the row being edited, and its focus, until focus leaves it", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ALI, BOB] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.type(within(staff).getByRole("searchbox", { name: "Find a person" }), "ali");
+    expect(names(staff)).toEqual(["Ali Noor"]);
+
+    const name = within(staff).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Omar");
+    expect(names(staff)).toEqual(["Omar"]);
+    expect(name).toHaveFocus();
+
+    await user.click(within(staff).getByRole("searchbox", { name: "Find a person" }));
+    await waitFor(() => expect(within(staff).queryByDisplayValue("Omar")).not.toBeInTheDocument());
+  });
+
+  it("shows the warning text when the warning icon takes focus", async () => {
+    mockTenantApi({
+      tenant: makeTenant({ staff_directory: [ALI, { ...BOB, extension: "1001" }] }),
+    });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    const shared = "Ali Noor and Bob Ray share extension 1001, so the receptionist asks which of them is calling.";
+    const icon = within(staff).getAllByRole("img", { name: shared })[0]!;
+    expect(icon).toHaveAttribute("tabindex", "0");
+    await user.click(within(staff).getAllByRole("textbox", { name: "Email" })[0]!);
+    await user.tab();
+    expect(icon).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(shared);
+  });
+});
+
+describe("SettingsPage: find, filter and sort departments", () => {
+  const tenant = () =>
+    makeTenant({
+      department_extensions: { billing: "1001", sales: "1003", support: "1002" },
+      department_options: {
+        billing: { transfer: "cold", notes_email: "", send_notes: "never" },
+        sales: { transfer: "warm", notes_email: "sales@acme.test", send_notes: "always" },
+      },
+      waiting_audio: {
+        default: { source: "tone", track: null, file_id: null, messages: [], message_every: 45 },
+        departments: { sales: { source: "silence", track: null, file_id: null, messages: false } },
+      },
+    });
+  const names = () => screen.getAllByRole("textbox", { name: "Department name" }).map((el) => (el as HTMLInputElement).value);
+  const pick = async (user: UserEvent, option: string) => {
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    // Focus leaving a row releases its held order a frame later.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await user.click(await screen.findByRole("checkbox", { name: option }));
+  };
+
+  it("the Warm filter shows only the warm departments", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+    expect(names()).toEqual(["billing", "sales", "support"]);
+
+    await pick(user, "Warm");
+    expect(names()).toEqual(["sales", "support"]);
+    expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
+  });
+
+  it("editing a filtered department edits that one, and saves the form's own order", async () => {
+    const { puts } = mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await pick(user, "Warm");
+    // Sorted by extension, descending: the order on screen is no longer the form's.
+    await user.click(screen.getByRole("button", { name: "Extension" }));
+    await user.click(screen.getByRole("button", { name: "Extension" }));
+    expect(names()).toEqual(["sales", "support"]);
+    const extension = screen.getAllByRole("textbox", { name: "Extension" })[1]!;
+    await user.clear(extension);
+    await user.type(extension, "1999");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_extensions).toEqual({ billing: "1001", sales: "1003", support: "1999" });
+  });
+
+  it("Add department clears the view so the new row shows", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await pick(user, "Warm");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    expect(names()).toHaveLength(4);
+    expect(screen.queryByText(/^Showing /)).toBeNull();
+    expect(screen.getAllByRole("textbox", { name: "Department name" })[3]).toHaveFocus();
+  });
+
+  it("has its own waiting audio uses the organisation's waiting-audio settings", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await pick(user, "Has its own waiting audio");
+    expect(names()).toEqual(["sales"]);
+    await user.click(screen.getByRole("checkbox", { name: "Has its own waiting audio" }));
+    await user.click(screen.getByRole("checkbox", { name: "Uses the organisation's" }));
+    expect(names()).toEqual(["billing", "support"]);
+  });
+
+  it("finds by name, extension or notes email", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+
+    await user.type(find, "SALES@acme");
+    expect(names()).toEqual(["sales"]);
+    await user.clear(find);
+    await user.type(find, "1002");
+    expect(names()).toEqual(["support"]);
+  });
+
+  it("a row with an error shows even when the filter hides it", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+
+    // Billing (cold) gets a bad notes email, then the Warm filter would hide it: its error keeps it on show.
+    const email = screen.getAllByRole("textbox", { name: /^Notes email for / })[0]!;
+    await user.type(email, "not-an-email");
+    await user.click(saveButton());
+    await waitFor(() => expect(email).toHaveAttribute("aria-invalid", "true"));
+    await pick(user, "Warm");
+    expect(names()).toEqual(["sales", "support", "billing"]);
+    // Fixed, and it is filtered out like any other cold department.
+    await user.keyboard("{Escape}");
+    const fix = screen.getByRole("textbox", { name: "Notes email for billing" });
+    await user.clear(fix);
+    await user.type(fix, "billing@acme.test");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    await waitFor(() => expect(names()).toEqual(["sales", "support"]));
+  });
+
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const nameInput = (value: string) =>
+    screen.getAllByRole("textbox", { name: "Department name" }).find((el) => (el as HTMLInputElement).value === value)!;
+  const renameTo = async (user: UserEvent, from: string, to: string) => {
+    const input = nameInput(from);
+    await user.clear(input);
+    await user.type(input, to);
+    return input;
+  };
+
+  it("holds the order while you edit, and keeps it when you click text inside the list", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    await user.click(screen.getByRole("button", { name: "Department name" }));
+    await pick(user, "Warm");
+    await user.keyboard("{Escape}");
+    expect(names()).toEqual(["sales", "support"]);
+
+    // Support would sort first as "alpha", but not while it is being edited.
+    const input = await renameTo(user, "support", "alpha");
+    expect(names()).toEqual(["sales", "alpha"]);
+    // Text that can't take focus: focus drops to the page, but the click was inside the list.
+    await user.click(input.closest("li")!);
+    await frame();
+    await frame();
+    expect(names()).toEqual(["sales", "alpha"]);
+
+    await user.click(find);
+    await waitFor(() => expect(names()).toEqual(["alpha", "sales"]));
+  });
+
+  it("tabbing from row to row doesn't reorder, and leaving the list re-applies the order", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    expect(names()).toEqual(["billing", "sales", "support"]);
+    await user.click(screen.getByRole("button", { name: "Department name" }));
+
+    // Billing becomes "zeta", last by name, but it keeps its place while focus stays in the list.
+    await renameTo(user, "billing", "zeta");
+    for (let i = 0; i < 30 && document.activeElement !== nameInput("sales"); i++) await user.tab();
+    expect(nameInput("sales")).toHaveFocus();
+    await frame();
+    await frame();
+    expect(names()).toEqual(["zeta", "sales", "support"]);
+
+    await user.click(find);
+    await waitFor(() => expect(names()).toEqual(["sales", "support", "zeta"]));
+  });
+
+  it("a renamed department keeps its own waiting audio until saved; a new row has none", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    await pick(user, "Has its own waiting audio");
+    await user.keyboard("{Escape}");
+    expect(names()).toEqual(["sales"]);
+
+    await renameTo(user, "sales", "sales_team");
+    await user.click(find);
+    await frame();
+    expect(names()).toEqual(["sales_team"]);
+
+    // A new row (Add clears the view) isn't in the filter, whatever it's called.
+    await user.click(screen.getByRole("button", { name: "Add department" }));
+    await user.type(screen.getAllByRole("textbox", { name: "Department name" })[3]!, "sales");
+    await pick(user, "Has its own waiting audio");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(names()).toEqual(["sales_team"]));
+  });
+
+  it("sorts by name and says so", async () => {
+    mockTenantApi({ tenant: tenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+    const header = screen.getByRole("columnheader", { name: /Department name/ });
+    expect(header).toHaveAttribute("aria-sort", "none");
+
+    await user.click(within(header).getByRole("button"));
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+    await user.click(within(header).getByRole("button"));
+    expect(names()).toEqual(["support", "sales", "billing"]);
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(screen.getByText("Sorted by Department name, Z to A")).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: people lists, fix round 2", () => {
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
+  const names = (staff: HTMLElement) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .map((el) => (el as HTMLInputElement).value);
+  const nameOf = (staff: HTMLElement, value: string) =>
+    within(staff)
+      .getAllByRole("textbox", { name: "Name" })
+      .find((el) => (el as HTMLInputElement).value === value)!;
+  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com" };
+  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null };
+  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com" };
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("staff: tabbing from row to row doesn't reorder, and leaving the list re-applies the order", async () => {
+    const ZED = { name: "Zed Ng", extension: "1010", department: null, email: null };
+    const AMY = { name: "Amy Fox", extension: "1011", department: null, email: null };
+    const MIA = { name: "Mia Poe", extension: "1012", department: null, email: null };
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ZED, AMY, MIA] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.click(within(staff).getAllByRole("button", { name: "Name" })[0]!);
+    expect(names(staff)).toEqual(["Amy Fox", "Mia Poe", "Zed Ng"]);
+
+    const amy = nameOf(staff, "Amy Fox");
+    await user.clear(amy);
+    await user.type(amy, "Zzz");
+    for (let i = 0; i < 30 && document.activeElement !== nameOf(staff, "Mia Poe"); i++) await user.tab();
+    expect(nameOf(staff, "Mia Poe")).toHaveFocus();
+    await frame();
+    await frame();
+    expect(names(staff)).toEqual(["Zzz", "Mia Poe", "Zed Ng"]);
+
+    await user.click(within(staff).getByRole("searchbox", { name: "Find a person" }));
+    await waitFor(() => expect(names(staff)).toEqual(["Mia Poe", "Zed Ng", "Zzz"]));
+  });
+
+  it("staff: typing in the find box doesn't pull focus into a hidden row that has an error", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, BOB, CY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    fireEvent.change(within(staff).getAllByRole("textbox", { name: "Extension" })[2]!, { target: { value: "" } });
+    await user.click(saveButton());
+    await waitFor(() => expect(within(staff).getByText("Enter an extension.")).toBeInTheDocument());
+
+    const find = within(staff).getByRole("searchbox", { name: "Find a person" });
+    await user.click(find);
+    await frame();
+    await user.type(find, "ann");
+    await frame();
+    expect(find).toHaveValue("ann");
+    expect(find).toHaveFocus();
+    expect(names(staff)).toEqual(["Ann Lee", "Cy Young"]);
+  });
+
+  it("staff: opens in the saved order, and Saved order brings it back", async () => {
+    const ZED = { name: "Zed Ng", extension: "1010", department: null, email: null };
+    const AMY = { name: "Amy Fox", extension: "1011", department: null, email: null };
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ZED, AMY] }) });
+    const { user } = renderSettings({ page: "staff" });
+
+    const staff = await staffSection();
+    await user.click(within(staff).getAllByRole("button", { name: "Name" })[0]!);
+    expect(names(staff)).toEqual(["Amy Fox", "Zed Ng"]);
+    await user.click(within(staff).getByRole("button", { name: "Saved order" }));
+    expect(names(staff)).toEqual(["Zed Ng", "Amy Fox"]);
+  });
+
+  it("staff: the warning icon has a phone-sized hit area", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [ANN, { ...BOB, extension: "1001" }] }) });
+    renderSettings({ page: "staff" });
+    const staff = await staffSection();
+    const icon = within(staff).getAllByRole("img", { name: /share extension 1001/ })[0]!;
+    expect(icon.className).toContain("pointer-coarse:after:-inset-2.5");
+  });
+
+  const deptTenant = () =>
+    makeTenant({
+      department_extensions: { billing: "1001", sales: "1003", support: "1002" },
+      department_options: {
+        billing: { transfer: "cold", notes_email: "", send_notes: "never" },
+        sales: { transfer: "warm", notes_email: "sales@acme.test", send_notes: "always" },
+      },
+    });
+  const deptNames = () => screen.getAllByRole("textbox", { name: "Department name" }).map((el) => (el as HTMLInputElement).value);
+
+  it("departments: Enter in the find box doesn't save the form", async () => {
+    const { puts } = mockTenantApi({ tenant: deptTenant() });
+    const { user } = renderSettings({ page: "departments" });
+    const find = await screen.findByRole("searchbox", { name: "Find a department" });
+    await user.type(screen.getAllByRole("textbox", { name: "Extension" })[0]!, "5");
+    await user.type(find, "sales{Enter}");
+    await frame();
+    expect(puts).toHaveLength(0);
+  });
+
+  it("departments: opens in the saved order, and Saved order brings it back", async () => {
+    mockTenantApi({ tenant: deptTenant() });
+    const { user } = renderSettings({ page: "departments" });
+    await screen.findByRole("searchbox", { name: "Find a department" });
+    expect(screen.getByRole("columnheader", { name: /Department name/ })).toHaveAttribute("aria-sort", "none");
+
+    await user.click(screen.getByRole("button", { name: "Department name" }));
+    await user.click(screen.getByRole("button", { name: "Department name" }));
+    expect(deptNames()).toEqual(["support", "sales", "billing"]);
+    await user.click(screen.getByRole("button", { name: "Saved order" }));
+    expect(deptNames()).toEqual(["billing", "sales", "support"]);
   });
 });
