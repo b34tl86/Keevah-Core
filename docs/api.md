@@ -282,14 +282,14 @@ These belong to the dashboard, not the token API: they use a signed-in session, 
 
 ## Uploading lists (dashboard routes)
 
-These belong to the dashboard, not the token API: they use a signed-in session. `{list}` is `departments`, `staff` or `members`, so there are twelve routes. Departments and staff need `settings.departments`; members need `members.invite` (and `members.change_role` for each row that changes an existing member). Preview and apply are limited to 20 an hour for each person. A file is at most 1,048,576 bytes (413 above that) and 1,000 data rows; a file that can't be read, or lacks a required column, answers 422 with the reason.
+These belong to the dashboard, not the token API: they use a signed-in session. `{list}` is `departments`, `staff` or `members`, so there are twelve routes. Departments and staff need `settings.departments`; members need `members.invite` (and `members.change_role` for each row that changes an existing member). Each route has its own count, so each person gets 20 previews and 20 applies an hour for each list. A file is at most 1,048,576 bytes (413 above that) and 1,000 data rows; a file that can't be read, or lacks a required column, answers 422 with the reason.
 
 | Route | |
 | --- | --- |
 | `POST /api/tenants/{id}/imports/{list}/preview` | Multipart `file` (CSV or xlsx). Reads it and saves nothing: `rows` (`line`, `status` of `new`, `update`, `same` or `error`, `reason`, `values`), `counts` and `over_limit`. `line` is the spreadsheet row, the headings being row 1 |
 | `POST /api/tenants/{id}/imports/{list}/apply` | Multipart `file` and `mode` (`add` or `add_update`). Reads the file again and saves the valid rows: `added`, `updated`, `skipped` and `errors` (`line`, `reason`). Audited as `import.departments`, `import.staff` or `import.members` |
-| `GET /api/tenants/{id}/imports/{list}/template?format=csv|xlsx` | An empty file with the columns for that list |
-| `GET /api/tenants/{id}/imports/{list}/current?format=csv|xlsx` | The list as it is now, in the same columns. Cells that start like a formula get a `'` in front. PINs are never included |
+| `GET /api/tenants/{id}/imports/{list}/template?format=csv` or `?format=xlsx` | An empty file with the columns for that list |
+| `GET /api/tenants/{id}/imports/{list}/current?format=csv` or `?format=xlsx` | The list as it is now, in the same columns. Cells that start like a formula get a `'` in front, and an upload takes one leading `'` off only when `=`, `+`, `-` or `@` follows it. PINs are never included |
 
 ## For Keevah developers: sending an event
 

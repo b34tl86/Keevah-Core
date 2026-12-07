@@ -3176,3 +3176,37 @@ describe("SettingsPage: uploading lists (#51)", () => {
     expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Department,Email\r\nMia Park,1030,support,\r\n");
   });
 });
+
+describe("SettingsPage: uploading departments (#51)", () => {
+  it("shows the new department after Apply and leaves the form clean", async () => {
+    let applied = false;
+    mockTenantApi({
+      get: () =>
+        HttpResponse.json(
+          makeTenant({ department_extensions: applied ? { billing: "1001", support: "1002", sales: "1003" } : { billing: "1001", support: "1002" } }),
+        ),
+    });
+    server.use(
+      http.post("/api/tenants/:id/imports/departments/preview", () =>
+        HttpResponse.json({
+          rows: [{ line: 2, status: "new", reason: null, values: { Name: "sales", Extension: "1003", Transfer: "", "Notes email": "" } }],
+          counts: { new: 1, update: 0, same: 0, error: 0 },
+          over_limit: 0,
+        }),
+      ),
+      http.post("/api/tenants/:id/imports/departments/apply", () => {
+        applied = true;
+        return HttpResponse.json({ added: 1, updated: 0, skipped: 0, errors: [] });
+      }),
+    );
+    const { user } = renderSettings({ page: "departments" });
+    const departments = await screen.findByRole("region", { name: "Departments" });
+    expect(within(departments).queryByDisplayValue("sales")).not.toBeInTheDocument();
+    await user.click(within(departments).getByRole("button", { name: "Upload list" }));
+    await user.upload(await screen.findByLabelText(/choose a file/i), testFile(["Name,Extension\nsales,1003\n"], "d.csv", "text/csv"));
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    expect(await within(departments).findByDisplayValue("sales")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+  });
+});
