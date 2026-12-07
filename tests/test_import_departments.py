@@ -227,3 +227,13 @@ def test_manager_can_upload(manager_client, tenant):
     assert post(manager_client, tenant, "preview", HEADER + "Sales,1,,\n").status_code == 200
 
 
+
+
+def test_new_department_starts_from_the_defaults_not_leftover_options(owner_client, tenant, db):
+    tenant.department_options = {"sales": {"transfer": "cold", "notes_email": "old@acme.example.com",
+                                           "send_notes": "always"}}
+    db.commit()
+    post(owner_client, tenant, "apply", HEADER + "Sales,1003,,\n", mode="add")
+    reload(db, tenant)
+    assert tenant.department_extensions["sales"] == "1003"
+    assert tenant.department_options["sales"] == {"transfer": "warm", "notes_email": None, "send_notes": "never"}
