@@ -1,10 +1,12 @@
-"""A size limit on report request bodies (a pasted list of caller numbers), checked before the app reads a byte.
+"""A size limit on request bodies, checked before the app reads a byte: report bodies (a pasted list of caller numbers)
+under /api/reports, and list uploads under /api/tenants/{id}/imports/ (a 1 MB file plus the multipart framing).
 
 The body's declared length decides: over the limit is 413, and a chunked body is 411, even with a length too. Uvicorn
 (h11) never passes on more bytes than the declared length, so the length bounds what the app reads. A request with
 neither a length nor chunked encoding has no body, and passes.
 """
 import json
+import re
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -14,15 +16,22 @@ _WITH_BODY = frozenset({"POST", "PUT", "PATCH"})
 
 
 class BodyLimit:
-    def __init__(self, app: ASGIApp, *, prefix: str = "/api/reports", max_bytes: int = 1_048_576) -> None:
+    def __init__(self, app: ASGIApp, *, prefix: str = "/api/reports", max_bytes: int = 1_048_576,
+                 pattern: str | None = None, detail: str = BODY_TOO_BIG) -> None:
+        """`pattern` (a regular expression matched at the start of the path) replaces `prefix` when given."""
         self.app = app
         self.prefix = prefix
         self.max_bytes = max_bytes
+        self.pattern = re.compile(pattern) if pattern else None
+        self.detail = detail
 
     def _covers(self, scope: Scope) -> bool:
         path = scope.get("path", "")
-        return (scope["type"] == "http" and scope.get("method") in _WITH_BODY
-                and (path == self.prefix or path.startswith(self.prefix + "/")))
+        if scope["type"] != "http" or scope.get("method") not in _WITH_BODY:
+            return False
+        if self.pattern is not None:
+            return self.pattern.match(path) is not None
+        return path == self.prefix or path.startswith(self.prefix + "/")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not self._covers(scope):
@@ -40,7 +49,7 @@ class BodyLimit:
                 await _refuse(send, 411, LENGTH_REQUIRED)
                 return
             if size > self.max_bytes:
-                await _refuse(send, 413, BODY_TOO_BIG)
+                await _refuse(send, 413, self.detail)
                 return
         await self.app(scope, receive, send)
 

@@ -7,7 +7,10 @@ import { ListToolbar } from "@/components/common/ListToolbar";
 import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
+import { ImportMenu } from "@/features/imports/ImportDialog";
 import { Input } from "@/components/ui/input";
+import { useUser } from "@/auth/auth";
+import { can } from "@/lib/capabilities";
 import { useHeldOrder } from "@/hooks/use-held-order";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { pluralize } from "@/lib/format";
@@ -32,6 +35,7 @@ const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start
 // From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
 // The header uses it with "!" so it wins over ROW_GRID's own columns at that width.
 const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]!";
+const UNSAVED = "Save or discard your changes first.";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
   `Cold puts the caller straight through. Warm: ${receptionist} asks your colleague first. Use Cold for ring groups, queues or menus.`;
@@ -95,12 +99,19 @@ export function DepartmentsSection({
   form,
   tenantId,
   savedNames,
+  dirty = false,
+  onImported,
 }: {
   form: UseFormReturn<SettingsValues>;
   tenantId: number;
   /** Department names currently saved on the server. Removing one of these asks first. */
   savedNames: ReadonlySet<string>;
+  /** The settings form has unsaved changes, so an upload (which saves at once) would clash with them. */
+  dirty?: boolean;
+  /** Runs after an upload is applied: the form takes the saved list. */
+  onImported?: () => void;
 }) {
+  const me = useUser();
   const { control, getValues } = form;
   const { errors } = form.formState;
   const { fields, append, remove } = useFieldArray({ control, name: "departments" });
@@ -249,6 +260,23 @@ export function DepartmentsSection({
     append(departmentRow(), { shouldFocus: true, focusName: `departments.${fields.length}.name` });
   };
 
+  const canChange = can(me, "settings.departments");
+  const importMenu = (
+    <ImportMenu
+      tenantId={tenantId}
+      list="departments"
+      canChange={canChange}
+      disabledReason={dirty ? UNSAVED : undefined}
+      onApplied={onImported}
+      shown={controls.visible.map((r) => ({
+        Name: normaliseDepartmentName(r.name),
+        Extension: r.extension.trim(),
+        Transfer: r.transfer,
+        "Notes email": r.notes_email.trim(),
+      }))}
+    />
+  );
+
   return (
     <SettingsSection
       id="departments"
@@ -271,7 +299,7 @@ export function DepartmentsSection({
           </p>
         ) : (
           <div className="@container/depts space-y-2">
-            <ListToolbar controls={controls} searchLabel="Find a department" />
+            <ListToolbar controls={controls} searchLabel="Find a department" actions={importMenu} />
             <div className="flex items-center gap-x-2 pt-1 text-xs text-muted-foreground">
               Sort by
               <SortHeader inForm label="Saved order" sortKey="order" controls={controls} />
@@ -320,6 +348,7 @@ export function DepartmentsSection({
         <FieldError>{listError}</FieldError>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {fields.length === 0 && importMenu}
           <Button
             ref={addRef}
             type="button"

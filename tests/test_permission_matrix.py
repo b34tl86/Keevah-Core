@@ -144,6 +144,20 @@ ROWS: list[Row] = [
     # settings.view and settings.departments, as the staff list it tests: past the guard, 422 (no caller_id)
     # a department limit removes settings.departments, which the test needs
     Row("POST", "/api/tenants/{tenant_id}/staff-recognition/test", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    # Uploading departments needs settings.departments, so a department-limited manager is out. The POSTs are past
+    # the guard: 422, no file
+    Row("POST", "/api/tenants/{tenant_id}/imports/departments/preview", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/departments/apply", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/departments/template", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/departments/current", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/staff/preview", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/staff/apply", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/staff/template", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/staff/current", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/members/preview", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/members/apply", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/members/template", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/members/current", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
