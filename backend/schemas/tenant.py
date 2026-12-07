@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     StringConstraints,
     AfterValidator,
+    BeforeValidator,
     field_validator,
 )
 
@@ -64,6 +65,18 @@ def department_options_problem(options: dict, departments: dict) -> str | None:
     return None
 
 
+STAFF_EMAIL_MAX = 254
+
+
+def _tidy_staff_email(value: object) -> object:
+    """An address as people type it: trimmed, blank the same as none, and not longer than an address can be."""
+    if isinstance(value, str):
+        value = value.strip() or None
+        if value is not None and len(value) > STAFF_EMAIL_MAX:
+            raise ValueError(f"Use up to {STAFF_EMAIL_MAX} characters.")
+    return value
+
+
 class StaffMember(BaseModel):
     """One person callers can ask for by name."""
     model_config = STRICT_INPUT
@@ -71,6 +84,7 @@ class StaffMember(BaseModel):
     name: StaffName
     extension: Extension
     department: DepartmentKey | None = None
+    email: Annotated[EmailStr | None, BeforeValidator(_tidy_staff_email)] = None
 
 
 StaffDirectory = Annotated[list[StaffMember], Field(max_length=200)]
@@ -85,16 +99,22 @@ class StaffEntry(BaseModel):
     name: str
     extension: str
     department: str | None = None
+    email: str | None = None
 
 
 def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> str | None:
     """Why this staff list can't be saved with these departments, in plain words; None when it can."""
     seen: set[str] = set()
+    emails: dict[str, str] = {}
     for person in staff:
         key = person["name"].casefold()
         if key in seen:
             return f"There's already someone called {person['name']}."
         seen.add(key)
+        if email := person.get("email"):
+            if (other := emails.get(email.casefold())) is not None:
+                return f"{email} is already used by {other}."
+            emails[email.casefold()] = person["name"]
         if person["department"] is not None and person["department"] not in departments:
             return f"There's no department called {person['department']}."
     return None
