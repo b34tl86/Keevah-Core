@@ -177,6 +177,7 @@ function ImportBody({
               setFile(f);
               setResult(null);
               setProblem(null);
+              setApplied(null);
               controls.clear();
               if (f) previewMutation.mutate(f);
             }}
@@ -257,15 +258,17 @@ function ImportBody({
         <Button type="button" variant="outline" className="min-h-11 sm:min-h-0" onClick={onDone}>
           {applied ? "Close" : "Cancel"}
         </Button>
-        {!applied && <Button
-          type="button"
-          className="min-h-11 sm:min-h-0"
-          disabled={!result || !file || changes === 0 || busy}
-          onClick={() => applyMutation.mutate()}
-        >
-          {applyMutation.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          {applyMutation.isPending ? "Applying…" : "Apply"}
-        </Button>}
+        {!applied && (
+          <Button
+            type="button"
+            className="min-h-11 sm:min-h-0"
+            disabled={!result || !file || changes === 0 || busy}
+            onClick={() => applyMutation.mutate()}
+          >
+            {applyMutation.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            {applyMutation.isPending ? "Applying…" : "Apply"}
+          </Button>
+        )}
       </DialogFooter>
     </>
   );
