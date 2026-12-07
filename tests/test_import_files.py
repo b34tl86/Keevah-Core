@@ -133,3 +133,37 @@ def test_write_table_neutralises_formulas(fmt):
         assert [c.value for c in ws[2]] == ["'=x", "'+971"]
         assert ws["A3"].value == "'-1"
         assert ws["A2"].data_type == "s"
+
+
+def test_xlsx_forged_dimension_is_bounded_and_fast():
+    import re
+    import time
+
+    zin = zipfile.ZipFile(io.BytesIO(xlsx([["Name", "Email"], ["a", "b"]])))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            body = zin.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                body, n = re.subn(rb'<dimension ref="[^"]*"', b'<dimension ref="A1:XFD1048576"', body)
+                assert n == 1
+                body = body.replace(b'<row r="2"', b'<row r="1048576"').replace(b'r="A2"', b'r="A1048576"').replace(b'r="B2"', b'r="B1048576"')
+            zout.writestr(item, body)
+    start = time.monotonic()
+    with pytest.raises(ImportFileError, match="The file is too large to open."):
+        read_table("a.xlsx", out.getvalue(), COLS, REQ)
+    assert time.monotonic() - start < 5
+
+
+def test_zip_that_is_not_a_workbook():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("hello.txt", "hi")
+    with pytest.raises(ImportFileError, match="The file could not be opened."):
+        read_table("a.xlsx", out.getvalue(), COLS, REQ)
+
+
+def test_csv_cell_too_long():
+    data = b"Name,Email\n" + b"a" * 200_000 + b",b\n"
+    with pytest.raises(ImportFileError, match="A cell in the file is too long."):
+        read_table("a.csv", data, COLS, REQ)

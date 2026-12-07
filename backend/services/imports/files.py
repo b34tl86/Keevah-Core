@@ -39,14 +39,22 @@ def _cell_text(value) -> str:
     return str(value)
 
 
+MAX_SCAN = MAX_ROWS + 1000  # rows looked at, blank or not
+MAX_COLS = 50
+_UNREADABLE = "The file could not be opened. Save it as .xlsx and try again."
+
+
 def _csv_rows(data: bytes):
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ImportFileError("Save the file as CSV UTF-8 and try again.") from None
     reader = csv.reader(io.StringIO(text, newline=""))
-    for row in reader:
-        yield reader.line_num, row
+    try:
+        for row in reader:
+            yield reader.line_num, row
+    except csv.Error:
+        raise ImportFileError("A cell in the file is too long.") from None
 
 
 def _xlsx_rows(data: bytes):
@@ -55,13 +63,18 @@ def _xlsx_rows(data: bytes):
             if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
                 raise ImportFileError("The file is too large to open.")
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except zipfile.BadZipFile:
-        raise ImportFileError("The file could not be opened. Save it as .xlsx and try again.") from None
+    except ImportFileError:
+        raise
+    except Exception:
+        raise ImportFileError(_UNREADABLE) from None
     try:
-        ws = wb.worksheets[0]
-        for index, cells in enumerate(ws.iter_rows(), start=1):
-            line = next((c.row for c in cells if getattr(c, "row", None)), index)
-            yield line, [_cell_text(c.value) for c in cells]
+        # A forged sheet size can claim a million padded rows; read_table stops after MAX_SCAN of them.
+        for index, cells in enumerate(wb.worksheets[0].iter_rows(max_col=MAX_COLS, values_only=True), start=1):
+            yield index, [_cell_text(v) for v in cells]
+    except ImportFileError:
+        raise
+    except Exception:
+        raise ImportFileError(_UNREADABLE) from None
     finally:
         wb.close()
 
@@ -78,7 +91,9 @@ def read_table(filename: str, data: bytes, columns: list[str], required: set[str
     position: dict[str, int] = {}
     out: list[tuple[int, dict[str, str]]] = []
     header_seen = False
-    for line, cells in rows:
+    for scanned, (line, cells) in enumerate(rows, start=1):
+        if scanned > MAX_SCAN:
+            raise ImportFileError("The file is too large to open.")
         if not any(c.strip() for c in cells):
             continue
         if not header_seen:
