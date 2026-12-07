@@ -7,6 +7,7 @@ memberships.add_member and update_member one row at a time, so every rule applie
 per row: Apply isn't one transaction, and reports each row that didn't go through.
 A blank Extension keeps the stored extension.
 """
+import logging
 from typing import Literal
 
 from fastapi import BackgroundTasks, HTTPException
@@ -35,6 +36,11 @@ NO_CHANGE_RIGHT = "You can't change existing members' access."
 SELF = "Change your own access from another Owner or Admin."
 TWICE = "Appears twice in this file."
 NAME_BY_PERSON = "Name changes are made by the person."
+MAX_NEW = 200  # each new member is a password hash, a commit and an invite email
+TOO_MANY_NEW = "Invite at most 200 new members in one file."
+NOT_SAVED = "Couldn't save this row. Try again."
+
+logger = logging.getLogger(__name__)
 
 _NAME = TypeAdapter(Name)
 
@@ -75,6 +81,7 @@ def _classify(db: Session, scope: OrgScope, rows) -> list[dict]:
     may_change = scope.is_operator or scope.can(Cap.MEMBERS_CHANGE_ROLE)
     owners_left = memberships.active_owner_count(db, tenant.id)
     seen: set[str] = set()
+    new_rows = 0
     out = []
     for line, cells in rows:
         values = {c: cells.get(c, "") for c in COLUMNS}
@@ -128,6 +135,11 @@ def _classify(db: Session, scope: OrgScope, rows) -> list[dict]:
             except ValidationError:  # checked above already; never a 500 for one row
                 entry["reason"] = BAD_EMAIL
                 continue
+            new_rows += 1
+            if new_rows > MAX_NEW:
+                entry["reason"] = TOO_MANY_NEW
+                entry["over_limit"] = True
+                continue
             entry["status"] = "new"
             continue
         current = roles.role_of(db, membership)
@@ -176,7 +188,7 @@ def preview(db: Session, scope: OrgScope, rows) -> dict:
         "rows": [{"line": e["line"], "status": e["status"], "reason": e["reason"], "values": e["values"]}
                  for e in entries],
         "counts": counts,
-        "over_limit": 0,
+        "over_limit": sum(1 for e in entries if e.get("over_limit")),
     }
 
 
@@ -213,6 +225,10 @@ def apply(db: Session, scope: OrgScope, background: BackgroundTasks, rows, mode:
                 if e["status"] == "new" and exc.status_code == 503:
                     no_invites = exc.detail
                 refuse(e, exc.detail)
+            except Exception:  # one row must not lose the rows before it, or the audit of the whole file
+                db.rollback()
+                logger.exception("Member import: line %s couldn't be saved", e["line"])
+                refuse(e, NOT_SAVED)
     audit_service.record_in(db, scope, "import.members", request=request, target_type="tenant", target_id=tenant_id,
                             details={"file": file_name, "mode": mode, "added": added, "updated": updated,
                                      "skipped": skipped})

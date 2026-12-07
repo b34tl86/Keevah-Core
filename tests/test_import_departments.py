@@ -237,3 +237,19 @@ def test_new_department_starts_from_the_defaults_not_leftover_options(owner_clie
     reload(db, tenant)
     assert tenant.department_extensions["sales"] == "1003"
     assert tenant.department_options["sales"] == {"transfer": "warm", "notes_email": None, "send_notes": "never"}
+
+
+def test_a_body_well_over_the_limit_is_refused_before_it_is_read(owner_client, tenant):
+    """BodyLimit covers the import routes: the declared length decides, before CSRF, auth or the form."""
+    from backend.routers import imports
+
+    big = (HEADER + "a" * (imports.MAX_BODY + 1)).encode()
+    resp = owner_client.post(url(tenant, "apply"), files={"file": ("d.csv", big, "text/csv")}, data={"mode": "add"})
+    assert resp.status_code == 413  # without the middleware this is CSRF's 403: no token was sent
+    assert resp.json() == {"detail": "The file is over 1 MB."}
+    small = owner_client.post(url(tenant, "apply"), files={"file": ("d.csv", HEADER.encode(), "text/csv")},
+                              data={"mode": "add"})
+    assert small.status_code == 403  # the same request under the limit reaches CSRF
+    # A file just over 1 MB still reaches the route's own check, with the same message.
+    resp = post(owner_client, tenant, "preview", HEADER + "a" * 1_048_577)
+    assert (resp.status_code, resp.json()["detail"]) == (413, "The file is over 1 MB.")

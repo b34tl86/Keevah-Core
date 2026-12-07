@@ -230,13 +230,14 @@ function Members({ tenantId }: { tenantId: number }) {
       Invite someone
     </Button>
   );
-  // Upload and its downloads are for people who can invite; anyone who sees the list can download the rows shown.
+  // Upload and its downloads are for people who can invite and see members (the routes need both); anyone who sees
+  // the list can download the rows shown.
   const inviteAction = (
     <div className="flex flex-wrap items-start gap-2">
       <ImportMenu
         tenantId={tenantId}
         list="members"
-        canChange={canInvite}
+        canChange={canInvite && can(me, "members.view")}
         shown={members.data ? controls.visible.map(memberRecord) : undefined}
       />
       {inviteButtonEl}

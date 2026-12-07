@@ -2,6 +2,10 @@
 
 Preview reads the file and says what each row would do, storing nothing. Apply reads the same file again with a mode
 and saves the valid rows. The template and current list download as CSV or Excel.
+
+Preview and apply run the service in a worker thread: a members Apply hashes, commits and invites per row, which
+would otherwise hold the event loop (and every other request) for the whole file. The request's session is only
+used by one thread at a time, as in a plain `def` route.
 """
 import asyncio
 from typing import Annotated, Literal
@@ -21,11 +25,14 @@ from backend.services.scope import OrgScope
 
 UPLOAD_LIMIT = "20/hour"
 TOO_BIG = "The file is over 1 MB."
+MAX_BODY = MAX_BYTES + 64 * 1024  # the whole request, checked by BodyLimit before the form is parsed
 MEDIA = {"csv": "text/csv; charset=utf-8",
          "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
 DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)  # the staff directory is gated by the same right
-INVITE = org_scope(Cap.MEMBERS_INVITE)  # updating an existing member also needs members.change_role, per row
+# The current list and the preview show members and roles, so view is needed too. Updating an existing member also
+# needs members.change_role, per row.
+INVITE = org_scope(Cap.MEMBERS_INVITE, Cap.MEMBERS_VIEW)
 
 router = APIRouter(prefix="/api/tenants", tags=["imports"])
 
@@ -61,7 +68,7 @@ def _download(columns: list[str], rows: list[list[str]], fmt: str, stem: str) ->
 @limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
 async def preview_departments(request: Request, file: UploadFile, scope: OrgScope = Depends(DEPARTMENTS)):
     _, rows = await _table(file, department_import.COLUMNS, {"Name", "Extension"})
-    return department_import.preview(scope.tenant, rows)
+    return await asyncio.to_thread(department_import.preview, scope.tenant, rows)
 
 
 @router.post("/{tenant_id}/imports/departments/apply")
@@ -71,7 +78,7 @@ async def apply_departments(
     db: Session = Depends(get_db), scope: OrgScope = Depends(DEPARTMENTS),
 ):
     name, rows = await _table(file, department_import.COLUMNS, {"Name", "Extension"})
-    return department_import.apply(db, scope, rows, mode, name, request)
+    return await asyncio.to_thread(department_import.apply, db, scope, rows, mode, name, request)
 
 
 @router.get("/{tenant_id}/imports/departments/template")
@@ -88,7 +95,7 @@ def departments_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope 
 @limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
 async def preview_staff(request: Request, file: UploadFile, scope: OrgScope = Depends(DEPARTMENTS)):
     _, rows = await _table(file, staff_import.COLUMNS, {"Name", "Extension"})
-    return staff_import.preview(scope.tenant, rows)
+    return await asyncio.to_thread(staff_import.preview, scope.tenant, rows)
 
 
 @router.post("/{tenant_id}/imports/staff/apply")
@@ -98,7 +105,7 @@ async def apply_staff(
     db: Session = Depends(get_db), scope: OrgScope = Depends(DEPARTMENTS),
 ):
     name, rows = await _table(file, staff_import.COLUMNS, {"Name", "Extension"})
-    return staff_import.apply(db, scope, rows, mode, name, request)
+    return await asyncio.to_thread(staff_import.apply, db, scope, rows, mode, name, request)
 
 
 @router.get("/{tenant_id}/imports/staff/template")
@@ -116,7 +123,7 @@ def staff_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depe
 async def preview_members(request: Request, file: UploadFile, db: Session = Depends(get_db),
                           scope: OrgScope = Depends(INVITE)):
     _, rows = await _table(file, member_import.COLUMNS, member_import.REQUIRED)
-    return member_import.preview(db, scope, rows)
+    return await asyncio.to_thread(member_import.preview, db, scope, rows)
 
 
 @router.post("/{tenant_id}/imports/members/apply")
@@ -128,7 +135,7 @@ async def apply_members(
     """Each row through the members rules (invite, role ceiling, change_role for updates); one row's refusal doesn't
     stop the rest."""
     name, rows = await _table(file, member_import.COLUMNS, member_import.REQUIRED)
-    return member_import.apply(db, scope, background, rows, mode, name, request)
+    return await asyncio.to_thread(member_import.apply, db, scope, background, rows, mode, name, request)
 
 
 @router.get("/{tenant_id}/imports/members/template")

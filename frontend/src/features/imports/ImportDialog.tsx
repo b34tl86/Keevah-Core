@@ -133,7 +133,10 @@ function ImportBody({
         onDone();
       }
     },
-    onError: (e) => setProblem(errorMessage(e)),
+    onError: (e) => {
+      onApplied(); // rows before the failure may already be saved (members are saved one at a time)
+      setProblem(errorMessage(e));
+    },
   });
 
   const rows = useMemo(() => result?.rows ?? [], [result]);

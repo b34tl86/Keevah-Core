@@ -112,6 +112,22 @@ describe("ImportDialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("refreshes the lists when Apply fails, since earlier rows may be saved", async () => {
+    server.use(
+      http.post("/api/tenants/7/imports/members/preview", () => HttpResponse.json(preview)),
+      http.post("/api/tenants/7/imports/members/apply", () =>
+        HttpResponse.json({ detail: "Something went wrong." }, { status: 500 }),
+      ),
+    );
+    const { user, onApplied } = dialog({ list: "members" });
+    await upload(user);
+    await screen.findByText("Sales");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
   it("a new file clears the last results and brings Apply back", async () => {
     server.use(
       http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)),

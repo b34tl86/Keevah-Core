@@ -228,3 +228,53 @@ def test_your_own_unchanged_row_is_no_change_and_never_updated(owner_client, db,
     result = apply(owner_client, tenant, "Owner,owner@test.com,Owner,,")
     assert result == {"added": 0, "updated": 0, "skipped": 0, "errors": []}
     assert called == []
+
+
+def test_at_most_200_new_members_in_one_file(owner_client, tenant, invites_on):
+    lines = [f"Person {i},person{i}@example.com,Staff,," for i in range(1, 202)]
+    result = preview(owner_client, tenant, *lines)
+    assert result["counts"]["new"] == 200
+    assert result["counts"]["error"] == 1
+    assert result["rows"][-1]["line"] == 202  # the 201st new row
+    assert (result["rows"][-1]["status"], result["rows"][-1]["reason"]) == (
+        "error", "Invite at most 200 new members in one file.")
+    assert result["over_limit"] == 1
+
+
+def test_an_inviter_who_cannot_view_members_is_refused(app, db, tenant):
+    caps = BUILTIN_ROLES["manager"].caps - {Cap.MEMBERS_VIEW} | {Cap.MEMBERS_INVITE}
+    role = Role(tenant_id=tenant.id, name="Blind inviter", description="", is_builtin=False,
+                caps=sorted(c.value for c in caps))
+    db.add(role)
+    db.commit()
+    from fastapi.testclient import TestClient
+
+    client = authenticate(TestClient(app), make_member(db, tenant, "blind@test.com", role))
+    assert client.get(url(tenant, "current")).status_code == 403
+    assert client.get(url(tenant, "template")).status_code == 403
+    assert post(client, tenant, "preview", ["Ola,ola@example.com,Staff,,"]).status_code == 403
+    assert post(client, tenant, "apply", ["Ola,ola@example.com,Staff,,"], mode="add").status_code == 403
+
+
+def test_a_row_that_fails_unexpectedly_is_reported_and_the_import_still_audited(
+        owner_client, db, tenant, invites_on, monkeypatch):
+    from backend.services import memberships
+
+    real = memberships.add_member
+
+    def add_member(db_, scope, background, spec, request=None):
+        if spec.email == "boom@example.com":
+            raise RuntimeError("database went away")
+        return real(db_, scope, background, spec, request)
+
+    monkeypatch.setattr(memberships, "add_member", add_member)
+    result = apply(owner_client, tenant, "Ola,ola@example.com,Staff,,", "Boom,boom@example.com,Staff,,",
+                   "Pat,pat@example.com,Staff,,")
+    assert result == {"added": 2, "updated": 0, "skipped": 1,
+                      "errors": [{"line": 3, "reason": "Couldn't save this row. Try again."}]}
+    assert membership_of(db, tenant, "ola@example.com") is not None
+    assert membership_of(db, tenant, "pat@example.com") is not None
+    assert membership_of(db, tenant, "boom@example.com") is None
+    rows = db.scalars(select(AuditEvent).where(AuditEvent.action == "import.members")).all()
+    assert len(rows) == 1
+    assert rows[0].details["added"] == 2 and rows[0].details["skipped"] == 1

@@ -282,7 +282,7 @@ These belong to the dashboard, not the token API: they use a signed-in session, 
 
 ## Uploading lists (dashboard routes)
 
-These belong to the dashboard, not the token API: they use a signed-in session. `{list}` is `departments`, `staff` or `members`, so there are twelve routes. Departments and staff need `settings.departments`; members need `members.invite` (and `members.change_role` for each row that changes an existing member). Each route has its own count, so each person gets 20 previews and 20 applies an hour for each list. A file is at most 1,048,576 bytes (413 above that) and 1,000 data rows; a file that can't be read, or lacks a required column, answers 422 with the reason.
+These belong to the dashboard, not the token API: they use a signed-in session. `{list}` is `departments`, `staff` or `members`, so there are twelve routes. Departments and staff need `settings.departments`; members need `members.invite` and `members.view` (and `members.change_role` for each row that changes an existing member). Each route has its own count, so each person gets 20 previews and 20 applies an hour for each list. A file is at most 1,048,576 bytes (413 above that; a request body over 1,114,112 bytes is refused with 413 before it is read, and a chunked one with 411) and 1,000 data rows; a file that can't be read, or lacks a required column, answers 422 with the reason.
 
 | Route | |
 | --- | --- |
