@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef } from "react";
+import { CheckIcon, PhoneIcon } from "lucide-react";
+import { toast } from "sonner";
+import { SwipeRow, type RowAction } from "@/components/common/SwipeRow";
+import { callBackNumber } from "@/features/call-logs/call-back";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { formatPhone } from "@/lib/phone";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useUser } from "@/auth/auth";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { callLogKeys } from "@/features/call-logs/api";
+import { callLogKeys, markReturned } from "@/features/call-logs/api";
 import { dashboardKeys, type Message, type MessagePage } from "@/features/dashboard/api";
 import { MessageRow } from "@/features/dashboard/MessagesToReturn";
 import { api } from "@/lib/api";
@@ -63,6 +69,24 @@ export function MessagesPage() {
 
   const total = messages.data?.pages[0]?.total ?? 0;
   const canMark = can(user, "calls.mark_returned");
+  const phone = useIsMobile();
+
+  const actionsFor = (m: Message): RowAction[] => {
+    const number = callBackNumber(m);
+    const actions: RowAction[] = [];
+    if (number) actions.push({ label: "Call back", icon: PhoneIcon, href: `tel:${number}` });
+    if (canMark) {
+      actions.push({
+        label: "Mark returned",
+        icon: CheckIcon,
+        onSelect: () =>
+          void markReturned(m.id, true, m.tenant_id)
+            .then(() => onMarked(m))
+            .catch(() => void toast.error("Couldn't mark it as returned. Try again.")),
+      });
+    }
+    return actions;
+  };
 
   return (
     <div className="space-y-6">
@@ -84,9 +108,15 @@ export function MessagesPage() {
       ) : (
         <>
           <ul className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
-            {items.map((m) => (
-              <MessageRow key={m.id} message={m} canMark={canMark} onMarked={onMarked} />
-            ))}
+            {items.map((m) =>
+              phone ? (
+                <SwipeRow key={m.id} name={m.caller_name || formatPhone(m.caller_id)} actions={actionsFor(m)}>
+                  <MessageRow bare message={m} canMark={canMark} onMarked={onMarked} />
+                </SwipeRow>
+              ) : (
+                <MessageRow key={m.id} message={m} canMark={canMark} onMarked={onMarked} />
+              ),
+            )}
           </ul>
           {messages.hasNextPage && (
             <div className="flex justify-center">

@@ -7,6 +7,7 @@ export type RowAction = { label: string; icon: LucideIcon; href?: string; onSele
 
 const SIZE = 44; // px: one action button, and the tap-target minimum
 const THRESHOLD = 64; // px of drag that counts as a swipe
+const SLIDE_MS = 150; // the slide back, as the transition below
 const TAP = 8; // px of movement under which it's a tap
 
 const isRtl = (el: HTMLElement) => (el.closest("[dir]")?.getAttribute("dir") ?? document.documentElement.dir) === "rtl";
@@ -27,6 +28,17 @@ export function SwipeRow({ name, actions, children, className }: {
   const [rtl, setRtl] = useState(false); // read when a touch starts, so it follows the page's direction
   const [drag, setDrag] = useState<number | null>(null); // px toward the inline end while a finger is down
   const width = actions.length * SIZE;
+  const active = open || drag !== null;
+  // The actions stay mounted (and the row clipped) through the slide back, so the strip is never blank.
+  const [settling, setSettling] = useState(false);
+  if (active && !settling) setSettling(true);
+
+  useEffect(() => {
+    if (active || !settling) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = setTimeout(() => setSettling(false), reduced ? 0 : SLIDE_MS);
+    return () => clearTimeout(timer);
+  }, [active, settling]);
 
   useEffect(() => {
     if (!open) return;
@@ -58,7 +70,7 @@ export function SwipeRow({ name, actions, children, className }: {
   return (
     <li
       ref={ref}
-      className={cn("relative overflow-hidden", className)}
+      className={cn("relative", (active || settling) && "overflow-hidden", className)}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse") return;
         start.current = { x: e.clientX, y: e.clientY };
@@ -79,7 +91,7 @@ export function SwipeRow({ name, actions, children, className }: {
       }}
       onPointerCancel={reset}
     >
-      {(open || drag !== null) && (
+      {(active || settling) && (
         <div className="absolute inset-y-0 end-0 flex" style={{ width }}>
           {actions.map((a) =>
             a.href ? (
